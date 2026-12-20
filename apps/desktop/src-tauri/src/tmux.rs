@@ -909,6 +909,10 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
     #[test]
     fn legacy_session_survives_startup_and_shutdown_on_private_socket() {
         use std::fs;
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
         let temp = tempfile::tempdir().unwrap();
         let support = temp.path();
         let old_files = [

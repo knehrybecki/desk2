@@ -150,7 +150,10 @@ mod tests {
                 })
             );
             fs::write(&path, &bytes).unwrap();
-            fs::File::open(&path)
+            // Windows refuses to change the time of a read-only handle.
+            fs::File::options()
+                .write(true)
+                .open(&path)
                 .unwrap()
                 .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds))
                 .unwrap();
