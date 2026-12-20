@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mirror-close"
+description = "Enables the mirror_close command without any pre-configured scope."
+commands.allow = ["mirror_close"]
+
+[[permission]]
+identifier = "deny-mirror-close"
+description = "Denies the mirror_close command without any pre-configured scope."
+commands.deny = ["mirror_close"]

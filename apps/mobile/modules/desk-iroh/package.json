@@ -1,0 +1,8 @@
+{
+  "name": "desk-iroh",
+  "version": "0.1.0",
+  "description": "Native iroh client for the Desk mobile app (Rust staticlib + Expo module)",
+  "main": "src/index.ts",
+  "license": "UNLICENSED",
+  "private": true
+}

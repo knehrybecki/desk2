@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-browser-refresh-profile"
+description = "Enables the agent_browser_refresh_profile command without any pre-configured scope."
+commands.allow = ["agent_browser_refresh_profile"]
+
+[[permission]]
+identifier = "deny-agent-browser-refresh-profile"
+description = "Denies the agent_browser_refresh_profile command without any pre-configured scope."
+commands.deny = ["agent_browser_refresh_profile"]

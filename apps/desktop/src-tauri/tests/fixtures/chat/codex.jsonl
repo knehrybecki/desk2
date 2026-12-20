@@ -1,0 +1,11 @@
+{"type":"thread.started","thread_id":"0197a3d8-d0e2-7107-831b-a43876e3ef18"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Look for a guide."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls docs","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"ls docs","aggregated_output":"guide.md\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"0197a3d8-d0e2-7107-831b-a43876e3ef18","receiver_thread_ids":[],"prompt":"Read the guide","agent_type":"explorer","agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"collab_tool_call","tool":"spawn_agent","receiver_thread_ids":["child"],"prompt":"Read the guide","agents_states":{"child":{"status":"running","message":null}},"status":"completed"}}
+{"type":"item.started","item":{"id":"item_3","type":"collab_tool_call","tool":"wait","receiver_thread_ids":["child"],"prompt":null,"agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"collab_tool_call","tool":"wait","receiver_thread_ids":["child"],"agents_states":{"child":{"status":"completed","message":"Found instructions"}},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"See docs/guide.md."}}
+{"type":"turn.completed","usage":{"input_tokens":768,"cached_input_tokens":128,"output_tokens":51}}

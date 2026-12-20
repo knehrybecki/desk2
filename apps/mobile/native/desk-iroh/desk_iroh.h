@@ -1,0 +1,12 @@
+// C ABI of libdesk_iroh.a (see src/lib.rs). All calls block; call off the UI thread.
+// Strings returned must be released with desk_iroh_free_string.
+#ifndef DESK_IROH_H
+#define DESK_IROH_H
+typedef struct DeskIrohClient DeskIrohClient;
+char *desk_iroh_generate_key(void);
+char *desk_iroh_public_id(const char *secret_hex, char **err);
+DeskIrohClient *desk_iroh_connect(const char *secret_hex, const char *node, const char *relay, const char *addrs, char **err);
+char *desk_iroh_request(DeskIrohClient *client, const char *json, char **err);
+void desk_iroh_close(DeskIrohClient *client);
+void desk_iroh_free_string(char *s);
+#endif

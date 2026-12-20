@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-servers-scan-ssh"
+description = "Enables the servers_scan_ssh command without any pre-configured scope."
+commands.allow = ["servers_scan_ssh"]
+
+[[permission]]
+identifier = "deny-servers-scan-ssh"
+description = "Denies the servers_scan_ssh command without any pre-configured scope."
+commands.deny = ["servers_scan_ssh"]

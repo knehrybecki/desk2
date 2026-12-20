@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.deskiroh'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.deskiroh"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+// TODO(android): build native/desk-iroh for aarch64-linux-android (and x86_64 for the
+// emulator) with cargo-ndk, add a small JNI shim over the same C ABI (desk_iroh.h) and
+// ship the .so under src/main/jniLibs. Until then this module only reports that iroh is
+// not available; the JS side shows "Połączenie iroh na Androidzie wkrótce".

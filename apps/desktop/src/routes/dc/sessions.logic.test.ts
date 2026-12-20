@@ -1,0 +1,669 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Component } from "./sessions.logic";
+import { renderToStaticMarkup } from "react-dom/server";
+import { compile } from "@/dc/logic";
+import { renderTemplate } from "@/dc/render";
+import template from "./sessions.tpl.html?raw";
+import { readFileSync } from "node:fs";
+const styles = readFileSync(new URL("../../styles/sessions.css", import.meta.url), "utf8");
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeController(actionOverrides: Record<string, unknown> = {}, extraProps: Record<string, unknown> = {}) {
+  const toast = vi.fn();
+  const actions: Record<string, any> = {
+    open: vi.fn(async () => {}),
+    reopen: vi.fn(async () => {}),
+    closeTile: vi.fn(),
+    restoreTiles: vi.fn(),
+    kill: vi.fn(async () => {}),
+    focus: vi.fn(),
+    chatAnswer: vi.fn(),
+    rename: vi.fn(),
+    setAutostart: vi.fn(async () => {}),
+    loadBranches: vi.fn(async () => ["main"]),
+    switchBranch: vi.fn(async () => {}),
+    setFont: vi.fn(),
+    listFiles: vi.fn(async () => ["README.md", "src/index.ts"]),
+    readProjectFile: vi.fn(async (_proj: string, rel: string) => ({ absPath: `/p/${rel}`, text: `content:${rel}` })),
+    saveProjectFile: vi.fn(async () => {}),
+    showNativeFile: vi.fn(async () => {}),
+    showNativeUrl: vi.fn(async (url: string) => url),
+    updatePreviewBounds: vi.fn(),
+    hideNativePreview: vi.fn(),
+    closeNativePreview: vi.fn(),
+    previewNav: vi.fn(async () => {}),
+    openExternal: vi.fn(async () => {}),
+    reveal: vi.fn(async () => {}),
+    createWorktree: vi.fn(async (_p: string, branch: string) => ({ path: `/p-worktrees/session/_/${branch}`, branch })),
+    openRole: vi.fn(),
+    ...actionOverrides,
+  };
+  const props = {
+    model: {
+      projects: [
+        {
+          id: "/p/app",
+          name: "app",
+          hostId: "local",
+          color: "#00f",
+          path: "/p/app",
+          branch: "main",
+          branches: [],
+          dirty: false,
+          auto: false,
+          lane: 0,
+          inGrid: true,
+          empty: false,
+          collapsed: false,
+          approvalPending: false,
+          weight: 1,
+          worktrees: [{ id: "/p/app", branch: "main", path: "/p/app", main: true, open: true }],
+        },
+      ],
+      sessions: [
+        {
+          id: "s1",
+          slug: "s1",
+          projId: "/p/app",
+          wtId: "/p/app",
+          agent: "claude",
+          name: "Claude Code",
+          model: "Claude Code",
+          shortModel: "Claude",
+          title: "Claude",
+          status: "idle",
+          age: "",
+          elapsed: 0,
+        },
+      ],
+    },
+    actions,
+    go: vi.fn(),
+    toast,
+    tr: (s: string, vars?: Record<string, string | number>) =>
+      vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (vars[k] !== undefined ? String(vars[k]) : m)) : s,
+    activeSlug: "s1",
+    fontSize: 12,
+    keys: {},
+    isTauri: true,
+    overlayOpen: false,
+    chatPending: {},
+    ...extraProps,
+  };
+  const c = new Component(props) as any;
+  c.renderVals();
+  return { c, actions, toast };
+}
+
+function makeKeyEvent(over: Record<string, unknown>) {
+  const ev = {
+    key: "",
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    defaultPrevented: false,
+    isComposing: false,
+    target: { tagName: "INPUT" },
+    preventDefault() {
+      ev.defaultPrevented = true;
+    },
+    stopPropagation: vi.fn(),
+    ...over,
+  };
+  return ev;
+}
+
+describe("sessions.logic controller regressions", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", {
+      location: { hash: "" },
+      matchMedia: () => ({ matches: true }),
+      getSelection: () => "selected text",
+    });
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { writeText: vi.fn(async () => {}) },
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the single Claude tile header visible when it contains an account label", () => {
+    const { c } = makeController();
+    c.state.sessions[0].accountName = "Studio test";
+    const html = renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    expect(html).toContain('class="sess-head" data-account="true"');
+    expect(html).toContain("Studio test");
+    expect(styles).toContain(".sess-head:not([data-account=true]):has(.se-agents[data-many=false]){display:none}");
+  });
+  it("routes the account label and shortcut to the selected tile, including terminal focus", () => {
+    const switchAccount = vi.fn();
+    const { c } = makeController({ switchAccount });
+    c.state.sessions[0].accountName = "Studio test";
+    const pane = c.buildPane(c.state.sessions[0], c.state.projects[0], true, [], null);
+    expect(pane.showAccount).toBe(true);
+    expect(pane.accountName).toBe("Studio test");
+    pane.switchAccount();
+    expect(switchAccount).toHaveBeenLastCalledWith("s1");
+    const event = makeKeyEvent({ key: "A", metaKey: true, shiftKey: true, target: { tagName: "TEXTAREA", closest: () => ({}) } });
+    c.handleKeyDown(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(switchAccount).toHaveBeenCalledTimes(2);
+    c.props.overlayOpen = true;
+    c.handleKeyDown(makeKeyEvent({ key: "A", metaKey: true, shiftKey: true }));
+    expect(switchAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not navigate on address bar keystrokes and never turns relative paths into http:// URLs", async () => {
+    const { c, actions } = makeController();
+    c.setState({ mode: "preview", previewKind: "page" });
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    expect(actions.showNativeUrl).toHaveBeenLastCalledWith("http://localhost:5173");
+
+    const vals = c.renderVals();
+    vals.typePreviewUrl({ target: { value: "private/report.md" } });
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+
+    // Pressing Enter treats bare relative path as a project file, never http://private/report.md.
+    const nextVals = c.renderVals();
+    nextVals.previewUrlKey(makeKeyEvent({ key: "Enter" }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    expect(actions.readProjectFile).toHaveBeenCalledWith("/p/app", "private/report.md");
+
+    // Explicit page navigation rejects non-URLs honestly and hides native preview.
+    c.openPreviewWithUrl("private/report.md", "page", true);
+    expect(c.state.pvError).not.toBe("");
+    expect(actions.hideNativePreview).toHaveBeenCalled();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("never overwrites file B buffer with delayed save completion from file A, and keeps newer edits on A", async () => {
+    const saveA = deferred<void>();
+    const { c } = makeController({
+      saveProjectFile: vi.fn(() => saveA.promise),
+    });
+    c.setState({
+      mode: "preview",
+      previewKind: "md",
+      pvProjectPath: "/p/app",
+      pvRelPath: "a.md",
+      pvAbsPath: "/p/app/a.md",
+      pvText: "A-old",
+      pvDraft: "A-new",
+      pvEdit: true,
+    });
+
+    const savePromise = c.savePreviewFile();
+    // Switch to file B before A's save resolves.
+    c.setState({
+      pvRelPath: "b.md",
+      pvAbsPath: "/p/app/b.md",
+      pvText: "B-content",
+      pvDraft: "",
+      pvEdit: false,
+    });
+
+    saveA.resolve();
+    await savePromise;
+
+    expect(c.state.pvRelPath).toBe("b.md");
+    expect(c.state.pvText).toBe("B-content");
+    expect(c.state.pvEdit).toBe(false);
+    expect(c.state.pvSaving).toBe(false);
+
+    // Stay on A but type newer text while save is in flight: preserve newer draft.
+    const saveA2 = deferred<void>();
+    c.props.actions.saveProjectFile = vi.fn(() => saveA2.promise);
+    c.setState({
+      pvRelPath: "a.md",
+      pvAbsPath: "/p/app/a.md",
+      pvText: "A-v1",
+      pvDraft: "A-v2",
+      pvEdit: true,
+    });
+    const savePromise2 = c.savePreviewFile();
+    c.setState({ pvDraft: "A-v3" });
+    saveA2.resolve();
+    await savePromise2;
+    expect(c.state.pvText).toBe("A-v2");
+    expect(c.state.pvDraft).toBe("A-v3");
+    expect(c.state.pvEdit).toBe(true);
+    expect(c.state.pvSaving).toBe(false);
+  });
+
+  it("re-enables alive on StrictMode mount -> unmount -> mount so async results complete", async () => {
+    const wt = deferred<{ path: string; branch: string }>();
+    const files = deferred<string[]>();
+    const { c } = makeController({
+      listFiles: vi.fn(() => files.promise),
+      createWorktree: vi.fn(() => wt.promise),
+    });
+
+    c.componentDidMount();
+    c.setState({ mode: "preview", previewKind: "md", wtModal: true, wtQuery: "feat/fix", wtSource: "branch" });
+    const listP = c.loadPreviewFiles("/p/app", "md");
+    const wtP = c.createWorktree();
+    c.componentWillUnmount();
+    c.componentDidMount();
+    expect(c.state.wtBusy).toBe(true);
+    expect(c.state.pvLoading).toBe(true);
+
+    files.resolve(["README.md"]);
+    wt.resolve({ path: "/p-worktrees/session/feat/fix", branch: "feat/fix" });
+    await Promise.all([listP, wtP]);
+
+    expect(c.state.pvLoading).toBe(false);
+    expect(c.state.pvRelPath).toBe("README.md");
+    expect(c.state.wtBusy).toBe(false);
+  });
+
+  it("shows README when selecting Markdown before initial Page listing finishes, and hides previous page on empty category", async () => {
+    const files = deferred<string[]>();
+    const { c, actions } = makeController({
+      listFiles: vi.fn(() => files.promise),
+    });
+    c.setState({ mode: "preview", previewKind: "page" });
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+
+    const listP = c.loadPreviewFiles("/p/app", "page");
+    c.selectPreviewKind("md");
+    files.resolve(["README.md", "src/index.ts"]);
+    await listP;
+    await Promise.resolve();
+
+    expect(c.state.pvRelPath).toBe("README.md");
+    expect(c.state.pvText).toBe("content:README.md");
+
+    // Re-show a native page, then switch to an empty category (csv).
+    c.selectPreviewKind("page");
+    c.syncNativePreview();
+    actions.hideNativePreview.mockClear();
+
+    c.selectPreviewKind("csv");
+    expect(actions.hideNativePreview).toHaveBeenCalledTimes(1);
+    expect(c.state.pvRelPath).toBe("");
+  });
+
+  it("exposes only implemented worktree controls and honors base branch", async () => {
+    const { c, actions } = makeController();
+    const vals = c.renderVals();
+    expect(vals.wtHosts.map((h: { id: string }) => h.id)).toEqual(["local"]);
+    expect(vals.wtSources.map((s: { label: string }) => s.label)).not.toContain("GitHub");
+
+    c.setState({ wtModal: true, wtProj: "/p/app", wtSource: "branch", wtQuery: "feat/login", wtBase: "release" });
+    await c.createWorktree();
+    expect(actions.createWorktree).toHaveBeenCalledWith("/p/app", "feat/login", "release");
+  });
+
+  it("fires keyboard handlers once and closes only the topmost layer on Escape", () => {
+    const { c, toast } = makeController();
+    c.setState({ mode: "preview", pvEdit: true, pvDraft: "unsaved draft", wtModal: true, wtQuery: "" });
+    const vals = c.renderVals();
+
+    // Simulate bubbling from wtInputKey -> root handleKeyDown on empty Cmd+Enter.
+    const enterEv = makeKeyEvent({ metaKey: true, key: "Enter" });
+    vals.wtInputKey(enterEv);
+    c.handleKeyDown(enterEv);
+    expect(toast).toHaveBeenCalledTimes(1);
+
+    // Simulate bubbling from wtInputKey -> root handleKeyDown on Escape.
+    const escEv = makeKeyEvent({ key: "Escape" });
+    vals.wtInputKey(escEv);
+    c.handleKeyDown(escEv);
+    expect(c.state.wtModal).toBe(false);
+    expect(c.state.pvEdit).toBe(true);
+    expect(c.state.pvDraft).toBe("unsaved draft");
+  });
+
+  it("never emits success toasts when clipboard or autostart persistence fails", async () => {
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { writeText: vi.fn(async () => { throw new Error("clipboard denied"); }) },
+    });
+    const { c, toast } = makeController({
+      setAutostart: vi.fn(async () => { throw new Error("disk full"); }),
+    });
+    const vals = c.renderVals();
+    vals.copySelection();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain("clipboard denied");
+
+    toast.mockClear();
+    c.setState({ moreMenuId: "/p/app" });
+    c.renderVals().moreToggleAuto();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain("disk full");
+  });
+
+  it("handles forwarded mac_keys shortcut actions for close and kill", () => {
+    const { c, actions } = makeController();
+    expect(c.runShortcutAction("kill")).toBe(true);
+    expect(c.state.killTargetId).toBe("/p/app");
+    c.setState({ killTargetId: null });
+    expect(c.runShortcutAction("close")).toBe(true);
+    expect(actions.closeTile).toHaveBeenCalledWith("s1");
+  });
+
+  it("⌘Q and ⌘⇧Q act on the selected tab only, like the old Desk, when a tile has several", async () => {
+    const { c, actions } = makeController({}, { activeSlug: "s2" });
+    const base = c.props.model;
+    const s2 = { ...base.sessions[0], id: "s2", slug: "s2", agent: "shell", name: "Terminal", title: "Terminal" };
+    c.props = { ...c.props, model: { ...base, sessions: [...base.sessions, s2] } };
+    c.renderVals();
+    c.setState({ focusedSess: "s2", focusedProj: "/p/app" });
+
+    expect(c.runShortcutAction("close")).toBe(true);
+    expect(actions.closeTile).toHaveBeenCalledTimes(1);
+    expect(actions.closeTile).toHaveBeenCalledWith("s2");
+    c.restoreTile();
+    expect(actions.restoreTiles).toHaveBeenCalledWith(["s2"]);
+
+    expect(c.runShortcutAction("kill")).toBe(true);
+    c.confirmKill();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(actions.kill).toHaveBeenCalledTimes(1);
+    expect(actions.kill).toHaveBeenCalledWith("s2");
+  });
+
+  it("does not kill another tab when the confirmation's selected session has ended", () => {
+    const { c, actions } = makeController();
+    expect(c.runShortcutAction("kill")).toBe(true);
+    c.setState({ sessions: [{ ...c.state.sessions[0], id: "replacement", slug: "replacement" }] });
+    c.confirmKill();
+    expect(actions.kill).not.toHaveBeenCalled();
+  });
+
+  it("routes shortcuts from xterm's hidden textarea without consuming plain Escape", () => {
+    const { c, actions } = makeController();
+    const target = { tagName: "TEXTAREA", closest: (name: string) => name === ".xterm" ? target : null };
+    c.handleKeyDown(makeKeyEvent({ key: "t", metaKey: true, target }));
+    expect(actions.open).toHaveBeenLastCalledWith("/p/app", "shell");
+    const escape = makeKeyEvent({ key: "Escape", target });
+    c.handleKeyDown(escape);
+    expect(escape.defaultPrevented).toBe(false);
+  });
+
+  it("⌘1–9 selects the matching session even if another tab is already selected", () => {
+    const { c, actions } = makeController();
+    const base = c.props.model;
+    const second = { ...base.sessions[0], id: "s2", slug: "s2", title: "Terminal" };
+    c.props = { ...c.props, model: { ...base, sessions: [...base.sessions, second] } };
+    c.renderVals();
+    c.handleKeyDown(makeKeyEvent({ key: "2", code: "Digit2", metaKey: true, target: { tagName: "DIV" } }));
+    expect(actions.focus).toHaveBeenLastCalledWith("s2");
+    expect(c.state.activeTabByProj["/p/app"]).toBe("s2");
+    c.handleKeyDown(makeKeyEvent({ key: "1", code: "Digit1", metaKey: true, target: { tagName: "DIV" } }));
+    expect(actions.focus).toHaveBeenLastCalledWith("s1");
+  });
+
+  it("⌘T opens a terminal in the active worktree, or the user's home with no active tile", () => {
+    const { c, actions } = makeController({}, { home: "/home/user" });
+    const base = c.props.model;
+    c.props = { ...c.props, model: { ...base, sessions: [{ ...base.sessions[0], wtId: "/p/worktree" }] } };
+    c.renderVals();
+    c.runShortcutAction("terminal");
+    expect(actions.open).toHaveBeenLastCalledWith("/p/worktree", "shell");
+    c.props = { ...c.props, model: { ...base, sessions: [] } };
+    c.renderVals();
+    c.runShortcutAction("terminal");
+    expect(actions.open).toHaveBeenLastCalledWith("/home/user", "shell");
+  });
+
+  it("⌘W closes the preview back to the previously active full-screen view", () => {
+    const { c } = makeController();
+    c.setState({ mode: "full", split: true });
+    c.runShortcutAction("preview");
+    expect(c.state.mode).toBe("preview");
+    c.runShortcutAction("preview");
+    expect(c.state.mode).toBe("full");
+    expect(c.state.split).toBe(true);
+  });
+
+  it("⌘⇧T doesn't announce a restoration before the session is available, and allows retry", async () => {
+    const pending = deferred<void>();
+    const restoreTiles = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+    const { c, toast } = makeController({ restoreTiles });
+    c.runShortcutAction("close");
+    toast.mockClear();
+    const reopening = c.restoreTile();
+    expect(toast).not.toHaveBeenCalled();
+    pending.reject(new Error("not available"));
+    await reopening;
+    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining("not available"), undefined, undefined);
+    expect(c.state.closedStack).toHaveLength(1);
+    await c.restoreTile();
+    expect(restoreTiles).toHaveBeenCalledTimes(2);
+    expect(c.state.closedStack).toHaveLength(0);
+  });
+
+  it("exposes Lead and Worker buttons on normal sessions, disabled with reason when no workflow exists", () => {
+    const noWf = makeController({}, { workflows: [], workflowStatus: "ready" });
+    const noWfFrame = noWf.c.renderVals().lanes[0].frames[0];
+    expect(noWfFrame.panes[0].worker).toBe(false);
+    expect(noWfFrame.leadDisabled).toBe(true);
+    expect(noWfFrame.workerDisabled).toBe(true);
+    expect(noWfFrame.hasRoleReason).toBe(true);
+    expect(noWfFrame.roleReason).toBe("Brak workflow dla tego projektu.");
+    expect(noWfFrame.leadTitle).toBe("Brak workflow dla tego projektu.");
+    expect(noWfFrame.workerTitle).toBe("Brak workflow dla tego projektu.");
+    noWfFrame.openLead();
+    noWfFrame.openWorker();
+    expect(noWf.actions.openRole).not.toHaveBeenCalled();
+    expect(noWf.toast).toHaveBeenCalledTimes(2);
+
+    // Loading and error states also stay disabled with honest reasons.
+    const loadingCtrl = makeController({}, { workflows: [], workflowStatus: "loading" });
+    const loadingFrame = loadingCtrl.c.renderVals().lanes[0].frames[0];
+    expect(loadingFrame.leadDisabled).toBe(true);
+    expect(loadingFrame.roleReason).toBe("Sprawdzam workflow projektu…");
+
+    const errorCtrl = makeController({}, { workflows: [], workflowStatus: "error" });
+    const errorFrame = errorCtrl.c.renderVals().lanes[0].frames[0];
+    expect(errorFrame.leadDisabled).toBe(true);
+    expect(errorFrame.roleReason).toBe("Nie udało się wczytać workflow.");
+
+    // Two normal projects in the board: focused project /p/app has no workflow, /p/other has one.
+    const multi = makeController(
+      {},
+      {
+        workflows: [
+          {
+            id: "wf-other",
+            projectPath: "/p/other",
+            nodes: [
+              { id: "lead", role: "Lider", mode: "read-only" },
+              { id: "tests", role: "Worktree", mode: "worktree" },
+            ],
+          },
+        ],
+        workflowStatus: "ready",
+        model: {
+          projects: [
+            {
+              id: "/p/app",
+              name: "app",
+              hostId: "local",
+              color: "#00f",
+              path: "/p/app",
+              branch: "main",
+              branches: [],
+              dirty: false,
+              auto: false,
+              lane: 0,
+              inGrid: true,
+              empty: false,
+              collapsed: false,
+              approvalPending: false,
+              weight: 1,
+              worktrees: [{ id: "/p/app", branch: "main", path: "/p/app", main: true, open: true }],
+            },
+            {
+              id: "/p/other",
+              name: "other",
+              hostId: "local",
+              color: "#0f0",
+              path: "/p/other",
+              branch: "main",
+              branches: [],
+              dirty: false,
+              auto: false,
+              lane: 1,
+              inGrid: true,
+              empty: false,
+              collapsed: false,
+              approvalPending: false,
+              weight: 1,
+              worktrees: [{ id: "/p/other", branch: "main", path: "/p/other", main: true, open: true }],
+            },
+          ],
+          sessions: [
+            {
+              id: "s1",
+              slug: "s1",
+              projId: "/p/app",
+              wtId: "/p/app",
+              agent: "claude",
+              name: "Claude Code",
+              model: "Claude Code",
+              shortModel: "Claude",
+              title: "Claude",
+              status: "idle",
+              age: "",
+              elapsed: 0,
+            },
+            {
+              id: "s2",
+              slug: "s2",
+              projId: "/p/other",
+              wtId: "/p/other",
+              agent: "codex",
+              name: "Codex",
+              model: "Codex",
+              shortModel: "Codex",
+              title: "Codex",
+              status: "idle",
+              age: "",
+              elapsed: 0,
+            },
+          ],
+        },
+      },
+    );
+    multi.c.setState({ mode: "grid" });
+    const multiVals = multi.c.renderVals();
+    const appFrame = multiVals.lanes[0].frames[0];
+    const otherFrame = multiVals.lanes[1].frames[0];
+    expect(appFrame.leadDisabled).toBe(true);
+    expect(otherFrame.leadDisabled).toBe(false);
+    expect(otherFrame.workerDisabled).toBe(false);
+    expect(otherFrame.hasRoleReason).toBe(false);
+    expect(otherFrame.leadTitle).toBe("Otwórz węzeł lidera w Workflow");
+    expect(otherFrame.workerTitle).toBe("Otwórz węzeł workera w Workflow");
+    otherFrame.openLead();
+    otherFrame.openWorker();
+    expect(multi.actions.openRole).toHaveBeenNthCalledWith(1, "lead", "s2");
+    expect(multi.actions.openRole).toHaveBeenNthCalledWith(2, "worker", "s2");
+  });
+
+  it("resolves app.vue, Main.java, and docs/readme locally via backend and never navigates over HTTP", async () => {
+    const { c, actions } = makeController({
+      readProjectFile: vi.fn(async (_proj: string, rel: string) => {
+        if (rel === "docs/readme") throw new Error("missing file");
+        return { absPath: `/p/${rel}`, text: `file:${rel}` };
+      }),
+    });
+    c.setState({ mode: "preview", previewKind: "page", pvFiles: [], pvFilesProj: "" });
+
+    for (const rel of ["app.vue", "Main.java", "docs/readme"]) {
+      c.renderVals().typePreviewUrl({ target: { value: rel } });
+      c.renderVals().previewUrlKey(makeKeyEvent({ key: "Enter" }));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    expect(actions.showNativeUrl).not.toHaveBeenCalled();
+    expect(actions.readProjectFile).toHaveBeenNthCalledWith(1, "/p/app", "app.vue");
+    expect(actions.readProjectFile).toHaveBeenNthCalledWith(2, "/p/app", "Main.java");
+    expect(actions.readProjectFile).toHaveBeenNthCalledWith(3, "/p/app", "docs/readme");
+    expect(c.state.pvError).toContain("missing file");
+  });
+
+  it("toasts rename success only after save resolves and reports errors on failure", async () => {
+    const ok = deferred<void>();
+    const { c, toast } = makeController({
+      rename: vi.fn(() => ok.promise),
+    });
+    c.setState({ renamingId: "/p/app", rename: "Nowa" });
+    c.renderVals().renameKey(makeKeyEvent({ key: "Enter" }));
+    expect(toast).not.toHaveBeenCalled();
+
+    ok.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toBe("Zmieniono nazwę na Nowa.");
+
+    toast.mockClear();
+    const fail = deferred<void>();
+    c.props.actions.rename = vi.fn(() => fail.promise);
+    c.setState({ renamingId: "/p/app", rename: "Błąd" });
+    c.renderVals().renameKey(makeKeyEvent({ key: "Enter" }));
+    expect(toast).not.toHaveBeenCalled();
+
+    fail.reject(new Error("save failed"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toContain("save failed");
+  });
+
+  it("keeps the web preview visible when listFiles fails in Page mode", async () => {
+    const { c, actions } = makeController({
+      listFiles: vi.fn(async () => {
+        throw new Error("git ls-files failed");
+      }),
+    });
+    c.setState({ mode: "preview", previewKind: "page" });
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    actions.hideNativePreview.mockClear();
+
+    await c.loadPreviewFiles("/p/app", "page");
+    c.syncNativePreview();
+    expect(c.state.pvError).toBe("");
+    expect(actions.hideNativePreview).not.toHaveBeenCalled();
+  });
+
+  it("clears lastNativeKey on unmount so remount re-opens the native preview", () => {
+    const { c, actions } = makeController();
+    c.componentDidMount();
+    c.setState({ mode: "preview", previewKind: "page" });
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    expect(c.lastNativeKey).not.toBe("");
+
+    c.componentWillUnmount();
+    expect(c.lastNativeKey).toBe("");
+    expect(actions.closeNativePreview).toHaveBeenCalledTimes(1);
+
+    c.componentDidMount();
+    c.syncNativePreview();
+    expect(actions.showNativeUrl).toHaveBeenCalledTimes(2);
+  });
+});

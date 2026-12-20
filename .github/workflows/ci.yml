@@ -1,0 +1,53 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          # v1: earlier caches lack the sherpa-rs libraries below.
+          prefix-key: v1-rust
+          # Windows used to fail every run and so never got a cache.
+          cache-on-failure: true
+          # sherpa-rs-sys downloads its native libraries to the user cache folder,
+          # outside target/. A restored target/ skips the build script, so the
+          # libraries must come back from the cache too or linking fails.
+          cache-directories: |
+            ~/.cache/sherpa-rs
+            ~/Library/Caches/sherpa-rs
+            ~/AppData/Local/sherpa-rs
+      - name: Linux libs for Tauri and voice
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:versions
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build:web
+      - name: Rust check and tests
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        # sherpa-rs-sys copies its shared libraries into target/<profile>/deps
+        # from its build script and fails when that folder does not exist yet.
+        run: |
+          mkdir -p target/debug/deps
+          cargo check --all-targets
+          cargo test

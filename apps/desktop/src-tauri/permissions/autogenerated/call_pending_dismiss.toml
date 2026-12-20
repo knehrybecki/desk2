@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-call-pending-dismiss"
+description = "Enables the call_pending_dismiss command without any pre-configured scope."
+commands.allow = ["call_pending_dismiss"]
+
+[[permission]]
+identifier = "deny-call-pending-dismiss"
+description = "Denies the call_pending_dismiss command without any pre-configured scope."
+commands.deny = ["call_pending_dismiss"]

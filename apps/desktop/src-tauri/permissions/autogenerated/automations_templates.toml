@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-templates"
+description = "Enables the automations_templates command without any pre-configured scope."
+commands.allow = ["automations_templates"]
+
+[[permission]]
+identifier = "deny-automations-templates"
+description = "Denies the automations_templates command without any pre-configured scope."
+commands.deny = ["automations_templates"]

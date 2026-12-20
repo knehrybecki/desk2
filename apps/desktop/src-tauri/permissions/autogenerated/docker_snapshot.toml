@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-snapshot"
+description = "Enables the docker_snapshot command without any pre-configured scope."
+commands.allow = ["docker_snapshot"]
+
+[[permission]]
+identifier = "deny-docker-snapshot"
+description = "Denies the docker_snapshot command without any pre-configured scope."
+commands.deny = ["docker_snapshot"]

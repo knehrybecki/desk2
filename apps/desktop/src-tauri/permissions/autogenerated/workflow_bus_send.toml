@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-bus-send"
+description = "Enables the workflow_bus_send command without any pre-configured scope."
+commands.allow = ["workflow_bus_send"]
+
+[[permission]]
+identifier = "deny-workflow-bus-send"
+description = "Denies the workflow_bus_send command without any pre-configured scope."
+commands.deny = ["workflow_bus_send"]

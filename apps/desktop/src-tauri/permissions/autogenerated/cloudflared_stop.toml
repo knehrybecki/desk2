@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cloudflared-stop"
+description = "Enables the cloudflared_stop command without any pre-configured scope."
+commands.allow = ["cloudflared_stop"]
+
+[[permission]]
+identifier = "deny-cloudflared-stop"
+description = "Denies the cloudflared_stop command without any pre-configured scope."
+commands.deny = ["cloudflared_stop"]

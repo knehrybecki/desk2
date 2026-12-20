@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-pr-checks"
+description = "Enables the review_pr_checks command without any pre-configured scope."
+commands.allow = ["review_pr_checks"]
+
+[[permission]]
+identifier = "deny-review-pr-checks"
+description = "Denies the review_pr_checks command without any pre-configured scope."
+commands.deny = ["review_pr_checks"]

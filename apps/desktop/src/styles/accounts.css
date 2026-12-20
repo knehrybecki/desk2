@@ -1,0 +1,65 @@
+.desk-accounts{container-type:inline-size;overflow:hidden}
+.desk-accounts .page{flex:1;min-height:0;overflow:auto;gap:18px}
+.desk-accounts :is(h1,h2,h3,p){margin:0}
+.desk-accounts .page-head{align-items:center}
+.desk-accounts .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:9px 16px}
+.desk-accounts .btn-ghost{padding:8px 13px;border:1px solid var(--hairline-strong);color:var(--fg)}
+.desk-accounts .btn-sm{font-size:11px;padding:5px 11px}
+.desk-accounts .icon-btn{color:var(--fg-muted)}
+.desk-accounts .switch{flex:none;border:1px solid var(--hairline-strong)}
+.desk-accounts .switch[aria-checked="false"]{background:var(--hairline)}
+.desk-accounts .overview{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:16px}
+.desk-accounts .overview .card{padding:19px 21px}
+.desk-accounts .usage{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:18px;padding-top:4px}
+.desk-accounts .big-num{font:600 38px/43px var(--font-mono);color:var(--amber)}
+.desk-accounts .chart{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;position:relative}
+.desk-accounts .chart::before{content:"";position:absolute;inset:0 0 23px;border-block:1px solid var(--hairline);background:linear-gradient(transparent 49%,var(--hairline) 49%,var(--hairline) 50%,transparent 50%)}
+.desk-accounts .day{display:flex;flex-direction:column;align-items:center;position:relative;gap:7px;outline-offset:0}
+.desk-accounts .column{display:flex;align-items:flex-end;justify-content:center;height:92px;width:100%}
+.desk-accounts .column>div{width:min(68%,28px);border-radius:5px 5px 2px 2px;box-shadow:var(--specular);transform-origin:bottom;animation:accountBar .65s ease-out both}
+@keyframes accountBar{from{transform:scaleY(0)}}
+.desk-accounts .day:hover .column>div,.desk-accounts .day:focus-visible .column>div{outline:2px solid var(--hairline-strong);outline-offset:2px}
+.desk-accounts .day .readout{position:absolute;bottom:calc(100% - 13px);padding:2px 5px;border-radius:5px;background:var(--rail);color:var(--fg);opacity:0}
+.desk-accounts .day:hover .readout,.desk-accounts .day:focus-visible .readout{opacity:1}
+.desk-accounts .advice{justify-content:space-between}
+.desk-accounts .advice .body{font-size:14px;line-height:21px;text-wrap:pretty}
+.desk-accounts .advice .btn-ghost{border-color:transparent;color:var(--fg-muted)}
+.desk-accounts .legend{gap:16px;font-size:11px}
+.desk-accounts .accounts{display:grid;gap:14px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.desk-accounts .account{grid-column:span 2;display:flex;flex-direction:column;gap:15px;position:relative;padding:17px 19px}
+.desk-accounts .account.double{grid-column:span 3}
+.desk-accounts .account:only-child{grid-column:1/-1}
+.desk-accounts .account[data-open="true"]{z-index:5}
+.desk-accounts .account h3{overflow-wrap:anywhere}
+.desk-accounts .meters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:15px 25px;align-items:end;flex:1}
+.desk-accounts .meter{gap:8px}
+.desk-accounts .meter b{font:600 16px/22px var(--font-mono);letter-spacing:-.03em}
+.desk-accounts .menu{right:12px;top:50px}
+.desk-accounts .menu button{padding:8px 10px;justify-content:flex-start}
+.desk-accounts .menu .danger{color:var(--rose)}
+.desk-accounts .rest{font-size:11px;color:var(--fg-muted);gap:6px}
+.desk-accounts .scrim{align-items:center;padding:16px 0}
+.desk-accounts .dialog{width:580px;max-height:100%;gap:20px;padding:24px}
+.desk-accounts .seg{flex-wrap:wrap;border-radius:var(--radius-xl);padding:4px;gap:2px}
+.desk-accounts .seg button{flex:1 0 auto;padding:7px 10px;border-radius:var(--radius-lg)}
+.desk-accounts .dialog .field{font-size:13px;padding:10px 12px;color:var(--fg)}
+@container (max-width:1020px){
+  .desk-accounts .overview{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+  .desk-accounts .overview .card,.desk-accounts .account{padding:16px}
+  .desk-accounts .accounts .account{grid-column:span 3}
+  .desk-accounts .accounts .account:last-child:nth-child(odd){grid-column:1/-1}
+  .desk-accounts .usage{gap:10px}
+}
+@container (max-width:780px){
+  .desk-accounts .page{padding:20px 16px}
+  .desk-accounts .overview{grid-template-columns:minmax(0,1fr)}
+  .desk-accounts .accounts .account{grid-column:1/-1}
+  .desk-accounts .legend{gap:10px}
+}
+@container (max-width:470px){
+  .desk-accounts .usage{grid-template-columns:minmax(0,1fr)}
+  .desk-accounts .usage .stat{flex-direction:row;align-items:center;gap:12px}
+  .desk-accounts .advice .row{flex-wrap:wrap}
+  .desk-accounts .account{padding:14px}
+  .desk-accounts .avatar-name{flex-wrap:wrap}
+}

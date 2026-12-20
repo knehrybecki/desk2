@@ -1,0 +1,116 @@
+import type { Layout, SessionInfo } from "@desk2/protocol";
+
+type SessionSpec = Pick<SessionInfo, "path" | "agent" | "instance">;
+
+/** Same bare-path key as classic Desk for the main Claude session. */
+export function legacySessionKey(session: SessionSpec): string {
+  return session.agent === "claude" && session.instance === 0
+    ? session.path
+    : `${session.agent}#${session.instance}:${session.path}`;
+}
+
+type StoredSession = SessionSpec & { account?: string };
+type KnownSession = Pick<SessionInfo, "path"> & Partial<Pick<SessionInfo, "agent" | "instance" | "account">>;
+
+export function storedSessionKey(session: StoredSession): string {
+  const account = session.account;
+  return account && account !== `${session.agent}-default`
+    ? `account:${JSON.stringify([session.path, session.agent, session.instance, account])}`
+    : legacySessionKey(session);
+}
+
+function absolute(path: string): boolean {
+  return path.startsWith("/") || /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\\\");
+}
+
+export function parseStoredSession(key: string): StoredSession | null {
+  if (key.startsWith("account:")) {
+    try {
+      const row: unknown = JSON.parse(key.slice("account:".length));
+      if (
+        Array.isArray(row) && row.length === 4 && typeof row[0] === "string" && absolute(row[0]) &&
+        typeof row[1] === "string" && /^[a-z0-9][a-z0-9_-]*$/i.test(row[1]) &&
+        Number.isSafeInteger(row[2]) && row[2] >= 0 && row[2] <= 0xffffffff &&
+        typeof row[3] === "string" && row[3] !== ""
+      ) {
+        return { path: row[0], agent: row[1], instance: row[2], account: row[3] };
+      }
+    } catch { /* malformed preference */ }
+    return null;
+  }
+  if (absolute(key)) return { path: key, agent: "claude", instance: 0 };
+  const old = /^([a-z0-9][a-z0-9_-]*)#(\d+):(.+)$/i.exec(key);
+  if (!old || !absolute(old[3])) return null;
+  const instance = Number(old[2]);
+  return Number.isSafeInteger(instance) && instance <= 0xffffffff
+    ? { agent: old[1], instance, path: old[3] }
+    : null;
+}
+
+function accountOf(session: StoredSession): string | undefined {
+  return session.account || (["claude", "codex", "gemini"].includes(session.agent) ? `${session.agent}-default` : undefined);
+}
+
+export function restoreAccount(session: StoredSession, layout?: Pick<Layout, "tileAccounts" | "projectAccounts">): string | undefined {
+  return session.account || (session.agent === "claude"
+    ? layout?.tileAccounts?.[legacySessionKey(session)] || layout?.projectAccounts?.[session.path]
+    : undefined) || accountOf(session);
+}
+
+export function startupKeys(layout: Pick<Layout, "lanes" | "autostart">): string[] {
+  return [...new Set([...layout.lanes.flat(), ...layout.autostart])].filter((key) => parseStoredSession(key) !== null);
+}
+
+export function startupSessionExists(
+  key: string, layout: Pick<Layout, "lanes" | "tileAccounts" | "projectAccounts">, live: readonly KnownSession[],
+): boolean {
+  const wanted = parseStoredSession(key);
+  if (!wanted) return true;
+  // A new bare-path autostart entry means "the project", not "add Claude
+  // next to another running session". A saved tab or an old typed autostart
+  // entry means this exact agent/account/instance.
+  const mappedAccount = wanted.agent === "claude" && (layout.tileAccounts?.[legacySessionKey(wanted)] || layout.projectAccounts?.[wanted.path]);
+  const account = restoreAccount(wanted, layout);
+  const anyForPath = !mappedAccount && key === wanted.path && !layout.lanes.some((lane) => lane.includes(key));
+  return live.some((s) => s.path === wanted.path && (anyForPath || (
+    s.agent === wanted.agent && s.instance === wanted.instance &&
+    (s.account || `${s.agent}-default`) === account &&
+    (!wanted.account || s.account === wanted.account)
+  )));
+}
+
+export function rememberTile(layout: Layout, session: SessionInfo, open: boolean, command?: string, oldSlug = session.slug): Partial<Layout> {
+  const key = storedSessionKey(session);
+  const legacy = legacySessionKey(session);
+  const mapped = session.agent === "claude" && restoreAccount({ ...session, account: undefined }, layout) === accountOf(session);
+  const existing = layout.lanes.map((lane) => lane.map((value) => mapped && value === legacy ? key : value));
+  const position = existing.findIndex((lane) => lane.includes(key));
+  const lanes = open
+    ? position >= 0 ? existing : [[...(existing[0] ?? []), key], ...existing.slice(1)]
+    : existing.map((lane) => lane.filter((value) => value !== key));
+  const hidden = new Set(layout.hiddenSessionSlugs ?? []);
+  if (open) {
+    hidden.delete(oldSlug);
+    hidden.delete(session.slug);
+  } else {
+    hidden.add(oldSlug);
+  }
+  return {
+    lanes,
+    hiddenSessionSlugs: [...hidden],
+    ...(command && session.agent === "run" ? { runs: { ...layout.runs, [key]: command } } : {}),
+  };
+}
+
+/** Reattach a live session, or ask the backend to resume the same identity if it ended. */
+export async function reopenTile(
+  slug: string,
+  saved: SessionInfo | undefined,
+  live: readonly SessionInfo[],
+  open: (session: SessionInfo) => Promise<string>,
+): Promise<string> {
+  const found = live.find((session) => session.slug === slug);
+  if (found) return found.slug;
+  if (!saved) throw new Error(`Session ${slug} is no longer available`);
+  return open(saved);
+}

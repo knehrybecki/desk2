@@ -1,0 +1,7 @@
+/* Verbatim from Artboard-k8x5.dc.html <style> */
+
+.news-dlg { width: 560px; }
+.news-list { gap: 0; margin-top: 4px; }
+.news-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hairline); }
+.lock-face { display: flex; align-items: center; gap: 10px; color: #A1A1AA; font-size: 13px; max-width: 380px; text-align: left; }
+.lock-face-ring { flex: none; width: 26px; height: 26px; border-radius: 9999px; border: 2px solid #34D399; box-shadow: 0 0 0 5px rgba(52,211,153,.15); }

@@ -1,0 +1,82 @@
+import type { McpActionDecision, McpActionLogEntry, McpStatus } from "@desk2/protocol";
+
+export interface McpLogRowView {
+  id: string;
+  time: string;
+  agent: string;
+  session: string;
+  tool: string;
+  argsSummary: string;
+  decisionText: string;
+  decisionTone: string;
+  result: string;
+  resultTone: string;
+}
+
+const DECISION_LABEL: Record<McpActionDecision, string> = {
+  approved: "Zatwierdzono",
+  denied: "Odrzucono",
+  timeout: "Upłynął czas",
+  blocked: "Zablokowano",
+  limitExceeded: "Limit dzienny",
+};
+
+export function formatMcpTime(tsMs: number): string {
+  const d = new Date(tsMs);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function formatMcpDecision(
+  entry: Pick<McpActionLogEntry, "decision" | "decidedBy">,
+  tr: (text: string) => string = (s) => s,
+): { text: string; tone: string } {
+  const base = tr(DECISION_LABEL[entry.decision] ?? entry.decision);
+  const text = entry.decidedBy ? `${base} (${entry.decidedBy})` : base;
+  const tone =
+    entry.decision === "approved"
+      ? "badge--emerald"
+      : entry.decision === "denied" || entry.decision === "blocked" || entry.decision === "limitExceeded"
+        ? "t-rose"
+        : "t-amber";
+  return { text, tone };
+}
+
+export function mcpLogRows(
+  entries: McpActionLogEntry[],
+  tr: (text: string) => string = (s) => s,
+): McpLogRowView[] {
+  return entries.map((entry) => {
+    const decision = formatMcpDecision(entry, tr);
+    return {
+      id: entry.id,
+      time: formatMcpTime(entry.tsMs),
+      agent: entry.agent,
+      session: entry.session,
+      tool: `desk.${entry.tool}`,
+      argsSummary: entry.argsSummary,
+      decisionText: decision.text,
+      decisionTone: decision.tone,
+      result: entry.result,
+      resultTone: entry.ok ? "t-emerald" : "t-rose",
+    };
+  });
+}
+
+export function totalMcpReads(status: Pick<McpStatus, "readCounts"> | null | undefined): number {
+  if (!status?.readCounts) return 0;
+  return Object.values(status.readCounts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+}
+
+export function formatMcpTodayUsage(
+  status: Pick<McpStatus, "todayCounts" | "dailyLimit"> | null | undefined,
+  dailyLimit: number,
+): string {
+  const counts = status?.todayCounts ?? {};
+  const entries = Object.entries(counts).filter(([, n]) => n > 0);
+  if (entries.length === 0) return "";
+  const lim = status?.dailyLimit ?? dailyLimit;
+  return entries.map(([agent, count]) => `${agent}: ${count}/${lim}`).join(" · ");
+}

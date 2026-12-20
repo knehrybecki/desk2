@@ -1,0 +1,1691 @@
+// @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
+import { DCLogic } from "@/dc/logic";
+import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
+import { hasDeskModifier } from "@/lib/platform";
+import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
+import { answerFrameApproval, frameApproval, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+
+const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
+const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
+const IC_SPIN = 'M21 12a9 9 0 1 1-6.219-8.56';
+const IC_CHECK = 'm5 12 4 4L19 6';
+const IC_DOT = 'M12 12m-4 0a4 4 0 1 0 8 0a4 4 0 1 0-8 0';
+const IC_CHEV_DOWN = 'm6 9 6 6 6-6';
+const IC_CHEV_RIGHT = 'm9 18 6-6-6-6';
+const IC_CHEV_UP = 'm18 15-6-6-6 6';
+const IC_VIEW_GRID = 'M3 3h7v10H3zM14 3h7v6h-7zM14 13h7v8h-7zM3 17h7v4H3z';
+const IC_VIEW_FULL = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7';
+const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM14 3v18';
+const IC_LAY_STACK = 'M3 4h18v7H3zM3 13h18v7H3z';
+const IC_LAY_ROW = 'M3 4h8v16H3zM13 4h8v16h-8z';
+const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 5v4';
+const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
+
+const HOSTS = [
+  { id: 'local', name: 'Ten Mac', detail: '', icon: IC_LAPTOP },
+  { id: 'mini', name: 'mac-mini', detail: 'mac-mini.local', icon: IC_SERVER }
+];
+
+const WT_HOST_OPTS = [
+  { id: 'local', label: 'Ten komputer (lokalnie)', hostId: 'local' }
+];
+
+const WT_AGENTS = [
+  { id: 'claude', label: 'Claude Code', model: 'Claude Opus' },
+  { id: 'codex', label: 'Codex', model: 'Codex' },
+  { id: 'gemini', label: 'Gemini', model: 'Gemini' },
+  { id: 'shell', label: 'Tylko shell', model: 'shell' }
+];
+
+const PERMISSIONS = ['Tylko czytanie', 'Pyta o zgodę', 'YOLO'];
+const MODEL_CYCLE = [
+  { short: 'Opus', full: 'Claude Opus' },
+  { short: 'Sonnet', full: 'Claude Sonnet' },
+  { short: 'Codex', full: 'Codex' },
+  { short: 'Gemini', full: 'Gemini' }
+];
+
+const BLANK_SESSION = {
+  view: 'term', draft: '', permIdx: 2, modelIdx: 0, isWorker: false, taskOpen: false, metaOpen: false,
+  request: '', report: '', duration: '', readFile: '', file: '', workers: [], logs: [], replies: []
+};
+
+function fmtElapsed(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? 'Pracuje ' + m + ' min ' + String(r).padStart(2, '0') + ' s' : 'Pracuje ' + r + ' s';
+}
+
+function parseMdBlocks(md) {
+  const out = [];
+  const lines = String(md || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i].trim();
+    if (!raw) continue;
+    if (raw.startsWith('## ')) out.push({ isH1: false, isH2: true, isP: false, isLi: false, text: raw.slice(3) });
+    else if (raw.startsWith('# ')) out.push({ isH1: true, isH2: false, isP: false, isLi: false, text: raw.slice(2) });
+    else if (raw.startsWith('- ')) out.push({ isH1: false, isH2: false, isP: false, isLi: true, text: raw.slice(2) });
+    else out.push({ isH1: false, isH2: false, isP: true, isLi: false, text: raw });
+  }
+  return out;
+}
+
+function parseCsv(csv, sep = ',') {
+  const rows = parseDelimitedRows(String(csv || ''), sep);
+  if (!rows.length) return { headers: [], rows: [] };
+  return {
+    headers: rows[0].map((c) => ({ val: c.text })),
+    rows: rows.slice(1).map((r) => ({ cells: r.map((c) => ({ val: c.text })) }))
+  };
+}
+
+function isReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function statusMeta(st) {
+  if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
+  if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
+  return { icon: IC_CHECK, stateText: 'bezczynny', working: false, badge: 'badge se-status', dot: 'dot' };
+}
+
+function treeStatusMeta(st) {
+  if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
+  if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
+  return { icon: IC_CHECK, stateText: 'gotowe', working: false };
+}
+
+export class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const startMode = props && props.req && (props.req.mode === 'full' || props.req.mode === 'preview') ? props.req.mode : (props && props.req && props.req.mode === 'grid' && props.req.n ? 'grid' : 'full');
+    this.state = {
+      mode: startMode,
+      barMenu: false,
+      layout: 'stack',
+      font: Math.max(10, Math.min(18, (props && props.fontSize) || 12)),
+      showTree: true,
+      drawer: false,
+      split: false,
+      pairA: null,
+      pairB: null,
+      reflow: false,
+      tick: 0,
+      hostOpen: { local: true },
+      projOpen: {},
+      projects: [],
+      sessions: [],
+      focusedProj: null,
+      focusedSess: null,
+      activeTabByProj: {},
+      branchList: {},
+      closedStack: [],
+      renamingId: null,
+      rename: '',
+      branchMenuId: null,
+      moreMenuId: null,
+      killTargetId: null,
+      // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
+      killTargetSess: null,
+      previewKind: 'page',
+      previewUrl: 'http://localhost:5173',
+      previewAddr: 'http://localhost:5173',
+      addrHistory: ['http://localhost:5173'],
+      addrIdx: 0,
+      previewWide: false,
+      pvEdit: false,
+      pvDraft: '',
+      pvFiles: [],
+      pvFilesProj: '',
+      pvProjectPath: '',
+      pvRelPath: '',
+      pvAbsPath: '',
+      pvText: '',
+      pvLoading: false,
+      pvError: '',
+      pvSaving: false,
+      wtModal: false,
+      wtBusy: false,
+      wtProj: '',
+      wtHost: 'local',
+      wtSource: 'branch',
+      wtQuery: '',
+      wtAgent: 'claude',
+      wtAdv: false,
+      wtBase: '',
+      wtAnother: false,
+      askOpen: {},
+      localToast: null
+    };
+    this.timers = [];
+    this.alive = true;
+    this.pvSeq = 0;
+    this.pvListSeq = 0;
+    this.pvSavingKeys = new Set();
+    this.pvLoadingProj = '';
+    this.lastNativeKey = '';
+    this.streamIdx = {};
+    this.streamTurn = 0;
+    this.seq = 1;
+    this.toastSeq = 0;
+    this.rootEl = null;
+    this.syncedModel = null;
+    this.syncedActiveSlug = null;
+    this.restoring = false;
+    this.previewReturn = { mode: startMode === 'preview' ? 'full' : startMode, split: false };
+  }
+
+  componentDidMount() {
+    // React StrictMode unmounts and remounts the same controller instance in dev.
+    this.alive = true;
+    this.props.bindShortcutRef?.((id) => this.runShortcutAction(id));
+    if (isReducedMotion()) return;
+    this.timers.push(setInterval(() => this.setState((s) => ({ tick: s.tick + 1 })), 1000));
+  }
+
+  componentDidUpdate(prevProps) {
+    const r = this.props.req;
+    const pr = prevProps && prevProps.req;
+    if (r && r.n !== undefined && (!pr || r.n !== pr.n)) {
+      const mode = r.mode === 'full' || r.mode === 'preview' ? r.mode : 'grid';
+      this.setState({ mode, split: mode === 'full' ? this.state.split : false, branchMenuId: null, moreMenuId: null });
+    }
+    if (this.state.mode === 'preview') {
+      const proj = this.activePreviewProject();
+      if (proj && this.state.pvFilesProj !== proj.path && this.pvLoadingProj !== proj.path) {
+        void this.loadPreviewFiles(proj.path, this.state.previewKind);
+      }
+    }
+    this.syncNativePreview();
+  }
+
+  componentWillUnmount() {
+    this.alive = false;
+    this.pvLoadingProj = '';
+    this.lastNativeKey = '';
+    this.props.bindShortcutRef?.(null);
+    this.props.actions?.closeNativePreview?.();
+    this.timers.forEach((id) => {
+      clearTimeout(id);
+      clearInterval(id);
+    });
+    this.timers = [];
+  }
+
+  later(fn, ms) {
+    const id = setTimeout(fn, ms);
+    this.timers.push(id);
+    return id;
+  }
+
+  notify(text, actLabel, run) {
+    const toast = this.props.toast;
+    if (typeof toast === 'function') {
+      toast(text, actLabel, run);
+      return;
+    }
+    const id = ++this.toastSeq;
+    this.setState({ localToast: { id, text, actLabel: actLabel || '', run: run || null } });
+    this.later(() => {
+      this.setState((s) => (s.localToast && s.localToast.id === id ? { localToast: null } : null));
+    }, 4500);
+  }
+
+  goTo(screen, fallback) {
+    const go = this.props.go;
+    if (typeof go === 'function') go(screen);
+    else this.notify(fallback || ('Nawigacja → ' + screen + ' (dostępne w pełnej aplikacji).'));
+  }
+
+  /** Mirrors the real sessions/projects (props.model) into the mockup's state, keeping UI-only fields. */
+  sync() {
+    const model = this.props.model;
+    const active = this.props.activeSlug;
+    const externalFocus = active !== this.syncedActiveSlug;
+    if (!model || (model === this.syncedModel && !externalFocus)) return;
+    this.syncedModel = model;
+    this.syncedActiveSlug = active;
+    const prevP = new Map(this.state.projects.map((p) => [p.id, p]));
+    const prevS = new Map(this.state.sessions.map((x) => [x.id, x]));
+    const projects = model.projects.map((p) => {
+      const o = prevP.get(p.id);
+      return { ...p, collapsed: o ? o.collapsed : false, weight: o ? o.weight : p.weight, branches: o ? o.branches : [] };
+    });
+    const startView = /[?&]view=chat/.test(window.location.hash) ? 'chat' : BLANK_SESSION.view; // view=chat: parity hook
+    const sessions = model.sessions.map((x) => ({ ...BLANK_SESSION, view: startView, ...(prevS.get(x.id) || {}), ...x }));
+    const requested = sessions.find((x) => x.slug === active);
+    const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
+    const live = projects.find((p) => p.inGrid && !p.empty);
+    if (externalFocus && requested) {
+      const target = projects.find((p) => p.id === requested.projId);
+      if (target) target.collapsed = false;
+    }
+    this.state = {
+      ...this.state, projects, sessions, focusedSess: fs?.id ?? null,
+      focusedProj: fs?.projId ?? live?.id ?? null,
+      activeTabByProj: fs ? { ...this.state.activeTabByProj, [fs.projId]: fs.id } : this.state.activeTabByProj,
+    };
+  }
+
+  triggerReflow() {
+    this.setState((s) => {
+      const projects = s.projects.map((p, i) => ({
+        ...p,
+        weight: p.approvalPending ? 1.35 : p.empty ? 0.85 : (i % 2 === 0 ? 1.05 : 1)
+      }));
+      return { reflow: true, projects };
+    });
+    this.notify('Ułożono kafelki.');
+    if (!isReducedMotion()) {
+      this.later(() => this.setState({ reflow: false }), 400);
+    } else {
+      this.setState({ reflow: false });
+    }
+  }
+
+  setFont(n) {
+    this.setState({ font: n });
+    if (this.props.actions) this.props.actions.setFont(n);
+  }
+
+  focusSession(sessId) {
+    const s = this.state;
+    const sess = s.sessions.find((x) => x.id === sessId);
+    if (!sess) return;
+    if (this.props.actions) this.props.actions.focus(sess.slug);
+    this.setState((prev) => ({
+      ...(prev.split && prev.mode === 'full' && sess.id !== prev.pairA && sess.id !== prev.pairB
+        ? (prev.focusedSess === prev.pairB ? { pairB: sess.id } : { pairA: sess.id }) : {}),
+      focusedSess: sess.id,
+      focusedProj: sess.projId,
+      drawer: false,
+      activeTabByProj: { ...prev.activeTabByProj, [sess.projId]: sess.id },
+      projects: prev.projects.map((p) => (p.id === sess.projId ? { ...p, inGrid: true, empty: false, collapsed: false } : p))
+    }));
+  }
+
+  reopenProject(projId) {
+    const proj = this.state.projects.find((p) => p.id === projId);
+    if (!proj) return;
+    const existing = this.state.sessions.find((x) => x.projId === projId);
+    if (existing) { this.focusSession(existing.id); return; }
+    this.props.actions.reopen(proj.path)
+      .then(() => this.notify(this.tr('Otwarto ponownie {name}.', { name: proj.name })))
+      .catch((e) => this.notify(String(e)));
+  }
+
+  addSecondSession() {
+    const s = this.state;
+    const proj = s.projects.find((p) => p.id === s.focusedProj && p.inGrid && !p.empty) || s.projects.find((p) => p.inGrid && !p.empty);
+    if (!proj) return;
+    const cur = s.sessions.find((x) => x.id === s.focusedSess && x.projId === proj.id);
+    this.props.actions.open(proj.path, cur ? cur.agent : 'claude')
+      .then(() => this.notify(this.tr('Dodano drugą sesję w {name}.', { name: proj.name })))
+      .catch((e) => this.notify(String(e)));
+  }
+
+  addShellTile() {
+    const s = this.state;
+    const sess = s.sessions.find((x) => x.id === s.focusedSess);
+    const path = sess?.wtId || this.props.home;
+    if (!path) return;
+    this.props.actions.open(path, 'shell')
+      .then(() => this.notify(this.tr('Dodano nowy kafelek terminala.')))
+      .catch((e) => this.notify(String(e)));
+  }
+
+  closeTile(projId) {
+    const s = this.state;
+    const proj = s.projects.find((p) => p.id === projId);
+    if (!proj) return;
+    const slugs = s.sessions.filter((x) => x.projId === projId).map((x) => x.slug);
+    slugs.forEach((slug) => this.props.actions.closeTile(slug));
+    this.setState({ closedStack: [...s.closedStack, { projId, name: proj.name, slugs }], branchMenuId: null, moreMenuId: null });
+    this.notify(this.tr('Zamknięto kafelek. ⌘⇧T przywraca'), this.tr('Przywróć'), () => this.restoreTile());
+  }
+
+  /** Close one session, whether from the shortcut or the tab's ×. */
+  closeSession(sess) {
+    const s = this.state;
+    const proj = s.projects.find((p) => p.id === sess.projId);
+    if (!proj) return;
+    if (s.sessions.filter((x) => x.projId === sess.projId).length === 1) { this.closeTile(proj.id); return; }
+    this.props.actions.closeTile(sess.slug);
+    const name = proj.name + ' · ' + sess.title;
+    this.setState({ closedStack: [...s.closedStack, { projId: proj.id, name, slugs: [sess.slug] }], branchMenuId: null, moreMenuId: null });
+    this.notify(this.tr('Zamknięto kartę {name}. ⌘⇧T przywraca', { name: sess.title }), this.tr('Przywróć'), () => this.restoreTile());
+  }
+
+  closeFocused() {
+    const s = this.state;
+    const sess = s.sessions.find((x) => x.id === s.focusedSess && x.projId === s.focusedProj);
+    if (sess) this.closeSession(sess);
+  }
+
+  async restoreTile() {
+    if (this.restoring) return;
+    const last = this.state.closedStack.at(-1);
+    this.restoring = true;
+    try {
+      if (!last) {
+        await this.props.actions.restoreLatestTile?.();
+        return;
+      }
+      await this.props.actions.restoreTiles(last.slugs);
+      this.setState((s) => ({ closedStack: s.closedStack.filter((item) => item !== last) }));
+      this.notify(this.tr('Przywrócono kafelek {name}.', { name: last.name }));
+    } catch (e) {
+      this.notify(String(e));
+    } finally {
+      this.restoring = false;
+    }
+  }
+
+  confirmKill() {
+    const s = this.state;
+    const proj = s.projects.find((p) => p.id === s.killTargetId);
+    if (!proj) { this.setState({ killTargetId: null, killTargetSess: null }); return; }
+    const one = s.killTargetSess ? s.sessions.find((x) => x.id === s.killTargetSess && x.projId === proj.id) : null;
+    this.setState({ killTargetId: null, killTargetSess: null, branchMenuId: null, moreMenuId: null });
+    if (s.killTargetSess && !one) return; // the selected tab vanished; never fall back to killing the whole project
+    const targets = one ? [one] : s.sessions.filter((x) => x.projId === proj.id);
+    const name = one ? proj.name + ' · ' + one.title : proj.name;
+    Promise.all(targets.map((x) => this.props.actions.kill(x.slug)))
+      .then(() => this.notify(this.tr('Zabito sesję {name}.', { name })))
+      .catch((e) => this.notify(String(e)));
+  }
+
+  submitDraft() {}
+
+  /** Answers the request a frame's approval bar displays (its tile and request id); the mock migration prompt has no backend. */
+  answerFrame(approval, allow) {
+    if (!answerFrameApproval(approval, allow, this.props.actions.chatAnswer)) {
+      this.notify(this.tr('Odpowiedz na prośbę o zgodę w terminalu sesji.'));
+    }
+  }
+
+  activePreviewProject() {
+    const s = this.state;
+    const sess = s.sessions.find((x) => x.id === s.focusedSess);
+    if (sess) {
+      const p = s.projects.find((pr) => pr.id === sess.projId);
+      if (p) return { path: sess.wtId || p.path, name: p.name };
+    }
+    const p = s.projects.find((pr) => pr.id === s.focusedProj) || s.projects[0];
+    return p ? { path: p.path, name: p.name } : null;
+  }
+
+  previewKindForPath(rel) {
+    const kind = classifyFile(rel);
+    if (kind === 'markdown') return 'md';
+    if (kind === 'csv' || kind === 'tsv') return 'csv';
+    if (kind === 'image') return 'img';
+    return 'code';
+  }
+
+  hideNativeNow() {
+    if (this.lastNativeKey !== '') {
+      this.lastNativeKey = '';
+      this.props.actions?.hideNativePreview?.();
+    }
+  }
+
+  pushPreviewHistory(url, kind) {
+    this.setState((prev) => {
+      const nextHist = prev.addrHistory.slice(0, prev.addrIdx + 1);
+      if (nextHist[nextHist.length - 1] !== url) nextHist.push(url);
+      return {
+        mode: 'preview',
+        previewUrl: url,
+        previewAddr: url,
+        previewKind: kind,
+        pvEdit: false,
+        addrHistory: nextHist,
+        addrIdx: nextHist.length - 1
+      };
+    });
+  }
+
+  enterPreview() {
+    if (this.state.mode !== 'preview') this.previewReturn = { mode: this.state.mode, split: this.state.split };
+    this.setState({ mode: 'preview', split: false });
+    const proj = this.activePreviewProject();
+    if (proj && this.state.pvFilesProj !== proj.path && this.pvLoadingProj !== proj.path) {
+      void this.loadPreviewFiles(proj.path, this.state.previewKind);
+    }
+  }
+
+  async loadPreviewFiles(projPath, wantedKind, explicitRel) {
+    if (!this.props.actions?.listFiles) return;
+    const seq = ++this.pvListSeq;
+    this.pvLoadingProj = projPath;
+    const loadingNow = this.state.previewKind !== 'page';
+    if (loadingNow) this.hideNativeNow();
+    // Do not set pvFilesProj until the listing resolves so tab switches wait for it instead of reading [].
+    this.setState({ pvFiles: [], pvLoading: loadingNow, pvError: '' });
+    try {
+      const files = await this.props.actions.listFiles(projPath);
+      if (!this.alive || seq !== this.pvListSeq) return;
+      this.pvLoadingProj = '';
+      this.setState({ pvFiles: files, pvFilesProj: projPath });
+      // Read the live tab kind (the user may have switched from Page to Markdown while listing).
+      const activeKind = this.state.previewKind;
+      if (explicitRel) {
+        await this.loadPreviewFile(projPath, explicitRel, wantedKind);
+      } else if (activeKind && activeKind !== 'page') {
+        const picked = pickPreviewFile(files, activeKind);
+        if (picked) {
+          await this.loadPreviewFile(projPath, picked, activeKind);
+        } else {
+          this.hideNativeNow();
+          this.setState({ pvRelPath: '', pvAbsPath: '', pvText: '', pvProjectPath: projPath, pvLoading: false, pvError: '' });
+        }
+      } else {
+        this.setState({ pvLoading: false });
+      }
+    } catch (e) {
+      if (!this.alive || seq !== this.pvListSeq) return;
+      this.pvLoadingProj = '';
+      // A failed file listing must not hide the live web preview in Page mode.
+      const needsFiles = Boolean(explicitRel) || this.state.previewKind !== 'page';
+      // Mark pvFilesProj so componentDidUpdate does not spin retrying; reload retries explicitly.
+      this.setState({
+        pvFilesProj: projPath,
+        pvLoading: false,
+        ...(needsFiles ? { pvError: String(e) } : {})
+      });
+    }
+  }
+
+  async loadPreviewFile(projPath, rel, forcedKind, recordHistory = true) {
+    const kind = forcedKind || this.previewKindForPath(rel);
+    if (recordHistory) this.pushPreviewHistory(rel, kind);
+    else this.setState({ mode: 'preview', previewUrl: rel, previewAddr: rel, previewKind: kind, pvEdit: false });
+
+    const native = kind === 'img' || isNativePreviewKind(classifyFile(rel));
+    if (native) {
+      this.pvSeq += 1;
+      const saveKey = `${projPath}\0${rel}`;
+      this.setState({ pvProjectPath: projPath, pvRelPath: rel, pvAbsPath: '', pvText: '', pvLoading: false, pvError: '', pvSaving: this.pvSavingKeys.has(saveKey) });
+      return;
+    }
+    if (!this.props.actions?.readProjectFile) return;
+    this.hideNativeNow();
+    const seq = ++this.pvSeq;
+    const saveKey = `${projPath}\0${rel}`;
+    this.setState({ pvProjectPath: projPath, pvRelPath: rel, pvAbsPath: '', pvText: '', pvLoading: true, pvError: '', pvSaving: this.pvSavingKeys.has(saveKey) });
+    try {
+      const res = await this.props.actions.readProjectFile(projPath, rel);
+      if (!this.alive || seq !== this.pvSeq) return;
+      this.setState({ pvLoading: false, pvAbsPath: res.absPath, pvText: res.text, pvError: '' });
+    } catch (e) {
+      if (!this.alive || seq !== this.pvSeq) return;
+      this.setState({ pvLoading: false, pvAbsPath: '', pvText: '', pvError: String(e) });
+    }
+  }
+
+  selectPreviewKind(kind) {
+    const proj = this.activePreviewProject();
+    if (kind === 'page') {
+      this.pvSeq += 1;
+      const lastUrl = [...this.state.addrHistory].reverse().find((u) => /^https?:\/\//i.test(u)) || 'http://localhost:5173';
+      this.openPreviewWithUrl(lastUrl, 'page', true);
+      return;
+    }
+    this.pvSeq += 1;
+    this.hideNativeNow();
+    this.setState({ mode: 'preview', previewKind: kind, pvEdit: false, pvError: '' });
+    if (!proj) {
+      this.setState({ pvRelPath: '', pvAbsPath: '', pvText: '', pvLoading: false, pvSaving: false });
+      return;
+    }
+    // Wait for an in-flight listing for this project instead of reporting empty or starting a duplicate fetch.
+    if (this.pvLoadingProj === proj.path) {
+      this.setState({ pvLoading: true, pvRelPath: '', pvAbsPath: '', pvText: '' });
+      return;
+    }
+    if (this.state.pvFilesProj !== proj.path) {
+      void this.loadPreviewFiles(proj.path, kind);
+      return;
+    }
+    const picked = pickPreviewFile(this.state.pvFiles, kind);
+    if (picked) {
+      void this.loadPreviewFile(proj.path, picked, kind);
+    } else {
+      this.hideNativeNow();
+      this.setState({ pvProjectPath: proj.path, pvRelPath: '', pvAbsPath: '', pvText: '', pvLoading: false, pvError: '', pvSaving: false });
+    }
+  }
+
+  syncNativePreview() {
+    const actions = this.props.actions;
+    if (!actions || !this.props.isTauri) return;
+    const s = this.state;
+    const blocked = !!this.props.overlayOpen || s.wtModal || s.killTargetId || s.barMenu || s.branchMenuId || s.moreMenuId;
+    const isPage = s.previewKind === 'page';
+    const isNativeFile = !isPage && !!s.pvRelPath && !!s.pvProjectPath && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
+    const shouldShow = s.mode === 'preview' && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && (isPage || isNativeFile);
+
+    if (!shouldShow) {
+      this.hideNativeNow();
+      return;
+    }
+
+    if (isPage) {
+      const url = normalizePreviewUrl(s.previewUrl);
+      if (!url) {
+        this.hideNativeNow();
+        return;
+      }
+      const key = `url:${url}:${s.previewWide ? 1 : 0}`;
+      if (this.lastNativeKey === key) return;
+      const sameUrl = this.lastNativeKey.startsWith(`url:${url}:`);
+      this.lastNativeKey = key;
+      if (sameUrl) {
+        actions.updatePreviewBounds?.();
+        return;
+      }
+      actions.showNativeUrl?.(url).catch((e) => {
+        if (this.alive && this.lastNativeKey === key) {
+          this.lastNativeKey = '';
+          this.setState({ pvError: String(e) });
+        }
+      });
+      return;
+    }
+
+    const key = `file:${s.pvProjectPath}:${s.pvRelPath}:${s.previewWide ? 1 : 0}`;
+    if (this.lastNativeKey === key) return;
+    const sameFile = this.lastNativeKey.startsWith(`file:${s.pvProjectPath}:${s.pvRelPath}:`);
+    this.lastNativeKey = key;
+    if (sameFile) {
+      actions.updatePreviewBounds?.();
+      return;
+    }
+    actions.showNativeFile?.(s.pvProjectPath, s.pvRelPath).catch((e) => {
+      if (this.alive && this.lastNativeKey === key) {
+        this.lastNativeKey = '';
+        this.setState({ pvError: String(e) });
+      }
+    });
+  }
+
+  openPreviewWithUrl(url, kind, silent) {
+    const trimmed = String(url || '').trim() || 'http://localhost:5173';
+    const normalized = normalizePreviewUrl(trimmed);
+    const explicitHttp = /^https?:\/\//i.test(trimmed);
+    const nonHttpScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed) && !explicitHttp;
+    const isWeb = kind === 'page' || explicitHttp || (normalized !== null && !this.state.pvFiles.includes(trimmed));
+    if (isWeb || nonHttpScheme) {
+      if (!normalized) {
+        this.hideNativeNow();
+        this.setState({
+          mode: 'preview',
+          previewKind: 'page',
+          previewAddr: trimmed,
+          pvEdit: false,
+          pvLoading: false,
+          pvError: this.tr('Podaj poprawny adres URL.')
+        });
+        if (!silent) this.notify(this.tr('Podaj poprawny adres URL.'));
+        return;
+      }
+      this.setState({ pvError: '', pvLoading: false });
+      this.pushPreviewHistory(normalized, 'page');
+      if (!silent) this.notify('Podgląd: ' + normalized);
+      return;
+    }
+    const proj = this.activePreviewProject();
+    if (!proj) {
+      this.hideNativeNow();
+      this.setState({
+        mode: 'preview',
+        previewAddr: trimmed,
+        pvEdit: false,
+        pvLoading: false,
+        pvError: this.tr('Podaj poprawny adres URL.')
+      });
+      if (!silent) this.notify(this.tr('Podaj poprawny adres URL.'));
+      return;
+    }
+    this.setState({ previewAddr: trimmed });
+    void this.loadPreviewFile(proj.path, trimmed, kind);
+  }
+
+  async savePreviewFile() {
+    const s = this.state;
+    const rel = s.pvRelPath;
+    const projPath = s.pvProjectPath;
+    const draft = s.pvDraft;
+    const absPath = s.pvAbsPath || undefined;
+    if (!rel || !projPath || !this.props.actions?.saveProjectFile) return;
+    const saveKey = `${projPath}\0${rel}`;
+    if (this.pvSavingKeys.has(saveKey)) return;
+    const loadSeq = this.pvSeq;
+    this.pvSavingKeys.add(saveKey);
+    this.setState({ pvSaving: true });
+    try {
+      await this.props.actions.saveProjectFile(projPath, rel, absPath, draft);
+      this.pvSavingKeys.delete(saveKey);
+      if (!this.alive) return;
+      this.setState((cur) => {
+        const curKey = `${cur.pvProjectPath}\0${cur.pvRelPath}`;
+        const savingPatch = { pvSaving: this.pvSavingKeys.has(curKey) };
+        const sameFile = cur.pvProjectPath === projPath && cur.pvRelPath === rel && this.pvSeq === loadSeq;
+        if (!sameFile) return savingPatch;
+        // Preserve edits typed while the save was in flight; only exit edit mode if draft matches saved text.
+        return {
+          ...savingPatch,
+          pvText: draft,
+          pvEdit: cur.pvDraft === draft ? false : cur.pvEdit
+        };
+      });
+      this.notify(this.tr('Zapisano {path}.', { path: rel }));
+    } catch (e) {
+      this.pvSavingKeys.delete(saveKey);
+      if (!this.alive) return;
+      this.setState((cur) => ({ pvSaving: this.pvSavingKeys.has(`${cur.pvProjectPath}\0${cur.pvRelPath}`) }));
+      this.notify(String(e));
+    }
+  }
+
+  async createWorktree() {
+    const s = this.state;
+    if (s.wtBusy) return;
+    const proj = s.projects.find((p) => p.id === s.wtProj) || s.projects[0];
+    if (!proj) return;
+    if (s.wtHost !== 'local') {
+      this.notify(this.tr('Tworzenie worktree na zdalnym hoście nie jest jeszcze obsługiwane.'));
+      return;
+    }
+    const branchInput = worktreeBranchInput(s.wtQuery, s.wtSource);
+    if (!branchInput) {
+      this.notify(this.tr('Podaj nazwę gałęzi dla nowego worktree.'));
+      return;
+    }
+    const base = s.wtBase.trim() || undefined;
+    this.setState({ wtBusy: true });
+    try {
+      const created = await this.props.actions.createWorktree(proj.path, branchInput, base);
+      await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent);
+      if (!this.alive) return;
+      this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
+      this.notify(this.tr('Utworzono worktree {branch} i uruchomiono sesję w {name}.', { branch: created.branch, name: proj.name }));
+    } catch (e) {
+      if (!this.alive) return;
+      this.setState({ wtBusy: false });
+      this.notify(String(e));
+    }
+  }
+
+  roleAccessFor(proj) {
+    const path = proj ? proj.path : '';
+    const workflows = Array.isArray(this.props.workflows) ? this.props.workflows : [];
+    const status = this.props.workflowStatus || 'ready';
+    return resolveProjectRoleAccess(path, workflows, status);
+  }
+
+  openRole(role, proj) {
+    const s = this.state;
+    const targetProj = proj || s.projects.find((p) => p.id === s.focusedProj) || s.projects[0];
+    const access = this.roleAccessFor(targetProj);
+    const btn = role === 'worker' ? access.worker : access.lead;
+    if (!btn.enabled) {
+      this.notify(this.tr(btn.reason));
+      return;
+    }
+    const pSessions = targetProj ? s.sessions.filter((x) => x.projId === targetProj.id) : [];
+    const sess = pSessions.find((x) => x.id === s.focusedSess) || pSessions[0] || s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0];
+    if (this.props.actions && typeof this.props.actions.openRole === 'function') {
+      this.props.actions.openRole(role, sess ? sess.slug : undefined);
+      return;
+    }
+    this.goTo('workflow');
+  }
+
+  projStatus(proj, sessions) {
+    if (proj.approvalPending) return 'waiting';
+    const ps = sessions.filter((x) => x.projId === proj.id);
+    if (ps.some((x) => x.status === 'waiting')) return 'waiting';
+    if (ps.some((x) => x.status === 'working')) return 'working';
+    return 'idle';
+  }
+
+  runShortcutAction(id) {
+    const s = this.state;
+    if (id === 'full') { this.setState({ mode: s.mode === 'full' ? 'grid' : 'full', split: false }); return true; }
+    if (id === 'preview') {
+      if (s.mode === 'preview') this.setState(this.previewReturn);
+      else this.enterPreview();
+      return true;
+    }
+    if (id === 'arrange') { this.triggerReflow(); return true; }
+    if (id === 'second') { this.addSecondSession(); return true; }
+    if (id === 'restore') { this.restoreTile(); return true; }
+    if (id === 'terminal') { this.addShellTile(); return true; }
+    if (id === 'run') {
+      if (typeof this.props.openRun === 'function') this.props.openRun();
+      else this.notify('Uruchom (⌘U): w pełnej aplikacji otwiera wybór skryptów.');
+      return true;
+    }
+    if (id === 'newProject') {
+      if (typeof this.props.openNew === 'function') this.props.openNew();
+      else this.notify('Nowy projekt (⌘N): w pełnej aplikacji otwiera kreator projektu.');
+      return true;
+    }
+    if (id === 'fold') {
+      this.setState((p) => ({ projects: p.projects.map((pr) => (pr.id === p.focusedProj ? { ...pr, collapsed: !pr.collapsed } : pr)) }));
+      return true;
+    }
+    if (id === 'kill') {
+      const target = s.projects.find((p) => p.id === s.focusedProj);
+      if (target && !target.empty) {
+        // ⌘⇧Q ends the selected tab's session, as in the old Desk; a lone tab is the whole tile.
+        const sess = s.sessions.find((x) => x.id === s.focusedSess && x.projId === target.id);
+        if (sess) this.setState({ killTargetId: target.id, killTargetSess: sess.id });
+      }
+      return true;
+    }
+    if (id === 'account') {
+      const session = s.sessions.find((x) => x.id === s.focusedSess);
+      if (session) this.props.actions.switchAccount?.(session.slug);
+      return true;
+    }
+    if (id === 'close') { this.closeFocused(); return true; }
+    return false;
+  }
+
+  handleKeyDown(e) {
+    if (e.defaultPrevented || this.props.overlayOpen) return;
+    const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+    const terminal = !!e.target?.closest?.('.xterm');
+    const typing = !terminal && (tag === 'input' || tag === 'textarea' || tag === 'select');
+    const mod = hasDeskModifier(e);
+    const s = this.state;
+    const keys = this.props.keys;
+
+    if (e.key === 'Escape') {
+      const consume = () => { e.preventDefault(); e.stopPropagation?.(); };
+      if (s.barMenu) { this.setState({ barMenu: false }); consume(); return; }
+      if (s.branchMenuId || s.moreMenuId) { this.setState({ branchMenuId: null, moreMenuId: null }); consume(); return; }
+      if (s.killTargetId) { this.setState({ killTargetId: null, killTargetSess: null }); consume(); return; }
+      if (s.wtModal) { this.setState({ wtModal: false }); consume(); return; }
+      if (s.renamingId) { this.setState({ renamingId: null, rename: '' }); consume(); return; }
+      if (s.pvEdit) { this.setState({ pvEdit: false }); consume(); return; }
+      if (s.mode !== 'grid' && (mod || (!typing && !terminal))) { this.setState({ mode: 'grid', split: false }); consume(); return; }
+    }
+    if (e.isComposing) return;
+    const k = e.key.toLowerCase();
+    const editMod = e.metaKey || e.ctrlKey;
+    if (editMod && k === 's' && s.mode === 'preview' && s.pvEdit) { e.preventDefault(); e.stopPropagation?.(); void this.savePreviewFile(); return; }
+    if (editMod && k === 'enter' && s.wtModal) { e.preventDefault(); e.stopPropagation?.(); void this.createWorktree(); return; }
+    if (typing) return;
+
+    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account']
+      .find((id) => matchesKeyEvent(e, id, keys));
+    if (handled) { e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(handled); }
+    else if (mod && (k === '-' || k === '_')) { e.preventDefault(); this.setFont(Math.max(10, s.font - 1)); }
+    else if (mod && (k === '=' || k === '+')) { e.preventDefault(); this.setFont(Math.min(18, s.font + 1)); }
+    else if (mod && k === '0') { e.preventDefault(); this.setFont(12); }
+    else {
+      const idx = focusShortcutIndex(e);
+      const target = idx === null ? undefined : s.sessions[idx];
+      if (target) { e.preventDefault(); e.stopPropagation?.(); this.focusSession(target.id); }
+    }
+  }
+
+  buildPane(sess, proj, activeFlag, choices, forceMode) {
+    const s = this.state;
+    const canChat = sess.agent === 'claude' || sess.agent === 'codex';
+    const isChat = canChat && sess.view === 'chat'; // the chat view is a headless agent chat in the session's folder (components/chat)
+    const st = statusMeta(sess.status);
+    const modelObj = MODEL_CYCLE[sess.modelIdx % MODEL_CYCLE.length];
+    return {
+      id: sess.id,
+      active: activeFlag,
+      tooltip: proj.name + ' · ' + sess.name + ' · ' + sess.title,
+      focus: () => { if (s.focusedSess !== sess.id) { this.props.actions.focus(sess.slug); this.setState({ focusedSess: sess.id, focusedProj: proj.id }); } },
+      press: () => { if (s.focusedSess !== sess.id) { this.props.actions.focus(sess.slug); this.setState({ focusedSess: sess.id, focusedProj: proj.id }); } },
+      many: choices.length > 1,
+      choices,
+      working: st.working,
+      timer: fmtElapsed(sess.elapsed + s.tick),
+      slug: sess.slug,
+      accountName: sess.accountName,
+      showAccount: !!sess.accountName,
+      accountTitle: this.tr('Zmień konto Claude'),
+      switchAccount: () => this.props.actions.switchAccount?.(sess.slug),
+      canChat,
+      chat: isChat,
+      terminal: !isChat,
+      asChat: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, view: 'chat' } : x)) })),
+      asTerm: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, view: 'term' } : x)) })),
+      worker: !!sess.isWorker,
+      taskOpen: !!sess.taskOpen,
+      taskIcon: sess.taskOpen ? IC_CHEV_UP : IC_CHEV_DOWN,
+      toggleTask: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, taskOpen: !x.taskOpen } : x)) })),
+      logs: sess.logs.map((l) => ({
+        classes: l.fresh ? 'se-log flash' : 'se-log',
+        ink: l.ink || '',
+        text: l.text,
+        link: !!l.link
+      })),
+      preview: (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        this.openPreviewWithUrl('http://localhost:5173', 'page');
+      },
+      draft: sess.draft,
+      blank: !sess.draft,
+      type: (e) => {
+        const val = e.target.value;
+        this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, draft: val } : x)) }));
+      },
+      enter: (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          this.submitDraft(sess.id);
+        }
+      },
+      request: sess.request,
+      agent: sess.agent,
+      name: sess.name,
+      model: sess.model,
+      report: sess.report,
+      duration: st.working ? fmtElapsed(sess.elapsed + s.tick) : (sess.duration || 'Gotowe'),
+      meta: !!sess.metaOpen,
+      metaIcon: sess.metaOpen ? IC_CHEV_DOWN : IC_CHEV_RIGHT,
+      toggleMeta: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, metaOpen: !x.metaOpen } : x)) })),
+      readFile: sess.readFile || 'README.md',
+      file: sess.file || 'src/index.ts',
+      workers: (sess.workers || []).map((w) => ({
+        text: w.text,
+        time: w.time,
+        open: !!w.open,
+        icon: w.open ? IC_CHEV_UP : IC_CHEV_DOWN,
+        detail: w.detail,
+        toggle: () => this.setState((prev) => ({
+          sessions: prev.sessions.map((x) => (x.id === sess.id
+            ? { ...x, workers: x.workers.map((wk) => (wk.id === w.id ? { ...wk, open: !wk.open } : wk)) }
+            : x))
+        }))
+      })),
+      replies: (sess.replies || []).map((r) => ({
+        classes: (r.who === 'user' ? 'bubble' : 'se-chat-log') + (r.fresh ? ' flash' : ''),
+        ink: r.ink || '',
+        text: r.text
+      })),
+      context: () => {
+        const token = '@' + (sess.file || 'src/index.ts') + ' ';
+        this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, draft: x.draft + token } : x)) }));
+        this.notify('Dodano kontekst: ' + token.trim());
+      },
+      permission: PERMISSIONS[sess.permIdx % PERMISSIONS.length],
+      permissions: () => {
+        const nextIdx = (sess.permIdx + 1) % PERMISSIONS.length;
+        this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, permIdx: nextIdx } : x)) }));
+        this.notify('Uprawnienia: ' + PERMISSIONS[nextIdx]);
+      },
+      shortModel: modelObj.short,
+      models: () => {
+        const nextIdx = (sess.modelIdx + 1) % MODEL_CYCLE.length;
+        const m = MODEL_CYCLE[nextIdx];
+        this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, modelIdx: nextIdx, model: m.full, shortModel: m.short } : x)) }));
+        this.notify('Model: ' + m.full);
+      },
+      dictate: () => this.notify('Dyktowanie lokalne — pełna obsługa w sekcji Głos.'),
+      unsendable: !sess.draft.trim(),
+      send: () => this.submitDraft(sess.id)
+    };
+  }
+
+  buildChoice(sess, proj, selected, onPick) {
+    const st = statusMeta(sess.status);
+    return {
+      id: sess.id,
+      agent: sess.agent,
+      name: sess.name,
+      tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
+      selected,
+      wait: sess.status === 'waiting',
+      working: st.working,
+      pick: onPick
+    };
+  }
+
+  buildFrame(proj, panesOverride, forceBodyClass) {
+    const s = this.state;
+    const pSessions = s.sessions.filter((x) => x.projId === proj.id);
+    if (proj.empty || !pSessions.length) {
+      return {
+        empty: true,
+        live: false,
+        color: proj.color,
+        name: proj.name,
+        path: proj.path,
+        reopen: () => this.reopenProject(proj.id),
+        classes: 'frame frame--collapsed se-closed',
+        focused: false,
+        status: 'idle',
+        stack: false,
+        weight: proj.weight || 0.9,
+        minHeight: 0,
+        naming: false,
+        named: true,
+        pick: () => this.reopenProject(proj.id),
+        rename: () => {},
+        branch: proj.branch,
+        branches: () => {},
+        switching: false,
+        badge: 'badge se-status',
+        dot: 'dot',
+        stateText: 'zamknięty',
+        collapse: () => {},
+        expanded: false,
+        foldText: '',
+        foldIcon: IC_CHEV_RIGHT,
+        maximize: () => {},
+        maxText: '',
+        maxIcon: IC_VIEW_FULL,
+        more: () => {},
+        menuOpen: false,
+        close: () => {},
+        bodyClass: 'frame-body grow',
+        panes: [], chatSeg: false, paneChat: false, paneTerm: false, asChat: () => {}, asTerm: () => {}, paneTimer: '', paneWorking: false,
+        approval: false,
+        approvalHasCwd: false,
+        approvalCwd: '',
+        approvalHasRaw: false,
+        approvalRaw: '',
+        approvalOpen: false,
+        approvalToggleLabel: '',
+        toggleApprovalRaw: () => {},
+        approvalHasAlways: false,
+        approvalAlways: '',
+        leadDisabled: true,
+        workerDisabled: true,
+        leadTitle: '',
+        workerTitle: '',
+        hasRoleReason: false,
+        roleReason: '',
+        openLead: () => {},
+        openWorker: () => {}
+      };
+    }
+
+    const stName = this.projStatus(proj, s.sessions);
+    const st = statusMeta(stName);
+    const chatPend = frameApproval(pSessions, this.props.chatPending || {});
+    const expanded = s.mode !== 'grid' || !proj.collapsed;
+    let panes = panesOverride;
+    let bodyClass = forceBodyClass;
+
+    if (!panes) {
+      if (s.layout === 'tabs' && pSessions.length > 1) {
+        const chosenId = s.activeTabByProj[proj.id];
+        const activeSess = pSessions.find((x) => x.id === chosenId) || pSessions[0];
+        const choices = pSessions.map((x) => this.buildChoice(x, proj, x.id === activeSess.id, () => {
+          this.setState((prev) => ({
+            focusedProj: proj.id,
+            focusedSess: x.id,
+            activeTabByProj: { ...prev.activeTabByProj, [proj.id]: x.id }
+          }));
+        }));
+        panes = [this.buildPane(activeSess, proj, s.focusedSess === activeSess.id, choices)];
+        bodyClass = 'frame-body grow se-multi';
+      } else {
+        panes = pSessions.map((x) => this.buildPane(x, proj, s.focusedSess === x.id, [
+          this.buildChoice(x, proj, s.focusedSess === x.id, () => this.focusSession(x.id))
+        ]));
+        if (s.layout === 'stack') bodyClass = 'frame-body frame-body--stack grow' + (panes.length > 1 ? ' se-multi' : '');
+        else bodyClass = 'frame-body grow se-row' + (panes.length > 1 ? ' se-multi' : '');
+      }
+    }
+
+    const classes = [
+      'frame',
+      'surface',
+      stName === 'waiting' ? 'live-border is-amber' : (stName === 'working' ? 'live-border' : ''),
+      !expanded ? 'frame--collapsed' : '',
+      s.reflow ? 'se-reflow' : ''
+    ].filter(Boolean).join(' ');
+
+    const roleAccess = this.roleAccessFor(proj);
+    const leadReason = roleAccess.lead.reason ? this.tr(roleAccess.lead.reason) : '';
+    const workerReason = roleAccess.worker.reason ? this.tr(roleAccess.worker.reason) : '';
+    const roleReason = !roleAccess.lead.enabled ? leadReason : (!roleAccess.worker.enabled ? workerReason : '');
+
+    return {
+      empty: false,
+      live: true,
+      color: proj.color,
+      name: proj.name,
+      path: proj.path,
+      reopen: () => this.reopenProject(proj.id),
+      classes,
+      focused: s.focusedProj === proj.id,
+      status: stName,
+      stack: s.mode === 'grid' && s.layout === 'stack' && panes.length > 1,
+      weight: proj.weight || 1,
+      minHeight: s.layout === 'stack' && panes.length > 1 ? 430 : 280,
+      naming: s.renamingId === proj.id,
+      named: s.renamingId !== proj.id,
+      pick: () => {
+        const first = pSessions.find((x) => x.id === s.activeTabByProj[proj.id]) || pSessions[0];
+        this.focusSession(first.id);
+      },
+      rename: () => this.setState({ renamingId: proj.id, rename: proj.name, moreMenuId: null }),
+      branch: proj.branch,
+      branches: () => {
+        this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, moreMenuId: null }));
+        this.props.actions.loadBranches(proj.path).then((list) => this.setState((prev) => ({ branchList: { ...prev.branchList, [proj.id]: list } }))).catch(() => {});
+      },
+      switching: s.branchMenuId === proj.id,
+      badge: st.badge,
+      dot: st.dot,
+      stateText: st.stateText,
+      collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
+      expanded,
+      foldText: proj.collapsed ? 'Rozwiń ⌘J' : 'Zwiń ⌘J',
+      foldIcon: proj.collapsed ? IC_CHEV_RIGHT : IC_CHEV_DOWN,
+      maximize: () => {
+        if (s.mode === 'full') this.setState({ mode: 'grid', split: false });
+        else {
+          const first = pSessions.find((x) => x.id === s.activeTabByProj[proj.id]) || pSessions[0];
+          this.setState({ mode: 'full', split: false, focusedProj: proj.id, focusedSess: first.id });
+        }
+      },
+      maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
+      maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
+      more: () => this.setState((prev) => ({ moreMenuId: prev.moreMenuId === proj.id ? null : proj.id, branchMenuId: null })),
+      menuOpen: s.moreMenuId === proj.id,
+      close: () => this.closeTile(proj.id),
+      chatSeg: panes.length === 1 && !panes[0].many && !!panes[0].canChat,
+      paneChat: panes.length ? !!panes[0].chat : false,
+      paneTerm: panes.length ? !!panes[0].terminal : false,
+      asChat: panes.length ? panes[0].asChat : () => {},
+      asTerm: panes.length ? panes[0].asTerm : () => {},
+      paneTimer: panes.length ? panes[0].timer : '',
+      paneWorking: panes.length ? !!panes[0].working : false,
+      bodyClass,
+      panes,
+      approve: () => this.answerFrame(chatPend, true),
+      reject: () => this.answerFrame(chatPend, false),
+      approval: !!chatPend || (!!proj.approvalPending && stName === 'waiting'),
+      approvalText: chatPend ? chatPend.text : this.tr('Claude czeka na zgodę: uruchomić migrację na stagingu?'),
+      approvalHasCwd: !!(chatPend && chatPend.cwd),
+      approvalCwd: chatPend && chatPend.cwd ? this.tr('Katalog: {cwd}', { cwd: chatPend.cwd }) : '',
+      approvalHasRaw: !!(chatPend && chatPend.raw),
+      approvalRaw: chatPend && chatPend.raw ? chatPend.raw : '',
+      approvalOpen: !!(chatPend && chatPend.raw && (s.askOpen[chatPend.id] ?? true)),
+      approvalToggleLabel: chatPend && (s.askOpen[chatPend.id] ?? true) ? this.tr('Ukryj pełne żądanie') : this.tr('Pokaż pełne żądanie'),
+      toggleApprovalRaw: () => chatPend && this.setState((prev) => ({ askOpen: { ...prev.askOpen, [chatPend.id]: !(prev.askOpen[chatPend.id] ?? true) } })),
+      approvalHasAlways: !!(chatPend && chatPend.alwaysRule),
+      approvalAlways: chatPend && chatPend.alwaysRule ? this.tr('„Zawsze” zezwoli w tej sesji: {rule}', { rule: chatPend.alwaysRule }) : '',
+      leadDisabled: !roleAccess.lead.enabled,
+      workerDisabled: !roleAccess.worker.enabled,
+      leadTitle: roleAccess.lead.enabled ? this.tr('Otwórz węzeł lidera w Workflow') : leadReason,
+      workerTitle: roleAccess.worker.enabled ? this.tr('Otwórz węzeł workera w Workflow') : workerReason,
+      hasRoleReason: !!roleReason,
+      roleReason,
+      openLead: () => this.openRole('lead', proj),
+      openWorker: () => this.openRole('worker', proj)
+    };
+  }
+
+  renderVals() {
+    this.sync();
+    const s = this.state;
+    const openNewProp = this.props.openNew;
+    const openRunProp = this.props.openRun;
+    const openNew = () => {
+      if (typeof openNewProp === 'function') openNewProp();
+      else this.notify('Nowy projekt (⌘N): w pełnej aplikacji otwiera kreator projektu.');
+    };
+    const openRun = () => {
+      if (typeof openRunProp === 'function') openRunProp();
+      else this.notify('Uruchom (⌘U): w pełnej aplikacji otwiera wybór skryptów.');
+    };
+
+    const curSess = s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0] || null;
+    const curProj = curSess ? (s.projects.find((p) => p.id === curSess.projId) || s.projects[0]) : s.projects[0];
+
+    const hosts = HOSTS.filter((h) => h.id === 'local' || s.projects.some((p) => p.hostId === h.id)).map((h) => {
+      const hProjs = s.projects.filter((p) => p.hostId === h.id);
+      const hCount = s.sessions.filter((x) => hProjs.some((p) => p.id === x.projId)).length;
+      return {
+        name: h.name,
+        detail: h.detail,
+        icon: h.icon,
+        count: hCount,
+        open: s.hostOpen[h.id] !== false,
+        toggle: () => this.setState((prev) => ({ hostOpen: { ...prev.hostOpen, [h.id]: prev.hostOpen[h.id] === false } })),
+        projects: hProjs.map((p) => {
+          const pWts = p.worktrees.map((wt) => {
+            const wSess = s.sessions.filter((x) => x.wtId === wt.id);
+            const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
+            const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
+            return {
+              branch: wt.branch,
+              path: wt.path,
+              color: wSess.length ? wtColor : 'var(--fg-subtle)',
+              main: !!wt.main,
+              on: wSess.some((x) => x.id === s.focusedSess),
+              open: wt.open !== false,
+              toggle: () => this.setState((prev) => ({
+                projects: prev.projects.map((pp) => (pp.id !== p.id ? pp : {
+                  ...pp,
+                  worktrees: pp.worktrees.map((ww) => (ww.id === wt.id ? { ...ww, open: ww.open === false } : ww))
+                }))
+              })),
+              sessions: wSess.map((en) => {
+                const tm = treeStatusMeta(en.status);
+                return {
+                  agent: en.agent,
+                  working: tm.working,
+                  title: en.title,
+                  model: en.model,
+                  age: en.age,
+                  status: en.status,
+                  stateText: tm.stateText,
+                  icon: tm.icon,
+                  active: en.id === s.focusedSess,
+                  tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title,
+                  pick: () => this.focusSession(en.id)
+                };
+              })
+            };
+          });
+          return {
+            name: p.name,
+            color: p.color,
+            open: s.projOpen[p.id] !== false,
+            empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
+            reopen: () => this.reopenProject(p.id),
+            toggle: () => this.setState((prev) => ({ projOpen: { ...prev.projOpen, [p.id]: prev.projOpen[p.id] === false } })),
+            nodes: pWts
+          };
+        })
+      };
+    });
+
+    const views = [
+      { label: 'Siatka', key: '', icon: IC_VIEW_GRID, on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false }) },
+      { label: 'Pełny ekran', key: '⌘E', icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
+      { label: 'Podgląd', key: '⌘W', icon: IC_VIEW_PREV, on: s.mode === 'preview', pick: () => this.enterPreview() }
+    ];
+
+    const layouts = [
+      { label: 'Stos', icon: IC_LAY_STACK, tip: 'Sesje jedna pod drugą', on: s.layout === 'stack', pick: () => { this.setState({ layout: 'stack' }); this.notify('Układ: stos'); } },
+      { label: 'Rząd', icon: IC_LAY_ROW, tip: 'Sesje obok siebie', on: s.layout === 'row', pick: () => { this.setState({ layout: 'row' }); this.notify('Układ: rząd'); } },
+      { label: 'Karty', icon: IC_LAY_TABS, tip: 'Sesje jako karty w kafelku', on: s.layout === 'tabs', pick: () => { this.setState({ layout: 'tabs' }); this.notify('Układ: karty'); } }
+    ];
+
+    const tabs = s.sessions.map((en) => {
+      const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
+      const tm = treeStatusMeta(en.status);
+      return {
+        id: en.id,
+        active: en.id === s.focusedSess,
+        agent: en.agent,
+        working: tm.working,
+        status: en.status,
+        stateText: tm.stateText,
+        icon: tm.icon,
+        title: p.name + ' · ' + en.title,
+        tooltip: p.name + ' · ' + en.name + ' · ' + en.title,
+        pick: () => this.focusSession(en.id),
+        close: () => this.closeSession(en)
+      };
+    });
+
+    const minis = s.sessions
+      .filter((x) => x.id !== (curSess && curSess.id))
+      .slice(0, 9)
+      .map((en) => {
+        const i = s.sessions.indexOf(en) + 1;
+        const key = i <= 9 ? '⌘' + i : '';
+        const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
+        const tm = treeStatusMeta(en.status);
+        const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
+        return {
+          agent: en.agent,
+          working: tm.working,
+          name: en.name,
+          key,
+          color: p.color,
+          project: p.name,
+          status: en.status,
+          stateText: tm.stateText,
+          icon: tm.icon,
+          title: en.title,
+          last: lastLog,
+          tooltip: p.name + ' · ' + en.title + (key ? ' (' + key + ')' : ''),
+          pick: () => this.focusSession(en.id)
+        };
+      });
+
+    let lanes = [];
+    if (s.mode === 'grid') {
+      const visible = s.projects.filter((p) => p.inGrid);
+      const lane0 = visible.filter((p) => p.lane !== 1).map((p) => this.buildFrame(p));
+      const lane1 = visible.filter((p) => p.lane === 1).map((p) => this.buildFrame(p));
+      lanes = [{ frames: lane0 }, { frames: lane1 }];
+    } else if (s.mode === 'full' && s.split) {
+      const byId = (id) => s.sessions.find((x) => x.id === id);
+      const lead = byId(s.pairA) || curSess;
+      const pickedB = byId(s.pairB);
+      const worker = (pickedB && pickedB.id !== (lead && lead.id) ? pickedB : null) || s.sessions.find((x) => x.id !== (lead && lead.id)) || curSess;
+      if (lead && worker) {
+        const leadProj = s.projects.find((p) => p.id === lead.projId) || curProj;
+        const workerProj = s.projects.find((p) => p.id === worker.projId) || curProj;
+        const leadPane = this.buildPane(lead, leadProj, s.focusedSess === lead.id, [
+          this.buildChoice(lead, leadProj, s.focusedSess === lead.id, () => this.focusSession(lead.id))
+        ]);
+        const workerPane = this.buildPane(worker, workerProj, s.focusedSess === worker.id, [
+          this.buildChoice(worker, workerProj, s.focusedSess === worker.id, () => this.focusSession(worker.id))
+        ]);
+        if (leadProj.id !== workerProj.id) {
+          leadPane.choices.forEach((c) => { c.name = leadProj.name + ' · ' + c.name; });
+          workerPane.choices.forEach((c) => { c.name = workerProj.name + ' · ' + c.name; });
+        }
+        lanes = [{ frames: [this.buildFrame(leadProj, [leadPane, workerPane], 'frame-body grow se-row se-multi')] }];
+      }
+    } else if (curSess && curProj) {
+      const singlePane = this.buildPane(curSess, curProj, true, [
+        this.buildChoice(curSess, curProj, true, () => this.focusSession(curSess.id))
+      ]);
+      lanes = [{ frames: [this.buildFrame(curProj, [singlePane], 'frame-body grow')] }];
+    }
+
+    const branchProj = s.branchMenuId ? s.projects.find((p) => p.id === s.branchMenuId) : null;
+    const moreProj = s.moreMenuId ? s.projects.find((p) => p.id === s.moreMenuId) : null;
+    const killProj = s.killTargetId ? s.projects.find((p) => p.id === s.killTargetId) : null;
+    const killSess = killProj && s.killTargetSess ? s.sessions.find((x) => x.id === s.killTargetSess) : null;
+
+    const previewKinds = [
+      { id: 'page', label: 'Strona' },
+      { id: 'md', label: 'Markdown' },
+      { id: 'img', label: 'Obraz' },
+      { id: 'csv', label: 'Tabela' },
+      { id: 'code', label: 'Kod' }
+    ].map((k) => ({
+      label: k.label,
+      on: s.previewKind === k.id,
+      pick: () => this.selectPreviewKind(k.id)
+    }));
+
+    const isTauri = !!this.props.isTauri;
+    const isTsv = s.pvRelPath.toLowerCase().endsWith('.tsv');
+    const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(s.pvText, isTsv ? '\t' : ',') : { headers: [], rows: [] };
+    const pvFileName = s.previewKind === 'page' ? s.previewUrl : (s.pvRelPath || '—');
+    const pvHasFile = !!s.pvRelPath && !s.pvLoading && !s.pvError;
+    const pvIsNativeFile = pvHasFile && s.previewKind !== 'page' && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
+    const pvEditable = pvHasFile && !pvIsNativeFile && (s.previewKind === 'md' || s.previewKind === 'csv' || s.previewKind === 'code');
+    const pvEmpty = s.previewKind !== 'page' && s.previewKind !== 'img' && !s.pvLoading && !s.pvError && !s.pvRelPath;
+    const pvEmptyText = s.previewKind === 'img' || pvIsNativeFile
+      ? (s.pvRelPath ? this.tr('Podgląd obrazów działa w aplikacji desktopowej Desk.') : this.tr('Brak pliku tego typu w projekcie.'))
+      : this.tr('Brak pliku tego typu w projekcie.');
+    const showPageSlot = s.previewKind === 'page' && isTauri && !s.pvError && !!normalizePreviewUrl(s.previewUrl);
+    const showPagePlaceholder = s.previewKind === 'page' && !showPageSlot && !s.pvLoading && !s.pvError;
+    const showImgSlot = pvIsNativeFile && isTauri;
+    const showImgPlaceholder = (s.previewKind === 'img' || pvIsNativeFile) && !showImgSlot && !s.pvLoading && !s.pvError;
+
+    const wtProjects = s.projects.filter((p) => p.hostId === 'local').map((p) => ({ id: p.id, name: p.name }));
+    const wtSelProj = s.projects.find((p) => p.id === s.wtProj) || s.projects[0];
+    const wtSelAgent = WT_AGENTS.find((a) => a.id === s.wtAgent) || WT_AGENTS[0];
+    const wtSources = [
+      { id: 'branch', label: 'Gałąź' },
+      { id: 'smart', label: 'Z opisu' }
+    ].map((src) => ({
+      label: src.label,
+      on: s.wtSource === src.id,
+      pick: () => this.setState({ wtSource: src.id })
+    }));
+    const wtPhMap = {
+      branch: 'Wpisz nazwę gałęzi, np. feat/login',
+      smart: 'Opisz zadanie — zamienię tekst na nazwę gałęzi'
+    };
+    const wtBranchPreview = worktreeBranchInput(s.wtQuery, s.wtSource);
+    const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview);
+
+    return {
+      screenRef: (el) => { this.rootEl = el; },
+      remember: () => {},
+      keys: (e) => this.handleKeyDown(e),
+      showTree: s.showTree,
+      drawer: s.drawer,
+      count: s.sessions.length,
+      hideTree: () => this.setState({ showTree: false, drawer: false }),
+      unhideTree: () => this.setState((prev) => (!prev.showTree ? { showTree: true, drawer: true } : { drawer: !prev.drawer })),
+      hosts,
+      newWorktree: () => this.setState({ wtModal: true, wtProj: curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : ''), wtHost: 'local', wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null }),
+      font: s.font,
+      fontMin: s.font <= 10,
+      fontMax: s.font >= 18,
+      smaller: () => this.setFont(Math.max(10, s.font - 1)),
+      defaultFont: () => this.setFont(12),
+      bigger: () => this.setFont(Math.min(18, s.font + 1)),
+      views,
+      layouts,
+      grid: s.mode === 'grid',
+      detail: s.mode !== 'grid',
+      full: s.mode === 'full',
+      preview: s.mode === 'preview',
+      showMinis: s.mode === 'preview',
+      backGrid: () => this.setState({ mode: 'grid', split: false }),
+      split: s.split,
+      splitText: s.split ? 'Jedna sesja' : 'Druga sesja obok',
+      toggleSplit: () => this.setState((prev) => {
+        if (prev.split) return { split: false };
+        const a = prev.focusedSess;
+        const worker = null;
+        const b = (worker || prev.sessions.find((x) => x.id !== a && x.projId === prev.focusedProj) || prev.sessions.find((x) => x.id !== a) || {}).id || a;
+        return { split: true, pairA: a, pairB: b };
+      }),
+      arrange: () => this.triggerReflow(),
+      second: () => this.addSecondSession(),
+      shell: () => this.addShellTile(),
+      restore: () => this.restoreTile(),
+      noClosed: s.closedStack.length === 0,
+      openNew,
+      openRun,
+      tabs,
+      minis,
+      barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),
+      gearCanChat: !!curSess && (curSess.agent === 'claude' || curSess.agent === 'codex'),
+      gearSessName: curSess ? curSess.name : '',
+      gearChat: !!curSess && curSess.view === 'chat' && (curSess.agent === 'claude' || curSess.agent === 'codex'),
+      gearTerm: !(curSess && curSess.view === 'chat' && (curSess.agent === 'claude' || curSess.agent === 'codex')),
+      gearToChat: () => this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => (x.id === prev.focusedSess ? { ...x, view: 'chat' } : x)) })),
+      gearToTerm: () => this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => (x.id === prev.focusedSess ? { ...x, view: 'term' } : x)) })),
+      gearViews: [
+        { label: 'Jedna sesja', key: '⌘E', on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
+        { label: 'Siatka', key: '', on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false, barMenu: false }) },
+        { label: 'Podgląd', key: '⌘W', on: s.mode === 'preview', pick: () => { this.setState({ barMenu: false }); this.enterPreview(); } }
+      ],
+      fontDefault: s.font === 12,
+      gearShell: () => { this.setState({ barMenu: false }); this.addShellTile(); },
+      gearRun: () => { this.setState({ barMenu: false }); if (typeof this.props.openRun === 'function') this.props.openRun(); else this.notify('Uruchom (⌘U): w pełnej aplikacji otwiera wybór skryptów.'); },
+      gearSecond: () => { this.setState({ barMenu: false }); this.addSecondSession(); },
+      gearArrange: () => { this.setState({ barMenu: false }); this.triggerReflow(); },
+      gearRestore: () => { this.setState({ barMenu: false }); this.restoreTile(); },
+      boardClass: (s.mode === 'grid' ? 'lanes grow' : 'lanes grow se-lone') + (s.reflow ? ' se-reflow' : ''),
+      lanes,
+      rename: s.rename,
+      renameInput: (e) => this.setState({ rename: e.target.value }),
+      renameKey: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          const val = s.rename.trim();
+          const id = s.renamingId;
+          if (id && val) {
+            this.setState({ renamingId: null, rename: '' });
+            Promise.resolve(this.props.actions.rename(id, val))
+              .then(() => {
+                if (!this.alive) return;
+                this.notify(this.tr('Zmieniono nazwę na {name}.', { name: val }));
+              })
+              .catch((err) => {
+                if (!this.alive) return;
+                this.notify(String(err));
+              });
+          } else {
+            this.setState({ renamingId: null, rename: '' });
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          this.setState({ renamingId: null, rename: '' });
+        }
+      },
+      commitName: () => {
+        const val = s.rename.trim();
+        const id = s.renamingId;
+        if (!id) return;
+        if (val) {
+          this.setState({ renamingId: null, rename: '' });
+          Promise.resolve(this.props.actions.rename(id, val))
+            .catch((err) => {
+              if (!this.alive) return;
+              this.notify(String(err));
+            });
+        } else {
+          this.setState({ renamingId: null, rename: '' });
+        }
+      },
+      review: () => this.goTo('przeglad', 'Przegląd diffu dostępny w zakładce Przegląd i git.'),
+      files: () => this.goTo('pliki', 'Drzewo plików dostępne w zakładce Pliki i podgląd.'),
+      openLead: () => this.openRole('lead', curProj),
+      openWorker: () => this.openRole('worker', curProj),
+      copySelection: () => {
+        if (typeof window !== 'undefined' && window.getSelection) {
+          const txt = String(window.getSelection()).trim();
+          if (txt) {
+            if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(txt)
+                .then(() => this.notify('Skopiowano zaznaczenie.'))
+                .catch((e) => this.notify(String(e)));
+            } else {
+              this.notify('Schowek jest niedostępny.');
+            }
+          }
+        }
+      },
+      rightClick: (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        this.notify('Prawy klik trafia do programu w terminalu. Menu tmuxa włączysz w Opcjach.');
+      },
+      addrBack: () => {
+        if (s.addrIdx <= 0) return;
+        const ni = s.addrIdx - 1;
+        const url = s.addrHistory[ni];
+        if (/^https?:\/\//i.test(url)) {
+          this.pvSeq += 1;
+          this.setState({ addrIdx: ni, previewUrl: url, previewAddr: url, previewKind: 'page', pvEdit: false, pvError: '', pvLoading: false });
+          return;
+        }
+        const proj = this.activePreviewProject();
+        this.setState({ addrIdx: ni });
+        if (proj) void this.loadPreviewFile(proj.path, url, undefined, false);
+      },
+      noAddrBack: s.addrIdx <= 0,
+      addrReload: () => {
+        if (s.previewKind === 'page') {
+          if (this.props.isTauri) {
+            this.setState({ pvError: '' });
+            this.props.actions?.previewNav?.('reload');
+          }
+          return;
+        }
+        if (s.pvRelPath && s.pvProjectPath) {
+          void this.loadPreviewFile(s.pvProjectPath, s.pvRelPath, s.previewKind, false);
+          return;
+        }
+        const proj = this.activePreviewProject();
+        if (proj) void this.loadPreviewFiles(proj.path, s.previewKind);
+      },
+      previewUrl: s.previewAddr,
+      typePreviewUrl: (e) => this.setState({ previewAddr: e.target.value }),
+      previewUrlKey: (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          this.setState({ previewAddr: s.previewKind === 'page' ? s.previewUrl : (s.pvRelPath || s.previewUrl) });
+          return;
+        }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        e.stopPropagation?.();
+        const url = s.previewAddr.trim() || 'http://localhost:5173';
+        this.openPreviewWithUrl(url, undefined, true);
+      },
+      previewWide: s.previewWide,
+      previewWideText: s.previewWide ? 'Zwęż podgląd' : 'Powiększ podgląd',
+      previewWideIcon: s.previewWide ? IC_MIN : IC_VIEW_FULL,
+      togglePreviewWide: () => this.setState((prev) => ({ previewWide: !prev.previewWide })),
+      openBrave: () => {
+        const target = normalizePreviewUrl(s.previewUrl);
+        if (!target) {
+          this.notify(this.tr('Podaj poprawny adres URL.'));
+          return;
+        }
+        if (this.props.actions?.openExternal) {
+          this.props.actions.openExternal(target).catch((e) => this.notify(String(e)));
+        }
+      },
+      previewKinds,
+      pvLoading: s.pvLoading,
+      hasPvError: !!s.pvError,
+      pvError: s.pvError,
+      pvEmpty,
+      pvEmptyText,
+      showPageSlot,
+      showPagePlaceholder,
+      showImgSlot,
+      showImgPlaceholder,
+      pvIsPage: s.previewKind === 'page',
+      pvIsMd: s.previewKind === 'md' && pvHasFile && !pvIsNativeFile,
+      pvIsImg: s.previewKind === 'img' || pvIsNativeFile,
+      pvIsCsv: s.previewKind === 'csv' && pvHasFile && !pvIsNativeFile,
+      pvIsCode: s.previewKind === 'code' && pvHasFile && !pvIsNativeFile,
+      pvEditable,
+      pvEditMode: s.pvEdit && pvEditable,
+      pvViewMode: !(s.pvEdit && pvEditable),
+      pvEditLabel: s.pvEdit ? 'Podgląd' : '✎ Edytuj',
+      pvFileName,
+      pvDraft: s.pvDraft,
+      typePvDraft: (e) => this.setState({ pvDraft: e.target.value }),
+      pvEditKey: (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          void this.savePreviewFile();
+        }
+      },
+      togglePvEdit: () => {
+        if (!pvEditable) return;
+        if (s.pvEdit) {
+          this.setState({ pvEdit: false });
+          return;
+        }
+        this.setState({ pvEdit: true, pvDraft: s.pvText });
+      },
+      savePvFile: () => void this.savePreviewFile(),
+      mdBlocks: s.previewKind === 'md' && pvHasFile ? parseMdBlocks(s.pvText) : [],
+      csvHeaders: csvParsed.headers,
+      csvRows: csvParsed.rows,
+      codeLines: s.previewKind === 'code' && pvHasFile ? String(s.pvText).split('\n').map((line, i) => ({ num: String(i + 1).padStart(2, ' '), text: line })) : [],
+      closePopovers: () => this.setState({ branchMenuId: null, moreMenuId: null }),
+      branchMenuOpen: !!branchProj,
+      branchMenuFrame: branchProj ? branchProj.name : '',
+      branchMenuDirty: !!(branchProj && branchProj.dirty),
+      branchMenuStyle: branchProj && branchProj.lane === 1 ? 'position: absolute; top: 146px; right: 24px; z-index: 40' : 'position: absolute; top: 146px; left: 320px; z-index: 40',
+      branchItems: branchProj ? (s.branchList[branchProj.id] || [branchProj.branch]).map((br) => ({
+        name: br,
+        current: br === branchProj.branch,
+        pick: () => {
+          if (br === branchProj.branch) { this.setState({ branchMenuId: null }); return; }
+          if (branchProj.dirty) {
+            this.setState({ branchMenuId: null });
+            this.notify('Najpierw commit albo stash: 3 zmienione pliki');
+            return;
+          }
+          this.setState({ branchMenuId: null });
+          this.props.actions.switchBranch(branchProj.path, br).then(() => this.notify(this.tr('Przełączono {name} na {branch}.', { name: branchProj.name, branch: br }))).catch((e) => this.notify(String(e)));
+        }
+      })) : [],
+      moreMenuOpen: !!moreProj,
+      moreMenuFrame: moreProj ? moreProj.name : '',
+      moreMenuStyle: moreProj && moreProj.lane === 1 ? 'position: absolute; top: 146px; right: 16px; z-index: 40' : 'position: absolute; top: 146px; left: 340px; z-index: 40',
+      moreAuto: !!(moreProj && moreProj.auto),
+      moreAutoMark: moreProj && moreProj.auto ? '✓' : '',
+      moreRename: () => {
+        if (!moreProj) return;
+        this.setState({ renamingId: moreProj.id, rename: moreProj.name, moreMenuId: null });
+      },
+      moreToggleAuto: () => {
+        if (!moreProj) return;
+        const next = !moreProj.auto;
+        this.setState({ moreMenuId: null });
+        Promise.resolve(this.props.actions.setAutostart(moreProj.path, next))
+          .then(() => this.notify(moreProj.name + (next ? ': startuje z aplikacją.' : ': nie startuje z aplikacją.')))
+          .catch((e) => this.notify(String(e)));
+      },
+      moreFinder: () => {
+        if (!moreProj) return;
+        this.setState({ moreMenuId: null });
+        this.props.actions.reveal(moreProj.path).catch((e) => this.notify(String(e)));
+      },
+      moreCopyPath: () => {
+        if (!moreProj) return;
+        this.setState({ moreMenuId: null });
+        if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(moreProj.path)
+            .then(() => this.notify('Skopiowano ścieżkę: ' + moreProj.path))
+            .catch((e) => this.notify(String(e)));
+        } else {
+          this.notify('Schowek jest niedostępny.');
+        }
+      },
+      moreAskKill: () => {
+        if (!moreProj) return;
+        this.setState({ moreMenuId: null, killTargetId: moreProj.id, killTargetSess: null });
+      },
+      killOpen: !!killProj,
+      killName: killProj ? killProj.name + (killSess ? ' · ' + killSess.title : '') : '',
+      cancelKill: () => this.setState({ killTargetId: null, killTargetSess: null }),
+      confirmKill: () => this.confirmKill(),
+      wtModalOpen: s.wtModal,
+      closeWtModal: () => this.setState({ wtModal: false }),
+      wtProj: s.wtProj,
+      wtProjColor: wtSelProj ? wtSelProj.color : 'var(--accent)',
+      wtProjects,
+      pickWtProj: (e) => this.setState({ wtProj: e.target.value }),
+      wtHost: s.wtHost,
+      wtHosts: WT_HOST_OPTS,
+      pickWtHost: () => {
+        this.setState({ wtHost: 'local' });
+      },
+      wtSources,
+      wtQuery: s.wtQuery,
+      wtPlaceholder: wtPhMap[s.wtSource] || wtPhMap.branch,
+      typeWtQuery: (e) => this.setState({ wtQuery: e.target.value }),
+      wtInputKey: (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          void this.createWorktree();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation?.();
+          this.setState({ wtModal: false });
+        }
+      },
+      wtAgent: s.wtAgent,
+      wtAgentClass: wtSelAgent.id,
+      wtAgents: WT_AGENTS,
+      pickWtAgent: (e) => this.setState({ wtAgent: e.target.value }),
+      wtAdv: s.wtAdv,
+      toggleWtAdv: () => this.setState((prev) => ({ wtAdv: !prev.wtAdv })),
+      wtBase: s.wtBase,
+      typeWtBase: (e) => this.setState({ wtBase: e.target.value }),
+      wtBranchPreview: wtBranchPreview || '—',
+      wtPathPreview: wtPathStr,
+      wtAnother: s.wtAnother,
+      toggleWtAnother: () => this.setState((prev) => ({ wtAnother: !prev.wtAnother })),
+      wtBusy: s.wtBusy,
+      createWorktree: () => void this.createWorktree(),
+      hasLocalToast: !!s.localToast,
+      localToastText: s.localToast ? s.localToast.text : '',
+      localToastHasAct: !!(s.localToast && s.localToast.actLabel),
+      localToastActLabel: s.localToast ? s.localToast.actLabel : '',
+      runLocalToastAct: () => {
+        const lt = s.localToast;
+        this.setState({ localToast: null });
+        if (lt && lt.run) lt.run();
+      }
+    };
+  }
+}

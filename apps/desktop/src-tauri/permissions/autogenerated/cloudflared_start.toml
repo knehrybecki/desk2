@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cloudflared-start"
+description = "Enables the cloudflared_start command without any pre-configured scope."
+commands.allow = ["cloudflared_start"]
+
+[[permission]]
+identifier = "deny-cloudflared-start"
+description = "Denies the cloudflared_start command without any pre-configured scope."
+commands.deny = ["cloudflared_start"]

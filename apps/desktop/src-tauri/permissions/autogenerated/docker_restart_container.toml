@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-restart-container"
+description = "Enables the docker_restart_container command without any pre-configured scope."
+commands.allow = ["docker_restart_container"]
+
+[[permission]]
+identifier = "deny-docker-restart-container"
+description = "Denies the docker_restart_container command without any pre-configured scope."
+commands.deny = ["docker_restart_container"]

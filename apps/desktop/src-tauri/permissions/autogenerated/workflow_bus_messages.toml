@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-bus-messages"
+description = "Enables the workflow_bus_messages command without any pre-configured scope."
+commands.allow = ["workflow_bus_messages"]
+
+[[permission]]
+identifier = "deny-workflow-bus-messages"
+description = "Denies the workflow_bus_messages command without any pre-configured scope."
+commands.deny = ["workflow_bus_messages"]

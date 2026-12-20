@@ -1,0 +1,282 @@
+import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { agentName, projectColor } from "@/lib/projectView";
+import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
+
+/** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
+export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
+export interface SesProject {
+  id: string; name: string; hostId: "local"; color: string; path: string; branch: string; branches: string[];
+  dirty: boolean; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
+  approvalPending: boolean; weight: number; worktrees: SesWorktree[];
+}
+export interface SesSession {
+  id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
+  status: "working" | "waiting" | "idle"; age: string; elapsed: number; slug: string; accountName: string | null;
+}
+export interface SesModel { projects: SesProject[]; sessions: SesSession[] }
+
+export interface SesInput {
+  projects: Project[];
+  /** Sessions whose tile is open. */
+  sessions: SessionInfo[];
+  /** Sessions closed with the tile close button but still running in tmux. */
+  hidden: SessionInfo[];
+  states: SessionState[];
+  branches: Map<string, string | null>;
+  layout: Layout;
+  now: number;
+  accounts?: Account[];
+}
+
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+export function ageText(ms: number): string {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  if (min < 1) return "teraz";
+  if (min < 60) return `${min} min`;
+  return `${Math.round(min / 60)} godz.`;
+}
+
+/** Normalizes project paths across platforms, stripping Windows verbatim disk prefixes (`\\?\C:\`). */
+export function normalizeProjectPath(path: string): string {
+  const trimmed = path.trim();
+  const unverbatim = /^\\\\\?\\[a-zA-Z]:/.test(trimmed) ? trimmed.slice(4) : trimmed;
+  if (unverbatim === "/" || /^[a-zA-Z]:[\\/]?$/.test(unverbatim)) return unverbatim;
+  return unverbatim.replace(/[\\/]+$/, "");
+}
+
+/** The project a session belongs to: the repository itself, never one of its worktrees. */
+export function rootPathOf(path: string, projects: Project[]): string {
+  const norm = normalizeProjectPath(path);
+  const hit = projects.find((p) => normalizeProjectPath(p.path) === norm);
+  return hit?.worktreeOf ?? path;
+}
+
+export function buildSesModel(i: SesInput): SesModel {
+  const all = [...i.sessions, ...i.hidden];
+  const visible = new Set(i.sessions.map((s) => s.slug));
+  const roots = new Map<string, Project>();
+  for (const p of i.projects) if (!p.worktreeOf) roots.set(p.path, p);
+  const wanted = new Set(i.layout.autostart.flatMap((key) => {
+    const parsed = parseStoredSession(key);
+    return parsed ? [rootPathOf(parsed.path, i.projects)] : [];
+  }));
+  for (const s of all) wanted.add(rootPathOf(s.path, i.projects));
+
+  const projects: SesProject[] = [];
+  [...wanted].forEach((path, idx) => {
+    const root = roots.get(path) ?? ({ path, name: baseName(path), lastActiveMs: 0, isGit: false, worktreeOf: null, claudeSessions: 0 } as Project);
+    const mine = all.filter((s) => rootPathOf(s.path, i.projects) === path);
+    const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
+    const worktrees: SesWorktree[] = [...new Set(wtPaths)]
+      .filter((wp) => wp === path || mine.some((s) => s.path === wp))
+      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "main", path: wp, main: wp === path, open: true }));
+    const live = mine.filter((s) => visible.has(s.slug));
+    const lane = i.layout.lanes.findIndex((l) => l.some((key) => {
+      const session = parseStoredSession(key);
+      return Boolean(session && rootPathOf(session.path, i.projects) === path);
+    }));
+    projects.push({
+      id: path,
+      name: i.layout.titles[path] ?? root.name,
+      hostId: "local",
+      color: projectColor(root, i.layout.colors),
+      path,
+      branch: i.branches.get(path) ?? "main",
+      branches: [],
+      dirty: false,
+      auto: i.layout.autostart.includes(path),
+      lane: lane >= 0 ? Math.min(lane, 1) : idx % 2,
+      inGrid: live.length > 0,
+      empty: live.length === 0,
+      collapsed: false,
+      approvalPending: false,
+      weight: 1,
+      worktrees,
+    });
+  });
+
+  const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
+  const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
+  const sessions: SesSession[] = [...i.sessions].sort((a, b) => rank(a) - rank(b)).map((s) => {
+    const st = i.states.find((x) => x.slug === s.slug);
+    const status = st?.state === "working" ? "working" : st?.state === "waiting" ? "waiting" : "idle";
+    const name = agentName(s.agent);
+    const title = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)] ?? (s.instance > 0 ? `${name} #${s.instance + 1}` : name);
+    return {
+      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: s.agent, name, model: name, shortModel: name,
+      accountName: s.agent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
+        ? i.accounts?.find((a) => a.id === (s.account || "claude-default"))?.name ?? null
+        : null,
+      title, status, age: st ? ageText(i.now - st.ts) : "", elapsed: st && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+    };
+  });
+  return { projects, sessions };
+}
+
+export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; alwaysRule?: string }
+/** The permission request an approval bar shows, with the chat tile it belongs to. */
+export interface FrameApproval extends ChatPendingEntry { slug: string }
+
+/** The request a frame's approval bar shows: the first chat tile of that frame that has one pending. */
+export function frameApproval(tiles: { slug: string; view: string }[], pending: Record<string, ChatPendingEntry>): FrameApproval | null {
+  for (const t of tiles) {
+    const p = t.view === "chat" ? pending[t.slug] : undefined;
+    if (p) {
+      const entry: FrameApproval = { slug: t.slug, id: p.id, text: p.text };
+      if (p.cwd !== undefined) entry.cwd = p.cwd;
+      if (p.raw !== undefined) entry.raw = p.raw;
+      if (p.alwaysRule !== undefined) entry.alwaysRule = p.alwaysRule;
+      return entry;
+    }
+  }
+  return null;
+}
+
+/** Answers exactly the displayed request (its tile and id), never "whatever is pending now". False without one. */
+export function answerFrameApproval(
+  approval: FrameApproval | null,
+  allow: boolean,
+  chatAnswer: (slug: string, requestId: string, allow: boolean) => void,
+): boolean {
+  if (!approval) return false;
+  chatAnswer(approval.slug, approval.id, allow);
+  return true;
+}
+
+export type PreviewKind = "page" | "md" | "img" | "csv" | "code";
+
+const CODE_EXTS = new Set([
+  "ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "py", "go", "json", "jsonc", "css",
+  "toml", "yaml", "yml", "sh", "sql", "xml", "txt",
+]);
+const IMG_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
+
+function extOf(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? "";
+  const idx = name.lastIndexOf(".");
+  return idx > 0 ? name.slice(idx + 1).toLowerCase() : "";
+}
+
+/** Picks a real project file for the requested preview tab, or null when the project has none. */
+export function pickPreviewFile(files: readonly string[], kind: Exclude<PreviewKind, "page">): string | null {
+  const regular = files.filter((f) => f && !f.endsWith("/"));
+  if (kind === "md") {
+    const readme = regular.find((f) => /^readme\.(md|markdown|mdx)$/i.test(f.split(/[\\/]/).pop() ?? ""));
+    return readme ?? regular.find((f) => ["md", "markdown", "mdx"].includes(extOf(f))) ?? null;
+  }
+  if (kind === "csv") {
+    return regular.find((f) => ["csv", "tsv"].includes(extOf(f))) ?? null;
+  }
+  if (kind === "img") {
+    return regular.find((f) => IMG_EXTS.has(extOf(f))) ?? null;
+  }
+  return regular.find((f) => CODE_EXTS.has(extOf(f))) ?? null;
+}
+
+const PL_FOLD: Record<string, string> = {
+  ą: "a", ć: "c", ę: "e", ł: "l", ń: "n", ó: "o", ś: "s", ź: "z", ż: "z",
+};
+
+/**
+ * Turns user input from the "Nowy worktree" modal into the branch argument for
+ * `create_session_worktree`. In `branch` mode the input is sent verbatim so the
+ * Rust validator reports invalid branch names honestly.
+ */
+export function worktreeBranchInput(query: string, source: string): string {
+  const trimmed = query.trim();
+  if (!trimmed) return "";
+  if (source === "branch") return trimmed;
+  const ascii = trimmed
+    .toLowerCase()
+    .replace(/[ąćęłńóśźż]/g, (ch) => PL_FOLD[ch] ?? ch)
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 48);
+  return ascii;
+}
+
+/** Computes the preview path matching `orchestrator::session_worktree_path`. */
+export function worktreePathPreview(projectPath: string, branchInput: string): string {
+  const cut = projectPath.replace(/[\\/]+$/, "");
+  const sep = cut.includes("\\") && !cut.includes("/") ? "\\" : "/";
+  const idx = Math.max(cut.lastIndexOf("/"), cut.lastIndexOf("\\"));
+  const parent = idx >= 0 ? cut.slice(0, idx) : "";
+  const name = idx >= 0 ? cut.slice(idx + 1) : cut;
+  const trimmed = branchInput.trim();
+  let group = "_";
+  let slug = "nowy-worktree";
+  if (trimmed.includes("/")) {
+    const [g, s] = trimmed.split("/", 2);
+    if (g) group = g;
+    if (s) slug = s;
+  } else if (trimmed) {
+    slug = trimmed;
+  }
+  const base = parent ? `${parent}${sep}${name}-worktrees` : `${name}-worktrees`;
+  return `${base}${sep}session${sep}${group}${sep}${slug}`;
+}
+
+/** Selects the workflow node corresponding to the lead/worker role button in Sessions. */
+export function pickRoleNodeId(
+  nodes: readonly { id: string; role: string; mode: string }[],
+  role: "lead" | "worker",
+): string | null {
+  if (nodes.length === 0) return null;
+  if (role === "lead") {
+    const hit = nodes.find((n) => /lider|lead|koordynator|coordinator/i.test(n.role) || /lead/i.test(n.id));
+    return (hit ?? nodes[0]).id;
+  }
+  const worker = nodes.find((n) => n.mode === "worktree") ?? nodes.find((n, i) => i > 0);
+  return (worker ?? nodes[0]).id;
+}
+
+export interface WorkflowRoleSummary {
+  id: string;
+  projectPath: string;
+  nodes: readonly { id: string; role: string; mode: string }[];
+}
+
+export type WorkflowLoadStatus = "loading" | "ready" | "error";
+
+export interface RoleButtonAccess {
+  enabled: boolean;
+  nodeId: string | null;
+  reason: string;
+}
+
+export interface ProjectRoleAccess {
+  hasWorkflow: boolean;
+  lead: RoleButtonAccess;
+  worker: RoleButtonAccess;
+}
+
+/** Computes Lead/Worker button availability for a project, with a short honest reason when disabled. */
+export function resolveProjectRoleAccess(
+  projectPath: string,
+  workflows: readonly WorkflowRoleSummary[],
+  status: WorkflowLoadStatus,
+): ProjectRoleAccess {
+  const disabled = (reason: string): ProjectRoleAccess => ({
+    hasWorkflow: false,
+    lead: { enabled: false, nodeId: null, reason },
+    worker: { enabled: false, nodeId: null, reason },
+  });
+  if (!projectPath) return disabled("Brak aktywnego projektu.");
+  if (status === "loading") return disabled("Sprawdzam workflow projektu…");
+  if (status === "error") return disabled("Nie udało się wczytać workflow.");
+  const normProj = normalizeProjectPath(projectPath);
+  const wf = workflows.find((w) => normalizeProjectPath(w.projectPath) === normProj);
+  if (!wf) return disabled("Brak workflow dla tego projektu.");
+  const leadId = pickRoleNodeId(wf.nodes, "lead");
+  const workerId = pickRoleNodeId(wf.nodes, "worker");
+  return {
+    hasWorkflow: true,
+    lead: leadId
+      ? { enabled: true, nodeId: leadId, reason: "" }
+      : { enabled: false, nodeId: null, reason: "Workflow nie ma żadnych kroków." },
+    worker: workerId
+      ? { enabled: true, nodeId: workerId, reason: "" }
+      : { enabled: false, nodeId: null, reason: "Workflow nie ma żadnych kroków." },
+  };
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-start-container"
+description = "Enables the docker_start_container command without any pre-configured scope."
+commands.allow = ["docker_start_container"]
+
+[[permission]]
+identifier = "deny-docker-start-container"
+description = "Denies the docker_start_container command without any pre-configured scope."
+commands.deny = ["docker_start_container"]

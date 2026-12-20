@@ -1,0 +1,144 @@
+import {
+  createHashHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
+import { DeskProvider } from "@/state/deskContext";
+import { ChatProvider } from "@/state/chats";
+import { CallProvider } from "@/state/call";
+import { AppShell } from "@/components/Shell";
+import { StartView } from "@/routes/start";
+import { ConversationsView } from "@/routes/rozmowa";
+import { SessionsView } from "@/routes/sessions";
+import { WorkflowView } from "@/routes/workflow";
+import { SkillsHubView } from "@/routes/skills";
+import { AutomationsView } from "@/routes/automations";
+import { AccountsView } from "@/routes/accounts";
+import { DockerView } from "@/routes/docker";
+import { FilesView } from "@/routes/files";
+import { GlosView } from "@/routes/glos";
+import { ReviewView } from "@/routes/review";
+import { RemoteView } from "@/routes/remote";
+import { ServersView } from "@/routes/servers";
+import { SettingsView } from "@/routes/settings";
+import { SCREEN_ROUTE } from "@/lib/nav";
+
+const rootRoute = createRootRoute({
+  component: () => (
+    <DeskProvider>
+      <ChatProvider>
+        <CallProvider>
+          <AppShell />
+        </CallProvider>
+      </ChatProvider>
+    </DeskProvider>
+  ),
+});
+
+const startRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.start,
+  component: StartView,
+});
+
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.sesje,
+  component: SessionsView,
+});
+
+const rozmowaRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.rozmowa,
+  component: ConversationsView,
+});
+const plikiRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.pliki,
+  component: FilesView,
+});
+const przegladRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.przeglad,
+  component: ReviewView,
+});
+const glosRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.glos,
+  component: GlosView,
+});
+const serweryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.serwery,
+  component: ServersView,
+});
+const dockerRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.docker,
+  component: DockerView,
+});
+
+const workflowRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.workflow,
+  component: WorkflowView,
+});
+
+const skillsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.skille,
+  component: SkillsHubView,
+});
+
+const automationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.automaty,
+  component: AutomationsView,
+});
+
+const accountsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.konta,
+  component: AccountsView,
+});
+
+const remoteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.zdalnie,
+  component: RemoteView,
+});
+
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.opcje,
+  component: SettingsView,
+});
+
+const routeTree = rootRoute.addChildren([
+  startRoute,
+  workspaceRoute,
+  rozmowaRoute,
+  plikiRoute,
+  przegladRoute,
+  glosRoute,
+  serweryRoute,
+  dockerRoute,
+  workflowRoute,
+  skillsRoute,
+  automationsRoute,
+  accountsRoute,
+  remoteRoute,
+  settingsRoute,
+]);
+
+export const router = createRouter({
+  routeTree,
+  history: createHashHistory(),
+});
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}

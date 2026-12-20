@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-stage-path"
+description = "Enables the review_stage_path command without any pre-configured scope."
+commands.allow = ["review_stage_path"]
+
+[[permission]]
+identifier = "deny-review-stage-path"
+description = "Denies the review_stage_path command without any pre-configured scope."
+commands.deny = ["review_stage_path"]

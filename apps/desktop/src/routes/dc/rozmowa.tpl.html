@@ -1,0 +1,83 @@
+<x-dc>
+<div class="scr stage-bg dc-talk" style="flex-direction: row; overflow: hidden" tabIndex="0" onKeyDown="{{keys}}" onMouseDown="{{outside}}">
+<aside class="threads rail-bg" aria-label="Rozmowy">
+  <button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Nowa rozmowa <span class="mono">{{chatKey}}</span></button>
+  <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
+  <div class="between thread-group" style="margin-top:4px"><span class="overline">Boty</span><button class="icon-btn" style="width:24px; height:24px" aria-label="Nowy bot" title="Nowy bot" onClick="{{newBot}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+  <div class="stack" style="gap:2px">
+    <sc-for list="{{bots}}" as="b" hint-placeholder-count="4">
+      <button class="bot-item" aria-current="{{b.active}}" onClick="{{b.pick}}"><span class="av av--md av--{{b.av}}" data-live="{{b.live}}" aria-hidden="true"></span><span class="grow" style="min-width:0"><span class="between" style="gap:6px"><span class="ui-strong clip" style="font-size:14px">{{b.name}}</span><span class="mono muted" style="font-size:10px; white-space:nowrap">{{b.time}}</span></span><span class="muted clip" style="display:block; font-size:12px; margin-top:2px">{{b.last}}</span></span></button>
+    </sc-for>
+  </div>
+  <div class="hr" style="margin:14px 6px 0"></div>
+  <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
+  <div class="stagger">
+    <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
+      <div class="saved" data-active="{{pin.active}}">
+        <sc-if value="{{pin.named}}" hint-placeholder-val="{{true}}">
+          <button class="grow row" style="padding:5px 2px" title="{{pin.description}}" onClick="{{pin.pick}}"><span class="t-accent row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></span><span class="clip">{{pin.name}}</span></button>
+          <button class="icon-btn" onClick="{{pin.rename}}" aria-label="Zmień nazwę {{pin.name}}" title="Zmień nazwę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg></button>
+          <button class="icon-btn" onClick="{{pin.remove}}" aria-label="Usuń z zapisanych {{pin.name}}" title="Usuń z zapisanych"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </sc-if>
+        <sc-if value="{{pin.editing}}" hint-placeholder-val="{{false}}">
+          <input class="field grow" style="padding:5px 8px" aria-label="Nazwa rozmowy" autoFocus="{{true}}" value="{{newName}}" onChange="{{typeName}}" onKeyDown="{{pin.key}}">
+          <button class="icon-btn" onClick="{{pin.save}}" aria-label="Zapisz nazwę"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></button>
+          <button class="icon-btn" onClick="{{cancelRename}}" aria-label="Anuluj zmianę nazwy"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </sc-if>
+      </div>
+    </sc-for>
+    <sc-if value="{{noSaved}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{savedHint}}</div></sc-if>
+  </div>
+  <sc-if value="{{hasLoose}}" hint-placeholder-val="{{false}}">
+    <div class="overline thread-group">Bez projektu</div>
+    <sc-for list="{{loose}}" as="temp" hint-placeholder-count="1">
+      <button class="recent" aria-current="{{temp.active}}" onClick="{{temp.pick}}"><span class="clip">{{temp.title}}</span></button>
+    </sc-for>
+  </sc-if>
+  <div class="hr" style="margin:18px 6px 0"></div>
+  <div class="row thread-group" style="margin-top:14px">
+    <span class="overline">Ostatnie ·</span>
+    <label class="row" style="position:relative; min-width:0"><select aria-label="Projekt rozmów" value="{{project}}" onChange="{{chooseProject}}"><sc-for list="{{projectOptions}}" as="po"><option value="{{po.path}}">{{po.name}}</option></sc-for></select><span class="row muted" style="position:absolute; right:0; pointer-events:none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></label>
+  </div>
+  <div class="stack stagger" style="gap:3px">
+    <sc-for list="{{recent}}" as="r" hint-placeholder-count="6">
+      <button class="recent lift" aria-current="{{r.active}}" onClick="{{r.pick}}">
+        <span class="between" style="gap:5px"><span class="ui-strong clip">{{r.title}}</span><span class="mono muted" style="font-size:10px; white-space:nowrap">{{r.time}}</span></span>
+        <span class="row mono muted" style="gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg><span class="clip grow">{{r.branch}}</span><sc-if value="{{r.open}}" hint-placeholder-val="{{false}}"><span class="badge badge--emerald"><span class="dot dot--emerald live-dot"></span>otwarta</span></sc-if></span>
+      </button>
+    </sc-for>
+    <sc-if value="{{noRecent}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">Brak pasujących rozmów.</div></sc-if>
+  </div>
+</aside>
+<section class="sheet grow" aria-label="Aktywna rozmowa" style="--chat-zoom: {{chatZoom}}; --chat-w: {{chatW}}">
+  <header class="pane-bar row">
+    <div class="ptabs row grow">
+      <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="2">
+        <div class="ptab" data-on="{{tb.on}}"><button class="ptab-main" onClick="{{tb.pick}}" title="{{tb.title}}"><span class="av av--xs av--{{tb.av}}" aria-hidden="true"></span><span class="clip">{{tb.title}}</span></button><sc-if value="{{tb.canClose}}" hint-placeholder-val="{{true}}"><button class="ptab-x" onClick="{{tb.close}}" aria-label="Zamknij kartę {{tb.title}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></sc-if></div>
+      </sc-for>
+      <button class="icon-btn" onClick="{{newChat}}" aria-label="Nowa rozmowa ⌘R" title="Nowa rozmowa ⌘R"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div style="position:relative" data-popup="true">
+      <button class="icon-btn" onClick="{{gearMenu}}" aria-haspopup="menu" aria-expanded="{{showGear}}" aria-label="Ustawienia widoku" title="Ustawienia widoku"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+      <sc-if value="{{showGear}}" hint-placeholder-val="{{false}}">
+        <div class="menu gear-pop" role="menu" aria-label="Ustawienia widoku">
+          <div class="gp-head"><span>Rozmiar tekstu</span><span class="mono">{{fsLabel}}</span></div>
+          <button role="menuitem" onClick="{{fsUp}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Powiększ<span class="kbd">⌘=</span></button>
+          <button role="menuitem" onClick="{{fsDown}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>Pomniejsz<span class="kbd">⌘−</span></button>
+          <button role="menuitem" onClick="{{fsReset}}" disabled="{{fsDefault}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>Przywróć<span class="kbd">⌘0</span></button>
+          <div class="sep"></div>
+          <div class="gp-head">Szerokość</div>
+          <sc-for list="{{widths}}" as="wd" hint-placeholder-count="3"><button role="menuitemradio" aria-checked="{{wd.on}}" onClick="{{wd.pick}}">{{wd.label}}</button></sc-for>
+          <div class="sep"></div>
+          <button role="menuitem" onClick="{{resume}}">{{tileText}}</button>
+          <button role="menuitem" onClick="{{pinChat}}">{{pinLabel}}</button>
+        </div>
+      </sc-if>
+    </div>
+  </header>
+  <sc-if value="{{withoutProject}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Rozmowa bez projektu: własna ramka i czysty folder. Zachowanie ustawisz w <code>rozmowa/CLAUDE.md</code>.</div></sc-if>
+  <sc-if value="{{hasActive}}"><div class="chat-host" data-chat-host="main"></div></sc-if>
+  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack pop-in" style="align-items:center; text-align:center; gap:14px"><div class="hero-title">Od czego zaczynamy?</div><button class="btn-primary" onClick="{{newChat}}">Nowa rozmowa</button></div></div></sc-if>
+</section>
+</div>
+</x-dc>

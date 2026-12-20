@@ -1,0 +1,295 @@
+<div class="scr stage-bg dc-files" style="flex-direction: row; overflow: hidden" tabIndex="0" onKeyDown="{{keys}}" onMouseDown="{{outside}}">
+<aside class="explorer rail-bg" aria-label="Pliki projektu">
+  <header class="stack project">
+    <label class="row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      <select class="field" aria-label="Projekt" value="{{project}}" onChange="{{changeProject}}">
+        <sc-for list="{{projectOptions}}" as="p" hint-placeholder-count="3">
+          <option value="{{p.path}}">{{p.name}}</option>
+        </sc-for>
+      </select>
+    </label>
+    <label class="row">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+      <input class="field" type="search" value="{{query}}" placeholder="Filtruj pliki lub ?treść" aria-label="Filtruj pliki lub szukaj w treści po znaku zapytania" onChange="{{search}}" onKeyDown="{{filterKey}}">
+    </label>
+    <div class="muted" style="font-size:11px">{{treeSourceHint}}</div>
+  </header>
+  <sc-if value="{{hasRecent}}" hint-placeholder-val="{{false}}">
+    <div class="recent" aria-label="Ostatnie pliki">
+      <button class="recent-head" onClick="{{toggleRecent}}" aria-expanded="{{recentOpen}}">
+        <span class="overline">Ostatnie pliki</span>
+        <span class="mono muted">{{recentCount}}</span>
+      </button>
+      <sc-if value="{{recentOpen}}" hint-placeholder-val="{{true}}">
+        <sc-for list="{{recentItems}}" as="rec" hint-placeholder-count="3">
+          <button class="recent-item" aria-current="{{rec.active}}" onClick="{{rec.open}}" title="{{rec.path}}">
+            <span class="file-mark" style="color:{{rec.color}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{rec.icon}}"/></svg></span>
+            <span class="recent-name">{{rec.name}}</span>
+          </button>
+        </sc-for>
+      </sc-if>
+    </div>
+  </sc-if>
+  <div class="tree grow stagger">
+    <sc-if value="{{byContent}}" hint-placeholder-val="{{false}}">
+      <div class="between" style="padding:6px 8px"><span class="overline">W treści</span><span class="mono muted">{{searchStatus}}</span></div>
+      <sc-for list="{{hits}}" as="hit" hint-placeholder-count="3">
+        <button class="hit lift" title="{{hit.tooltip}}" onClick="{{hit.open}}" onDoubleClick="{{hit.edit}}">
+          <span class="mono t-accent">{{hit.location}}</span>
+          <span class="mono muted">{{hit.snippet}}</span>
+        </button>
+      </sc-for>
+    </sc-if>
+    <sc-for list="{{entries}}" as="entry" hint-placeholder-count="12">
+      <div class="entry" data-focus="{{entry.selected}}">
+        <sc-if value="{{entry.folder}}" hint-placeholder-val="{{true}}">
+          <button class="open-item" aria-expanded="{{entry.expanded}}" onClick="{{entry.pick}}" style="padding-left:{{entry.pad}}">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform:rotate({{entry.angle}}); transition:transform .15s"><path d="m9 6 6 6-6 6"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="entry-label" style="color:var(--fg)">{{entry.name}}</span>
+          </button>
+          <button data-folder-action="true" class="more" onClick="{{entry.actions}}" aria-expanded="{{entry.menu}}" title="Akcje folderu" aria-label="{{entry.actionsAria}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+        </sc-if>
+        <sc-if value="{{entry.file}}" hint-placeholder-val="{{true}}">
+          <button class="open-item" aria-current="{{entry.active}}" onClick="{{entry.pick}}" onDoubleClick="{{entry.edit}}" title="{{entry.path}}" style="padding-left:{{entry.pad}}">
+            <span class="file-mark" style="color:{{entry.color}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span>
+            <span class="entry-label">{{entry.name}}</span>
+            <sc-if value="{{entry.dirty}}" hint-placeholder-val="{{false}}"><span class="dot dot--accent" title="Niezapisane zmiany"></span></sc-if>
+          </button>
+        </sc-if>
+      </div>
+    </sc-for>
+    <sc-if value="{{loadingFiles}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px">Wczytuję pliki projektu…</div></sc-if>
+    <sc-if value="{{emptySearch}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px">{{emptyHint}}</div></sc-if>
+  </div>
+  <button class="launcher between surface lift" onClick="{{openWeb}}" aria-pressed="{{web}}" aria-label="Otwórz localhost:5173">
+    <span class="row"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> <span class="mono">localhost:5173</span></span><span class="dot dot--emerald live-dot"></span>
+  </button>
+</aside>
+<sc-if value="{{folderMenu}}" hint-placeholder-val="{{false}}">
+  <div data-folder-action="true" class="menu glass folder-actions" style="left:{{menuX}}; top:{{menuY}}">
+    <div class="mono muted" style="padding:6px 10px">{{folderPath}}</div>
+    <div class="sep"></div>
+    <button onClick="{{addFolder}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Dodaj do sesji (@ścieżka)</button>
+    <button onClick="{{terminal}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 5 7 7-7 7M12 19h8"/></svg> Terminal tutaj</button>
+    <button onClick="{{finder}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> Pokaż w Finderze</button>
+  </div>
+</sc-if>
+<section class="viewer grow" aria-label="Pliki i podgląd">
+  <nav class="tabstrip" aria-label="Otwarte karty">
+    <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="3">
+      <div class="row open-tab muted" aria-current="{{tab.active}}">
+        <button class="row" aria-pressed="{{tab.active}}" onClick="{{tab.select}}" title="{{tab.path}}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color:{{tab.color}}"><path d="{{tab.icon}}"/></svg>
+          {{tab.name}}<sc-if value="{{tab.dirty}}" hint-placeholder-val="{{false}}"><span class="dot dot--accent" title="Niezapisane zmiany"></span></sc-if>
+        </button>
+        <button class="icon-btn" onClick="{{tab.close}}" aria-label="{{tab.closeAria}}" title="Zamknij kartę"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </div>
+    </sc-for>
+  </nav>
+  <sc-if value="{{noTabs}}" hint-placeholder-val="{{false}}">
+    <div class="stack grow" style="align-items:center; justify-content:center; padding: 24px; text-align:center">
+      <span class="t-accent"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+      <h1 class="hero-title" style="margin:0">Pliki i podgląd</h1>
+      <div class="muted">{{emptyStateText}}</div>
+      <button class="sbtn" onClick="{{openWeb}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg> localhost:5173</button>
+      <sc-if value="{{hasRecent}}" hint-placeholder-val="{{false}}">
+        <div class="empty-recent">
+          <sc-for list="{{recentItems}}" as="rec" hint-placeholder-count="3">
+            <button class="sbtn mono" onClick="{{rec.open}}" title="{{rec.path}}">{{rec.name}}</button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </sc-if>
+  <sc-if value="{{fileOpen}}" hint-placeholder-val="{{true}}">
+    <header class="between glass file-head">
+      <span class="row path"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> {{path}}</span>
+      <div class="row wrap">
+        <sc-if value="{{editing}}" hint-placeholder-val="{{false}}">
+          <button class="sbtn" onClick="{{undo}}" disabled="{{noUndo}}" title="Cofnij ⌘Z"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5-6 6 6 6M3 11h11a6 6 0 0 1 6 6v2"/></svg> Cofnij <span class="mono wide">⌘Z</span></button>
+          <button class="sbtn" onClick="{{redo}}" disabled="{{noRedo}}" title="Ponów ⌘⇧Z"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 6 6-6 6M21 11H10a6 6 0 0 0-6 6v2"/></svg> Ponów <span class="mono wide">⌘⇧Z</span></button>
+          <button class="primary btn-primary btn-sm" onClick="{{save}}" disabled="{{saving}}">Zapisz <span class="mono">⌘S</span></button>
+        </sc-if>
+        <sc-if value="{{editable}}" hint-placeholder-val="{{true}}">
+          <button class="sbtn" onClick="{{toggleEdit}}" aria-pressed="{{editing}}" title="{{editTitle}}">
+            <sc-if value="{{editing}}" hint-placeholder-val="{{false}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12c5-10 15-10 20 0-5 10-15 10-20 0z"/><circle cx="12" cy="12" r="3"/></svg></sc-if>
+            <sc-if value="{{previewing}}" hint-placeholder-val="{{true}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg></sc-if>
+            {{editLabel}}
+          </button>
+        </sc-if>
+        <button class="sbtn" onClick="{{openExternalEditor}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg> <span class="wide">Edytor</span></button>
+        <button class="sbtn" onClick="{{revealFile}}" title="Pokaż w Finderze"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg> <span class="wide">Finder</span></button>
+        <button class="sbtn" onClick="{{sendFile}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg> Wyślij do sesji</button>
+      </div>
+    </header>
+    <sc-if value="{{hasFileError}}" hint-placeholder-val="{{false}}">
+      <div class="err-bar" role="alert">{{fileError}}</div>
+    </sc-if>
+    <sc-if value="{{fileLoading}}" hint-placeholder-val="{{false}}">
+      <div class="native-slot muted">Wczytuję plik…</div>
+    </sc-if>
+    <sc-if value="{{editing}}" hint-placeholder-val="{{false}}">
+      <textarea class="code grow" autoFocus="{{true}}" spellCheck="{{false}}" aria-label="{{editAria}}" onChange="{{editText}}" value="{{source}}" wrap="off"></textarea>
+      <footer class="between editor-state mono muted"><span>{{editState}}</span><span>{{lineCount}}</span></footer>
+    </sc-if>
+    <sc-if value="{{markdown}}" hint-placeholder-val="{{true}}">
+      <div class="scroll grow" aria-label="Podgląd Markdown">
+        <article class="doc">
+          <sc-for list="{{blocks}}" as="b" hint-placeholder-count="6">
+            <sc-if value="{{b.hero}}" hint-placeholder-val="{{true}}"><h1 class="hero-title pop-in">{{b.text}}</h1></sc-if>
+            <sc-if value="{{b.heading}}" hint-placeholder-val="{{true}}">
+              <div class="between" style="margin:20px 0 9px">
+                <h2 style="margin:0">{{b.text}}</h2>
+                <sc-if value="{{b.progress}}" hint-placeholder-val="{{true}}">
+                  <span class="row mono muted"><span class="bar" style="width:82px"><i style="width:{{b.percent}}; background:var(--accent)"></i></span>{{b.count}}</span>
+                </sc-if>
+              </div>
+            </sc-if>
+            <sc-if value="{{b.paragraph}}" hint-placeholder-val="{{true}}">
+              <p><sc-for list="{{b.pieces}}" as="piece" hint-placeholder-count="2"><sc-if value="{{piece.plain}}" hint-placeholder-val="{{true}}"><span>{{piece.text}}</span></sc-if><sc-if value="{{piece.link}}" hint-placeholder-val="{{false}}"><a href="{{piece.to}}" onClick="{{piece.follow}}">{{piece.text}}</a></sc-if><sc-if value="{{piece.mono}}" hint-placeholder-val="{{false}}"><code>{{piece.text}}</code></sc-if></sc-for></p>
+            </sc-if>
+            <sc-if value="{{b.check}}" hint-placeholder-val="{{false}}">
+              <label class="check"><input type="checkbox" checked="{{b.done}}" onChange="{{b.toggle}}"><span>{{b.text}}</span></label>
+            </sc-if>
+            <sc-if value="{{b.table}}" hint-placeholder-val="{{false}}">
+              <div class="table-box">
+                <table class="data">
+                  <thead><tr><sc-for list="{{b.headers}}" as="h" hint-placeholder-count="3"><th>{{h}}</th></sc-for></tr></thead>
+                  <tbody>
+                    <sc-for list="{{b.rows}}" as="r" hint-placeholder-count="3">
+                      <tr><sc-for list="{{r.cells}}" as="c" hint-placeholder-count="3"><td class="{{c.cls}}">{{c.text}}</td></sc-for></tr>
+                    </sc-for>
+                  </tbody>
+                </table>
+              </div>
+            </sc-if>
+            <sc-if value="{{b.diagram}}" hint-placeholder-val="{{false}}">
+              <figure class="flow dot-grid" style="margin-inline:0" aria-label="Przepływ danych">
+                <div class="flow-row stagger">
+                  <div class="surface point"><span class="row muted" style="height:25px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h8l-1 8 11-13h-9z"/></svg></span><strong>{{b.from}}</strong></div>
+                  <svg class="link-line" viewBox="0 0 80 18" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="edge edge-flow" d="M1 9h76"/><path d="m71 4 7 5-7 5"/></svg>
+                  <div class="point cyan-glow live-border"><span class="row t-accent" style="height:25px"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></span><strong>{{b.queue}}</strong></div>
+                  <svg class="link-line" viewBox="0 0 80 18" preserveAspectRatio="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="edge edge-flow" d="M1 9h76"/><path d="m71 4 7 5-7 5"/></svg>
+                  <div class="surface point"><span class="row muted" style="height:25px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3.5"/><path d="M4 5.5v13c0 4.7 16 4.7 16 0v-13M4 12c0 4.7 16 4.7 16 0"/></svg></span><strong>{{b.to}}</strong></div>
+                </div>
+              </figure>
+            </sc-if>
+            <sc-if value="{{b.codeBlock}}" hint-placeholder-val="{{false}}">
+              <pre class="code" style="border-radius:10px; padding:12px 16px; margin:12px 0">{{b.codeText}}</pre>
+            </sc-if>
+          </sc-for>
+        </article>
+      </div>
+    </sc-if>
+    <sc-if value="{{code}}" hint-placeholder-val="{{false}}">
+      <pre class="code grow" aria-label="{{fileLabel}}"><sc-for list="{{lines}}" as="line" hint-placeholder-count="16"><span class="source-line {{line.extra}}"><span class="ln">{{line.n}}</span><sc-for list="{{line.parts}}" as="part" hint-placeholder-count="3"><span class="{{part.kind}}">{{part.text}}</span></sc-for></span></sc-for></pre>
+    </sc-if>
+    <sc-if value="{{csv}}" hint-placeholder-val="{{false}}">
+      <div class="scroll grow" style="padding:24px">
+        <div class="between" style="margin-bottom:20px"><h1 class="hero-title" style="margin:0">{{csvTitle}}</h1><span class="mono muted">{{csvCount}}</span></div>
+        <div class="table-box">
+          <table class="data">
+            <thead><tr><sc-for list="{{csvHeaders}}" as="h" hint-placeholder-count="4"><th>{{h.text}}</th></sc-for></tr></thead>
+            <tbody class="stagger">
+              <sc-for list="{{csvRows}}" as="row" hint-placeholder-count="5">
+                <tr>
+                  <sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4">
+                    <td class="{{cell.cls}}">
+                      <sc-if value="{{cell.isBadge}}" hint-placeholder-val="{{false}}"><span class="{{cell.badgeCls}}">{{cell.text}}</span></sc-if>
+                      <sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}"><span>{{cell.text}}</span></sc-if>
+                    </td>
+                  </sc-for>
+                </tr>
+              </sc-for>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </sc-if>
+    <sc-if value="{{nativeFile}}" hint-placeholder-val="{{false}}">
+      <div class="native-slot dot-grid grow">
+        <sc-if value="{{showNativePlaceholder}}" hint-placeholder-val="{{true}}">
+          <div class="pdf-sheet pop-in">
+            <span class="t-accent"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{activeIcon}}"/></svg></span>
+            <strong class="mono">{{path}}</strong>
+            <p class="muted">{{nativeFallbackHint}}</p>
+            <div class="row wrap" style="justify-content:center">
+              <button class="sbtn" onClick="{{revealFile}}">Pokaż w Finderze</button>
+              <button class="sbtn" onClick="{{openExternalEditor}}">Otwórz w edytorze</button>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+    </sc-if>
+  </sc-if>
+  <sc-if value="{{web}}" hint-placeholder-val="{{false}}">
+    <div class="web grow">
+      <div class="addr">
+        <button class="icon-btn" onClick="{{back}}" disabled="{{noBack}}" aria-label="Wstecz" title="Wstecz"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+        <button class="icon-btn" onClick="{{reload}}" aria-label="Odśwież" title="Odśwież"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 8M3 4v7h7"/></svg></button>
+        <input class="field grow" aria-label="Adres strony" placeholder="localhost:5173" value="{{address}}" onChange="{{typeAddress}}" onKeyDown="{{navigate}}">
+        <button class="sbtn" onClick="{{brave}}" title="Otwórz w Brave" aria-label="Otwórz w Brave"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg> <span class="wide">Otwórz w Brave</span></button>
+        <sc-if value="{{demoWeb}}" hint-placeholder-val="{{false}}">
+          <button class="sbtn" onClick="{{toggleDesign}}" aria-pressed="{{design}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v3M19 3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3M10 10l11 4-5 2-2 5z"/></svg> Tryb projektowania</button>
+        </sc-if>
+      </div>
+      <sc-if value="{{loading}}" hint-placeholder-val="{{false}}"><div class="bar" role="progressbar" aria-label="Ładowanie strony" style="position:absolute; left:0; right:0; top:48px; z-index:2; height:3px"><i style="background:var(--accent); width:100%"></i></div></sc-if>
+      <sc-if value="{{passwordNotice}}" hint-placeholder-val="{{false}}">
+        <div class="row wrap" style="padding:8px 18px; border-bottom:1px solid var(--hairline); background:var(--elevated)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c5-3 8-6 8-11V5l-8-3-8 3v6c0 5 3 8 8 11zM8 11l3 3 5-5"/></svg> Panel nie ma rozszerzeń: <button class="sbtn" data-brave="true" onClick="{{brave}}">Zaloguj w Brave (Bitwarden)</button></div>
+      </sc-if>
+      <sc-if value="{{nativeWeb}}" hint-placeholder-val="{{true}}">
+        <div class="native-slot dot-grid grow">
+          <sc-if value="{{hasWebError}}" hint-placeholder-val="{{false}}">
+            <div class="pdf-sheet">
+              <strong class="t-rose">{{webError}}</strong>
+              <button class="sbtn" onClick="{{brave}}">Otwórz w Brave</button>
+            </div>
+          </sc-if>
+        </div>
+      </sc-if>
+      <sc-if value="{{demoWeb}}" hint-placeholder-val="{{false}}">
+        <sc-if value="{{design}}" hint-placeholder-val="{{false}}"><div class="row t-accent" style="padding:9px 18px; border-bottom:1px solid var(--hairline)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v3M19 3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3M10 10l11 4-5 2-2 5z"/></svg> Wybierz element, żeby skopiować jego kod, styl i selektor.</div></sc-if>
+        <section class="site scroll grow {{designClass}}" aria-label="Witryna lokalna" onClickCapture="{{inspectClick}}" onKeyDown="{{inspectKey}}">
+          <div class="between">
+            <div class="row brand" data-inspect="brand" tabIndex="{{inspectTab}}" data-picked="{{picked.brand}}">
+              <span class="row" style="background:var(--accent); color:var(--stage); border-radius:10px; padding:8px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10"/></svg></span>
+              <strong class="subheading">{{projectName}}</strong>
+            </div>
+            <button class="sbtn page-link" data-inspect="link" data-picked="{{picked.link}}" onClick="{{otherPage}}">{{otherPageName}} <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+          </div>
+          <sc-if value="{{login}}" hint-placeholder-val="{{true}}">
+            <form class="hero surface" onSubmit="{{submit}}" autoComplete="off">
+              <div class="stack" style="gap:7px">
+                <h1 data-inspect="title" data-picked="{{picked.title}}" tabIndex="{{inspectTab}}">Zaloguj się</h1>
+                <p class="muted" data-inspect="lead" data-picked="{{picked.lead}}" tabIndex="{{inspectTab}}" style="margin:0; font-size:13px; line-height:20px">Podgląd demo w przeglądarce.</p>
+              </div>
+              <label class="lbl" data-inspect="email" data-picked="{{picked.email}}">Adres e-mail<input class="field" placeholder="adam@example.test" type="email" autoComplete="off" readOnly="{{design}}"></label>
+              <label class="lbl" data-inspect="password" data-picked="{{picked.password}}">Hasło<input class="field" type="password" placeholder="Wpisz hasło" autoComplete="new-password" onFocus="{{passwordFocus}}" onBlur="{{passwordBlur}}" readOnly="{{design}}"></label>
+              <button type="submit" class="cta" data-inspect="cta" data-picked="{{picked.cta}}">Zaloguj się</button>
+            </form>
+          </sc-if>
+          <sc-if value="{{dashboard}}" hint-placeholder-val="{{false}}">
+            <div class="hero surface" style="width:min(100%,520px)">
+              <h1 data-inspect="title" data-picked="{{picked.title}}" tabIndex="{{inspectTab}}">Zamówienia</h1>
+              <p class="muted" data-inspect="lead" data-picked="{{picked.lead}}" tabIndex="{{inspectTab}}" style="margin:0; font-size:13px; line-height:20px">Podgląd strony podrzędnej</p>
+              <button class="cta" data-inspect="cta" data-picked="{{picked.cta}}" onClick="{{otherPage}}">Wróć do logowania</button>
+            </div>
+          </sc-if>
+          <div class="between mono muted" style="padding-top:12px; border-top:1px solid var(--hairline)"><span>{{projectName}}</span><span>localhost:5173</span></div>
+        </section>
+        <sc-if value="{{inspecting}}" hint-placeholder-val="{{false}}">
+          <aside class="inspector stack glass pop-in" aria-label="Skopiowany element">
+            <div class="between"><strong class="row t-emerald"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg> Skopiowano:</strong><button class="icon-btn" onClick="{{closeCard}}" aria-label="Zamknij kartę elementu"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+            <code>{{element.tag}}</code>
+            <div class="stack" style="gap:5px"><span class="overline">Style</span><span class="mono muted">{{element.styles}}</span></div>
+            <div class="row"><span class="overline">Selektor</span><code>{{element.selector}}</code></div>
+            <button class="btn-primary primary" onClick="{{sendToChat}}">Wyślij do czatu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
+          </aside>
+        </sc-if>
+      </sc-if>
+    </div>
+  </sc-if>
+</section>
+</div>

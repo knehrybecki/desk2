@@ -1,0 +1,28 @@
+import type { ChatAgent, ChatPermission } from "@desk2/protocol";
+
+/** Models, efforts and permission modes of the Rozmowy composer (Rozmowa.dc.html MODELS / EFFORTS / PERMS). */
+export interface ChatModelOption { name: string; vendor: string; agent: ChatAgent; author: string; short: string; id: string }
+
+export const CHAT_MODELS: ChatModelOption[] = [
+  { name: "Opus 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "opus" },
+  { name: "Sonnet 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "sonnet" },
+  { name: "gpt-6.3 astra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Codex", id: "gpt-6.3-astra" },
+];
+
+export const CHAT_EFFORTS = ["Niski", "Średni", "Wysoki", "Maks"];
+
+/** Effort flag per agent: Claude `--effort`, Codex `model_reasoning_effort`. */
+export function effortArg(agent: ChatAgent, effort: number): string {
+  const claude = ["low", "medium", "high", "max"];
+  const codex = ["low", "medium", "high", "xhigh"];
+  return (agent === "claude" ? claude : codex)[Math.max(0, Math.min(3, effort))];
+}
+
+export interface ChatPermOption { id: ChatPermission; name: string; note: string }
+export const CHAT_PERMS: ChatPermOption[] = [
+  { id: "ask", name: "Pytaj o zgodę", note: "Agent pyta przed każdą zmianą pliku i poleceniem." },
+  { id: "read", name: "Tylko odczyt", note: "Agent czyta i planuje, niczego nie zmienia." },
+  { id: "yolo", name: "YOLO", note: "Domyślnie. Zmienia pliki i uruchamia polecenia bez pytania." },
+];
+
+export const DEFAULT_CHAT = { modelIdx: 0, effort: 2, perm: "yolo" as ChatPermission };

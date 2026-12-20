@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+.DS_Store
+*.log
+.env
+.env.local
+apps/desktop/src-tauri/gen/schemas/
+.pnpm-store/
+.target/
+apps/desktop/public/mediapipe/
+apps/desktop/public/models/

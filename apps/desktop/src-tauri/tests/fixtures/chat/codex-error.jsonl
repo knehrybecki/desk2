@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"0197a3d8-d0e2-7107-831b-a43876e3ef18"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls docs","aggregated_output":"No such file or directory","exit_code":1,"status":"failed"}}
+{"type":"error","message":"Retrying"}
+{"type":"turn.failed","error":{"message":"Out of retries"}}

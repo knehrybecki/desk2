@@ -1,0 +1,456 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, isTauriRuntime } from "@/lib/api";
+import { isDropPathSupported } from "@/lib/dropPath";
+import type { Layout } from "@desk2/protocol";
+import { THEMES as TERMINAL_THEMES, themeById } from "@/lib/themes";
+import { WINDOW_THEMES } from "@/lib/windowThemes";
+import { fmtHint } from "@/lib/platform";
+import type { Lang, MessageKey } from "@/i18n";
+import { useDesk } from "@/state/deskContext";
+import { setPrefs, usePrefs, useT } from "@/state/prefs";
+import { Seg } from "@/components/ui/seg";
+import { Switch } from "@/components/ui/switch";
+import { Kbd } from "@/components/ui/kbd";
+import { IconCheck } from "@/components/icons";
+import { DcView } from "@/dc/logic";
+import { useTr } from "@/dc/useTr";
+import { useToast } from "@/components/ui/toast";
+import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
+import { useNavigate } from "@tanstack/react-router";
+import { Component as OptionsLogic } from "./dc/options.logic";
+import { browserReport, browserSection, type BrowserRequest } from "./agentBrowser";
+import optionsTemplate from "./dc/options.tpl.html?raw";
+
+type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
+
+const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
+  { name: "opt.g.interface", items: [
+    ["general", "M4 6h9m4 0h3M4 12h3m4 0h9M4 18h11m4 0h1M17 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0"],
+    ["dropdown", "M3 4h18v16H3zM3 8h18m-9 3v6m-3-3 3 3 3-3"],
+    ["shortcuts", "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 15h8"],
+  ] },
+  { name: "opt.g.work", items: [
+    ["agents", "M12 7V3H9M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM1 13h2m18 0h2M8 12v2m8-2v2"],
+    ["browser", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"],
+    ["orchestration", "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-2h12v2"],
+    ["projects", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+    ["coffee", "M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM6 2v2m4-2v2m4-2v2"],
+  ] },
+  { name: "opt.g.app", items: [
+    ["updates", "M12 16V4m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"],
+    ["privacy", "m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"],
+  ] },
+];
+
+const LANGS: { id: Lang; label: string }[] = [
+  { id: "pl", label: "Polski" },
+  { id: "en", label: "English" },
+];
+
+/** +/- number field (.opt-stepper) clamped to [min, max]. */
+function Stepper({
+  value, min, max, onChange, disabled, labels, suffix,
+}: {
+  value: number; min: number; max: number; onChange: (n: number) => void; disabled?: boolean; suffix?: string;
+  labels: { down: string; up: string; input: string };
+}) {
+  const [raw, setRaw] = useState(String(value));
+  useEffect(() => setRaw(String(value)), [value]);
+  const bound = (n: number) => Math.max(min, Math.min(max, Math.round(Number(n) || 0)));
+  const v = bound(value);
+  return (
+    <div className="opt-stepper">
+      <button type="button" className="icon-btn" aria-label={labels.down} disabled={disabled || v <= min} onClick={() => onChange(bound(v - 1))}>−</button>
+      <input
+        type="number" aria-label={labels.input} min={min} max={max} value={raw} disabled={disabled}
+        onChange={(e) => setRaw(e.target.value)}
+        onBlur={() => onChange(bound(Number(raw)))}
+      />
+      {suffix && <span className="mono muted" style={{ paddingRight: 6 }}>{suffix}</span>}
+      <button type="button" className="icon-btn" aria-label={labels.up} disabled={disabled || v >= max} onClick={() => onChange(bound(v + 1))}>+</button>
+    </div>
+  );
+}
+
+/** `#/settings?tab=agents` opens a section directly (used by parity screenshots). */
+function initialTab(): Tab {
+  const id = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("tab");
+  return GROUPS.some((g) => g.items.some(([i]) => i === id)) ? (id as Tab) : "general";
+}
+
+export function SettingsView() {
+  const t = useT();
+  const { lang, windowTheme, term } = usePrefs();
+  const { version, isDev } = useDesk();
+  const [tab, setTab] = useState<Tab>(initialTab);
+
+  return (
+    <div className="scr stage-bg desk-options" style={{ flexDirection: "row", overflow: "hidden" }}>
+      <aside className="opt-rail glass stack">
+        <div className="between" style={{ padding: "0 10px" }}>
+          <span className="title">{t("opt.title")}</span>
+          <Kbd chord="⌘O" />
+        </div>
+        <nav aria-label={t("opt.categories")} className="stagger">
+          {GROUPS.map((g) => (
+            <div key={g.name}>
+              <div className="overline">{t(g.name)}</div>
+              {g.items.map(([id, icon]) => (
+                <button key={id} type="button" className="nav-btn" aria-pressed={tab === id} data-active={tab === id} onClick={() => setTab(id)}>
+                  <span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon} /></svg>
+                    {t(`opt.t.${id}` as MessageKey)}
+                  </span>
+                  {tab === id && <span className="dot dot--accent" />}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="row muted" style={{ marginTop: "auto", padding: "28px 10px 0" }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></svg>
+          {isDev ? "Desk Dev" : "Desk"} <span className="mono">{version || "2.0.0-alpha.1"}</span>
+        </div>
+      </aside>
+      {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
+        <section className="opt-panel" aria-label={t(`opt.t.${tab}` as MessageKey)}>
+          <OtherSections tab={tab} />
+        </section>
+      )}
+    </div>
+  );
+}
+
+function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
+  const t = useT();
+  const { layout, updateLayout } = useDesk();
+  const qc = useQueryClient();
+  const terminal = themeById(term);
+
+  const pickLang = (l: Lang) => {
+    setPrefs({ lang: l });
+    void updateLayout({ language: l });
+  };
+  const pickTerm = (id: string) => {
+    setPrefs({ term: id });
+    void updateLayout({ theme: id });
+  };
+
+  // Local-only toggle of the mockup that has no backend yet.
+  const [columns, setColumns] = useState(3);
+  const winPlace = layout?.winPlace ?? true;
+  const dropPathSupported = isDropPathSupported();
+  const dropPath = layout?.dropPath ?? true;
+
+  const promptAi = layout?.promptAi ?? { enabled: false, url: "", model: "" };
+  const patchPrompt = (patch: Partial<typeof promptAi>) => void updateLayout({ promptAi: { ...promptAi, ...patch } });
+  const [server, setServer] = useState(promptAi.url);
+  const [model, setModel] = useState(promptAi.model);
+  const [conf, setConf] = useState("");
+  const [vpnError, setVpnError] = useState(false);
+  const [vpnRemoved, setVpnRemoved] = useState(false);
+  useEffect(() => { setServer(promptAi.url); setModel(promptAi.model); }, [promptAi.url, promptAi.model]);
+
+  const { data: vpnServer } = useQuery({ queryKey: ["prompt-ai-vpn"], queryFn: () => api.promptAiVpn() });
+  const saveVpn = useMutation({
+    mutationFn: (c: string) => api.setPromptAiVpn(c),
+    onSuccess: (srv) => { qc.setQueryData(["prompt-ai-vpn"], srv); setConf(""); },
+  });
+
+  const font = layout?.fontSize ?? 13;
+  const stepper = { down: t("opt.fontDown"), up: t("opt.fontUp"), input: t("opt.fontInput") };
+  const autoPlace = layout?.autoLayout ?? true;
+  const browserBrave = (layout?.browser ?? "auto") !== "system";
+
+  const row = (label: React.ReactNode, control: React.ReactNode) => <div className="between"><span>{label}</span>{control}</div>;
+
+  return (
+    <section className="opt-panel" aria-label={t("opt.t.general")}>
+      <div className="page view-fade">
+        <h1 className="hero-title">{t("opt.t.general")}</h1>
+        <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 18 }}>
+          <div><h2 className="section">{t("opt.language")}</h2><span className="opt-hint">{t("opt.languageHint")}</span></div>
+          <Seg label={t("opt.language")} value={lang} onChange={pickLang} options={LANGS.map((l) => ({ id: l.id, label: l.label }))} />
+        </div>
+
+        <div className="stack">
+          <h2 className="section">{t("opt.windowTheme")}</h2>
+          <div className="opt-themes stagger" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+            {WINDOW_THEMES.map((skin) => {
+              const selected = windowTheme === skin.id;
+              return (
+                <button key={skin.id} type="button" className="opt-choice lift" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
+                  <span className="opt-scene" data-theme={skin.id} aria-hidden="true">
+                    <span className="opt-window">
+                      <span className="opt-chrome"><i /><i /><i /><b /></span>
+                      <span className="opt-tree"><i /><i /><i /><i /><i /></span>
+                      <span className="opt-metrics">
+                        <span>
+                          <svg viewBox="0 0 72 22" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M2 19 11 15 16 17 26 9 34 12 42 5 51 9 59 7 70 2" />
+                            <path d="M2 19 11 15 16 17 26 9 34 12 42 5 51 9 59 7 70 2V22H2Z" fill="currentColor" opacity=".12" stroke="none" />
+                          </svg>
+                        </span>
+                        <span><i className="opt-gauge" /><i className="opt-bars" /></span>
+                        <span style={{ gridColumn: "1 / -1" }}><i className="dot dot--emerald" /><i className="opt-bars" style={{ maxWidth: "60%" }} /></span>
+                      </span>
+                    </span>
+                  </span>
+                  <span className="between opt-theme-name">
+                    {skin.name}
+                    <span className="opt-mark" aria-hidden="true">{selected && <IconCheck width={12} height={12} strokeWidth={2.5} />}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="stack">
+          <div className="between"><h2 className="section">{t("opt.terminalTheme")}</h2><span className="mono muted" aria-live="polite">{terminal.name}</span></div>
+          <div className="opt-terms stagger" role="group" aria-label={t("opt.terminalTheme")}>
+            {TERMINAL_THEMES.map((sw) => {
+              const selected = terminal.id === sw.id;
+              return (
+                <button key={sw.id} type="button" className="opt-choice lift" aria-label={sw.name} title={sw.name} aria-pressed={selected} onClick={() => pickTerm(sw.id)}>
+                  <span className="mono opt-prompt" style={{ background: sw.bg, color: sw.fg }} aria-hidden="true">
+                    <span style={{ opacity: 0.7 }}>$</span> ls <i />
+                    {selected && <IconCheck width={14} height={14} />}
+                  </span>
+                  <span className="opt-term-name">{sw.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="surface card stack">
+          <div className="between">
+            <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
+            <Stepper value={font} min={11} max={28} labels={stepper} suffix="px" onChange={(n) => void updateLayout({ fontSize: n })} />
+          </div>
+          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "14px 16px", borderRadius: 9, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
+            <span style={{ opacity: 0.75 }}>{isTauriRuntime() ? t("opt.font") : "~/acme-crm"}</span><span style={{ opacity: 0.65 }}>(main)</span><span>$ pnpm dev</span>
+            <i className="cursor" style={{ height: "1.15em", width: ".56em", flex: "none" }} />
+          </div>
+        </div>
+
+        <div className="stack">
+          <h2 className="section">{t("opt.layout")}</h2>
+          <div className="surface list opt-list">
+            {row(t("opt.autoPlace"), <Switch label={t("opt.autoPlace")} checked={autoPlace} onChange={(v) => void updateLayout({ autoLayout: v })} />)}
+            <div className="between">
+              <div>{t("opt.columns")}<span className="opt-hint">{isTauriRuntime() ? t("native.unavailable") : fmtHint(t("opt.columnsHint"))}</span></div>
+              <Stepper value={columns} min={1} max={8} disabled={autoPlace || isTauriRuntime()} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={setColumns} />
+            </div>
+            {row(t("opt.notify"), <Switch label={t("opt.notify")} checked={layout?.notifications ?? true} onChange={(v) => void updateLayout({ notifications: v })} />)}
+            {row(t("opt.winPlace"), <Switch label={t("opt.winPlaceAria")} checked={winPlace} onChange={(v) => void updateLayout({ winPlace: v })} />)}
+            <div className="between">
+              <div>
+                {t("opt.dropPath")}
+                {!dropPathSupported && <span className="opt-hint">{t("opt.dropPathHintNonMac")}</span>}
+              </div>
+              <Switch
+                label={t("opt.dropPathAria")}
+                checked={dropPathSupported && dropPath}
+                disabled={!dropPathSupported}
+                onChange={(v) => {
+                  if (dropPathSupported) void updateLayout({ dropPath: v });
+                }}
+              />
+            </div>
+            <div className="between">
+              <div>{t("opt.tmux")}<span className="opt-hint">{t("opt.tmuxHint")}</span></div>
+              <Switch label={t("opt.tmux")} checked={layout?.tmuxMenu ?? false} onChange={(v) => void updateLayout({ tmuxMenu: v })} />
+            </div>
+            <div className="between wrap">
+              <span>{t("opt.external")}</span>
+              <div className="stack" role="radiogroup" aria-label={t("opt.external")}>
+                <label className="check"><input type="radio" name="opt-browser" checked={browserBrave} onChange={() => void updateLayout({ browser: "auto" })} />{t("opt.brave")}</label>
+                <label className="check"><input type="radio" name="opt-browser" checked={!browserBrave} onChange={() => void updateLayout({ browser: "system" })} />{t("opt.systemBrowser")}</label>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="stack">
+          <h2 className="section">{t("opt.polishTitle")}</h2>
+          <div className="surface card stack" style={{ gap: 18 }}>
+            {row(t("opt.polish"), <Switch label={t("opt.polish")} checked={promptAi.enabled} onChange={(v) => patchPrompt({ enabled: v })} />)}
+            <div className="opt-fields">
+              <label className="lbl">{t("opt.server")}<input className="field mono" type="url" value={server} spellCheck={false} onChange={(e) => setServer(e.target.value)} onBlur={() => patchPrompt({ url: server })} /></label>
+              <label className="lbl">{t("opt.model")}<input className="field mono" value={model} spellCheck={false} placeholder={t("opt.modelPlaceholder")} onChange={(e) => setModel(e.target.value)} onBlur={() => patchPrompt({ model })} /></label>
+            </div>
+            <hr className="hr" />
+            <label className="lbl">{t("opt.vpn")}<textarea className="field mono" rows={4} value={conf} spellCheck={false} placeholder={t("opt.vpnPlaceholder")} onChange={(e) => setConf(e.target.value)} /></label>
+            {vpnError && <div role="alert" className="t-rose">{t("opt.vpnError")}</div>}
+            <div className="between wrap">
+              <div role="status">
+                {vpnServer && <span className="row t-emerald"><span className="dot dot--emerald" />{t("opt.vpnSaved")} <span className="mono">{vpnServer}</span></span>}
+                {vpnRemoved && !vpnServer && <span className="muted">{t("opt.vpnRemoved")}</span>}
+              </div>
+              <div className="row wrap">
+                <button type="button" className="btn-ghost" disabled={!vpnServer} onClick={() => { saveVpn.mutate(""); setVpnRemoved(true); }}>{t("opt.vpnClear")}</button>
+                <button type="button" className="btn-primary" onClick={() => { if (!conf.trim()) { setVpnError(true); return; } setVpnError(false); setVpnRemoved(false); saveVpn.mutate(conf); }}>{t("opt.vpnSave")}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Every Opcje section except "Ogólne": the mockup template (Opcje.dc.html) on the real backend. */
+function OtherSections({ tab }: { tab: Tab }) {
+  const tr = useTr();
+  const t = useT();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { layout, projects, sessions, hiddenSessions, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout, openProjectSession } = useDesk();
+  const { data: agents = [] } = useQuery({ queryKey: ["agents"], queryFn: () => api.listAgents() });
+  const { data: coffee } = useQuery({ queryKey: ["coffee"], queryFn: () => api.coffeeStatus() });
+  const [selectedSources, setSelectedSources] = useState<string[]>([]);
+  const browserKey = ["agentBrowser", layout?.browser];
+  const changeBrowser = useMutation({
+    mutationFn: async (action: BrowserRequest) => {
+      if (action === "recheck") return { status: await api.agentBrowserStatus(true), changed: false, message: null, action };
+      if (typeof action === "string") return { status: await api.agentBrowserApply(action), changed: true, message: null, action };
+      if (action.kind === "importCookies") return { ...(await api.agentBrowserImportCookies(action.sourceId)), action };
+      if (action.kind === "importProfiles") return { ...(await api.agentBrowserImportProfiles(action.sourceIds)), action };
+      if (action.kind === "refreshProfile") return { ...(await api.agentBrowserRefreshProfile(action.profileId)), action };
+      if (action.kind === "setDefaultProfile") return { ...(await api.agentBrowserSetDefaultProfile(action.profileId)), action };
+      return { ...(await api.agentBrowserRemoveProfile(action.profileId)), action };
+    },
+    onSuccess: async ({ status, changed, message, action }) => {
+      await qc.cancelQueries({ queryKey: browserKey });
+      qc.setQueryData(browserKey, status);
+      if (typeof action !== "string" && action.kind === "importProfiles" && changed) {
+        setSelectedSources([]);
+      }
+      if (action === "install" || action === "recheck") {
+        toast(status.preview ? t("opt.browser.preview") : browserReport(status, t));
+      } else if (message) {
+        toast(message);
+      }
+    },
+    onError: (error) => {
+      toast(String(error));
+      void qc.invalidateQueries({ queryKey: browserKey });
+    },
+  });
+  const browser = useQuery({
+    queryKey: browserKey, queryFn: () => api.agentBrowserStatus(), retry: false,
+    enabled: !!layout && (tab === "browser" || tab === "orchestration"),
+    refetchOnMount: "always",
+    // Avoid hammering Windows share_mode(0) lock probes every 3 s while Options is open.
+    refetchInterval: ({ state }) => tab === "browser" && !changeBrowser.isPending &&
+      (state.data?.browserUse || state.data?.profile === "signingIn")
+      ? (state.data?.platform === "windows" ? 30000 : 3000)
+      : false,
+  });
+  const toggleSource = (sourceId: string) =>
+    setSelectedSources((prev) => prev.includes(sourceId) ? prev.filter((id) => id !== sourceId) : [...prev, sourceId]);
+  const agentBrowser = browserSection(browser.data, changeBrowser.isPending, browser.error, changeBrowser.mutate, t, {
+    selectedIds: selectedSources,
+    toggle: toggleSource,
+  });
+  const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
+  const version = deskVersion || "2.0.0-alpha.1";
+  if (!layout) return null;
+
+  const actions = {
+    patchLayout: async (patch: Partial<Layout>) => {
+      await updateLayout(patch);
+      if ("mcpEnabled" in patch || "mcpDailyLimit" in patch) {
+        await qc.invalidateQueries({ queryKey: ["mcp-status"] });
+      }
+    },
+    toggleDropdown: async (on: boolean) => {
+      await updateLayout({ dropdown: on });
+      await api.dropdownApply();
+    },
+    setKey: async (id: string, combo: string | null) => {
+      const prevKeys = { ...layout.keys };
+      const keys = { ...layout.keys };
+      if (combo === null) delete keys[id];
+      else keys[id] = combo;
+      if (id === "dropdown") {
+        try {
+          await api.dropdownApply(keys);
+        } catch (err) {
+          toast(String(err));
+          throw err;
+        }
+      }
+      try {
+        await updateLayout({ keys });
+      } catch (err) {
+        if (id === "dropdown") {
+          void api.dropdownApply(prevKeys).catch(() => {});
+        }
+        toast(String(err));
+        throw err;
+      }
+    },
+    addAgent: async (id: string, command: string) => {
+      await updateLayout({ agents: [...layout.agents, { id, command }] });
+      await qc.invalidateQueries({ queryKey: ["agents"] });
+    },
+    // The first tile of a missing agent runs its installer, so the user sees the progress.
+    installAgent: async (id: string) => {
+      const project = projects.find((p) => !p.worktreeOf);
+      if (!project) throw new Error(tr("Najpierw dodaj projekt."));
+      await openProjectSession(project.path, id);
+      await qc.invalidateQueries({ queryKey: ["agents"] });
+      void navigate({ to: SCREEN_ROUTE.sesje });
+    },
+    setAutostart: (path: string, on: boolean) =>
+      updateLayout({ autostart: on ? [...new Set([...layout.autostart, path])] : layout.autostart.filter((p) => p !== path) }),
+    addFolder: async () => {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({ directory: true, multiple: false }).catch(() => null);
+      if (typeof picked === "string" && !layout.extraFolders.includes(picked)) {
+        await updateLayout({ extraFolders: [...layout.extraFolders, picked] });
+      }
+    },
+    removeFolder: (path: string) => updateLayout({ extraFolders: layout.extraFolders.filter((f) => f !== path) }),
+    revokeCoffee: async () => {
+      await api.coffeeRestore();
+      await qc.invalidateQueries({ queryKey: ["coffee"] });
+    },
+    checkUpdate: () => api.updateCheck(),
+    installUpdate: (v: string) => api.updateInstall(v),
+    copy: (text: string) => {
+      if (!navigator.clipboard?.writeText) {
+        return Promise.reject(new Error("Clipboard unavailable"));
+      }
+      return navigator.clipboard.writeText(text);
+    },
+    copyBrowserPrompt: async (text: string) => {
+      try {
+        if (isTauriRuntime()) {
+          const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+          await writeText(text);
+          toast(t("opt.browser.copied"));
+        } else {
+          await navigator.clipboard.writeText(text);
+        }
+      } catch (error) { toast(String(error)); }
+    },
+    listSessions: () => api.listSessions(),
+    openExternal: (url: string) => void api.openExternal(url, layout.browser),
+  };
+  const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
+
+  return (
+    <DcView
+      template={optionsTemplate}
+      logic={OptionsLogic}
+      props={{ tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus, version, isDev, supportDir, tmuxSocket, actions, go, toast, tr, agentBrowser }}
+      tr={tr}
+    />
+  );
+}

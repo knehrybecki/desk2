@@ -1,0 +1,488 @@
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import { api, isTauriRuntime } from "@/lib/api";
+import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
+import { hasDeskModifier } from "@/lib/platform";
+import { themeById } from "@/lib/themes";
+import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
+import { createAutostartScheduler } from "@/state/autostart";
+import {
+  legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey,
+} from "@/state/sessionParity";
+import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
+import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
+import type { Account, AgentInfo, Bootstrap, Layout, Project, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
+
+export interface OpenOptions {
+  /** Account id (accounts.rs) the session runs under. */
+  account?: string;
+  /** A line typed into the new terminal once it exists (e.g. an account login command). */
+  input?: string;
+  /** Project command for `agent === "run"` (validated by project::run_targets). */
+  command?: string;
+}
+
+export type WorkflowRoleFocus = "lead" | "worker" | null;
+
+export type AutostartNotice =
+  | { kind: "paused"; count: number }
+  | { kind: "failed"; path: string; error: string }
+  | null;
+
+interface DeskContextValue {
+  home: string;
+  version: string;
+  isDev: boolean;
+  supportDir: string;
+  tmuxSocket: string;
+  layout: Layout | null;
+  projects: Project[];
+  sessions: SessionInfo[];
+  /** Sessions whose tile was closed but that still run (restore with restoreSessionTiles). */
+  hiddenSessions: SessionInfo[];
+  states: SessionState[];
+  agents: AgentInfo[];
+  accounts: Account[];
+  accountSwitchSlug: string | null;
+  setAccountSwitchSlug: (slug: string | null) => void;
+  switchAccount: (session: SessionInfo, account: string) => Promise<void>;
+  branches: Map<string, string | null>;
+  activeSlug: string | null;
+  setActiveSlug: (slug: string | null) => void;
+  paletteOpen: boolean;
+  setPaletteOpen: (open: boolean) => void;
+  runOpen: boolean;
+  setRunOpen: (open: boolean) => void;
+  newProjectOpen: boolean;
+  setNewProjectOpen: (open: boolean) => void;
+  newProjectName: string;
+  setNewProjectName: (name: string) => void;
+  sessionPreviewRequested: boolean;
+  setSessionPreviewRequested: (requested: boolean) => void;
+  workflowFocus: WorkflowRoleFocus;
+  setWorkflowFocus: (role: WorkflowRoleFocus) => void;
+  autostartNotice: AutostartNotice;
+  clearAutostartNotice: () => void;
+  locked: boolean;
+  setLocked: (locked: boolean) => void;
+  openProjectSession: (path: string, agent?: string, opts?: OpenOptions) => Promise<string>;
+  closeSessionTile: (slug: string) => void;
+  restoreSessionTiles: (slugs: string[]) => Promise<void>;
+  restoreLatestSessionTile: () => Promise<boolean>;
+  killSession: (slug: string) => Promise<void>;
+  updateLayout: (patch: Partial<Layout>) => Promise<void>;
+}
+
+/** True only when Desk is unlocked and the event carries the platform Desk modifier. */
+export function shouldHandleDeskShortcut(
+  locked: boolean,
+  e: Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey">,
+): boolean {
+  return !locked && hasDeskModifier(e);
+}
+
+const DeskContext = createContext<DeskContextValue | null>(null);
+
+export function DeskProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
+  const [activeSlug, setActiveSlug] = useState<string | null>(null);
+  const [accountSwitchSlug, setAccountSwitchSlug] = useState<string | null>(null);
+  const accountSwitchBusy = useRef(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [runOpen, setRunOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [sessionPreviewRequested, setSessionPreviewRequested] = useState(false);
+  const [workflowFocus, setWorkflowFocus] = useState<WorkflowRoleFocus>(null);
+  const [autostartNotice, setAutostartNotice] = useState<AutostartNotice>(null);
+  const clearAutostartNotice = useCallback(() => setAutostartNotice(null), []);
+  const [hiddenSlugs, setHiddenSlugs] = useState<Set<string>>(new Set());
+  const closedSessionsRef = useRef(new Map<string, { session: SessionInfo; resume?: string }>());
+  const pendingLayoutSave = useRef(Promise.resolve());
+  const autostartSchedulerRef = useRef<ReturnType<typeof createAutostartScheduler> | null>(null);
+  const inFlightInstancesRef = useRef<InFlightInstances>(new Map());
+  const [locked, setLockedState] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov") === "lock";
+  });
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const setLocked = useCallback((next: boolean) => {
+    lockedRef.current = next;
+    setLockedState(next);
+    if (next) {
+      setAccountSwitchSlug(null);
+      setPaletteOpen(false);
+      setRunOpen(false);
+      setNewProjectOpen(false);
+      setSessionPreviewRequested(false);
+    }
+  }, []);
+
+  const { data: bootstrap } = useQuery({
+    queryKey: ["bootstrap"],
+    queryFn: () => api.bootstrap(),
+    staleTime: Infinity,
+  });
+
+  const extraFolders = bootstrap?.layout.extraFolders ?? [];
+
+  const { data: projects = [] } = useQuery({
+    queryKey: ["projects", extraFolders],
+    queryFn: () => api.listProjects(extraFolders),
+    enabled: Boolean(bootstrap),
+    refetchInterval: 30_000,
+  });
+
+  const { data: liveSessions } = useQuery({
+    queryKey: ["sessions"],
+    queryFn: () => api.listSessions(),
+    enabled: Boolean(bootstrap),
+    refetchInterval: 5_000,
+  });
+
+  const { data: agents = [] } = useQuery({
+    queryKey: ["agents"],
+    queryFn: () => api.listAgents(),
+    enabled: Boolean(bootstrap),
+  });
+
+  const { data: accounts = [] } = useQuery({
+    queryKey: ["accounts"], queryFn: () => api.accountsList(), enabled: Boolean(bootstrap),
+  });
+
+  const [states, setStates] = useState<SessionState[]>([]);
+  useEffect(() => {
+    if (bootstrap?.states) setStates(bootstrap.states);
+  }, [bootstrap]);
+
+  const rawSessions = liveSessions ?? bootstrap?.sessions ?? [];
+  const rawSessionsRef = useRef(rawSessions);
+  rawSessionsRef.current = rawSessions;
+  const archived = new Set(bootstrap?.layout.hiddenSessionSlugs ?? []);
+  const autostart = new Set(bootstrap?.layout.autostart ?? []);
+  const isHidden = (s: SessionInfo) => hiddenSlugs.has(s.slug) || (
+    archived.has(s.slug) && !autostart.has(s.path) && !autostart.has(legacySessionKey(s))
+  );
+  const sessions = rawSessions.filter((s) => !isHidden(s));
+  const hiddenSessions = rawSessions.filter(isHidden);
+
+  const sessionPaths = Array.from(new Set(sessions.map((s) => s.path)));
+  const { data: tileInfos = [] } = useQuery<TileInfo[]>({
+    queryKey: ["tile-info", sessionPaths],
+    queryFn: () => api.tileInfo(sessionPaths),
+    enabled: sessionPaths.length > 0,
+    refetchInterval: 10_000,
+  });
+
+  const branches = new Map(tileInfos.map((t) => [t.path, t.branch]));
+
+  // First launch: adopt what the backend remembers when this webview has no stored choice yet.
+  useEffect(() => {
+    applyPrefs();
+    const l = bootstrap?.layout;
+    if (!l) return;
+    if (!hasStored("term") && l.theme) setPrefs({ term: themeById(l.theme).id });
+    if (!hasStored("lang") && (l.language === "pl" || l.language === "en")) setPrefs({ lang: l.language });
+  }, [bootstrap?.layout]);
+
+  // Autostart: open projects listed in layout.autostart on Tauri launch, re-reading live
+  // sessions before each launch and resuming remaining entries after unlock (even if
+  // unlocked while the previous batch is still awaiting session query invalidation).
+  useEffect(() => {
+    if (!isTauriRuntime() || !bootstrap) return;
+    if (!autostartSchedulerRef.current) {
+      autostartSchedulerRef.current = createAutostartScheduler({
+        listSessions: () => api.listSessions(),
+        isRunning: (key, live) => startupSessionExists(key, bootstrap.layout, live),
+        openSession: (key) => {
+          const session = parseStoredSession(key);
+          if (!session) return Promise.resolve();
+          const account = bootstrap.layout.lanes.some((lane) => lane.includes(key)) || key !== session.path
+            ? restoreAccount(session, bootstrap.layout)
+            : session.account;
+          return api.openSession(session.path, session.agent, session.instance, bootstrap.layout.runs[key], undefined, true, account);
+        },
+        isLocked: () => lockedRef.current,
+        onPausedByLock: (remaining) => {
+          setAutostartNotice({ kind: "paused", count: remaining.length });
+        },
+        onError: (path, err) => {
+          console.warn("autostart failed:", path, err);
+          setAutostartNotice({ kind: "failed", path: parseStoredSession(path)?.path ?? path, error: String(err) });
+        },
+        onAfterBatch: async () => {
+          await qc.invalidateQueries({ queryKey: ["sessions"] });
+        },
+      });
+    }
+    autostartSchedulerRef.current.init(startupKeys(bootstrap.layout));
+    if (!locked) {
+      void autostartSchedulerRef.current.kick();
+    }
+  }, [bootstrap, locked, qc]);
+
+  // Select another tab if the active session closed or ended.
+  useEffect(() => {
+    if (!sessions.some((s) => s.slug === activeSlug)) {
+      setActiveSlug(sessions[0]?.slug ?? null);
+    }
+  }, [activeSlug, sessions]);
+
+  // Listen to Rust hook state changes
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlistenState: (() => void) | undefined;
+    let unlistenExit: (() => void) | undefined;
+    void listen<SessionState>("session-state", (ev) => {
+      setStates((prev) => {
+        const next = prev.filter((s) => s.slug !== ev.payload.slug);
+        next.push(ev.payload);
+        return next;
+      });
+    }).then((fn) => {
+      unlistenState = fn;
+    });
+    void listen("pty-exit", () => {
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+    }).then((fn) => {
+      unlistenExit = fn;
+    });
+    return () => {
+      unlistenState?.();
+      unlistenExit?.();
+    };
+  }, [qc]);
+
+  // lock.rs emits no events, so the lock state is polled across the whole provider tree.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const id = window.setInterval(() => void api.isLocked().then(setLocked).catch(() => {}), 1000);
+    return () => window.clearInterval(id);
+  }, [setLocked]);
+
+  // Global Desk shortcuts (palette, lock from layout.keys + fixed ⌘1-9 switch)
+  const keys = bootstrap?.layout.keys;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (lockedRef.current || accountSwitchSlug || e.defaultPrevented || e.isComposing) return;
+      if (matchesKeyEvent(e, "palette", keys)) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (matchesKeyEvent(e, "lock", keys)) {
+        e.preventDefault();
+        void api.lockDesk().then(() => setLocked(true)).catch(() => {});
+      } else if (!paletteOpen && !runOpen && !newProjectOpen) {
+        const idx = focusShortcutIndex(e);
+        if (idx !== null && sessions[idx]) {
+          e.preventDefault();
+          setActiveSlug(sessions[idx].slug);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [accountSwitchSlug, keys, newProjectOpen, paletteOpen, runOpen, sessions, setLocked]);
+
+  const persistLayout = useCallback(
+    async (patch: Partial<Layout> | ((layout: Layout) => Partial<Layout>)) => {
+      const prev = qc.getQueryData<Bootstrap>(["bootstrap"]);
+      if (!prev) throw new Error("Layout not loaded");
+      const next: Layout = { ...prev.layout, ...(typeof patch === "function" ? patch(prev.layout) : patch) };
+      qc.setQueryData(["bootstrap"], { ...prev, layout: next });
+      const save = pendingLayoutSave.current.then(() => api.saveLayout(next));
+      pendingLayoutSave.current = save.catch(() => {});
+      try {
+        await save;
+      } catch (err) {
+        if (qc.getQueryData<Bootstrap>(["bootstrap"])?.layout === next) qc.setQueryData(["bootstrap"], prev);
+        throw err;
+      }
+    },
+    [qc],
+  );
+  const updateLayout = useCallback((patch: Partial<Layout>) => persistLayout(patch), [persistLayout]);
+
+  const openProjectSession = useCallback(
+    async (path: string, agent = "claude", opts: OpenOptions = {}) => {
+      if (lockedRef.current) throw new Error("Desk jest zablokowany");
+      const nextInstance = reserveNextInstance(
+        inFlightInstancesRef.current,
+        qc.getQueryData<SessionInfo[]>(["sessions"]) ?? rawSessionsRef.current,
+        path,
+        agent,
+      );
+      try {
+        const slug = await api.openSession(
+          path,
+          agent,
+          nextInstance,
+          opts.command,
+          undefined,
+          false,
+          opts.account,
+        );
+        if (opts.input) await api.typeIntoSession(slug, opts.input);
+        setHiddenSlugs((prev) => {
+          const next = new Set(prev);
+          next.delete(slug);
+          return next;
+        });
+        await qc.refetchQueries({ queryKey: ["sessions"] });
+        const started = qc.getQueryData<SessionInfo[]>(["sessions"])?.find((s) => s.slug === slug);
+        if (started) await persistLayout((layout) => rememberTile(layout, started, true, opts.command)).catch(console.warn);
+        setActiveSlug(slug);
+        return slug;
+      } finally {
+        releaseReservedInstance(inFlightInstancesRef.current, path, agent, nextInstance);
+      }
+    },
+    [persistLayout, qc],
+  );
+
+  const switchAccount = useCallback(async (session: SessionInfo, account: string) => {
+    if (lockedRef.current) throw new Error("Desk jest zablokowany");
+    if (accountSwitchBusy.current) return;
+    accountSwitchBusy.current = true;
+    try {
+      const available = await api.accountsList();
+      const resume = states.find((s) => s.slug === session.slug)?.sessionId || undefined;
+      const slug = await switchClaudeAccount(session, account, available, true, resume, {
+        list: () => api.listSessions(),
+        kill: async (old) => {
+          if (lockedRef.current) throw new Error("Desk jest zablokowany");
+          await api.killSession(old);
+        },
+        prepare: api.prepareAccountSwitch,
+        // Never consult saved hook state for the destination account:
+        // a missing prepared id means an ordinary new Claude session.
+        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account),
+        save: (previous, next) => persistLayout((layout) => switchedTileLayout(layout, previous, next)),
+      });
+      await qc.refetchQueries({ queryKey: ["sessions"] });
+      if (slug) {
+        closedSessionsRef.current.delete(session.slug);
+        setActiveSlug(slug);
+      }
+      setAccountSwitchSlug(null);
+    } finally {
+      accountSwitchBusy.current = false;
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+    }
+  }, [persistLayout, qc, states]);
+
+  const closeSessionTile = useCallback((slug: string) => {
+    const session = rawSessionsRef.current.find((s) => s.slug === slug);
+    if (session) {
+      const resume = states.find((s) => s.slug === slug)?.sessionId || undefined;
+      closedSessionsRef.current.delete(slug);
+      closedSessionsRef.current.set(slug, { session, resume });
+      void persistLayout((layout) => rememberTile(layout, session, false)).catch(console.warn);
+    }
+    setHiddenSlugs((prev) => new Set(prev).add(slug));
+    setActiveSlug((cur) => (cur === slug ? null : cur));
+  }, [persistLayout, states]);
+
+  const restoreSessionTiles = useCallback(async (slugs: string[]) => {
+    if (lockedRef.current) throw new Error("Desk jest zablokowany");
+    const live = await api.listSessions();
+    const restored: string[] = [];
+    for (const slug of slugs) {
+      const saved = closedSessionsRef.current.get(slug);
+      const restoredSlug = await reopenTile(slug, saved?.session, live, (session) => api.openSession(
+        session.path, session.agent, session.instance, bootstrap?.layout.runs[storedSessionKey(session)],
+        session.agent === "claude" ? saved?.resume : undefined, true, restoreAccount(session, bootstrap?.layout),
+      ));
+      const restoredSession = live.find((s) => s.slug === restoredSlug) ?? saved?.session;
+      if (restoredSession) await persistLayout((layout) => rememberTile(layout, { ...restoredSession, slug: restoredSlug }, true, undefined, slug)).catch(console.warn);
+      restored.push(restoredSlug);
+      closedSessionsRef.current.delete(slug);
+      setHiddenSlugs((prev) => {
+        const next = new Set(prev);
+        next.delete(slug);
+        next.delete(restoredSlug);
+        return next;
+      });
+    }
+    await qc.refetchQueries({ queryKey: ["sessions"] });
+    if (restored[0]) setActiveSlug(restored[0]);
+  }, [bootstrap?.layout, persistLayout, qc]);
+
+  const restoreLatestSessionTile = useCallback(async () => {
+    const slug = [...closedSessionsRef.current.keys()].at(-1);
+    if (!slug) return false;
+    await restoreSessionTiles([slug]);
+    return true;
+  }, [restoreSessionTiles]);
+
+  const killSession = useCallback(
+    async (slug: string) => {
+      if (lockedRef.current) throw new Error("Desk jest zablokowany");
+      const session = rawSessionsRef.current.find((s) => s.slug === slug);
+      await api.killSession(slug);
+      if (session) await persistLayout((layout) => {
+        const patch = rememberTile(layout, session, false);
+        return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };
+      }).catch(console.warn);
+      await qc.invalidateQueries({ queryKey: ["sessions"] });
+      setActiveSlug((cur) => (cur === slug ? null : cur));
+    },
+    [persistLayout, qc],
+  );
+
+  return (
+    <DeskContext.Provider
+      value={{
+        home: bootstrap?.home ?? "",
+        version: bootstrap?.version ?? "",
+        isDev: bootstrap?.isDev ?? false,
+        supportDir: bootstrap?.supportDir ?? "",
+        tmuxSocket: bootstrap?.tmuxSocket ?? "desk",
+        layout: bootstrap?.layout ?? null,
+        projects,
+        sessions,
+        hiddenSessions,
+        states,
+        agents,
+        accounts,
+        accountSwitchSlug,
+        setAccountSwitchSlug,
+        switchAccount,
+        branches,
+        activeSlug,
+        setActiveSlug,
+        paletteOpen,
+        setPaletteOpen,
+        runOpen,
+        setRunOpen,
+        newProjectOpen,
+        setNewProjectOpen,
+        newProjectName,
+        setNewProjectName,
+        sessionPreviewRequested,
+        setSessionPreviewRequested,
+        workflowFocus,
+        setWorkflowFocus,
+        autostartNotice,
+        clearAutostartNotice,
+        locked,
+        setLocked,
+        openProjectSession,
+        closeSessionTile,
+        restoreSessionTiles,
+        restoreLatestSessionTile,
+        killSession,
+        updateLayout,
+      }}
+    >
+      {children}
+    </DeskContext.Provider>
+  );
+}
+
+export function useDesk() {
+  const ctx = useContext(DeskContext);
+  if (!ctx) throw new Error("useDesk must be used inside DeskProvider");
+  return ctx;
+}

@@ -1,0 +1,372 @@
+<div class="scr stage-bg dv" tabIndex="-1" onKeyDown="{{keys}}">
+<div class="dv-scroll">
+<div class="page">
+<header class="page-head">
+<h1 class="title">Głos, gesty i połączenia</h1>
+<button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
+{{micAction}} <span class="kbd">⌥⌘M</span>
+</button>
+</header>
+
+<section class="dv-hero pop-in">
+<div class="dv-center">
+<div class="dv-orbit">
+<svg class="dv-ripples" viewBox="0 0 400 210" preserveAspectRatio="none" fill="none" aria-hidden="true">
+<sc-for list="{{ripples}}" as="r" hint-placeholder-count="15"><path d="{{r.d}}" stroke="{{r.color}}" stroke-width="0.9" opacity="{{r.alpha}}"/></sc-for>
+</svg>
+<button class="orb-btn" data-state="{{orbState}}" onClick="{{orbClick}}" aria-label="{{orbAction}}" title="{{orbAction}}">
+<span class="ring"></span><span class="ring"></span><span class="ring"></span><span class="orb orb--lg"></span>
+</button>
+</div>
+<div class="stack dv-mode" aria-live="polite">
+<h2 class="hero-title">{{modeTitle}}</h2>
+<p class="muted">{{modeHint}}</p>
+<div class="seg" role="group" aria-label="Tryb sterowania">
+<sc-for list="{{modes}}" as="m" hint-placeholder-count="3"><button aria-pressed="{{m.active}}" onClick="{{m.pick}}">{{m.name}}</button></sc-for>
+</div>
+</div>
+<div class="stack dv-sensors">
+<span class="chip"><i class="dot {{camDot}}"></i>{{camChip}}</span>
+<span class="chip"><i class="dot {{micDot}}"></i>{{micChipText}}</span>
+<span class="chip"><i class="dot dot--emerald"></i>Wzrok: skalibrowany</span>
+<button class="sbtn" aria-expanded="{{preview}}" onClick="{{togglePreview}}">{{previewAction}} <span class="kbd">⌥⌘K</span></button>
+</div>
+</div>
+<div class="row wrap dv-shortcuts muted">
+<span class="row wrap"><b>Włącz</b> {{wakeShortcutText}} <span class="kbd">⌥⌘Space</span></span>
+<span class="row wrap"><b>Wyłącz</b> „pa pa” · „śpij” · <span class="kbd">Esc</span> · odejście od komputera na 8 s</span>
+</div>
+</section>
+<div class="row wrap surface dv-shield">
+<div class="row grow">
+<svg width="21" height="21" style="flex: none" class="t-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="m8 12 3 3 5-6"/></svg>
+<span><b>Bezpiecznik:</b> pięść 1 s, Esc albo »stop« od razu wyłączają sterowanie</span>
+</div>
+<button class="btn-ghost btn-sm" onClick="{{learnHand}}">Naucz dłoń</button>
+<button class="btn-ghost btn-sm" onClick="{{learnFace}}">Twarz do odblokowania</button>
+<button class="btn-ghost btn-sm" onClick="{{learnEyes}}">Kalibracja wzroku</button>
+</div>
+
+<nav class="tabs" aria-label="Ustawienia sterowania">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5"><button aria-pressed="{{t.active}}" onClick="{{t.pick}}">{{t.name}}</button></sc-for>
+</nav>
+
+<sc-if value="{{showGestures}}" hint-placeholder-val="{{true}}">
+<section class="stack" style="gap: 16px">
+<div class="between wrap">
+<div class="seg" role="group" aria-label="Grupa gestów">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="6"><button aria-pressed="{{g.active}}" onClick="{{g.pick}}">{{g.name}}</button></sc-for>
+</div>
+<span class="muted" style="font-size: 12px">Włączone <span class="mono">{{enabledCount}} / {{total}}</span></span>
+</div>
+<div class="dv-library stagger">
+<sc-for list="{{gestures}}" as="g" hint-placeholder-count="7">
+<article class="card surface lift stack dv-gesture" data-off="{{g.off}}">
+<div class="between">
+<span class="dv-symbol"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{g.icon}}"/></svg></span>
+<button class="switch" role="switch" data-color="cyan" aria-checked="{{g.on}}" aria-label="{{g.name}}" onClick="{{g.toggle}}"></button>
+</div>
+<div class="stack grow" style="gap: 4px">
+<h3 class="subheading">{{g.name}}</h3>
+<p class="muted">{{g.description}}</p>
+</div>
+<div class="between dv-try">
+<span class="mono muted">{{g.time}}</span>
+<button class="btn-ghost btn-sm" disabled="{{g.off}}" onClick="{{g.tryIt}}" aria-label="{{g.tryAria}}">
+<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg>Wypróbuj
+</button>
+</div>
+</article>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{showVoice}}" hint-placeholder-val="{{false}}">
+<section class="surface card dv-voice">
+<div class="stack dv-block">
+<div class="row wrap" style="gap: 18px">
+<label class="lbl grow">Słowo wybudzające<input class="field" value="{{wakeField}}" onChange="{{editWake}}" onBlur="{{commitWake}}" maxLength="20" placeholder="desk"></label>
+<div class="stack" style="gap: 6px"><span class="muted">Język</span><span class="field mono">Polski · pl-PL</span></div>
+</div>
+<div class="stack">
+<h2 class="subheading">Polecenia głosowe</h2>
+<div class="row wrap dv-commands">
+<sc-for list="{{commands}}" as="c" hint-placeholder-count="26"><button class="chip" onClick="{{c.play}}" aria-pressed="{{c.active}}">{{c.label}}</button></sc-for>
+</div>
+<p class="muted">{{voiceAgentHint}}</p>
+</div>
+</div>
+<div class="stack dv-listen">
+<sc-if value="{{listening}}" hint-placeholder-val="{{false}}"><span class="wave wave--big" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></sc-if>
+<sc-if value="{{voiceIdle}}" hint-placeholder-val="{{true}}"><span class="orb orb--md" aria-hidden="true"></span></sc-if>
+<span class="subheading">{{voiceStatus}}</span>
+<sc-if value="{{hasTranscript}}" hint-placeholder-val="{{false}}">
+<div class="transcript" aria-live="polite">
+<div class="ln-u">{{heard}}</div>
+<sc-if value="{{reaction}}" hint-placeholder-val="{{false}}"><div class="ln-a">{{reaction}}</div></sc-if>
+</div>
+</sc-if>
+<sc-if value="{{voiceIdle}}" hint-placeholder-val="{{true}}"><p class="muted">Wybierz polecenie lub wypróbuj przykładową wypowiedź. Mikrofon pozostanie wyłączony podczas próby.</p></sc-if>
+<button class="btn-primary" onClick="{{listen}}">{{listenLabel}}</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{showCalls}}" hint-placeholder-val="{{false}}">
+<section class="surface card stack dv-block">
+<div class="between wrap">
+<div class="row" style="gap: 14px">
+<div class="call-av"><span class="ring"></span><span class="ring"></span><span class="av av--md av--claude" aria-hidden="true"></span></div>
+<div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie próbne od Claude Code</p></div>
+</div>
+<button class="btn-primary" onClick="{{callNow}}">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2 4.2 2 2 0 0 1 4 2h3a2 2 0 0 1 2 1.7L10 8l-2 2a16 16 0 0 0 6 6l2-2 4.3 1a2 2 0 0 1 1.7 2Z"/></svg>
+Zadzwoń teraz (test)
+</button>
+</div>
+<div class="dv-calls">
+<div>
+<h3 class="subheading">Kiedy może zadzwonić</h3>
+<div class="list">
+<sc-for list="{{conditions}}" as="c" hint-placeholder-count="4">
+<div class="li">
+<div class="row wrap grow">{{c.text}}<sc-if value="{{c.delay}}" hint-placeholder-val="{{false}}"><input class="field mono" type="number" aria-label="Czas oczekiwania w minutach" min="1" max="60" value="{{minutes}}" onChange="{{editMinutes}}" onBlur="{{commitMinutes}}"> min</sc-if></div>
+<button class="switch" role="switch" aria-label="{{c.text}}" aria-checked="{{c.on}}" data-color="cyan" onClick="{{c.toggle}}"></button>
+</div>
+</sc-for>
+</div>
+</div>
+<div>
+<h3 class="subheading">Kto może zadzwonić</h3>
+<div class="list">
+<sc-for list="{{agents}}" as="a" hint-placeholder-count="4">
+<div class="li"><span class="av av--sm av--{{a.id}}" aria-hidden="true"></span><span class="grow">{{a.name}}</span><button class="switch" role="switch" aria-checked="{{a.on}}" aria-label="{{a.aria}}" data-color="cyan" onClick="{{a.toggle}}"></button></div>
+</sc-for>
+</div>
+</div>
+</div>
+<div class="hr"></div>
+<div class="between wrap">
+<div class="row wrap"><b>Gdzie dzwoni</b><div class="seg" role="group" aria-label="Urządzenie"><sc-for list="{{devices}}" as="d" hint-placeholder-count="3"><button aria-pressed="{{d.active}}" onClick="{{d.pick}}">{{d.name}}</button></sc-for></div></div>
+<div class="row"><b>Cisza nocna</b><span class="mono muted">22:00–7:00</span><button class="switch" role="switch" aria-label="Cisza nocna" aria-checked="{{quiet}}" data-color="cyan" onClick="{{toggleQuiet}}"></button></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{showLive}}" hint-placeholder-val="{{false}}">
+<section class="surface card stack dv-block">
+<div class="between wrap">
+<h2 class="heading">Rozmowa na żywo</h2>
+<button class="btn-primary" onClick="{{liveCallToggle}}">{{liveCallLabel}}</button>
+</div>
+<div class="dv-models stagger" role="group" aria-label="Model do rozmowy">
+<sc-for list="{{models}}" as="m" hint-placeholder-count="3">
+<button class="dv-model stack lift" onClick="{{m.pick}}" aria-pressed="{{m.active}}">
+<span class="between"><span class="subheading">{{m.place}}</span><span class="dv-pick" aria-hidden="true">{{m.check}}</span></span>
+<span>{{m.name}}</span>
+<span class="between wrap"><span class="mono t-accent">~{{m.ms}} ms</span><span class="{{m.tone}}">{{m.note}}</span></span>
+</button>
+</sc-for>
+</div>
+<div class="between wrap">
+<div class="row wrap" style="align-items: flex-end">
+<label class="lbl">Głos agenta
+<select class="field" value="{{voice}}" onChange="{{voiceChange}}"><option value="regular">Reverb-TTS (lokalnie)</option><option value="slow">Reverb-TTS (lokalnie) · wolniej</option></select>
+</label>
+<button class="btn-ghost" onClick="{{sample}}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>{{sampleLabel}}
+</button>
+</div>
+<div class="row">Przerywanie w pół zdania <button class="switch" role="switch" data-color="cyan" aria-label="Przerywanie w pół zdania" aria-checked="{{barge}}" onClick="{{toggleBarge}}"></button></div>
+</div>
+<div class="hr"></div>
+<div class="between"><h3 class="subheading">Od pytania do odpowiedzi</h3><span class="mono">{{latencyLabel}}</span></div>
+<div class="dv-pipe">
+<sc-for list="{{pipeline}}" as="p" hint-placeholder-count="5">
+<sc-if value="{{p.arrow}}" hint-placeholder-val="{{true}}"><span class="dv-arrow" aria-hidden="true"></span></sc-if>
+<div class="stack dv-stage">
+<span class="dv-symbol"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{p.icon}}"/></svg></span>
+<b>{{p.label}}</b><span class="mono t-accent">{{p.ms}} ms</span><span class="muted">{{p.detail}}</span>
+</div>
+</sc-for>
+</div>
+</section>
+<section class="surface card stack dv-block">
+<div class="between"><h2 class="heading">Modele mowy i głosu</h2><span class="row" style="gap: 10px"><span class="muted">Pobieraj zalecane po instalacji</span><button class="switch" role="switch" aria-checked="{{autoDl}}" onClick="{{toggleAutoDl}}" aria-label="Pobieraj zalecane modele po instalacji"></button></span></div>
+<div class="muted" style="font-size: 13px; line-height: 20px">Po instalacji Desk sam pobiera zalecane modele: rozpoznawanie mowy Parakeet TDT v3 i głos Reverb-TTS. Działają lokalnie, dźwięk nie wychodzi z komputera.</div>
+<div class="list">
+<sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="5">
+<div class="li" style="gap: 14px; align-items: center">
+<div class="grow" style="min-width: 0">
+<div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
+<div class="muted" style="margin-top: 2px">{{sm.note}}</div>
+<sc-if value="{{sm.busy}}" hint-placeholder-val="{{false}}"><div class="bar" style="margin-top: 8px"><i style="width: {{sm.pct}}; background: var(--accent); transition: width 0.35s"></i></div></sc-if>
+</div>
+<span class="mono muted" style="min-width: 70px; text-align: right">{{sm.size}}</span>
+<span style="min-width: 110px; display: flex; justify-content: flex-end">
+<sc-if value="{{sm.done}}" hint-placeholder-val="{{false}}"><span class="t-emerald">✓ Pobrano</span></sc-if>
+<sc-if value="{{sm.busy}}" hint-placeholder-val="{{false}}"><span class="mono t-accent">{{sm.pct}}</span></sc-if>
+<sc-if value="{{sm.idle}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{sm.get}}">Pobierz</button></sc-if>
+</span>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{showScreen}}" hint-placeholder-val="{{false}}">
+<section class="stack sl" style="gap: 16px">
+<div class="surface card stack sl-hero">
+<div class="between wrap">
+<div><h2 class="heading">Ekran na żywo</h2><p class="muted" style="margin: 4px 0 0">Agent widzi ekran na żywo, słucha i odpowiada głosem po polsku. Klika, pisze i rysuje strzałki, żeby coś pokazać.</p></div>
+<div class="row"><sc-if value="{{liveIdle}}" hint-placeholder-val="{{true}}"><button class="btn-primary" onClick="{{startLive}}">Zacznij sesję</button></sc-if><sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}"><button class="btn-ghost" onClick="{{stopLive}}" style="color: var(--rose)">Stop <span class="kbd">Esc</span> <span class="kbd">Esc</span></button></sc-if></div>
+</div>
+
+<div class="sl-bar" data-on="{{liveOn}}" role="group" aria-label="Pasek sesji">
+<span class="av av--md av--bot-blob-orange" aria-hidden="true"></span>
+<div class="stack" style="gap: 2px; min-width: 0">
+<b>{{liveStatus}}</b>
+<span class="mono muted caption">{{liveMeta}}</span>
+</div>
+<sc-if value="{{liveTalking}}" hint-placeholder-val="{{false}}"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></sc-if>
+<span class="grow"></span>
+<button class="icon-btn sl-ib" aria-pressed="{{liveMuted}}" aria-label="Wycisz mikrofon" onClick="{{toggleLiveMute}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+<button class="icon-btn sl-ib" aria-pressed="{{livePaused}}" aria-label="Przejmij mysz (pauza)" onClick="{{toggleTakeover}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
+<button class="sl-stop" onClick="{{stopLive}}" disabled="{{liveIdle}}" aria-label="Zatrzymaj agenta">Stop</button>
+</div>
+
+<div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
+<sc-if value="{{liveImage}}" hint-placeholder-val="{{false}}"><img class="sl-shot" src="{{liveImage}}" alt="Zrzut ekranu widziany przez agenta"></sc-if>
+<sc-if value="{{liveSample}}" hint-placeholder-val="{{true}}">
+<div class="sl-win">
+<div class="sl-win-top"><i></i><i></i><i></i><span>Terminal — acme-crm</span></div>
+<div class="sl-win-body mono">
+<div>$ pnpm db:migrate --env staging</div>
+<div class="muted">? Uruchomić 1 migrację (0042_webhook_retry)?</div>
+<div class="sl-target">[ Uruchom migrację ]</div>
+</div>
+</div>
+</sc-if>
+<sc-for list="{{liveLabels}}" as="lb" hint-placeholder-count="1"><div class="sl-note" style="left: {{lb.left}}; top: {{lb.top}}"><span class="sl-arrow" aria-hidden="true"></span>{{lb.text}}</div></sc-for>
+<sc-if value="{{liveCursor}}" hint-placeholder-val="{{false}}"><span class="sl-cursor" aria-hidden="true" style="left: {{liveCursorLeft}}; top: {{liveCursorTop}}"></span></sc-if>
+<sc-if value="{{livePaused}}" hint-placeholder-val="{{false}}">
+<div class="sl-pause"><b>Pauza</b><span>Ruszyłeś myszą, więc agent czeka. Wznów, gdy skończysz.</span><button class="btn-primary btn-sm" onClick="{{resumeLive}}">Wznów</button></div>
+</sc-if>
+<sc-if value="{{fnHold}}" hint-placeholder-val="{{false}}">
+<div class="sl-fn"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span>Słucham i widzę ekran · puść <span class="kbd">Fn</span>, żeby wysłać</span></div>
+</sc-if>
+<sc-if value="{{liveIdle}}" hint-placeholder-val="{{true}}">
+<div class="sl-idle muted">Podgląd pojawi się po starcie sesji. Agent widzi główny ekran.</div>
+</sc-if>
+</div>
+
+<sc-if value="{{showConsent}}" hint-placeholder-val="{{false}}">
+<div class="sl-consent" role="alertdialog" aria-label="Zgoda na kliknięcie">
+<div class="row" style="gap: 10px; min-width: 0"><span class="av av--sm av--claude" aria-hidden="true"></span><span class="stack" style="gap: 2px; min-width: 0"><span><b>Agent chce</b> {{consentText}}</span><sc-if value="{{consentMeta}}" hint-placeholder-val="{{false}}"><span class="muted caption">{{consentMeta}}</span></sc-if></span></div>
+<div class="row wrap"><button class="btn-primary btn-sm" onClick="{{allowClick}}">Zezwól</button><button class="btn-ghost btn-sm" onClick="{{allowApp}}">{{alwaysLabel}}</button><button class="btn-ghost btn-sm" onClick="{{denyClick}}">Odrzuć</button></div>
+</div>
+</sc-if>
+
+<sc-if value="{{liveOn}}" hint-placeholder-val="{{false}}">
+<div class="stack sl-log" role="log" aria-label="Transkrypt sesji">
+<sc-for list="{{liveLines}}" as="ll" hint-placeholder-count="3"><div class="{{ll.cls}}"><b>{{ll.who}}</b> {{ll.text}}</div></sc-for>
+</div>
+</sc-if>
+</div>
+
+<div class="sl-grid">
+<div class="surface card stack">
+<h2 class="subheading">Kto klika</h2>
+<span class="muted caption">Słucha Parakeet, mówi Reverb-TTS. Klika model z obrazem, który wybierzesz.</span>
+<div class="seg" role="group" aria-label="Model, który klika">
+<sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="3"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
+</div>
+<div class="between"><span>Pytaj przed kliknięciem i wpisaniem</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{liveAsk}}" onClick="{{toggleLiveAsk}}"></button></div>
+<div class="between"><span>Pauza, gdy przejmiesz mysz</span><button class="switch" role="switch" aria-label="Pauza, gdy przejmiesz mysz" aria-checked="{{liveTakeover}}" onClick="{{toggleLiveTakeoverOpt}}"></button></div>
+<div class="between"><span>Strzałki i podpisy na ekranie</span><button class="switch" role="switch" aria-label="Strzałki i podpisy na ekranie" aria-checked="{{liveDraw}}" onClick="{{toggleLiveDraw}}"></button></div>
+</div>
+<div class="surface card stack">
+<h2 class="subheading">Przytrzymaj <span class="kbd">Fn</span></h2>
+<span class="muted caption">Póki trzymasz Fn, Desk widzi ekran i słucha. Puszczasz, a pytanie idzie do głównego agenta razem ze zrzutem. Nic nie jest nagrywane, gdy Fn jest puszczony.</span>
+<div class="row wrap"><button class="btn-ghost btn-sm" aria-pressed="{{fnHold}}" onClick="{{toggleFn}}">{{fnAction}}</button><button class="switch" role="switch" aria-label="Pytania ze zrzutem po przytrzymaniu Fn (nie wyłącza nagrywania)" aria-checked="{{fnOn}}" onClick="{{toggleFnOn}}"></button></div>
+<h2 class="subheading" style="margin-top: 6px">Historia sesji</h2>
+<sc-for list="{{liveHistory}}" as="lh" hint-placeholder-count="3">
+<div class="between sl-hist"><span><b>{{lh.title}}</b><br><span class="muted caption">{{lh.meta}}</span></span><button class="btn-ghost btn-sm" onClick="{{lh.play}}">{{lh.label}}</button></div>
+</sc-for>
+<sc-if value="{{liveNoHistory}}" hint-placeholder-val="{{false}}"><span class="muted caption">Brak sesji. Zakończone sesje pojawią się tutaj.</span></sc-if>
+</div>
+</div>
+</section>
+</sc-if>
+</div>
+</div>
+
+<sc-if value="{{preview}}" hint-placeholder-val="{{false}}">
+<aside class="glass stack dv-float" aria-label="Podgląd punktów dłoni">
+<div class="between"><span class="section">Podgląd dłoni</span><button class="icon-btn" onClick="{{togglePreview}}" aria-label="Ukryj podgląd">✕</button></div>
+<sc-if value="{{liveShown}}" hint-placeholder-val="{{false}}"><div class="dv-bones dv-live" data-live-host><span class="mono muted">{{pointCountLabel}}</span></div></sc-if>
+<sc-if value="{{sampleShown}}" hint-placeholder-val="{{true}}">
+<div class="dv-bones">
+<svg viewBox="0 0 148 120" fill="none" role="img" aria-label="{{poseTitle}}">
+<sc-for list="{{hands}}" as="hand" hint-placeholder-count="1">
+<g transform="{{hand.transform}}">
+<path d="{{hand.bones}}" stroke="var(--accent)" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"/>
+<sc-for list="{{hand.dots}}" as="point" hint-placeholder-count="21">
+<circle cx="{{point.x}}" cy="{{point.y}}" r="{{point.radius}}" fill="{{point.fill}}" stroke="var(--accent)" stroke-width="1.2"/>
+</sc-for>
+</g>
+</sc-for>
+</svg>
+<span class="mono muted">{{pointCountLabel}}</span>
+</div>
+</sc-if>
+<div class="row"><i class="dot dot--accent live-dot"></i><b>{{poseTitle}}</b></div>
+<p class="muted">{{previewNote}}</p>
+</aside>
+</sc-if>
+
+<sc-if value="{{calibrating}}" hint-placeholder-val="{{false}}">
+<div class="scrim">
+<section class="dialog glass" role="dialog" aria-modal="true" aria-label="{{calTitle}}">
+<div class="between"><h2 class="heading">{{calTitle}}</h2><button class="icon-btn" autoFocus="{{true}}" onClick="{{cancelCal}}" aria-label="Przerwij kalibrację">✕</button></div>
+<div class="dv-target dot-grid">
+<sc-if value="{{eyeCal}}" hint-placeholder-val="{{false}}">
+<sc-for list="{{targets}}" as="pt" hint-placeholder-count="5"><i style="left: {{pt.x}}%; top: {{pt.y}}%" data-active="{{pt.active}}"></i></sc-for>
+</sc-if>
+<sc-if value="{{handCal}}" hint-placeholder-val="{{true}}">
+<svg width="92" height="92" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{calIcon}}"/></svg>
+</sc-if>
+</div>
+<div class="row" style="gap: 16px">
+<div class="ring" style="flex: none" role="progressbar" aria-label="Postęp kalibracji" aria-valuenow="{{progress}}">
+<svg viewBox="0 0 60 60" aria-hidden="true"><circle class="track" cx="30" cy="30" r="24"/><circle class="value" cx="30" cy="30" r="24" stroke="var(--accent)" stroke-dashoffset="{{dash}}"/></svg>
+<span>{{step}}/5</span>
+</div>
+<div aria-live="polite"><b>{{instruction}}</b><p class="muted">{{calHint}}</p></div>
+</div>
+<button class="btn-ghost" style="align-self: flex-end" onClick="{{cancelCal}}">Anuluj</button>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{faceDlg}}" hint-placeholder-val="{{false}}">
+<div class="scrim" onClick="{{closeFace}}">
+<section class="dialog glass" role="dialog" aria-modal="true" aria-label="{{faceTitle}}" onClick="{{stopClick}}">
+<div class="between"><h2 class="heading">{{faceTitle}}</h2><button class="icon-btn" autoFocus="{{true}}" onClick="{{closeFace}}" aria-label="{{faceClose}}">✕</button></div>
+<p>{{faceLead}}</p>
+<ul class="stack muted" style="gap: 6px; padding-left: 18px; list-style: disc"><li>{{faceMac}}</li><li>{{faceWin}}</li><li>{{faceLinux}}</li></ul>
+<p class="muted">{{faceCam}}</p>
+<div class="between">
+<span class="row" style="gap: 8px"><i class="{{faceDot}}"></i><b>{{faceState}}</b></span>
+<button class="btn-ghost" aria-pressed="{{faceOn}}" onClick="{{toggleFace}}">{{faceToggleLabel}}</button>
+</div>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{notice}}" hint-placeholder-val="{{false}}">
+<div class="toast-stack"><div class="toast glass" role="status">{{notice}}<button class="icon-btn" aria-label="Zamknij powiadomienie" onClick="{{dismiss}}">✕</button></div></div>
+</sc-if>
+</div>

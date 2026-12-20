@@ -1,0 +1,6 @@
+# Skrypty .mjs z linią #! i testy, które je importują, łamią się na CRLF (Windows).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary
+*.icns binary

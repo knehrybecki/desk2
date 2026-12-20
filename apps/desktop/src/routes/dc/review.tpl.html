@@ -1,0 +1,334 @@
+<div class="scr stage-bg review" style="flex-direction:row;overflow:hidden;container-type:inline-size" onKeyDown="{{escape}}">
+<div class="grow" style="display:flex;flex-direction:column;min-height:0">
+  <header class="between wrap rv-top">
+    <div class="stack" style="gap:7px">
+      <div class="hero-title">Przegląd zmian i git</div>
+      <div class="row wrap">
+        <sc-if value="{{hasProjects}}" hint-placeholder-val="{{true}}">
+          <label class="row" style="gap:6px">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <select class="rv-project" value="{{projectPath}}" aria-label="Wybór projektu" onChange="{{pickProject}}">
+              <sc-for list="{{projectOptions}}" as="p" hint-placeholder-count="3">
+                <option value="{{p.path}}">{{p.name}}</option>
+              </sc-for>
+            </select>
+          </label>
+        </sc-if>
+        <sc-if value="{{hasBranches}}" hint-placeholder-val="{{true}}">
+          <label class="row" style="gap:6px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m12-6a9 9 0 0 1-9 9"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/></svg>
+            <select class="rv-branch" value="{{branch}}" aria-label="Branch i baza porównania" onChange="{{pickBranch}}">
+              <sc-for list="{{branches}}" as="b" hint-placeholder-count="3">
+                <option value="{{b.name}}">{{b.label}}</option>
+              </sc-for>
+            </select>
+          </label>
+        </sc-if>
+        <sc-if value="{{hasProjectName}}" hint-placeholder-val="{{true}}">
+          <span class="badge mono">{{worktreeLabel}}</span>
+        </sc-if>
+        <sc-if value="{{hasAheadBehind}}" hint-placeholder-val="{{false}}">
+          <span class="badge mono">{{aheadBehindLabel}}</span>
+        </sc-if>
+      </div>
+    </div>
+    <div class="row wrap" style="gap:28px">
+      <div class="row" style="gap:14px">
+        <span class="muted">{{fileCount}}</span>
+        <div class="stack pop-in" style="gap:4px">
+          <div class="mono" style="font-size:20px;line-height:26px;font-weight:600;letter-spacing:-.03em"><span class="t-emerald">+{{added}}</span> <span class="subtle" style="font-size:14px">/</span> <span class="t-rose">-{{deleted}}</span></div>
+          <div class="bar" style="height:4px;background:var(--rose)"><i style="background:var(--emerald);width:{{addRatio}}%"></i></div>
+        </div>
+      </div>
+      <div class="tabs">
+        <button type="button" aria-pressed="{{changes}}" onClick="{{showChanges}}">Zmiany</button>
+        <button type="button" aria-pressed="{{history}}" onClick="{{showHistory}}">Historia</button>
+      </div>
+    </div>
+  </header>
+
+  <sc-if value="{{noProject}}" hint-placeholder-val="{{false}}">
+    <div class="grow" style="display:grid;place-items:center;padding:32px">
+      <p class="muted">Wybierz projekt git w zakładce Sesje.</p>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{hasProject}}" hint-placeholder-val="{{true}}">
+    <sc-if value="{{changes}}" hint-placeholder-val="{{true}}">
+      <div class="rv-layout">
+        <aside class="rv-left">
+          <section class="stack" style="padding-left:10px;padding-right:10px">
+            <div class="between" style="padding:0 7px">
+              <span class="overline">Zmienione pliki</span>
+              <span class="mono muted caption">{{count}}</span>
+            </div>
+            <sc-if value="{{statusError}}" hint-placeholder-val="{{false}}">
+              <div class="rv-err-box" style="margin:0 7px">{{statusError}}</div>
+            </sc-if>
+            <sc-if value="{{noFiles}}" hint-placeholder-val="{{false}}">
+              <div class="rv-empty-box">{{emptyFilesText}}</div>
+            </sc-if>
+            <div class="stagger stack" style="gap:3px">
+              <sc-for list="{{files}}" as="f" hint-placeholder-count="4">
+                <div class="rv-file-wrap">
+                  <button type="button" class="rv-file" aria-pressed="{{f.active}}" title="{{f.path}}" onClick="{{f.open}}">
+                    <span class="mono ui-strong {{f.tone}}">{{f.flag}}</span>
+                    <span style="min-width:0">
+                      <span class="mono rv-cut" style="display:block">{{f.name}}</span>
+                      <span class="row wrap" style="gap:5px;margin-top:3px">
+                        <sc-if value="{{f.hasDir}}" hint-placeholder-val="{{true}}"><span class="muted caption rv-cut">{{f.dir}}</span></sc-if>
+                        <sc-if value="{{f.staged}}" hint-placeholder-val="{{false}}"><span class="badge badge--emerald">staged</span></sc-if>
+                        <sc-if value="{{f.untracked}}" hint-placeholder-val="{{false}}"><span class="badge">nowy</span></sc-if>
+                        <sc-if value="{{f.conflicted}}" hint-placeholder-val="{{false}}"><span class="badge badge--amber">konflikt</span></sc-if>
+                        <sc-if value="{{f.pending}}" hint-placeholder-val="{{false}}"><span class="t-amber row" style="gap:3px;font-size:11px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>{{f.pending}}</span></sc-if>
+                      </span>
+                    </span>
+                    <span class="mono" style="font-size:11px;white-space:nowrap"><span class="t-emerald">+{{f.add}}</span> <span class="t-rose">-{{f.del}}</span></span>
+                  </button>
+                </div>
+              </sc-for>
+            </div>
+          </section>
+
+          <section class="stack" style="gap:12px" aria-label="Checki PR z GitHub">
+            <div class="between">
+              <span class="overline">Checki</span>
+              <span class="caption mono muted">{{checksSummary}}</span>
+            </div>
+            <sc-if value="{{checksError}}" hint-placeholder-val="{{false}}">
+              <div class="rv-err-box">{{checksError}}</div>
+            </sc-if>
+            <sc-if value="{{checksEmpty}}" hint-placeholder-val="{{false}}">
+              <span class="muted caption">Brak checków dla bieżącego PR.</span>
+            </sc-if>
+            <sc-for list="{{checks}}" as="ch" hint-placeholder-count="3">
+              <div class="stack" style="gap:4px">
+                <div class="between">
+                  <span class="mono rv-cut" title="{{ch.name}}">{{ch.name}}</span>
+                  <span class="row {{ch.tone}}" style="gap:4px;white-space:nowrap;font-size:11px">{{ch.icon}} {{ch.label}}</span>
+                </div>
+                <sc-if value="{{ch.hasDetail}}" hint-placeholder-val="{{false}}">
+                  <div class="tile surface stack" style="gap:4px;padding:8px">
+                    <span class="muted caption">{{ch.detail}}</span>
+                    <sc-if value="{{ch.hasLink}}" hint-placeholder-val="{{false}}">
+                      <button type="button" class="rv-link" style="align-self:flex-start;font-size:11px" onClick="{{ch.openLink}}">Otwórz w GitHub ↗</button>
+                    </sc-if>
+                  </div>
+                </sc-if>
+              </div>
+            </sc-for>
+          </section>
+        </aside>
+
+        <main class="rv-diff">
+          <article class="diff surface" aria-label="Diff wybranego pliku">
+            <header class="pane-head">
+              <div class="row grow" style="min-width:0">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex:none" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13l-2 2 2 2m6-4 2 2-2 2"/></svg>
+                <span class="rv-cut">{{activePathLabel}}</span>
+              </div>
+              <sc-if value="{{hasActiveFile}}" hint-placeholder-val="{{true}}">
+                <div class="row wrap" style="gap:6px">
+                  <div class="rv-seg" role="group">
+                    <button type="button" aria-pressed="{{modeUnstaged}}" onClick="{{showUnstaged}}">Nieindeksowane</button>
+                    <button type="button" aria-pressed="{{modeStaged}}" onClick="{{showStaged}}">W stage</button>
+                  </div>
+                  <sc-if value="{{canStageActive}}" hint-placeholder-val="{{true}}">
+                    <button type="button" class="btn-ghost btn-sm" onClick="{{stageActive}}" disabled="{{busy}}">Stage</button>
+                  </sc-if>
+                  <sc-if value="{{canUnstageActive}}" hint-placeholder-val="{{false}}">
+                    <button type="button" class="btn-ghost btn-sm" onClick="{{unstageActive}}" disabled="{{busy}}">Unstage</button>
+                  </sc-if>
+                  <sc-if value="{{canDiscardActive}}" hint-placeholder-val="{{true}}">
+                    <button type="button" class="btn-ghost btn-sm t-rose" onClick="{{askDiscardActive}}" disabled="{{busy}}">Odrzuć</button>
+                  </sc-if>
+                  <span class="mono"><span class="t-emerald">+{{activeAdd}}</span> <span class="t-rose">-{{activeDel}}</span></span>
+                </div>
+              </sc-if>
+            </header>
+
+            <div class="grow" style="overflow:auto;min-height:0">
+              <sc-if value="{{diffNotice}}" hint-placeholder-val="{{false}}">
+                <div class="rv-empty-box">{{diffNotice}}</div>
+              </sc-if>
+              <sc-for list="{{hunks}}" as="h" hint-placeholder-count="1">
+                <div class="rv-hunk mono">
+                  <span class="rv-cut" title="{{h.header}}">{{h.header}}</span>
+                  <sc-if value="{{h.canStage}}" hint-placeholder-val="{{true}}">
+                    <button type="button" class="btn-ghost btn-sm" onClick="{{h.stage}}" disabled="{{busy}}">Stage hunk</button>
+                  </sc-if>
+                </div>
+                <div style="padding:5px 0">
+                  <sc-for list="{{h.lines}}" as="line" hint-placeholder-count="12">
+                    <pre><span class="rv-code {{line.kind}}"><button type="button" class="ln" aria-label="{{line.label}}" title="{{line.label}}" aria-pressed="{{line.editing}}" onClick="{{line.edit}}"><span>{{line.old}}</span><span>{{line.new}}</span></button><span style="flex:none;width:2ch;user-select:none">{{line.sign}}</span><span class="rv-source">{{line.code}}</span></span></pre>
+                    <sc-if value="{{line.noNewline}}" hint-placeholder-val="{{false}}">
+                      <div class="muted caption mono" style="padding-left:9ch">Brak znaku nowej linii na końcu pliku</div>
+                    </sc-if>
+                    <sc-for list="{{line.notes}}" as="note" hint-placeholder-count="0">
+                      <div class="rv-note stack" style="gap:6px" data-sent="{{note.sent}}">
+                        <div class="between">
+                          <span class="row ui-strong"><span class="av av--xs av--adam" aria-hidden="true"></span>Ty</span>
+                          <sc-if value="{{note.sent}}" hint-placeholder-val="{{false}}"><span class="badge badge--emerald">✓ wysłane</span></sc-if>
+                          <sc-if value="{{note.pending}}" hint-placeholder-val="{{true}}"><span class="caption t-amber">{{note.tag}}</span></sc-if>
+                        </div>
+                        <div style="white-space:pre-wrap">{{note.text}}</div>
+                      </div>
+                    </sc-for>
+                    <sc-if value="{{line.editing}}" hint-placeholder-val="{{false}}">
+                      <div class="rv-editor surface-2 tile stack">
+                        <label class="lbl">{{line.noteHeader}}<textarea class="field" rows="2" autoFocus="{{true}}" placeholder="Co agent ma tu poprawić?" value="{{noteText}}" onChange="{{typeNote}}" onKeyDown="{{noteKey}}"></textarea></label>
+                        <div class="row" style="justify-content:flex-end">
+                          <button type="button" class="btn-ghost btn-sm" onClick="{{cancelNote}}">Anuluj</button>
+                          <button type="button" class="btn-primary btn-sm" onClick="{{addNote}}" disabled="{{emptyNote}}">Dodaj uwagę</button>
+                        </div>
+                      </div>
+                    </sc-if>
+                  </sc-for>
+                </div>
+              </sc-for>
+            </div>
+          </article>
+          <div class="between wrap">
+            <span class="muted caption">Kliknij numer linii, aby dodać uwagę.</span>
+            <button type="button" class="btn-primary" onClick="{{sendNotes}}" disabled="{{noPending}}">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 7 11l-5 1 7 3 3 7 3-8zM9 15 22 2"/></svg>{{notesLabel}}
+            </button>
+          </div>
+        </main>
+
+        <aside class="rv-right">
+          <section class="stack">
+            <div class="between">
+              <span class="subheading">Commit</span>
+              <span class="caption mono muted">{{stagedHint}}</span>
+            </div>
+            <textarea class="field mono" rows="3" aria-label="Opis commita" value="{{commitText}}" onChange="{{typeCommit}}" placeholder="Opisz, co się zmieniło"></textarea>
+            <div class="between wrap">
+              <span class="caption muted">{{commitHint}}</span>
+              <button type="button" class="btn-primary btn-sm" disabled="{{commitDisabled}}" onClick="{{commit}}">Commit</button>
+            </div>
+            <sc-if value="{{committed}}" hint-placeholder-val="{{false}}">
+              <div class="caption t-emerald mono" role="status">{{commitResult}}</div>
+            </sc-if>
+          </section>
+
+          <section class="stack">
+            <div class="between">
+              <span class="subheading">Pull requesty</span>
+              <button type="button" class="row rv-propose" onClick="{{togglePrForm}}">{{prFormToggleLabel}}</button>
+            </div>
+            <sc-if value="{{prFormOpen}}" hint-placeholder-val="{{false}}">
+              <div class="stack" style="gap:8px">
+                <input class="field" aria-label="Tytuł PR" placeholder="Tytuł PR" value="{{prTitle}}" onChange="{{typePrTitle}}">
+                <textarea class="field" rows="3" aria-label="Opis PR" placeholder="Opis zmian i plan testów" value="{{prBody}}" onChange="{{typePrBody}}"></textarea>
+                <input class="field mono" aria-label="Branch bazowy PR" placeholder="Branch bazowy (opcjonalnie)" value="{{prBase}}" onChange="{{typePrBase}}">
+                <label class="check"><input type="checkbox" checked="{{prDraft}}" onChange="{{togglePrDraft}}">Szkic (draft)</label>
+                <button type="button" class="btn-ghost" onClick="{{createPr}}" disabled="{{prCreateDisabled}}">Utwórz PR</button>
+              </div>
+            </sc-if>
+            <sc-if value="{{prsError}}" hint-placeholder-val="{{false}}">
+              <div class="rv-err-box">{{prsError}}</div>
+            </sc-if>
+            <sc-if value="{{prsEmpty}}" hint-placeholder-val="{{false}}">
+              <span class="muted caption">Brak otwartych pull requestów.</span>
+            </sc-if>
+            <div class="stack stagger" style="gap:8px">
+              <sc-for list="{{prs}}" as="pr" hint-placeholder-count="2">
+                <button type="button" class="rv-comment rv-pr-btn stack tile surface" aria-pressed="{{pr.active}}" onClick="{{pr.select}}">
+                  <div class="between" style="width:100%">
+                    <span class="row ui-strong mono">#{{pr.number}}</span>
+                    <span class="row" style="gap:5px">
+                      <sc-if value="{{pr.isDraft}}" hint-placeholder-val="{{false}}"><span class="badge">szkic</span></sc-if>
+                      <span class="badge {{pr.checksBadgeCls}} mono">{{pr.checksText}}</span>
+                    </span>
+                  </div>
+                  <div style="font-weight:500;overflow-wrap:anywhere">{{pr.title}}</div>
+                  <div class="between muted caption mono" style="width:100%">
+                    <span class="rv-cut">{{pr.headRefName}}</span>
+                    <span>{{pr.authorName}}</span>
+                  </div>
+                </button>
+              </sc-for>
+            </div>
+            <sc-if value="{{hasSelectedPr}}" hint-placeholder-val="{{false}}">
+              <button type="button" class="row rv-link" onClick="{{showPrDialog}}">
+                <span class="badge badge--emerald"><span class="dot dot--emerald"></span>{{selectedPrBadge}}</span>
+                <span>Otwórz w GitHub ↗</span>
+              </button>
+            </sc-if>
+          </section>
+        </aside>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{history}}" hint-placeholder-val="{{false}}">
+      <div class="grow" style="overflow:auto;min-height:0">
+        <section class="rv-history stack" style="gap:22px">
+          <div class="between wrap">
+            <div class="hero-title">Historia commitów</div>
+            <span class="mono muted">{{branch}}</span>
+          </div>
+          <div class="surface card" style="padding:12px 20px">
+            <sc-if value="{{commitsEmpty}}" hint-placeholder-val="{{false}}">
+              <div class="rv-empty-box">Brak commitów na tej gałęzi.</div>
+            </sc-if>
+            <div class="timeline stagger">
+              <sc-for list="{{commits}}" as="entry" hint-placeholder-count="6">
+                <div>
+                  <i class="tl-dot" style="background:{{entry.color}}"></i>
+                  <span class="badge mono badge--accent badge--square">{{entry.shortHash}}</span>
+                  <span class="grow" style="line-height:19px;overflow-wrap:anywhere">{{entry.subject}}</span>
+                  <span class="muted" style="width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right">{{entry.authorName}}</span>
+                  <time class="mono caption muted" style="width:95px;text-align:right">{{entry.time}}</time>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </section>
+      </div>
+    </sc-if>
+  </sc-if>
+</div>
+
+<sc-if value="{{prDialog}}" hint-placeholder-val="{{false}}">
+  <div class="scrim" style="padding:0;align-items:center">
+    <button type="button" class="rv-backdrop" onClick="{{hidePrDialog}}" aria-label="Zamknij"></button>
+    <section class="dialog glass" role="dialog" aria-modal="true" aria-label="Podgląd PR">
+      <div class="between">
+        <span class="badge badge--emerald mono">{{selectedPrBadge}}</span>
+        <button type="button" class="icon-btn" onClick="{{hidePrDialog}}" aria-label="Zamknij">✕</button>
+      </div>
+      <div class="heading" style="overflow-wrap:anywhere">{{selectedPr.title}}</div>
+      <div class="mono caption muted">{{selectedPr.headRefName}}</div>
+      <div class="row wrap muted caption">
+        <span>Autor</span>
+        <span class="ui-strong">{{selectedPr.authorName}}</span>
+        <span>·</span>
+        <span>Checki</span>
+        <span class="mono">{{selectedPr.checksText}}</span>
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn-ghost" onClick="{{hidePrDialog}}">Zamknij</button>
+        <button type="button" class="btn-primary btn-sm" onClick="{{openSelectedPrUrl}}">Otwórz w GitHub ↗</button>
+      </div>
+    </section>
+  </div>
+</sc-if>
+
+<sc-if value="{{discardDialog}}" hint-placeholder-val="{{false}}">
+  <div class="scrim" style="padding:0;align-items:center">
+    <button type="button" class="rv-backdrop" onClick="{{cancelDiscard}}" aria-label="Zamknij"></button>
+    <section class="dialog glass" role="dialog" aria-modal="true" aria-labelledby="rv-discard-title">
+      <div class="between">
+        <h2 class="subheading" id="rv-discard-title">Odrzucić zmiany w pliku?</h2>
+        <button type="button" class="icon-btn" onClick="{{cancelDiscard}}" aria-label="Zamknij">✕</button>
+      </div>
+      <p class="muted">{{discardBody}}</p>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn-ghost" onClick="{{cancelDiscard}}">Anuluj</button>
+        <button type="button" class="btn-danger-solid" onClick="{{confirmDiscard}}">Odrzuć zmiany</button>
+      </div>
+    </section>
+  </div>
+</sc-if>
+</div>

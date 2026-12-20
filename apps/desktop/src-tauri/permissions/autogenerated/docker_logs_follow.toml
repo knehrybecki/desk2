@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-logs-follow"
+description = "Enables the docker_logs_follow command without any pre-configured scope."
+commands.allow = ["docker_logs_follow"]
+
+[[permission]]
+identifier = "deny-docker-logs-follow"
+description = "Denies the docker_logs_follow command without any pre-configured scope."
+commands.deny = ["docker_logs_follow"]

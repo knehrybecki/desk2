@@ -1,0 +1,203 @@
+import type {
+  AgentInfo,
+  CheckRollupItem,
+  DiffFile,
+  GhError,
+  PrCheck,
+  ReviewStatusFile,
+  SessionInfo,
+} from "@desk2/protocol";
+
+export interface SplitPath {
+  name: string;
+  dir: string;
+}
+
+export interface FileDiffTotals {
+  added: number;
+  deleted: number;
+  addRatio: number;
+  byPath: Map<string, { added: number; deleted: number }>;
+}
+
+export type CheckOutcome = "pass" | "fail" | "pending";
+
+export interface RollupSummary {
+  passed: number;
+  failed: number;
+  pending: number;
+  total: number;
+}
+
+export interface ReviewNote {
+  file: string;
+  id: string;
+  line: number;
+  text: string;
+  sent: boolean;
+}
+
+export function splitPath(path: string): SplitPath {
+  const idx = path.lastIndexOf("/");
+  if (idx < 0) return { name: path, dir: "" };
+  return { name: path.slice(idx + 1), dir: path.slice(0, idx) };
+}
+
+export function fileTone(flag: string): string {
+  if (flag === "A" || flag === "?") return "t-emerald";
+  if (flag === "D" || flag === "U") return "t-rose";
+  return "t-accent";
+}
+
+/** Only tracked, non-conflicted files can be discarded via `git checkout --`. */
+export function canDiscard(file: ReviewStatusFile): boolean {
+  return !file.untracked && !file.conflicted;
+}
+
+/** Computes aggregate + per-file line counts across both unstaged and staged diffs. */
+export function buildDiffTotals(unstaged: DiffFile[], staged: DiffFile[]): FileDiffTotals {
+  const byPath = new Map<string, { added: number; deleted: number }>();
+  let added = 0;
+  let deleted = 0;
+  for (const d of [...unstaged, ...staged]) {
+    const prev = byPath.get(d.path) ?? { added: 0, deleted: 0 };
+    byPath.set(d.path, { added: prev.added + d.added, deleted: prev.deleted + d.removed });
+    added += d.added;
+    deleted += d.removed;
+  }
+  const total = added + deleted;
+  return {
+    added,
+    deleted,
+    addRatio: total > 0 ? Math.round((100 * added) / total) : 50,
+    byPath,
+  };
+}
+
+/** Recognizes a structured GhError serialized by Tauri commands. */
+export function parseGhError(err: unknown): GhError {
+  if (typeof err === "object" && err !== null && "kind" in err) {
+    const rec = err as { kind?: unknown; message?: unknown };
+    const kind = rec.kind;
+    if (kind === "missing" || kind === "notAuthenticated" || kind === "commandFailed" || kind === "invalidJson") {
+      return { kind, message: String(rec.message ?? "") };
+    }
+  }
+  return { kind: "commandFailed", message: String(err) };
+}
+
+/** Classifies a single `gh pr checks` item into pass / fail / pending. */
+export function summarizeCheck(check: PrCheck): CheckOutcome {
+  const bucket = (check.bucket ?? "").toLowerCase();
+  if (bucket === "pass" || bucket === "skipping") return "pass";
+  if (bucket === "fail" || bucket === "cancel") return "fail";
+  if (bucket === "pending") return "pending";
+
+  const state = check.state.toUpperCase();
+  if (state === "SUCCESS" || state === "SKIPPED" || state === "NEUTRAL") return "pass";
+  if (state === "FAILURE" || state === "ERROR" || state === "CANCELLED" || state === "TIMED_OUT" || state === "ACTION_REQUIRED") {
+    return "fail";
+  }
+  return "pending";
+}
+
+/** Summarizes a PullRequest's `statusCheckRollup` array. */
+export function summarizeRollup(rollup: CheckRollupItem[]): RollupSummary {
+  let passed = 0;
+  let failed = 0;
+  let pending = 0;
+  for (const item of rollup) {
+    const val = (item.conclusion ?? item.state ?? item.status ?? "").toUpperCase();
+    if (val === "SUCCESS" || val === "SKIPPED" || val === "NEUTRAL") passed += 1;
+    else if (val === "FAILURE" || val === "ERROR" || val === "CANCELLED" || val === "TIMED_OUT" || val === "ACTION_REQUIRED") {
+      failed += 1;
+    } else {
+      pending += 1;
+    }
+  }
+  return { passed, failed, pending, total: rollup.length };
+}
+
+/** Formats an ISO commit timestamp into a compact relative label. */
+export function formatRelativeDate(iso: string, lang: "pl" | "en", nowMs: number): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const diffMin = Math.max(0, Math.floor((nowMs - ts) / 60_000));
+  if (diffMin < 1) return lang === "pl" ? "teraz" : "now";
+  if (diffMin < 60) return lang === "pl" ? `${diffMin} min temu` : `${diffMin}m ago`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return lang === "pl" ? `${diffH} godz. temu` : `${diffH}h ago`;
+  const diffD = Math.floor(diffH / 24);
+  if (diffD === 1) return lang === "pl" ? "wczoraj" : "yesterday";
+  return lang === "pl" ? `${diffD} dni temu` : `${diffD}d ago`;
+}
+
+export const BRACKETED_PASTE_START = "\x1b[200~";
+export const BRACKETED_PASTE_END = "\x1b[201~";
+
+/** Built-in coding agents from agents.rs (excludes `shell` and project `run` commands). */
+export const BUILTIN_CODING_AGENTS: ReadonlySet<string> = new Set([
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "aider",
+  "cursor",
+]);
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+const CONTROL_CHARS_EXCEPT_NL_RE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g;
+
+/** Returns true only for coding agents (known built-ins or configured custom agents with a command), never shell/run. */
+export function isCodingAgent(
+  agent: string,
+  agents: readonly Pick<AgentInfo, "id" | "command">[] = [],
+): boolean {
+  const id = agent.trim();
+  const lower = id.toLowerCase();
+  if (!lower || lower === "shell" || lower === "run") return false;
+  if (BUILTIN_CODING_AGENTS.has(lower)) return true;
+  return agents.some((a) => {
+    const aId = a.id.trim();
+    const aLower = aId.toLowerCase();
+    if (!aLower || aLower === "shell" || aLower === "run") return false;
+    return aId === id && a.command.trim().length > 0;
+  });
+}
+
+/** Picks the target coding-agent session for a project (preferring `activeSlug`), ignoring shell/run sessions. */
+export function findAgentSessionForProject(
+  sessions: readonly SessionInfo[],
+  projectPath: string,
+  activeSlug: string | null,
+  agents: readonly Pick<AgentInfo, "id" | "command">[] = [],
+): SessionInfo | null {
+  if (!projectPath) return null;
+  const matching = sessions.filter(
+    (s) => s.path === projectPath && isCodingAgent(s.agent, agents),
+  );
+  return matching.find((s) => s.slug === activeSlug) ?? matching[0] ?? null;
+}
+
+/** Strips control characters (C0, DEL, C1) except newline; normalizes CRLF to LF first. */
+export function sanitizeNoteText(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(CONTROL_CHARS_EXCEPT_NL_RE, "");
+}
+
+/** Strips newlines and all control characters (C0, DEL, C1) from a file path. */
+export function sanitizeFilePath(path: string): string {
+  return path.replace(CONTROL_CHARS_RE, "");
+}
+
+/** Builds a sanitized plain-text review prompt for sending notes to an active agent session. */
+export function formatNotesForAgent(notes: ReviewNote[]): string {
+  if (!notes.length) return "";
+  return notes
+    .map((n) => `- ${sanitizeFilePath(n.file)}:${n.line} — ${sanitizeNoteText(n.text)}`)
+    .join("\n");
+}
+
+/** Sanitizes text (preserving newlines) and wraps it in a single bracketed-paste block. */
+export function wrapBracketedPaste(text: string): string {
+  return `${BRACKETED_PASTE_START}${sanitizeNoteText(text)}${BRACKETED_PASTE_END}`;
+}

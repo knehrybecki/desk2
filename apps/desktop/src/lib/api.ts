@@ -1,0 +1,1845 @@
+import { isTauriRuntime } from "./runtime";
+import type { ChatAttachment } from "./chatStore";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  workflowFixtureApprove, workflowFixtureBus, workflowFixtureDelete, workflowFixtureList, workflowFixtureOnBus, workflowFixtureOnStatus,
+  workflowFixturePause, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
+} from "./workflowFixture";
+import { fixtureAnswer, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
+import {
+  voiceFixtureListenDownload,
+  voiceFixtureListenFinal,
+  voiceFixtureListenLevel,
+  voiceFixtureListenPartial,
+  voiceFixtureModelCancel,
+  voiceFixtureModelDownload,
+  voiceFixtureSetShortcut,
+  voiceFixtureShortcut,
+  voiceFixtureModelStatus,
+  voiceFixtureStart,
+  voiceFixtureStop,
+  voiceFixtureHold,
+  voiceFixtureListenState,
+} from "./voiceFixture";
+import { liveFixtureActivity, liveFixtureCapture, liveFixtureDo } from "./liveFixture";
+import {
+  VOICE_DOWNLOAD_EVENT,
+  VOICE_FINAL_EVENT,
+  VOICE_LEVEL_EVENT,
+  VOICE_PARTIAL_EVENT,
+  VOICE_STATE_EVENT,
+  LIVE_STOP_EVENT,
+  VOICE_SPEAKING_EVENT,
+  CALL_INCOMING_EVENT,
+  CALL_REMOTE_HANDLED_EVENT,
+  MCP_APPROVAL_EVENT,
+  MCP_ACTION_LOG_EVENT,
+  MCP_NOTIFICATION_EVENT,
+} from "@desk2/protocol";
+import {
+  callFixtureListenIncoming,
+  callFixtureStart,
+  voiceFixtureListenSpeaking,
+  voiceFixtureSpeak,
+  voiceFixtureSpeakStop,
+} from "./callFixture";
+import { WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT } from "@desk2/protocol";
+import type {
+  ScreenActivity,
+  ScreenCapture,
+  ScreenSnapshot,
+  AgentBusMessage,
+  Workflow,
+  WorkflowBusEvent,
+  WorkflowStatusEvent,
+  WorkflowListItem,
+  Account,
+  AccountAgent,
+  AccountUsage,
+  AddedAccount,
+  AgentInfo,
+  Bot,
+  BotRun,
+  BotSpec,
+  BotTemplate,
+  ChatAgent,
+  ChatEvent,
+  ChatPermission,
+  CloudflaredStatus,
+  CommitInfo,
+  DiffFile,
+  DiffHunk,
+  DockerAgentAccess,
+  DockerSnapshot,
+  MapPrompt,
+  PrCheck,
+  PullRequest,
+  RemoteInfo,
+  RemotePairing,
+  RemoteSettings,
+  RemoteDevice,
+  ReviewRepoStatus,
+  ServerInventory,
+  ServerService,
+  SkillsMcpSyncReport,
+  Bootstrap,
+  ClaudeImportSummary,
+  CoffeeLevel,
+  CoffeeStatus,
+  Conversation,
+  GithubRepo,
+  Layout,
+  PreviewBounds,
+  Project,
+  RunTarget,
+  SessionInfo,
+  SessionState,
+  TileInfo,
+  UpdateCheckResult,
+  Usage,
+  VoiceDownloadEvent,
+  VoiceEvents,
+  VoiceFinalEvent,
+  VoiceLevelEvent,
+  VoiceModelStatus,
+  VoicePartialEvent,
+  VoiceShortcut,
+  VoiceSpeakingEvent,
+  VoiceStartOptions,
+  IncomingCallEvent,
+  McpActionLogEntry,
+  McpNotificationEvent,
+  McpPendingApproval,
+  McpPlanItem,
+  McpStatus,
+} from "@desk2/protocol";
+
+function fixtureConversations(): Conversation[] {
+  const t = new Date();
+  t.setHours(21, 42, 0, 0);
+  const at = (min: number) => t.getTime() - min * 60_000;
+  return [
+    { id: "crm-427", title: "Kolejka webhooków", prompt: "Webhooki czasem zapisują to samo zamówienie dwa razy.", branch: "fix/webhook-retry", modifiedMs: at(0) },
+    { id: "crm-419", title: "Filtry zamówień", prompt: "Jak zapamiętać ostatnie filtry?", branch: "feat/order-filter", modifiedMs: at(86) },
+    { id: "conv-403", title: "Zaokrąglanie kwot", prompt: "Sprawdź, skąd bierze się grosz różnicy.", branch: "fix/invoice-rounding", modifiedMs: at(274) },
+    { id: "crm-401", title: "Powiadomienia push", prompt: "Kiedy wysyłamy powiadomienia?", branch: "feat/notifications", modifiedMs: at(437) },
+    { id: "conv-392", title: "Import kontrahentów", prompt: "Jak wznowić przerwany import?", branch: "chore/import", modifiedMs: at(1700) },
+  ];
+}
+
+const chatFixturePerm = new Map<string, ChatPermission>();
+
+export { isTauriRuntime } from "./runtime";
+
+export type AgentBrowserAction = "enable" | "disable" | "install" | "signIn" | "share";
+export type AgentBrowserPlatform = "macos" | "windows" | "linux";
+export interface DiscoveredBrowserProfile {
+  sourceId: string;
+  browser: string;
+  browserName: string;
+  folder: string;
+  name: string;
+  email: string | null;
+  avatar: string | null;
+  extensionCount: number;
+  browserInstalled: boolean;
+  locked: boolean;
+  alreadyImported: boolean;
+}
+export interface DeskBrowserProfile {
+  id: string;
+  name: string;
+  browser: string;
+  browserName: string;
+  folder: string;
+  email: string | null;
+  avatar: string | null;
+  extensionCount: number;
+  lastRefreshMs: number;
+  isDefault: boolean;
+  active: boolean;
+  available: boolean;
+  unavailableReason: string | null;
+  cookiesOnly: boolean;
+}
+export interface AgentBrowserStatus {
+  browser: string | null;
+  browserUse: boolean;
+  agents: Record<"claude" | "codex" | "gemini", boolean>;
+  npxAvailable: boolean;
+  profile: "empty" | "signingIn" | "incomplete" | "pending" | "shared";
+  cookiesReady: boolean;
+  platform: AgentBrowserPlatform;
+  defaultProfile: string | null;
+  profiles: DeskBrowserProfile[];
+  sourceProfiles: DiscoveredBrowserProfile[];
+  issue: string | null;
+  preview?: boolean;
+}
+export interface AgentBrowserOutcome {
+  status: AgentBrowserStatus;
+  changed: boolean;
+  message: string | null;
+}
+
+// The web preview has no local CLI configs or browser process.
+const browserFixtureSources: DiscoveredBrowserProfile[] = [
+  {
+    sourceId: "browseros:demo:Default",
+    browser: "browseros",
+    browserName: "BrowserOS",
+    folder: "Default",
+    name: "Praca",
+    email: "adam@example.com",
+    avatar: null,
+    extensionCount: 4,
+    browserInstalled: true,
+    locked: false,
+    alreadyImported: false,
+  },
+  {
+    sourceId: "chrome:demo:Default",
+    browser: "chrome",
+    browserName: "Chrome",
+    folder: "Default",
+    name: "Osobisty",
+    email: null,
+    avatar: null,
+    extensionCount: 7,
+    browserInstalled: true,
+    locked: true,
+    alreadyImported: false,
+  },
+  {
+    sourceId: "brave:demo:Profile 1",
+    browser: "brave",
+    browserName: "Brave",
+    folder: "Profile 1",
+    name: "Konto testowe",
+    email: "qa@example.com",
+    avatar: null,
+    extensionCount: 2,
+    browserInstalled: false,
+    locked: false,
+    alreadyImported: false,
+  },
+];
+
+let browserFixture: AgentBrowserStatus = {
+  browser: "Brave",
+  browserUse: false,
+  agents: { claude: false, codex: false, gemini: false },
+  npxAvailable: true,
+  profile: "empty",
+  cookiesReady: false,
+  platform: "macos",
+  defaultProfile: null,
+  profiles: [],
+  sourceProfiles: browserFixtureSources.map((s) => ({ ...s })),
+  issue: null,
+  preview: true,
+};
+
+function syncFixtureStatus(): AgentBrowserStatus {
+  const profiles = browserFixture.profiles.map((p) => ({
+    ...p,
+    isDefault: browserFixture.defaultProfile === p.id,
+    active: browserFixture.browserUse && browserFixture.defaultProfile === p.id,
+  }));
+  const cookiesReady = browserFixture.profile === "shared" || profiles.some((p) => p.available);
+  const sourceProfiles = browserFixture.sourceProfiles.map((s) => ({
+    ...s,
+    alreadyImported: profiles.some((p) => p.browser === s.browser && p.folder === s.folder),
+  }));
+  browserFixture = { ...browserFixture, profiles, cookiesReady, sourceProfiles };
+  return browserFixture;
+}
+
+const FALLBACK_LAYOUT: Layout = {
+  version: 2,
+  lanes: [],
+  autostart: [],
+  extraFolders: [],
+  notifications: true,
+  colors: {},
+  agents: [],
+  projectsDir: "/Users/adam/Documents/projects",
+  runs: {},
+  cards: {},
+  autoLayout: true,
+  widths: [],
+  heights: {},
+  sizes: {},
+  modes: {},
+  tabs: {},
+  theme: "desk",
+  browser: "auto",
+  fontSize: 13,
+  minimized: [],
+  titles: {},
+  saved: { "/Users/adam/Documents/projects/acme-crm": { "conv-403": "Faktury · różnice VAT", "conv-392": "Import kontrahentów" } },
+  dropdown: false,
+  dropdownHeight: 65,
+  dropdownAutohide: true,
+  dropdownHotkey: "Super+Backquote",
+  dropdownAnimation: 140,
+  keys: {},
+  tmuxMenu: false,
+  winPlace: true,
+  dropPath: true,
+  language: "pl",
+  promptAi: { enabled: false, url: "", model: "" },
+  mcpEnabled: true,
+  mcpDailyLimit: 50,
+};
+
+const FALLBACK_IMPORT: ClaudeImportSummary = {
+  claudeConfigFound: true,
+  scannedAtMs: Date.now(),
+  mcpServers: [
+    {
+      id: "company-crm::global",
+      name: "company-crm (acme-crm)",
+      transport: "http",
+      command: null,
+      args: [],
+      url: "https://crm.internal/mcp",
+      envKeys: ["CRM_API_TOKEN"],
+      source: "~/.claude.json",
+      scope: "global",
+      projectPath: null,
+      enabled: true,
+      syncedAgents: ["claude", "codex", "grok", "gemini"],
+      approvalPolicy: "ask",
+      useWireGuard: true,
+    },
+    {
+      id: "allegro-mcp::global",
+      name: "allegro-mcp",
+      transport: "stdio",
+      command: "node",
+      args: ["dist/index.js"],
+      url: null,
+      envKeys: ["ALLEGRO_CLIENT_ID"],
+      source: "~/.claude.json",
+      scope: "global",
+      projectPath: null,
+      enabled: true,
+      syncedAgents: ["claude", "codex", "grok"],
+      approvalPolicy: "ask",
+      useWireGuard: false,
+    },
+  ],
+  skills: [
+    {
+      id: "claude-global::crm-db-rules",
+      name: "crm-db-rules",
+      description: "Reguły bazy danych i migracji Acme CRM",
+      path: "~/.claude/skills/crm-db-rules/SKILL.md",
+      source: "claude-global",
+      projectPath: null,
+      hasScripts: true,
+      syncedAgents: ["claude", "codex", "grok", "gemini"],
+      injectMode: "auto-inject",
+    },
+    {
+      id: "claude-global::shadcn-tanstack-ui",
+      name: "shadcn-tanstack-ui",
+      description: "Standardy komponentów shadcn/ui + TanStack Router/Query/Table",
+      path: "~/.claude/skills/shadcn-tanstack-ui/SKILL.md",
+      source: "claude-global",
+      projectPath: null,
+      hasScripts: false,
+      syncedAgents: ["claude", "codex", "gemini"],
+      injectMode: "auto-inject",
+    },
+  ],
+};
+
+
+const FALLBACK_ACCOUNTS: Account[] = [
+  { id: "claude-default", agent: "claude", name: "Claude", dir: "~/.claude", builtin: true, isDefault: true },
+  { id: "claude-2", agent: "claude", name: "Claude #2", dir: "~/Library/Application Support/desk/accounts/claude-2", builtin: false, isDefault: false },
+  { id: "codex-default", agent: "codex", name: "Codex", dir: "~/.codex", builtin: true, isDefault: true },
+  { id: "gemini-default", agent: "gemini", name: "Gemini", dir: "~/.gemini", builtin: true, isDefault: true },
+];
+
+const fixtureBot = (id: string, name: string, project: string, agent: string, trigger: Bot["triggers"][number], over: Partial<Bot> = {}): Bot => ({
+  id, createdMs: 0, name, avatar: "#34d399", prompt: "Zbierz commity, nowe PR i wyniki testów.", host: "local", agent,
+  projectPath: `/Users/adam/Documents/projects/${project}`, triggers: [trigger],
+  permissions: { mode: "ask", allowedTools: [] }, replies: ["inApp"], dailyLimit: null, paused: false, ...over,
+});
+
+const FALLBACK_BOTS: Bot[] = [
+  fixtureBot("job-1", "Poranne podsumowanie", "acme-crm", "claude", { kind: "schedule", cron: "30 8 * * *" }),
+  fixtureBot("job-2", "Synchronizacja MCP Acme CRM", "acme-crm", "claude", { kind: "schedule", cron: "0 14 * * *" }),
+  fixtureBot("job-3", "Cotygodniowe podbicie zależności", "shop-frontend", "codex", { kind: "schedule", cron: "0 7 * * 1" }),
+  fixtureBot("job-4", "Zamiatanie niestabilnych testów", "desk_2.0", "codex", { kind: "schedule", cron: "0 9 * * 1-5" }, { paused: true }),
+  fixtureBot("bot-1", "Bot naprawczy", "shop-frontend", "claude", { kind: "gitPush", branch: null }, { avatar: "bot-fix", prompt: "Naprawiam zgłoszenia z kanału #dev i Linear." }),
+  fixtureBot("bot-2", "Bot przeglądu PR", "acme-crm", "codex", { kind: "gitPr" }, { avatar: "bot-pr", permissions: { mode: "read", allowedTools: [] }, prompt: "Czytam diff i wyniki testów." }),
+];
+
+const FALLBACK_RUNS: BotRun[] = [
+  { id: "r1", botId: "job-1", trigger: "schedule", startedMs: Date.now() - 3_600_000, endedMs: Date.now() - 3_564_000, status: "ok", summary: "Podsumowano 3 repo i 2 otwarte PR" },
+  { id: "r2", botId: "bot-1", trigger: "git-push", startedMs: Date.now() - 7_200_000, endedMs: Date.now() - 7_150_000, status: "ok", summary: "Otworzył PR #218" },
+  { id: "r3", botId: "bot-2", trigger: "git-pr", startedMs: Date.now() - 9_000_000, endedMs: Date.now() - 8_980_000, status: "ok", summary: "Zapisał 2 uwagi do obsługi sesji" },
+];
+
+const FALLBACK_DEVICES: RemoteDevice[] = [
+  { name: "iPhone 17 Pro", nodeId: "7f3a1c21e0", pairedAt: 0, lastSeen: 0, route: { kind: "lan", latencyMs: 4 } },
+  { name: "Pixel 10", nodeId: "b92d4417aa", pairedAt: 0, lastSeen: 0, route: { kind: "relay", latencyMs: 31 } },
+  { name: "iPad", nodeId: "05c8e61b3f", pairedAt: 0, lastSeen: Math.floor(Date.now() / 1000) - 2 * 86400, route: null },
+];
+
+const FIX_ROOT = "/Users/adam/Documents/projects";
+const FALLBACK_SESSIONS: SessionInfo[] = [
+  { slug: "acme-crm-claude-1", path: `${FIX_ROOT}/acme-crm`, agent: "claude", instance: 1 },
+  { slug: "acme-crm-wt-codex-1", path: `${FIX_ROOT}/acme-crm-wt-tests`, agent: "codex", instance: 1 },
+  { slug: "shop-frontend-shell-1", path: `${FIX_ROOT}/shop-frontend`, agent: "shell", instance: 1 },
+  { slug: "desk_2.0-claude-1", path: `${FIX_ROOT}/desk_2.0`, agent: "claude", instance: 1 },
+];
+const FALLBACK_STATES = (): SessionState[] => [
+  { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: Date.now() - 192_000, message: null, sessionId: null },
+  { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: Date.now() - 134_000, message: null, sessionId: null },
+  { slug: "shop-frontend-shell-1", state: "working", event: "", ts: Date.now() - 278_000, message: null, sessionId: null },
+  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: Date.now() - 840_000, message: null, sessionId: null },
+];
+
+const FALLBACK_REMOTE: RemoteInfo = { running: true, nodeId: "7f3a1c21e0c21e", relayUrl: null, devices: FALLBACK_DEVICES };
+
+// Browser-only mutable fixtures so Docker and Przegląd render and behave cleanly outside Tauri.
+const FALLBACK_DOCKER: DockerSnapshot = {
+  groups: [
+    {
+      name: "acme-crm",
+      isCompose: true,
+      projectDir: `${FIX_ROOT}/acme-crm`,
+      configFiles: [`${FIX_ROOT}/acme-crm/docker-compose.yml`],
+      status: "running(3), exited(1)",
+      agentAccess: "readLogs",
+      containers: [
+        {
+          id: "a4b8c1d2e3f4",
+          name: "acme-crm-api-1",
+          service: "api",
+          project: "acme-crm",
+          image: "acme-crm/api:dev",
+          state: "running",
+          status: "Up 3 days (healthy)",
+          health: "healthy",
+          ports: [{ hostIp: "0.0.0.0", hostPort: 8000, containerPort: 8000, protocol: "tcp", label: "localhost:8000", previewUrl: "http://localhost:8000" }],
+          cpuPercent: 6.2,
+          memPercent: 2.6,
+          memUsedBytes: 312 * 1024 * 1024,
+          memLimitBytes: 12 * 1024 * 1024 * 1024,
+          memUsage: "312MiB / 12GiB",
+          networks: ["acme-crm_default"],
+          mounts: ["acme-crm_uploads"],
+        },
+        {
+          id: "c7d2e901a4b2",
+          name: "acme-crm-postgres-1",
+          service: "postgres",
+          project: "acme-crm",
+          image: "postgres:16-alpine",
+          state: "running",
+          status: "Up 3 days (healthy)",
+          health: "healthy",
+          ports: [{ hostIp: null, hostPort: null, containerPort: 5432, protocol: "tcp", label: "5432", previewUrl: null }],
+          cpuPercent: 3.4,
+          memPercent: 2.3,
+          memUsedBytes: 284 * 1024 * 1024,
+          memLimitBytes: 12 * 1024 * 1024 * 1024,
+          memUsage: "284MiB / 12GiB",
+          networks: ["acme-crm_default"],
+          mounts: ["acme-crm_pgdata"],
+        },
+        {
+          id: "e2f9104b8c6d",
+          name: "acme-crm-redis-1",
+          service: "redis",
+          project: "acme-crm",
+          image: "redis:7-alpine",
+          state: "running",
+          status: "Up 3 days (healthy)",
+          health: "healthy",
+          ports: [{ hostIp: null, hostPort: null, containerPort: 6379, protocol: "tcp", label: "6379", previewUrl: null }],
+          cpuPercent: 0.8,
+          memPercent: 0.3,
+          memUsedBytes: 42 * 1024 * 1024,
+          memLimitBytes: 12 * 1024 * 1024 * 1024,
+          memUsage: "42MiB / 12GiB",
+          networks: ["acme-crm_default"],
+          mounts: ["acme-crm_redis"],
+        },
+        {
+          id: "9f4c2a81e3b7",
+          name: "acme-crm-worker-1",
+          service: "worker",
+          project: "acme-crm",
+          image: "acme-crm/worker:dev",
+          state: "exited",
+          status: "Exited (1) 4 minutes ago",
+          health: "unhealthy",
+          ports: [],
+          cpuPercent: 0,
+          memPercent: 0,
+          memUsedBytes: null,
+          memLimitBytes: null,
+          memUsage: null,
+          networks: ["acme-crm_default"],
+          mounts: [],
+        },
+      ],
+    },
+    {
+      name: "shop-frontend",
+      isCompose: true,
+      projectDir: `${FIX_ROOT}/shop-frontend`,
+      configFiles: [`${FIX_ROOT}/shop-frontend/docker-compose.yml`],
+      status: "running(2)",
+      agentAccess: "control",
+      containers: [
+        {
+          id: "5a0c8d22e91f",
+          name: "shop-nginx-1",
+          service: "nginx",
+          project: "shop-frontend",
+          image: "nginx:1.27-alpine",
+          state: "running",
+          status: "Up 6 hours (healthy)",
+          health: "healthy",
+          ports: [{ hostIp: "0.0.0.0", hostPort: 8080, containerPort: 80, protocol: "tcp", label: "localhost:8080", previewUrl: "http://localhost:8080" }],
+          cpuPercent: 0.4,
+          memPercent: 0.2,
+          memUsedBytes: 18 * 1024 * 1024,
+          memLimitBytes: 12 * 1024 * 1024 * 1024,
+          memUsage: "18MiB / 12GiB",
+          networks: ["shop-frontend_default"],
+          mounts: [],
+        },
+        {
+          id: "1b6e4409fa12",
+          name: "shop-web-1",
+          service: "web",
+          project: "shop-frontend",
+          image: "shop/web:local",
+          state: "running",
+          status: "Up 6 hours (healthy)",
+          health: "healthy",
+          ports: [{ hostIp: "127.0.0.1", hostPort: 5173, containerPort: 5173, protocol: "tcp", label: "localhost:5173", previewUrl: "http://localhost:5173" }],
+          cpuPercent: 4.1,
+          memPercent: 1.8,
+          memUsedBytes: 218 * 1024 * 1024,
+          memLimitBytes: 12 * 1024 * 1024 * 1024,
+          memUsage: "218MiB / 12GiB",
+          networks: ["shop-frontend_default"],
+          mounts: [],
+        },
+      ],
+    },
+    {
+      name: "planner",
+      isCompose: true,
+      projectDir: `${FIX_ROOT}/planner`,
+      configFiles: [`${FIX_ROOT}/planner/docker-compose.yml`],
+      status: "exited(1)",
+      agentAccess: "none",
+      containers: [
+        {
+          id: "7d3f11c9b04a",
+          name: "planner-app-1",
+          service: "app",
+          project: "planner",
+          image: "planner/app:dev",
+          state: "exited",
+          status: "Exited (0) 2 days ago",
+          health: "none",
+          ports: [{ hostIp: "0.0.0.0", hostPort: 4173, containerPort: 4173, protocol: "tcp", label: "localhost:4173", previewUrl: "http://localhost:4173" }],
+          cpuPercent: 0,
+          memPercent: 0,
+          memUsedBytes: null,
+          memLimitBytes: null,
+          memUsage: null,
+          networks: ["planner_default"],
+          mounts: ["planner_uploads"],
+        },
+      ],
+    },
+  ],
+  images: [
+    { id: "sha256:111", repository: "acme-crm/api", tag: "dev", size: "820MB", sizeBytes: 820_000_000, createdSince: "2 days ago", createdAt: "", digest: null, usedBy: ["acme-crm-api-1"] },
+    { id: "sha256:222", repository: "acme-crm/worker", tag: "dev", size: "780MB", sizeBytes: 780_000_000, createdSince: "2 days ago", createdAt: "", digest: null, usedBy: ["acme-crm-worker-1"] },
+    { id: "sha256:333", repository: "postgres", tag: "16-alpine", size: "280MB", sizeBytes: 280_000_000, createdSince: "3 weeks ago", createdAt: "", digest: null, usedBy: ["acme-crm-postgres-1"] },
+    { id: "sha256:444", repository: "redis", tag: "7-alpine", size: "50MB", sizeBytes: 50_000_000, createdSince: "3 weeks ago", createdAt: "", digest: null, usedBy: ["acme-crm-redis-1"] },
+    { id: "sha256:555", repository: "shop/web", tag: "local", size: "460MB", sizeBytes: 460_000_000, createdSince: "6 hours ago", createdAt: "", digest: null, usedBy: ["shop-web-1"] },
+    { id: "sha256:666", repository: "nginx", tag: "1.27-alpine", size: "60MB", sizeBytes: 60_000_000, createdSince: "2 weeks ago", createdAt: "", digest: null, usedBy: ["shop-nginx-1"] },
+    { id: "sha256:777", repository: "planner/app", tag: "dev", size: "640MB", sizeBytes: 640_000_000, createdSince: "5 days ago", createdAt: "", digest: null, usedBy: ["planner-app-1"] },
+    { id: "sha256:888", repository: "node", tag: "20-bookworm", size: "1.2GB", sizeBytes: 1_200_000_000, createdSince: "4 weeks ago", createdAt: "", digest: null, usedBy: [] },
+  ],
+  volumes: [
+    { name: "acme-crm_pgdata", driver: "local", mountpoint: "/var/lib/docker/volumes/acme-crm_pgdata/_data", scope: "local", size: "4.2GB", project: "acme-crm", usedBy: ["acme-crm-postgres-1"] },
+    { name: "acme-crm_redis", driver: "local", mountpoint: "/var/lib/docker/volumes/acme-crm_redis/_data", scope: "local", size: "120MB", project: "acme-crm", usedBy: ["acme-crm-redis-1"] },
+    { name: "planner_uploads", driver: "local", mountpoint: "/var/lib/docker/volumes/planner_uploads/_data", scope: "local", size: "1.85GB", project: "planner", usedBy: ["planner-app-1"] },
+    { name: "shop_old_cache", driver: "local", mountpoint: "/var/lib/docker/volumes/shop_old_cache/_data", scope: "local", size: "1.1GB", project: null, usedBy: [] },
+  ],
+};
+
+const FALLBACK_DOCKER_LOGS: Record<string, string[]> = {
+  "9f4c2a81e3b7": [
+    "22:14:02 INFO worker starting concurrency=4 queue=webhooks",
+    "22:14:03 INFO connected to redis://redis:6379/0 (rtt=1.1 ms)",
+    "22:14:05 WARN webhook retry limit exceeded for job_id=wh_8921 (attempt 5/5)",
+    "22:14:07 ERROR FATAL: missing env WEBHOOK_SIGNING_SECRET in worker process",
+    "22:14:07 ERROR unhandled exception during startup, exiting with code 1",
+    "22:14:08 WARN supervisor: backoff 60s before next restart attempt",
+  ],
+  "a4b8c1d2e3f4": [
+    "22:17:10 INFO listening on 0.0.0.0:8000 (env=development)",
+    "22:17:21 INFO GET /api/health 200 2.4 ms",
+    "22:17:44 INFO POST /api/clients/search 200 18.2 ms",
+    "22:18:02 WARN slow query detected: crm_orders_by_day (142 ms)",
+    "22:18:15 INFO GET /api/health 200 1.9 ms",
+  ],
+};
+
+let fallbackDockerStreams = 0;
+const fallbackDockerTimers = new Map<number, number>();
+
+const FALLBACK_REVIEW_STATUS: ReviewRepoStatus = {
+  branch: "feat/webhook-retry",
+  headOid: "ac29d6e4f12b",
+  upstream: "origin/main",
+  ahead: 2,
+  behind: 0,
+  files: [
+    { path: "src/api/webhook.ts", origPath: null, indexStatus: "M", worktreeStatus: "M", staged: true, unstaged: true, untracked: false, conflicted: false, state: "modified", flag: "M" },
+    { path: "src/lib/retry.ts", origPath: null, indexStatus: null, worktreeStatus: "M", staged: false, unstaged: true, untracked: false, conflicted: false, state: "modified", flag: "M" },
+    { path: "tests/webhook.test.ts", origPath: null, indexStatus: null, worktreeStatus: null, staged: false, unstaged: false, untracked: true, conflicted: false, state: "untracked", flag: "?" },
+    { path: "src/lib/legacy.ts", origPath: null, indexStatus: null, worktreeStatus: "D", staged: false, unstaged: true, untracked: false, conflicted: false, state: "deleted", flag: "D" },
+  ],
+};
+
+const FALLBACK_DIFFS_UNSTAGED: DiffFile[] = [
+  {
+    path: "src/api/webhook.ts",
+    oldPath: null,
+    status: "modified",
+    isBinary: false,
+    added: 12,
+    removed: 4,
+    hunks: [
+      {
+        header: "@@ -32,9 +32,17 @@ async function deliver(event: Event, url: string) {",
+        oldStart: 32,
+        oldLines: 9,
+        newStart: 32,
+        newLines: 17,
+        lines: [
+          { kind: "context", oldLine: 32, newLine: 32, content: "async function deliver(event: Event, url: string) {", noNewline: false },
+          { kind: "del", oldLine: 33, newLine: null, content: '  const response = await fetch(url, { method: "POST", body: JSON.stringify(event) });', noNewline: false },
+          { kind: "del", oldLine: 34, newLine: null, content: '  if (!response.ok) throw new Error("Błąd webhooka");', noNewline: false },
+          { kind: "add", oldLine: null, newLine: 33, content: "  const key = event.id;", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 34, content: "  const send = async (attempt: number) => {", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 35, content: '    const response = await fetch(url, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(event) });', noNewline: false },
+          { kind: "add", oldLine: null, newLine: 36, content: "    if (response.ok) return response;", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 37, content: "    if (response.status === 429 || response.status >= 500) throw new RetryError(response.status);", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 38, content: "    throw new DeliveryError(response.status);", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 39, content: "  };", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 40, content: "  return retry(send, { maxAttempts: 3, baseDelay: 500, shouldRetry: (err) => err instanceof RetryError });", noNewline: false },
+          { kind: "context", oldLine: 35, newLine: 41, content: "}", noNewline: false },
+        ],
+      },
+    ],
+  },
+  {
+    path: "src/lib/retry.ts",
+    oldPath: null,
+    status: "modified",
+    isBinary: false,
+    added: 7,
+    removed: 4,
+    hunks: [
+      {
+        header: "@@ -8,4 +8,7 @@ export async function retry",
+        oldStart: 8,
+        oldLines: 4,
+        newStart: 8,
+        newLines: 7,
+        lines: [
+          { kind: "del", oldLine: 8, newLine: null, content: "for (let i = 0; i < 2; i++) {", noNewline: false },
+          { kind: "del", oldLine: 9, newLine: null, content: "  try { return await run(i); } catch {}", noNewline: false },
+          { kind: "del", oldLine: 10, newLine: null, content: "}", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 8, content: "let attempt = 0;", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 9, content: "while (true) {", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 10, content: "  try { return await run(++attempt); } catch (err) {", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 11, content: "    if (attempt > options.maxAttempts || !options.shouldRetry(err)) throw err;", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 12, content: "    await sleep(options.baseDelay * 2 ** (attempt - 1));", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 13, content: "  }", noNewline: false },
+          { kind: "add", oldLine: null, newLine: 14, content: "}", noNewline: false },
+        ],
+      },
+    ],
+  },
+  {
+    path: "src/lib/legacy.ts",
+    oldPath: null,
+    status: "deleted",
+    isBinary: false,
+    added: 0,
+    removed: 3,
+    hunks: [
+      {
+        header: "@@ -1,3 +0,0 @@",
+        oldStart: 1,
+        oldLines: 3,
+        newStart: 0,
+        newLines: 0,
+        lines: [
+          { kind: "del", oldLine: 1, newLine: null, content: "const retries = 2;", noNewline: false },
+          { kind: "del", oldLine: 2, newLine: null, content: "const delay = 1000;", noNewline: false },
+          { kind: "del", oldLine: 3, newLine: null, content: "export function defaultPolicy() { return { retries, delay }; }", noNewline: false },
+        ],
+      },
+    ],
+  },
+];
+
+const FALLBACK_DIFFS_STAGED: DiffFile[] = [
+  {
+    path: "src/api/webhook.ts",
+    oldPath: null,
+    status: "modified",
+    isBinary: false,
+    added: 1,
+    removed: 0,
+    hunks: [
+      {
+        header: "@@ -1,2 +1,3 @@",
+        oldStart: 1,
+        oldLines: 2,
+        newStart: 1,
+        newLines: 3,
+        lines: [
+          { kind: "context", oldLine: 1, newLine: 1, content: 'import { log } from "./log";', noNewline: false },
+          { kind: "add", oldLine: null, newLine: 2, content: 'import { retry, RetryError } from "../lib/retry";', noNewline: false },
+          { kind: "context", oldLine: 2, newLine: 3, content: "", noNewline: false },
+        ],
+      },
+    ],
+  },
+];
+
+const FALLBACK_COMMITS: CommitInfo[] = [
+  { hash: "ac29d6e00001", shortHash: "ac29d6e", authorName: "Adam", authorEmail: "adam@example.com", date: new Date(Date.now() - 12 * 60_000).toISOString(), subject: "fix(crm): zachowaj identyfikator zdarzenia", body: "" },
+  { hash: "871f2bc00002", shortHash: "871f2bc", authorName: "Codex", authorEmail: "codex@example.com", date: new Date(Date.now() - 36 * 60_000).toISOString(), subject: "test(api): dodaj odpowiedzi testowe CRM", body: "" },
+  { hash: "26e15a400003", shortHash: "26e15a4", authorName: "Claude", authorEmail: "claude@example.com", date: new Date(Date.now() - 2 * 3600_000).toISOString(), subject: "refactor(webhook): wydziel klienta HTTP", body: "" },
+  { hash: "bd7fc1800004", shortHash: "bd7fc18", authorName: "Grok", authorEmail: "grok@example.com", date: new Date(Date.now() - 86400_000).toISOString(), subject: "fix(logs): usuń dane klientów z logów", body: "" },
+];
+
+const FALLBACK_PRS: PullRequest[] = [
+  {
+    number: 219,
+    title: "[CRM] Ponawianie webhooków CRM",
+    headRefName: "feat/webhook-retry",
+    author: { login: "adam", name: "Adam", isBot: false },
+    isDraft: false,
+    reviewDecision: "REVIEW_REQUIRED",
+    statusCheckRollup: [
+      { kind: "CheckRun", name: "lint", context: null, status: "COMPLETED", conclusion: "SUCCESS", state: null, description: null, detailsUrl: null, targetUrl: null, workflowName: "CI" },
+      { kind: "CheckRun", name: "testy", context: null, status: "COMPLETED", conclusion: "FAILURE", state: null, description: "webhook.test.ts:24", detailsUrl: null, targetUrl: null, workflowName: "CI" },
+      { kind: "CheckRun", name: "typecheck", context: null, status: "COMPLETED", conclusion: "SUCCESS", state: null, description: null, detailsUrl: null, targetUrl: null, workflowName: "CI" },
+    ],
+    url: "https://github.com/adam/acme-crm/pull/219",
+  },
+];
+
+const FALLBACK_CHECKS: PrCheck[] = [
+  { name: "lint", state: "SUCCESS", bucket: "pass", workflow: "CI", description: null, link: null, startedAt: null, completedAt: null },
+  { name: "testy", state: "FAILURE", bucket: "fail", workflow: "CI", description: "webhook.test.ts:24 · Po odpowiedzi 429 były 4 próby zamiast 3.", link: null, startedAt: null, completedAt: null },
+  { name: "typecheck", state: "SUCCESS", bucket: "pass", workflow: "CI", description: null, link: null, startedAt: null, completedAt: null },
+];
+
+let FALLBACK_SERVERS: ServerInventory = {
+  hosts: [
+    {
+      alias: "vps-crm",
+      hostName: "203.0.113.10",
+      user: "adam",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_vps",
+      proxyJump: null,
+      tags: ["prod"],
+      services: [
+        { name: "nginx", port: 443, kind: "web", deployPath: "/etc/nginx/sites-enabled/crm.conf" },
+        { name: "crm-api", port: 3000, kind: "web", deployPath: "/srv/crm" },
+        { name: "crm-worker", port: 0, kind: "queue", deployPath: "/srv/crm" },
+        { name: "postgres 16", port: 5432, kind: "db", deployPath: "/var/lib/postgresql/16/main" },
+        { name: "redis", port: 6379, kind: "cache", deployPath: "/etc/redis/redis.conf" },
+      ],
+    },
+    {
+      alias: "crm-mcp",
+      hostName: "10.0.10.5",
+      user: "adam",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_vps",
+      proxyJump: "vps-crm",
+      tags: ["prod"],
+      services: [
+        { name: "crm-mcp", port: 8443, kind: "web", deployPath: "/opt/crm-mcp" },
+        { name: "wg-quick@wg0", port: 51820, kind: "other", deployPath: "/etc/wireguard/wg0.conf" },
+        { name: "node_exporter", port: 9100, kind: "other", deployPath: null },
+      ],
+    },
+    {
+      alias: "build-box",
+      hostName: "198.51.100.24",
+      user: "adam",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_work",
+      proxyJump: null,
+      tags: ["staging"],
+      services: [
+        { name: "actions-runner", port: 443, kind: "other", deployPath: "/srv/ci" },
+        { name: "docker-registry", port: 5000, kind: "other", deployPath: "/srv/ci/docker-compose.yml" },
+        { name: "caddy", port: 80, kind: "web", deployPath: "/etc/caddy/Caddyfile" },
+      ],
+    },
+    {
+      alias: "gpu-box",
+      hostName: "10.0.0.20",
+      user: "adam",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_gpu",
+      proxyJump: null,
+      tags: ["dev"],
+      services: [
+        { name: "whisper-srv", port: 8000, kind: "web", deployPath: "/srv/models" },
+        { name: "tts-srv", port: 8080, kind: "web", deployPath: "/srv/models" },
+        { name: "vllm", port: 8001, kind: "other", deployPath: "/srv/models" },
+        { name: "ollama", port: 11434, kind: "other", deployPath: "/srv/models" },
+      ],
+    },
+    {
+      alias: "sklep",
+      hostName: "203.0.113.42",
+      user: "adam",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_vps",
+      proxyJump: null,
+      tags: ["prod"],
+      services: [
+        { name: "nginx", port: 443, kind: "web", deployPath: "/etc/nginx/sites-enabled/shop.conf" },
+        { name: "shop-web", port: 4100, kind: "web", deployPath: "/srv/shop" },
+        { name: "shop-api", port: 4200, kind: "web", deployPath: "/srv/shop" },
+        { name: "postgres 16", port: 5432, kind: "db", deployPath: "/srv/shop" },
+      ],
+    },
+    {
+      alias: "staging-api",
+      hostName: "198.51.100.31",
+      user: "deploy",
+      port: 22,
+      identityFile: "~/.ssh/id_ed25519_work",
+      proxyJump: null,
+      tags: ["staging"],
+      services: [
+        { name: "nginx", port: 443, kind: "web", deployPath: "/etc/nginx/sites-enabled/staging.conf" },
+        { name: "staging-api", port: 3100, kind: "web", deployPath: "/srv/staging" },
+      ],
+    },
+  ],
+  knownHostsCount: 14,
+};
+
+const fallbackServerMaps = new Map<string, ServerService[]>();
+
+function isSafeFixtureAlias(alias: string): boolean {
+  return Boolean(alias) && alias !== "." && alias !== ".." && !alias.startsWith("-") && /^[a-zA-Z0-9._-]+$/.test(alias);
+}
+
+function cloneServerInventory(inv: ServerInventory): ServerInventory {
+  return {
+    knownHostsCount: inv.knownHostsCount,
+    hosts: inv.hosts.map((h) => ({
+      ...h,
+      tags: [...h.tags],
+      services: h.services.map((svc) => ({ ...svc })),
+    })),
+  };
+}
+
+const FALLBACK_MCP_LOG: McpActionLogEntry[] = [
+  {
+    id: "mcp-fix-1",
+    agent: "claude",
+    session: "acme-crm-claude-1",
+    tool: "create_bot",
+    argsSummary: '{"name":"PR Guard","projectPath":"/Users/adam/Documents/projects/acme-crm"}',
+    decision: "approved",
+    decidedBy: "desktop",
+    tsMs: Date.now() - 18 * 60_000,
+    ok: true,
+    result: "created bot PR Guard (bot-fix-1)",
+  },
+  {
+    id: "mcp-fix-2",
+    agent: "codex",
+    session: "acme-crm-wt-codex-1",
+    tool: "notify_owner",
+    argsSummary: '{"title":"Testy","body":"48/48 testów zielone"}',
+    decision: "denied",
+    decidedBy: "phone",
+    tsMs: Date.now() - 42 * 60_000,
+    ok: false,
+    result: "Owner denied desk.notify_owner (via phone)",
+  },
+];
+
+const FALLBACK_MCP_PLAN: McpPlanItem[] = [];
+
+export const api = {
+  bootstrap: async (): Promise<Bootstrap> => {
+    if (!isTauriRuntime()) {
+      return {
+        layout: FALLBACK_LAYOUT,
+        sessions: FALLBACK_SESSIONS,
+        states: FALLBACK_STATES(),
+        home: "/Users/adam",
+        projectsDir: "/Users/adam/Documents/projects",
+        tmuxMissing: false,
+        version: "2.0.0-alpha.1",
+        isDev: true,
+        supportDir: "~/Library/Application Support/desk-dev",
+        tmuxSocket: "desk-dev",
+      };
+    }
+    return invoke<Bootstrap>("bootstrap");
+  },
+  claudeDiscoverAll: async (extraProjects: string[] = []): Promise<ClaudeImportSummary> => {
+    if (!isTauriRuntime()) return FALLBACK_IMPORT;
+    return invoke<ClaudeImportSummary>("claude_discover_all", { extraProjects });
+  },
+  promptAiVpn: async (): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("prompt_ai_vpn") : null,
+  setPromptAiVpn: async (conf: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("set_prompt_ai_vpn", { conf }) : null,
+  listProjects: async (extra: string[] = []): Promise<Project[]> => {
+    if (!isTauriRuntime()) {
+      return [
+        { path: `${FIX_ROOT}/acme-crm`, name: "acme-crm", lastActiveMs: Date.now(), isGit: true, worktreeOf: null, claudeSessions: 2 },
+        { path: `${FIX_ROOT}/acme-crm-wt-tests`, name: "acme-crm-wt-tests", lastActiveMs: Date.now(), isGit: true, worktreeOf: `${FIX_ROOT}/acme-crm`, claudeSessions: 2 },
+        { path: `${FIX_ROOT}/shop-frontend`, name: "shop-frontend", lastActiveMs: Date.now(), isGit: true, worktreeOf: null, claudeSessions: 2 },
+        { path: `${FIX_ROOT}/desk_2.0`, name: "desk_2.0", lastActiveMs: Date.now(), isGit: true, worktreeOf: null, claudeSessions: 2 },
+        { path: `${FIX_ROOT}/planner`, name: "planner", lastActiveMs: Date.now(), isGit: true, worktreeOf: null, claudeSessions: 2 },
+      ];
+    }
+    return invoke<Project[]>("list_projects", { extra });
+  },
+  listSessions: async (): Promise<SessionInfo[]> =>
+    isTauriRuntime() ? invoke<SessionInfo[]>("list_sessions") : FALLBACK_SESSIONS,
+  openSession: async (
+    path: string,
+    agent: string,
+    instance: number,
+    command?: string,
+    resume?: string,
+    restore = false,
+    account?: string,
+  ): Promise<string> => {
+    if (!isTauriRuntime()) return `${agent}-${instance}`;
+    return invoke<string>("open_session", {
+      path,
+      agent,
+      instance,
+      command: command ?? null,
+      resume: resume ?? null,
+      restore,
+      account: account ?? null,
+    });
+  },
+  recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
+    isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
+  projectFiles: async (path: string): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("project_files", { path }) : ["README.md", "package.json", "src/main.tsx"],
+  projectDir: async (path: string, rel: string): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("project_dir", { path, rel }) : [],
+  openFile: async (path: string, file: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_file", { path, file });
+  },
+  previewFile: async (path: string, file: string, bounds: PreviewBounds): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("preview_file", { path, file, bounds }) : file,
+  runTargets: async (path: string): Promise<RunTarget[]> =>
+    isTauriRuntime() ? invoke<RunTarget[]>("run_targets", { path }) : [{ source: "package.json", command: "pnpm dev" }],
+  listAgents: async (): Promise<AgentInfo[]> => {
+    if (!isTauriRuntime()) {
+      return [
+        { id: "claude", command: "claude", installed: true, installable: false, builtin: true },
+        { id: "codex", command: "codex", installed: true, installable: false, builtin: true },
+        { id: "gemini", command: "gemini", installed: true, installable: false, builtin: true },
+        { id: "opencode", command: "opencode", installed: false, installable: true, builtin: true },
+        { id: "shell", command: "", installed: true, installable: false, builtin: true },
+      ];
+    }
+    return invoke<AgentInfo[]>("list_agents");
+  },
+  createProject: async (parent: string, name: string, git: boolean): Promise<string> =>
+    invoke<string>("create_project", { parent, name, git }),
+  githubRepos: async (): Promise<GithubRepo[]> =>
+    isTauriRuntime()
+      ? invoke<GithubRepo[]>("github_repos")
+      : ["acme-crm", "shop-frontend", "desk"].map((name): GithubRepo => ({ fullName: `adam/${name}`, description: null, private: true })),
+  cloneProject: async (parent: string, name: string, repo: string): Promise<string> =>
+    invoke<string>("clone_project", { parent, name, repo }),
+  killSession: async (slug: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("kill_session", { slug });
+  },
+  saveLayout: async (layout: Layout): Promise<void> => {
+    if (isTauriRuntime()) await invoke("save_layout", { layout });
+  },
+  tileInfo: async (paths: string[]): Promise<TileInfo[]> =>
+    isTauriRuntime() ? invoke<TileInfo[]>("tile_info", { paths }) : paths.map((path) => ({ path, branch: "main" })),
+  ptyAttach: async (
+    slug: string,
+    cols: number,
+    rows: number,
+    onData: Channel<ArrayBuffer>,
+  ): Promise<number> => invoke<number>("pty_attach", { slug, cols, rows, onData }),
+  ptyWrite: async (id: number, data: string): Promise<void> => invoke<void>("pty_write", { id, data }),
+  ptyResize: async (id: number, cols: number, rows: number): Promise<void> =>
+    invoke<void>("pty_resize", { id, cols, rows }),
+  ptyClose: async (id: number): Promise<void> => invoke<void>("pty_close", { id }),
+  /** Types a line into a running session: attach, write, detach (tmux keeps the session). */
+  typeIntoSession: async (slug: string, text: string): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    const id = await invoke<number>("pty_attach", { slug, cols: 100, rows: 30, onData: new Channel<ArrayBuffer>() });
+    await invoke("pty_write", { id, data: `${text}\r` });
+    window.setTimeout(() => void invoke("pty_close", { id }).catch(() => {}), 600);
+  },
+  coffeeStatus: async (): Promise<CoffeeStatus> =>
+    isTauriRuntime()
+      ? invoke<CoffeeStatus>("coffee_status")
+      : { level: "off", helperInstalled: false, sleepDisabled: false, stoppedBecause: null },
+  coffeeSet: async (level: CoffeeLevel): Promise<CoffeeStatus> =>
+    isTauriRuntime()
+      ? invoke<CoffeeStatus>("coffee_set", { level })
+      : { level, helperInstalled: false, sleepDisabled: level === "lid", stoppedBecause: null },
+  coffeeRestore: async (): Promise<CoffeeStatus> =>
+    isTauriRuntime()
+      ? invoke<CoffeeStatus>("coffee_uninstall")
+      : { level: "off", helperInstalled: false, sleepDisabled: false, stoppedBecause: null },
+  lockDesk: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("lock_desk");
+  },
+  unlockDesk: async (password?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("unlock_desk", { password: password ?? null });
+  },
+  isLocked: async (): Promise<boolean> => (isTauriRuntime() ? invoke<boolean>("is_locked") : false),
+  quitDesk: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("quit_desk");
+  },
+  dropdownApply: async (keys?: Record<string, string>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("dropdown_apply", { keys: keys ?? null });
+  },
+  dropdownLeave: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("dropdown_leave");
+  },
+  openPreview: async (url: string, bounds: PreviewBounds): Promise<string> =>
+    invoke<string>("open_preview", { url, bounds }),
+  previewBounds: async (bounds: PreviewBounds): Promise<void> => invoke<void>("preview_bounds", { bounds }),
+  previewVisible: async (visible: boolean): Promise<void> => invoke<void>("preview_visible", { visible }),
+  previewClose: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("preview_close");
+  },
+  previewNav: async (action: "back" | "forward" | "reload"): Promise<void> =>
+    invoke<void>("preview_nav", { action }),
+  readText: async (path: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("read_text", { path }) : "// Preview file content\n",
+  writeText: async (path: string, text: string): Promise<void> => invoke<void>("write_text", { path, text }),
+  searchFiles: async (path: string, query: string): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("search_files", { path, query }) : [],
+  revealPath: async (path: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("reveal_path", { path });
+  },
+  openExternal: async (url: string, browser?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_external", { url, browser });
+  },
+  agentBrowserStatus: async (refreshSources?: boolean): Promise<AgentBrowserStatus> =>
+    isTauriRuntime()
+      ? invoke<AgentBrowserStatus>("agent_browser_status", { refreshSources: refreshSources ?? null })
+      : syncFixtureStatus(),
+  agentBrowserApply: async (action: AgentBrowserAction): Promise<AgentBrowserStatus> => {
+    if (isTauriRuntime()) return invoke<AgentBrowserStatus>("agent_browser_apply", { action });
+    if (action === "install") browserFixture = { ...browserFixture, agents: { claude: true, codex: true, gemini: true } };
+    if (action === "enable" || action === "disable") browserFixture = { ...browserFixture, browserUse: action === "enable" };
+    if (action === "signIn") browserFixture = { ...browserFixture, browserUse: false, profile: "pending" };
+    if (action === "share") browserFixture = { ...browserFixture, browserUse: true, profile: "shared" };
+    return syncFixtureStatus();
+  },
+  agentBrowserImportCookies: async (sourceId?: string): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_import_cookies", { sourceId: sourceId ?? null });
+    }
+    const src = browserFixture.sourceProfiles.find((s) => (sourceId ? s.sourceId === sourceId : s.browserInstalled)) ?? browserFixture.sourceProfiles[0];
+    const id = `${src.browser}-${src.folder.toLowerCase().replace(/\s+/g, "-")}`;
+    if (!browserFixture.profiles.some((p) => p.id === id)) {
+      browserFixture.profiles.push({
+        id,
+        name: src.name,
+        browser: src.browser,
+        browserName: src.browserName,
+        folder: src.folder,
+        email: src.email,
+        avatar: src.avatar,
+        extensionCount: src.extensionCount,
+        lastRefreshMs: Date.now(),
+        isDefault: !browserFixture.defaultProfile,
+        active: false,
+        available: src.browserInstalled,
+        unavailableReason: src.browserInstalled ? null : `Brak przeglądarki ${src.browserName}.`,
+        cookiesOnly: true,
+      });
+    }
+    browserFixture.defaultProfile ??= id;
+    browserFixture.profile = "shared";
+    return {
+      status: syncFixtureStatus(),
+      changed: true,
+      message: "Podgląd w wersji WWW: zasymulowano import ciasteczek.",
+    };
+  },
+  agentBrowserImportProfiles: async (sourceIds: string[]): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_import_profiles", { sourceIds });
+    }
+    let added = 0;
+    for (const sid of sourceIds) {
+      const src = browserFixture.sourceProfiles.find((s) => s.sourceId === sid);
+      if (!src || !src.browserInstalled || src.locked) continue;
+      const id = `${src.browser}-${src.folder.toLowerCase().replace(/\s+/g, "-")}`;
+      if (!browserFixture.profiles.some((p) => p.id === id)) {
+        browserFixture.profiles.push({
+          id,
+          name: src.name,
+          browser: src.browser,
+          browserName: src.browserName,
+          folder: src.folder,
+          email: src.email,
+          avatar: src.avatar,
+          extensionCount: src.extensionCount,
+          lastRefreshMs: Date.now(),
+          isDefault: !browserFixture.defaultProfile,
+          active: false,
+          available: true,
+          unavailableReason: null,
+          cookiesOnly: false,
+        });
+      }
+      browserFixture.defaultProfile ??= id;
+      added += 1;
+    }
+    if (added > 0) browserFixture.profile = "shared";
+    return {
+      status: syncFixtureStatus(),
+      changed: added > 0,
+      message: added > 0 ? `Podgląd w wersji WWW: zasymulowano import profili (${added}).` : null,
+    };
+  },
+  agentBrowserRefreshProfile: async (profileId: string): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_refresh_profile", { profileId });
+    }
+    browserFixture.profiles = browserFixture.profiles.map((p) =>
+      p.id === profileId ? { ...p, lastRefreshMs: Date.now() } : p
+    );
+    return {
+      status: syncFixtureStatus(),
+      changed: true,
+      message: "Podgląd w wersji WWW: zasymulowano odświeżenie profilu.",
+    };
+  },
+  agentBrowserSetDefaultProfile: async (profileId: string | null): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_set_default_profile", { profileId });
+    }
+    browserFixture.defaultProfile = profileId;
+    return {
+      status: syncFixtureStatus(),
+      changed: true,
+      message: "Podgląd w wersji WWW: zmieniono domyślny profil.",
+    };
+  },
+  agentBrowserRemoveProfile: async (profileId: string): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_remove_profile", { profileId });
+    }
+    browserFixture.profiles = browserFixture.profiles.filter((p) => p.id !== profileId);
+    if (browserFixture.defaultProfile === profileId) {
+      browserFixture.defaultProfile = browserFixture.profiles.find((p) => p.available)?.id ?? null;
+    }
+    return {
+      status: syncFixtureStatus(),
+      changed: true,
+      message: "Podgląd w wersji WWW: usunięto profil demonstracyjny.",
+    };
+  },
+  updateCheck: async (): Promise<UpdateCheckResult> =>
+    isTauriRuntime()
+      ? invoke<UpdateCheckResult>("update_check")
+      : {
+          status: "unavailable",
+          reason: "Sprawdzanie aktualizacji działa tylko w aplikacji desktopowej Desk.",
+          releasesUrl: "https://github.com/knehrybecki/desk2/releases",
+        },
+  updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
+  // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
+  chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_start", { chatId, agent, cwd, model, effort, permission, resume });
+    else chatFixturePerm.set(chatId, permission);
+  },
+  chatSend: async (chatId: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments });
+    else fixtureSend(chatId, text, chatFixturePerm.get(chatId) === "ask");
+  },
+  chatInterrupt: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_interrupt", { chatId });
+    else fixtureInterrupt(chatId);
+  },
+  chatAnswerPermission: async (chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_answer_permission", { chatId, requestId, allow, always });
+    else fixtureAnswer(chatId, allow);
+  },
+  // --- tile chat = the terminal's own conversation (mirror.rs) ---
+  mirrorOpen: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_open", { chatId });
+  },
+  mirrorClose: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_close", { chatId });
+  },
+  mirrorSend: async (chatId: string, text: string, attachments: string[]): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_send", { chatId, text, attachments });
+  },
+  mirrorInterrupt: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_interrupt", { chatId });
+  },
+  mirrorAnswer: async (chatId: string, requestId: string, allow: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_answer", { chatId, requestId, allow });
+  },
+  chatClose: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_close", { chatId });
+    else fixtureStop(chatId);
+  },
+  /** Subscribes to the normalized chat event stream; returns the unsubscribe function. */
+  onChatEvent: async (cb: (e: ChatEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<ChatEvent>("chat://event", (ev) => cb(ev.payload)) : fixtureListen(cb),
+  chatDir: async (): Promise<string> => (isTauriRuntime() ? invoke<string>("chat_dir") : "/tmp/desk-chat"),
+  gitBranches: async (path: string): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("git_branches", { path }) : ["main"],
+  gitSwitch: async (path: string, branch: string): Promise<void> =>
+    invoke<void>("git_switch", { path, branch }),
+  usage: async (agents: string[]): Promise<Usage[]> => {
+    if (!isTauriRuntime()) {
+      return [
+        {
+          agent: "claude",
+          windows: [
+            { label: "5h", usedPercent: 42, resetsAt: Math.floor(Date.now() / 1000) + 6120 },
+            { label: "7d", usedPercent: 18, resetsAt: Math.floor(Date.now() / 1000) + 259200 },
+          ],
+        },
+        {
+          agent: "codex",
+          windows: [{ label: "5h", usedPercent: 15, resetsAt: Math.floor(Date.now() / 1000) + 9000 }],
+        },
+      ];
+    }
+    return invoke<Usage[]>("usage", { agents });
+  },
+
+  // --- accounts (accounts.rs) ---
+  accountsList: async (): Promise<Account[]> =>
+    isTauriRuntime() ? invoke<Account[]>("accounts_list") : FALLBACK_ACCOUNTS,
+  prepareAccountSwitch: async (path: string, fromAccount: string, toAccount: string, resume?: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("prepare_account_switch", { path, fromAccount, toAccount, resume: resume ?? null }) : null,
+  accountAdd: async (agent: AccountAgent, name: string): Promise<AddedAccount> =>
+    invoke<AddedAccount>("account_add", { agent, name }),
+  accountRename: async (id: string, name: string): Promise<void> => invoke<void>("account_rename", { id, name }),
+  accountRemove: async (id: string): Promise<string> => invoke<string>("account_remove", { id }),
+  accountSetDefault: async (id: string): Promise<void> => invoke<void>("account_set_default", { id }),
+  accountsUsage: async (agents: string[]): Promise<AccountUsage[]> => {
+    if (!isTauriRuntime()) {
+      const reset = Math.floor(Date.now() / 1000);
+      return [
+        { accountId: "claude-default", agent: "claude", windows: [{ label: "5h", usedPercent: 74, resetsAt: reset + 6120 }, { label: "7d", usedPercent: 28, resetsAt: reset + 259200 }] },
+        { accountId: "claude-2", agent: "claude", windows: [{ label: "5h", usedPercent: 12, resetsAt: reset + 11880 }, { label: "7d", usedPercent: 7, resetsAt: reset + 259200 }] },
+        { accountId: "codex-default", agent: "codex", windows: [{ label: "5h", usedPercent: 31, resetsAt: reset + 8100 }] },
+        { accountId: "gemini-default", agent: "gemini", windows: [] },
+      ];
+    }
+    return invoke<AccountUsage[]>("accounts_usage", { agents });
+  },
+  skillsMcpSync: async (extraProjects: string[] = []): Promise<SkillsMcpSyncReport> =>
+    isTauriRuntime()
+      ? invoke<SkillsMcpSyncReport>("skills_mcp_sync", { extraProjects })
+      : { mcpServers: 2, skills: 2, targets: ["~/.codex/config.toml", "~/.gemini/settings.json"] },
+
+  // --- remote (remote.rs) ---
+  remoteStart: async (): Promise<RemoteInfo> => invoke<RemoteInfo>("remote_start"),
+  remoteStop: async (): Promise<void> => invoke<void>("remote_stop"),
+  remoteStatus: async (): Promise<RemoteInfo> =>
+    isTauriRuntime() ? invoke<RemoteInfo>("remote_status") : FALLBACK_REMOTE,
+  remotePairing: async (): Promise<RemotePairing> =>
+    isTauriRuntime()
+      ? invoke<RemotePairing>("remote_pairing")
+      : { payload: "desk1:fixture-pairing-code", expiresAt: Math.floor(Date.now() / 1000) + 300 },
+  remoteDevices: async (): Promise<RemoteDevice[]> =>
+    isTauriRuntime() ? invoke<RemoteDevice[]>("remote_devices") : FALLBACK_DEVICES,
+  remoteRevoke: async (nodeId: string): Promise<boolean> => invoke<boolean>("remote_revoke", { nodeId }),
+  remoteSettings: async (): Promise<RemoteSettings> =>
+    isTauriRuntime() ? invoke<RemoteSettings>("remote_settings") : { relayUrl: null, cloudflareTunnel: null },
+  setRemoteSettings: async (settings: RemoteSettings): Promise<void> => {
+    if (isTauriRuntime()) await invoke("set_remote_settings", { settings });
+  },
+  cloudflaredStatus: async (): Promise<CloudflaredStatus> =>
+    isTauriRuntime() ? invoke<CloudflaredStatus>("cloudflared_status") : { state: "notInstalled" },
+  cloudflaredStart: async (): Promise<CloudflaredStatus> => invoke<CloudflaredStatus>("cloudflared_start"),
+  cloudflaredStop: async (): Promise<CloudflaredStatus> => invoke<CloudflaredStatus>("cloudflared_stop"),
+
+  droppedPaths: async (): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("dropped_paths") : [],
+  createSessionWorktree: async (
+    projectPath: string,
+    branch: string,
+    base?: string,
+  ): Promise<{ path: string; branch: string }> => {
+    if (!isTauriRuntime()) {
+      throw new Error("Tworzenie worktree wymaga aplikacji desktopowej Desk.");
+    }
+    return invoke<{ path: string; branch: string }>("create_session_worktree", {
+      projectPath,
+      branch,
+      base: base?.trim() ? base.trim() : null,
+    });
+  },
+  // --- workflows (orchestrator.rs) ---
+  workflowList: async (): Promise<WorkflowListItem[]> => (isTauriRuntime() ? invoke<WorkflowListItem[]>("workflow_list") : workflowFixtureList()),
+  workflowSave: async (workflow: Workflow): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_save", { workflow });
+    else workflowFixtureSave(workflow);
+  },
+  /** Deletes the workflow; resolves to the worktree folders that were kept because they hold changes. */
+  workflowDelete: async (id: string): Promise<string[]> => {
+    if (isTauriRuntime()) return invoke<string[]>("workflow_delete", { id });
+    workflowFixtureDelete(id);
+    return [];
+  },
+  workflowRun: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_run", { id });
+    else workflowFixtureRun(id);
+  },
+  workflowPause: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_pause", { id });
+    else workflowFixturePause(id);
+  },
+  workflowStop: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_stop", { id });
+    else workflowFixtureStop(id);
+  },
+  workflowApprove: async (id: string, nodeId: string, decisionId: string, approve: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_approve", { id, nodeId, decisionId, approve });
+    else workflowFixtureApprove(id, nodeId, decisionId, approve);
+  },
+  workflowBusMessages: async (id: string): Promise<AgentBusMessage[]> =>
+    isTauriRuntime() ? invoke<AgentBusMessage[]>("workflow_bus_messages", { id }) : workflowFixtureBus(id),
+  workflowBusSend: async (id: string, text: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_bus_send", { id, text });
+    else workflowFixtureSend(id, text);
+  },
+  onWorkflowStatus: (cb: (e: WorkflowStatusEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<WorkflowStatusEvent>(WORKFLOW_STATUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnStatus(cb),
+  onWorkflowBus: (cb: (e: WorkflowBusEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<WorkflowBusEvent>(WORKFLOW_BUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnBus(cb),
+
+  // --- automations (automations.rs) ---
+  automationsList: async (): Promise<Bot[]> => (isTauriRuntime() ? invoke<Bot[]>("automations_list") : FALLBACK_BOTS),
+  automationsCreate: async (spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_create", { spec }),
+  automationsUpdate: async (id: string, spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_update", { id, spec }),
+  automationsDelete: async (id: string): Promise<void> => invoke<void>("automations_delete", { id }),
+  automationsPause: async (id: string, paused: boolean): Promise<Bot> => invoke<Bot>("automations_pause", { id, paused }),
+  automationsRunNow: async (id: string): Promise<void> => invoke<void>("automations_run_now", { id }),
+  automationsRuns: async (id: string): Promise<BotRun[]> =>
+    isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
+  automationsMemory: async (id: string): Promise<string> => invoke<string>("automations_memory", { id }),
+  automationsSaveMemory: async (id: string, memory: string): Promise<void> => invoke<void>("automations_save_memory", { id, memory }),
+  automationsWebhook: async (id: string): Promise<{ url: string; secret: string }> => invoke("automations_webhook", { id }),
+  automationsTemplates: async (): Promise<BotTemplate[]> =>
+    isTauriRuntime() ? invoke<BotTemplate[]>("automations_templates") : [],
+
+  // --- docker (docker.rs) ---
+  dockerSnapshot: async (): Promise<DockerSnapshot> =>
+    isTauriRuntime()
+      ? invoke<DockerSnapshot>("docker_snapshot")
+      : {
+          groups: FALLBACK_DOCKER.groups.map((g) => ({
+            ...g,
+            containers: g.containers.map((c) => ({ ...c, ports: [...c.ports], networks: [...c.networks], mounts: [...c.mounts] })),
+          })),
+          images: FALLBACK_DOCKER.images.map((im) => ({ ...im, usedBy: [...im.usedBy] })),
+          volumes: FALLBACK_DOCKER.volumes.map((v) => ({ ...v, usedBy: [...v.usedBy] })),
+        },
+  dockerStartContainer: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_start_container", { id });
+      return;
+    }
+    for (const g of FALLBACK_DOCKER.groups) {
+      const c = g.containers.find((x) => x.id === id);
+      if (c) {
+        c.state = "running";
+        c.status = "Up just now (healthy)";
+        c.health = "healthy";
+        c.cpuPercent = 2.4;
+        c.memUsedBytes = 128 * 1024 * 1024;
+        c.memUsage = "128MiB / 12GiB";
+      }
+    }
+  },
+  dockerStopContainer: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_stop_container", { id });
+      return;
+    }
+    for (const g of FALLBACK_DOCKER.groups) {
+      const c = g.containers.find((x) => x.id === id);
+      if (c) {
+        c.state = "exited";
+        c.status = "Exited (0) just now";
+        c.health = "none";
+        c.cpuPercent = 0;
+        c.memUsedBytes = null;
+        c.memUsage = null;
+      }
+    }
+  },
+  dockerRestartContainer: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_restart_container", { id });
+      return;
+    }
+    for (const g of FALLBACK_DOCKER.groups) {
+      const c = g.containers.find((x) => x.id === id);
+      if (c) {
+        c.state = "running";
+        c.status = "Up just now (healthy)";
+        c.health = "healthy";
+      }
+    }
+  },
+  dockerRemoveContainer: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_remove_container", { id });
+      return;
+    }
+    for (const g of FALLBACK_DOCKER.groups) {
+      g.containers = g.containers.filter((x) => x.id !== id);
+    }
+  },
+  dockerComposeUp: async (projectDir: string, projectName?: string, configFiles?: string[]): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_compose_up", {
+        projectDir,
+        projectName: projectName ?? null,
+        configFiles: configFiles ?? null,
+      });
+      return;
+    }
+    const g = FALLBACK_DOCKER.groups.find((x) =>
+      projectName ? x.name === projectName : x.projectDir === projectDir,
+    );
+    if (g) {
+      for (const c of g.containers) {
+        c.state = "running";
+        c.status = "Up just now (healthy)";
+        c.health = "healthy";
+      }
+    }
+  },
+  dockerComposeDown: async (projectDir: string, projectName?: string, configFiles?: string[]): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_compose_down", {
+        projectDir,
+        projectName: projectName ?? null,
+        configFiles: configFiles ?? null,
+      });
+      return;
+    }
+    const g = FALLBACK_DOCKER.groups.find((x) =>
+      projectName ? x.name === projectName : x.projectDir === projectDir,
+    );
+    if (g) {
+      for (const c of g.containers) {
+        c.state = "exited";
+        c.status = "Exited (0) just now";
+        c.health = "none";
+        c.cpuPercent = 0;
+        c.memUsedBytes = null;
+        c.memUsage = null;
+      }
+    }
+  },
+  dockerContainerLogs: async (id: string, tail = 200): Promise<string[]> =>
+    isTauriRuntime()
+      ? invoke<string[]>("docker_container_logs", { id, tail })
+      : (FALLBACK_DOCKER_LOGS[id] ?? ["INFO container ready to serve traffic"]).slice(-tail),
+  dockerLogsFollow: async (id: string, tail: number, onLine: (line: string) => void): Promise<number> => {
+    if (isTauriRuntime()) {
+      const channel = new Channel<string>();
+      channel.onmessage = onLine;
+      return invoke<number>("docker_logs_follow", { id, tail, onLine: channel });
+    }
+    const streamId = ++fallbackDockerStreams;
+    const initial = (FALLBACK_DOCKER_LOGS[id] ?? ["INFO container ready to serve traffic"]).slice(-tail);
+    for (const line of initial) onLine(line);
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      const ts = [now.getHours(), now.getMinutes(), now.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+      onLine(`${ts} INFO heartbeat ok`);
+    }, 2500);
+    fallbackDockerTimers.set(streamId, timer);
+    return streamId;
+  },
+  dockerLogsStop: async (streamId: number): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_logs_stop", { streamId });
+      return;
+    }
+    const timer = fallbackDockerTimers.get(streamId);
+    if (timer !== undefined) {
+      window.clearInterval(timer);
+      fallbackDockerTimers.delete(streamId);
+    }
+  },
+  dockerSetAgentAccess: async (project: string, access: DockerAgentAccess): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("docker_set_agent_access", { project, access });
+      return;
+    }
+    const g = FALLBACK_DOCKER.groups.find((x) => x.name === project);
+    if (g) g.agentAccess = access;
+  },
+
+  // --- review (review.rs) ---
+  reviewStatus: async (path: string): Promise<ReviewRepoStatus> =>
+    isTauriRuntime()
+      ? invoke<ReviewRepoStatus>("review_status", { path })
+      : { ...FALLBACK_REVIEW_STATUS, files: FALLBACK_REVIEW_STATUS.files.map((f) => ({ ...f })) },
+  reviewDiff: async (path: string, staged: boolean, file: string | null = null): Promise<DiffFile[]> => {
+    if (isTauriRuntime()) return invoke<DiffFile[]>("review_diff", { path, staged, file });
+    const list = staged ? FALLBACK_DIFFS_STAGED : FALLBACK_DIFFS_UNSTAGED;
+    return file ? list.filter((d) => d.path === file) : list;
+  },
+  reviewStagePath: async (path: string, file: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("review_stage_path", { path, file });
+      return;
+    }
+    const f = FALLBACK_REVIEW_STATUS.files.find((x) => x.path === file);
+    if (f) {
+      f.staged = true;
+      f.unstaged = false;
+      f.untracked = false;
+      if (f.flag === "?") {
+        f.flag = "A";
+        f.state = "added";
+      }
+    }
+  },
+  reviewUnstagePath: async (path: string, file: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("review_unstage_path", { path, file });
+      return;
+    }
+    const f = FALLBACK_REVIEW_STATUS.files.find((x) => x.path === file);
+    if (f) {
+      f.staged = false;
+      f.unstaged = true;
+    }
+  },
+  reviewStageHunk: async (path: string, file: string, hunk: DiffHunk): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("review_stage_hunk", { path, file, hunk });
+      return;
+    }
+    const f = FALLBACK_REVIEW_STATUS.files.find((x) => x.path === file);
+    if (f) f.staged = true;
+  },
+  reviewDiscardPath: async (path: string, file: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("review_discard_path", { path, file });
+      return;
+    }
+    const f = FALLBACK_REVIEW_STATUS.files.find((x) => x.path === file);
+    if (f && !f.untracked) {
+      f.unstaged = false;
+      if (!f.staged) FALLBACK_REVIEW_STATUS.files = FALLBACK_REVIEW_STATUS.files.filter((x) => x.path !== file);
+    }
+  },
+  reviewCommit: async (path: string, message: string): Promise<string> => {
+    if (isTauriRuntime()) return invoke<string>("review_commit", { path, message });
+    const hash = Math.random().toString(16).slice(2, 9);
+    FALLBACK_COMMITS.unshift({
+      hash: `${hash}0000`,
+      shortHash: hash,
+      authorName: "Adam",
+      authorEmail: "adam@example.com",
+      date: new Date().toISOString(),
+      subject: message.trim().split("\n")[0] ?? message,
+      body: "",
+    });
+    FALLBACK_REVIEW_STATUS.files = FALLBACK_REVIEW_STATUS.files.filter((f) => !f.staged);
+    return hash;
+  },
+  reviewListCommits: async (path: string, limit = 40): Promise<CommitInfo[]> =>
+    isTauriRuntime() ? invoke<CommitInfo[]>("review_list_commits", { path, limit }) : FALLBACK_COMMITS.slice(0, limit),
+  reviewListPrs: async (path: string): Promise<PullRequest[]> =>
+    isTauriRuntime() ? invoke<PullRequest[]>("review_list_prs", { path }) : [...FALLBACK_PRS],
+  reviewCreatePr: async (
+    path: string,
+    title: string,
+    body: string,
+    base: string | null = null,
+    draft = false,
+  ): Promise<string> => {
+    if (isTauriRuntime()) return invoke<string>("review_create_pr", { path, title, body, base, draft });
+    const num = (FALLBACK_PRS[0]?.number ?? 219) + 1;
+    const url = `https://github.com/adam/acme-crm/pull/${num}`;
+    FALLBACK_PRS.unshift({
+      number: num,
+      title,
+      headRefName: FALLBACK_REVIEW_STATUS.branch ?? "main",
+      author: { login: "adam", name: "Adam", isBot: false },
+      isDraft: draft,
+      reviewDecision: null,
+      statusCheckRollup: [],
+      url,
+    });
+    return url;
+  },
+  reviewPrChecks: async (path: string, pr: number | null = null): Promise<PrCheck[]> =>
+    isTauriRuntime() ? invoke<PrCheck[]>("review_pr_checks", { path, pr }) : FALLBACK_CHECKS,
+
+  // --- servers (servers.rs) ---
+  serversLoad: async (): Promise<ServerInventory> =>
+    isTauriRuntime() ? invoke<ServerInventory>("servers_load") : cloneServerInventory(FALLBACK_SERVERS),
+  serversScanSsh: async (): Promise<ServerInventory> =>
+    isTauriRuntime() ? invoke<ServerInventory>("servers_scan_ssh") : cloneServerInventory(FALLBACK_SERVERS),
+  serversSave: async (inventory: ServerInventory): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("servers_save", { inventory });
+      return;
+    }
+    FALLBACK_SERVERS = cloneServerInventory(inventory);
+  },
+  serversMapPrompt: async (alias: string): Promise<MapPrompt> => {
+    if (isTauriRuntime()) return invoke<MapPrompt>("servers_map_prompt", { alias });
+    const host = FALLBACK_SERVERS.hosts.find((h) => h.alias === alias);
+    if (!host) throw new Error(`servers: unknown host ${alias}`);
+    if (!isSafeFixtureAlias(alias)) throw new Error(`servers: unsafe host alias ${alias}`);
+    const cwd = "/tmp/desk-server-maps";
+    const resultPath = `${cwd}/${alias}.json`;
+    fallbackServerMaps.set(alias, [
+      { name: "node_exporter", port: 9100, kind: "other", deployPath: null },
+    ]);
+    return {
+      prompt: `Zmapuj usługi działające na serwerze ${alias} (${host.hostName ?? alias}) używając tylko poleceń odczytu przez SSH i zapisz wynik JSON do ${resultPath}.`,
+      resultPath,
+      cwd,
+    };
+  },
+  serversMapResult: async (alias: string): Promise<ServerInventory | null> => {
+    if (isTauriRuntime()) return invoke<ServerInventory | null>("servers_map_result", { alias });
+    if (!isSafeFixtureAlias(alias)) throw new Error(`servers: unsafe host alias ${alias}`);
+    const found = fallbackServerMaps.get(alias);
+    if (!found) return null;
+    const host = FALLBACK_SERVERS.hosts.find((h) => h.alias === alias);
+    if (!host) throw new Error(`servers: unknown host ${alias}`);
+    const merged = [...host.services];
+    for (const svc of found) {
+      if (!merged.some((x) => x.name === svc.name && x.port === svc.port)) {
+        merged.push({ ...svc });
+      }
+    }
+    host.services = merged;
+    fallbackServerMaps.delete(alias);
+    return cloneServerInventory(FALLBACK_SERVERS);
+  },
+
+  // --- voice (voice.rs) ---
+  voiceStart: async (opts?: VoiceStartOptions): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke(
+        "voice_start",
+        opts
+          ? {
+              language: opts.language ?? null,
+              modelId: opts.modelId ?? null,
+              wakeWord: opts.wakeWord ?? null,
+              owner: opts.owner ?? null,
+            }
+          : undefined,
+      );
+      return;
+    }
+    voiceFixtureStart(opts);
+  },
+  voiceStop: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_stop");
+      return;
+    }
+    voiceFixtureStop();
+  },
+  voiceModelStatus: async (): Promise<VoiceModelStatus> =>
+    isTauriRuntime() ? invoke<VoiceModelStatus>("voice_model_status") : voiceFixtureModelStatus(),
+  voiceModelDownload: async (modelId: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_model_download", { modelId });
+      return;
+    }
+    voiceFixtureModelDownload(modelId);
+  },
+  voiceModelCancel: async (modelId?: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_model_cancel", modelId !== undefined ? { modelId } : undefined);
+      return;
+    }
+    voiceFixtureModelCancel(modelId);
+  },
+  voiceShortcut: async (): Promise<VoiceShortcut> =>
+    isTauriRuntime() ? invoke<VoiceShortcut>("voice_shortcut") : voiceFixtureShortcut(),
+  voiceSetShortcut: async (shortcut: string): Promise<VoiceShortcut> =>
+    isTauriRuntime() ? invoke<VoiceShortcut>("voice_set_shortcut", { shortcut }) : voiceFixtureSetShortcut(shortcut),
+  onVoiceLevel: async (cb: (e: VoiceLevelEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceLevelEvent>(VOICE_LEVEL_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenLevel(cb),
+  onVoicePartial: async (cb: (e: VoicePartialEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoicePartialEvent>(VOICE_PARTIAL_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenPartial(cb),
+  onVoiceFinal: async (cb: (e: VoiceFinalEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceFinalEvent>(VOICE_FINAL_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenFinal(cb),
+  onVoiceState: async (cb: (e: VoiceEvents["voice://state"]) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceEvents["voice://state"]>(VOICE_STATE_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenState(cb),
+  /** Browser fixtures only: stands in for holding Fn. */
+  fixtureHoldFn: (down: boolean): void => voiceFixtureHold(down),
+
+  // --- Ekran na żywo (screen/): capture and input on the primary display ---
+  screenAx: async (): Promise<ScreenSnapshot> =>
+    isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
+  screenCapture: async (): Promise<ScreenCapture> =>
+    isTauriRuntime() ? invoke<ScreenCapture>("screen_capture") : liveFixtureCapture(),
+  screenActivity: async (): Promise<ScreenActivity> =>
+    isTauriRuntime() ? invoke<ScreenActivity>("screen_activity") : liveFixtureActivity(),
+  screenClick: async (x: number, y: number, button: "left" | "right", double: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("screen_click", { x, y, button, double });
+    else liveFixtureDo(`click ${x},${y}`, { x, y });
+  },
+  screenMove: async (x: number, y: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("screen_move", { x, y });
+    else liveFixtureDo(`move ${x},${y}`, { x, y });
+  },
+  screenType: async (text: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("screen_type", { text });
+    else liveFixtureDo(`type ${text.length}`);
+  },
+  screenKey: async (combo: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("screen_key", { combo });
+    else liveFixtureDo(`key ${combo}`);
+  },
+  /** Esc Esc guard: while on, two Escapes within 600 ms emit live://stop. */
+  liveGuard: async (active: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("live_guard", { active });
+  },
+  onLiveStop: async (cb: () => void): Promise<() => void> =>
+    isTauriRuntime() ? listen(LIVE_STOP_EVENT, () => cb()) : () => {},
+  onVoiceDownload: async (cb: (e: VoiceDownloadEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceDownloadEvent>(VOICE_DOWNLOAD_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenDownload(cb),
+  voiceSpeak: async (text: string): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_speak", { text });
+      return;
+    }
+    voiceFixtureSpeak(text);
+  },
+  voiceSpeakStop: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_speak_stop");
+      return;
+    }
+    voiceFixtureSpeakStop();
+  },
+  voiceCallStart: async (call: IncomingCallEvent): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_call_start", { call });
+      return;
+    }
+    callFixtureStart(call);
+  },
+  callPendingDismiss: async (id: string): Promise<boolean> =>
+    // Outside the app there is no phone to compete with: the claim is won.
+    isTauriRuntime() ? invoke<boolean>("call_pending_dismiss", { id }) : true,
+  onVoiceSpeaking: async (cb: (e: VoiceSpeakingEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceSpeakingEvent>(VOICE_SPEAKING_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenSpeaking(cb),
+  onCallIncoming: async (cb: (e: IncomingCallEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<IncomingCallEvent>(CALL_INCOMING_EVENT, (ev) => cb(ev.payload))
+      : callFixtureListenIncoming(cb),
+  /** A paired phone answered or declined the ring: stop ringing here. */
+  onCallRemoteHandled: async (cb: (id: string) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<string>(CALL_REMOTE_HANDLED_EVENT, (ev) => cb(ev.payload))
+      : () => {},
+
+  // --- Local MCP server "desk" (mcp.rs) ---
+  mcpStatus: async (): Promise<McpStatus> =>
+    isTauriRuntime()
+      ? invoke<McpStatus>("mcp_status")
+      : {
+          enabled: FALLBACK_LAYOUT.mcpEnabled,
+          dailyLimit: FALLBACK_LAYOUT.mcpDailyLimit,
+          running: FALLBACK_LAYOUT.mcpEnabled,
+          port: FALLBACK_LAYOUT.mcpEnabled ? 48210 : null,
+          activeSessions: 2,
+          todayCounts: { claude: 1, codex: 1 },
+          readCounts: { claude: 4, codex: 2 },
+          error: null,
+        },
+  mcpPendingApprovals: async (): Promise<McpPendingApproval[]> =>
+    isTauriRuntime() ? invoke<McpPendingApproval[]>("mcp_pending_approvals") : [],
+  mcpAnswerApproval: async (id: string, allow: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mcp_answer_approval", { id, allow });
+  },
+  mcpActionLog: async (limit = 100): Promise<McpActionLogEntry[]> =>
+    isTauriRuntime() ? invoke<McpActionLogEntry[]>("mcp_action_log", { limit }) : FALLBACK_MCP_LOG.slice(0, limit),
+  mcpPlan: async (projectPath?: string): Promise<McpPlanItem[]> =>
+    isTauriRuntime()
+      ? invoke<McpPlanItem[]>("mcp_plan", { projectPath: projectPath ?? null })
+      : FALLBACK_MCP_PLAN.filter((i) => !projectPath || i.projectPath === projectPath),
+  onMcpApproval: async (cb: (list: McpPendingApproval[]) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<McpPendingApproval[]>(MCP_APPROVAL_EVENT, (ev) => cb(ev.payload)) : () => {},
+  onMcpActionLog: async (cb: (entry: McpActionLogEntry) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<McpActionLogEntry>(MCP_ACTION_LOG_EVENT, (ev) => cb(ev.payload)) : () => {},
+  onMcpNotification: async (cb: (ev: McpNotificationEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<McpNotificationEvent>(MCP_NOTIFICATION_EVENT, (ev) => cb(ev.payload)) : () => {},
+};

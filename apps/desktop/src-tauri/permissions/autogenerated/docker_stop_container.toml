@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-stop-container"
+description = "Enables the docker_stop_container command without any pre-configured scope."
+commands.allow = ["docker_stop_container"]
+
+[[permission]]
+identifier = "deny-docker-stop-container"
+description = "Denies the docker_stop_container command without any pre-configured scope."
+commands.deny = ["docker_stop_container"]

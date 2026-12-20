@@ -1,0 +1,471 @@
+// @ts-nocheck -- logic ported from Przeglad.dc.html (mockup runtime contract); data and actions come from props (routes/review.tsx, reviewModel.ts).
+import { DCLogic } from "@/dc/logic";
+import {
+  buildDiffTotals,
+  canDiscard,
+  fileTone,
+  formatNotesForAgent,
+  formatRelativeDate,
+  splitPath,
+  summarizeCheck,
+  summarizeRollup,
+} from "../reviewModel";
+
+function formatFileCount(tr, n) {
+  if (n === 1) return tr("1 plik");
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return tr("{n} pliki", { n });
+  }
+  return tr("{n} plików", { n });
+}
+
+function ghErrText(tr, err) {
+  if (!err) return "";
+  if (err.kind === "missing") return tr("Brak gh CLI. Zainstaluj gh i uruchom gh auth login.");
+  if (err.kind === "notAuthenticated") return tr("gh nie jest zalogowany. Uruchom gh auth login.");
+  return err.message || tr("Błąd: {e}", { e: err.kind });
+}
+
+export class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      history: false,
+      diffMode: "unstaged",
+      selectedFile: "",
+      editId: "",
+      noteText: "",
+      notes: [],
+      commitText: "",
+      commitResult: "",
+      prFormOpen: false,
+      prTitle: "",
+      prBody: "",
+      prBase: "",
+      prDraft: false,
+      prDialog: false,
+      discardTarget: null,
+      busy: false,
+    };
+  }
+
+  componentDidUpdate(prev) {
+    if (prev.projectPath !== this.props.projectPath) {
+      this.setState({
+        selectedFile: "",
+        diffMode: "unstaged",
+        editId: "",
+        noteText: "",
+        notes: [],
+        commitResult: "",
+        prDialog: false,
+        discardTarget: null,
+      });
+    }
+  }
+
+  async runAction(fn, doneMsg) {
+    const toast = this.props.toast || (() => {});
+    this.setState({ busy: true });
+    try {
+      await fn();
+      if (doneMsg) toast(doneMsg);
+    } catch (e) {
+      const msg = e && typeof e === "object" && "message" in e ? e.message : String(e);
+      toast(this.tr("Błąd: {e}", { e: msg }));
+    } finally {
+      this.setState({ busy: false });
+    }
+  }
+
+  renderVals() {
+    const tr = (text, vars) => this.tr(text, vars);
+    const toast = this.props.toast || (() => {});
+    const actions = this.props.actions;
+    const lang = this.props.lang === "en" ? "en" : "pl";
+    const s = this.state;
+
+    const projectOptions = this.props.projects || [];
+    const projectPath = this.props.projectPath || "";
+    const activeProject = projectOptions.find((p) => p.path === projectPath) || null;
+    const hasProject = !!projectPath;
+
+    const status = this.props.status || null;
+    const statusError = this.props.statusError || "";
+    const statusFiles = status ? status.files : [];
+    const unstagedDiffs = this.props.unstagedDiffs || [];
+    const stagedDiffs = this.props.stagedDiffs || [];
+    const commitsRaw = this.props.commits || [];
+    const branchesRaw = this.props.branches || [];
+    const prsRaw = this.props.prs || [];
+    const prsError = this.props.prsError || null;
+    const checksRaw = this.props.checks || [];
+    const checksError = this.props.checksError || null;
+    const selectedPrNumber = this.props.selectedPrNumber ?? null;
+
+    const currentBranch = (status && status.branch) || (branchesRaw[0] ?? "");
+    const branchOptions = Array.from(new Set([currentBranch, ...branchesRaw].filter(Boolean)));
+    const branches = branchOptions.map((name) => ({
+      name,
+      label: name === currentBranch && status && status.upstream ? `${name} ← ${status.upstream}` : name,
+    }));
+
+    const totals = buildDiffTotals(unstagedDiffs, stagedDiffs);
+    const pendingNotes = s.notes.filter((n) => !n.sent);
+
+    const activeStatus =
+      statusFiles.find((f) => f.path === s.selectedFile) || statusFiles[0] || null;
+
+    const files = statusFiles.map((f) => {
+      const sp = splitPath(f.path);
+      const cnt = totals.byPath.get(f.path) || { added: 0, deleted: 0 };
+      const pending = pendingNotes.filter((n) => n.file === f.path).length;
+      return {
+        path: f.path,
+        name: sp.name,
+        dir: sp.dir,
+        hasDir: !!sp.dir,
+        flag: f.flag,
+        tone: fileTone(f.flag),
+        staged: f.staged,
+        untracked: f.untracked,
+        conflicted: f.conflicted,
+        pending,
+        add: cnt.added,
+        del: cnt.deleted,
+        active: !!activeStatus && activeStatus.path === f.path,
+        open: () => {
+          const nextMode = !f.unstaged && f.staged ? "staged" : "unstaged";
+          this.setState({ selectedFile: f.path, diffMode: nextMode, editId: "", noteText: "" });
+        },
+      };
+    });
+
+    const isStagedMode = s.diffMode === "staged";
+    const diffList = isStagedMode ? stagedDiffs : unstagedDiffs;
+    const activeDiff = activeStatus ? diffList.find((d) => d.path === activeStatus.path) || null : null;
+    const activePathLabel = activeStatus
+      ? activeDiff && activeDiff.oldPath
+        ? `${activeDiff.oldPath} → ${activeStatus.path}`
+        : activeStatus.path
+      : tr("Wybierz plik z listy po lewej.");
+
+    const canStageActive = !!activeStatus && (activeStatus.unstaged || activeStatus.untracked);
+    const canUnstageActive = !!activeStatus && activeStatus.staged;
+    const canDiscardActive = !!activeStatus && canDiscard(activeStatus) && (activeStatus.unstaged || activeStatus.staged);
+
+    let diffNotice = "";
+    if (!activeStatus) {
+      diffNotice = statusFiles.length ? tr("Wybierz plik z listy po lewej.") : tr("Czyste drzewo robocze.");
+    } else if (activeDiff && activeDiff.isBinary) {
+      diffNotice = tr("Plik binarny — brak podglądu tekstowego.");
+    } else if (activeStatus.untracked && !isStagedMode && !activeDiff) {
+      diffNotice = tr("Plik nieśledzony. Kliknij Stage, aby zobaczyć zmiany w indeksie.");
+    } else if (!activeDiff || activeDiff.hunks.length === 0) {
+      diffNotice = tr("Brak różnic w tym widoku.");
+    }
+
+    const hunks =
+      activeStatus && activeDiff && !activeDiff.isBinary
+        ? activeDiff.hunks.map((hunk, hi) => ({
+            header: hunk.header,
+            canStage: !isStagedMode && !activeStatus.untracked && !activeStatus.conflicted,
+            stage: () => {
+              void this.runAction(
+                () => actions.stageHunk(activeStatus.path, hunk),
+                tr("Dodano hunk do stage."),
+              );
+            },
+            lines: hunk.lines.map((line, li) => {
+              const id = `${activeStatus.path}@${s.diffMode}@${hi}@${li}`;
+              const lineNum = line.newLine ?? line.oldLine ?? 0;
+              const isDel = line.kind === "del";
+              const label = isDel
+                ? tr("Dodaj uwagę do usuniętej linii {n}", { n: lineNum })
+                : tr("Dodaj uwagę do linii {n}", { n: lineNum });
+              const notes = s.notes
+                .filter((n) => n.id === id)
+                .map((n) => ({ ...n, pending: !n.sent, tag: tr("Uwaga · {n}", { n: n.line }) }));
+              return {
+                id,
+                number: lineNum,
+                kind: line.kind === "add" ? "add" : line.kind === "del" ? "del" : "",
+                sign: line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ",
+                old: line.oldLine != null ? String(line.oldLine) : "",
+                new: line.newLine != null ? String(line.newLine) : "",
+                code: line.content,
+                noNewline: !!line.noNewline,
+                label,
+                noteHeader: tr("Uwaga do linii {n}", { n: lineNum }),
+                editing: s.editId === id,
+                edit: () => this.setState({ editId: s.editId === id ? "" : id, noteText: "" }),
+                notes,
+              };
+            }),
+          }))
+        : [];
+
+    const allLines = hunks.flatMap((h) => h.lines);
+    const addNote = () => {
+      const targetLine = allLines.find((l) => l.editing);
+      const text = s.noteText.trim();
+      if (!activeStatus || !targetLine || !text) return;
+      this.setState((st) => ({
+        notes: [
+          ...st.notes,
+          { file: activeStatus.path, id: targetLine.id, line: targetLine.number, text, sent: false },
+        ],
+        editId: "",
+        noteText: "",
+      }));
+    };
+
+    const sendNotes = async () => {
+      if (!pendingNotes.length) return;
+      const body = formatNotesForAgent(pendingNotes);
+      const hasProjectSession = !!this.props.hasProjectSession;
+      const sent = await actions.sendNotesToAgent(body);
+      if (sent) {
+        this.setState((st) => ({ notes: st.notes.map((n) => ({ ...n, sent: true })) }));
+        toast(tr("Wysłano uwagi do sesji ({n}).", { n: pendingNotes.length }));
+      } else if (!hasProjectSession) {
+        this.setState((st) => ({ notes: st.notes.map((n) => ({ ...n, sent: true })) }));
+        if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(body).catch(() => {});
+        }
+        toast(tr("Brak aktywnej sesji dla tego projektu — skopiowano uwagi."));
+      }
+    };
+
+    const stagedCount = statusFiles.filter((f) => f.staged).length;
+    const commitDisabled = !s.commitText.trim() || stagedCount === 0 || s.busy;
+
+    const checks = checksRaw.map((ch) => {
+      const outcome = summarizeCheck(ch);
+      const tone = outcome === "pass" ? "t-emerald" : outcome === "fail" ? "t-rose" : "t-amber";
+      const icon = outcome === "pass" ? "✓" : outcome === "fail" ? "✕" : "●";
+      const label = outcome === "pass" ? tr("ok") : outcome === "fail" ? tr("błąd") : tr("w toku");
+      const detail = [ch.workflow, ch.description].filter(Boolean).join(" · ");
+      return {
+        name: ch.name || ch.state,
+        tone,
+        icon,
+        label,
+        detail,
+        hasDetail: !!detail || !!ch.link,
+        hasLink: !!ch.link,
+        openLink: () => {
+          if (ch.link) void actions.openExternal(ch.link);
+        },
+      };
+    });
+    const checksPassed = checksRaw.filter((ch) => summarizeCheck(ch) === "pass").length;
+    const checksSummary = checksRaw.length ? `${checksPassed} / ${checksRaw.length}` : "—";
+
+    const prs = prsRaw.map((pr) => {
+      const rollup = summarizeRollup(pr.statusCheckRollup);
+      const checksText = rollup.total ? `${rollup.passed}/${rollup.total}` : "—";
+      const checksBadgeCls = rollup.failed > 0 ? "t-rose" : rollup.total > 0 && rollup.passed === rollup.total ? "badge--emerald" : "";
+      const authorName = pr.author ? pr.author.name || pr.author.login : "—";
+      const isSelected = selectedPrNumber === pr.number;
+      return {
+        number: pr.number,
+        title: pr.title,
+        headRefName: pr.headRefName,
+        isDraft: pr.isDraft,
+        authorName,
+        url: pr.url,
+        checksText,
+        checksBadgeCls,
+        active: isSelected,
+        select: () => actions.selectPr(pr.number),
+      };
+    });
+    const selectedPr = prs.find((p) => p.active) || prs[0] || null;
+
+    const nowMs = Date.now();
+    const commits = commitsRaw.map((c, i) => ({
+      shortHash: c.shortHash,
+      subject: c.subject,
+      authorName: c.authorName,
+      time: formatRelativeDate(c.date, lang, nowMs),
+      color: i === 0 ? "var(--accent)" : "var(--fg-subtle)",
+    }));
+
+    const aheadBehindParts = [];
+    if (status && status.ahead > 0) aheadBehindParts.push(`↑${status.ahead}`);
+    if (status && status.behind > 0) aheadBehindParts.push(`↓${status.behind}`);
+
+    return {
+      hasProjects: projectOptions.length > 0,
+      hasProject,
+      noProject: !hasProject,
+      projectPath,
+      projectOptions,
+      hasProjectName: !!activeProject,
+      worktreeLabel: activeProject ? `worktree · ${activeProject.name}` : "",
+      pickProject: (e) => actions.pickProject(e.target.value),
+      hasBranches: branches.length > 0,
+      branch: currentBranch,
+      branches,
+      pickBranch: (e) => {
+        const nextBranch = e.target.value;
+        if (!nextBranch || nextBranch === currentBranch) return;
+        void this.runAction(
+          () => actions.switchBranch(nextBranch),
+          tr("Przełączono na branch {branch}.", { branch: nextBranch }),
+        );
+      },
+      hasAheadBehind: aheadBehindParts.length > 0,
+      aheadBehindLabel: aheadBehindParts.join(" "),
+      fileCount: formatFileCount(tr, statusFiles.length),
+      count: statusFiles.length,
+      added: totals.added,
+      deleted: totals.deleted,
+      addRatio: totals.addRatio,
+      changes: !s.history,
+      history: s.history,
+      showChanges: () => this.setState({ history: false }),
+      showHistory: () => this.setState({ history: true }),
+      statusError,
+      noFiles: !this.props.isLoading && !statusError && statusFiles.length === 0,
+      emptyFilesText: this.props.isLoading ? tr("Wczytuję zmiany git…") : tr("Czyste drzewo robocze."),
+      files,
+      checks,
+      checksError: ghErrText(tr, checksError),
+      checksEmpty: !checksError && checks.length === 0,
+      checksSummary,
+      hasActiveFile: !!activeStatus,
+      activePathLabel,
+      activeAdd: activeDiff ? activeDiff.added : 0,
+      activeDel: activeDiff ? activeDiff.removed : 0,
+      modeUnstaged: !isStagedMode,
+      modeStaged: isStagedMode,
+      showUnstaged: () => this.setState({ diffMode: "unstaged", editId: "", noteText: "" }),
+      showStaged: () => this.setState({ diffMode: "staged", editId: "", noteText: "" }),
+      canStageActive,
+      canUnstageActive,
+      canDiscardActive,
+      busy: s.busy,
+      stageActive: () => {
+        if (!activeStatus) return;
+        void this.runAction(async () => {
+          await actions.stagePath(activeStatus.path);
+          this.setState({ diffMode: "staged", editId: "", noteText: "" });
+        }, tr("Dodano {path} do stage.", { path: activeStatus.path }));
+      },
+      unstageActive: () => {
+        if (!activeStatus) return;
+        void this.runAction(async () => {
+          await actions.unstagePath(activeStatus.path);
+          this.setState({ diffMode: "unstaged", editId: "", noteText: "" });
+        }, tr("Cofnięto stage dla {path}.", { path: activeStatus.path }));
+      },
+      askDiscardActive: () => {
+        if (!activeStatus) return;
+        if (!canDiscard(activeStatus)) {
+          toast(tr("Nie można odrzucić nieśledzonego pliku."));
+          return;
+        }
+        this.setState({ discardTarget: activeStatus.path });
+      },
+      diffNotice,
+      hunks,
+      noteText: s.noteText,
+      typeNote: (e) => this.setState({ noteText: e.target.value }),
+      emptyNote: !s.noteText.trim(),
+      addNote,
+      cancelNote: () => this.setState({ editId: "", noteText: "" }),
+      noteKey: (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          addNote();
+        }
+      },
+      sendNotes,
+      noPending: pendingNotes.length === 0,
+      notesLabel: pendingNotes.length
+        ? tr("Wyślij uwagi do agenta ({n})", { n: pendingNotes.length })
+        : s.notes.length
+          ? tr("Uwagi wysłane")
+          : tr("Wyślij uwagi do agenta ({n})", { n: 0 }),
+      commitText: s.commitText,
+      typeCommit: (e) => this.setState({ commitText: e.target.value, commitResult: "" }),
+      stagedHint: tr("W stage: {n}", { n: stagedCount }),
+      commitHint: stagedCount === 0 ? tr("Dodaj co najmniej jeden plik do stage.") : "",
+      commitDisabled,
+      commit: () => {
+        const msg = s.commitText.trim();
+        if (!msg || stagedCount === 0 || s.busy) return;
+        void this.runAction(async () => {
+          const hash = await actions.commit(msg);
+          const done = tr("Utworzono commit {hash}", { hash: hash || "HEAD" });
+          this.setState({ commitText: "", commitResult: done });
+          toast(done);
+        });
+      },
+      committed: !!s.commitResult,
+      commitResult: s.commitResult,
+      prFormOpen: s.prFormOpen,
+      prFormToggleLabel: s.prFormOpen ? tr("Ukryj") : tr("Nowy PR"),
+      togglePrForm: () => this.setState((st) => ({ prFormOpen: !st.prFormOpen })),
+      prTitle: s.prTitle,
+      prBody: s.prBody,
+      prBase: s.prBase,
+      prDraft: s.prDraft,
+      typePrTitle: (e) => this.setState({ prTitle: e.target.value }),
+      typePrBody: (e) => this.setState({ prBody: e.target.value }),
+      typePrBase: (e) => this.setState({ prBase: e.target.value }),
+      togglePrDraft: () => this.setState((st) => ({ prDraft: !st.prDraft })),
+      prCreateDisabled: !s.prTitle.trim() || s.busy,
+      createPr: () => {
+        const title = s.prTitle.trim();
+        if (!title || s.busy) return;
+        void this.runAction(async () => {
+          const url = await actions.createPr(title, s.prBody, s.prBase.trim() || null, s.prDraft);
+          this.setState({ prFormOpen: false, prTitle: "", prBody: "", prBase: "", prDraft: false });
+          toast(tr("Utworzono PR: {url}", { url }));
+        });
+      },
+      prs,
+      prsError: ghErrText(tr, prsError),
+      prsEmpty: !prsError && prs.length === 0,
+      hasSelectedPr: !!selectedPr,
+      selectedPr: selectedPr || { number: 0, title: "", headRefName: "", authorName: "", checksText: "—", url: "" },
+      selectedPrBadge: selectedPr ? `PR #${selectedPr.number}` : "",
+      prDialog: s.prDialog && !!selectedPr,
+      showPrDialog: () => {
+        if (selectedPr) this.setState({ prDialog: true });
+      },
+      hidePrDialog: () => this.setState({ prDialog: false }),
+      openSelectedPrUrl: () => {
+        if (selectedPr && selectedPr.url) void actions.openExternal(selectedPr.url);
+      },
+      commits,
+      commitsEmpty: commits.length === 0,
+      discardDialog: !!s.discardTarget,
+      discardBody: s.discardTarget
+        ? tr("Zmiany w śledzonym pliku {path} zostaną trwale utracone (git checkout --).", {
+            path: s.discardTarget,
+          })
+        : "",
+      cancelDiscard: () => this.setState({ discardTarget: null }),
+      confirmDiscard: () => {
+        const path = s.discardTarget;
+        if (!path) return;
+        this.setState({ discardTarget: null });
+        void this.runAction(
+          () => actions.discardPath(path),
+          tr("Odrzucono zmiany w {path}.", { path }),
+        );
+      },
+      escape: (e) => {
+        if (e.key === "Escape") {
+          this.setState({ editId: "", noteText: "", prDialog: false, discardTarget: null });
+        }
+      },
+    };
+  }
+}

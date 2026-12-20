@@ -1,0 +1,102 @@
+[package]
+name = "desk"
+version = "2.0.0-alpha.1"
+description = "Grid of Claude Code sessions, one per project"
+authors = ["Adam"]
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "desk_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["voice"]
+voice = [
+    "dep:cpal", "dep:sherpa-rs", "dep:sha2",
+    "dep:unicode-segmentation", "dep:objc2-av-foundation",
+]
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.9.0"
+notify = "8.2.1"
+glob = "0.3"
+httparse = "1"
+tauri-plugin-notification = "2.7.0"
+dirs = "7.0.0"
+tauri-plugin-dialog = "2.8.3"
+url = "2"
+percent-encoding = "2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+tauri-plugin-clipboard-manager = "2.5.0"
+tauri-plugin-global-shortcut = "2"
+# Userspace WireGuard for the prompt rewriter (wg_tunnel.rs): no system VPN.
+onetun = { version = "0.3.10", default-features = false }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process"] }
+base64 = "0.21"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rand = "0.9"
+iroh = "1.7.0"
+cpal = { version = "0.17.3", optional = true }
+sha2 = { version = "0.10", optional = true }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+tokio-websockets = { version = "0.13", features = ["client", "ring", "rand"] }
+futures-util = { version = "0.3", features = ["sink"] }
+toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
+tempfile = "3.27.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+unicode-segmentation = { version = "1", optional = true }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-updater = "2"
+
+# Use the shared runtime on Linux (the static archive requires non-PIC)
+# and Windows. sherpa-rs copies the native libraries next to the executable.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries"], optional = true }
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.7"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Power"] }
+windows-future = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "static"], optional = true }
+core-graphics = "0.25"
+core-foundation = "0.10"
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGImage", "CGWindow"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
+objc2-vision = "0.3"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test", "unstable"] }

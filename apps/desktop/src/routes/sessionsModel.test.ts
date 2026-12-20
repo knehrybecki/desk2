@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { vi } from "vitest";
+import {
+  ageText,
+  answerFrameApproval,
+  buildSesModel,
+  frameApproval,
+  pickPreviewFile,
+  pickRoleNodeId,
+  resolveProjectRoleAccess,
+  rootPathOf,
+  worktreeBranchInput,
+  worktreePathPreview,
+} from "./sessionsModel";
+
+const proj = (path: string, over: Partial<Project> = {}): Project => ({ path, name: path.split("/").pop()!, lastActiveMs: 0, isGit: true, worktreeOf: null, claudeSessions: 0, ...over });
+const sess = (slug: string, path: string, agent = "claude", instance = 0): SessionInfo => ({ slug, path, agent, instance });
+const layout = { lanes: [[], []], autostart: ["/p/crm"], colors: {}, titles: {} } as unknown as Layout;
+const state = (slug: string, s: SessionState["state"], ts: number): SessionState => ({ slug, state: s, event: "", ts, message: null, sessionId: null });
+
+describe("sessions model", () => {
+  const projects = [proj("/p/crm"), proj("/p/crm-wt", { worktreeOf: "/p/crm" }), proj("/p/shop")];
+  const now = 1_000_000;
+
+  it("groups worktree sessions under their repository", () => {
+    expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
+    const m = buildSesModel({
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm-wt", "codex")], hidden: [], states: [state("a", "working", now - 90_000)],
+      branches: new Map([["/p/crm", "main"], ["/p/crm-wt", "wt/x"]]), layout, now,
+    });
+    const crm = m.projects.find((p) => p.path === "/p/crm")!;
+    expect(crm.worktrees.map((w) => [w.branch, w.main])).toEqual([["main", true], ["wt/x", false]]);
+    expect(crm.inGrid).toBe(true);
+    expect(crm.auto).toBe(true);
+    expect(m.sessions.map((s) => [s.id, s.projId, s.status])).toEqual([["a", "/p/crm", "working"], ["b", "/p/crm", "idle"]]);
+    expect(m.sessions[0].elapsed).toBe(90);
+  });
+
+  it("keeps a project with only closed tiles as empty and numbers repeated agents", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("c", "/p/shop", "claude", 1), sess("d", "/p/shop", "claude", 2)], hidden: [sess("h", "/p/crm")], states: [],
+      branches: new Map(), layout: { ...layout, titles: { "/p/shop": "Sklep" } }, now,
+    });
+    expect(m.projects.find((p) => p.path === "/p/crm")).toMatchObject({ empty: true, inGrid: false });
+    expect(m.projects.find((p) => p.path === "/p/shop")).toMatchObject({ name: "Sklep", empty: false });
+    expect(m.sessions.map((session) => session.title)).toEqual(["Claude Code #2", "Claude Code #3"]);
+  });
+
+  it("shows saved sessions in classic lane order and carries their old tab titles", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("second", "/p/shop", "shell"), sess("main", "/p/crm")], hidden: [], states: [],
+      branches: new Map(), layout: { ...layout, lanes: [["/p/crm", "shell#0:/p/shop"]], titles: { "shell#0:/p/shop": "Testy" } }, now,
+    });
+    expect(m.sessions.map((session) => session.id)).toEqual(["main", "second"]);
+    expect(m.sessions[1].title).toBe("Testy");
+  });
+
+  it("formats ages", () => {
+    expect(ageText(10_000)).toBe("teraz");
+    expect(ageText(5 * 60_000)).toBe("5 min");
+    expect(ageText(2 * 3_600_000)).toBe("2 godz.");
+  });
+});
+
+describe("Sesje approval bar", () => {
+  const pending = { a: { id: "ra", text: "Zezwolić: Bash?" }, b: { id: "rb", text: "Zezwolić: Edit?" } };
+
+  it("shows the first chat tile of the frame that has a request, with its tile and id", () => {
+    const tiles = [{ slug: "t", view: "term" }, { slug: "b", view: "chat" }, { slug: "a", view: "chat" }];
+    expect(frameApproval(tiles, pending)).toEqual({ slug: "b", id: "rb", text: "Zezwolić: Edit?" });
+    // A terminal tile never shows a chat request, another frame's tile is not in this list.
+    expect(frameApproval([{ slug: "a", view: "term" }], pending)).toBeNull();
+    expect(frameApproval([{ slug: "zzz", view: "chat" }], pending)).toBeNull();
+  });
+
+  it("answers exactly the displayed request of its tile", () => {
+    const answer = vi.fn();
+    const shown = frameApproval([{ slug: "a", view: "chat" }], pending);
+    expect(answerFrameApproval(shown, true, answer)).toBe(true);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true);
+    expect(answerFrameApproval(null, false, answer)).toBe(false);
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves full approval metadata without clipping when provided", () => {
+    const raw = `{"command":"echo ok\\nrm -rf /tmp/x","id":9007199254740993}`;
+    const alwaysRule = JSON.stringify([{ toolName: "Bash", ruleContent: "echo:*" }]);
+    const shown = frameApproval([{ slug: "a", view: "chat" }], {
+      a: { id: "ra", text: "Zezwolić: Bash? echo ok\nrm -rf /tmp/x", cwd: "/tmp/proj", raw, alwaysRule },
+    });
+    expect(shown).toEqual({
+      slug: "a",
+      id: "ra",
+      text: "Zezwolić: Bash? echo ok\nrm -rf /tmp/x",
+      cwd: "/tmp/proj",
+      raw,
+      alwaysRule,
+    });
+  });
+});
+
+describe("sessions preview, worktree and role helpers", () => {
+  const files = ["docs/guide.md", "README.md", "data/report.csv", "assets/logo.png", "src/main.ts", "node_modules/"];
+
+  it("picks real project files by preview kind and returns null when absent", () => {
+    expect(pickPreviewFile(files, "md")).toBe("README.md");
+    expect(pickPreviewFile(files, "csv")).toBe("data/report.csv");
+    expect(pickPreviewFile(files, "img")).toBe("assets/logo.png");
+    expect(pickPreviewFile(files, "code")).toBe("src/main.ts");
+    expect(pickPreviewFile(["src/main.ts"], "csv")).toBeNull();
+    expect(pickPreviewFile(["node_modules/"], "code")).toBeNull();
+  });
+
+  it("normalizes worktree branch input and mirrors orchestrator path layout", () => {
+    expect(worktreeBranchInput("  wt/auth-fix  ", "branch")).toBe("wt/auth-fix");
+    expect(worktreeBranchInput("Napraw obsługę błędów!", "smart")).toBe("napraw-obsluge-bledow");
+    expect(worktreeBranchInput("   ", "branch")).toBe("");
+    expect(worktreePathPreview("/Users/adam/projects/acme-crm", "wt/auth-fix")).toBe(
+      "/Users/adam/projects/acme-crm-worktrees/session/wt/auth-fix",
+    );
+    expect(worktreePathPreview("/Users/adam/projects/acme-crm", "auth-fix")).toBe(
+      "/Users/adam/projects/acme-crm-worktrees/session/_/auth-fix",
+    );
+    expect(worktreePathPreview("C:\\work\\acme", "feat/login")).toBe(
+      "C:\\work\\acme-worktrees\\session\\feat\\login",
+    );
+  });
+
+  it("selects lead or worker node in a workflow", () => {
+    const nodes = [
+      { id: "lead", role: "Lider", mode: "read-only" },
+      { id: "tests", role: "Worktree", mode: "worktree" },
+      { id: "audit", role: "Krytyk", mode: "read-only" },
+    ];
+    expect(pickRoleNodeId(nodes, "lead")).toBe("lead");
+    expect(pickRoleNodeId(nodes, "worker")).toBe("tests");
+    expect(pickRoleNodeId([], "lead")).toBeNull();
+  });
+
+  it("enables Lead and Worker only when the project has a workflow with nodes", () => {
+    const workflows = [
+      {
+        id: "wf-crm",
+        projectPath: "/p/crm",
+        nodes: [
+          { id: "lead", role: "Lider", mode: "read-only" },
+          { id: "tests", role: "Worktree", mode: "worktree" },
+        ],
+      },
+      {
+        id: "wf-empty",
+        projectPath: "/p/empty",
+        nodes: [],
+      },
+    ];
+    expect(resolveProjectRoleAccess("/p/crm", workflows, "ready")).toEqual({
+      hasWorkflow: true,
+      lead: { enabled: true, nodeId: "lead", reason: "" },
+      worker: { enabled: true, nodeId: "tests", reason: "" },
+    });
+    expect(resolveProjectRoleAccess("/p/other", workflows, "ready")).toEqual({
+      hasWorkflow: false,
+      lead: { enabled: false, nodeId: null, reason: "Brak workflow dla tego projektu." },
+      worker: { enabled: false, nodeId: null, reason: "Brak workflow dla tego projektu." },
+    });
+    expect(resolveProjectRoleAccess("/p/empty", workflows, "ready")).toEqual({
+      hasWorkflow: true,
+      lead: { enabled: false, nodeId: null, reason: "Workflow nie ma żadnych kroków." },
+      worker: { enabled: false, nodeId: null, reason: "Workflow nie ma żadnych kroków." },
+    });
+    expect(resolveProjectRoleAccess("/p/crm", workflows, "loading")).toEqual({
+      hasWorkflow: false,
+      lead: { enabled: false, nodeId: null, reason: "Sprawdzam workflow projektu…" },
+      worker: { enabled: false, nodeId: null, reason: "Sprawdzam workflow projektu…" },
+    });
+    expect(resolveProjectRoleAccess("/p/crm", workflows, "error")).toEqual({
+      hasWorkflow: false,
+      lead: { enabled: false, nodeId: null, reason: "Nie udało się wczytać workflow." },
+      worker: { enabled: false, nodeId: null, reason: "Nie udało się wczytać workflow." },
+    });
+
+    // Windows verbatim disk prefix (`\\?\C:\...`) matches normalized `C:\...` on both sides.
+    const winWorkflows = [
+      {
+        id: "wf-win",
+        projectPath: "C:\\work\\acme",
+        nodes: [
+          { id: "lead", role: "Lider", mode: "read-only" },
+          { id: "worker", role: "Worktree", mode: "worktree" },
+        ],
+      },
+    ];
+    expect(resolveProjectRoleAccess("\\\\?\\C:\\work\\acme", winWorkflows, "ready")).toEqual({
+      hasWorkflow: true,
+      lead: { enabled: true, nodeId: "lead", reason: "" },
+      worker: { enabled: true, nodeId: "worker", reason: "" },
+    });
+    expect(
+      rootPathOf("\\\\?\\C:\\work\\acme-wt", [
+        proj("C:\\work\\acme-wt", { worktreeOf: "C:\\work\\acme" }),
+      ]),
+    ).toBe("C:\\work\\acme");
+  });
+});
+
+
+it("shows the actual Claude account only when at least two Claude accounts exist", () => {
+  const accounts: Account[] = [
+    { id: "claude-default", agent: "claude", name: "Dom testowy", dir: "/fixture/home/.claude", builtin: true, isDefault: true },
+    { id: "studio", agent: "claude", name: "Studio testowe", dir: "/fixture/home/.claude-studio", builtin: false, isDefault: false },
+  ];
+  const input = { projects: [], sessions: [{ ...sess("s", "/p/app"), account: "studio" }, sess("x", "/p/app", "codex")], hidden: [], states: [], branches: new Map(), layout, now: 0 };
+  expect(buildSesModel({ ...input, accounts }).sessions.map((s) => s.accountName)).toEqual(["Studio testowe", null]);
+  expect(buildSesModel({ ...input, accounts: accounts.slice(0, 1) }).sessions[0].accountName).toBeNull();
+});

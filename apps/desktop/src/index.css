@@ -1,0 +1,104 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/600.css";
+/* Mockup stylesheet (tokens, 12 window themes, components): the source of truth. */
+@import "./styles/desk-proto.css";
+@import "./styles/shell.css";
+@import "./styles/start.css";
+@import "./styles/options.css";
+@import "./styles/sessions.css";
+@import "./styles/accounts.css";
+@import "./styles/skills.css";
+@import "./styles/remote.css";
+@import "./styles/automations.css";
+@import "./styles/docker.css";
+@import "./styles/workflow.css";
+@import "./styles/review.css";
+@import "./styles/files.css";
+@import "./styles/servers.css";
+@import "./styles/rozmowa.css";
+@import "./styles/glos.css";
+
+/*
+ * Tailwind v4 theme = the mockup tokens. Values live in desk-proto.css (:root and
+ * [data-theme="..."]), so every utility follows the active window theme.
+ */
+@theme inline {
+  --color-stage: var(--stage);
+  --color-canvas: var(--canvas);
+  --color-rail: var(--rail);
+  --color-elevated: var(--elevated);
+  --color-elevated-2: var(--elevated-2);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-emerald: var(--emerald);
+  --color-amber: var(--amber);
+  --color-rose: var(--rose);
+  --color-cta: var(--cta-bg);
+  --color-cta-fg: var(--cta-fg);
+  --color-terminal: var(--terminal-bg);
+  --color-terminal-fg: var(--terminal-fg);
+
+  /* Legacy shadcn names used by screens not yet redesigned, mapped onto the tokens. */
+  --color-background: var(--canvas);
+  --color-foreground: var(--fg);
+  --color-card: var(--elevated);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--elevated);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--cta-bg);
+  --color-primary-foreground: var(--cta-fg);
+  --color-secondary: var(--elevated-2);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--elevated-2);
+  --color-muted-foreground: var(--fg-muted);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--rose);
+  --color-destructive-foreground: var(--fg);
+  --color-border: var(--hairline-strong);
+  --color-input: var(--hairline-strong);
+  --color-ring: var(--focus-ring);
+  --color-working: var(--emerald);
+  --color-waiting: var(--amber);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+* {
+  border-color: var(--hairline-strong);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Clean xterm fit without native phantom scrollbars */
+.xterm-viewport {
+  overflow-y: auto !important;
+}
+.xterm {
+  height: 100%;
+  padding: 6px 8px;
+}

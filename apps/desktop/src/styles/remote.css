@@ -1,0 +1,79 @@
+.desk-remote { container: remote / inline-size }
+.desk-remote :is(h1,h2,h3,p) { margin: 0 }
+.desk-remote :is(.overline,.kbd) { font-size: 11px }
+.desk-remote .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums }
+.desk-remote .btn-primary { background: var(--cta-bg); color: var(--cta-fg); padding: 9px 15px; font-weight: 600 }
+.desk-remote .btn-ghost { border: 1px solid var(--hairline-strong); color: var(--fg); padding: 8px 13px }
+.desk-remote .btn-ghost:hover { background: var(--elevated-2) }
+.desk-remote .btn-sm { font-size: 11px; padding: 5px 10px }
+.desk-remote .switch { flex: 0 0 34px; border: 1px solid var(--hairline); background: var(--hairline-strong) }
+.desk-remote .switch[aria-checked="true"] { border-color: color-mix(in oklab,var(--emerald) 45%,transparent); background: color-mix(in oklab,var(--emerald) 18%,transparent) }
+.desk-remote .icon-btn { color: var(--fg-muted); font-size: 15px }
+.desk-remote .icon-btn:hover { background: var(--elevated-2); color: var(--fg) }
+.desk-remote .page { gap: 20px; padding: 26px clamp(18px,2.6cqw,34px) 36px }
+.desk-remote .card { padding: 20px; min-width: 0 }
+.remote-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(544px,1fr); gap: 20px }
+.remote-pair { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 20px }
+.remote-pair .qr { background: var(--elevated); color: var(--fg); padding: 0; width: 145px; height: 145px; box-shadow: var(--shadow-lg); display: grid; place-items: center }
+.remote-pair .qr svg { display: block; width: 100%; height: 100% }
+.remote-pair .badge { font-size: 11px; padding: 3px 8px }
+.remote-devices { flex: 1; padding: 16px 20px 4px; border-radius: 16px; display: flex; flex-direction: column }
+.remote-devices .list { flex: 1; margin-top: 6px }
+.remote-unit { padding: 13px 0; display: flex; flex-direction: column; justify-content: center; gap: 9px; flex: 1 }
+.remote-icon { flex: 0 0 auto; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--elevated-2); border: 1px solid var(--hairline); color: var(--fg-muted) }
+.remote-unit .remote-perms { margin-left: 46px; gap: 10px 24px; font-size: 11px; color: var(--fg-muted) }
+.remote-unit .remote-perms label { cursor: pointer; white-space: nowrap }
+.desk-remote .remote-disconnect { padding: 4px 9px; color: var(--fg-muted) }
+.desk-remote .remote-disconnect:hover { color: var(--rose); background: var(--diff-remove-bg) }
+.remote-studio { position: relative; border-radius: 16px; padding: 18px 14px 14px; display: flex; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; isolation: isolate; overflow: hidden }
+.remote-studio::before { content: ""; z-index: -1; position: absolute; inset: 0; background: radial-gradient(ellipse at 74% 40%,color-mix(in oklab,var(--accent) 15%,transparent),transparent 60%),radial-gradient(ellipse at 12% 71%,color-mix(in oklab,var(--accent-2) 12%,transparent),transparent 52%) }
+.remote-phones { display: flex; justify-content: center; gap: clamp(14px,1.9cqw,26px); flex-wrap: wrap }
+.remote-phone { display: flex; flex-direction: column; align-items: center; gap: 12px }
+.remote-phone .device { position: relative; height: 428px; color: var(--fg); background: var(--canvas); border-color: color-mix(in oklab,var(--fg-subtle) 55%,var(--stage)); box-shadow: 0 14px 30px -14px var(--stage),0 0 0 1px var(--hairline-strong),inset 0 0 0 2px var(--stage) }
+.remote-phone .device--android { border-color: color-mix(in oklab,var(--fg-subtle) 35%,var(--stage)); background: var(--terminal-bg) }
+.remote-phone .device .status { font-size: 11px; align-items: center; position: relative; padding: 9px 18px 4px; line-height: 16px }
+.remote-phone .status::after { content: ""; position: absolute; inset: 7px auto auto 50%; transform: translateX(-50%); height: 17px; width: 62px; border-radius: 12px; background: var(--stage); border: 1px solid var(--hairline) }
+.remote-phone .device--android .status::after { width: 10px; height: 10px; top: 11px; border: 2px solid var(--elevated-2) }
+.remote-phone .appbar { border-color: var(--hairline); padding: 10px 14px; min-height: 44px }
+.remote-phone .device .tabs { flex-wrap: nowrap; padding: 5px 7px; margin-top: auto; gap: 0; background: var(--rail); border-color: var(--hairline); border-bottom: 0 }
+.remote-phone .device .tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 0; font-size: 11px; line-height: 14px; border: 0; color: var(--fg-muted) }
+.remote-phone .device .tabs button:hover { color: var(--fg) }
+.remote-phone .device .tabs button[aria-pressed="true"] { color: var(--accent) }
+.remote-phone .remote-edge { height: 13px; display: grid; place-items: center; background: var(--rail) }
+.remote-edge i { width: 76px; height: 3px; border-radius: 4px; background: var(--fg-muted) }
+.remote-mobile { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: auto; gap: 12px; padding: 13px 12px }
+.remote-box { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px }
+.remote-box .btn-primary,.remote-box .btn-ghost { font-size: 11px; padding: 7px 10px; flex: 1 }
+.desk-remote .remote-approve { background: var(--amber); color: var(--stage) }
+.remote-box .mono { border: 1px solid var(--hairline); padding: 7px 8px; border-radius: 6px; background: var(--stage); color: var(--terminal-fg) }
+.remote-phone .bubble { padding: 9px 11px; font-size: 12px; line-height: 17px; border-radius: 12px; overflow-wrap: anywhere }
+.remote-phone .remote-user { margin-left: 18px; background: color-mix(in oklab,var(--accent) 14%,var(--rail)); border-color: color-mix(in oklab,var(--accent) 25%,var(--hairline)) }
+.remote-phone .remote-log { color: var(--terminal-fg); font: 11px/19px var(--font-mono); padding: 12px 14px; flex: 1; overflow: auto; background: var(--terminal-bg) }
+.remote-phone .device .keys { background: var(--rail); border-color: var(--hairline); padding: 10px 8px 8px; gap: 4px }
+.remote-phone .keys button { flex: 1; border-radius: 6px; padding: 6px 5px; background: var(--elevated-2); border: 1px solid var(--hairline-strong); color: var(--fg); font: 11px var(--font-mono); white-space: nowrap; box-shadow: var(--specular) }
+.remote-phone .keys button:hover,.remote-phone .keys button:active { color: var(--accent); border-color: var(--accent) }
+.remote-idle { display: flex; align-items: center; text-align: center; justify-content: center; flex: 1; flex-direction: column; padding: 16px; gap: 14px }
+.remote-state { border-radius: 11px; padding: 10px 13px; margin: 0 4px; min-height: 48px; align-items: center; flex-wrap: wrap }
+.remote-lower { display: grid; grid-template-columns: minmax(0,1.8fr) minmax(310px,1fr); gap: 20px; align-items: start }
+.remote-net { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px; align-items: start; margin-bottom: 20px }
+.net-opt { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--hairline) }
+.net-opt[aria-pressed="true"] { border-color: var(--hairline-strong); background: var(--elevated-2) }
+.net-opt .radio { width: 16px; height: 16px; border-radius: 9999px; border: 1.5px solid var(--fg-subtle); flex: none; margin-top: 2px; display: grid; place-items: center }
+.net-opt[aria-pressed="true"] .radio { border-color: var(--fg) }
+.net-opt[aria-pressed="true"] .radio::after { content: ""; width: 8px; height: 8px; border-radius: 9999px; background: var(--fg) }
+.net-step { display: flex; gap: 10px; align-items: center; font-size: 13px; color: var(--fg-subtle) }
+.net-step[data-state="ok"] { color: var(--fg) }
+.net-step[data-state="ok"] .st { color: var(--emerald) }
+.net-step[data-state="run"] .st { color: var(--amber) }
+.push-banner { position: absolute; top: 18px; right: 18px; z-index: 30; width: 360px; padding: 12px 14px; border-radius: 18px; background: var(--elevated); border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 8px; animation: pDrop 0.3s ease-out }
+@container remote (max-width: 1010px) { .remote-net { grid-template-columns: minmax(0,1fr) } }
+.remote-row { padding: 14px 0; gap: 12px }
+.remote-row .btn-ghost { min-width: 78px }
+.remote-row .grow { overflow-wrap: anywhere }
+.desk-remote .dialog { width: 426px; max-height: calc(100% - 32px); padding: 23px; background: color-mix(in oklab,var(--elevated) 94%,transparent); box-shadow: var(--shadow-2xl) }
+.desk-remote .scrim { align-items: center; padding-top: 0 }
+.desk-remote .field { font-size: 12px; background: var(--canvas) }
+.desk-remote .remote-danger { background: var(--rose); color: var(--canvas) }
+@container remote (max-width: 1120px) { .remote-grid { grid-template-columns: minmax(0,1fr) 524px; gap: 16px } .remote-studio { padding-inline: 5px } .remote-phones { gap: 12px } .remote-unit .remote-perms { margin-left: 0; gap: 10px 16px } .remote-pair { gap: 14px } .remote-pair .qr { width: 116px; height: 116px } }
+@container remote (max-width: 1010px) { .remote-grid,.remote-lower { grid-template-columns: minmax(0,1fr) } .remote-pair .qr { width: 145px; height: 145px } .remote-unit .remote-perms { margin-left: 46px; gap: 10px 24px } .remote-studio { padding-inline: 16px } .remote-phones { gap: 32px } }
+@container remote (max-width: 620px) { .desk-remote .card { padding: 14px } .remote-pair { grid-template-columns: 1fr } .remote-pair .qr { justify-self: center } .remote-unit .remote-perms { margin-left: 0 } .remote-row { flex-wrap: wrap } .remote-row .grow { min-width: 55% } .remote-state { justify-content: center } }

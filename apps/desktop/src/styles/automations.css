@@ -1,0 +1,93 @@
+.desk-auto{container-type:inline-size;overflow:hidden}
+.desk-auto .page{flex:1;min-height:0;overflow:auto;gap:18px}
+.desk-auto :is(h1,h2,h3,p){margin:0}
+.desk-auto .page-head{align-items:center}
+.desk-auto .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:9px 16px}
+.desk-auto .btn-ghost{padding:8px 13px;border:1px solid var(--hairline-strong);color:var(--fg)}
+.desk-auto .btn-sm{font-size:11px;padding:6px 11px}
+.desk-auto .btn-ghost[aria-expanded="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
+.desk-auto .btn-ghost[aria-expanded="true"] .arrow{transform:rotate(180deg)}
+.desk-auto .switch{flex:none;border:1px solid var(--hairline-strong)}
+.desk-auto .switch[aria-checked="false"]{background:var(--hairline)}
+.desk-auto .tabs{align-items:center;gap:6px}
+.desk-auto .tabs button{padding:9px 13px 12px;gap:9px;font-size:13px}
+.desk-auto .tabs button[aria-pressed="true"] .badge{color:var(--accent)}
+.desk-auto .tabs .caption{margin-left:auto}
+.desk-auto .overline{font-size:11px;color:var(--fg-muted)}
+.desk-auto .job-grid{display:grid;align-items:center;gap:16px;grid-template-columns:minmax(0,1.52fr) minmax(0,1fr) minmax(106px,.78fr) minmax(95px,.55fr) 268px;padding:0 20px}
+.desk-auto .job-grid>div{min-width:0}
+.desk-auto .job-body{min-height:92px;padding-block:17px}
+.desk-auto .job{padding:0}
+.desk-auto .job .stack{gap:7px}
+.desk-auto .job .section{overflow-wrap:anywhere;letter-spacing:-.015em}
+.desk-auto .job .project{font-size:11px;gap:6px;flex-wrap:wrap}
+.desk-auto .job .project svg{flex:none}
+.desk-auto .job code{font-size:11px;color:var(--fg-muted);overflow-wrap:anywhere}
+.desk-auto .job .last{align-items:flex-start;gap:5px}
+.desk-auto .job .last .badge{font-size:11px}
+.desk-auto .job[data-enabled="false"] :is(.section,.when){color:var(--fg-muted)}
+.desk-auto .job .controls{justify-content:flex-end;gap:9px}
+.desk-auto .controls .history-btn{border-color:transparent;color:var(--fg-muted)}
+.desk-auto .controls .switch{margin-left:7px}
+.desk-auto .job .run{min-width:125px}
+.desk-auto .run:disabled{cursor:progress;color:var(--accent)}
+.desk-auto .progress{height:4px;margin:0 20px 16px}
+.desk-auto .progress i{animation:none;background:var(--accent);transition:width .14s linear}
+.desk-auto .activity{border-top:1px solid var(--hairline);background:var(--rail);border-radius:0 0 var(--radius-2xl) var(--radius-2xl);padding:16px 21px 8px;gap:10px}
+.desk-auto .activity p{white-space:pre-wrap;overflow-wrap:anywhere}
+.desk-auto .history-line{display:grid;grid-template-columns:125px 85px minmax(0,1fr) auto;align-items:center;gap:16px;padding:11px 0}
+.desk-auto .history-line .log{color:var(--accent);font-size:11px;padding:3px}
+.desk-auto .history-line .log:hover{text-decoration:underline}
+.desk-auto .bot-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.desk-auto .bot{gap:20px;padding:22px}
+.desk-auto .bot .bot-label{min-width:100px;font-size:11px;color:var(--fg-muted)}
+.desk-auto .bot .detail{display:flex;flex-direction:column;gap:12px}
+.desk-auto .bot .doc{padding:16px;background:var(--rail);border-radius:var(--radius-xl);gap:14px}
+.desk-auto .doc textarea{font:12px/19px var(--font-mono);min-height:106px;resize:vertical}
+.desk-auto .doc .lbl{color:var(--fg)}
+.desk-auto .bot-feed{padding:18px 22px}
+.desk-auto .feed-row{padding:16px 0;gap:15px}
+.desk-auto .feed-row:last-child{padding-bottom:3px}
+.desk-auto .scrim{align-items:center;padding:16px 0}
+.desk-auto .dialog{width:620px;max-height:100%;padding:22px;gap:16px}
+.desk-auto .dialog .field{font-size:13px;color:var(--fg);padding:9px 11px}
+.desk-auto .dialog .field.mono{font:12px/18px var(--font-mono)}
+.desk-auto .dialog .seg button{padding:5px 16px}
+.desk-auto .dialog .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.desk-auto .dialog .chip{font:500 11px/17px var(--font-sans);border:1px solid var(--hairline-strong);padding:6px 10px;color:var(--fg-muted)}
+.desk-auto .dialog .chip:hover{background:var(--elevated-2);color:var(--fg)}
+.desk-auto .dialog .chip[aria-pressed="true"]{background:color-mix(in oklab,var(--accent) 10%,transparent);border-color:color-mix(in oklab,var(--accent) 45%,transparent);color:var(--accent)}
+@container (max-width:1070px){
+  .desk-auto .job-grid{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(105px,.8fr) 120px;gap:14px}
+  .desk-auto .job .controls{grid-column:1/-1;justify-content:flex-start}
+  .desk-auto .controls .switch{margin-left:auto}
+  .desk-auto .bot{padding:17px}
+}
+@container (max-width:800px){
+  .desk-auto .page{padding:20px 16px}
+  .desk-auto .job-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .desk-auto .col-labels{display:none}
+  .desk-auto .job .last{flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap}
+  .desk-auto .history-line{grid-template-columns:112px minmax(0,1fr) auto;gap:9px}
+  .desk-auto .history-line .outcome{grid-column:1/-1;grid-row:2}
+  .desk-auto .bot-grid{grid-template-columns:minmax(0,1fr)}
+  .desk-auto .dialog .pair{grid-template-columns:repeat(auto-fit,minmax(185px,1fr))}
+}
+@container (max-width:520px){
+  .desk-auto .job-grid{grid-template-columns:minmax(0,1fr);padding:16px}
+  .desk-auto .job-grid .when{flex-flow:row wrap}
+  .desk-auto .controls{flex-wrap:wrap}
+  .desk-auto .tabs .caption{display:none}
+  .desk-auto .feed-row{flex-wrap:wrap}
+  .desk-auto .bot .bot-label{min-width:auto}
+}
+.desk-auto .dialog{overflow-y:auto;max-width:calc(100% - 24px)}
+.desk-auto .dialog>*{flex-shrink:0}
+.desk-auto .dialog .check{gap:6px}
+.desk-auto .dialog .row.wrap{row-gap:8px;column-gap:14px}
+.desk-auto .dialog .check:has(:disabled){color:var(--fg-muted)}
+.desk-auto .result,.desk-auto .detail,.desk-auto .feed-row,.desk-auto .outcome{overflow-wrap:anywhere;min-width:0}
+.desk-auto .result{white-space:pre-wrap}
+.desk-auto .outcome .muted,.desk-auto .bot .detail .row:last-child>span:nth-child(2),.desk-auto .feed-row p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.desk-auto .progress i{width:100%;animation:desk-auto-running 1.4s ease-in-out infinite alternate}
+@keyframes desk-auto-running{from{opacity:.25}to{opacity:1}}

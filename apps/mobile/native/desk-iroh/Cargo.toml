@@ -1,0 +1,23 @@
+[package]
+name = "desk-iroh"
+version = "0.1.0"
+edition = "2024"
+description = "iroh client for the Desk mobile app: dials the desktop (ALPN desk/1), one framed JSON request per stream"
+publish = false
+
+[lib]
+name = "desk_iroh"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+iroh = "1.7.0"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util", "sync"] }
+serde_json = "1"
+hex = "0.4"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

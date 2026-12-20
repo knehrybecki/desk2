@@ -1,0 +1,92 @@
+import React, { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { api } from "@/lib/api";
+import { CallEngine } from "@/lib/callEngine";
+import type { CallState } from "@/lib/callModel";
+import { useChats } from "./chats";
+import { useDesk } from "./deskContext";
+
+interface CallContextValue {
+  engine: CallEngine;
+  state: CallState;
+}
+
+const CallContext = createContext<CallContextValue | null>(null);
+
+/** Owns the live voice call lifecycle and bridges `call://incoming`, `voice://*`, and `chat://event`. */
+export function CallProvider({ children }: { children: React.ReactNode }) {
+  const { store } = useChats();
+  const { home } = useDesk();
+  const homeRef = useRef(home);
+  homeRef.current = home;
+  const engine = useMemo(
+    () =>
+      new CallEngine(
+        {
+          create: (opts) => store.create(opts),
+          send: (chatId, text) => store.send(chatId, text),
+          interrupt: (chatId) => store.interrupt(chatId),
+          flush: () => store.flush(),
+          isBusy: (chatId) => Boolean(store.get(chatId)?.chat.busy),
+        },
+        {
+          homeDir: async () => homeRef.current || (await api.bootstrap()).home,
+          voiceStart: api.voiceStart,
+          voiceStop: api.voiceStop,
+          voiceSpeak: api.voiceSpeak,
+          voiceSpeakStop: api.voiceSpeakStop,
+          voiceCallStart: api.voiceCallStart,
+          callPendingDismiss: api.callPendingDismiss,
+        },
+      ),
+    [store],
+  );
+
+  const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot);
+  const activeRef = useRef(false);
+  activeRef.current = state.phase === "active";
+
+  useEffect(() => {
+    let alive = true;
+    const unlisteners: (() => void)[] = [];
+    const track = (p: Promise<() => void>) => {
+      void p
+        .then((off) => {
+          if (alive) unlisteners.push(off);
+          else off();
+        })
+        .catch(() => {});
+    };
+    track(api.onCallIncoming(engine.handleIncoming));
+    track(
+      api.onCallRemoteHandled((id) => {
+        const s = engine.getSnapshot();
+        if (s.phase === "ringing" && s.call?.id === id) engine.decline();
+      }),
+    );
+    track(api.onVoiceState(engine.handleVoiceState));
+    track(api.onVoiceFinal(engine.handleVoiceFinal));
+    track(api.onVoiceLevel(engine.handleVoiceLevel));
+    track(api.onVoiceSpeaking(engine.handleVoiceSpeaking));
+    track(api.onChatEvent(engine.handleChatEvent));
+    return () => {
+      alive = false;
+      for (const off of unlisteners) off();
+      if (activeRef.current) engine.end();
+    };
+  }, [engine]);
+
+  useEffect(() => {
+    if (state.phase !== "active") return;
+    const id = window.setInterval(() => engine.tick(), 1000);
+    return () => window.clearInterval(id);
+  }, [engine, state.phase]);
+
+  const value = useMemo(() => ({ engine, state }), [engine, state]);
+  return <CallContext.Provider value={value}>{children}</CallContext.Provider>;
+}
+
+export function useCall(): CallContextValue {
+  const ctx = useContext(CallContext);
+  if (!ctx) throw new Error("useCall outside CallProvider");
+  return ctx;
+}

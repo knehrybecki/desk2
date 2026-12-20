@@ -1,0 +1,398 @@
+<sc-if value="{{is.dropdown}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Dropdown">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">Dropdown</h1><span class="kbd">⌘`</span></div>
+<div class="surface card opt-wide">
+<div class="stack" style="gap: 16px">
+<div class="between"><h2 class="section">⌘` wysuwa Desk z góry ekranu</h2><button class="switch" role="switch" aria-label="⌘` wysuwa Desk z góry ekranu" aria-checked="{{s.dropOn}}" onClick="{{toggleDrop}}"></button></div>
+<p class="muted" style="line-height: 1.65">Tak jak w iTerm, okno wysuwa się nad bieżącą aplikacją. Naciśnij skrót jeszcze raz, żeby je schować. Sesje działają dalej.</p>
+<div class="row"><button class="btn-ghost" onClick="{{previewDrop}}">{{previewAction}}</button><span class="mono muted">{{s.height}}% · {{speed.value}} ms</span></div>
+</div>
+<div class="dot-grid opt-drop" aria-label="Podgląd wysuwanego okna">
+<div class="surface tile" style="position: absolute; top: 28%; left: 12%; right: 12%; height: 57%; box-shadow: var(--shadow-lg)">
+<div class="row"><i class="dot"></i><i class="dot"></i><i class="dot"></i></div>
+<div class="stack" style="padding: 20px 0; gap: 8px"><i class="hr" style="height: 5px; width: 75%"></i><i class="hr" style="height: 5px"></i><i class="hr" style="height: 5px; width: 60%"></i></div>
+</div>
+<div class="surface opt-float" style="height: {{s.height}}%; transform: translateY({{offset}}%); transition-duration: {{speed.value}}ms">
+<div class="between"><span class="ui-strong">Desk</span><span class="mono t-accent">{{s.height}}%</span></div>
+<div class="row grow" style="align-items: stretch"><div class="grow mono" style="padding: 5px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 6px">{{previewTerminal}} <i class="cursor"></i></div><div class="grow mono" style="padding: 5px 8px; overflow: hidden; color: var(--terminal-fg); background: var(--terminal-bg); border-radius: 6px">{{previewTerminal2}}</div></div>
+<i style="width: 46px; height: 3px; align-self: center; border-radius: 4px; background: var(--fg-muted)"></i>
+</div>
+</div>
+</div>
+<div class="surface list opt-list">
+<div class="between"><label for="opt-height">Wysokość</label><span class="mono t-accent">{{s.height}}% ekranu</span></div>
+<input id="opt-height" type="range" min="30" max="100" step="1" value="{{s.height}}" onChange="{{changeHeight}}" style="width: 100%; margin: 0 0 16px; accent-color: var(--accent); cursor: pointer">
+<div class="between">
+<label for="opt-speed">Animacja<span class="opt-hint">0 = bez animacji</span></label>
+<span class="row mono muted"><input id="opt-speed" class="field mono" type="number" min="0" max="2000" value="{{speed.raw}}" onChange="{{speed.type}}" onBlur="{{speed.finish}}" style="width: 96px">ms</span>
+</div>
+<div class="between">Chowaj, gdy klikniesz inną aplikację<button class="switch" role="switch" aria-label="Chowaj, gdy klikniesz inną aplikację" aria-checked="{{s.hide}}" onClick="{{toggleHide}}"></button></div>
+</div>
+<div class="row muted">W systemach Windows i Linux użyj <span class="kbd">Ctrl+`</span></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.shortcuts}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Skróty">
+<div class="page view-fade">
+<div class="stack"><h1 class="hero-title">Skróty</h1>
+<p class="muted">Kliknij skrót i naciśnij nową kombinację. Esc anuluje zmianę. Zwykłe Esc trafia do terminala, więc dalej przerywa Claude.</p></div>
+<div class="surface" style="border-radius: 14px; overflow: auto">
+<table class="data">
+<thead><tr><th scope="col">Akcja</th><th scope="col" style="width: 156px; text-align: center">Skrót</th><th scope="col" style="width: 88px; text-align: center">Domyślny</th></tr></thead>
+<tbody>
+<sc-for list="{{bindings}}" as="binding" hint-placeholder-count="20">
+<tr>
+<td>{{binding.name}}<sc-if value="{{binding.changed}}" hint-placeholder-val="{{false}}"><span class="t-accent" style="padding-left: 8px">· zmieniono</span></sc-if>
+<sc-if value="{{binding.error}}" hint-placeholder-val="{{false}}"><div class="t-rose" style="margin-top: 5px" role="alert">{{binding.error}}</div></sc-if></td>
+<td style="text-align: center"><button class="opt-combo" aria-label="{{binding.label}}" aria-pressed="{{binding.editing}}" onClick="{{binding.edit}}" onKeyDown="{{binding.capture}}" onBlur="{{binding.leave}}">{{binding.display}}</button></td>
+<td style="text-align: center"><button class="icon-btn" title="{{binding.resetLabel}}" aria-label="{{binding.resetLabel}}" onClick="{{binding.reset}}" disabled="{{binding.disabled}}">↺</button></td>
+</tr>
+</sc-for>
+<sc-for list="{{fixed}}" as="locked" hint-placeholder-count="3">
+<tr><td>{{locked.name}} <span class="muted">(stały)</span></td><td style="text-align: center"><span class="mono muted">{{locked.combo}}</span></td><td></td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.agents}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Agenci">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">Agenci</h1><button class="btn-ghost" onClick="{{toggleAgentForm}}" aria-expanded="{{s.adding}}">{{addAgentLabel}}</button></div>
+<div class="row muted"><span class="kbd">Tab</span> w palecie wybiera agenta.</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">Domyślny tryb zgód</h2><span class="opt-hint">{{permDefaultHint}}</span></div>
+<div class="seg" role="group" aria-label="Domyślny tryb zgód">
+<sc-for list="{{permDefaults}}" as="pd" hint-placeholder-count="3"><button aria-pressed="{{pd.selected}}" onClick="{{pd.pick}}">{{pd.name}}</button></sc-for>
+</div></div>
+<span class="opt-hint">Nowe sesje, czaty i telefon startują w tym trybie. W każdej sesji zmienisz go w kompozytorze. Projekt może wyłączyć YOLO w swoich ustawieniach Claude.</span>
+</div>
+<sc-if value="{{s.adding}}" hint-placeholder-val="{{false}}">
+<div class="surface card stack view-fade" onKeyDown="{{agentFormKey}}">
+<h2 class="section">Dodaj agenta</h2>
+<div class="opt-fields">
+<label class="lbl">Nazwa<input class="field" placeholder="amp" value="{{s.name}}" autoFocus="{{true}}" onChange="{{typeName}}"></label>
+<label class="lbl">Komenda<input class="field mono" placeholder="amp --dangerously-allow-all" value="{{s.command}}" onChange="{{typeCommand}}" spellCheck="{{false}}"></label>
+</div>
+<sc-if value="{{s.agentError}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose">{{s.agentError}}</div></sc-if>
+<div class="row" style="justify-content: flex-end"><button class="btn-ghost" onClick="{{cancelAgent}}">Anuluj</button><button class="btn-primary" onClick="{{addAgent}}">Dodaj</button></div>
+</div>
+</sc-if>
+<div class="surface" style="border-radius: 14px; overflow: auto">
+<table class="data">
+<thead><tr><th scope="col">Agent</th><th scope="col">Dostępność</th><th scope="col" style="text-align: center; width: 90px">Lider</th></tr></thead>
+<tbody class="stagger">
+<sc-for list="{{agents}}" as="agent" hint-placeholder-count="7">
+<tr>
+<td><div class="row" style="gap: 12px; min-height: 38px"><span class="av av--{{agent.art}}" aria-hidden="true"></span><div class="grow"><div class="ui-strong">{{agent.name}}</div><span class="mono muted caption">{{agent.command}}</span></div></div></td>
+<td>
+<sc-if value="{{agent.ready}}" hint-placeholder-val="{{true}}"><span class="t-emerald row"><span class="dot dot--emerald"></span>jest</span></sc-if>
+<sc-if value="{{agent.missing}}" hint-placeholder-val="{{false}}"><div class="row wrap"><span class="subtle">brak w PATH</span><button class="btn-ghost btn-sm" aria-label="{{agent.installLabel}}" onClick="{{agent.install}}">Zainstaluj</button></div></sc-if>
+<sc-if value="{{agent.installing}}" hint-placeholder-val="{{false}}"><div class="stack" style="gap: 6px; max-width: 150px" role="status"><span class="thinking">Instaluję…</span><div class="bar"><i style="width: 100%; background: var(--accent)"></i></div></div></sc-if>
+</td>
+<td><label class="check" style="justify-content: center; padding: 8px"><input type="radio" name="opt-leader" aria-label="{{agent.leaderLabel}}" checked="{{agent.leader}}" disabled="{{agent.unavailable}}" onChange="{{agent.pick}}"></label></td>
+</tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.browser}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="{{browser.title}}">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">{{browser.title}}</h1></div>
+<div class="row muted">{{browser.intro}}</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">{{browser.use}}</h2><span class="opt-hint">{{browser.hint}}</span></div>
+<div class="row"><span class="badge mono">{{browser.steps}}/2</span><button class="switch" role="switch" aria-label="{{browser.use}}" aria-checked="{{browser.on}}" onClick="{{browser.toggle}}" disabled="{{browser.toggleDisabled}}"></button></div></div>
+<sc-if value="{{browser.issue}}"><span role="alert" class="opt-hint t-rose">{{browser.issue}}</span></sc-if>
+<div class="opt-step">
+<div class="between"><div class="row"><span class="opt-num">1</span><h2 class="section">{{browser.skill}}</h2><span class="{{browser.badge}}">{{browser.badgeText}}</span></div></div>
+<span class="opt-hint">{{browser.skillHint}}</span>
+<span class="opt-hint">{{browser.mcpHint}}</span>
+<span class="opt-hint" role="status">{{browser.report}}</span>
+<div class="row"><button class="btn-ghost btn-sm" onClick="{{browser.install}}" disabled="{{browser.installDisabled}}">{{browser.installLabel}}</button><button class="btn-ghost btn-sm" onClick="{{browser.check}}" disabled="{{browser.busy}}">{{browser.checkLabel}}</button></div>
+</div>
+<div class="opt-step">
+<div class="between wrap"><div class="row"><span class="opt-num">2</span><h2 class="section">{{browser.cookies}}</h2></div><div class="row wrap"><button class="btn-ghost btn-sm" onClick="{{browser.importCookies}}" disabled="{{browser.importCookiesDisabled}}">{{browser.importCookiesLabel}}</button><button class="btn-primary btn-sm" onClick="{{browser.signIn}}" disabled="{{browser.signInDisabled}}">{{browser.signInLabel}}</button></div></div>
+<span class="opt-hint">{{browser.signInHint}}</span>
+<span class="opt-hint">{{browser.platformNote}}</span>
+</div>
+<div class="opt-step">
+<h2 class="section">{{browser.profilesTitle}}</h2>
+<sc-if value="{{browser.noProfiles}}" hint-placeholder-val="{{true}}"><span class="opt-hint">{{browser.profilesEmpty}}</span></sc-if>
+<sc-for list="{{browser.profiles}}" as="prof" hint-placeholder-count="1">
+<div class="opt-prompt stack" style="gap: 6px">
+<div class="between wrap">
+<div class="row wrap" style="gap: 8px">
+<span class="ui-strong">{{prof.name}}</span>
+<span class="badge mono">{{prof.browserName}}</span>
+<span class="mono muted caption">{{prof.folder}}</span>
+<sc-if value="{{prof.email}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{prof.email}}</span></sc-if>
+<sc-if value="{{prof.cookiesOnly}}" hint-placeholder-val="{{false}}"><span class="badge">{{prof.cookiesOnlyLabel}}</span></sc-if>
+<sc-if value="{{prof.isDefault}}" hint-placeholder-val="{{false}}"><span class="badge t-emerald">{{prof.defaultBadge}}</span></sc-if>
+<sc-if value="{{prof.active}}" hint-placeholder-val="{{false}}"><span class="badge badge--accent">{{prof.activeBadge}}</span></sc-if>
+</div>
+<span class="caption muted mono">{{prof.extText}} · {{prof.refreshText}}</span>
+</div>
+<sc-if value="{{prof.unavailable}}" hint-placeholder-val="{{false}}"><span role="alert" class="opt-hint t-rose">{{prof.unavailableReason}}</span></sc-if>
+<div class="row wrap">
+<button class="btn-ghost btn-sm" onClick="{{prof.setDefault}}" disabled="{{prof.setDefaultDisabled}}">{{prof.setDefaultLabel}}</button>
+<button class="btn-ghost btn-sm" onClick="{{prof.refresh}}" disabled="{{prof.refreshDisabled}}">{{prof.refreshLabel}}</button>
+<button class="btn-ghost btn-sm" onClick="{{prof.remove}}" disabled="{{prof.removeDisabled}}">{{prof.removeLabel}}</button>
+</div>
+</div>
+</sc-for>
+</div>
+<div class="opt-step">
+<div class="between wrap"><h2 class="section">{{browser.sourceTitle}}</h2><button class="btn-primary btn-sm" onClick="{{browser.importSelected}}" disabled="{{browser.importSelectedDisabled}}">{{browser.importSelectedLabel}}</button></div>
+<span class="opt-hint">{{browser.sourceHint}}</span>
+<sc-if value="{{browser.noSourceProfiles}}" hint-placeholder-val="{{false}}"><span class="opt-hint">{{browser.sourceEmpty}}</span></sc-if>
+<sc-for list="{{browser.sourceProfiles}}" as="src" hint-placeholder-count="2">
+<label class="check between wrap" style="gap: 10px; padding: 6px 0">
+<span class="row wrap" style="gap: 8px">
+<input type="checkbox" checked="{{src.checked}}" disabled="{{src.disabled}}" onChange="{{src.toggle}}">
+<span class="ui-strong">{{src.name}}</span>
+<span class="badge mono">{{src.browserName}}</span>
+<span class="mono muted caption">{{src.folder}}</span>
+<sc-if value="{{src.email}}" hint-placeholder-val="{{false}}"><span class="caption muted">{{src.email}}</span></sc-if>
+</span>
+<span class="row wrap" style="gap: 6px">
+<span class="caption muted mono">{{src.extText}}</span>
+<sc-if value="{{src.alreadyImported}}" hint-placeholder-val="{{false}}"><span class="badge t-emerald">{{src.alreadyImportedLabel}}</span></sc-if>
+<sc-if value="{{src.locked}}" hint-placeholder-val="{{false}}"><span class="badge t-amber">{{src.lockedLabel}}</span></sc-if>
+<sc-if value="{{src.missingBrowser}}" hint-placeholder-val="{{false}}"><span class="badge t-rose">{{src.missingBrowserLabel}}</span></sc-if>
+</span>
+</label>
+</sc-for>
+</div>
+<div class="opt-step">
+<h2 class="section">{{browser.limitsTitle}}</h2>
+<ul class="muted opt-hint" style="margin: 0; padding-left: 18px; line-height: 20px">
+<sc-for list="{{browser.limits}}" as="lim" hint-placeholder-count="3"><li>{{lim.text}}</li></sc-for>
+</ul>
+</div>
+</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">Przytrzymaj <span class="kbd">Fn</span>, żeby pokazać i powiedzieć</h2><span class="opt-hint">Gdy trzymasz Fn, Desk widzi Twój ekran i słucha. Puść, a pytanie trafia do głównego agenta razem ze zrzutem. Nic nie jest nagrywane, gdy Fn jest puszczony.</span></div>
+<button class="switch" role="switch" aria-label="Przytrzymaj Fn, żeby pokazać i powiedzieć" aria-checked="{{s.fnTalk}}" disabled="{{nativeOnly}}" onClick="{{toggleFnTalk}}"></button></div>
+</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">Steruj komputerem</h2><sc-if value="{{nativeOnly}}"><span class="opt-hint">{{nativeUnavailable}}</span></sc-if><span class="opt-hint">Agent klika, pisze i przewija w aplikacjach na Macu oraz korzysta z otwartych sesji przeglądarki. Wymaga uprawnień macOS: Nagrywanie ekranu i Dostępność.</span></div>
+<button class="switch" role="switch" aria-label="Steruj komputerem" aria-checked="{{s.computerUse}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerUse}}"></button></div>
+<sc-if value="{{s.computerUse}}" hint-placeholder-val="{{false}}">
+<div class="stack" style="gap: 8px">
+<div class="between"><span>Pytaj przed kliknięciem i wpisaniem</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{s.computerAsk}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerAsk}}"></button></div>
+<div class="between"><span>Pauza, gdy ruszysz myszą albo klawiaturą</span><button class="switch" role="switch" aria-label="Pauza, gdy ruszysz myszą albo klawiaturą" aria-checked="{{s.computerPause}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerPause}}"></button></div>
+<div class="between"><span>Zatrzymanie: <span class="kbd">Esc</span> <span class="kbd">Esc</span></span><button class="btn-ghost btn-sm" onClick="{{openLive}}">Otwórz Ekran na żywo</button></div>
+</div>
+</sc-if>
+</div>
+<div class="surface card stack">
+<h2 class="section">{{browser.tryTitle}}</h2>
+<span class="opt-hint">{{browser.tryHint}}</span>
+<sc-for list="{{browserPrompts}}" as="bp" hint-placeholder-count="3">
+<div class="between opt-prompt"><span>„{{bp.text}}”</span><button class="icon-btn" aria-label="{{browser.copyLabel}}" onClick="{{bp.copy}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.orchestration}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Orkiestracja">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">Orkiestracja</h1></div><sc-if value="{{nativeOnly}}"><p class="opt-hint">{{nativeUnavailable}}</p></sc-if>
+<div class="row muted">Główny agent przekazuje pracę innym agentom i worktree, a Desk pilnuje kontekstu.</div>
+<div class="surface card stack">
+<div class="between">
+  <div class="row wrap" style="gap: 8px"><h2 class="section">Serwer MCP „desk”</h2><span class="{{mcpBadge}} mono">{{mcpBadgeText}}</span></div>
+  <button class="switch" role="switch" aria-label="Serwer MCP desk" aria-checked="{{mcpEnabled}}" onClick="{{toggleMcp}}"></button>
+</div>
+<span class="opt-hint">Działa wyłącznie lokalnie (127.0.0.1). Każda sesja Claude, Codex i Gemini dostaje osobny losowy token; operacje zapisu zawsze wymagają Twojej zgody (na komputerze lub sparowanym telefonie).</span>
+<sc-if value="{{mcpError}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose caption">{{mcpError}}</div></sc-if>
+<div class="between" style="margin-top: 4px">
+  <div><h2 class="section">Limit zapisów dziennie na agenta</h2><span class="opt-hint">Po przekroczeniu limitu kolejne próby zapisu są odrzucane do następnego dnia.</span></div>
+  <div class="opt-stepper">
+    <button class="icon-btn" aria-label="Mniejszy limit dzienny" disabled="{{mcpLimit.atMin}}" onClick="{{mcpLimit.down}}">−</button>
+    <input type="number" aria-label="Limit zapisów dziennie na agenta" min="1" max="500" value="{{mcpLimit.raw}}" disabled="{{mcpDisabled}}" onChange="{{mcpLimit.type}}" onBlur="{{mcpLimit.finish}}">
+    <button class="icon-btn" aria-label="Większy limit dzienny" disabled="{{mcpLimit.atMax}}" onClick="{{mcpLimit.up}}">+</button>
+  </div>
+</div>
+<sc-if value="{{hasMcpUsage}}" hint-placeholder-val="{{false}}"><span class="mono caption muted">Dziś: {{mcpUsageText}}</span></sc-if>
+<h2 class="section" style="margin-top: 6px">Agenci</h2>
+<div class="row wrap" style="gap: 8px">
+<sc-for list="{{orchAgents}}" as="oa" hint-placeholder-count="8">
+<span class="opt-chip"><span class="av av--xs av--{{oa.art}}" aria-hidden="true"></span><span class="ui-strong">{{oa.name}}</span><span class="{{oa.cls}}">{{oa.state}}</span></span>
+</sc-for>
+</div>
+</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">Limit zagnieżdżenia workerów</h2><span class="opt-hint">Ile poziomów workerów może działać. Przy 1 workery uruchamia tylko koordynator.</span></div>
+<div class="opt-stepper">
+<button class="icon-btn" aria-label="Mniej poziomów" disabled="{{nest.atMin}}" onClick="{{nest.down}}">−</button>
+<input type="number" aria-label="Limit zagnieżdżenia workerów" disabled="{{nativeOnly}}" min="1" max="8" value="{{nest.raw}}" onChange="{{nest.type}}" onBlur="{{nest.finish}}">
+<button class="icon-btn" aria-label="Więcej poziomów" disabled="{{nest.atMax}}" onClick="{{nest.up}}">+</button>
+</div></div>
+<div class="between"><div><h2 class="section">Zamykaj skończone workery</h2><span class="opt-hint">Terminal albo czat workera zamyka się 2 min po skończeniu, chyba że wybierzesz „Zostaw otwarte”. Nowa praca liczy czas od nowa.</span></div><button class="switch" role="switch" aria-label="Zamykaj skończone workery" aria-checked="{{s.autoClose}}" disabled="{{nativeOnly}}" onClick="{{toggleAutoClose}}"></button></div>
+<div class="between"><div><h2 class="section">Koordynator zatwierdza zgody workerów</h2><span class="opt-hint">Koordynator może zatwierdzić prośbę workera z podanym powodem. Ty też możesz zatwierdzić albo odrzucić; liczy się pierwsza odpowiedź.</span></div><button class="switch" role="switch" aria-label="Koordynator zatwierdza zgody workerów" aria-checked="{{s.coordApprove}}" disabled="{{nativeOnly}}" onClick="{{toggleCoordApprove}}"></button></div>
+</div>
+<div class="surface card stack">
+<h2 class="section">Jak tego używać</h2>
+<span class="opt-hint">Poproś koordynatora, żeby przekazał zadanie albo rozdzielił je na agentów, po kolei lub równolegle.</span>
+<sc-for list="{{orchPrompts}}" as="op" hint-placeholder-count="3">
+<div class="between opt-prompt"><span><span class="ui-strong">{{op.title}}</span><br><span class="muted">„{{op.text}}”</span></span><button class="icon-btn" aria-label="Kopiuj przykład" onClick="{{op.copy}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button></div>
+</sc-for>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.projects}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Projekty">
+<div class="page view-fade">
+<h1 class="hero-title">Projekty</h1>
+<div class="stack">
+<div class="between"><div class="row"><h2 class="section">Start z aplikacją</h2><span class="badge mono">{{projectCount}}</span></div>
+<input class="field" type="search" aria-label="Filtruj projekty" style="width: min(250px,100%)" placeholder="Filtruj projekty…" value="{{s.query}}" onChange="{{filterProjects}}"></div>
+<div class="surface list opt-list stagger">
+<sc-for list="{{projects}}" as="project" hint-placeholder-count="6">
+<label class="check between" style="gap: 12px; padding: 13px 0"><input type="checkbox" checked="{{project.on}}" onChange="{{project.toggle}}"><span class="ui-strong grow">{{project.name}}</span><span class="mono muted caption" style="overflow-wrap: anywhere">{{project.path}}</span></label>
+</sc-for>
+<sc-if value="{{noneFound}}" hint-placeholder-val="{{false}}"><div class="between"><span class="muted">Brak pasujących projektów.</span><button class="btn-ghost btn-sm" onClick="{{resetFilter}}">Wyczyść filtr</button></div></sc-if>
+</div>
+</div>
+<div class="stack">
+<div class="between"><h2 class="section">Dodane foldery</h2><button class="btn-ghost btn-sm" disabled="{{hasExtra}}" onClick="{{addFolder}}">+ Dodaj folder…</button></div>
+<div class="surface list opt-list">
+<sc-for list="{{folders}}" as="folder" hint-placeholder-count="1">
+<div class="between" style="padding: 10px 0"><span class="row mono"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>{{folder.path}}</span><button class="icon-btn" aria-label="{{folder.removeLabel}}" onClick="{{folder.remove}}">×</button></div>
+</sc-for>
+<sc-if value="{{noFolders}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding: 16px 0">Nie dodano folderów.</div></sc-if>
+</div>
+<p class="muted">Sam znajduje repo git i projekty z <span class="mono">~/.claude/projects</span>. Worktree są pod repo głównym.</p>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.coffee}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Kawa">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">Kawa</h1><span class="kbd">⌘K</span></div>
+<div class="surface card stack" style="gap: 20px; padding: 24px">
+<div class="row" style="gap: 18px">
+<span class="opt-hero-icon cyan-glow pop-in"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM6 2v2m4-2v2m4-2v2"/></svg></span>
+<div><h2 class="heading">Praca bez usypiania</h2><span class="opt-hint">Naciśnij ⌘K, żeby komputer nie zasnął. Naciśnij ponownie, żeby pracował także z zamkniętą klapką.</span></div>
+</div>
+<div class="row muted"><svg class="t-emerald" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></svg>Wyłącza się sama przy przegrzaniu albo baterii ≤15%.</div>
+</div>
+<div class="stack">
+<h2 class="section">Zamknięta klapka</h2>
+<div class="surface card" aria-live="polite">
+<sc-if value="{{s.permission}}" hint-placeholder-val="{{true}}">
+<div class="between wrap">
+<div><span class="row"><span class="dot dot--emerald"></span>Zgoda na tryb z klapką jest zainstalowana</span><span class="opt-hint">(<span class="mono">/etc/sudoers.d/desk-pmset</span>, tylko <span class="mono">pmset disablesleep</span>)</span></div>
+<button class="btn-ghost" onClick="{{revoke}}">Usuń zgodę</button>
+</div>
+</sc-if>
+<sc-if value="{{askPassword}}" hint-placeholder-val="{{false}}"><div class="view-fade">Tryb z zamkniętą klapką zapyta raz o hasło administratora.</div></sc-if>
+</div>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.updates}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Aktualizacje">
+<div class="page view-fade">
+<h1 class="hero-title">Aktualizacje</h1>
+<div class="surface card stack" style="padding: 24px; gap: 20px">
+<div class="between wrap">
+<div class="row" style="gap: 16px"><span class="opt-hero-icon cyan-glow"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg></span>
+<div><h2 class="heading">{{appName}} <span class="mono">{{version}}</span></h2><span class="opt-hint">Sprawdzanie ręczne z wydań GitHub (podpisane aktualizacje Tauri, bez gh).</span></div></div>
+<sc-if value="{{canCheck}}" hint-placeholder-val="{{true}}"><button class="btn-primary" onClick="{{checkUpdates}}" disabled="{{checking}}">{{checkLabel}}</button></sc-if>
+</div>
+<div role="status">
+<sc-if value="{{available}}" hint-placeholder-val="{{false}}">
+<div class="surface-2 tile stack view-fade" style="padding: 16px; gap: 12px">
+<div class="between wrap">
+<div>
+<span class="ui-strong t-accent">Dostępna wersja <span class="mono">{{foundVersion}}</span></span>
+<sc-if value="{{foundDate}}" hint-placeholder-val="{{false}}"><div class="mono subtle caption">{{foundDate}}</div></sc-if>
+</div>
+<sc-if value="{{canInstall}}" hint-placeholder-val="{{true}}"><button class="btn-primary" onClick="{{installUpdate}}" disabled="{{installing}}">{{installLabel}}</button></sc-if>
+<sc-if value="{{needsManualDownload}}" hint-placeholder-val="{{false}}"><a class="btn-primary" href="{{downloadUrl}}" target="_blank" rel="noreferrer" onClick="{{openReleases}}">Pobierz z wydań GitHub</a></sc-if>
+</div>
+<sc-if value="{{installing}}" hint-placeholder-val="{{false}}"><div class="bar"><i style="width: 100%; background: var(--accent)"></i></div></sc-if>
+<sc-if value="{{needsManualDownload}}" hint-placeholder-val="{{false}}"><div class="muted">{{manualReason}}</div></sc-if>
+<sc-if value="{{canInstall}}" hint-placeholder-val="{{true}}"><span class="muted">Instalacja nastąpi dopiero po Twoim kliknięciu. Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.</span></sc-if>
+<sc-if value="{{hasNotes}}" hint-placeholder-val="{{false}}">
+<div class="stack" style="gap: 6px; padding-top: 6px; border-top: 1px solid var(--hairline)">
+<h3 class="section">Opis zmian</h3>
+<ul class="muted" style="margin: 0; padding-left: 16px; line-height: 22px">
+<sc-for list="{{notesLines}}" as="line" hint-placeholder-count="3"><li>{{line}}</li></sc-for>
+</ul>
+</div>
+</sc-if>
+<sc-if value="{{noNotes}}" hint-placeholder-val="{{false}}"><div class="muted">Brak opisu zmian w tym wydaniu.</div></sc-if>
+<sc-if value="{{confirming}}" hint-placeholder-val="{{false}}">
+<div class="surface card stack" role="alertdialog" aria-label="Aktywne sesje agentów" style="gap: 10px; border: 1px solid var(--amber)">
+<div class="ui-strong">Aktywne sesje agentów</div>
+<span class="muted">Aktualizacja uruchomi Desk ponownie. Poniższe sesje są teraz uruchomione:</span>
+<ul class="mono muted" style="margin: 0; padding-left: 16px; line-height: 22px">
+<sc-for list="{{confirmSessions}}" as="sess" hint-placeholder-count="2"><li>{{sess.label}}</li></sc-for>
+</ul>
+<div class="row wrap" style="justify-content: flex-end; gap: 8px">
+<button class="btn-ghost" onClick="{{cancelInstall}}">Anuluj</button>
+<button class="btn-primary" onClick="{{confirmInstall}}">Zainstaluj mimo to i uruchom ponownie</button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+<sc-if value="{{upToDate}}" hint-placeholder-val="{{false}}"><span class="row t-emerald"><span class="dot dot--emerald"></span>Masz najnowszą wersję</span></sc-if>
+<sc-if value="{{unavailable}}" hint-placeholder-val="{{false}}">
+<div class="surface-2 tile stack view-fade" style="padding: 16px; gap: 8px">
+<span class="row t-amber"><span class="dot" style="background: var(--amber)"></span>Aktualizacje niedostępne</span>
+<div class="muted">{{unavailableReason}}</div>
+<div><a class="btn-ghost btn-sm" href="{{releasesUrl}}" target="_blank" rel="noreferrer" onClick="{{openReleases}}">Otwórz wydania GitHub</a></div>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.privacy}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Prywatność i dane">
+<div class="page view-fade">
+<h1 class="hero-title">Prywatność i dane</h1>
+<div class="surface card row" style="gap: 18px; padding: 24px">
+<span class="opt-hero-icon cyan-glow"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></svg></span>
+<div><h2 class="heading">Zero tokenów: okno nie wywołuje modeli</h2><span class="opt-hint">Z modeli korzystają agenci uruchomieni w sesjach.</span></div>
+</div>
+<div class="stack">
+<h2 class="section">Na tym komputerze</h2>
+<div class="surface list opt-list">
+<div class="between wrap">Ustawienia<span class="mono muted" style="overflow-wrap: anywhere">{{supportDir}}</span></div>
+<div class="between wrap">Sesje<span class="mono muted">{{tmuxCommand}}</span></div>
+</div>
+</div>
+<div class="surface list opt-list">
+<div class="between"><div><h2 class="section">Blokada</h2><span class="opt-hint">Terminale pozostają widoczne, ale nie przyjmują poleceń. Odblokuj Desk przez Touch ID, Windows Hello albo hasłem konta.</span></div><span class="kbd">⌘B</span></div>
+<div class="between"><div><h2 class="section">Schowek</h2><span class="opt-hint">Program zmieni schowek tylko do 3 s po Twoim kliknięciu.</span></div></div>
+</div>
+</div>
+</section>
+</sc-if>

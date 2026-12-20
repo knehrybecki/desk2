@@ -1,0 +1,777 @@
+//! JSONL decoding with no process or webview dependencies. Carry only the state
+//! needed to pair tool ids, permissions and snapshots within this turn.
+
+use super::{Agent, ChatEvent};
+use ChatEvent::*;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Turn {
+    pub session_id: Option<String>,
+    pub pending: HashMap<String, Request>,
+    pub done: bool,
+    agents: HashMap<String, String>,
+    threads: HashMap<String, String>,
+    calls: HashSet<String>,
+    snapshots: HashMap<String, String>,
+    partial_text: String,
+    partial_thinking: String,
+    sent_text: bool,
+    context_used: Option<u64>,
+    context_limit: Option<u64>,
+}
+
+impl Turn {
+    pub fn new(session_id: Option<String>) -> Self {
+        Self {
+            session_id,
+            ..Self::default()
+        }
+    }
+
+    fn finish(&mut self, out: &mut Vec<ChatEvent>) {
+        self.done = true;
+        out.push(TurnEnd {
+            session_id: self.session_id.clone(),
+            interrupted: false,
+        });
+    }
+
+    fn start_agent(&mut self, id: &str, agent: &str, out: &mut Vec<ChatEvent>) {
+        self.agents.insert(id.into(), agent.into());
+        out.push(SubagentStart {
+            parent_tool_id: id.into(),
+            agent: agent.into(),
+        });
+    }
+
+    fn end_agent(&mut self, id: &str, out: &mut Vec<ChatEvent>) {
+        if let Some(agent) = self.agents.remove(id) {
+            out.push(SubagentEnd {
+                parent_tool_id: id.into(),
+                agent,
+            });
+        }
+    }
+
+    fn usage(&mut self, usage: &Value, out: &mut Vec<ChatEvent>) {
+        let input_tokens = number(usage, "input_tokens");
+        let output_tokens = number(usage, "output_tokens");
+        self.context_used = usage["context_used"].as_u64().or(self.context_used);
+        self.context_limit = usage["context_limit"]
+            .as_u64()
+            .or_else(|| usage["model_context_window"].as_u64())
+            .or_else(|| usage["context_window"].as_u64())
+            .or(self.context_limit);
+        out.push(Usage {
+            input_tokens,
+            output_tokens,
+            context_used: self.context_used,
+            context_limit: self.context_limit,
+        });
+    }
+}
+
+/// Consume a line and return the new state and its events. The caller emits
+/// turn_start on send, before either CLI can report a startup failure.
+pub(super) fn line(agent: Agent, mut turn: Turn, line: &str) -> (Turn, Vec<ChatEvent>) {
+    let mut out = Vec::new();
+    if !turn.done
+        && let Ok(v) = serde_json::from_str::<Value>(line)
+    {
+        match agent {
+            Agent::Claude => claude(&mut turn, &v, &mut out),
+            Agent::Codex => codex(&mut turn, &v, &mut out),
+        }
+    }
+    (turn, out)
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or_default()
+}
+
+fn number(v: &Value, key: &str) -> u64 {
+    v[key].as_u64().unwrap_or_default()
+}
+
+fn blocks(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+fn short(text: &str) -> String {
+    match text.char_indices().nth(500) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+fn summary(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(s) => short(s),
+        Value::Array(items) if items.iter().any(|b| b["text"].is_string()) => short(
+            &items
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => short(&value.to_string()),
+    }
+}
+
+fn error(v: &Value) -> ChatEvent {
+    let message = v
+        .pointer("/error/message")
+        .or_else(|| v.get("message"))
+        .or_else(|| v.get("errors"))
+        .or_else(|| v.get("result"))
+        .unwrap_or(&v["error"]);
+    let message = match message {
+        Value::Array(errors) => short(&errors.iter().map(summary).collect::<Vec<_>>().join("\n")),
+        Value::Null => "Agent error".into(),
+        _ => summary(message),
+    };
+    Error { message }
+}
+
+pub(super) struct Request {
+    input: Value,
+    tool: String,
+    suggestions: Vec<Value>,
+}
+
+/// The "always" rules the CLI suggested for `tool` that name a scope
+/// (`ruleContent`). A rule naming only the tool would allow every use of it.
+fn scoped_rules(suggestions: &[Value], tool: &str) -> Vec<Value> {
+    let mut rules = Vec::new();
+    for update in suggestions {
+        if update["type"] == "addRules" && update["behavior"] == "allow" {
+            rules.extend(
+                blocks(&update["rules"])
+                    .iter()
+                    .filter(|rule| {
+                        rule["toolName"] == tool
+                            && rule["ruleContent"].as_str().is_some_and(|c| !c.is_empty())
+                    })
+                    .cloned(),
+            );
+        }
+    }
+    rules
+}
+
+/// The exact session rules that an Always response will send, with no clipping.
+fn rule_label(rules: &[Value]) -> Option<String> {
+    (!rules.is_empty()).then(|| json!(rules).to_string())
+}
+
+impl Request {
+    pub fn response(self, id: &str, allow: bool, always: bool) -> String {
+        let mut reply = if allow {
+            json!({"behavior":"allow", "updatedInput":self.input})
+        } else {
+            json!({"behavior":"deny", "message":"Denied by the user"})
+        };
+        if always && allow {
+            // Keep the CLI's suggested rule scope, never write user/project settings.
+            // Without a scoped rule "always" is a plain allow: never a tool-wide rule.
+            let rules = scoped_rules(&self.suggestions, &self.tool);
+            if !rules.is_empty() {
+                reply["updatedPermissions"] = json!([{
+                    "type":"addRules", "rules":rules, "behavior":"allow", "destination":"session"
+                }]);
+            }
+        }
+        json!({"type":"control_response","response":{
+            "subtype":"success", "request_id":id, "response":reply
+        }})
+        .to_string()
+    }
+}
+
+fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    if v["parent_tool_use_id"].is_null()
+        && let Some(id) = v["session_id"].as_str()
+    {
+        turn.session_id = Some(id.to_string());
+    }
+    match field(v, "type") {
+        "stream_event" => claude_stream(turn, &v["event"], out),
+        "assistant" | "user" => claude_message(turn, v, out),
+        "control_request" if v["request"]["subtype"] == "can_use_tool" => {
+            claude_permission(turn, v, out);
+        }
+        "control_cancel_request" => {
+            let id = field(v, "request_id");
+            if turn.pending.remove(id).is_some() {
+                out.push(PermissionCancelled { id: id.into() });
+            }
+        }
+        "result" => {
+            if v["is_error"] == true || field(v, "subtype").starts_with("error") {
+                out.push(error(v));
+            } else if !turn.sent_text
+                && let Some(text) = v["result"].as_str()
+                && !text.is_empty()
+            {
+                out.push(TextDelta { text: text.into() });
+            }
+            if let Some(models) = v["modelUsage"].as_object() {
+                turn.context_limit = models.values().find_map(|m| m["contextWindow"].as_u64());
+            }
+            if let Some(usage) = v.get("usage") {
+                turn.usage(usage, out);
+            }
+            turn.finish(out);
+        }
+        "error" => out.push(error(v)),
+        _ => {}
+    }
+}
+
+fn claude_message(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    let message = &v["message"];
+    let usage = &message["usage"];
+    if usage["input_tokens"].is_number() && v["parent_tool_use_id"].is_null() {
+        // Latest model call, including cached context. Result usage
+        // totals every call in the turn.
+        let fields = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "output_tokens",
+        ];
+        turn.context_used = Some(
+            fields
+                .iter()
+                .fold(0u64, |sum, key| sum.saturating_add(number(usage, key))),
+        );
+    }
+    for block in blocks(&message["content"]) {
+        claude_block(turn, block, v["type"] == "assistant", out);
+    }
+}
+
+fn claude_permission(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    let req = &v["request"];
+    let id = field(v, "request_id");
+    let tool = field(req, "tool_name");
+    if id.is_empty() || tool.is_empty() || turn.pending.contains_key(id) {
+        return;
+    }
+    let suggestions = blocks(&req["permission_suggestions"]).to_vec();
+    let always_rule = rule_label(&scoped_rules(&suggestions, tool));
+    turn.pending.insert(
+        id.into(),
+        Request {
+            input: req["input"].clone(),
+            tool: tool.into(),
+            suggestions,
+        },
+    );
+    out.push(PermissionRequest {
+        id: id.into(),
+        tool: tool.into(),
+        // Preserve exactly what response() will put in updatedInput, including
+        // arrays, large numbers, nested MCP parameters and multiline edits.
+        summary: req["input"].to_string(),
+        cwd: None,
+        always_rule,
+    });
+}
+
+fn claude_stream(turn: &mut Turn, event: &Value, out: &mut Vec<ChatEvent>) {
+    match field(event, "type") {
+        "message_start" => {
+            turn.partial_text.clear();
+            turn.partial_thinking.clear();
+        }
+        "content_block_delta" => {
+            let delta = &event["delta"];
+            match field(delta, "type") {
+                "text_delta" => {
+                    let text = field(delta, "text");
+                    turn.sent_text = true;
+                    turn.partial_text.push_str(text);
+                    out.push(TextDelta { text: text.into() });
+                }
+                "thinking_delta" => {
+                    let text = field(delta, "thinking");
+                    turn.partial_thinking.push_str(text);
+                    out.push(ThinkingDelta { text: text.into() });
+                }
+                _ => {} // Tool input arrives assembled on the assistant message.
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Partial messages are followed by complete blocks. Send only the missing suffix.
+fn remaining(partial: &mut String, full: &str) -> String {
+    // More than one block of the same kind can share an assistant message.
+    if partial.starts_with(full) {
+        partial.drain(..full.len());
+        return String::new();
+    }
+    let text = full
+        .strip_prefix(partial.as_str())
+        .unwrap_or(full)
+        .to_string();
+    partial.clear();
+    text
+}
+
+fn claude_block(turn: &mut Turn, b: &Value, assistant: bool, out: &mut Vec<ChatEvent>) {
+    match field(b, "type") {
+        "text" if assistant => {
+            let text = remaining(&mut turn.partial_text, field(b, "text"));
+            if !text.is_empty() {
+                turn.sent_text = true;
+                out.push(TextDelta { text });
+            }
+        }
+        "thinking" if assistant => {
+            let text = remaining(&mut turn.partial_thinking, field(b, "thinking"));
+            if !text.is_empty() {
+                out.push(ThinkingDelta { text });
+            }
+        }
+        "tool_use" => {
+            let id = field(b, "id");
+            let name = field(b, "name");
+            let input = &b["input"];
+            out.push(ToolCall {
+                id: id.into(),
+                name: name.into(),
+                input: summary(input),
+            });
+            if matches!(name, "Task" | "Agent") {
+                let agent = input["name"]
+                    .as_str()
+                    .or_else(|| input["subagent_type"].as_str())
+                    .unwrap_or("general-purpose");
+                turn.start_agent(id, agent, out);
+            }
+        }
+        "tool_result" => {
+            let id = field(b, "tool_use_id");
+            out.push(ToolResult {
+                id: id.into(),
+                ok: b["is_error"] != true,
+                output: summary(&b["content"]),
+            });
+            turn.end_agent(id, out);
+        }
+        _ => {}
+    }
+}
+
+fn codex(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    match field(v, "type") {
+        "thread.started" => {
+            if let Some(id) = v["thread_id"].as_str() {
+                turn.session_id = Some(id.into());
+            }
+        }
+        "item.started" | "item.updated" | "item.completed" => {
+            codex_item(turn, &v["item"], v["type"] == "item.completed", out);
+        }
+        "turn.completed" => {
+            if let Some(usage) = v.get("usage") {
+                turn.usage(usage, out);
+            }
+            turn.finish(out);
+        }
+        "turn.failed" => {
+            out.push(error(v));
+            turn.finish(out);
+        }
+        // codex exec has no reply channel (and Ask runs read-only), so a request
+        // could never be answered: show nothing rather than dead controls.
+        "error" => out.push(error(v)),
+        _ => {}
+    }
+}
+
+/// Updates are item snapshots. A CLI that only reports completed items gives
+/// one delta, while an updated item contributes just its newly appended text.
+fn codex_text(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent>) {
+    let id = field(item, "id");
+    let full = field(item, "text");
+    let previous = turn.snapshots.remove(id).unwrap_or_default();
+    let text = full.strip_prefix(&previous).unwrap_or(full);
+    if !text.is_empty() {
+        out.push(if item["type"] == "reasoning" {
+            ThinkingDelta { text: text.into() }
+        } else {
+            TextDelta { text: text.into() }
+        });
+    }
+    if !done {
+        turn.snapshots.insert(id.into(), full.into());
+    }
+}
+
+fn codex_item(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent>) {
+    let id = field(item, "id");
+    let kind = field(item, "type");
+    let (name, input) = match kind {
+        "agent_message" | "reasoning" => return codex_text(turn, item, done, out),
+        // Unanswerable (see `codex`): swallowed.
+        "permission_request" => return,
+        "command_execution" => (kind, &item["command"]),
+        "file_change" => (kind, &item["changes"]),
+        "mcp_tool_call" => (field(item, "tool"), &item["arguments"]),
+        "web_search" => (kind, &item["query"]),
+        "collab_tool_call" => (field(item, "tool"), &item["prompt"]),
+        "error" if done => {
+            out.push(error(item));
+            return;
+        }
+        _ => return,
+    };
+    // Some tools are first reported at completion, others have updates.
+    let first = turn.calls.insert(id.into());
+    if first {
+        out.push(ToolCall {
+            id: id.into(),
+            name: name.into(),
+            input: summary(input),
+        });
+    }
+    let ok = !matches!(field(item, "status"), "failed" | "declined" | "cancelled")
+        && item["error"].is_null()
+        && item["exit_code"].as_i64().unwrap_or(0) == 0;
+    if done {
+        out.push(ToolResult {
+            id: id.into(),
+            ok,
+            output: summary(codex_output(item)),
+        });
+    }
+    if kind == "collab_tool_call" {
+        codex_agents(turn, item, first, done && !ok, out);
+    }
+}
+
+fn codex_output(item: &Value) -> &Value {
+    if !item["error"].is_null() {
+        return item.pointer("/error/message").unwrap_or(&item["error"]);
+    }
+    match field(item, "type") {
+        "command_execution" => &item["aggregated_output"],
+        "mcp_tool_call" => item.pointer("/result/content").unwrap_or(&item["result"]),
+        "collab_tool_call" => &item["agents_states"],
+        "file_change" => &item["changes"],
+        _ => &item["status"],
+    }
+}
+
+/// spawn_agent can finish before the agent does. A later wait/close result
+/// names the child thread, whose original spawn tool id belongs in the UI.
+fn codex_agents(
+    turn: &mut Turn,
+    item: &Value,
+    first: bool,
+    failed: bool,
+    out: &mut Vec<ChatEvent>,
+) {
+    let id = field(item, "id");
+    let tool = field(item, "tool");
+    let threads = blocks(&item["receiver_thread_ids"])
+        .iter()
+        .filter_map(Value::as_str);
+    if tool == "spawn_agent" {
+        if first {
+            let name = item["agent_name"]
+                .as_str()
+                .or_else(|| item["agent_type"].as_str())
+                .unwrap_or("agent");
+            turn.start_agent(id, name, out);
+        }
+        for thread in threads.clone() {
+            turn.threads.insert(thread.into(), id.into());
+        }
+        if failed || (item["status"] == "completed" && threads.clone().next().is_none()) {
+            turn.end_agent(id, out);
+        }
+    }
+    if let Some(states) = item["agents_states"].as_object() {
+        for (thread, state) in states {
+            if matches!(
+                field(state, "status"),
+                "completed" | "errored" | "failed" | "shutdown" | "not_found"
+            ) && let Some(parent) = turn.threads.remove(thread)
+            {
+                turn.end_agent(&parent, out);
+            }
+        }
+    }
+    if tool == "close_agent" && item["status"] == "completed" {
+        for thread in threads {
+            if let Some(parent) = turn.threads.remove(thread) {
+                turn.end_agent(&parent, out);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::Payload;
+
+    const CLAUDE: &str = include_str!("../../tests/fixtures/chat/claude.jsonl");
+    const CODEX: &str = include_str!("../../tests/fixtures/chat/codex.jsonl");
+
+    fn replay(agent: Agent, fixture: &str) -> Vec<Value> {
+        let mut turn = Turn::default();
+        let mut events = Vec::new();
+        for row in fixture.lines() {
+            let (next, emitted) = line(agent, turn, row);
+            turn = next;
+            for event in emitted {
+                events.push(serde_json::to_value(event).unwrap());
+            }
+        }
+        assert!(turn.done);
+        events
+    }
+
+    #[test]
+    fn claude_deltas_tools_task_approval_and_usage() {
+        let events = replay(Agent::Claude, CLAUDE);
+        assert_eq!(
+            events,
+            vec![
+                json!({"type":"thinking_delta","text":"Check the docs."}),
+                json!({"type":"tool_call","id":"read1","name":"Read","input":r#"{"file_path":"README.md"}"#}),
+                json!({"type":"permission_request","id":"r1","tool":"Read","summary":r#"{"file_path":"README.md"}"#,"alwaysRule":json!([{"toolName":"Read","ruleContent":"README.md"}]).to_string()}),
+                json!({"type":"tool_result","id":"read1","ok":false,"output":"No such file"}),
+                json!({"type":"tool_call","id":"task1","name":"Task","input":r#"{"description":"Locate docs","prompt":"Find the guide","subagent_type":"Explore"}"#}),
+                json!({"type":"subagent_start","parentToolId":"task1","agent":"Explore"}),
+                json!({"type":"tool_result","id":"task1","ok":true,"output":"guide.md"}),
+                json!({"type":"subagent_end","parentToolId":"task1","agent":"Explore"}),
+                json!({"type":"text_delta","text":"See "}),
+                json!({"type":"text_delta","text":"guide.md"}),
+                json!({"type":"usage","inputTokens":40,"outputTokens":19,"contextUsed":92,"contextLimit":200000}),
+                json!({"type":"turn_end","sessionId":"0219c825-8eef-410e-8aa1-1b53352a32c1","interrupted":false}),
+            ]
+        );
+    }
+
+    #[test]
+    fn claude_complete_messages_and_result_fallback() {
+        let fixture = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"why"},{"type":"text","text":"yes"}]}}
+{"type":"result","subtype":"success","result":"yes"}"#;
+        let events = replay(Agent::Claude, fixture);
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0], json!({"type":"thinking_delta","text":"why"}));
+        assert_eq!(events[1], json!({"type":"text_delta","text":"yes"}));
+        let result = replay(Agent::Claude, fixture.lines().last().unwrap());
+        assert_eq!(result[0], events[1]);
+    }
+
+    #[test]
+    fn codex_spawn_and_later_wait_have_the_same_parent() {
+        let events = replay(Agent::Codex, CODEX);
+        assert_eq!(events.len(), 12);
+        assert_eq!(
+            events[0],
+            json!({"type":"thinking_delta","text":"Look for a guide."})
+        );
+        assert_eq!(
+            events[1],
+            json!({"type":"tool_call","id":"item_1","name":"command_execution","input":"ls docs"})
+        );
+        assert_eq!(
+            events[2],
+            json!({"type":"tool_result","id":"item_1","ok":true,"output":"guide.md\n"})
+        );
+        assert_eq!(events[3]["name"], "spawn_agent");
+        assert_eq!(
+            events[4],
+            json!({"type":"subagent_start","parentToolId":"item_2","agent":"explorer"})
+        );
+        assert_eq!(events[5]["id"], "item_2");
+        assert_eq!(events[6]["name"], "wait");
+        assert_eq!(events[7]["id"], "item_3");
+        assert_eq!(
+            events[8],
+            json!({"type":"subagent_end","parentToolId":"item_2","agent":"explorer"})
+        );
+        assert_eq!(
+            events[9],
+            json!({"type":"text_delta","text":"See docs/guide.md."})
+        );
+        assert_eq!(
+            events[10],
+            json!({"type":"usage","inputTokens":768,"outputTokens":51,"contextUsed":null,"contextLimit":null})
+        );
+        assert_eq!(
+            events[11],
+            json!({"type":"turn_end","sessionId":"0197a3d8-d0e2-7107-831b-a43876e3ef18","interrupted":false})
+        );
+    }
+
+    #[test]
+    fn codex_snapshots_permissions_and_mcp_results() {
+        let rows = include_str!("../../tests/fixtures/chat/codex-updates.jsonl");
+        let events = replay(Agent::Codex, rows);
+        // Codex permission requests can never be answered: none is emitted.
+        assert!(events.iter().all(|e| e["type"] != "permission_request"));
+        assert_eq!(events.len(), 6);
+        assert_eq!(events[0], json!({"type":"text_delta","text":"Part"}));
+        assert_eq!(events[1], json!({"type":"text_delta","text":"ial"}));
+        assert_eq!(events[2]["name"], "read_docs");
+        assert_eq!(
+            events[3],
+            json!({"type":"tool_result","id":"b","ok":true,"output":"Guide"})
+        );
+        assert_eq!(events[4]["contextUsed"], 57);
+        assert_eq!(events[4]["contextLimit"], 128000);
+    }
+
+    #[test]
+    fn errors_and_exit_codes() {
+        let claude = replay(
+            Agent::Claude,
+            include_str!("../../tests/fixtures/chat/claude-error.jsonl"),
+        );
+        assert_eq!(
+            claude[0],
+            json!({"type":"error","message":"Tool execution failed"})
+        );
+        let codex = replay(
+            Agent::Codex,
+            include_str!("../../tests/fixtures/chat/codex-error.jsonl"),
+        );
+        assert_eq!(codex[1]["ok"], false);
+        assert_eq!(codex[2], json!({"type":"error","message":"Retrying"}));
+        assert_eq!(codex[3], json!({"type":"error","message":"Out of retries"}));
+        for events in [claude, codex] {
+            assert_eq!(events.last().unwrap()["type"], "turn_end");
+        }
+    }
+
+    #[test]
+    fn claude_control_replies_echo_input_and_limit_always_to_the_session() {
+        let request = CLAUDE
+            .lines()
+            .find(|row| row.contains("control_request"))
+            .unwrap();
+        let answer = |allow, always| {
+            let (mut turn, _) = line(Agent::Claude, Turn::default(), request);
+            let reply = turn
+                .pending
+                .remove("r1")
+                .unwrap()
+                .response("r1", allow, always);
+            serde_json::from_str::<Value>(&reply).unwrap()
+        };
+        let single = answer(true, false);
+        assert_eq!(
+            single,
+            json!({"type":"control_response","response":{
+                "subtype":"success","request_id":"r1",
+                "response":{"behavior":"allow","updatedInput":{"file_path":"README.md"}}
+            }})
+        );
+        let always = answer(true, true);
+        let rule = &always["response"]["response"]["updatedPermissions"][0];
+        assert_eq!(rule["destination"], "session");
+        assert_eq!(rule["rules"][0]["ruleContent"], "README.md");
+        let denied = answer(false, true);
+        assert_eq!(denied["response"]["response"]["behavior"], "deny");
+        assert!(
+            denied["response"]["response"]
+                .get("updatedPermissions")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn always_never_falls_back_to_a_tool_wide_rule() {
+        let ask = |suggestions: Value| {
+            let row = json!({"type":"control_request","request_id":"r9","request":{
+                "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},
+                "permission_suggestions": suggestions
+            }})
+            .to_string();
+            let (mut turn, events) = line(Agent::Claude, Turn::default(), &row);
+            let reply = turn.pending.remove("r9").unwrap().response("r9", true, true);
+            (events, serde_json::from_str::<Value>(&reply).unwrap())
+        };
+        // No suggestion: plain allow, no scope shown.
+        let (events, reply) = ask(json!([]));
+        assert!(serde_json::to_value(&events[0]).unwrap()["alwaysRule"].is_null());
+        assert!(reply["response"]["response"].get("updatedPermissions").is_none());
+        // A rule naming only the tool is tool-wide: ignored.
+        let (events, reply) = ask(json!([{"type":"addRules","behavior":"allow","rules":[{"toolName":"Bash"}]}]));
+        assert!(serde_json::to_value(&events[0]).unwrap()["alwaysRule"].is_null());
+        assert!(reply["response"]["response"].get("updatedPermissions").is_none());
+        // A scoped rule is offered and shows its scope.
+        let (events, reply) = ask(json!([{"type":"addRules","behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"ls:*"}]}]));
+        assert_eq!(serde_json::to_value(&events[0]).unwrap()["alwaysRule"],
+            reply["response"]["response"]["updatedPermissions"][0]["rules"].to_string());
+        assert_eq!(
+            reply["response"]["response"]["updatedPermissions"][0]["rules"][0]["ruleContent"],
+            "ls:*"
+        );
+    }
+
+    #[test]
+    fn permission_details_match_the_approved_input_and_every_rule() {
+        let input = json!({"command": "line one\nline two", "nested": [9007199254740993u64, {"path": "/full/path"}]});
+        let rules = json!([{"toolName":"Bash","ruleContent":"x".repeat(800)},{"toolName":"Bash","ruleContent":"last:*"}]);
+        let request = json!({"type":"control_request","request_id":"r","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","input":input,
+            "permission_suggestions":[{"type":"addRules","behavior":"allow","rules":rules}]
+        }});
+        let (mut turn, events) = line(Agent::Claude, Turn::default(), &request.to_string());
+        let PermissionRequest { summary, always_rule, .. } = &events[0] else { panic!() };
+        let response = turn.pending.remove("r").unwrap().response("r", true, true);
+        let response = serde_json::from_str::<Value>(&response).unwrap();
+        let reply = &response["response"]["response"];
+        assert_eq!(*summary, reply["updatedInput"].to_string());
+        assert_eq!(always_rule.as_ref().unwrap(), &reply["updatedPermissions"][0]["rules"].to_string());
+        assert!(always_rule.as_ref().unwrap().contains("last:*"));
+    }
+
+    #[test]
+    fn cancelled_requests_expire_and_do_not_apply_to_a_future_tool() {
+        let row = CLAUDE
+            .lines()
+            .find(|row| row.contains("control_request"))
+            .unwrap();
+        let (turn, _) = line(Agent::Claude, Turn::default(), row);
+        let (turn, events) = line(
+            Agent::Claude,
+            turn,
+            r#"{"type":"control_cancel_request","request_id":"r1"}"#,
+        );
+        assert!(turn.pending.is_empty());
+        assert_eq!(events, vec![PermissionCancelled { id: "r1".into() }]);
+    }
+
+    #[test]
+    fn payload_is_flat_and_summaries_do_not_split_unicode() {
+        let payload = Payload {
+            chat_id: "c1",
+            event: TurnStart,
+        };
+        assert_eq!(
+            serde_json::to_value(payload).unwrap(),
+            json!({"chatId":"c1","type":"turn_start"})
+        );
+        let long = "ż".repeat(900);
+        assert_eq!(short(&long), format!("{}…", "ż".repeat(500)));
+        for row in ["not JSON", r#"{"type":"unknown"}"#, ""] {
+            assert!(line(Agent::Codex, Turn::default(), row).1.is_empty());
+        }
+    }
+}

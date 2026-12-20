@@ -1,0 +1,774 @@
+# Architektura Desk 2.0
+
+Dokument dla nowego dewelopera.
+Opisuje tylko to, co jest w kodzie.
+Nie opisuje planów ani pomysłów.
+
+## 1. Co to jest
+
+Desk 2.0 to program na komputer.
+Uruchamia wiele agentów kodujących naraz.
+Każdy agent pracuje w osobnej sesji terminala.
+Sesje należą do projektów.
+
+Aplikacja na komputer to Tauri 2.
+Frontend to React z Vite.
+Backend to Rust.
+
+Aplikacja na telefon to Expo.
+Telefon łączy się z komputerem przez sieć.
+Telefon pokazuje sesje i prośby o zgodę.
+Telefon jest jeszcze prototypem.
+Jego transport `IrohTransport` to jeszcze stub.
+W `App.tsx` działa na razie `createMockTransport`.
+
+## 2. Układ repozytorium
+
+- `apps/desktop` — aplikacja na komputer.
+  `src` to frontend.
+  `src-tauri` to backend Rust i konfiguracja Tauri.
+- `apps/mobile` — aplikacja Expo na telefon.
+  `App.tsx` to punkt wejścia.
+  `src/screens` to ekrany.
+  `src/components` to widoki pomocnicze.
+- `packages/protocol` — wspólne typy TypeScript.
+  Wszystko jest w `src/index.ts`.
+  Używają go desktop i telefon.
+  Przykłady typów: `Layout`, `Project`, `SessionInfo`, `ChatEvent`, `WorkflowNode`, `AgentBusMessage`, `RemoteRequest`, `RemoteResponse`.
+- `docs/RELEASE.md` — opis wydawania wersji, podpisywania i aktualizatora.
+- `.github/workflows` — workflow CI (`ci.yml`) i wydań (`release.yml`).
+  Są tu `etap1`, `etap2` i `mobile`.
+  Każdy etap ma własny `README.md`.
+
+Na korzeniu jest `package.json` z zadaniami `pnpm`.
+Menadżer pakietów to `pnpm@11.8.0`.
+
+## 3. Backend Rust
+
+Kod jest w `apps/desktop/src-tauri/src`.
+Moduły są zadeklarowane w `lib.rs`.
+Większość modułów ma na górze komentarz `//!`.
+Opis poniżej trzyma się tych komentarzy i funkcji `pub`.
+
+### 3.1 Sesje i terminale
+
+**`backend.rs`** — Wybiera sposób trzymania sesji.
+Na macOS i Linux to `tmux`.
+Na Windows to własny backend `native`.
+`DESK_NATIVE_SESSIONS=1` też wybiera `native`.
+Udostępnia metody `list`, `has`, `start`, `kill`, `capture`, `send_text`, `send_key`, `attach`, `write`, `resize`, `close` i `shutdown`.
+
+**`tmux.rs`** — Używa `tmux` na prywatnym gnieździe `tmux -L desk`.
+Ma własny plik konfiguracyjny.
+Nie rusza sesji użytkownika.
+Jedna sesja przypada na projekt, agenta, instancję i konto.
+Funkcje: `find`, `parse_sessions`, `slug`, `session_slug`, `session_slug_for_account`, `matches_session_identity`, `shell_quote`.
+Typ `Tmux` ma m.in. `list_sessions`, `new_session`, `capture`, `send_text`, `send_key` i `kill_session`.
+
+**`pty.rs`** — Jeden PTY na kafelek.
+PTY uruchamia `tmux attach` do sesji projektu.
+Wyjście leci do webview kanałem Tauri.
+Zamknięcie kafelka kończy tylko `attach`.
+Sesja `tmux` dalej działa.
+Typ `PtyManager` ma metody `attach`, `write`, `resize`, `close` i `close_all`.
+
+**`native.rs`** — Sesje trzymane przez samego Deska.
+Na Windows to ConPTY.
+Na macOS i Linux działa przez `portable-pty`.
+Sesja ma bufor ostatnich 2 MiB wyjścia.
+Sesje kończą się razem z Desk.
+Metody: `new`, `list`, `has`, `start`, `kill`, `attach`, `detach`, `write`, `resize`.
+
+**`hooks.rs`** — Wstrzykuje hooki Claude Code przez `claude --settings`.
+Hook zapisuje stan sesji do `state/<slug>.json`.
+Hook `PermissionRequest` dodatkowo zapisuje prośbę w `state/pending/<id>.req` i czeka (maks. `PERMISSION_WAIT_SECS` = 55 s, `timeout` hooka w ustawieniach 60 s; pozostałe zdarzenia 5 s) na plik `<id>.decision` z `allow` lub `deny`, który Desk zapisuje atomowo (tmp + hard link, prawa `0600`) i który jest zużywany raz.
+Gdy decyzja przyjdzie, hook drukuje `hookSpecificOutput` z `hookEventName: "PermissionRequest"` i `decision.behavior` (`allow`/`deny`).
+Hook czeka tylko wtedy, gdy telefon może odpowiedzieć: Desk trzyma `state/desk.alive` (swój pid, odnawiany co 2 s) wyłącznie, gdy jest odblokowany i sparowany telefon jest połączony (`start_heartbeat`), a hook przestaje czekać, gdy znacznik zniknie. Po upływie czasu, bez znacznika albo dla sesji niestartowanych przez Desk hook nic nie drukuje i Claude od razu pokazuje zwykłe okno w terminalu.
+Funkcje: `begin_request`, `take_decision`, `permission_hook` (logika Windows), `answer_request`, `read_pending_requests`, `decision_output`, `start_heartbeat`.
+Na Windows hook to `desk.exe --desk-hook`.
+Zdarzenia: `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PermissionRequest`, `Notification`, `Stop`, `SessionEnd`.
+Funkcje: `install`, `settings_json`, `run_hook`, `record`, `read_state`, `last_conversation`, `state_for`, `is_permission_request`, `parse_permission_request`, `read_permission_request`, `read_pending_permissions`.
+`parse_permission_request` tworzy ID tylko dla `PermissionRequest` i `Notification` z `notification_type == "permission_prompt"`.
+Gdy jest `tool_use_id`, ID ma postać `<slug>:tool:<tool_use_id>`.
+Inaczej powstaje hash FNV-1a (`<slug>:hash:<hash>:id:<id>` albo `<slug>:hash:<hash>:ts:<ts>`).
+
+**`state_watch.rs`** — Obserwuje katalog `state`.
+Czyta pliki zapisane przez hook.
+Wysyła do webview zdarzenie `session-state`.
+Funkcje: `read_all` i `watch`.
+
+**`conversations.rs`** — Lista ostatnich rozmów Claude Code projektu.
+Czyta pliki `*.jsonl` w `~/.claude/projects`.
+Pokazuje tylko rozmowy, w których ktoś pisał.
+Kolejność: od najnowszej.
+Funkcje: `folder`, `recent` i `is_session_id`.
+Wznowienie rozmowy to `claude --resume <id>`.
+
+**`discovery.rs`** — Znajduje projekty.
+Skanuje repozytoria git pod domem.
+Czyta też `~/.claude/projects`.
+Dopisuje foldery dodane ręcznie.
+Funkcja `discover` sortuje po `last_active_ms`, a potem po nazwie.
+
+**`project.rs`** — Roboty wewnątrz projektu.
+Lista plików, podgląd folderu, szukanie plików.
+Lista komend do uruchomienia, np. serwer deweloperski.
+Funkcje: `files`, `dir`, `search`, `run_targets`, `inside`, `reveal`, `open_in_editor`.
+
+**`new_project.rs`** — Tworzy nowy folder projektu.
+Sprawdza nazwę.
+Sugeruje katalog nadrzędny.
+Funkcje: `validate_name`, `default_parent` i `create`.
+
+**`preview.rs`** — Podgląd łączy w bocznym panelu.
+Panel to drugie webview w głównym oknie.
+Treść panelu nie wywołuje komend Deska.
+Służy schemat `deskpreview://`.
+Funkcje: `open`, `set_bounds`, `set_visible`, `close`, `navigate`, `serve`, `read_text`, `write_text`, `open_external`.
+
+**`browser.rs`** — Otwiera strony w prawdziwej przeglądarce.
+Tryb `auto` wybiera kolejno BrowserOS, Brave, Chrome (na Linuxie także Chromium jako fallback tylko poza regułą tego samego profilu).
+Można też wybrać przeglądarkę systemową.
+Dla profili Deska `find_exact_for_source` i `pick_exact_for_source` wymuszają dokładny wariant (np. `BrowserOS neo` dla katalogu `BrowserClaw` vs klasyczny `BrowserOS`, bez fallbacku między wariantami) oraz rozdzielają Chrome i Chromium na Linuxie.
+Funkcje: `find`, `find_exact`, `find_exact_for_source`, `display_name_for_source`, `executable`, `user_data_dirs`, `open`.
+
+**`agent_browser.rs`** (z podmodułami `agent_browser/process.rs`, `agent_browser/profiles.rs` i `accounts/browser_mcp.rs`) — W sekcji „Przeglądarka i komputer” Desk obsługuje prywatny profil pusty oraz wiele zaimportowanych profili z BrowserOS (i BrowserOS neo), Brave, Chrome i Chromium.
+Wybór przeglądarki systemowej wyłącza uruchamianie profilu pustego; profile zaimportowane uruchamiają się wyłącznie w swojej macierzystej przeglądarce (brak przeglądarki oznacza `available: false` i polski powód).
+Stan, porty (osobny port loopback `127.0.0.1` dla każdego profilu, także domyślnego; `port` główny tylko dla pustego profilu) oraz rekordy uruchomionych procesów (`launched`: `pid`, `port`, `ws`, `profileId`, `userDataDir`) leżą w `<support>/agent-browser.json`, serializowanym przez `with_store_lock`.
+
+| System | Uruchamianie | Kopia profilu i ciasteczek |
+| --- | --- | --- |
+| macOS | Plik wykonywalny z `Contents/Info.plist` (`CFBundleExecutable`). Katalogi mają prawa `0700`, pliki `0600`. | Dostępna z potwierdzeniem (tylko pliki, bez odczytu wartości). Klucze szyfrowania należą do Keychain danej przeglądarki; system może raz poprosić o zgodę. |
+| Windows | Wykryty plik `.exe` (BrowserOS/BrowserClaw, Brave, Chrome). | Dostępna z potwierdzeniem; `Local State` kopiowany dosłownie dla DPAPI. Chrome/Brave 127+ stosują App-Bound Encryption — wpisy chronione ABE mogą wymagać ręcznego logowania. Sonda blokady w Opcjach ma cache 30 s (lub na żądanie). |
+| Linux | Wykryty plik z PATH, `/opt/BrowserOS` lub AppImage; dla wpisów MCP używana jest stabilna ścieżka `APPIMAGE` zamiast `/tmp/.mount_*`. Katalogi `0700`, pliki `0600`. | Dostępna z potwierdzeniem. Klucze szyfrowania są w pęku kluczy pulpitu (`libsecret` / KWallet); `chrome` i `chromium` są rozdzielone. |
+
+- Kopiowanie ciasteczek (`copy_cookie_store`) i całych profili (`copy_profile_atomic`, bez cache i plików blokad) działa atomowo: najpierw kopiowanie do katalogu tymczasowego `.staging-*`, ponowne sprawdzenie blokady źródła (`check_source_unlocked`), a dopiero potem zamiana przez `rename` z kopią `.bak-*`. Przed `create_dir_all` sprawdzane są symlinki (`ensure_agent_browser_path`, `ensure_dest_parent`).
+- `Disable`, `remove_profile` i `refresh_profile` zatrzymują odpowiadające im uruchomione przeglądarki (także uruchomione przez CLI). `refresh_profile` sprawdza dostępność macierzystej przeglądarki. `remove_profile` zapisuje `agent-browser.json` przed usunięciem katalogu i wybiera dostępny profil zapasowy. Import podczas działania pustego profilu zatrzymuje go i wyświetla ostrzeżenie.
+- Ścieżka CLI/MCP (`--desk-browser-start`, `--desk-browser-mcp`, `ensure_cli_profile_running`) wywołuje `env::init()`, odmawia uruchomienia przeglądarki przy wyłączonym przełączniku oraz dla profili niezaimportowanych przez użytkownika, a `start_detached` ponownie używa istniejącego portu dopiero po weryfikacji własności (`DevToolsActivePort` vs `ws` lub żywy rekord `pid`/`ws`/`userDataDir`).
+- **Zainstaluj** instaluje przypiętą wersję `chrome-devtools-mcp@1.17.0` (`--ignore-scripts`, lockfile) wyłącznie w `<support>/agent-browser/mcp`. Nowe kafelki wbudowanego lub domyślnego konta dostają `desk-browser` i `desk-browser-<id>` dla dostępnych profili, tylko gdy właściciel włączył udostępnianie przeglądarki. Nie są dopisywane do ustawień użytkownika. Import, usunięcie i zmiana profilu wpływają na następny otwarty kafelek. `cli_mcp` zachowuje kontrolę uprawnień przeglądarki i uruchamia pakiet z katalogu Deska przez `node` albo lokalne `npx --no-install`.
+- Lokalne serwery Desk działają tylko w konfiguracji uruchomienia kafelka: Claude Code używa `--mcp-config`, Codex `--config` z odwołaniem do zmiennej tokena, Gemini pliku domyślnych ustawień w katalogu Deska, jeśli nie ma już ustawień domyślnych administratora. Zamknięcie lub usunięcie Deska nie zostawia nowych wpisów w globalnych ustawieniach CLI. Nie usuwamy starych wpisów `desk-browser` z konfiguracji użytkownika.
+
+### 3.2 Agenci i czat
+
+**`agents.rs`** — Lista agentów, które może uruchomić kafelek.
+Wbudowane: `claude`, `codex`, `opencode`, `gemini`, `aider`, `cursor` i `shell`.
+Funkcje: `list`, `command_for`, `launch_script`, `launch_argv`, `which`.
+Gdy agent nie jest zainstalowany, najpierw uruchamia się jego instalator.
+
+**`chat.rs`** — Czaty bez głowicy.
+Jeden czytelnik na proces CLI.
+Wysyła uporządkowane zdarzenia `chat://event` do głównego webview (`main`).
+Obsługuje Claude i Codex.
+Komendy Tauri: `chat_start`, `chat_send`, `chat_interrupt`, `chat_answer_permission`, `chat_close`.
+Tryby zgody (`Permission`): `Yolo`, `Ask`, `Edit` i `Read`.
+**Polityka zaufania (headless Claude):** wybór lub odkrycie folderu nigdy nie oznacza zaufania do jego kodu ani konfiguracji. Każde uruchomienie Claude `-p` (w `chat.rs` oraz `automations.rs`, także wznowienia, kroki workflow, rozmowy i boty) nigdy nie ładuje ustawień projektu ani lokalnych (hooki, reguły zgód, MCP z projektu). Tryb `Read` dostaje pełną izolację `CLAUDE_ISOLATION` (`--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`, `--disable-slash-commands`); pozostałe tryby `CLAUDE_USER_ONLY` (`--setting-sources user`), więc własne skille, wtyczki i MCP użytkownika działają. Wybór robi `claude_trust_flags`, bez powrotu do słabszych flag.
+W Claude: `Yolo` daje `--dangerously-skip-permissions`, `Ask` daje `--permission-mode manual`, `Edit` daje `--permission-mode acceptEdits`, a `Read` pomija `--permission-prompt-tool stdio` i przekazuje `CLAUDE_NO_TOOLS` (`--restricted`, `--tools ""`, `--permission-mode dontAsk`, `--permission-prompts none`); `Chat::answer` dodatkowo odrzuca `allow = true` w trybie `Read`. Rozmowy `Read` bez projektu (puste `cwd`, a w `chat_start` także katalog domowy) uruchamiają się w prywatnym pustym katalogu tymczasowym usuwanym przy zamknięciu.
+W Codex: `Yolo` daje `--dangerously-bypass-approvals-and-sandbox`, `Ask` i `Read` dają `--sandbox read-only`, `Edit` daje `--sandbox workspace-write` (zapis tylko w `cwd`).
+Zgody sesji `tmux` idą przez hook `PermissionRequest` (patrz `hooks.rs`), a nie przez klawisze: `PermissionGate` w `lib.rs` nigdy nie wysyła `Enter`/`Escape`.
+`chat_start` przyjmuje opcjonalny parametr `resume`, sprawdzany przez `valid_session`.
+W Claude przekazuje `--resume=<id>`, w Codex `exec ... resume <id>`.
+`Chat` zapamiętuje `session_id` z `TurnEnd` i używa go przy kolejnym starcie procesu.
+W frontendzie `ChatStore.configure` (`src/lib/chatStore.ts`) zamyka proces po zmianie modelu, wysiłku lub trybu i wznawia ten sam `sessionId`, jeśli agent i folder się nie zmieniły.
+`packages/protocol/src/index.ts` ma obecnie `ChatPermission` z wartościami `yolo`, `ask` i `read`, a `CHAT_PERMS` w `src/lib/chatCatalog.ts` pokazuje te trzy tryby.
+Tryb `Edit` jest w `chat.rs` i używa go `orchestrator.rs`.
+`Config::validate` sprawdza `valid_model` i `EFFORTS` (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+Funkcja `redact` maskuje sekrety w `ChatEvent::Error` i `stderr` przed wysłaniem do webview.
+Metody `Chats::open`, `send_text`, `answer`, `interrupt`, `close` i `shutdown` służą też innym modułom (`orchestrator.rs`).
+
+**`chat/parse.rs`** — Dekoduje JSONL z procesów.
+Nie zna procesu ani webview.
+Łączy identyfikatory narzędzi, zgody i migawek w obrębie tury.
+Typ `Turn` buduje zdarzenia `ChatEvent`.
+
+**`usage.rs`** — Limity planów agentów.
+Czyta tylko pliki lokalne.
+Claude daje limity przez status line.
+Codex zapisuje je w plikach sesji.
+Konto Claude Desk pyta co 5 minut.
+Funkcje: `usage`, `run_statusline`, `user_statusline`, `account_windows`, `claude_windows`, `codex_windows`.
+
+**`prompt_ai.rs`** — Ctrl+G w Claude Code przepisuje szkic polecenia.
+Zamiast edytora otwiera się serwer LLM zgodny z OpenAI.
+Ustawienia są w `PromptAi` z `layout.rs`.
+Funkcje: `install`, `run`, `save_vpn`, `vpn_endpoint`, `request_body`, `parse_reply`.
+Tylko plik tymczasowego szkicu kompozytora Claude może trafić do modelu. Pozostałe pliki otwiera zwykły edytor. Błąd nie zmienia szkicu.
+
+**`wg_tunnel.rs`** — Tunel WireGuard wewnątrz procesu Deska.
+Nie rusza systemowego VPN.
+Używa go tylko przepisywanie poleceń.
+Funkcje: `parse_conf` i `start`.
+Tunel żyje tylko przez jedno przepisanie.
+
+### 3.3 Konta, skille i MCP
+
+**`accounts.rs`** — Kilka kont na agenta.
+Konto Claude to folder `CLAUDE_CONFIG_DIR`.
+Konto Codex to `CODEX_HOME`.
+Konto Gemini to dom dla `GEMINI_CLI_HOME`.
+Każdy agent ma też konto wbudowane.
+Desk nie widzi hasła ani tokena.
+Logowanie dzieje się w kafelku terminala.
+Funkcje: `list`, `add`, `rename`, `remove`, `set_default`, `resolve_env`, `env_for`, `usage`, `sync_shared`, `sync_shared_selected`.
+`resolve_env` odrzuca nieznane albo należące do innego agenta jawne ID konta.
+`sync_shared` wywołuje `sync_shared_selected` z `SyncSelection::global_only()`.
+Domyślnie dzieli tylko globalne serwery MCP i globalne skille Claude z zarządzanymi kontami Codex/Gemini i z `<support>/opencode/opencode.json`.
+Serwery projektowe (`project_mcp_ids`) wymagają jawnych `account_ids` oraz `include_opencode: false`.
+Manifest synchronizacji leży w `<support>/sync-manifest.json` (`SyncManifest`: `mcp_targets`, `skill_targets`, `ManagedSkill`).
+Manifest zapamiętuje nazwy serwerów MCP zarządzanych przez Desk w JSON oraz skille (symlink na Unixie, kopia z `dir_fingerprint` na innych systemach).
+Kolejna synchronizacja usuwa tylko stare wpisy z manifestu i nie nadpisuje wpisów użytkownika.
+Przed zapisem `read_json_object` i `prepare_json_merge` odrzucają uszkodzony lub nieobiektowy JSON, a `replace_block` odrzuca zduplikowane albo niezbalansowane znaczniki w `config.toml`.
+`with_store_lock` serializuje transakcje odczyt-modyfikacja-zapis przez `Mutex` w procesie (`store_mutex`) oraz blokadę plikową `acquire_fs_lock` (`.accounts.json.lock`: `flock` na Unixie, plik blokady `create_new` z limitem 10 s poza Unixem).
+Zapis `write_atomic` używa unikalnego pliku tymczasowego (`0600` na Unixie), `sync_all` i atomowego `rename` (na Unixie także `sync_all` katalogu).
+
+**`claude_import.rs`** — Odkrywa skille i serwery MCP Claude Code.
+Z tych danych robi Universal Skill & MCP Hub.
+Nie zwraca surowych sekretów z `env`.
+Zwraca tylko ich nazwy (`envKeys`).
+Typy: `McpScope`, `McpSpec`, `DiscoveredMcpServer`, `DiscoveredSkill`, `ClaudeImportSummary`.
+Funkcje: `discover_all`, `read_mcp_specs`, `literal_credential_reason`, `validate_exportable`, `to_codex_toml`, `try_to_codex_toml`, `to_gemini_json`, `try_to_gemini_json`, `to_opencode_json`, `try_to_opencode_json`, `parse_skill_frontmatter`.
+Warianty `try_to_*` przerywają eksport błędem, gdy `url`, `command` lub `args` zawierają dosłowne poświadczenia bez referencji do zmiennej środowiskowej.
+
+**`claude_projects.rs`** — Czyta `~/.claude/projects`.
+Każdy podfolder to jedna ścieżka robocza.
+Prawdziwą ścieżkę bierze z pola `cwd` transkryptu.
+Funkcje: `scan`, `cwd_from_transcript` i `decode_dir_name`.
+
+### 3.4 Automatyzacje i workflow
+
+**`automations.rs`** — Boty i automatyzacje.
+Bot to agent, prompt, folder projektu, wyzwalacze i uprawnienia.
+Harmonogram to cron 5-polowy w czasie lokalnym.
+Stan leży w `automations.json` (zapis atomowy przez `save_store` i `write_private` z `0600` na Unixie).
+`BotRunner` uruchamia agenta bez głowicy (`CliRunner` ma limit `RUN_TIMEOUT` 30 minut i używa `ManagedProcess`: grupy procesów na Unixie albo Job Object na Windowsie).
+Wyjście stdout i stderr jest ograniczone do `OUTPUT_MAX_BYTES` (64 KiB) przez `TailBuffer` i `drain_bounded`.
+Redakcja wyjścia: funkcja `redact` uruchamia `redact_pem_blocks`, `redact_urls`, `redact_key_values` i `redact_tokens` (w `CliRunner::run` i `Automations::finish`).
+Zastępuje sekrety tekstem `[REDACTED]`: klucze prywatne PEM, dane logowania i wrażliwe parametry query w URL, wartości dla wrażliwych kluczy i nagłówków (`Authorization`, `Cookie`, `api_key`, `token`, `password`, zmienne `*_KEY`, URL-e z danymi logowania) oraz tokeny (`github_pat_`, `glpat-`, `sk-`, `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, `xox*-`, `AIza`, `npm_`, `hf_`, `AKIA`/`ASIA`, JWT `eyJ...`).
+Każdy przebieg trafia do dziennika przebiegów (limit `MAX_RUNS` 200 na bota).
+Limit dzienny liczy osobno `daily_counts`, a działające przebiegi śledzi `active_runs`.
+Błąd odczytu lub wyższa wersja `automations.json` ustawia `init_error`, blokuje zapis i wysyła zdarzenie `automations://error`.
+Funkcje: `templates`, `start`, `due_fire`, `cli_command`, `now_ms`.
+Typ `Automations` ma m.in. `create`, `update`, `delete`, `set_paused`, `run_blocking`, `due`, `try_due`, `fire_event` i `init_error`.
+Komendy Tauri: `automations_list`, `automations_create`, `automations_update`, `automations_delete`, `automations_pause`, `automations_run_now`, `automations_runs`, `automations_templates`.
+Zdarzenia wysyłane do `main`: `automations://run` (`AUTOMATIONS_RUN_EVENT`) i `automations://error`.
+
+**`workflow.rs`** — Model przepływów wielu agentów.
+To tylko model i planowanie.
+Przepływ to graf skierowany.
+Węzeł może działać w trybie `worktree`, `read-only` albo `full`.
+Pole `task` trzyma pierwszy prompt węzła.
+`NodeStatus` obejmuje `Pending`, `Running`, `Completed`, `Waiting`, `Paused`, `Failed`, `Stopped` i `Rejected`.
+Funkcje: `validate`, `ready_nodes`, `topo_order`, `apply_event`, `load_workflows`, `save_workflows`.
+Typ `BusLog` trzyma ruch między agentami.
+Moduł nie uruchamia procesów; robi to `orchestrator.rs`.
+Typy są zgodne z `WorkflowNode` i `AgentBusMessage` z `packages/protocol`.
+
+**`orchestrator.rs`** — Silnik wykonawczy workflow.
+To maszyna stanów za jednym `Mutex<State>` (`Orchestrator`, w stanie Tauri `AppOrchestrator`).
+Nie wywołuje efektów ubocznych pod lockiem.
+Każda zmiana zwraca kolejkę `Effect` (`Start`, `Send`, `Interrupt`, `Close`, `Status`, `Bus`, `Persist`, `StartFailed`), wykonywaną po zwolnieniu locka przez `effects_ref`.
+Stany przebiegu (`RunState`): `Idle`, `Running`, `Paused`, `Done`, `Failed`, `Stopped`.
+Trait `Host` izoluje efekty uboczne: `prepare`, `start`, `send`, `interrupt`, `close`, `remove_worktree`, `status`, `bus`.
+`TauriHost` używa `chat::Chats` (`open`, `send_text`, `answer`, `interrupt`, `close`) i uruchamia tylko agentów `claude` i `codex`.
+Prośby o zgodę (`ChatEvent::PermissionRequest`) z węzła workflow są odrzucane z osobnego wątku, żeby nie zakleszczyć locka czatu.
+Dla węzłów w trybie `NodeMode::Worktree` funkcja `create_worktree` tworzy gałąź `wf/<workflow>-<node>` z `HEAD` projektu w `<rodzic projektu>/<nazwa projektu>-worktrees/<workflow>-<node>`.
+Gałąź projektu nie jest ruszana.
+`remove_worktree` usuwa folder worktree, a gałąź i commity zostają.
+Funkcja `safe_id` sprawdza ID workflow i węzła.
+Mapowanie uprawnień (`permission_of`): `NodeMode::ReadOnly` -> `Permission::Read`, `NodeMode::Worktree` -> `Permission::Edit`, `NodeMode::Full` -> `Permission::Yolo`.
+`spec` dokłada do promptu sekcje `Handoff` z podsumowań poprzedników i wiadomości człowieka z `bus_send` (`notes`).
+`BusLog` trzyma maks. `BUS_MAX` (500) wiadomości na workflow.
+Workflow zapisuje się w `<support>/workflows.json`; przy starcie `Orchestrator::new` resetuje węzły przez `reset`.
+Metody `Orchestrator`: `new`, `list`, `save`, `delete`, `run`, `pause`, `stop`, `approve`, `bus_send`, `bus_messages`, `shutdown`, `on_event`.
+Komendy Tauri: `workflow_list`, `workflow_save`, `workflow_delete`, `workflow_run`, `workflow_pause`, `workflow_stop`, `workflow_approve`, `workflow_bus_messages`, `workflow_bus_send`.
+`workflow_run` i `workflow_approve` wymagają odblokowanego Deska.
+Zdarzenia wysyłane tylko do `main`: `workflow://status` (`STATUS_EVENT` / `WORKFLOW_STATUS_EVENT`) i `workflow://bus` (`BUS_EVENT` / `WORKFLOW_BUS_EVENT`).
+
+### 3.5 Git i przegląd
+
+**`git.rs`** — Aktualna gałąź gita.
+Czyta ją z `.git/HEAD`.
+Nie startuje procesu `git` przy każdym odpytywaniu.
+Zmiana gałęzi to `git switch`.
+Funkcje: `git_dir`, `branch`, `branches`, `switch`.
+
+**`github.rs`** — Repo GitHub do klonowania.
+Używa CLI `gh`.
+Logowanie i wybór ssh/https biorą się z `gh`.
+Funkcje: `repos` i `clone`.
+
+**`review.rs`** — Backend ekranu „Przegląd i git”.
+Status drzewa roboczego, diffy, staging, odrzucanie, commit.
+Historia i PR z `gh`.
+Funkcje: `status`, `diff`, `stage_path`, `unstage_path`, `stage_hunk`, `discard_path`, `commit`, `list_commits`, `list_prs`, `create_pr`, `pr_checks`.
+Komendy Tauri: `review_status`, `review_diff`, `review_stage_path`, `review_unstage_path`, `review_stage_hunk`, `review_discard_path`, `review_commit`, `review_list_commits`, `review_list_prs`, `review_create_pr`, `review_pr_checks`.
+
+### 3.6 Docker i serwery
+
+**`docker.rs`** — Backend ekranu Docker.
+Używa CLI `docker`.
+Bez stringów powłoki.
+Grupuje kontenery po projektach Compose.
+Pokazuje obrazy, wolumeny i statystyki.
+Akcje: start, stop, restart, usuwanie zatrzymanych, `compose up` i `compose down`.
+Funkcje: `snapshot`, `list_containers`, `list_compose_projects`, `list_images`, `list_volumes`, `list_stats`, `compose_up_project`, `compose_down_project`, `container_logs`, `follow_logs`, `set_project_agent_access`.
+Zasady dostępu agentów zapisuje jako JSON (`docker-agent-access.json`) pod blokadą `with_store_lock` i zapisem atomowym `write_atomic`.
+`DockerLogs` w `lib.rs` trzyma aktywne strumienie `follow_logs` i zatrzymuje je przy wyjściu.
+Komendy Tauri: `docker_snapshot`, `docker_start_container`, `docker_stop_container`, `docker_restart_container`, `docker_remove_container`, `docker_compose_up`, `docker_compose_down`, `docker_container_logs`, `docker_logs_follow`, `docker_logs_stop`, `docker_set_agent_access`.
+
+**`servers.rs`** — Inwentarz serwerów.
+Czyta hosty z konfiguracji SSH.
+Usługi na hostach wypełnia późniejszy przebieg Claude albo użytkownik ręcznie w UI.
+To czyste parsowanie tekstu.
+Klucz prywatny nigdy nie jest czytany.
+`known_hosts` jest tylko zliczane.
+Funkcje: `parse_ssh_config`, `inventory_from_ssh_config`, `load_inventory`, `save_inventory`, `guess_tags`, `count_known_hosts`.
+`lib.rs` czyta `~/.ssh/config` i `~/.ssh/known_hosts` przez `read_ssh_inventory` i zapisuje inwentarz w `<support>/servers.json` (`servers_inventory_path`).
+Komendy Tauri: `servers_load`, `servers_scan_ssh`, `servers_save`.
+
+### 3.7 Zdalny dostęp (iroh)
+
+**`remote.rs`** — Telefon łączy się z Desk przez endpoint iroh.
+To QUIC, szyfrowane, po kluczu publicznym.
+Na LAN to bezpośrednie połączenie.
+W internecie działa przebicie dziury albo przekaźnik.
+Ramka to długość `u32` big-endian plus JSON.
+ALPN to `desk/1`.
+Kod warstwami: ramki, `Core`, `Remote`, `Cloudflared`.
+`Core` trzyma tokeny parowania i sklep urządzeń (`DeviceStore`).
+`Device` ma pole `terminal_access` (`terminalAccess` w JSON), domyślnie `false` przy parowaniu (`DeviceStore::add`).
+Metody: `DeviceStore::set_terminal_access`, `DeviceStore::has_terminal_access`, `Core::set_terminal_access`, `RemoteState::set_terminal_access`.
+Bez `terminal_access` urządzenie może wywołać tylko `ListSessions`.
+Żądania `ReadLines`, `SendText`, `ListPermissions` i `AnswerPermission` zwracają wtedy błąd `forbidden`.
+`PermissionRequest` niesie `id` z `hooks::parse_permission_request`.
+`PermissionGate` w `lib.rs` (używany przez `AppBridge`) wystawia na liście tylko prośby, na które hook właśnie czeka (`hooks::read_pending_requests`), a `answer` zapisuje decyzję tylko dla tego ID (`hooks::answer_request`).
+ID jest nadawane przez hook (`<slug>.<ts>.<pid>`) i wiąże odpowiedź z dokładnie tą prośbą.
+Nieznane, przeterminowane, już zużyte albo już obsłużone ID dają błąd; blokada Deska nadal jest sprawdzana przed odpowiedzią.
+Zapis urządzeń (`save_devices`) i klucza (`load_or_create_key`, `write_key_new`, `read_existing_key`) wymusza prywatne uprawnienia (`0600` na Unixie, `restrict_windows_acl` na Windowsie) i atomowy zapis.
+Obsługa strumieni ma limity `MAX_CONCURRENT_STREAMS` (16), `MAX_MEMORY_BUDGET` (4 MiB), `REQUEST_READ_TIMEOUT` (10 s), `RESPONSE_WRITE_TIMEOUT` (10 s) i `STREAM_STOP_TIMEOUT` (5 s), a `truncate_lines_response` przycina `ReadLines` do `MAX_FRAME`.
+`Bridge` łączy `Core` z sesjami Deska.
+Kod parowania żyje 5 minut.
+Komendy Tauri: `remote_start`, `remote_stop`, `remote_status`, `remote_pairing`, `remote_devices`, `remote_revoke`, `remote_set_terminal_access`, `remote_settings`, `set_remote_settings`, `cloudflared_status`, `cloudflared_start`, `cloudflared_stop`.
+Stan urządzeń trafia w zdarzeniu `remote://status`.
+
+### 3.8 System: blokada, kawa, okno, aktualizacje
+
+**`lock.rs`** — Blokada Deska.
+Ekran zostaje włączony.
+Terminal zostaje widoczny.
+Nic nie da się wpisać.
+Na macOS to Touch ID albo hasło.
+Na Windows to Windows Hello.
+Na Linux to hasło przez PAM.
+Funkcje w typie `Lock`: `lock`, `unlock`, `is_locked`, `holds_focus`.
+Komendy Tauri: `lock_desk`, `unlock_desk`, `is_locked`.
+
+**`pam.rs`** — Hasło konta na Linux.
+Ładuje PAM w trakcie działania.
+Nie potrzebuje zależności budowania na libpam.
+Funkcja `check_password` sprawdza hasło.
+Używany tylko na Linux.
+
+**`mac_keys.rs`** — Klawisze ⌘Q i ⌘⇧Q na macOS.
+⌘Q zamyka kafelek.
+⌘⇧Q zabija sesję.
+Funkcja `install` łapie klawisze przed menu.
+Wysyła zdarzenie `shortcut` do okna `main`.
+Używany tylko na macOS.
+
+**`coffee.rs`** — Kawa trzyma komputer przy życiu.
+Poziomy: `Off`, `Awake` i `Lid`.
+Strażnik co 20 sekund sprawdza temperaturę i baterię.
+Funkcje w typie `Coffee`: `new`, `set`, `status`, `restore_sleep`, `uninstall_helper`, `shutdown`.
+Funkcja `spawn_guard` startuje strażnika.
+Komendy Tauri: `coffee_status`, `coffee_set`, `coffee_restore`, `coffee_uninstall`.
+
+**`window_place.rs`** — Okno wraca tam, gdzie było zamknięte.
+Pozycja i rozmiar leżą w `window.json`.
+Funkcje: `file`, `restore` i `save_soon`.
+
+**`dropdown.rs`** — Okno schowane pod górą ekranu.
+Wywołuje je skrót globalny.
+Na macOS to ⌘`, inaczej Ctrl+`.
+Funkcje: `apply`, `toggle`, `leave`, `blurred`, `resized`, `moved`.
+Komendy Tauri: `dropdown_apply` i `dropdown_leave`.
+
+**`update.rs`** — Podpisane aktualizacje przez `tauri-plugin-updater` (bez CLI `gh`).
+Endpoint: `https://github.com/knehrybecki/desk2/releases/latest/download/latest.json`.
+Porównanie wersji to pełny SemVer 2.0.0 z obsługą prerelease (`2.0.0-alpha.1 < 2.0.0-alpha.2 < 2.0.0-alpha.10 < 2.0.0-beta.1 < 2.0.0`; wydanie stabilne nigdy nie przeskakuje do prerelease).
+Buildy prerelease odkrywają nowsze wydania prerelease przez publiczne API GitHub Releases (`select_prerelease_manifest`), a sam manifest i paczka są zawsze weryfikowane podpisem przez `tauri-plugin-updater` (`pubkey`).
+Gdy w buildzie zabrakło sekretu `TAURI_SIGNING_PRIVATE_KEY` (`DESK_UPDATER_SIGNING_MISSING=1` z `build.rs`) albo `plugins.updater.pubkey` jest placeholderem, `update_check` zwraca `unavailable` z czytelnym powodem (nigdy nie udaje `upToDate` i nie inicjalizuje wtyczki z błędnym kluczem).
+Na Linuxie poza AppImage (np. `.deb`) oraz w buildzie deweloperskim `installable` wynosi `false` i UI pokazuje link do GitHub Releases.
+Funkcje: `check`, `install`, `parse_version`, `is_newer_version`, `updater_availability`, `select_prerelease_manifest`, `install_support`.
+Komendy Tauri: `update_check` i `update_install` (wymaga odblokowanego Deska).
+
+### 3.9 Start i wspólne
+
+**`lib.rs`** — Punkt wejścia biblioteki.
+Funkcja `run` buduje aplikację Tauri.
+Rejestruje wtyczki, komendy i zdarzenia okna.
+Stan aplikacji to typ `App`.
+`AppBridge` łączy telefon z sesjami.
+Komendy są zebrane w `generate_handler`.
+
+**`main.rs`** — Punkt wejścia binarki.
+Rozróżnia `--desk-hook`, `--desk-statusline`, `--desk-prompt-editor`, `--desk-browser-start` i `--desk-browser-mcp`.
+Inaczej wywołuje `desk_lib::run`.
+
+**`env.rs`** — Środowisko startowe aplikacji.
+Ustala katalog wsparcia, gniazdo tmux oraz tryb `dev`/`stable` na podstawie identyfikatora z konfiguracji Tauri, `cfg!(debug_assertions)` i `DESK_DEV=1`.
+Ustala dom i powłokę użytkownika.
+Funkcje: `support_dir`, `home`, `user_shell`, `claude_bin`, `init`, `configure_from_identifier`, `is_dev`, `is_dev_build`, `data_dir_name`, `tmux_socket_name`, `tmux_socket`, `identifier_for`, `single_instance_lock_id`.
+Zmienna `DESK_SUPPORT_DIR` nadpisuje katalog wsparcia.
+
+**`layout.rs`** — Trwały układ i opcje w `layout-desk2.json`. Przy pierwszym starcie import z `layout.json` bez modyfikowania oryginału.
+Pola: pasy, autostart, foldery własne, agenci własni, komendy `run`, `PromptAi`.
+Funkcje: `load` i `save`.
+Domyślnie 4 pasy.
+
+**`i18n.rs`** — Język komunikatów z Rust.
+Źródłem jest `layout.language`.
+Domyślnie polski.
+Funkcje: `set` i `english`.
+Makro `tr!` wybiera polski albo angielski tekst.
+
+**`drag.rs`** — Ścieżki plików upuszczonych na okno.
+Na macOS czyta schowek drag.
+Inaczej zwraca pustą listę.
+Funkcja `paths`.
+
+## 4. Frontend
+
+Punkt wejścia to `src/main.tsx`.
+Ustala React Query i router.
+Router jest w `src/router.tsx`.
+Używa historii hash.
+Każdy ekran ma ścieżkę w `src/lib/nav.ts`.
+
+| Ścieżka | Widok |
+| --- | --- |
+| `/` | `StartView` |
+| `/sessions` | `SessionsView` |
+| `/rozmowa` | `ConversationsView` |
+| `/pliki` | `FilesView` |
+| `/workflow` | `WorkflowView` |
+| `/przeglad` | `ReviewView` |
+| `/automations` | `AutomationsView` |
+| `/glos` | `GlosView` |
+| `/skills` | `SkillsHubView` |
+| `/accounts` | `AccountsView` |
+| `/remote` | `RemoteView` |
+| `/serwery` | `ServersView` |
+| `/docker` | `DockerView` |
+| `/settings` | `SettingsView` |
+
+Wszystkie 14 tras jest podpiętych w `src/router.tsx`.
+W `src/lib/` są też symulatory przeglądarkowe używane poza Tauri: `chatFixture.ts`, `workflowFixture.ts` i `voiceFixture.ts`.
+
+### 4.1 Runtime szablonów `dc`
+
+Katalog `src/dc` to runtime szablonów mockupów.
+Szablon to zwykły HTML.
+Dodatkowe znaczniki: `<sc-if>`, `<sc-for>` i otwory `{{path}}`.
+
+- `parse.ts` — `parseTemplate` i `templateOf` zamieniają szablon w drzewo `DcNode`.
+- `render.tsx` — `renderTemplate` zamienia drzewo w React.
+- `logic.tsx` — `DCLogic` trzyma `props` i `state`.
+  `renderVals` podaje dane do szablonu.
+  `DcView` łączy szablon z klasą logiki.
+  `compile` buforuje sparsowane szablony.
+- `useTr.ts` — tłumacz dla polskich literali szablonów.
+
+Szablony i logika są w `src/routes/dc`.
+Paruje się `*.tpl.html` z `*.logic.ts`.
+Dotyczy: `sessions`, `rozmowa`, `files`, `workflow`, `review`, `automations`, `glos`, `skills`, `accounts`, `remote`, `servers`, `docker` i `options`.
+`settings.tsx` używa szablonu `options`.
+Wspólny panel czatu (`src/components/chat/ChatPane.tsx`) używa pary `chat.tpl.html` i `chat.logic.ts` z `src/components/chat/`.
+
+### 4.2 Ekrany Serwery, Pliki i Głos
+
+**Serwery (`/serwery`)** — Pliki: `src/routes/servers.tsx`, `src/routes/serversModel.ts`, `src/routes/dc/servers.logic.ts` i `src/routes/dc/servers.tpl.html`.
+Używa komend `servers_load`, `servers_scan_ssh` i `servers_save`.
+`mergeSshScan` odświeża metadane z `~/.ssh/config` i zachowuje istniejące tagi oraz usługi.
+`layoutTopology` liczy węzły i krawędzie mapy hostów (w tym `proxyJump`).
+Terminal SSH otwiera sesję `shell` z `formatSshCommand` tylko gdy przechodzi `isSafeSshAlias`.
+Strumień zdarzeń (`seedTouchFeed`, `buildNextTouchEvent`) i przełączniki dostępu agentów (`accessMap`) działają lokalnie w stanie widoku.
+
+**Pliki (`/pliki`)** — Pliki: `src/routes/files.tsx`, `src/routes/filesModel.ts`, `src/routes/dc/files.logic.ts` i `src/routes/dc/files.tpl.html`.
+Używa komend `project_files`, `project_dir`, `search_files`, `preview_file`, `read_text`, `write_text`, `open_preview`, `preview_bounds`, `preview_visible`, `preview_close`, `preview_nav`, `open_file`, `reveal_path` i `open_external`.
+`filesModel.ts` klasyfikuje pliki (`classifyFile`, `isEditableKind`, `isNativePreviewKind`), buduje drzewo (`buildTreeNodes`, `mergeDirEntries`, `filterTreeNodes`), parsuje Markdown (`parseMarkdownBlocks`, `resolveMarkdownLink`), CSV/TSV (`parseDelimitedRows`) i kod (`tokenizeLine`) oraz obsługuje historię bufora (`putBufferSource`, `stepBufferHistory`).
+Dla plików tekstowych najpierw woła `preview_file`, ukrywa natywne webview (`preview_visible(false)`), a potem czyta i zapisuje treść przez `read_text` i `write_text`.
+Natywne webview pokazuje obrazy, PDF, HTML oraz strony WWW (`open_preview`).
+Widok słucha zdarzenia `preview-login`.
+Ostatnie pliki leżą w `localStorage` pod kluczem `desk.files.recent.v1`.
+
+**Głos (`/glos`)** — Pliki: `src/routes/glos.tsx`, `src/routes/glosModel.ts`, `src/routes/dc/glos.logic.ts` i `src/routes/dc/glos.tpl.html`.
+`api.ts` woła komendy `voice_start`, `voice_stop`, `voice_model_status`, `voice_model_download` i słucha zdarzeń `voice://level`, `voice://partial`, `voice://final`, `voice://download` (stałe w `packages/protocol/src/index.ts`).
+W backendzie Rust (`apps/desktop/src-tauri/src`, `lib.rs`, `build.rs`) nie ma jeszcze modułu `voice.rs` ani komend `voice_*`.
+Poza Tauri symuluje je `src/lib/voiceFixture.ts`.
+`GlosView` podpina też `cycleCoffee` (`coffee_status` i `coffee_set`) oraz `triggerDeskLock` (`lock_desk`) z `src/gestures/deskActions.ts`.
+Przycisk zapisu twarzy (`learnFace`) pokazuje tylko komunikat i niczego nie odblokowuje.
+`glosModel.ts` trzyma katalogi `MODELS`, `SPEECH`, `GESTURES`, `GROUPS`, `POSES` oraz funkcje `skeleton`, `voiceCommands`, `matchVoiceReaction` (przez `parseCommand`), `speechModelRows` i `buildPipeline`.
+
+### 4.3 Gesty (`src/gestures/`)
+
+Katalog `apps/desktop/src/gestures/` zawiera logikę gestów, wzroku i komend głosowych:
+
+- `gestures.ts` — klasa `Gestures` (śledzi dwie dłonie, tryby `asleep`, `desk` i `overview`, łączy bramki z `NativePointer`).
+- `hands.ts` — `mapPoint`, filtr `OneEuro`, `classifyPose`, `assignHandSlots` i klasa `Hand`.
+- `clicks.ts` — `triggerRatio`, `contact`, `scrollV` i klasa `Clicks` (klik, dwuklik, prawy klik, przeciąganie).
+- `gates.ts` — `GATE`, `isOpenish`, `FistGate` i `Hold`.
+- `deskActions.ts` — `DESK_GATE`, `isCupPose`, `isCameraCover`, `KawaGate`, `LockGate`, `nextCoffeeLevel`, `cycleCoffee` i `triggerDeskLock` (gesty kawy i blokady; bez odblokowania gestem).
+- `modes.ts` — `back` i klasa `Palms` (gesty dwiema dłońmi i machanie).
+- `pointer.ts` — `pointing`, `direction` i klasa `Pointer`.
+- `routing.ts` — `route`, `shouldMove` i klasa `NativePointer`.
+- `classifier.ts` — `AI`, `INPUTS`, `features`, `HandClassifier`, `trainModel`, `saveModel`, `loadModel`, `activeModel`, `setActiveModel` (zapis w `localStorage` pod `desk2.hand-model`).
+- `gaze.ts` — `gazeFeatures`, `fitLinear`, `dot`, `predictGaze`, `calibrate`, `CAL_POINTS`, `CAL`, `CalibrationRun` i klasa `Gaze` (zapis w `localStorage` pod `desk2.gaze`).
+- `face.ts` — `mouthOpenness`, `LipMotion` i `faceBounds`.
+- `commands.ts` — `normalize` i `parseCommand` (parser polskich poleceń głosowych).
+- `config.ts` — stałe `CFG` i słownik `APPS`.
+- `shared.ts` — `Point`, `Size`, `Rect`, `clamp`, `distance`, `viewport`, `errorText`, `element`, `context2d`, `Spring`.
+- `types.ts` — typy `Mode`, `PointerSink`, `CardsAdapter`, `WritingAdapter`, `DockAppsSink`, `SfxFn` i zaślepki `noop*`.
+- `deskActions.test.ts` — testy Vitest dla `deskActions.ts`.
+
+### 4.4 Oczy botów (`src/lib/botEyes.ts`)
+
+`src/main.tsx` uruchamia `startBotEyes()` przy starcie aplikacji.
+Moduł eksportuje `BOT_AVATAR_SELECTOR` (`.av[class*="av--bot-"]`), `BOT_EYE_RADIUS` (`240`), `BOT_EYE_IDLE_MS` (`4000`), `computeBotEyeOffset` i `startBotEyes`.
+Słucha zdarzenia `pointermove`, liczy przesunięcie w `requestAnimationFrame` i ustawia zmienne CSS `--lx` oraz `--ly` (zakres `-1..1`) na widocznych awatarach botów.
+Po `4000` ms bezruchu, na `blur` okna albo przy `prefers-reduced-motion: reduce` oczy wracają do `0`.
+Funkcja zwraca callback sprzątający.
+
+### 4.5 Komponenty `components/ui`
+
+W `src/components/ui` są drobne, wspólne elementy:
+
+- `badge.tsx` — `Badge`.
+- `button.tsx` — `Button` i `IconButton`.
+- `card.tsx` — `Card` i jej części.
+- `chip.tsx` — `Chip`.
+- `dialog.tsx` — `Dialog`.
+- `input.tsx` — `Input`, `Textarea`, `Label`, `Check`.
+- `kbd.tsx` — `Kbd`.
+- `seg.tsx` — `Seg`.
+- `switch.tsx` — `Switch`.
+- `tabs.tsx` — `Tabs`.
+- `toast.tsx` — `ToastProvider` i `useToast`.
+
+### 4.6 Tłumaczenia `i18n`
+
+Desktop ma katalog `src/i18n`.
+
+- `pl.ts` — słownik polski.
+  Polski jest domyślny.
+- `en.ts` — słownik angielski.
+  Musi mieć każdy klucz z `pl.ts`.
+- `index.ts` — `translate` i `detectLang`.
+- `tpl.ts` — `makeTr` dla literali szablonów `dc`.
+- `tpl.pl.ts` i `tpl.en.ts` — na razie puste placeholdery.
+
+Telefon ma własny `src/i18n`.
+Ma `pl.ts`, `en.ts` i `index.ts`.
+
+## 5. Jak frontend gada z backendem
+
+Frontend woła backend przez `invoke` z `@tauri-apps/api/core`.
+Warstwa jest w `src/lib/api.ts`.
+Typy odpowiedzi pochodzą z `@desk2/protocol`.
+
+Większość komend to zwykłe wywołania `invoke`.
+Dane terminala płyną kanałem Tauri.
+Komenda `pty_attach` dostaje `onData: Channel<Response>`.
+Backend wysyła surowe bajty PTY.
+
+Lista komend jest w `build.rs` w stałej `COMMANDS`.
+Są to komendy własne Deska.
+Każda komenda z `COMMANDS` ma też wpis w `capabilities/default.json`.
+Nazwa to `allow-` plus komenda z myślnikami.
+Przykład: `pty_attach` to `allow-pty-attach`.
+Wszystkie 148 komend się zgadzają.
+Uprawnienie ma tylko webview `main`.
+Strony w podglądzie nie wołają komend Deska.
+
+Backend wysyła też zdarzenia do frontendu przez `listen`.
+
+- `chat://event` — zdarzenia czatu z `chat.rs`.
+  Wysyłane tylko do webview `main`.
+- `workflow://status` — stan przebiegu i węzłów z `orchestrator.rs`.
+  Stała w protokole: `WORKFLOW_STATUS_EVENT`. Wysyłane tylko do `main`.
+- `workflow://bus` — wiadomość na busie workflow z `orchestrator.rs`.
+  Stała w protokole: `WORKFLOW_BUS_EVENT`. Wysyłane tylko do `main`.
+- `remote://status` — lista urządzeń z `lib.rs` (słuchają jej `remote.tsx` i `remote.logic.ts`).
+- `automations://run` — przebieg bota z `automations.rs`.
+  Nazwa stała w protokole: `AUTOMATIONS_RUN_EVENT`.
+- `automations://error` — błąd inicjalizacji, harmonogramu lub uruchomienia z `automations.rs`.
+- `session-state` — stan sesji z `state_watch.rs`.
+- `pty-exit` — koniec PTY z `pty.rs` i `backend.rs`.
+- `coffee` — status kawy z `coffee.rs`.
+- `dropdown` i `dropdown-height` — z `dropdown.rs`.
+- `preview-login` i `preview-url` — z `preview.rs`.
+- `shortcut` — z `mac_keys.rs`.
+
+`packages/protocol/src/index.ts` definiuje też stałe `VOICE_LEVEL_EVENT` (`voice://level`), `VOICE_PARTIAL_EVENT` (`voice://partial`), `VOICE_FINAL_EVENT` (`voice://final`) i `VOICE_DOWNLOAD_EVENT` (`voice://download`).
+Backend Rust jeszcze ich nie emituje.
+
+## 6. Jak odpalać sprawdzenia
+
+Z katalogu głównego:
+
+```bash
+pnpm check:versions
+pnpm typecheck
+pnpm test
+pnpm build:web
+```
+
+Testy Rust, z katalogu `apps/desktop/src-tauri`:
+
+```bash
+CARGO_TARGET_DIR=/tmp/desk-target cargo test
+```
+
+`CARGO_TARGET_DIR` wybiera katalog buildu.
+Bez niego Cargo używa `target`.
+
+Inne skróty z `package.json`:
+
+```bash
+pnpm check:rust   # cargo check i cargo test
+pnpm check        # check:versions, typecheck, build:web i check:rust
+pnpm dev          # desktop dev (Desk Dev, local.desk2.app.dev, desk-dev)
+pnpm dev:web      # sam frontend Vite
+```
+
+CI w `.github/workflows/ci.yml` uruchamia się na push do `main` oraz na `pull_request` (`macos-latest`, `ubuntu-24.04`, `windows-latest`).
+Robi: `pnpm install --frozen-lockfile`, `pnpm check:versions`, `pnpm typecheck`, `pnpm test`, `pnpm build:web`, `cargo check --all-targets` i `cargo test`.
+
+## 7. Wydawanie wersji i buildy dev obok stabilnego
+
+Szczegóły są w `docs/RELEASE.md` i `.github/workflows/release.yml`.
+
+Wszystkie 6 manifestów (`package.json`, `apps/desktop/package.json`, `apps/mobile/package.json`, `packages/protocol/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml`) trzyma jedną wspólną wersję (`2.0.0-alpha.1`), sprawdzaną przez `scripts/check-versions.mjs` (`pnpm check:versions`), `versionConsistency.test.ts` i test Rust w `update.rs`.
+
+Workflow `release.yml` uruchamia się na push tagów `v*.*.*` i `v*.*.*-*` albo ręcznie przez `workflow_dispatch`.
+Buduje na macOS (`macos-latest`, `aarch64-apple-darwin`, `.dmg`), Linux (`ubuntu-22.04`, `.deb` i `.AppImage`) i Windows (`windows-latest`, NSIS `-setup.exe` oraz MSI `.msi`).
+Akcja `tauri-apps/tauri-action@v0.6.2` tworzy szkic wydania (`releaseDraft: true`, `updaterJsonPreferNsis: true`) z treścią wyciętą przez `scripts/release-meta.mjs` z `CHANGELOG.md`; każda wersja zawierająca `-` (również przy `workflow_dispatch`) dostaje `prerelease: true`.
+Gdy ustawiony jest sekret `TAURI_SIGNING_PRIVATE_KEY` (i opcjonalnie `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), workflow włącza `bundle.createUpdaterArtifacts: true`, ustawia `DESK_UPDATER_SIGNING_MISSING=0`, podpisuje paczki i wysyła `latest.json` (`uploadUpdaterJson: true`, `uploadUpdaterSignatures: true`).
+Bez tego sekretu (oraz domyślnie w lokalnych buildach — `build.rs` działa fail-closed) `DESK_UPDATER_SIGNING_MISSING` wynosi `1`, a aplikacja pokazuje w Opcjach stan `unavailable` z czytelnym powodem zamiast udawać aktualność.
+Endpoint aktualizatora jest w runtime przypięty do `https://github.com/knehrybecki/desk2/`, a sprawdzanie prerelease działa niezależnie od cechy `voice` i nigdy nie spada po cichu do `/releases/latest`.
+Sprawdzanie aktualizacji w aplikacji jest wyłącznie ręczne (Opcje → Aktualizacje), nigdy nie uruchamia się samo przy starcie i przed instalacją przy działających sesjach agentów (również ukrytych) wymaga potwierdzenia z ich pełną listą.
+
+Podpisywanie OS jest opcjonalne.
+Na macOS włącza się dopiero przy ustawionych wszystkich 6 sekretach: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` i `APPLE_TEAM_ID`.
+Bez nich paczka buduje się bez podpisu Developer ID (ad-hoc, `signingIdentity: "-"`).
+Na Windows włącza się przy ustawionych `WINDOWS_CERTIFICATE` i `WINDOWS_CERTIFICATE_PASSWORD`.
+
+### Stabilny Desk i Desk Dev obok siebie
+
+Właściciel może uruchamiać stabilnego zainstalowanego Deska i równolegle pracować nad wersją deweloperską (`pnpm dev`, `pnpm --filter @desk2/desktop tauri dev` albo `pnpm --filter @desk2/desktop tauri:dev` — wrapper `apps/desktop/scripts/tauri.mjs` automatycznie dopisuje `--config src-tauri/tauri.dev.conf.json` dla podkomendy `dev`).
+`env::is_dev()` wykrywa tryb dev na podstawie `cfg!(debug_assertions)`, `DESK_DEV=1` albo identyfikatora kończącego się na `.dev`:
+
+| Zasób | Stabilny (`Desk 2`) | Deweloperski (`Desk Dev`) |
+| --- | --- | --- |
+| Nazwa (`productName` / tytuł okna) | `Desk 2` | `Desk Dev` |
+| Identyfikator (`identifier`) | `local.desk2.app` | `local.desk2.app.dev` |
+| Katalog danych (`env::support_dir()`) | `<data_dir>/desk` | `<data_dir>/desk-dev` |
+| Gniazdo tmux (`Tmux::new`) | `tmux -L desk` | `tmux -L desk-dev` |
+| Klucz blokady jednej instancji (`env::single_instance_lock_id`) | `local.desk2.app` | `local.desk2.app.dev` |
+
+Wszystkie pliki stanu i ustawień (m.in. `layout-desk2.json`, `window.json`, `state/`, ustawienia kont, automatyzacji, Workflow, głosu i dostępu zdalnego) leżą pod `env::support_dir()`, więc `Desk Dev` nie dotyka danych ani ustawień stabilnego Deska.
+
+Stabilny Desk 2 celowo korzysta z tego samego gniazda desk co klasyczny Desk. Po starcie odczytuje sesje i podpina klientów bez restartu serwera ani bez zmiany nazw. Nadaje brakujące metadane tak jak klasyczny Desk. Ustawienia tmux dla nowego serwera są zapisywane w `desk2-runtime/tmux.conf`; na istniejącym gnieździe zmienia je dopiero jawny zapis opcji menu. W `desk2-runtime/` trafiają również kopia dołączonego tmux i skrypty hooków i status line. Format wpisów w `state/` pozostaje wspólny, żeby widzieć stany i wznawiać rozmowy klasycznych sesji. Wrapper `prompt_ai.rs` w `~/.cache/desk` dostaje hash ze ścieżki wersjonowanego katalogu runtime, więc nie podmienia edytora działających starszych sesji.
+Zmienna `DESK_SUPPORT_DIR` nadal pozwala nadpisać katalog danych ręcznie.
+
+Dwie uwagi eksploatacyjne:
+- Projekt nie rejestruje obecnie wtyczki `tauri-plugin-single-instance`; gdy zostanie dodana, ma być przypięta do `env::single_instance_lock_id()` (czyli osobno dla `local.desk2.app` i `local.desk2.app.dev`). Bezpośrednie wywołanie binarki CLI `node_modules/.bin/tauri dev` z pominięciem skryptów pakietu nie ładuje `tauri.dev.conf.json` dla `identifier`, ale `debug_assertions` nadal izoluje katalog `desk-dev` i gniazdo `tmux -L desk-dev`.
+- Skrót globalny dropdownu (`⌘\`` / `Ctrl+\``) jest zasobem systemu operacyjnego: gdy obie wersje działają naraz, skrót przejmie pierwsza z nich, a druga nadal wystartuje i zgłosi konflikt w logu (`dropdown: ...`). Na macOS reguła `/etc/sudoers.d/desk-pmset` dla trybu kawy z zamkniętą klapką jest wspólna na poziomie systemu.
+
+## 8. Wejście głosowe
+
+Moduł `apps/desktop/src-tauri/src/voice/` działa za cechą Cargo `voice` (`default = ["voice"]` w `apps/desktop/src-tauri/Cargo.toml`).
+`lib.rs` wywołuje `voice::setup` przy starcie oraz `voice::cancel` przy blokadzie (`lock_desk`) i wyjściu z aplikacji.
+
+- **`mod.rs`** — Zarządza sesją mikrofonu (`Controls`, `Session`) niezależnie od wątku rozpoznawania, więc puszczenie klawisza kończy nagrywanie, ale pozwala dostarczyć wynik końcowy.
+  `cancel` unieważnia też zakolejkowane zadania po blokadzie i zatrzymuje TTS.
+  Komendy: `voice_start`, `voice_stop`.
+  Zdarzenia do `main`: `voice://state` (`{ listening, held }`), `voice://error` (`{ message }`).
+- **`mic.rs`** — Przechwytuje audio przez `cpal` (na macOS najpierw pyta o dostęp przez `AVCaptureDevice`), resampluje do `16 000` Hz i emituje `voice://level` (`{ level, rms, muted }`) do 15 razy na sekundę.
+- **`vad.rs`** — Bramka głośności `Vad` (blok `N = 1024`, `PRE_ROLL = 14`).
+  Utrzymuje adaptacyjne tło (minimum `0.0015`, próg `(floor * 3.2).max(0.010)`), startuje po `3` głośnych blokach, ma histerezę `thr * 0.7`, kończy segment po `700 ms` ciszy lub `14 s` (przycina `finish` poniżej `300 ms` mowy) i oddaje prefiks podglądu mniej więcej co sekundę.
+- **`stt.rs`** — Jeden wątek z `TransducerRecognizer` z `sherpa-rs` (`nemo_transducer`, `greedy_search`, CPU, `4` wątki, kolejka `3` zadań, flaga `partial_pending` bez zaległości).
+  Filtruje typowe halucynacje ciszy (`silence`), emituje `voice://partial` (`{ text, language }`) i `voice://final` (`{ text, language, durationMs }`).
+  Osobno dzieli tekst na zdania i tylko zdania zaczynające się od `Desk,` lub `Desk ` wysyła jako `voice://agent` (`{ text }`) do `main`.
+- **`model.rs`** — Model `parakeet` (`sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, przypięty `REV` w `<support>/voice/`).
+  Pobiera HTTPS przez `ureq` do pliku tymczasowego (`NamedTempFile`) i publikuje atomowo (`persist`); trzy pliki `.onnx` mają weryfikację rozmiaru i SHA-256 (z cache `mtime`), `tokens.txt` tylko rozmiaru.
+  Komendy: `voice_model_status`, `voice_model_download`, `voice_model_cancel` (obsługują też model `reverb`).
+  Postęp i wynik lecą w `voice://download` (`{ modelId, downloadedBytes, totalBytes, percent, done, error }`).
+- **`shortcuts.rs`** — Tryb hold-to-talk zapisany w `<support>/voice-shortcut.txt` (domyślnie `auto`, komendy `voice_shortcut`, `voice_set_shortcut`).
+  Na macOS preferuje sam klawisz `Fn` (globalny i lokalny monitor `NSEvent` `FlagsChanged`, `keyCode 0x3f`, wymaga Input Monitoring); w przeciwnym razie albo na innych systemach rejestruje `Ctrl+Alt+Space`.
+  Puszczenie skrótu zatrzymuje tylko sesję z `held == true`.
+
+## 9. Głos agentów i rozmowy na komputerze
+
+**`apps/desktop/src-tauri/src/voice/tts.rs`** — Synteza mowy przez trait `TtsEngine` z wyborem `select_engine`: najpierw `ReverbEngine`, potem `SystemEngine`.
+Tekst zawsze trafia na `stdin`, nigdy do powłoki ani parametrów procesu.
+
+- **Reverb-TTS** — Sidecar `reverb-tts-helper` (lub z sufiksem target triple, `.exe` na Windows) ładowany wyłącznie z katalogu pliku wykonywalnego Deska, bez symlinków i bez szukania w `PATH`.
+  Zmienna `DESK_REVERB_BIN` (ścieżka bezwzględna) działa tylko w buildach debug (`#[cfg(debug_assertions)]`).
+  Wagi (`software-mansion/Reverb-TTS`, int4 MLX, licencja `CC BY-NC 4.0`, preset `pl_male_standard`) nie są dołączone do paczki ani repozytorium: są przypięte do commita `9e9eb5673cded5a27d7731cbe52c7c9ff568e2b2`, weryfikowane po rozmiarze i SHA-256 (5 plików, `reverb_mlx_int4.pte` i JSON-y) i zapisywane w `<support>/voice/reverb-tts-mlx-int4`.
+- **Fallback systemowy** — Tylko stałe ścieżki bezwzględne: macOS `/usr/bin/say -v Zosia -f -`, Windows `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` (z walidacją katalogu i `System.Speech`), Linux `/usr/bin/espeak-ng` albo `/usr/local/bin/espeak-ng -v pl --stdin`.
+- **Kolejka i komendy** — `voice_speak` (odrzuca przy blokadzie) kolejkuje zdania w wątku `voice-tts` i emituje `voice://speaking` (`{ state: "start" | "end", text }`).
+  `voice_speak_stop` podbija generację, czyści kolejkę i zabija drzewo procesu (`killpg` / `taskkill.exe /T /F`).
+- **Przychodzące połączenia** — `voice_call_start` sprawdza blokadę, limity długości (`120` dla `id`/`agent`/`title`/`workflowId`, `300` dla `subtitle`/`reason`, `4000` dla `initialPrompt`/`cwd`), znaki sterujące (`\n` dozwolone tylko w `initialPrompt`) oraz zgodność kanonicznego `cwd` ze znanymi projektami (`known_project_paths` w `lib.rs`).
+  `emit_incoming_call` dopisuje dzwonienie do `remote::PendingCalls` i wysyła `call://incoming` do `main`.
+
+**`apps/desktop/src/lib/callModel.ts`** — Czysty reducer połączenia (`idle`, `ringing`, `active`, `ended`, `declined`), czyszczenie Markdown i podział strumienia na polskie zdania (`pushSentenceChunk`, `splitSentences`) oraz detekcja przerwania `evaluateBargeIn` (`DEFAULT_BARGE_THRESHOLD = 0.28`, `DEFAULT_BARGE_MIN_FRAMES = 3`).
+
+**`apps/desktop/src/lib/callEngine.ts`** — Łączy `callModel`, czat i komendy głosowe.
+Dla poprawnego `cwd` otwiera wątek w trybie `ask`; bez niego spada do katalogu domowego w trybie `read`.
+Na `voice://level` podczas mówienia przerywa TTS i wraca do nasłuchu (barge-in); na blokadzie kończy połączenie (`setLocked`).
+
+## 10. Ekran na żywo
+
+Backend jest w `apps/desktop/src-tauri/src/screen/` (`mod.rs` sprawdza `unlocked` dla każdej komendy; poza macOS działa tylko strażnik):
+
+- **`capture.rs`** — `screen_capture`: `/usr/sbin/screencapture -x -m -t png` i opcjonalnie `sips -Z 1568`, zapisuje `<support>/live/live-*.png`, zostawia maks. `4` najnowsze pliki i zwraca rozmiar PNG, rozmiar ekranu w punktach Quartz oraz `pngBase64`.
+- **`input.rs` i `keys.rs`** — `screen_move`, `screen_click` (lewy/prawy, podwójny), `screen_type` (zdarzenia Unicode po 16 jednostek UTF-16, limit `2000` znaków), `screen_key` (`parse_combo`: `cmd`/`shift`/`alt`/`ctrl` + dokładnie jeden znany klawisz ANSI) oraz `screen_activity` (pozycja kursora i `keyIdleSecs`, bez uprawnień).
+  Akcje wejścia wymagają uprawnienia Accessibility (`AXIsProcessTrusted`).
+- **`guard.rs`** — `live_guard`: dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`.
+  Na macOS używa monitorów `NSEvent` (wymaga Input Monitoring); bez nich albo na innych systemach rejestruje globalny skrót `Escape`.
+- **`ax.rs`** — `screen_ax`: czyta okno aktywnej aplikacji (limit `4000` węzłów, `3 s`, maks. `150` elementów); `AXValue` pobiera tylko dla `AXStaticText`, nigdy z pól tekstowych.
+- **`ocr.rs`** — `screen_ocr`: macOS Vision (`VNRecognizeTextRequest`, `pl`/`en`) w pamięci, z przekazanego PNG albo bieżącego ekranu.
+
+Frontend rozdziela protokół, pętlę i integrację z aplikacją:
+
+- **`apps/desktop/src/lib/screenLive.ts`** — Definiuje protokół JSON `LIVE_PROTOCOL` (`{ say, actions, done }`; akcje `click`, `move`, `type`, `key`, `label`) i waliduje każdą odpowiedź.
+  Limity: `MAX_SESSION_ACTIONS = 200`, `MAX_ACTIONS_PER_REPLY = 5`, `MAX_TYPED_CHARS = 200`, `MAX_LABEL_CHARS = 80`, `MAX_WHY_CHARS = 120`, `MAX_HISTORY = 30`.
+  Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt` lub świeży klawisz).
+  Historia leży w `localStorage` pod kluczem `desk2.live.history`.
+- **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → zrzut → pytanie → walidacja → zgoda → akcja) z odpytywaniem przejęcia co `400 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
+- **`apps/desktop/src/state/live.tsx`** — Globalny `LiveProvider` (`useScreenLive`), dzięki któremu sesja działa też po wyjściu z `/glos`.
+  Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
+  Przy przytrzymaniu `Fn` (`voice://state` z `held: true`) robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek w trybie `ask` (`FN_PERMISSION`, `fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+
+## 11. Telefon przez iroh i rozmowy głosowe
+
+Aplikacja mobilna używa już realnego transportu iroh na iOS; `apps/mobile/App.tsx` wywołuje `useDeskTransport()` i przełącza się z `MockTransport` na `IrohTransport` po sparowaniu.
+
+- **`apps/mobile/native/desk-iroh`** (`src/lib.rs`, `desk_iroh.h`, `Cargo.toml`) — Biblioteka Rust (`staticlib`, `iroh 1.7.0`, ALPN `desk/1`, ramki `u32` big-endian + JSON, ponawia połączenie raz po zerwaniu).
+  Eksportuje C ABI: `desk_iroh_generate_key`, `desk_iroh_public_id`, `desk_iroh_connect`, `desk_iroh_request`, `desk_iroh_close`, `desk_iroh_free_string`.
+- **`apps/mobile/modules/desk-iroh`** — Moduł Expo `DeskIroh` (`expo-module.config.json`, `src/index.ts`).
+  `ios/DeskIrohModule.swift` wywołuje C ABI na kolejce w tle (`DispatchQueue`).
+  `android/src/main/java/expo/modules/deskiroh/DeskIrohModule.kt` jest na razie stubem zwracającym `ERR_IROH_ANDROID` (`loadDeskIroh()` zwraca `null` poza iOS).
+- **`apps/mobile/src/irohTransport.ts`** — `IrohTransport` wysyła JSON `RemoteRequest` przez moduł natywny i mapuje błędy na `DeskRemoteError`; metadane widoków demo nadal biorą się z `MockTransport`.
+- **`apps/mobile/src/pairingPayload.ts`** — Parsuje kod QR `desk://pair/<base64url>` (`v: 1`, `node`, `relay`, `token`, opcjonalnie `addrs`).
+- **`apps/mobile/src/pairingStore.ts`** — Zapisuje klucz prywatny (`desk2.iroh.secretKey`) i hosta (`desk2.iroh.pairedHost`) przez `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, Keychain / Keystore).
+- **`apps/mobile/src/useDeskTransport.ts`** — Wznawia zapisane parowanie (test przez `listSessions`), obsługuje linki `desk://pair/...` przez `Linking` i zachowuje `MockTransport` do czasu sparowania.
+
+Rozmowy głosowe z telefonu działają tekstowo nad `desk/1` (wymagają `terminal_access` na desktopie):
+
+- **`apps/desktop/src-tauri/src/remote.rs` i `lib.rs`** — Żądania `callStart`, `callSay`, `callEnd` i `pendingCalls` (odpowiedzi `callStarted`, `callReply`, `callEnded`, `pendingCalls`).
+  Limity: `MAX_CALLS = 2`, bezczynność `10 min`, `MAX_CALL_REPLY = 12 KiB`, oczekiwanie na turę `CALL_TURN_TIMEOUT = 25 s` (twardy limit `180 s`), `PENDING_CALL_TTL_SECS = 60` i `MAX_PENDING_CALLS = 4`.
+  `AppBridge` otwiera Claude w trybie `Ask` dla znanego projektu (`resolve_call_project`) albo w domu w `Read`, automatycznie odrzuca prośby o zgodę narzędzi i emituje `call://remote-handled` po odebraniu lub odrzuceniu dzwonienia przez telefon.
+- **`apps/mobile/src/useLiveCall.ts`** — Odpytuje `pendingCalls`, prowadzi rozmowę przez `callStart`/`callSay`/`callEnd`, ponawia puste `callSay` po `timeout` (do `MAX_TURN_WAITS`), obsługuje `bargeIn` na mowie i powiadomienia lokalne w tle.
+- **`apps/mobile/src/callLogic.ts`** — Czysta maszyna stanów (`idle`, `ringing`, `connecting`, `listening`, `thinking`, `speaking`, `ended`), podział odpowiedzi na fragmenty do `220` znaków (`splitSentences`) oraz backoff odpytywania (`3 s`–`30 s`).
+- **`apps/mobile/src/callVoice.ts`** — Leniwie ładuje `expo-speech-recognition` i `expo-speech` (`pl-PL`) z `iosVoiceProcessingEnabled: true` i trybem `voiceChat` dla barge-in.

@@ -1,0 +1,10 @@
+{"type":"thread.started","thread_id":"0197a3d8-d0e2-7107-831b-a43876e3ef18"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"a","type":"agent_message","text":""}}
+{"type":"item.updated","item":{"id":"a","type":"agent_message","text":"Part"}}
+{"type":"item.updated","item":{"id":"a","type":"agent_message","text":"Partial"}}
+{"type":"item.completed","item":{"id":"a","type":"agent_message","text":"Partial"}}
+{"type":"permission_request","request_id":"r2","tool":"read_docs","input":{"path":"docs/guide.md"}}
+{"type":"item.started","item":{"id":"b","type":"mcp_tool_call","server":"docs","tool":"read_docs","arguments":{"path":"docs/guide.md"},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"b","type":"mcp_tool_call","server":"docs","tool":"read_docs","arguments":{"path":"docs/guide.md"},"result":{"content":[{"type":"text","text":"Guide"}]},"error":null,"status":"completed"}}
+{"type":"turn.completed","usage":{"input_tokens":65,"output_tokens":5,"context_used":57,"model_context_window":128000}}

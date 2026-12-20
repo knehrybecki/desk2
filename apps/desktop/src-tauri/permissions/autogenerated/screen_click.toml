@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-click"
+description = "Enables the screen_click command without any pre-configured scope."
+commands.allow = ["screen_click"]
+
+[[permission]]
+identifier = "deny-screen-click"
+description = "Denies the screen_click command without any pre-configured scope."
+commands.deny = ["screen_click"]

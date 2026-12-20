@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cloudflared-status"
+description = "Enables the cloudflared_status command without any pre-configured scope."
+commands.allow = ["cloudflared_status"]
+
+[[permission]]
+identifier = "deny-cloudflared-status"
+description = "Denies the cloudflared_status command without any pre-configured scope."
+commands.deny = ["cloudflared_status"]

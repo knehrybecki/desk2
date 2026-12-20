@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-docker-compose-up"
+description = "Enables the docker_compose_up command without any pre-configured scope."
+commands.allow = ["docker_compose_up"]
+
+[[permission]]
+identifier = "deny-docker-compose-up"
+description = "Denies the docker_compose_up command without any pre-configured scope."
+commands.deny = ["docker_compose_up"]

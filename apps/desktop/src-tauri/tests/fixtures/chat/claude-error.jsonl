@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"0219c825-8eef-410e-8aa1-1b53352a32c1"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Tool execution failed"],"usage":{"input_tokens":3,"output_tokens":0}}

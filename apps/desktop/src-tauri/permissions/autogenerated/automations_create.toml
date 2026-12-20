@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-create"
+description = "Enables the automations_create command without any pre-configured scope."
+commands.allow = ["automations_create"]
+
+[[permission]]
+identifier = "deny-automations-create"
+description = "Denies the automations_create command without any pre-configured scope."
+commands.deny = ["automations_create"]

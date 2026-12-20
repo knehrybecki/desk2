@@ -1,0 +1,1106 @@
+//! tmux on a private socket (`tmux -L desk`) with desk's own config file, so the
+//! user's tmux server and ~/.tmux.conf are never touched. One session per project.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+pub const SOCKET: &str = crate::env::STABLE_TMUX_SOCKET;
+
+const CONF: &str = "\
+# Written by desk on every start; edits are overwritten.
+set -g prefix None
+unbind C-b
+set -g status off
+set -g mouse on
+set -s escape-time 0
+set -g history-limit 50000
+set -g default-terminal tmux-256color
+set -as terminal-features ',xterm-256color:RGB:extkeys:clipboard'
+set -s extended-keys on
+set -g allow-passthrough on
+set -g focus-events on
+set -g set-clipboard on
+set -g window-size latest
+set -g aggressive-resize on
+set -g remain-on-exit off
+# Right click goes to a program that uses the mouse (vim...), not to tmux's
+# menus (split, swap, kill...): desk lays out its tiles itself. Options can
+# turn them on: tmux's own bindings are then appended below.
+bind -n MouseDown3Pane if -F -t = \"#{mouse_any_flag}\" { select-pane -t = ; send-keys -M }
+unbind -n M-MouseDown3Pane
+unbind -n MouseDown3Status
+unbind -n M-MouseDown3Status
+unbind -n MouseDown3StatusLeft
+unbind -n M-MouseDown3StatusLeft
+";
+
+/// The `list-keys` lines that bind a right click (`bind-key -T root
+/// MouseDown3Pane ...`), each one a command `source-file` takes back. Their
+/// menus get `-O`: tmux's own close on the first mouse move without a button
+/// held, and the terminal reports moves while a menu is up.
+fn right_click_bindings(list_keys: &str) -> String {
+    list_keys
+        .lines()
+        .filter(|l| l.split_whitespace().nth(3).is_some_and(|k| k.contains("MouseDown3")))
+        .map(|l| format!("{}\n", l.replace("display-menu ", "display-menu -O ")))
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub slug: String,
+    pub path: String,
+    /// Agent id (`claude`, `codex`, ...); sessions from before agents existed are `claude`.
+    pub agent: String,
+    /// 0 for the main session of a project+agent, 1.. for sub-sessions.
+    pub instance: u32,
+    /// Account id (`claude-default`, `claude-work`, ...); empty when unset or legacy.
+    pub account: String,
+}
+
+#[derive(Clone)]
+pub struct Tmux {
+    conf: PathBuf,
+    socket: String,
+    /// `tmux` from PATH, or desk's own copy (see `find`).
+    bin: PathBuf,
+    /// Per-pane mutex so literal text + Enter (and single keys) never interleave.
+    pane_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+}
+
+/// The tmux to run: the one in PATH, else the one shipped inside desk (macOS
+/// app, AppImage). That one runs from a copy in the data folder, so a tmux
+/// server left running never runs from an app an update replaced or from an
+/// AppImage that is no longer mounted. None: no tmux at all.
+pub fn find(support_dir: &Path) -> Option<PathBuf> {
+    let works = |bin: &Path| {
+        Command::new(bin)
+            .arg("-V")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if works(Path::new("tmux")) {
+        return Some("tmux".into());
+    }
+    let bundled = std::env::current_exe().ok()?.with_file_name("tmux");
+    let copy = install_copy(&bundled, support_dir)?;
+    works(&copy).then_some(copy)
+}
+
+/// Desk 2's copy lives apart from the binary existing Desk 1 sessions may use.
+fn install_copy(bundled: &Path, support_dir: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(bundled).ok()?;
+    let copy = crate::env::runtime_dir(support_dir).join("bin").join("tmux");
+    if std::fs::read(&copy).ok().as_deref() != Some(&bytes[..]) {
+        std::fs::create_dir_all(copy.parent()?).ok()?;
+        // Renamed into place: a running server keeps the file it started from.
+        let new = copy.with_extension("new");
+        std::fs::write(&new, &bytes).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).ok()?;
+        }
+        std::fs::rename(&new, &copy).ok()?;
+    }
+    Some(copy)
+}
+
+impl Tmux {
+    pub fn new(support_dir: &Path, bin: PathBuf) -> std::io::Result<Self> {
+        let runtime = crate::env::runtime_dir(support_dir);
+        std::fs::create_dir_all(&runtime)?;
+        let conf = runtime.join("tmux.conf");
+        std::fs::write(&conf, CONF)?;
+        Ok(Self {
+            conf,
+            socket: crate::env::tmux_socket().to_string(),
+            bin,
+            pane_locks: Arc::default(),
+        })
+    }
+
+    /// Base command: `tmux -u -L desk -f <conf>`.
+    pub fn command(&self) -> Command {
+        let mut c = Command::new(&self.bin);
+        c.arg("-u")
+            .arg("-L")
+            .arg(&self.socket)
+            .arg("-f")
+            .arg(&self.conf);
+        c
+    }
+
+    fn run(&self, args: &[&str]) -> Result<String, String> {
+        let out = self
+            .command()
+            .args(args)
+            .output()
+            .map_err(|e| format!("tmux: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    pub fn list_sessions(&self) -> Vec<SessionInfo> {
+        // No server yet means no sessions, not an error.
+        self.run(&[
+            "list-sessions",
+            "-F",
+            "#{session_name}\t#{@desk_path}\t#{session_path}\t#{@desk_agent}\t#{@desk_instance}\t#{@desk_account}",
+        ])
+        .map(|s| parse_sessions(&s))
+        .unwrap_or_default()
+    }
+
+    fn write_config(&self, menu: bool) -> std::io::Result<()> {
+        let mut text = CONF.to_string();
+        if menu {
+            text += &self.default_menus();
+        }
+        std::fs::write(&self.conf, text)
+    }
+
+    /// Prepare a config for the next new server, but leave the live stable
+    /// socket's options alone on startup. Desk 1 may still be attached to it.
+    pub fn prepare_startup(&self, menu: bool, shared_socket: bool) {
+        if shared_socket {
+            let _ = self.write_config(menu);
+        } else {
+            self.reload_config(menu);
+        }
+    }
+
+    /// A change to Options explicitly updates the running tmux server too.
+    pub fn reload_config(&self, menu: bool) {
+        if self.write_config(menu).is_ok() {
+            let conf = self.conf.display().to_string();
+            let _ = self.run(&["source-file", &conf]); // no server yet: it starts with it
+        }
+    }
+
+    /// tmux's own right-click bindings, from a throwaway server without a config.
+    fn default_menus(&self) -> String {
+        let scratch = format!("{}-defaults", self.socket);
+        let out = Command::new(&self.bin)
+            .args(["-f", "/dev/null", "-L", &scratch, "list-keys", "-T", "root"])
+            .output();
+        out.map(|o| right_click_bindings(&String::from_utf8_lossy(&o.stdout)))
+            .unwrap_or_default()
+    }
+
+    /// Drop variables a server started by an older desk took from whatever
+    /// started it (see `env::inherited_session_vars`): new sessions get the
+    /// server's global environment.
+    pub fn clean_global_env(&self) {
+        let Ok(out) = self.run(&["show-environment", "-g"]) else {
+            return; // no server yet: it starts from desk's cleaned environment
+        };
+        let names = out
+            .lines()
+            .filter_map(|l| l.split('=').next())
+            .filter(|n| !n.starts_with('-'))
+            .map(str::to_string);
+        for name in crate::env::inherited_session_vars(names) {
+            let _ = self.run(&["set-environment", "-g", "-u", &name]);
+        }
+    }
+
+    pub fn has_session(&self, slug: &str) -> bool {
+        self.run(&["has-session", "-t", &format!("={slug}")])
+            .is_ok()
+    }
+
+    /// Start `script` (see `agents::launch_script`) in a new detached session
+    /// and tag it with the project path, agent, sub-session number and account.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_session(
+        &self,
+        slug: &str,
+        cwd: &Path,
+        script: &str,
+        env: &[(&str, String)],
+        agent: &str,
+        instance: u32,
+        account: &str,
+    ) -> Result<(), String> {
+        let shell = crate::env::user_shell();
+        let cwd_s = cwd.display().to_string();
+        let env: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut args: Vec<&str> = vec![
+            "new-session",
+            "-d",
+            "-s",
+            slug,
+            "-c",
+            &cwd_s,
+            "-x",
+            "200",
+            "-y",
+            "50",
+        ];
+        for e in &env {
+            args.extend(["-e", e]);
+        }
+        args.extend([shell.as_str(), "-lc", script]);
+        self.run(&args)?;
+        if let Err(e) = self.tag(slug, &cwd_s, agent, instance, account) {
+            // An untagged session would later be taken for another one.
+            let _ = self.kill_session(slug);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Record what the session was started for (`list_sessions` reads it back).
+    fn tag(
+        &self,
+        slug: &str,
+        path: &str,
+        agent: &str,
+        instance: u32,
+        account: &str,
+    ) -> Result<(), String> {
+        // `set-option -t` takes a pane target: `=name` alone is not a session there.
+        let target = format!("={slug}:");
+        let instance = instance.to_string();
+        for (k, v) in [
+            ("@desk_path", path),
+            ("@desk_agent", agent),
+            ("@desk_instance", instance.as_str()),
+        ] {
+            self.run(&["set-option", "-t", &target, k, v])?;
+        }
+        if account.is_empty() {
+            let _ = self.run(&["set-option", "-u", "-t", &target, "@desk_account"]);
+        } else {
+            self.run(&["set-option", "-t", &target, "@desk_account", account])?;
+        }
+        Ok(())
+    }
+
+    /// Tag sessions that lost their tags (desk 0.1 dev builds failed to set
+    /// them): the agent and sub-session number are recovered from the name,
+    /// older names without them are main Claude sessions.
+    pub fn retag_untagged(&self, agents: &[String]) {
+        let Ok(out) = self.run(&[
+            "list-sessions",
+            "-F",
+            "#{session_name}\t#{@desk_path}\t#{session_path}\t#{@desk_account}",
+        ]) else {
+            return;
+        };
+        for line in out.lines() {
+            let mut f = line.split('\t');
+            let (Some(slug), Some(""), Some(path)) = (f.next(), f.next(), f.next()) else {
+                continue;
+            };
+            let account = f.next().unwrap_or_default();
+            let (agent, instance) =
+                origin_of(slug, Path::new(path), agents).unwrap_or(("claude", 0));
+            let _ = self.tag(slug, path, agent, instance, account);
+        }
+    }
+
+    /// Exact session-qualified pane target (`=name:`): bare `=name` is rejected
+    /// by tmux commands that expect a pane target.
+    fn pane_target(slug: &str) -> String {
+        format!("={slug}:")
+    }
+
+    /// Resolve and pin the session's active pane to an immutable tmux pane id (`%N`).
+    fn pane_id(&self, slug: &str) -> Result<String, String> {
+        let target = Self::pane_target(slug);
+        let out = self.run(&["display-message", "-p", "-t", &target, "#{pane_id}"])?;
+        let pane = out.trim();
+        if !pane
+            .strip_prefix('%')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err(format!("invalid tmux pane id for {slug}: {pane:?}"));
+        }
+        Ok(pane.to_string())
+    }
+
+    fn pane_lock(&self, pane: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.pane_locks.lock().unwrap_or_else(|e| e.into_inner());
+        locks.entry(pane.to_string()).or_default().clone()
+    }
+
+    /// The last `lines` lines of the session's visible pane and scrollback
+    /// (wrapped lines joined), for the phone's read-only view.
+    pub fn capture(&self, slug: &str, lines: u32) -> Result<String, String> {
+        let from = format!("-{lines}");
+        let pane = self.pane_id(slug)?;
+        self.run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", &from])
+    }
+
+    /// Type `text` into the pinned pane literally, then Enter, serialized per pane.
+    pub fn send_text(&self, slug: &str, text: &str) -> Result<(), String> {
+        let pane = self.pane_id(slug)?;
+        let lock = self.pane_lock(&pane);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.run(&["send-keys", "-t", &pane, "-l", "--", text])?;
+        self.run(&["send-keys", "-t", &pane, "Enter"]).map(|_| ())
+    }
+
+    /// Chat is an agent input surface, not a fallback shell. Unknown foreground
+    /// programs (including older Node wrappers) fail closed; use Terminal there.
+    fn ensure_chat_agent(&self, pane: &str) -> Result<(), String> {
+        let current = self.run(&["display-message", "-p", "-t", pane, "#{pane_current_command}"])?;
+        if !is_claude_process_name(current.trim()) {
+            return Err(tr!(
+                "Nie można potwierdzić, że Claude nadal działa w tym kafelku. Przejdź do Terminala.",
+                "Cannot confirm Claude is still running in this tile. Switch to Terminal."
+            ).into());
+        }
+        Ok(())
+    }
+
+    /// Paste `text` into the pinned pane as one bracketed paste (newlines stay
+    /// inside the message), then Enter, serialized per pane.
+    pub fn paste_text(&self, slug: &str, text: &str) -> Result<(), String> {
+        use std::io::Write;
+        let pane = self.pane_id(slug)?;
+        let lock = self.pane_lock(&pane);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.ensure_chat_agent(&pane)?;
+        let buffer = format!("desk-chat-{}", pane.trim_start_matches('%'));
+        let mut child = self
+            .command()
+            .args(["load-buffer", "-b", &buffer, "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("tmux: {e}"))?;
+        child
+            .stdin
+            .take()
+            .ok_or("tmux: no stdin")?
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("tmux: {e}"))?;
+        let out = child.wait_with_output().map_err(|e| format!("tmux: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        if let Err(error) = self.ensure_chat_agent(&pane) {
+            let _ = self.run(&["delete-buffer", "-b", &buffer]);
+            return Err(error);
+        }
+        self.run(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &pane])?;
+        // Let the agent take the paste before Enter submits it.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        self.ensure_chat_agent(&pane)?;
+        self.run(&["send-keys", "-t", &pane, "Enter"]).map(|_| ())
+    }
+
+    /// Capture and answer the same immutable pane, serially with chat input.
+    pub fn answer_chat_permission(
+        &self,
+        slug: &str,
+        key: &str,
+        verify: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let pane = self.pane_id(slug)?;
+        let lock = self.pane_lock(&pane);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.ensure_chat_agent(&pane)?;
+        let screen = self.run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", "-60"])?;
+        verify(&screen)?;
+        self.ensure_chat_agent(&pane)?;
+        self.run(&["send-keys", "-t", &pane, key]).map(|_| ())
+    }
+
+    /// One named tmux key (`Enter`, `Escape`, ...) sent to the pinned pane.
+    pub fn send_key(&self, slug: &str, key: &str) -> Result<(), String> {
+        let pane = self.pane_id(slug)?;
+        let lock = self.pane_lock(&pane);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.run(&["send-keys", "-t", &pane, key]).map(|_| ())
+    }
+
+    pub fn kill_session(&self, slug: &str) -> Result<(), String> {
+        self.run(&["kill-session", "-t", &format!("={slug}")])
+            .map(|_| ())
+    }
+}
+
+pub fn parse_sessions(out: &str) -> Vec<SessionInfo> {
+    out.lines()
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            let slug = f.next()?.to_string();
+            let desk_path = f.next().unwrap_or_default();
+            let session_path = f.next().unwrap_or_default();
+            let agent = f.next().unwrap_or_default();
+            let instance = f.next().unwrap_or_default().parse().unwrap_or(0);
+            let account = f.next().unwrap_or_default();
+            if slug.is_empty() {
+                return None;
+            }
+            let path = if desk_path.is_empty() {
+                session_path
+            } else {
+                desk_path
+            };
+            Some(SessionInfo {
+                slug,
+                path: path.to_string(),
+                agent: if agent.is_empty() { "claude" } else { agent }.to_string(),
+                instance,
+                account: account.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Which agent and sub-session a session name was made for, if any.
+pub fn origin_of<'a>(slug: &str, path: &Path, agents: &'a [String]) -> Option<(&'a str, u32)> {
+    agents.iter().find_map(|a| {
+        (0..=64)
+            .find(|&n| session_slug(path, a, n) == slug)
+            .map(|n| (a.as_str(), n))
+    })
+}
+
+/// Stable tmux-safe session name: sanitized folder name + 8 hex chars of a
+/// hash of the full path (two `app` folders in different places do not clash;
+/// `open_session` still checks the path, so a hash collision cannot mix them up).
+pub fn slug(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let clean = sanitize(&name);
+    let clean = if clean.is_empty() { "project" } else { &clean };
+    format!(
+        "{clean}-{:08x}",
+        fnv1a(path.display().to_string().as_bytes()) as u32
+    )
+}
+
+/// Session name for a project + agent + sub-session. The main Claude session
+/// keeps the plain `slug(path)` so sessions from earlier versions still match.
+pub fn session_slug(path: &Path, agent: &str, instance: u32) -> String {
+    if agent == "claude" && instance == 0 {
+        return slug(path);
+    }
+    let base = slug(path);
+    let name = base.rsplit_once('-').map_or(base.as_str(), |(n, _)| n);
+    let agent = sanitize(agent);
+    let n = if instance > 0 {
+        instance.to_string()
+    } else {
+        String::new()
+    };
+    let key = format!("{}\0{agent}\0{instance}", path.display());
+    format!("{name}-{agent}{n}-{:08x}", fnv1a(key.as_bytes()) as u32)
+}
+
+/// Session name for a project + agent + sub-session + effective account.
+/// Keeps `session_slug(path, agent, instance)` for unset or built-in
+/// (`{agent}-default`) accounts so existing default-account sessions still match.
+pub fn session_slug_for_account(
+    path: &Path,
+    agent: &str,
+    instance: u32,
+    account: Option<&str>,
+) -> String {
+    let Some(account) = account.filter(|a| !a.is_empty()) else {
+        return session_slug(path, agent, instance);
+    };
+    let agent_clean = sanitize(agent);
+    let builtin = format!("{agent_clean}-default");
+    if account == builtin {
+        return session_slug(path, agent, instance);
+    }
+    let base = slug(path);
+    let name = base.rsplit_once('-').map_or(base.as_str(), |(n, _)| n);
+    let acct_clean = sanitize(account);
+    let prefix = format!("{agent_clean}-");
+    let stripped = acct_clean
+        .strip_prefix(&prefix)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(if acct_clean.is_empty() {
+            "account"
+        } else {
+            &acct_clean
+        });
+    let n = if instance > 0 {
+        instance.to_string()
+    } else {
+        String::new()
+    };
+    let key = format!("{}\0{agent_clean}\0{instance}\0{account}", path.display());
+    format!("{name}-{agent_clean}{n}-{stripped}-{:08x}", fnv1a(key.as_bytes()) as u32)
+}
+
+/// True when `info` matches the expected account-qualified session slug and metadata.
+pub fn matches_session_identity(
+    info: &SessionInfo,
+    path: &str,
+    agent: &str,
+    instance: u32,
+    expected_slug: &str,
+) -> bool {
+    info.slug == expected_slug
+        && info.path == path
+        && info.agent == agent
+        && info.instance == instance
+}
+
+/// Classic sessions have older slugs. Reuse by exact identity, including account.
+/// An empty tag denotes the builtin account only, never a chosen external account.
+pub fn existing_session<'a>(
+    sessions: &'a [SessionInfo],
+    path: &str,
+    agent: &str,
+    instance: u32,
+    expected_slug: &str,
+    account: &str,
+) -> Option<&'a SessionInfo> {
+    let builtin = format!("{agent}-default");
+    let default_account = account.is_empty() || account == builtin;
+    let account_matches = |s: &SessionInfo| {
+        s.account == account || (default_account && s.account.is_empty())
+    };
+    sessions
+        .iter()
+        .find(|s| matches_session_identity(s, path, agent, instance, expected_slug) && account_matches(s))
+        .or_else(|| {
+            // Classic Desk used a different slug even for external accounts.
+            // Reuse only the exact path/agent/instance/account identity.
+            sessions.iter().find(|s| {
+                s.path == path && s.agent == agent && s.instance == instance && account_matches(s)
+            })
+        })
+}
+
+fn sanitize(s: &str) -> String {
+    let mut clean = String::new();
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            clean.push(c);
+        } else if !clean.ends_with('-') {
+            clean.push('-');
+        }
+    }
+    clean.trim_matches('-').to_string()
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The foreground command tmux reports for a running Claude Code. The native
+/// CLI names its process after its version (for example `2.1.353`), older
+/// installs show `claude`. A shell or any other program is not Claude.
+fn is_claude_process_name(name: &str) -> bool {
+    if name == "claude" {
+        return true;
+    }
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn claude_process_names_include_the_native_version_title() {
+        assert!(super::is_claude_process_name("claude"));
+        assert!(super::is_claude_process_name("2.1.353"));
+        for other in ["zsh", "-zsh", "bash", "sh", "fish", "node", "vim", "2.1", "2.1.x", "1..2", ""] {
+            assert!(!super::is_claude_process_name(other), "{other}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn chat_fixture() -> (tempfile::TempDir, Tmux) {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux-fixture");
+        fs::write(&bin, r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+case "$*" in
+  *'#{pane_id}'*) echo '%42'; exit;;
+  *'#{pane_current_command}'*) cat foreground; exit;;
+esac
+printf '%s\n' "$*" >> log
+case "$*" in
+  *'load-buffer'*) cat >/dev/null;;
+  *'paste-buffer'*) if test -f exit-on-paste; then echo zsh > foreground; fi;;
+esac
+"#).unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let tmux = Tmux::new(dir.path(), bin).unwrap();
+        (dir, tmux)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_paste_refuses_a_finished_agent_before_any_terminal_input() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "zsh\n").unwrap();
+        assert!(tmux.paste_text("unit", "hello from chat").is_err());
+        assert!(!dir.path().join("log").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_paste_rechecks_the_foreground_before_submitting() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        std::fs::write(dir.path().join("exit-on-paste"), "").unwrap();
+        assert!(tmux.paste_text("unit", "hello from chat").is_err());
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert!(log.contains("paste-buffer"));
+        assert!(!log.contains("send-keys"), "an exited CLI must not submit to its shell");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_permission_never_sends_a_key_when_verification_fails() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        let result = tmux.answer_chat_permission("unit", "Enter", |_| Err("expired".into()));
+        assert_eq!(result, Err("expired".into()));
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert!(log.contains("capture-pane"));
+        assert!(!log.contains("send-keys"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_paste_submits_once_to_a_confirmed_claude_process() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        tmux.paste_text("unit", "hello from chat").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.contains("send-keys") && line.ends_with("Enter")).count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review_same_pane_requests_keep_their_own_enter() {
+        use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux");
+        fs::write(
+            &bin,
+            r#"#!/bin/sh
+    cd "$(dirname "$0")" || exit 1
+    shift 5
+    if [ "$1" = display-message ]; then echo '%42'; exit; fi
+    printf '%s\n' "$*" >> log
+    for last; do :; done
+    if [ "$last" = first ]; then
+      touch ready
+      sleep 0.3
+    fi
+    "#,
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let t = Tmux::new(dir.path(), bin).unwrap();
+        let first = t.clone();
+        let a = std::thread::spawn(move || first.send_text("unit", "first"));
+        for _ in 0..200 {
+            if dir.path().join("ready").exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(dir.path().join("ready").exists());
+        t.send_text("unit", "second").unwrap();
+        a.join().unwrap().unwrap();
+        let log = fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(
+            log.lines()
+                .map(|l| l.split_whitespace().last().unwrap())
+                .collect::<Vec<_>>(),
+            ["first", "Enter", "second", "Enter"]
+        );
+        assert!(log.lines().all(|l| l.contains("-t %42 ")), "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_pane_id_is_rejected_before_sending_keys() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux");
+        fs::write(
+            &bin,
+            r#"#!/bin/sh
+    cd "$(dirname "$0")" || exit 1
+    shift 5
+    if [ "$1" = display-message ]; then echo 'not-a-pane'; exit; fi
+    printf '%s\n' "$*" >> log
+    "#,
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let t = Tmux::new(dir.path(), bin).unwrap();
+        assert!(t.send_text("unit", "hello").is_err());
+        assert!(t.send_key("unit", "Enter").is_err());
+        assert!(t.capture("unit", 20).is_err());
+        assert!(!dir.path().join("log").exists());
+    }
+
+    use super::*;
+
+    #[test]
+    fn slug_is_tmux_safe_and_stable() {
+        let s = slug(Path::new("/Users/k/Documents/projects/acme.crm v2"));
+        assert!(s.starts_with("acme-crm-v2-"), "{s}");
+        assert_eq!(s.len(), "acme-crm-v2-".len() + 8);
+        assert!(s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        assert_eq!(s, slug(Path::new("/Users/k/Documents/projects/acme.crm v2")));
+    }
+
+    #[test]
+    fn pane_target_uses_exact_session_qualifier() {
+        assert_eq!(Tmux::pane_target("app-1234"), "=app-1234:");
+    }
+
+    #[test]
+    fn right_click_bindings_are_picked_from_list_keys() {
+        let keys = "bind-key -T root MouseDown1Pane select-pane -t = \\; send-keys -M
+bind-key -T root MouseDown3Pane            if-shell -F -t = \"#{mouse_any_flag}\" { display-menu x }
+bind-key -T root M-MouseDown3Status        display-menu -T y
+bind-key -T root WheelUpPane               send-keys -M
+";
+        assert_eq!(
+            right_click_bindings(keys),
+            "bind-key -T root MouseDown3Pane            if-shell -F -t = \"#{mouse_any_flag}\" { display-menu -O x }
+bind-key -T root M-MouseDown3Status        display-menu -O -T y
+"
+        );
+    }
+
+    #[test]
+    fn same_name_different_path_differs() {
+        assert_ne!(slug(Path::new("/a/app")), slug(Path::new("/b/app")));
+        // Collided with the old 16-bit suffix.
+        assert_ne!(
+            slug(Path::new("/projects/498/app")),
+            slug(Path::new("/projects/784/app"))
+        );
+    }
+
+    #[test]
+    fn session_slugs_per_agent_and_instance() {
+        let p = Path::new("/Users/k/acme-crm");
+        assert_eq!(session_slug(p, "claude", 0), slug(p));
+        let codex = session_slug(p, "codex", 0);
+        let sub = session_slug(p, "claude", 1);
+        assert!(codex.starts_with("acme-crm-codex-"), "{codex}");
+        assert!(sub.starts_with("acme-crm-claude1-"), "{sub}");
+        assert_ne!(codex, sub);
+        assert_ne!(session_slug(p, "codex", 1), codex);
+        assert!(codex.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+    }
+
+    #[test]
+    fn session_identity_distinguishes_accounts_and_preserves_builtin_slug() {
+        let p = Path::new("/Users/k/acme-crm");
+        let path_s = p.display().to_string();
+        assert_eq!(
+            session_slug_for_account(p, "claude", 0, None),
+            session_slug(p, "claude", 0)
+        );
+        assert_eq!(
+            session_slug_for_account(p, "claude", 0, Some("claude-default")),
+            session_slug(p, "claude", 0)
+        );
+        let slug_a = session_slug_for_account(p, "claude", 0, Some("claude-work"));
+        let slug_b = session_slug_for_account(p, "claude", 0, Some("claude-personal"));
+        assert_ne!(slug_a, slug_b);
+        assert_ne!(slug_a, session_slug(p, "claude", 0));
+        assert!(slug_a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        assert!(slug_b.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+
+        let session_a = SessionInfo {
+            slug: slug_a.clone(),
+            path: path_s.clone(),
+            agent: "claude".into(),
+            instance: 0,
+            account: "claude-work".into(),
+        };
+        assert!(matches_session_identity(&session_a, &path_s, "claude", 0, &slug_a));
+        assert!(!matches_session_identity(&session_a, &path_s, "claude", 0, &slug_b));
+    }
+
+    #[test]
+    fn slug_of_weird_name() {
+        assert!(slug(Path::new("/x/...")).starts_with("project-"));
+    }
+
+    #[test]
+    fn parses_list_sessions() {
+        let out = "acme-crm-1a2b\t/Users/k/acme-crm\t/Users/k/acme-crm\tcodex\t2\tcodex-work\n\
+                   old-0000\t\t/Users/k/old\n\n";
+        let s = parse_sessions(out);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].path, "/Users/k/acme-crm");
+        assert_eq!(s[0].agent, "codex");
+        assert_eq!(s[0].instance, 2);
+        assert_eq!(s[0].account, "codex-work");
+        assert_eq!(s[1].path, "/Users/k/old");
+        assert_eq!(s[1].agent, "claude");
+        assert_eq!(s[1].instance, 0);
+        assert_eq!(s[1].account, "");
+    }
+
+    #[test]
+    fn quotes_for_shell() {
+        assert_eq!(shell_quote("/a b/c'd"), r"'/a b/c'\''d'");
+    }
+
+    #[test]
+    fn recovers_agent_and_instance_from_the_name() {
+        let p = Path::new("/Users/x/projects/shop");
+        let agents = vec!["claude".to_string(), "codex".to_string()];
+        let codex = session_slug(p, "codex", 0);
+        let sub = session_slug(p, "claude", 2);
+        assert_eq!(origin_of(&codex, p, &agents), Some(("codex", 0)));
+        assert_eq!(origin_of(&sub, p, &agents), Some(("claude", 2)));
+        assert_eq!(origin_of("shop-08c5", p, &agents), None);
+    }
+
+    #[test]
+    fn bundled_tmux_is_copied_once_and_replaced_when_it_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bundled = tmp.path().join("tmux");
+        std::fs::write(&bundled, "v1").unwrap();
+        let support = tmp.path().join("support");
+        let copy = install_copy(&bundled, &support).unwrap();
+        assert_eq!(copy, crate::env::runtime_dir(&support).join("bin/tmux"));
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "v1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        let first = std::fs::metadata(&copy).unwrap().modified().unwrap();
+        install_copy(&bundled, &support).unwrap();
+        assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), first);
+        std::fs::write(&bundled, "v2").unwrap();
+        install_copy(&bundled, &support).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "v2");
+        assert!(install_copy(&tmp.path().join("none"), &support).is_none());
+    }
+
+    /// Same stable startup policy, but never talk to the user's Desk socket.
+    #[cfg(unix)]
+    #[test]
+    fn legacy_session_survives_startup_and_shutdown_on_private_socket() {
+        use std::fs;
+        let temp = tempfile::tempdir().unwrap();
+        let support = temp.path();
+        let old_files = [
+            ("tmux.conf", "set -g status on\n"),
+            ("desk-hook.sh", "#!/bin/sh\n# classic hook\n"),
+            ("desk-statusline.sh", "#!/bin/sh\n# classic status line\n"),
+            ("claude-hooks.json", "{}\n"),
+            ("layout.json", r#"{"titles":{"/sample":"Legacy tile"}}"#),
+        ];
+        for (name, value) in old_files {
+            fs::write(support.join(name), value).unwrap();
+        }
+        let old_bin = support.join("bin/tmux");
+        fs::create_dir(old_bin.parent().unwrap()).unwrap();
+        fs::write(&old_bin, b"old bundle").unwrap();
+        let fixture_bundle = support.join("fixture-tmux");
+        fs::write(&fixture_bundle, b"new bundle").unwrap();
+        assert_ne!(install_copy(&fixture_bundle, support).unwrap(), old_bin);
+        assert_eq!(fs::read(old_bin).unwrap(), b"old bundle");
+
+        let socket = format!("desk-parity-{}-{}", std::process::id(), support.file_name().unwrap().to_string_lossy());
+        let client = Tmux { socket, ..Tmux::new(support, "tmux".into()).unwrap() };
+        struct OwnedServer(Tmux);
+        impl Drop for OwnedServer {
+            fn drop(&mut self) {
+                let _ = self.0.run(&["kill-server"]);
+            }
+        }
+        let server = OwnedServer(client);
+        let slug = "classic-agent-legacy-name";
+        let target = format!("={slug}:");
+        let project = support.to_str().unwrap();
+        server.0.run(&["new-session", "-d", "-s", slug, "-c", project, "/bin/sleep", "60"]).unwrap();
+        server.0.tag(slug, project, "claude", 0, "").unwrap();
+        server.0.run(&["set-option", "-g", "status", "on"]).unwrap();
+        let fingerprint = || server.0.run(&[
+            "display-message", "-t", &target, "-p", "#{pid}/#{session_id}/#{pane_id}/#{pane_pid}",
+        ]).unwrap();
+        let before = fingerprint();
+
+        let backend = crate::backend::Backend::Tmux {
+            tmux: server.0.clone(),
+            ptys: crate::pty::PtyManager::default(),
+        };
+        backend.prepare_startup(&["claude".into()], false, true);
+        let layout = crate::layout::load_for_startup(support).unwrap();
+        assert_eq!(layout.titles["/sample"], "Legacy tile");
+        let hooks = crate::hooks::install(support).unwrap();
+        assert_ne!(hooks.settings, support.join("claude-hooks.json"));
+        assert_eq!(hooks.state_dir, support.join("state"));
+        let live = backend.list();
+        let expected = session_slug(support, "claude", 0);
+        assert_ne!(expected, slug);
+        assert_eq!(existing_session(&live, project, "claude", 0, &expected, "claude-default").unwrap().slug, slug);
+        assert!(existing_session(&live, project, "claude", 0, &expected, "claude-work").is_none());
+        assert_eq!(live.len(), 1);
+        assert_eq!(fingerprint(), before);
+        assert_eq!(server.0.run(&["show-options", "-gv", "status"]).unwrap().trim(), "on");
+        let crate::backend::Backend::Tmux { tmux, ptys } = &backend else { unreachable!() };
+        let (detached, exit) = std::sync::mpsc::channel();
+        ptys.attach_client(tmux, slug, 80, 24, |_| true, move |_, id| {
+            let _ = detached.send(id);
+        }).unwrap();
+        let started = std::time::Instant::now();
+        while server.0.run(&["list-clients", "-F", "#{session_name}"]).unwrap().trim() != slug {
+            assert!(started.elapsed().as_secs() < 3, "the PTY never attached to the existing session");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        backend.shutdown();
+        assert_eq!(exit.recv_timeout(std::time::Duration::from_secs(3)).unwrap(), slug);
+        assert_eq!(fingerprint(), before);
+        assert_eq!(backend.list(), live);
+        for (name, value) in old_files {
+            assert_eq!(fs::read_to_string(support.join(name)).unwrap(), value, "{name}");
+        }
+    }
+
+    /// Real tmux on a throwaway socket: a new session must come back tagged
+    /// (tmux 3.6 rejects `set-option -t =name`, which left every session untagged).
+    #[test]
+    fn new_sessions_are_tagged_and_untagged_ones_repaired() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            eprintln!("tmux not installed; skipped");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let t = Tmux {
+            socket: format!("desk-test-{}", std::process::id()),
+            ..Tmux::new(tmp.path(), "tmux".into()).unwrap()
+        };
+        let dir = tmp.path().canonicalize().unwrap();
+        let slug = session_slug(&dir, "codex", 1);
+        t.new_session(&slug, &dir, "sleep 60", &[], "codex", 1, "codex-work")
+            .unwrap();
+        let want = SessionInfo {
+            slug: slug.clone(),
+            path: dir.display().to_string(),
+            agent: "codex".into(),
+            instance: 1,
+            account: "codex-work".into(),
+        };
+        assert_eq!(t.list_sessions(), vec![want.clone()]);
+
+        for k in ["@desk_path", "@desk_agent", "@desk_instance"] {
+            t.run(&["set-option", "-u", "-t", &format!("={slug}:"), k])
+                .unwrap();
+        }
+        assert_eq!(
+            t.list_sessions()[0].agent,
+            "claude",
+            "untagged reads as claude"
+        );
+        t.retag_untagged(&["claude".into(), "codex".into()]);
+        assert_eq!(t.list_sessions(), vec![want]);
+
+        // Two accounts of the same agent stay distinct and report their account.
+        let acct_a = session_slug_for_account(&dir, "claude", 1, Some("claude-work"));
+        let acct_b = session_slug_for_account(&dir, "claude", 1, Some("claude-personal"));
+        assert_ne!(acct_a, acct_b);
+        t.new_session(&acct_a, &dir, "sleep 60", &[], "claude", 1, "claude-work")
+            .unwrap();
+        t.new_session(&acct_b, &dir, "sleep 60", &[], "claude", 1, "claude-personal")
+            .unwrap();
+        let listed = t.list_sessions();
+        assert_eq!(
+            listed.iter().find(|s| s.slug == acct_a).map(|s| s.account.as_str()),
+            Some("claude-work")
+        );
+        assert_eq!(
+            listed.iter().find(|s| s.slug == acct_b).map(|s| s.account.as_str()),
+            Some("claude-personal")
+        );
+
+        // A server started by `pnpm tauri dev` keeps the script's variables.
+        for (k, v) in [
+            ("npm_command", "run-script"),
+            ("COREPACK_ROOT", "/x"),
+            ("KEEP_ME", "1"),
+        ] {
+            t.run(&["set-environment", "-g", k, v]).unwrap();
+        }
+        t.clean_global_env();
+        let env = t.run(&["show-environment", "-g"]).unwrap();
+        assert!(
+            !env.contains("COREPACK_ROOT=") && !env.contains("npm_command="),
+            "{env}"
+        );
+        assert!(env.contains("KEEP_ME=1"));
+
+        // Right click: tmux's menu is gone, also from a server started before.
+        let right_click = |t: &Tmux| t.run(&["list-keys", "-T", "root"]).unwrap();
+        assert!(!right_click(&t).contains("display-menu"), "{}", right_click(&t));
+        t.run(&["unbind", "-n", "MouseDown3Pane"]).unwrap();
+        t.run(&["bind", "-n", "MouseDown3Pane", "display-menu", "x", "", ""]).unwrap();
+        t.reload_config(false);
+        assert!(!right_click(&t).contains("display-menu"), "{}", right_click(&t));
+        // ...and comes back when turned on in Options, then goes again.
+        t.reload_config(true);
+        assert!(right_click(&t).contains("Horizontal Split"), "{}", right_click(&t));
+        assert!(!right_click(&t).contains("display-menu -T"), "{}", right_click(&t));
+        t.reload_config(false);
+        assert!(!right_click(&t).contains("display-menu"), "{}", right_click(&t));
+        // Remote pane commands (`capture`, `send_text`, `send_key`) need `={slug}:`.
+        let io_slug = session_slug(&dir, "shell", 2);
+        t.new_session(
+            &io_slug,
+            &dir,
+            r#"printf 'ready\n'; IFS= read -r line; printf 'GOT:%s\n' "$line"; IFS= read -r k; printf 'AFTER_ENTER\n'; sleep 60"#,
+            &[],
+            "shell",
+            2,
+            "",
+        )
+        .unwrap();
+        let wait_for = |needle: &str| {
+            let mut out = String::new();
+            for _ in 0..40 {
+                out = t.capture(&io_slug, 50).unwrap();
+                if out.contains(needle) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            panic!("timed out waiting for {needle:?}; captured: {out:?}");
+        };
+        wait_for("ready");
+        t.send_text(&io_slug, "hello-remote").unwrap();
+        wait_for("GOT:hello-remote");
+        t.send_key(&io_slug, "Escape").unwrap();
+        t.send_key(&io_slug, "Enter").unwrap();
+        wait_for("AFTER_ENTER");
+
+        let _ = t.run(&["kill-server"]);
+    }
+}

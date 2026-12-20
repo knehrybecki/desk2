@@ -1,0 +1,178 @@
+<div class="scr stage-bg skills" style="overflow:hidden" onKeyDown="{{escape}}">
+<div class="grow" style="overflow:auto;min-height:0">
+<div class="page">
+  <header class="page-head" style="align-items:center">
+    <div class="stack" style="gap:6px">
+      <div class="hero-title">Skille i MCP</div>
+      <div class="row muted" style="gap:6px"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude Code<span class="subtle">·</span><span class="mono caption">~/.claude</span></div>
+    </div>
+    <div class="stack" style="gap:6px;align-items:flex-end">
+      <button class="btn-primary" onClick="{{sync}}" disabled="{{syncing}}">
+        <svg class="{{spin}}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6"/></svg>{{syncLabel}}
+      </button>
+      <span class="caption muted" role="status">Ostatnia synchronizacja: {{lastSync}}</span>
+    </div>
+  </header>
+  <div class="kpis stagger" aria-label="Podsumowanie integracji">
+    <sc-for list="{{metrics}}" as="metric" hint-placeholder-count="3">
+      <div class="sk-metric">
+        <div class="sk-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{metric.icon}}"/></svg></div>
+        <div><b class="big-num pop-in">{{metric.value}}</b><span>{{metric.name}}</span></div>
+      </div>
+    </sc-for>
+    <div class="sk-metric">
+      <div class="sk-icon" style="color:var(--emerald);background:var(--diff-add-bg)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg></div>
+      <div><b class="sk-lock">Sekrety w pęku kluczy</b><span class="row" style="gap:5px"><i class="dot dot--emerald"></i>Na tym urządzeniu</span></div>
+    </div>
+  </div>
+  <div class="between wrap sk-bar">
+    <div class="tabs">
+      <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="3"><button class="row" aria-pressed="{{tab.selected}}" onClick="{{tab.show}}">{{tab.name}}<span class="sk-count">{{tab.count}}</span></button></sc-for>
+    </div>
+    <sc-if value="{{showSkills}}" hint-placeholder-val="{{true}}">
+      <label class="row surface sk-search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--fg-muted)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <input type="search" aria-label="Szukaj skilla lub ścieżki" placeholder="Szukaj skilla lub ścieżki…" value="{{query}}" onChange="{{search}}">
+        <sc-if value="{{filtering}}" hint-placeholder-val="{{false}}"><span class="mono caption muted" role="status">{{found}}</span></sc-if>
+      </label>
+    </sc-if>
+    <sc-if value="{{showServers}}" hint-placeholder-val="{{false}}"><button class="btn-ghost sk-add" onClick="{{openAdd}}">+ Dodaj serwer MCP</button></sc-if>
+  </div>
+  <sc-if value="{{showSkills}}" hint-placeholder-val="{{true}}">
+    <div class="row muted" style="line-height:18px">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
+      <span>Skille czytane natywnie z <span class="mono">SKILL.md</span> tam, gdzie agent to umie; Grok i API dostają je przez wstrzyknięcie.</span>
+    </div>
+    <div class="surface sk-table">
+      <table class="matrix" aria-label="Skille udostępnione agentom">
+        <thead>
+          <tr>
+            <th style="width:19%">Skill</th>
+            <th style="width:21%">Źródło</th>
+            <th style="width:9%"><span class="row"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude</span></th>
+            <sc-for list="{{agents}}" as="a" hint-placeholder-count="4"><th style="width:{{a.width}}%"><span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span></th></sc-for>
+            <th style="width:18%">Tryb przekazania</th>
+          </tr>
+        </thead>
+        <tbody class="stagger">
+          <sc-for list="{{rows}}" as="row" hint-placeholder-count="9">
+            <tr>
+              <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div></td>
+              <td class="mono muted sk-path" title="{{row.path}}">{{row.source}}</td>
+              <td class="sk-access"><span class="t-emerald row" style="justify-content:center;gap:6px"><i class="dot dot--emerald"></i>Natywnie</span></td>
+              <sc-for list="{{row.access}}" as="a" hint-placeholder-count="4"><td class="sk-access"><button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.label}}" onClick="{{a.toggle}}"></button></td></sc-for>
+              <td>
+                <select class="field" aria-label="{{row.modeLabel}}" title="{{row.mode}}" value="{{row.mode}}" onChange="{{row.changeMode}}">
+                  <sc-for list="{{modes}}" as="mode" hint-placeholder-count="3"><option value="{{mode}}">{{mode}}</option></sc-for>
+                </select>
+              </td>
+            </tr>
+          </sc-for>
+        </tbody>
+      </table>
+      <sc-if value="{{none}}" hint-placeholder-val="{{false}}"><div class="stack" style="align-items:center;padding:46px"><div class="section">Brak pasujących skilli</div><button class="btn-ghost btn-sm" onClick="{{clear}}">Wyczyść wyszukiwanie</button></div></sc-if>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{showServers}}" hint-placeholder-val="{{false}}">
+    <div class="sk-grid stagger">
+      <sc-for list="{{servers}}" as="server" hint-placeholder-count="6">
+        <article class="surface card stack sk-box {{server.effect}}">
+          <div class="between" style="gap:8px">
+            <div class="row grow" style="gap:11px">
+              <div class="sk-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{server.icon}}"/></svg></div>
+              <div class="grow"><div class="section">{{server.name}}</div><div class="caption muted" style="margin-top:3px;overflow-wrap:anywhere">{{server.detail}}</div></div>
+            </div>
+            <span class="badge {{server.badge}}"><span class="dot {{server.dot}}"></span>{{server.status}}</span>
+          </div>
+          <div class="sk-agents" role="group" aria-label="{{server.accessLabel}}">
+            <sc-for list="{{server.access}}" as="a" hint-placeholder-count="5">
+              <div class="between">
+                <span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span>
+                <button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" onClick="{{a.toggle}}"></button>
+              </div>
+            </sc-for>
+          </div>
+          <div class="between" style="margin-top:auto">
+            <button class="btn-ghost btn-sm" disabled="{{server.testing}}" onClick="{{server.test}}">Testuj połączenie</button>
+            <div class="row" role="status">
+              <sc-if value="{{server.testing}}" hint-placeholder-val="{{false}}"><span class="thinking caption">Sprawdzam</span><span class="typing"><i></i><i></i><i></i></span></sc-if>
+              <sc-if value="{{server.tested}}" hint-placeholder-val="{{false}}"><span class="mono caption t-emerald">✓ {{server.latency}} ms</span></sc-if>
+              <sc-if value="{{server.idle}}" hint-placeholder-val="{{true}}"><span class="mono caption muted">{{server.transport}}</span></sc-if>
+            </div>
+          </div>
+        </article>
+      </sc-for>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{showPlugins}}" hint-placeholder-val="{{false}}">
+    <sc-if value="{{pluginsEmpty}}"><div class="surface card panel muted">{{nativePlugins}}</div></sc-if>
+    <div class="sk-grid stagger">
+      <sc-for list="{{plugins}}" as="p" hint-placeholder-count="5">
+        <article class="surface card stack sk-plugin">
+          <div class="row" style="gap:13px">
+            <div class="sk-icon" style="width:42px;height:42px;color:{{p.color}}"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{p.icon}}"/></svg></div>
+            <div><div class="section">{{p.name}}</div><span class="caption muted">{{p.kind}}</span></div>
+          </div>
+          <div class="muted" style="font-size:13px;line-height:20px">{{p.summary}}</div>
+          <div class="row" style="margin-top:auto"><button class="btn-ghost btn-sm" aria-pressed="{{p.on}}" title="{{p.action}}" onClick="{{p.toggle}}"><sc-if value="{{p.on}}" hint-placeholder-val="{{false}}">✓ </sc-if>{{p.label}}</button></div>
+        </article>
+      </sc-for>
+    </div>
+  </sc-if>
+</div>
+</div>
+
+<sc-if value="{{drawer}}" hint-placeholder-val="{{false}}">
+  <div class="scrim sk-overlay" style="justify-content:flex-end">
+    <button class="sk-back" aria-label="Zamknij podgląd" onClick="{{close}}"></button>
+    <aside class="glass dialog sk-drawer" role="dialog" aria-modal="true" aria-label="Podgląd SKILL.md">
+      <header class="between" style="border-bottom:1px solid var(--hairline)">
+        <span class="row mono"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8m-8 4h5"/></svg>SKILL.md</span>
+        <button class="icon-btn" onClick="{{close}}" aria-label="Zamknij podgląd">✕</button>
+      </header>
+      <div class="grow" style="min-height:0;overflow:auto">
+        <article class="doc">
+          <div class="mono caption muted" style="overflow-wrap:anywhere;margin-bottom:18px">{{active.path}}</div>
+          <h1>{{active.name}}</h1>
+          <p>{{active.summary}}</p>
+          <h2>Jak pracować</h2>
+          <ul><sc-if value="{{active.first}}"><li>{{active.first}}</li></sc-if><sc-if value="{{active.second}}"><li>{{active.second}}</li></sc-if></ul>
+          <sc-if value="{{active.scripts}}" hint-placeholder-val="{{false}}"><h2>Skrypt</h2><code>{{active.scripts}}</code></sc-if>
+          <h2>Udostępniono</h2>
+          <div class="row wrap"><span class="row"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude</span><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span></sc-for></div>
+          <h2>Tryb przekazania</h2><p>{{active.mode}}</p>
+          <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
+        </article>
+      </div>
+      <footer style="border-top:1px solid var(--hairline)"><button class="btn-primary" style="width:100%" onClick="{{openEditor}}">Otwórz w edytorze ↗</button></footer>
+    </aside>
+  </div>
+</sc-if>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{false}}">
+  <div class="scrim sk-overlay">
+    <button class="sk-back" aria-label="Anuluj dodawanie serwera" onClick="{{close}}"></button>
+    <section class="dialog glass" role="dialog" aria-modal="true" aria-label="Dodaj serwer MCP">
+      <div class="between"><div class="heading">Dodaj serwer MCP</div><button class="icon-btn" aria-label="Zamknij" onClick="{{close}}">✕</button></div>
+      <label class="lbl">Nazwa<input class="field" autoFocus="{{true}}" placeholder="CRM lokalny" value="{{form.name}}" onChange="{{typeName}}"></label>
+      <label class="lbl">Polecenie lub URL<input class="field mono" placeholder="npx serwer-mcp" value="{{form.command}}" onChange="{{typeCommand}}"></label>
+      <div class="between"><span class="ui-strong">Zmienne środowiskowe</span><button class="btn-ghost btn-sm" onClick="{{addKey}}">+ Dodaj klucz</button></div>
+      <div class="stack" style="gap:8px">
+        <sc-for list="{{keys}}" as="k" hint-placeholder-count="1">
+          <div class="sk-env" key="{{k.id}}">
+            <input class="field mono" aria-label="{{k.label}}" placeholder="API_KEY" value="{{k.name}}" onChange="{{k.change}}" autoComplete="off">
+            <input class="field mono" type="password" aria-label="{{k.secret}}" placeholder="Wartość" autoComplete="new-password">
+            <button class="icon-btn" aria-label="{{k.removeLabel}}" onClick="{{k.remove}}">✕</button>
+          </div>
+        </sc-for>
+        <span class="caption muted">W tym prototypie użyj przykładowych wartości. Sekrety nie zostaną zapisane.</span>
+      </div>
+      <sc-if value="{{error}}" hint-placeholder-val="{{false}}"><div class="t-rose" role="alert">{{error}}</div></sc-if>
+      <div class="row" style="justify-content:flex-end"><button class="btn-ghost" onClick="{{close}}">Anuluj</button><button class="btn-primary" onClick="{{addServer}}">Dodaj</button></div>
+    </section>
+  </div>
+</sc-if>
+<sc-if value="{{notice}}" hint-placeholder-val="{{false}}"><div class="notice toast surface" role="status"><div class="row">{{notice}}<button class="icon-btn" aria-label="Zamknij powiadomienie" onClick="{{dismiss}}">✕</button></div></div></sc-if>
+</div>

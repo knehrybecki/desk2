@@ -1,0 +1,377 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ChatEvent } from "@desk2/protocol";
+import { ChatStore, type ChatBackend } from "./chatStore";
+
+const backend = () => {
+  const calls: string[] = [];
+  const b: ChatBackend = {
+    start: vi.fn(async (id, agent, cwd, model, effort, perm, resume) => void calls.push(`start ${id} ${agent} ${model} ${effort} ${perm}${resume ? ` resume ${resume}` : ""}`)),
+    send: vi.fn(async (id, text) => void calls.push(`send ${id} ${text}`)),
+    interrupt: vi.fn(async (id) => void calls.push(`interrupt ${id}`)),
+    answer: vi.fn(async (id, rid, allow) => void calls.push(`answer ${id} ${rid} ${allow}`)),
+    close: vi.fn(async (id) => void calls.push(`close ${id}`)),
+  };
+  return { b, calls };
+};
+const ev = (id: string, e: Record<string, unknown>) => ({ chatId: id, ...e }) as ChatEvent;
+const mk = () => {
+  const { b, calls } = backend();
+  const s = new ChatStore(b, () => 1000);
+  const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p" });
+  return { s, id, calls, b };
+};
+
+describe("ChatStore", () => {
+  it("D11 an expired answer leaves the next permission available and the turn busy", async () => {
+    const { s, id, b } = mk();
+    vi.mocked(b.answer).mockRejectedValueOnce(new Error("expired"));
+    await s.send(id, "question");
+    for (const key of ["A", "B"]) s.handleEvent(ev(id, { type: "permission_request", id: key, tool: "Read", summary: "demo" }));
+    s.flush();
+    await s.answerPending(id, "A", false);
+    expect(s.get(id)!.chat.pending?.id).toBe("B");
+    expect(s.get(id)!.chat.busy).toBe(true);
+    expect(await s.answerPending(id, "B", true)).toBe(true);
+  });
+
+  it("never passes home or tools to an unscoped call or screen interpreter", async () => {
+    const { s, b } = mk();
+    for (const perm of ["read", "ask"] as const) {
+      const id = s.create({ cwd: "/Users/test", projectPath: null, projectName: "", perm });
+      await s.send(id, "question", perm === "ask" ? ["/desk/live/live-0000123456789012.png"] : []);
+      expect(b.start).toHaveBeenLastCalledWith(id, "claude", "", "opus", "high", "read", null);
+    }
+  });
+
+  it("starts the agent lazily with YOLO by default, then sends", async () => {
+    const { s, id, calls } = mk();
+    expect(calls).toEqual([]);
+    await s.send(id, "hej");
+    expect(calls).toEqual(["start c1 claude opus high yolo", "send c1 hej"]);
+    expect(s.get(id)!.meta.title).toBe("hej");
+    expect(s.get(id)!.chat.busy).toBe(true);
+  });
+
+  it("applies a burst of events in one notification (coalesced per frame)", async () => {
+    const { s, id } = mk();
+    await s.send(id, "x");
+    const seen = vi.fn();
+    s.subscribe(seen);
+    for (const w of ["a", "b", "c", "d"]) s.handleEvent(ev(id, { type: "text_delta", text: w }));
+    expect(seen).not.toHaveBeenCalled();
+    s.flush();
+    expect(seen).toHaveBeenCalledTimes(1);
+    const turn = s.get(id)!.chat.turns[1];
+    expect(turn.role === "agent" && turn.blocks[0]).toEqual({ kind: "text", text: "abcd" });
+  });
+
+  it("interrupt goes to the backend and the turn_end event closes the turn", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "x");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    await s.interrupt(id);
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: null, interrupted: true }));
+    s.flush();
+    expect(calls).toContain("interrupt c1");
+    expect(s.get(id)!.chat.busy).toBe(false);
+  });
+
+  it("answers a permission request and clears it", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "x");
+    s.handleEvent(ev(id, { type: "permission_request", id: "p1", tool: "Bash", summary: "ls" }));
+    s.flush();
+    expect(s.get(id)!.chat.pending?.id).toBe("p1");
+    await s.answer(id, "p1", true);
+    expect(calls).toContain("answer c1 p1 true");
+    expect(s.get(id)!.chat.pending).toBeNull();
+  });
+
+  const answered = async (s: ChatStore, id: string, session = "sess-1") => {
+    await s.send(id, "first");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: session, interrupted: false }));
+    s.flush();
+  };
+
+  it("shows a start failure inline", async () => {
+    const { s, id, b } = mk();
+    (b.start as ReturnType<typeof vi.fn>).mockRejectedValueOnce("claude not found");
+    await s.send(id, "x");
+    expect(s.get(id)!.chat.error).toBe("claude not found");
+    expect(s.get(id)!.chat.busy).toBe(false);
+  });
+
+  it("resumes the same agent session after a model, effort or permission change", async () => {
+    const { s, id, calls } = mk();
+    await answered(s, id);
+    s.configure(id, { perm: "ask" });
+    expect(calls).toContain("close c1");
+    expect(s.get(id)!.meta.started).toBe(false);
+    expect(s.get(id)!.chat.sessionId).toBe("sess-1");
+    expect("note" in s.get(id)!.meta).toBe(false);
+    await s.send(id, "second");
+    expect(calls).toContain("start c1 claude opus high ask resume sess-1");
+    await answered(s, id, "sess-2");
+    s.configure(id, { modelIdx: 1, effort: 0 }); // Opus -> Sonnet, still Claude
+    await s.send(id, "third");
+    expect(calls.at(-2)).toBe("start c1 claude sonnet low ask resume sess-2");
+  });
+
+  it("starts a fresh session when the agent or the folder changes", async () => {
+    const { s, id, calls } = mk();
+    await answered(s, id);
+    s.configure(id, { modelIdx: 2 }); // Claude -> Codex: the session id does not carry over
+    expect(s.get(id)!.chat.sessionId).toBeNull();
+    await s.send(id, "next");
+    expect(calls.at(-2)).toBe("start c1 codex gpt-6.3-astra high yolo");
+    const other = mk();
+    await answered(other.s, other.id);
+    other.s.configure(other.id, { cwd: "/elsewhere", projectPath: "/elsewhere" });
+    expect(other.s.get(other.id)!.chat.sessionId).toBeNull();
+  });
+
+  it("waits for the old process to close before the next one resumes its session", async () => {
+    const { s, id, calls, b } = mk();
+    await answered(s, id);
+    let release!: () => void;
+    b.close = vi.fn(() => new Promise<void>((r) => (release = () => (calls.push("closed"), r()))));
+    s.configure(id, { perm: "ask" });
+    const sending = s.send(id, "next");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.some((c) => c.startsWith("start c1 claude opus high ask"))).toBe(false);
+    release();
+    await sending;
+    expect(calls.indexOf("closed")).toBeLessThan(calls.findIndex((c) => c.startsWith("start c1 claude opus high ask")));
+  });
+
+  it("refuses to switch model, effort or permission while a turn runs", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "long task");
+    expect(s.get(id)!.chat.busy).toBe(true);
+    expect(s.configure(id, { modelIdx: 2 })).toBe(false);
+    expect(s.configure(id, { perm: "ask" })).toBe(false);
+    expect(calls.some((c) => c.startsWith("close"))).toBe(false);
+    expect(s.get(id)!.meta.modelIdx).toBe(0);
+    expect(s.get(id)!.meta.started).toBe(true);
+  });
+
+  it("ignores a late turn_end of the closed process: no Claude session id for Codex", async () => {
+    const { s, id, calls } = mk();
+    await answered(s, id, "claude-sess");
+    expect(s.configure(id, { modelIdx: 2 })).toBe(true); // Claude -> Codex
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "claude-sess", interrupted: true }));
+    s.flush();
+    expect(s.get(id)!.chat.sessionId).toBeNull();
+    await s.send(id, "next");
+    expect(calls.at(-2)).toBe("start c1 codex gpt-6.3-astra high yolo");
+  });
+
+  it("continues a recent or saved conversation with its first message", async () => {
+    const { b, calls } = backend();
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({ id: "r1", cwd: "/p", projectPath: "/p", projectName: "p", sessionId: "old-session", title: "Webhooki" });
+    expect(s.get(id)!.chat.sessionId).toBe("old-session");
+    await s.send(id, "dalej");
+    expect(calls).toEqual(["start r1 claude opus high yolo resume old-session", "send r1 dalej"]);
+    expect(s.get(id)!.meta.title).toBe("Webhooki");
+  });
+
+  it("answers a request only while it is still the pending one", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "x");
+    s.handleEvent(ev(id, { type: "permission_request", id: "p1", tool: "Bash", summary: "ls" }));
+    s.handleEvent(ev(id, { type: "permission_request", id: "p2", tool: "Edit", summary: "f" }));
+    s.flush();
+    expect(await s.answerPending(id, "p2", true)).toBe(false); // p1 is the displayed request
+    expect(await s.answerPending(id, "gone", true)).toBe(false);
+    expect(calls.filter((c) => c.startsWith("answer"))).toEqual([]);
+    expect(await s.answerPending(id, "p1", false)).toBe(true);
+    expect(calls).toContain("answer c1 p1 false");
+    expect(await s.answerPending(id, "p1", true)).toBe(false); // already answered
+    expect(calls.filter((c) => c.startsWith("answer"))).toHaveLength(1);
+  });
+
+  it("keeps the scope of an \"always\" rule next to the pending request", async () => {
+    const { s, id } = mk();
+    await s.send(id, "x");
+    s.handleEvent(ev(id, { type: "permission_request", id: "p1", tool: "Read", summary: "f", alwaysRule: "Read(README.md)" }));
+    s.handleEvent(ev(id, { type: "permission_request", id: "p2", tool: "Bash", summary: "ls" }));
+    s.flush();
+    expect(s.get(id)!.chat.pending).toMatchObject({ id: "p1", alwaysRule: "Read(README.md)" });
+    await s.answer(id, "p1", true);
+    expect(s.get(id)!.chat.pending).toMatchObject({ id: "p2" });
+    expect(s.get(id)!.chat.pending!.alwaysRule).toBeUndefined();
+  });
+
+  it("closing a thread while first chat_start is pending closes late backend and never sends attachment (D03)", async () => {
+    let releaseStart!: () => void;
+    const log: unknown[] = [];
+    const s = new ChatStore(
+      {
+        start: () => new Promise<void>((r) => (releaseStart = r)),
+        send: async (...args) => void log.push(["sent", ...args]),
+        interrupt: async () => {},
+        answer: async () => {},
+        close: async () => void log.push("closed"),
+      },
+      () => 1000,
+    );
+    const id = s.create({ cwd: "/example", projectPath: null, projectName: "", perm: "read" });
+    const sending = s.send(id, "step", ["example.png"]);
+    await new Promise((r) => setTimeout(r, 0));
+    await s.interrupt(id);
+    await s.close(id);
+    releaseStart();
+    await sending;
+    expect(log).toEqual(["closed"]);
+  });
+
+  it("interrupting while first chat_start is pending suppresses send and clears busy", async () => {
+    let releaseStart!: () => void;
+    const log: string[] = [];
+    const s = new ChatStore(
+      {
+        start: () => new Promise<void>((r) => (releaseStart = r)),
+        send: async () => void log.push("sent"),
+        interrupt: async () => void log.push("interrupt"),
+        answer: async () => {},
+        close: async () => void log.push("closed"),
+      },
+      () => 1000,
+    );
+    const id = s.create({ cwd: "/example", projectPath: null, projectName: "", perm: "read" });
+    const sending = s.send(id, "step", ["example.png"]);
+    await new Promise((r) => setTimeout(r, 0));
+    await s.interrupt(id);
+    releaseStart();
+    await sending;
+    expect(log).toEqual(["interrupt"]);
+    expect(s.get(id)!.meta.started).toBe(true);
+    expect(s.get(id)!.chat.busy).toBe(false);
+  });
+
+  it("closing a thread while first chat_start fails does not call close or send", async () => {
+    let rejectStart!: (e: Error) => void;
+    const log: string[] = [];
+    const s = new ChatStore(
+      {
+        start: () => new Promise<void>((_, r) => (rejectStart = r)),
+        send: async () => void log.push("sent"),
+        interrupt: async () => {},
+        answer: async () => {},
+        close: async () => void log.push("closed"),
+      },
+      () => 1000,
+    );
+    const id = s.create({ cwd: "/example", projectPath: null, projectName: "", perm: "read" });
+    const sending = s.send(id, "step", ["example.png"]);
+    await new Promise((r) => setTimeout(r, 0));
+    await s.close(id);
+    rejectStart(new Error("boom"));
+    await sending;
+    expect(log).toEqual([]);
+  });
+
+  it("recreating a thread with the same id waits for late startup close before starting again", async () => {
+    let releaseFirstStart!: () => void;
+    let releaseFirstClose!: () => void;
+    let startCalls = 0;
+    const order: string[] = [];
+    const s = new ChatStore(
+      {
+        start: async () => {
+          const n = ++startCalls;
+          order.push(`start-${n}`);
+          if (n === 1) await new Promise<void>((r) => (releaseFirstStart = r));
+        },
+        send: async (_id, text) => void order.push(`send-${text}`),
+        interrupt: async () => {},
+        answer: async () => {},
+        close: async () => {
+          order.push("close-1-begin");
+          await new Promise<void>((r) => (releaseFirstClose = r));
+          order.push("close-1-end");
+        },
+      },
+      () => 1000,
+    );
+    s.create({ id: "same", cwd: "/example", projectPath: null, projectName: "", perm: "read" });
+    const first = s.send("same", "old", ["old.png"]);
+    await new Promise((r) => setTimeout(r, 0));
+    await s.close("same");
+    s.create({ id: "same", cwd: "/example", projectPath: null, projectName: "", perm: "read" });
+    const second = s.send("same", "new", ["new.png"]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(["start-1"]);
+    releaseFirstStart();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(["start-1", "close-1-begin"]);
+    releaseFirstClose();
+    await Promise.all([first, second]);
+    expect(order).toEqual(["start-1", "close-1-begin", "close-1-end", "start-2", "send-new"]);
+  });
+});
+
+describe("ChatStore tile chat as the terminal's conversation", () => {
+  const mirrorStore = () => {
+    const { b, calls } = backend();
+    const m = {
+      open: vi.fn(async (id: string) => void calls.push(`mopen ${id}`)),
+      close: vi.fn(async (id: string) => void calls.push(`mclose ${id}`)),
+      send: vi.fn(async (id: string, text: string, paths: string[]) => void calls.push(`msend ${id} ${text} [${paths.join(",")}]`)),
+      interrupt: vi.fn(async (id: string) => void calls.push(`minterrupt ${id}`)),
+      answer: vi.fn(async (id: string, rid: string, allow: boolean) => void calls.push(`manswer ${id} ${rid} ${allow}`)),
+    };
+    const s = new ChatStore(b, () => 1000, m);
+    const id = s.create({ id: "tile:p-claude-1", cwd: "/p", projectPath: "/p", projectName: "p", tile: "p-claude-1", mirror: true });
+    return { s, id, calls, m };
+  };
+
+  it("never starts its own agent: messages, Esc and answers go to the terminal", async () => {
+    const { s, id, calls } = mirrorStore();
+    await s.attach(id);
+    s.handleEvent(ev(id, { type: "reset" }));
+    s.handleEvent(ev(id, { type: "user_message", text: "z terminala" }));
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "text_delta", text: "odpowiedź" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+    await s.send(id, "z czatu", [{ path: "/p/a.png", external: false, image: null }]);
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "permission_request", id: "perm:t1", tool: "Bash", summary: "rm x" }));
+    s.flush();
+    await s.answer(id, "perm:t1", true);
+    await s.interrupt(id);
+    expect(calls).toEqual(["mopen tile:p-claude-1", "msend tile:p-claude-1 z czatu [/p/a.png]", "manswer tile:p-claude-1 perm:t1 true", "minterrupt tile:p-claude-1"]);
+    const turns = s.get(id)!.chat.turns;
+    expect(turns.filter((t) => t.role === "user").map((t) => (t as { text: string }).text)).toEqual(["z terminala", "z czatu"]);
+    expect(s.get(id)!.chat.sessionId).toBe("s1");
+  });
+
+  it("reset starts the chat over when the terminal moves to another conversation", async () => {
+    const { s, id } = mirrorStore();
+    await s.attach(id);
+    s.handleEvent(ev(id, { type: "user_message", text: "stara" }));
+    s.handleEvent(ev(id, { type: "reset" }));
+    s.handleEvent(ev(id, { type: "user_message", text: "nowa" }));
+    s.flush();
+    expect(s.get(id)!.chat.turns.map((t) => (t as { text?: string }).text)).toEqual(["nowa"]);
+  });
+
+  it("changing model or permission does not restart anything, and closing only stops following", async () => {
+    const { s, id, calls } = mirrorStore();
+    await s.attach(id);
+    expect(s.configure(id, { modelIdx: 1 })).toBe(true);
+    await s.close(id);
+    expect(calls).toEqual(["mopen tile:p-claude-1", "mclose tile:p-claude-1"]);
+  });
+
+  it("an open that fails leaves the chat closed with the error shown", async () => {
+    const { s, id, m } = mirrorStore();
+    m.open.mockRejectedValueOnce(new Error("desk is locked"));
+    await s.attach(id);
+    expect(s.get(id)!.meta.started).toBe(false);
+    expect(s.get(id)!.chat.error).toContain("locked");
+  });
+});

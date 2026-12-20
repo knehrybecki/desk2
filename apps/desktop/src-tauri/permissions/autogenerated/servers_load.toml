@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-servers-load"
+description = "Enables the servers_load command without any pre-configured scope."
+commands.allow = ["servers_load"]
+
+[[permission]]
+identifier = "deny-servers-load"
+description = "Denies the servers_load command without any pre-configured scope."
+commands.deny = ["servers_load"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-call-start"
+description = "Enables the voice_call_start command without any pre-configured scope."
+commands.allow = ["voice_call_start"]
+
+[[permission]]
+identifier = "deny-voice-call-start"
+description = "Denies the voice_call_start command without any pre-configured scope."
+commands.deny = ["voice_call_start"]

@@ -1,0 +1,93 @@
+# Wydawanie wersji (Release)
+
+## Zasada wydań
+
+Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właściciela. Desk nigdy nie sprawdza aktualizacji automatycznie przy starcie i nigdy nie podmienia się sam w trakcie pracy.
+
+## Jak wydać wersję
+
+1. Podnieś wersję w **wszystkich 6 plikach** (SemVer 2.0.0, np. `2.0.0-alpha.2` lub `2.0.0`) i dopisz sekcję tej wersji w `CHANGELOG.md`:
+   - `package.json`
+   - `apps/desktop/package.json`
+   - `apps/mobile/package.json`
+   - `packages/protocol/package.json`
+   - `apps/desktop/src-tauri/tauri.conf.json`
+   - `apps/desktop/src-tauri/Cargo.toml`
+2. Uruchom `pnpm check:versions` (sprawdza też CI i `release.yml`, a lokalnie również `versionConsistency.test.ts` i test Rust w `update.rs`).
+3. Zrób commit ze zmianą wersji.
+4. Utwórz tag: `git tag vX.Y.Z` (lub prerelease `git tag vX.Y.Z-alpha.N`).
+5. Wypchnij commit i tag: `git push && git push origin vX.Y.Z-alpha.N`.
+6. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla macOS, Linux i Windows.
+7. Sprawdź załączniki oraz treść szkicu (draft) wydania pobraną z sekcji `CHANGELOG.md` i kliknij publikację.
+
+Workflow można też uruchomić ręcznie przez `workflow_dispatch`.
+`scripts/release-meta.mjs` ustawia `prerelease: true` zawsze, gdy wersja (z tagu lub `tauri.conf.json` przy `workflow_dispatch`) zawiera `-` (np. `2.0.0-alpha.2`), oraz pobiera `releaseBody` z odpowiadającej sekcji `CHANGELOG.md` (brak sekcji przerywa workflow zamiast publikować zaślepkę).
+
+W ustawieniach repozytorium utwórz środowisko GitHub Actions `release` z wymaganymi recenzentami i przechowuj w nim sekrety podpisu.
+
+## Jednorazowa konfiguracja kluczy aktualizatora (Tauri updater)
+
+1. Wygeneruj parę kluczy minisign:
+   ```bash
+   pnpm --filter @desk2/desktop tauri signer generate -w ~/.tauri/desk2.key
+   ```
+   Opcjonalnie ustaw hasło do klucza prywatnego. Nigdy nie commituj pliku `~/.tauri/desk2.key` do repozytorium.
+2. Skopiuj **zawartość pliku publicznego** `~/.tauri/desk2.key.pub` (ciąg base64) i wstaw ją w `apps/desktop/src-tauri/tauri.conf.json` w miejsce placeholdera `REPLACE_WITH_TAURI_SIGNER_PUBKEY`:
+   ```json
+   "plugins": {
+     "updater": {
+       "pubkey": "<zawartość ~/.tauri/desk2.key.pub>",
+       "endpoints": [
+         "https://github.com/knehrybecki/desk2/releases/latest/download/latest.json"
+       ],
+       "windows": {
+         "installMode": "passive"
+       }
+     }
+   }
+   ```
+3. Dodaj dwa sekrety w GitHub (`Settings → Environments → release → Secrets`, albo `Settings → Secrets and variables → Actions`):
+   - `TAURI_SIGNING_PRIVATE_KEY` — pełna zawartość pliku `~/.tauri/desk2.key`
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — hasło do klucza (puste, jeśli klucz nie ma hasła)
+
+## Artefakty budowania
+
+- macOS (`macos-latest`, `aarch64-apple-darwin`): `_aarch64.dmg` (oraz `.app.tar.gz` + `.sig`, gdy włączony podpis aktualizatora)
+- Linux (`ubuntu-22.04`): `.deb` i `.AppImage` (oraz `.sig`, gdy włączony podpis aktualizatora)
+- Windows (`windows-latest`): NSIS (`-setup.exe`) **i** MSI (`.msi`); oba trafiają do wydania, a `updaterJsonPreferNsis: true` wybiera `-setup.exe` jako cel w `latest.json`.
+
+## Zachowanie bez sekretów podpisu
+
+### Brak `TAURI_SIGNING_PRIVATE_KEY` (aktualizator Tauri)
+
+Wydanie nadal się buduje (`bundle.createUpdaterArtifacts: false`, `uploadUpdaterJson: false`, `uploadUpdaterSignatures: false`).
+Workflow przekazuje `DESK_UPDATER_SIGNING_MISSING=0` tylko wtedy, gdy `TAURI_SIGNING_PRIVATE_KEY` jest ustawiony; w przeciwnym razie przekazuje `1`, a `build.rs` domyślnie (fail-closed) ustawia `1` również dla lokalnych buildów bez tej zmiennej.
+W aplikacji Opcje → Aktualizacje pokazuje wtedy stan **„Aktualizacje niedostępne”** z uczciwym powodem i linkiem do wydań GitHub — bez crasha i bez fałszywego „Masz najnowszą wersję”.
+To samo dzieje się, gdy w `tauri.conf.json` nadal jest placeholder `REPLACE_WITH_TAURI_SIGNER_PUBKEY`.
+
+### Podpisywanie systemowe (opcjonalne)
+
+- **macOS:** bez płatnego konta Apple Developer buildy pozostają niepodpisane przez Apple (podpis ad-hoc, `signingIdentity: "-"`). Podpis i notaryzacja włączą się automatycznie dopiero po ustawieniu wszystkich 6 sekretów: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`.
+- **Windows:** podpis włącza się przy ustawionych `WINDOWS_CERTIFICATE` (base64 `.pfx`) i `WINDOWS_CERTIFICATE_PASSWORD`. Workflow importuje certyfikat tylko na czas builda i usuwa go w kroku `always()`.
+
+## Jak działają aktualizacje (bez CLI `gh`)
+
+1. Aplikacja używa wtyczki `tauri-plugin-updater`, a w runtime przypina endpoint wyłącznie do `https://github.com/knehrybecki/desk2/` (inne hosty lub ścieżki są odrzucane nawet przy nadpisaniu konfiguracji przez `--config`).
+2. Sprawdzanie jest wyłącznie ręczne: użytkownik klika **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
+3. Wynik pokazuje prawdziwą nową wersję i prawdziwy opis zmian (`notes` z `latest.json`).
+4. Instalacja następuje dopiero po kliknięciu użytkownika. Jeśli działają sesje agentów (również z zamkniętym/ukrytym kafelkiem — lista jest łączona z `hiddenSessions` i odświeżana z backendu przez `list_sessions`), Desk najpierw wyświetla pełną listę tych sesji i wymaga jawnego potwierdzenia.
+5. Na Linuxie poza AppImage (instalacja `.deb` / pakiet systemowy) oraz w buildzie deweloperskim `Desk Dev` aktualizacja w miejscu nie jest wspierana — aplikacja pokazuje link do ręcznego pobrania z GitHub Releases.
+
+## Aktualizacje prerelease (alpha → nowsza alpha)
+
+GitHub automatycznie pomija wydania oznaczone jako `prerelease: true` przy przekierowaniu `/releases/latest/download/latest.json`.
+Żeby wersje alpha (`2.0.0-alpha.1`) mogły aktualizować się do nowszych wersji alpha (`2.0.0-alpha.2`, `2.0.0-alpha.10`, `2.0.0-beta.1`, `2.0.0`):
+
+1. `release.yml` uruchamia się dla tagów `v*.*.*` i `v*.*.*-*` (oraz `workflow_dispatch`), oznacza każdą wersję z `-` jako `prerelease: true` i przy ustawionym sekrecie `TAURI_SIGNING_PRIVATE_KEY` wysyła `latest.json` do **każdego** wydania (również prerelease).
+2. W `update.rs` własny komparator SemVer 2.0.0 akceptuje:
+   - dla buildu **prerelease**: wyższą wersję prerelease albo stabilną,
+   - dla buildu **stabilnego**: wyłącznie wyższą wersję stabilną (nigdy nie przeskakuje do alpha/beta/rc).
+3. Gdy uruchomiony Desk jest buildem prerelease, `plan_endpoints` / `resolve_endpoints` zawsze odpytują publiczne API `https://api.github.com/repos/knehrybecki/desk2/releases?per_page=20` (bez `gh`, bez tokena i niezależnie od cechy Cargo `voice` — `ureq` jest bezwarunkową zależnością), pomijają szkice (`draft: true`), wybierają najwyższy SemVer z załącznikiem `latest.json` pod `https://github.com/knehrybecki/desk2/releases/download/.../latest.json` i przekazują ten URL do `tauri-plugin-updater`.
+4. Przy błędzie API, niepoprawnym JSON-ie albo braku podpisanego `latest.json` aplikacja **nigdy** nie wraca po cichu do `/releases/latest` — pokazuje uczciwy stan `unavailable` z powodem („Nie można sprawdzić aktualizacji prerelease…”).
+5. `tauri-plugin-updater` nadal kryptograficznie weryfikuje podpis manifestu i binarki kluczem `pubkey`.
+6. Alternatywnie (np. dopóki nie ma żadnego wydania stabilnego) właściciel może ręcznie odznaczyć `prerelease` dla wydania alpha na GitHubie — wtedy również zadziała bezpośrednio `/releases/latest/download/latest.json`.

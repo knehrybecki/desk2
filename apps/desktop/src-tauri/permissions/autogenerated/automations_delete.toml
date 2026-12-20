@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-delete"
+description = "Enables the automations_delete command without any pre-configured scope."
+commands.allow = ["automations_delete"]
+
+[[permission]]
+identifier = "deny-automations-delete"
+description = "Denies the automations_delete command without any pre-configured scope."
+commands.deny = ["automations_delete"]

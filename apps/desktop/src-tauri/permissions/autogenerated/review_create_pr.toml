@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-create-pr"
+description = "Enables the review_create_pr command without any pre-configured scope."
+commands.allow = ["review_create_pr"]
+
+[[permission]]
+identifier = "deny-review-create-pr"
+description = "Denies the review_create_pr command without any pre-configured scope."
+commands.deny = ["review_create_pr"]

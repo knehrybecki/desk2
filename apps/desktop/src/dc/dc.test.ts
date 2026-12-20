@@ -1,0 +1,49 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { parseTemplate } from "./parse";
+import { parseStyle, renderTemplate } from "./render";
+
+const html = (tpl: string, vals: Record<string, unknown>, tr?: (s: string) => string) =>
+  renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(tpl), vals, tr)));
+
+describe("dc template runtime", () => {
+  it("fills holes in text and attributes and maps class", () => {
+    expect(html('<p class="a {{c}}" title="Hi {{n}}">{{n}}!</p>', { c: "b", n: "Adam" })).toBe(
+      '<div><p class="a b" title="Hi Adam">Adam!</p></div>',
+    );
+  });
+
+  it("sc-if and sc-for with nested scopes", () => {
+    const tpl = `<sc-for list="{{rows}}" as="r"><sc-if value="{{r.on}}"><b>{{r.name}}</b></sc-if><sc-for list="{{r.kids}}" as="k"><i>{{r.name}}{{k}}</i></sc-for></sc-for>`;
+    const out = html(tpl, { rows: [{ on: true, name: "a", kids: [1, 2] }, { on: false, name: "b", kids: [] }] });
+    expect(out).toBe("<div><b>a</b><i>a1</i><i>a2</i></div>");
+  });
+
+  it("keeps booleans for aria and data, drops false elsewhere, handles style and svg", () => {
+    const out = html(
+      '<button aria-pressed="{{p}}" data-on="{{p}}" disabled="{{d}}" style="color: {{c}}; --x: 3px"><svg viewBox="0 0 24 24" stroke-width="1.75"><path d="{{d2}}"/></svg></button>',
+      { p: false, d: false, c: "red", d2: "M0 0" },
+    );
+    expect(out).toContain('aria-pressed="false"');
+    expect(out).toContain('data-on="false"');
+    expect(out).not.toContain("disabled");
+    expect(out).toContain("color:red");
+    expect(out).toContain('stroke-width="1.75"');
+    expect(out).toContain('<path d="M0 0"></path>');
+  });
+
+  it("translates literal text and attributes but not values", () => {
+    const tr = (s: string) => ({ Ukryj: "Hide", "Zamknij {{n}}": "Close {{n}}" })[s] ?? s;
+    expect(html('<button title="Ukryj">Zamknij {{n}}</button>', { n: "x" }, tr)).toBe('<div><button title="Hide">Close x</button></div>');
+  });
+
+  it("parses inline style with url() and drops whitespace between table rows", () => {
+    expect(parseStyle("background: url(a;b); gap: 4px")).toEqual({ background: "url(a;b)", gap: "4px" });
+    expect(html("<table>\n<tr>\n<td>1</td>\n</tr>\n</table>", {})).toBe("<div><table><tr><td>1</td></tr></table></div>");
+  });
+
+  it("decodes entities", () => {
+    expect(html("<p>a&amp;b&nbsp;&hellip;</p>", {})).toBe("<div><p>a&amp;b\u00a0…</p></div>");
+  });
+});

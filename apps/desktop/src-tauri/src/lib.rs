@@ -1,0 +1,2959 @@
+// First: its tr! macro is used by the modules below.
+#[macro_use]
+pub mod i18n;
+pub mod accounts;
+pub mod agent_browser;
+pub mod docker;
+pub mod review;
+pub mod agents;
+pub mod automations;
+pub mod backend;
+pub mod browser;
+pub mod chat;
+pub mod claude_import;
+pub mod claude_projects;
+pub mod coffee;
+pub mod conversations;
+pub mod discovery;
+pub mod drag;
+pub mod dropdown;
+pub mod env;
+pub mod git;
+pub mod github;
+pub mod hooks;
+pub mod layout;
+pub mod lock;
+pub mod mirror;
+#[cfg(target_os = "macos")]
+mod mac_keys;
+pub mod mcp;
+pub mod native;
+pub mod new_project;
+#[cfg(target_os = "linux")]
+mod pam;
+pub mod preview;
+pub mod project;
+pub mod prompt_ai;
+pub mod pty;
+pub mod remote;
+mod screen;
+pub mod servers;
+pub mod state_watch;
+pub mod tmux;
+pub mod wg_tunnel;
+mod window_place;
+pub mod update;
+pub mod usage;
+#[cfg(feature = "voice")]
+mod voice;
+pub mod orchestrator;
+pub mod workflow;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, Response};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+
+/// Coffee state lives in its own managed value so the guard thread can reach it.
+pub struct AppCoffee(pub coffee::Coffee);
+
+/// Active `docker logs -f` streams, stopped on demand and on app exit.
+#[derive(Default)]
+struct DockerLogs(Mutex<(u32, std::collections::HashMap<u32, docker::LogStream>)>);
+
+struct App {
+    sessions: backend::Backend,
+    hooks: hooks::HookFiles,
+    layout_path: PathBuf,
+    /// Claude's `$VISUAL` wrapper for Ctrl+G (prompt_ai.rs); None if not written.
+    prompt_editor: Option<PathBuf>,
+    /// tmux's right-click menu is on (Options); see `Tmux::reload_config`.
+    tmux_menu: AtomicBool,
+    /// Remember main window monitor, position and size (Options).
+    win_place: AtomicBool,
+    /// Serializes open_session checks and spawns so concurrent Run launches get distinct instances.
+    open_lock: Mutex<()>,
+    /// Live keyboard bindings used by the macOS Cmd+Q / Cmd+Shift+Q event monitor.
+    #[cfg(target_os = "macos")]
+    mac_keys_map: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
+    _watcher: Mutex<Option<notify::RecommendedWatcher>>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Bootstrap {
+    layout: layout::Layout,
+    sessions: Vec<tmux::SessionInfo>,
+    states: Vec<hooks::SessionState>,
+    home: String,
+    /// Where "new project" suggests creating folders until one is chosen.
+    projects_dir: String,
+    /// Sessions outlive desk (tmux); false on Windows, where they end with it.
+    persistent: bool,
+    /// macOS or Linux without tmux: native sessions until it is installed.
+    tmux_missing: bool,
+    /// App version compiled into the binary (`Cargo.toml`).
+    version: String,
+    /// True for dev builds (`Desk Dev`, `local.desk2.app.dev`, `desk-dev`).
+    is_dev: bool,
+    /// Active data/support directory (`desk` vs `desk-dev`, or `DESK_SUPPORT_DIR`).
+    support_dir: String,
+    /// Active tmux socket name (`desk` vs `desk-dev`).
+    tmux_socket: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TileInfo {
+    path: String,
+    branch: Option<String>,
+}
+
+#[tauri::command]
+fn bootstrap(app: State<App>) -> Bootstrap {
+    let layout = layout::load(&app.layout_path);
+    i18n::set(&layout.language);
+    Bootstrap {
+        layout,
+        sessions: accounts::session_accounts(&env::support_dir(), app.sessions.list()),
+        persistent: app.sessions.persistent(),
+        tmux_missing: app.sessions.tmux_missing(),
+        states: state_watch::read_all(&app.hooks.state_dir),
+        home: env::home().display().to_string(),
+        projects_dir: new_project::default_parent(&env::home())
+            .display()
+            .to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        is_dev: env::is_dev(),
+        support_dir: env::support_dir().display().to_string(),
+        tmux_socket: env::tmux_socket().to_string(),
+    }
+}
+
+/// Phone approvals for tmux Claude sessions. The PermissionRequest hook (see
+/// hooks.rs) records a request under its own id and waits for a decision file
+/// for exactly that id, so an answer is bound to the request it was shown for;
+/// no keystroke is ever sent to a pane.
+#[derive(Default)]
+struct PermissionGate;
+
+impl PermissionGate {
+    fn list(&self, state_dir: &Path) -> Vec<remote::PermissionRequest> {
+        hooks::read_pending_requests(state_dir, remote::now())
+            .into_iter()
+            .map(|p| remote::PermissionRequest {
+                id: p.id,
+                slug: p.slug,
+                message: p.message,
+                tool: p.tool,
+                input: p.input,
+                input_truncated: p.input_truncated,
+                ts: p.ts,
+            })
+            .collect()
+    }
+
+    /// Unknown, stale, consumed or already answered ids are refused.
+    fn answer(&self, state_dir: &Path, id: &str, allow: bool) -> Result<(), String> {
+        hooks::answer_request(state_dir, id, allow, remote::now())
+    }
+}
+
+/// What the phone may do (remote.rs), through the same backend and hook state
+/// as the window.
+struct AppBridge {
+    app: AppHandle,
+    permissions: PermissionGate,
+    /// Open voice calls: call id -> the collector of the agent's current turn.
+    calls: Mutex<std::collections::HashMap<String, Arc<remote::TurnWaiter>>>,
+}
+
+/// Wait for `turn`'s hard limit and interrupt the chat only if that same turn
+/// is still active (never interrupting a successor turn).
+fn fire_call_watchdog(
+    waiter: &remote::TurnWaiter,
+    chats: &chat::Chats,
+    call_id: &str,
+    turn: u64,
+    limit: std::time::Duration,
+) -> bool {
+    if waiter.limit_reached(turn, limit) {
+        chats.interrupt_turn(call_id, turn).unwrap_or(false)
+    } else {
+        false
+    }
+}
+
+impl AppBridge {
+    fn new(app: AppHandle) -> Self {
+        Self {
+            app,
+            permissions: PermissionGate::default(),
+            calls: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn call_waiter(&self, call_id: &str) -> Result<Arc<remote::TurnWaiter>, String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .get(call_id)
+            .cloned()
+            .ok_or_else(|| "no such call".to_string())
+    }
+}
+
+fn computer_name() -> String {
+    #[cfg(windows)]
+    if let Ok(name) = std::env::var("COMPUTERNAME") {
+        let name = name.trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    #[cfg(unix)]
+    if let Some(bin) = ["/bin/hostname", "/usr/bin/hostname"]
+        .into_iter()
+        .find(|p| Path::new(p).is_file())
+        && let Ok(out) = std::process::Command::new(bin).output()
+        && out.status.success()
+    {
+        let raw = String::from_utf8_lossy(&out.stdout);
+        let trimmed = raw.trim();
+        let cleaned = trimmed.strip_suffix(".local").unwrap_or(trimmed).trim();
+        if !cleaned.is_empty() {
+            return cleaned.to_string();
+        }
+    }
+    for key in ["HOSTNAME", "COMPUTERNAME"] {
+        if let Ok(name) = std::env::var(key) {
+            let name = name.trim();
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    "Desk".to_string()
+}
+
+fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
+    let app = handle.state::<App>();
+    let states = state_watch::read_all(&app.hooks.state_dir);
+    app.sessions
+        .list()
+        .into_iter()
+        .map(|s| {
+            let hook = states.iter().find(|x| x.slug == s.slug);
+            let state = hook.and_then(|x| {
+                serde_json::to_value(x.state).ok()?.as_str().map(str::to_string)
+            });
+            let branch = git::branch(Path::new(&s.path));
+            let last_active_ts = hook.map(|x| x.ts);
+            remote::RemoteSession {
+                slug: s.slug,
+                path: s.path,
+                agent: s.agent,
+                instance: s.instance,
+                state,
+                branch,
+                last_active_ts,
+            }
+        })
+        .collect()
+}
+
+impl remote::Bridge for AppBridge {
+    fn sessions(&self) -> Vec<remote::RemoteSession> {
+        build_remote_sessions(&self.app)
+    }
+
+    fn desk_info(&self) -> remote::DeskInfo {
+        let sessions = self.sessions();
+        let (worktrees, active_sessions) = remote::summarize_sessions(&sessions);
+        remote::DeskInfo {
+            name: computer_name(),
+            os: remote::host_os(),
+            worktrees,
+            active_sessions,
+        }
+    }
+
+    fn read_lines(&self, slug: &str, lines: u32) -> Result<String, String> {
+        self.app.state::<App>().sessions.capture(slug, lines)
+    }
+
+    fn send_text(&self, slug: &str, text: &str) -> Result<(), String> {
+        // The execution boundary: a request that passed the check just before the lock
+        // came down must still not type into a terminal.
+        if self.locked() {
+            return Err("desk is locked".into());
+        }
+        self.app.state::<App>().sessions.send_text(slug, text)
+    }
+
+    fn locked(&self) -> bool {
+        self.app.state::<lock::Lock>().is_locked()
+    }
+
+    fn call_committed(&self, incoming_id: &str) {
+        // The ring is now the phone's: the desktop stops ringing only after that is certain.
+        let _ = self.app.emit("call://remote-handled", incoming_id);
+    }
+
+    fn permissions(&self) -> Vec<remote::PermissionRequest> {
+        let app = self.app.state::<App>();
+        let mut all = self.permissions.list(&app.hooks.state_dir);
+        if let Some(mcp) = self.app.try_state::<mcp::AppMcp>() {
+            all.extend(mcp.0.pending_as_remote_permissions());
+        }
+        all
+    }
+
+    /// Answers the hook or MCP write approval waiting for exactly this request id.
+    fn answer_permission(&self, id: &str, allow: bool) -> Result<(), String> {
+        if self.locked() {
+            return Err("desk is locked".into());
+        }
+        if id.starts_with("mcp-") {
+            let mcp = self.app.state::<mcp::AppMcp>();
+            return mcp.0.answer_approval(id, allow, "phone");
+        }
+        let app = self.app.state::<App>();
+        self.permissions.answer(&app.hooks.state_dir, id, allow)
+    }
+
+    /// Same rules as the desktop call engine: a known project runs in Ask mode,
+    /// unscoped calls get a private tool-free chat. Nobody can answer a prompt on a phone
+    /// call, so permission requests are refused.
+    fn call_start(
+        &self,
+        project: Option<&str>,
+        incoming_id: Option<&str>,
+    ) -> Result<remote::StartedCall, String> {
+        use chat::{Agent, ChatEvent, Chats, Config, Permission};
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        let mut project = project.map(str::to_string);
+        let mut greeting = None;
+        // Look at the ring now, take it only once the thread is open: a refused
+        // project or a missing claude must not lose it.
+        let mut ring = None;
+        if let Some(id) = incoming_id {
+            let call = self
+                .app
+                .state::<remote::PendingCalls>()
+                .peek(id, remote::now())
+                .ok_or("that call is no longer ringing")?;
+            project = call.project.clone();
+            greeting = Some(call.reason.clone()).filter(|r| !r.trim().is_empty());
+            ring = Some(call);
+        }
+        let (cwd, permission) = match &project {
+            Some(p) => {
+                let (home, layout_path, workflow) = call_project_sources(&self.app);
+                let allowed = known_project_paths(&home, &layout_path, workflow);
+                (remote::resolve_call_project(p, &allowed)?, Permission::Ask)
+            }
+            None => (PathBuf::new(), Permission::Read),
+        };
+        let program = agents::which(env::claude_bin()).ok_or("claude not found")?;
+        let env_vars = accounts::env_for(&env::support_dir(), &env::home(), "claude", None)?;
+        let call_id = format!("call-{:016x}", rand::random::<u64>());
+        let waiter = Arc::new(remote::TurnWaiter::default());
+        let sink = waiter.clone();
+        let (handle, chat) = (self.app.clone(), call_id.clone());
+        self.app.state::<Chats>().open(
+            call_id.clone(),
+            Config {
+                agent: Agent::Claude,
+                program,
+                cwd: cwd.clone(),
+                model: None,
+                effort: None,
+                permission,
+                env: env_vars,
+            },
+            move |event| match event {
+                ChatEvent::TextDelta { text } => sink.push(&text),
+                ChatEvent::Error { message } => sink.fail(message),
+                ChatEvent::TurnEnd { interrupted, .. } => sink.finish(interrupted),
+                ChatEvent::PermissionRequest { id, .. } => {
+                    // The event fires under the chat's lock: answer from another thread.
+                    let (handle, chat) = (handle.clone(), chat.clone());
+                    std::thread::spawn(move || {
+                        let _ = handle.state::<Chats>().answer(&chat, &id, false);
+                    });
+                }
+                _ => {}
+            },
+        )?;
+        // The desktop's ring stops once the phone has picked up. If someone else
+        // answered it meanwhile, this call must not open a second thread.
+        if let Some(call) = ring {
+            // Only the very offer that was looked at: a newer ring under the same id stays.
+            let taken = self
+                .app
+                .state::<remote::PendingCalls>()
+                .take_exact(&call, remote::now());
+            if taken.is_none() {
+                self.app.state::<Chats>().close(&call_id);
+                return Err("that call is no longer ringing".into());
+            }
+            // `call://remote-handled` goes out from `call_committed`, once the call is registered.
+        }
+        self.calls.lock().unwrap().insert(call_id.clone(), waiter);
+        Ok(remote::StartedCall {
+            call_id,
+            project: project.map(|_| cwd.to_string_lossy().into_owned()),
+            greeting,
+        })
+    }
+
+    fn call_say(&self, call_id: &str, text: &str) -> Result<String, String> {
+        if self.app.state::<lock::Lock>().is_locked() {
+            return Err("desk is locked".into());
+        }
+        let waiter = self.call_waiter(call_id)?;
+        let chats = self.app.state::<chat::Chats>();
+        let turn = if text.trim().is_empty() {
+            // The phone's earlier request timed out: keep waiting for that turn.
+            waiter.running_turn().ok_or_else(|| "no turn is running".to_string())?
+        } else {
+            let turn = waiter.begin()?;
+            // The hard limit holds even if the phone never asks again. Its clock starts with
+            // the turn, before the (possibly blocking) send.
+            let (watched, app, chat) = (waiter.clone(), self.app.clone(), call_id.to_string());
+            std::thread::spawn(move || {
+                let chats = app.state::<chat::Chats>();
+                fire_call_watchdog(
+                    &watched,
+                    &chats,
+                    &chat,
+                    turn,
+                    remote::CALL_TURN_HARD_LIMIT,
+                );
+            });
+            if let Err(e) = chats.send_text_for_turn(call_id, turn, text.to_string()) {
+                if waiter.turn() == turn {
+                    waiter.cancel();
+                }
+                return Err(e);
+            }
+            turn
+        };
+        waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+    }
+
+    fn call_end(&self, call_id: &str) {
+        self.calls.lock().unwrap().remove(call_id);
+        self.app.state::<chat::Chats>().close(call_id);
+    }
+
+    fn pending_calls(&self) -> Vec<remote::PendingCall> {
+        self.app.state::<remote::PendingCalls>().list(remote::now())
+    }
+
+    fn decline_pending_call(&self, id: &str) -> bool {
+        let taken = self
+            .app
+            .state::<remote::PendingCalls>()
+            .take(id, remote::now())
+            .is_some();
+        if taken {
+            let _ = self.app.emit("call://remote-handled", id);
+        }
+        taken
+    }
+}
+
+/// The desk answered, declined or ignored a ring: the phone must stop ringing too.
+#[tauri::command]
+fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
+    app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some()
+}
+
+#[tauri::command]
+async fn remote_start(r: State<'_, remote::RemoteState>) -> Result<remote::RemoteInfo, String> {
+    r.start().await
+}
+
+#[tauri::command]
+async fn remote_stop(r: State<'_, remote::RemoteState>) -> Result<(), String> {
+    r.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn remote_status(r: State<'_, remote::RemoteState>) -> Result<remote::RemoteInfo, String> {
+    Ok(r.info().await)
+}
+
+/// A fresh one-time code as the string for the QR code (valid 5 minutes).
+#[tauri::command]
+async fn remote_pairing(r: State<'_, remote::RemoteState>) -> Result<remote::PairingInfo, String> {
+    r.pairing().await
+}
+
+#[tauri::command]
+fn remote_devices(r: State<remote::RemoteState>) -> Vec<remote::DeviceStatus> {
+    r.devices()
+}
+
+#[tauri::command]
+fn remote_revoke(r: State<remote::RemoteState>, node_id: String) -> Result<bool, String> {
+    r.revoke(&node_id)
+}
+
+#[tauri::command]
+fn remote_set_terminal_access(
+    r: State<remote::RemoteState>,
+    node_id: String,
+    enabled: bool,
+) -> Result<bool, String> {
+    r.set_terminal_access(&node_id, enabled)
+}
+
+#[tauri::command]
+fn remote_settings(r: State<remote::RemoteState>) -> remote::RemoteSettings {
+    r.settings()
+}
+
+#[tauri::command]
+async fn set_remote_settings(
+    r: State<'_, remote::RemoteState>,
+    settings: remote::RemoteSettings,
+) -> Result<(), String> {
+    r.set_settings(settings).await
+}
+
+#[tauri::command]
+fn cloudflared_status(r: State<remote::RemoteState>) -> remote::TunnelStatus {
+    r.tunnel_status()
+}
+
+#[tauri::command]
+fn cloudflared_start(r: State<remote::RemoteState>) -> Result<remote::TunnelStatus, String> {
+    r.tunnel_start()
+}
+
+#[tauri::command]
+fn cloudflared_stop(r: State<remote::RemoteState>) -> remote::TunnelStatus {
+    r.tunnel_stop()
+}
+
+#[tauri::command]
+fn list_sessions(app: State<App>) -> Vec<tmux::SessionInfo> {
+    accounts::session_accounts(&env::support_dir(), app.sessions.list())
+}
+
+/// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q closes a
+/// tile and the menu is gone while docked. Not while locked.
+#[tauri::command]
+fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
+    if lock.is_locked() {
+        return Err(tr!("desk jest zablokowany", "desk is locked").into());
+    }
+    handle.exit(0);
+    Ok(())
+}
+
+/// ⌘S: the project's newest Claude conversations and the ones saved under a
+/// name (`saved`, their ids), to resume one.
+#[tauri::command(async)]
+fn recent_conversations(path: String, saved: Vec<String>) -> Vec<conversations::Conversation> {
+    conversations::recent(&env::home().join(".claude/projects"), Path::new(&path), 40, &saved)
+}
+
+/// Shared implementation for launching or matching a session (Tauri command + MCP).
+#[allow(clippy::too_many_arguments)]
+fn open_session_inner(
+    handle: &AppHandle,
+    path: String,
+    agent: String,
+    instance: u32,
+    command: Option<String>,
+    resume: Option<String>,
+    restore: bool,
+    account: Option<String>,
+) -> Result<String, String> {
+    let lock = handle.state::<lock::Lock>();
+    unlocked(&lock)?;
+    let app = handle.state::<App>();
+    let dir = Path::new(&path);
+    if !dir.is_dir() {
+        return Err(format!("folder does not exist: {path}"));
+    }
+    // Resolve the effective account (rejecting unknown explicit IDs) before
+    // matching existing sessions so account B never reuses account A's login.
+    let account = accounts::session_choice(&layout::load(&app.layout_path), &path, &agent, instance, account);
+    let (effective_account, acct_env) =
+        accounts::resolve_env(&env::support_dir(), &env::home(), &agent, account.as_deref())?;
+    let account_tag = effective_account.as_deref().unwrap_or_default();
+    let _open_guard = app.open_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (instance, slug) = if agent == RUN_AGENT {
+        // Validate the command first so invalid targets always fail even if an instance exists.
+        let command_str = command.as_deref().unwrap_or_default();
+        if !project::run_targets(dir)
+            .iter()
+            .any(|t| t.command == command_str)
+        {
+            return Err(tr!(
+                format!("{path} nie definiuje polecenia „{command_str}”"),
+                format!("{path} does not define the command “{command_str}”")
+            ));
+        }
+        // Never reuse an existing run session (that would silently drop the second command).
+        let existing = app.sessions.list();
+        let chosen = next_free_run_instance(&existing, &path, instance, |cand| {
+            let s = tmux::session_slug_for_account(dir, &agent, cand, effective_account.as_deref());
+            app.sessions.has(&s)
+        })?;
+        let slug = tmux::session_slug_for_account(dir, &agent, chosen, effective_account.as_deref());
+        (chosen, slug)
+    } else {
+        let slug = tmux::session_slug_for_account(dir, &agent, instance, effective_account.as_deref());
+        let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+        if let Some(s) = tmux::existing_session(&live, &path, &agent, instance, &slug, account_tag) {
+            return Ok(s.slug.clone());
+        }
+        (instance, slug)
+    };
+    // Restore a saved tile's exact conversation if the hook retained its id.
+    // With no id, start the ordinary command, not another conversation.
+    let resume = resume.or_else(|| {
+        (restore && agent == "claude")
+            .then(|| hooks::last_conversation(&app.hooks.state_dir, &slug))
+            .flatten()
+    });
+    let command = if agent == RUN_AGENT {
+        // Only a command the project itself defines (see project::run_targets).
+        let command = command.unwrap_or_default();
+        if !project::run_targets(dir)
+            .iter()
+            .any(|t| t.command == command)
+        {
+            return Err(tr!(
+                format!("{path} nie definiuje polecenia „{command}”"),
+                format!("{path} does not define the command “{command}”")
+            ));
+        }
+        command
+    } else if let Some(command) = agents::restore_command(&agent, resume.as_deref())? {
+        command
+    } else {
+        let custom = layout::load(&app.layout_path).agents;
+        agents::command_for(&agent, &custom).ok_or_else(|| format!("unknown agent: {agent}"))?
+    };
+    if app.sessions.has(&slug) {
+        return Err(format!(
+            "tmux session {slug} already belongs to another folder"
+        ));
+    }
+    let env = [
+        ("DESK_SLUG", slug.clone()),
+        ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
+        // desk's --settings replaces the status line; the wrapper runs this one.
+        (
+            "DESK_STATUSLINE",
+            usage::user_statusline(&env::home()).unwrap_or_default(),
+        ),
+        (
+            "DESK_PROMPT_EDITOR",
+            app.prompt_editor.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
+        ),
+        ("DESK_ACCOUNT", account_tag.to_string()),
+    ];
+    let mut env: Vec<(&str, String)> = env.into();
+    env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    unlocked(&lock)?;
+
+    let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
+        let support = env::support_dir();
+        let home = env::home();
+        // Keep the previous browser sharing scope: built-in and the explicitly
+        // chosen default account, not every additional account on this machine.
+        let browser_servers = if mcp::REGISTERED_AGENTS.contains(&agent.as_str())
+            && (account_tag == format!("{agent}-default") || accounts::list(&support, &home).iter()
+                .any(|a| a.agent == agent && a.id == account_tag && a.is_default))
+        {
+            agent_browser::tile_mcp_specs(&support)
+        } else {
+            Vec::new()
+        };
+        match mcp.0.register_tile_session(&slug, &agent, &path, &home, &acct_env, &browser_servers) {
+            Ok(reg) => reg,
+            Err(e) => {
+                eprintln!("mcp: failed to register session {slug} ({agent}): {e}");
+                None
+            }
+        }
+    });
+    let claude_mcp_cfg = mcp_reg.as_ref().and_then(|r| r.claude_config.as_deref());
+    let mut command = command;
+    if let Some(reg) = &mcp_reg {
+        env.extend(reg.env.iter().map(|(k, v)| (*k, v.clone())));
+        for arg in &reg.args {
+            command.push(' ');
+            command.push_str(&if cfg!(windows) { agents::ps_quote(arg) } else { tmux::shell_quote(arg) });
+        }
+    }
+
+    if let Err(e) = app.sessions.start(
+        &slug,
+        dir,
+        &agent,
+        &command,
+        &app.hooks.settings,
+        claude_mcp_cfg,
+        &env,
+        instance,
+        account_tag,
+    ) {
+        if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+            mcp.0.unregister_session(&slug);
+        }
+        return Err(e);
+    }
+    Ok(slug)
+}
+
+/// Ensure the tmux session for project + agent + sub-session exists; returns its slug.
+#[tauri::command]
+fn open_session(
+    handle: AppHandle,
+    lock: State<lock::Lock>,
+    path: String,
+    agent: String,
+    instance: u32,
+    command: Option<String>,
+    resume: Option<String>,
+    restore: bool,
+    account: Option<String>,
+) -> Result<String, String> {
+    unlocked(&lock)?;
+    open_session_inner(&handle, path, agent, instance, command, resume, restore, account)
+}
+
+/// The server of the VPN config saved for prompt rewriting (never the key).
+#[tauri::command]
+fn prompt_ai_vpn(app: State<App>) -> Option<String> {
+    prompt_ai::vpn_endpoint(&app.layout_path)
+}
+
+/// Saves (or with "" removes) the WireGuard config pasted in Options.
+#[tauri::command]
+fn set_prompt_ai_vpn(app: State<App>, conf: String) -> Result<Option<String>, String> {
+    prompt_ai::save_vpn(&app.layout_path, &conf)
+}
+
+#[tauri::command]
+fn claude_discover_all(extra_projects: Vec<String>) -> claude_import::ClaudeImportSummary {
+    let home = env::home();
+    let mut paths = extra_projects.clone();
+    let opts = discovery::DiscoverOptions {
+        claude_projects_dir: home.join(".claude").join("projects"),
+        max_depth: 3,
+        extra: extra_projects.into_iter().map(PathBuf::from).collect(),
+        home: home.clone(),
+    };
+    let discovered = discovery::discover(&opts);
+    for p in discovered {
+        if !paths.contains(&p.path) {
+            paths.push(p.path);
+        }
+    }
+    claude_import::discover_all(&home, &paths)
+}
+
+#[tauri::command]
+fn list_agents(app: State<App>) -> Vec<agents::AgentInfo> {
+    agents::list(&layout::load(&app.layout_path).agents)
+}
+
+#[tauri::command]
+fn create_project(parent: String, name: String, git: bool) -> Result<String, String> {
+    new_project::create(Path::new(&parent), &name, git).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+async fn github_repos() -> Result<Vec<github::Repo>, String> {
+    tauri::async_runtime::spawn_blocking(github::repos)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn clone_project(parent: String, name: String, repo: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        github::clone(Path::new(&parent), &name, &repo).map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn kill_session(
+    handle: AppHandle,
+    app: State<App>,
+    lock: State<lock::Lock>,
+    slug: String,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    app.sessions.kill(&slug)?;
+    if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+        mcp.0.unregister_session(&slug);
+    }
+    let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
+    Ok(())
+}
+
+#[tauri::command]
+fn pty_attach(
+    handle: AppHandle,
+    app: State<App>,
+    slug: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<Response>,
+) -> Result<u32, String> {
+    app.sessions.attach(handle, &slug, cols, rows, on_data)
+}
+
+#[tauri::command(async)]
+fn pty_write(
+    app: State<App>,
+    lock: State<lock::Lock>,
+    id: u32,
+    data: String,
+) -> Result<(), String> {
+    if lock.is_locked() {
+        return Err(tr!("desk jest zablokowany", "desk is locked").into());
+    }
+    app.sessions.write(id, data.as_bytes())
+}
+
+#[tauri::command]
+fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
+    lock.lock(&handle)?;
+    #[cfg(feature = "voice")]
+    voice::cancel(&handle);
+    Ok(())
+}
+
+/// Shows the system's dialog (Touch ID, Windows Hello) or checks the typed
+/// password (Linux), so it runs off the main thread.
+#[tauri::command(async)]
+fn unlock_desk(
+    handle: AppHandle,
+    lock: State<lock::Lock>,
+    password: Option<String>,
+) -> Result<(), String> {
+    lock.unlock(&handle, password.as_deref())
+}
+
+/// Show a link in the side panel at `bounds`; returns what the address bar shows.
+#[tauri::command]
+fn open_preview(handle: AppHandle, url: String, bounds: preview::Bounds) -> Result<String, String> {
+    preview::open(&handle, &url, bounds)
+}
+
+#[tauri::command]
+fn preview_bounds(handle: AppHandle, bounds: preview::Bounds) {
+    preview::set_bounds(&handle, bounds);
+}
+
+#[tauri::command]
+fn preview_visible(handle: AppHandle, visible: bool) {
+    preview::set_visible(&handle, visible);
+}
+
+#[tauri::command]
+fn preview_close(handle: AppHandle) {
+    preview::close(&handle);
+}
+
+#[tauri::command]
+fn read_text(path: String) -> Result<String, String> {
+    preview::read_text(Path::new(&path))
+}
+
+#[tauri::command]
+fn write_text(path: String, text: String) -> Result<(), String> {
+    preview::write_text(Path::new(&path), &text)
+}
+
+#[tauri::command]
+fn preview_nav(handle: AppHandle, action: String) -> Result<(), String> {
+    preview::navigate(&handle, &action)
+}
+
+/// Plan limits for the given agents: local files, plus Claude's account usage every 5 minutes.
+#[tauri::command(async)]
+async fn usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<usage::Usage>, String> {
+    // Off the main thread: every 5 minutes this asks Anthropic (up to 10 s).
+    let state = app.hooks.state_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || usage::usage(&agents, &state, &env::home()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn accounts_list() -> Vec<accounts::Account> {
+    accounts::list(&env::support_dir(), &env::home())
+}
+
+/// Prepares one Claude conversation for a confirmed account change. Main
+/// webview only, unavailable while locked; never exposed through remote/MCP.
+#[tauri::command(async)]
+async fn prepare_account_switch(
+    app: State<'_, App>,
+    lock: State<'_, lock::Lock>,
+    path: String,
+    from_account: String,
+    to_account: String,
+    resume: Option<String>,
+) -> Result<Option<String>, String> {
+    unlocked(&lock)?;
+    let support = env::support_dir();
+    if !accounts::session_accounts(&support, app.sessions.list()).iter().any(|s| {
+        s.agent == "claude" && s.path == path
+            && (s.account == from_account || (s.account.is_empty() && from_account == "claude-default"))
+    }) {
+        return Err(tr!("Ta sesja zmieniła się lub została zakończona.", "This session changed or has ended.").into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        accounts::prepare_account_switch(&support, &env::home(), Path::new(&path), &from_account, &to_account, resume.as_deref())
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn account_add(agent: String, name: String) -> Result<accounts::AddedAccount, String> {
+    accounts::add(&env::support_dir(), &env::home(), &agent, &name)
+}
+
+#[tauri::command]
+fn account_rename(id: String, name: String) -> Result<(), String> {
+    accounts::rename(&env::support_dir(), &id, &name)
+}
+
+/// The account's folder moves to Desk's trash folder; the path is returned.
+#[tauri::command]
+fn account_remove(id: String) -> Result<String, String> {
+    accounts::remove(&env::support_dir(), &id).map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+fn account_set_default(id: String) -> Result<(), String> {
+    accounts::set_default(&env::support_dir(), &id)
+}
+
+/// Limits per account (local files, plus Claude's login for Desk accounts).
+#[tauri::command(async)]
+async fn accounts_usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<accounts::AccountUsage>, String> {
+    let state = app.hooks.state_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || accounts::usage(&env::support_dir(), &env::home(), &state, &agents))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Share Claude's skills and MCP servers with the other agents (read-only on Claude's side).
+#[tauri::command]
+fn skills_mcp_sync(extra_projects: Vec<String>) -> Result<accounts::SyncReport, String> {
+    accounts::sync_shared(&env::support_dir(), &env::home(), &extra_projects)
+}
+
+/// Folder for plain conversations (⌘R) that belong to no project.
+#[tauri::command]
+fn chat_dir() -> Result<String, String> {
+    let dir = env::support_dir().join("rozmowa");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Claude reads this as the folder's instructions; yours to edit, never overwritten.
+    let md = dir.join("CLAUDE.md");
+    if !md.exists() {
+        std::fs::write(&md, CHAT_MD).map_err(|e| e.to_string())?;
+    }
+    Ok(dir.display().to_string())
+}
+
+const CHAT_MD: &str = "# Rozmowa
+
+To nie jest projekt, tylko zwykła rozmowa, jak w czacie. Rozmawiamy o czymkolwiek.
+Odpowiadaj wprost i zwięźle. Nie przeglądaj tego folderu, nie twórz plików i nie
+uruchamiaj poleceń, chyba że wyraźnie o to poproszę.
+";
+
+#[tauri::command]
+fn open_external(url: String, browser: Option<String>) -> Result<(), String> {
+    preview::open_external(&url, browser.as_deref().unwrap_or("auto"))
+}
+
+/// desk's window. Not `get_webview_window("main")`: that finds nothing once
+/// the side panel's preview (a second webview) is inside the window, which
+/// left the dropdown, the lock and the window's place without a window until
+/// desk restarted.
+pub(crate) fn main_window<R: tauri::Runtime, M: Manager<R>>(app: &M) -> Option<tauri::Window<R>> {
+    app.get_window("main")
+}
+
+/// Options changed the dropdown (⌘`): register or drop the shortcut, refit the window.
+#[tauri::command]
+fn dropdown_apply(
+    handle: AppHandle,
+    keys: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<(), String> {
+    dropdown::apply_with_keys(&handle, keys)
+}
+
+/// The button in place of the traffic lights: from the dropdown back to the window.
+#[tauri::command]
+fn dropdown_leave(handle: AppHandle) {
+    dropdown::leave(&handle);
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BotListItem {
+    #[serde(flatten)]
+    bot: automations::Bot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    webhook_url: Option<String>,
+}
+
+#[tauri::command]
+fn automations_list(a: State<automations::AppAutomations>) -> Vec<BotListItem> {
+    a.0.list()
+        .into_iter()
+        .map(|bot| {
+            let webhook_url = a.0.webhook_url(&bot.id);
+            BotListItem { bot, webhook_url }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn automations_create(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    spec: automations::BotSpec,
+) -> Result<automations::Bot, String> {
+    lock.require_unlocked()?;
+    a.0.create(spec)
+}
+
+#[tauri::command]
+fn automations_update(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    spec: automations::BotSpec,
+) -> Result<automations::Bot, String> {
+    lock.require_unlocked()?;
+    a.0.update(&id, spec)
+}
+
+#[tauri::command]
+fn automations_delete(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<(), String> {
+    lock.require_unlocked()?;
+    a.0.delete(&id)
+}
+
+#[tauri::command]
+fn automations_pause(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    paused: bool,
+) -> Result<automations::Bot, String> {
+    lock.require_unlocked()?;
+    a.0.set_paused(&id, paused)
+}
+
+/// Starts the run in the background; progress arrives as `automations://run`.
+#[tauri::command]
+fn automations_run_now(
+    handle: AppHandle,
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    if !a.0.list().iter().any(|b| b.id == id) {
+        return Err("no such bot".into());
+    }
+    let engine = a.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(err) = engine.run_blocking(&id, "manual", false) {
+            let _ = handle.emit_to("main", "automations://error", err);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn automations_runs(a: State<automations::AppAutomations>, id: String) -> Vec<automations::Run> {
+    a.0.runs(&id)
+}
+
+#[tauri::command]
+fn automations_memory(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<String, String> {
+    lock.require_unlocked()?;
+    a.0.memory(&id)
+}
+
+#[tauri::command]
+fn automations_save_memory(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+    memory: String,
+) -> Result<(), String> {
+    lock.require_unlocked()?;
+    a.0.save_memory(&id, &memory)
+}
+
+#[tauri::command]
+fn automations_webhook(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<automations::WebhookInfo, String> {
+    lock.require_unlocked()?;
+    a.0.webhook(&id)
+}
+
+#[tauri::command]
+fn automations_templates() -> Vec<automations::Template> {
+    automations::templates()
+}
+
+#[tauri::command]
+fn is_locked(lock: State<lock::Lock>) -> bool {
+    lock.is_locked()
+}
+
+#[tauri::command]
+fn pty_resize(app: State<App>, id: u32, cols: u16, rows: u16) -> Result<(), String> {
+    app.sessions.resize(id, cols, rows)
+}
+
+#[tauri::command]
+fn pty_close(app: State<App>, id: u32) {
+    app.sessions.close(id);
+}
+
+#[tauri::command]
+fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Result<(), String> {
+    if app.tmux_menu.swap(layout.tmux_menu, Ordering::Relaxed) != layout.tmux_menu {
+        app.sessions.reload_config(layout.tmux_menu);
+    }
+    app.win_place.store(layout.win_place, Ordering::Relaxed);
+    #[cfg(target_os = "macos")]
+    {
+        *app.mac_keys_map.lock().unwrap_or_else(|e| e.into_inner()) = layout.keys.clone();
+    }
+    i18n::set(&layout.language);
+    let mut normalized = layout.clone().normalized();
+    normalized.mcp_daily_limit = normalized.mcp_daily_limit.min(mcp::MAX_DAILY_LIMIT);
+    layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
+    if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+        mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
+    }
+    Ok(())
+}
+
+/// Sessions started with ⌘U: a project command (dev server, tests...).
+const RUN_AGENT: &str = "run";
+
+/// Picks the first free instance number for a `run` session at or above `requested`
+/// so concurrent launches never silently drop a command.
+pub(crate) fn next_free_run_instance(
+    existing: &[tmux::SessionInfo],
+    path: &str,
+    requested: u32,
+    is_taken: impl Fn(u32) -> bool,
+) -> Result<u32, String> {
+    for offset in 0..1024u32 {
+        let Some(candidate) = requested.checked_add(offset) else {
+            break;
+        };
+        let used = existing
+            .iter()
+            .any(|s| s.path == path && s.agent == RUN_AGENT && s.instance == candidate)
+            || is_taken(candidate);
+        if !used {
+            return Ok(candidate);
+        }
+    }
+    Err(tr!(
+        "nie udało się przydzielić wolnego numeru sesji uruchomienia",
+        "could not allocate a free run session instance"
+    )
+    .into())
+}
+
+#[tauri::command]
+async fn project_files(path: String) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || project::files(Path::new(&path)))
+        .await
+        .unwrap_or_default()
+}
+
+/// One folder of the project, opened in the tree (`node_modules/`...).
+#[tauri::command]
+async fn project_dir(path: String, rel: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || project::dir(Path::new(&path), &rel))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn search_files(path: String, query: String) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || project::search(Path::new(&path), &query))
+        .await
+        .unwrap_or_default()
+}
+
+/// The browser web pages go to ("Brave", "Chrome"), or None for the system's.
+#[tauri::command]
+fn browser_name(browser: String) -> Option<&'static str> {
+    browser::find(&browser).map(|b| b.name)
+}
+
+/// Check for a newer signed release via `tauri-plugin-updater` (never throws for missing secrets).
+#[tauri::command]
+async fn update_check(handle: AppHandle) -> Result<update::UpdateCheckResult, String> {
+    Ok(update::check(&handle).await)
+}
+
+/// Download, verify, install `version` and restart Desk (only after explicit user confirmation).
+#[tauri::command]
+async fn update_install(
+    handle: AppHandle,
+    lock: State<'_, lock::Lock>,
+    version: String,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    update::install(&handle, &version).await
+}
+
+#[tauri::command]
+fn dropped_paths() -> Vec<String> {
+    drag::paths()
+}
+
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    project::reveal(Path::new(&path))
+}
+
+#[tauri::command]
+fn open_file(path: String, file: String) -> Result<(), String> {
+    project::open_in_editor(Path::new(&path), &file)
+}
+
+#[tauri::command]
+fn preview_file(
+    handle: AppHandle,
+    path: String,
+    file: String,
+    bounds: preview::Bounds,
+) -> Result<String, String> {
+    let full = project::inside(Path::new(&path), &file)?;
+    preview::open(&handle, &full.display().to_string(), bounds)
+}
+
+#[tauri::command]
+fn run_targets(path: String) -> Vec<project::RunTarget> {
+    project::run_targets(Path::new(&path))
+}
+
+#[tauri::command]
+fn git_branches(path: String) -> Result<Vec<String>, String> {
+    git::branches(Path::new(&path))
+}
+
+#[tauri::command]
+fn git_switch(path: String, branch: String) -> Result<(), String> {
+    git::switch(Path::new(&path), &branch)
+}
+
+#[tauri::command]
+fn tile_info(paths: Vec<String>) -> Vec<TileInfo> {
+    paths
+        .into_iter()
+        .map(|path| TileInfo {
+            branch: git::branch(Path::new(&path)),
+            path,
+        })
+        .collect()
+}
+
+fn unlocked(lock: &lock::Lock) -> Result<(), String> {
+    if lock.is_locked() {
+        return Err(tr!("desk jest zablokowany", "desk is locked").into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn coffee_status(coffee: State<AppCoffee>) -> coffee::Status {
+    coffee.0.status()
+}
+
+/// May show the macOS admin password dialog, so it runs off the main thread.
+#[tauri::command(async)]
+fn coffee_set(
+    coffee: State<AppCoffee>,
+    lock: State<lock::Lock>,
+    level: coffee::Level,
+) -> Result<coffee::Status, String> {
+    unlocked(&lock)?;
+    coffee.0.set(level)
+}
+
+#[tauri::command(async)]
+fn coffee_uninstall(coffee: State<AppCoffee>, lock: State<lock::Lock>) -> Result<coffee::Status, String> {
+    unlocked(&lock)?;
+    coffee.0.uninstall_helper()
+}
+
+#[tauri::command(async)]
+fn coffee_restore(coffee: State<AppCoffee>, lock: State<lock::Lock>) -> Result<coffee::Status, String> {
+    unlocked(&lock)?;
+    coffee.0.restore_sleep()
+}
+
+// --- Docker (docker.rs) ---
+
+#[tauri::command]
+async fn docker_snapshot() -> Result<docker::DockerSnapshot, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(|| docker::snapshot(&env::support_dir()))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_start_container(id: String) -> Result<(), docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || docker::start_container(&id))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_stop_container(id: String) -> Result<(), docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || docker::stop_container(&id))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_restart_container(id: String) -> Result<(), docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || docker::restart_container(&id))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_remove_container(id: String) -> Result<(), docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || docker::remove_container(&id))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_compose_up(
+    project_dir: String,
+    project_name: Option<String>,
+    config_files: Option<Vec<String>>,
+) -> Result<(), docker::DockerError> {
+    let files = config_files.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        docker::compose_up_project(Path::new(&project_dir), project_name.as_deref(), &files)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_compose_down(
+    project_dir: String,
+    project_name: Option<String>,
+    config_files: Option<Vec<String>>,
+) -> Result<(), docker::DockerError> {
+    let files = config_files.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        docker::compose_down_project(Path::new(&project_dir), project_name.as_deref(), &files)
+    })
+    .await
+    .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_container_logs(id: String, tail: u32) -> Result<Vec<String>, docker::DockerError> {
+    tauri::async_runtime::spawn_blocking(move || docker::container_logs(&id, tail))
+        .await
+        .map_err(|e| docker::DockerError::Other(e.to_string()))?
+}
+
+#[tauri::command]
+async fn docker_logs_follow(
+    logs: State<'_, DockerLogs>,
+    id: String,
+    tail: u32,
+    on_line: Channel<String>,
+) -> Result<u32, docker::DockerError> {
+    let stream = docker::follow_logs(&id, tail, move |line| {
+        let _ = on_line.send(line);
+    })?;
+    let mut guard = logs.0.lock().unwrap_or_else(|e| e.into_inner());
+    guard.0 = guard.0.wrapping_add(1);
+    let stream_id = guard.0;
+    guard.1.insert(stream_id, stream);
+    Ok(stream_id)
+}
+
+#[tauri::command]
+fn docker_logs_stop(logs: State<DockerLogs>, stream_id: u32) {
+    let stream = logs
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .1
+        .remove(&stream_id);
+    if let Some(stream) = stream {
+        stream.stop();
+    }
+}
+
+#[tauri::command]
+fn docker_set_agent_access(
+    project: String,
+    access: docker::AgentAccess,
+) -> Result<(), docker::DockerError> {
+    docker::set_project_agent_access(&env::support_dir(), &project, access)
+}
+
+// --- Servers (servers.rs) ---
+
+fn servers_inventory_path() -> PathBuf {
+    env::support_dir().join("servers.json")
+}
+
+/// Parse `~/.ssh/config` and count `~/.ssh/known_hosts` entries via
+/// `servers.rs`. Only text metadata is read; key files are never opened.
+fn read_ssh_inventory() -> servers::ServerInventory {
+    let ssh_dir = env::home().join(".ssh");
+    let config = std::fs::read_to_string(ssh_dir.join("config")).unwrap_or_default();
+    let known_hosts = std::fs::read_to_string(ssh_dir.join("known_hosts")).unwrap_or_default();
+    servers::inventory_from_ssh_config(&config, &known_hosts)
+}
+
+fn load_servers_inventory() -> Result<servers::ServerInventory, String> {
+    let path = servers_inventory_path();
+    if path.exists() {
+        return servers::load_inventory(&path);
+    }
+    Ok(read_ssh_inventory())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MapPrompt {
+    prompt: String,
+    result_path: String,
+    cwd: String,
+}
+
+fn servers_maps_dir() -> PathBuf {
+    env::support_dir().join("server-maps")
+}
+
+#[tauri::command]
+fn servers_load() -> Result<servers::ServerInventory, String> {
+    load_servers_inventory()
+}
+
+#[tauri::command]
+fn servers_scan_ssh() -> servers::ServerInventory {
+    read_ssh_inventory()
+}
+
+#[tauri::command]
+fn servers_save(inventory: servers::ServerInventory) -> Result<(), String> {
+    servers::save_inventory(&servers_inventory_path(), &inventory)
+}
+
+#[tauri::command]
+fn servers_map_prompt(alias: String) -> Result<MapPrompt, String> {
+    let inv = load_servers_inventory()?;
+    let host = inv
+        .hosts
+        .iter()
+        .find(|h| h.alias == alias)
+        .ok_or_else(|| format!("servers: unknown host {alias}"))?;
+    // The chat runs in a folder of its own for this host; the result lands in it too.
+    let (dir, path) = servers::map_paths(&servers_maps_dir(), &host.alias)?;
+    let result_path = path.display().to_string();
+    let prompt = servers::discovery_prompt(host, &result_path)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("servers: {e}"))?;
+    Ok(MapPrompt {
+        prompt,
+        result_path,
+        cwd: dir.display().to_string(),
+    })
+}
+
+#[tauri::command]
+fn servers_map_result(alias: String) -> Result<Option<servers::ServerInventory>, String> {
+    let (_, path) = servers::map_paths(&servers_maps_dir(), &alias)?;
+    let Some(text) = servers::read_discovery_file(&path)? else {
+        return Ok(None);
+    };
+    let found = servers::parse_discovery(&text)?;
+    let current = load_servers_inventory()?;
+    let merged = servers::merge_discovery(&current, &alias, &found)?;
+    servers::save_inventory(&servers_inventory_path(), &merged)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("servers: {e}")),
+    }
+    Ok(Some(merged))
+}
+
+// --- Review / git / gh (review.rs) ---
+
+#[tauri::command]
+async fn review_status(path: String) -> Result<review::RepoStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || review::status(Path::new(&path)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_diff(
+    path: String,
+    staged: bool,
+    file: Option<String>,
+) -> Result<Vec<review::DiffFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review::diff(Path::new(&path), staged, file.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_stage_path(path: String, file: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || review::stage_path(Path::new(&path), &file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_unstage_path(path: String, file: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || review::unstage_path(Path::new(&path), &file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_stage_hunk(
+    path: String,
+    file: String,
+    hunk: review::DiffHunk,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || review::stage_hunk(Path::new(&path), &file, &hunk))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_discard_path(path: String, file: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || review::discard_path(Path::new(&path), &file))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_commit(path: String, message: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || review::commit(Path::new(&path), &message))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_list_commits(path: String, limit: u32) -> Result<Vec<review::CommitInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review::list_commits(Path::new(&path), limit as usize)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_list_prs(path: String) -> Result<Vec<review::PullRequest>, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || review::list_prs(Path::new(&path)))
+        .await
+        .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
+async fn review_create_pr(
+    path: String,
+    title: String,
+    body: String,
+    base: Option<String>,
+    draft: bool,
+) -> Result<String, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review::create_pr(Path::new(&path), &title, &body, base.as_deref(), draft)
+    })
+    .await
+    .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
+async fn review_pr_checks(
+    path: String,
+    pr: Option<u64>,
+) -> Result<Vec<review::PrCheck>, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || review::pr_checks(Path::new(&path), pr))
+        .await
+        .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+// --- Local MCP server "desk" (mcp.rs) ---
+
+struct DesktopMcpHost {
+    app: AppHandle,
+}
+
+impl DesktopMcpHost {
+    fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+fn workflow_run_state_str(state: orchestrator::RunState) -> &'static str {
+    match state {
+        orchestrator::RunState::Idle => "idle",
+        orchestrator::RunState::Running => "running",
+        orchestrator::RunState::Paused => "paused",
+        orchestrator::RunState::Done => "done",
+        orchestrator::RunState::Failed => "failed",
+        orchestrator::RunState::Stopped => "stopped",
+    }
+}
+
+impl mcp::McpHost for DesktopMcpHost {
+    fn list_projects(&self) -> Vec<discovery::Project> {
+        let layout_path = self.app.state::<App>().layout_path.clone();
+        let extra = layout::load(&layout_path).extra_folders;
+        let home = env::home();
+        discovery::discover(&discovery::DiscoverOptions {
+            claude_projects_dir: home.join(".claude/projects"),
+            home,
+            max_depth: 3,
+            extra: extra.into_iter().map(PathBuf::from).collect(),
+        })
+    }
+
+    fn list_sessions(&self) -> Vec<remote::RemoteSession> {
+        build_remote_sessions(&self.app)
+    }
+
+    fn list_bots(&self) -> Vec<automations::Bot> {
+        self.app.state::<automations::AppAutomations>().0.list()
+    }
+
+    fn list_workflows(&self) -> Vec<mcp::WorkflowSummary> {
+        self.app
+            .state::<orchestrator::AppOrchestrator>()
+            .0
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| mcp::WorkflowSummary {
+                id: w.workflow.id,
+                name: w.workflow.name,
+                project_path: w.workflow.project_path,
+                run_state: workflow_run_state_str(w.run_state).to_string(),
+                nodes: w
+                    .workflow
+                    .nodes
+                    .into_iter()
+                    .map(|n| mcp::WorkflowNodeSummary {
+                        id: n.id,
+                        role: n.role,
+                        agent: n.agent,
+                        account_id: n.account_id,
+                        mode: n.mode,
+                        require_approval: n.require_approval,
+                        status: n.status,
+                        summary: n.summary,
+                        task: n.task,
+                    })
+                    .collect(),
+                edges: w.workflow.edges,
+            })
+            .collect()
+    }
+
+    fn account_limits(&self, agents: &[String]) -> Vec<accounts::AccountUsage> {
+        let state_dir = self.app.state::<App>().hooks.state_dir.clone();
+        accounts::usage(&env::support_dir(), &env::home(), &state_dir, agents)
+    }
+
+    fn ci_status(&self, project_path: &str, pr: Option<u64>) -> Result<Vec<review::PrCheck>, String> {
+        review::pr_checks(Path::new(project_path), pr).map_err(|e| e.to_string())
+    }
+
+    fn is_locked(&self) -> bool {
+        self.app.state::<lock::Lock>().is_locked()
+    }
+
+    fn is_known_project(&self, project_path: &str) -> bool {
+        let Ok(canon) = Path::new(project_path).canonicalize() else {
+            return false;
+        };
+        if !canon.is_dir() {
+            return false;
+        }
+        let (home, layout_path, wf_projects) = call_project_sources(&self.app);
+        let allowed = known_project_paths(&home, &layout_path, wf_projects);
+        allowed.iter().any(|p| {
+            let Ok(pc) = p.canonicalize() else {
+                return false;
+            };
+            if pc == canon {
+                return true;
+            }
+            if let (Some(parent), Some(name)) = (pc.parent(), pc.file_name()) {
+                let wt_root = parent.join(format!("{}-worktrees", name.to_string_lossy()));
+                if canon.starts_with(wt_root) {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
+    fn is_agent_installed(&self, agent: &str) -> bool {
+        let layout_path = self.app.state::<App>().layout_path.clone();
+        let custom = layout::load(&layout_path).agents;
+        agents::list(&custom)
+            .into_iter()
+            .any(|a| a.id == agent && a.installed)
+    }
+
+    fn create_bot(&self, spec: automations::BotSpec) -> Result<automations::Bot, String> {
+        self.app
+            .state::<automations::AppAutomations>()
+            .0
+            .create(spec)
+    }
+
+    fn update_bot(&self, id: &str, patch: mcp::BotPatch) -> Result<automations::Bot, String> {
+        self.app
+            .state::<automations::AppAutomations>()
+            .0
+            .update_with(id, |cur| Ok(mcp::apply_bot_patch(cur, &patch)))
+    }
+
+    fn run_workflow(&self, id: &str) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        self.app.state::<orchestrator::AppOrchestrator>().0.run(id)
+    }
+
+    fn open_session(&self, req: mcp::OpenSessionRequest) -> Result<String, String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        open_session_inner(
+            &self.app,
+            req.project_path,
+            req.agent,
+            req.instance,
+            None,
+            req.resume,
+            false,
+            req.account,
+        )
+    }
+
+    fn create_worktree(
+        &self,
+        project_path: &str,
+        group: &str,
+        name: &str,
+    ) -> Result<PathBuf, String> {
+        orchestrator::create_worktree(Path::new(project_path), group, name)
+    }
+
+    fn notify_owner(
+        &self,
+        agent: &str,
+        session: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = self.app.notification().builder().title(title).body(body).show();
+        let _ = self.app.emit_to(
+            "main",
+            mcp::NOTIFICATION_EVENT,
+            mcp::NotificationEvent {
+                title: title.to_string(),
+                body: body.to_string(),
+                agent: agent.to_string(),
+                session: session.to_string(),
+            },
+        );
+        Ok(())
+    }
+
+    fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
+        let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
+    }
+
+    fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
+        let _ = self.app.emit_to("main", mcp::ACTION_LOG_EVENT, entry);
+    }
+}
+
+#[tauri::command]
+fn mcp_status(mcp: State<mcp::AppMcp>) -> mcp::McpStatus {
+    mcp.0.status()
+}
+
+#[tauri::command]
+fn mcp_pending_approvals(mcp: State<mcp::AppMcp>) -> Vec<mcp::PendingApproval> {
+    mcp.0.pending_approvals()
+}
+
+#[tauri::command]
+fn mcp_answer_approval(
+    mcp: State<mcp::AppMcp>,
+    lock: State<lock::Lock>,
+    id: String,
+    allow: bool,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    mcp.0.answer_approval(&id, allow, "desktop")
+}
+
+#[tauri::command]
+fn mcp_action_log(mcp: State<mcp::AppMcp>, limit: Option<u32>) -> Vec<mcp::ActionLogEntry> {
+    mcp.0.action_log(limit.unwrap_or(100) as usize)
+}
+
+#[tauri::command]
+fn mcp_plan(mcp: State<mcp::AppMcp>, project_path: Option<String>) -> Vec<mcp::PlanItem> {
+    mcp.0.plan_items(project_path.as_deref())
+}
+
+/// Git repos under ~ (3 levels) plus projects from ~/.claude/projects and
+/// hand-added folders. Read-only and local; runs off the main thread.
+#[tauri::command]
+async fn list_projects(extra: Vec<String>) -> Vec<discovery::Project> {
+    let home = env::home();
+    tauri::async_runtime::spawn_blocking(move || {
+        discovery::discover(&discovery::DiscoverOptions {
+            claude_projects_dir: home.join(".claude/projects"),
+            home,
+            max_depth: 3,
+            extra: extra.into_iter().map(PathBuf::from).collect(),
+        })
+    })
+    .await
+    .unwrap_or_default()
+}
+
+pub(crate) fn call_project_sources(app: &AppHandle) -> (PathBuf, PathBuf, Vec<String>) {
+    let layout_path = app.state::<App>().layout_path.clone();
+    let workflow_projects = app
+        .state::<orchestrator::AppOrchestrator>()
+        .0
+        .list()
+        .unwrap_or_default() // An unreadable workflow store grants no extra call roots.
+        .into_iter()
+        .map(|w| w.workflow.project_path)
+        .collect();
+    (env::home(), layout_path, workflow_projects)
+}
+
+pub(crate) fn open_session_paths(app: &AppHandle) -> Vec<PathBuf> {
+    app.state::<App>()
+        .sessions
+        .list()
+        .into_iter()
+        .map(|s| PathBuf::from(s.path))
+        .collect()
+}
+
+pub(crate) fn known_project_paths(
+    home: &Path,
+    layout_path: &Path,
+    workflow_projects: Vec<String>,
+) -> Vec<PathBuf> {
+    let extra = layout::load(layout_path).extra_folders;
+    let mut paths: Vec<PathBuf> = discovery::discover(&discovery::DiscoverOptions {
+        claude_projects_dir: home.join(".claude/projects"),
+        home: home.to_path_buf(),
+        max_depth: 3,
+        extra: extra.into_iter().map(PathBuf::from).collect(),
+    })
+    .into_iter()
+    .map(|p| PathBuf::from(p.path))
+    .collect();
+    for wp in workflow_projects {
+        if let Ok(canon) = Path::new(&wp).canonicalize().map(discovery::strip_verbatim_on_windows)
+            && canon.is_dir()
+            && !paths.contains(&canon)
+        {
+            paths.push(canon);
+        }
+    }
+    paths
+}
+
+/// While locked only Edit remains: no Hide, Minimize, Full Screen or Quit
+/// that could take the window off screen.
+pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::Wry>> {
+    if locked {
+        let edit =
+            Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::copy(app, None)?])?;
+        return Menu::with_items(app, &[&edit]);
+    }
+    // No "Close Window" (⌘W toggles the preview) and no Select All / Undo, which
+    // would act on the page instead of the focused terminal.
+    let app_menu = Submenu::with_items(
+        app,
+        "desk",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            // No ⌘Q: that closes a tile (see mac_keys.rs).
+            &MenuItem::with_id(app, "quit", "Quit desk", true, None::<&str>)?,
+        ],
+    )?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+        ],
+    )?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::fullscreen(app, None)?,
+        ],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &window])
+}
+
+/// One expansion only: it embeds Info.plist, which may be defined once.
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let ctx = context();
+    env::configure_from_identifier(&ctx.config().identifier);
+    env::init();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        // The system clipboard for the terminals: the webview refuses script
+        // writes (OSC 52 from tmux) and reads outside a click.
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .register_uri_scheme_protocol(preview::SCHEME, |_ctx, req| preview::serve(&req));
+    // A menu only on macOS: on Windows and Linux it is a bar in the window whose
+    // Edit > Copy (Ctrl+C) would take Ctrl+C away from the terminals.
+    let builder = if cfg!(target_os = "macos") {
+        builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
+            if event.id() == "quit" {
+                app.exit(0);
+            }
+        })
+    } else {
+        builder
+    };
+    builder
+        .setup(|app| {
+            let support = env::support_dir();
+            let sessions = backend::Backend::new(app.handle(), &support)?;
+            let layout_path = layout::desk2_path(&support);
+            let saved = layout::load_for_startup(&support)?;
+            i18n::set(&saved.language);
+            let ids: Vec<String> = agents::list(&saved.agents)
+                .into_iter()
+                .map(|a| a.id)
+                .collect();
+            sessions.prepare_startup(&ids, saved.tmux_menu, !env::is_dev());
+            let hooks = hooks::install(&support)?;
+            let beat = app.handle().clone();
+            hooks::start_heartbeat(hooks.state_dir.clone(), move || {
+                // Hooks wait for the phone only when it can actually answer.
+                let unlocked = beat.try_state::<lock::Lock>().is_some_and(|l| !l.is_locked());
+                unlocked
+                    && beat
+                        .try_state::<remote::RemoteState>()
+                        // Connected, and allowed to answer (remote.rs refuses answers
+                        // from a device without terminal access).
+                        .is_some_and(|r| {
+                            r.devices().iter().any(|d| d.route.is_some() && d.device.terminal_access)
+                        })
+            });
+            let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
+            app.manage(lock::Lock::default());
+            app.manage(chat::Chats::default());
+            app.manage(mirror::Mirrors::default());
+            app.manage(orchestrator::AppOrchestrator(orchestrator::Orchestrator::new(
+                std::sync::Arc::new(orchestrator::TauriHost::new(app.handle().clone())),
+                support.join("workflows.json"),
+            )));
+            app.manage(DockerLogs::default());
+            let browser = agent_browser::AgentBrowser::default();
+            browser.restore(support.clone(), saved.browser.clone());
+            app.manage(browser);
+            #[cfg(target_os = "macos")]
+            let mac_keys_map = mac_keys::install(app.handle(), saved.keys.clone());
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                let pubkey = update::configured_pubkey(app.handle());
+                let endpoints = update::configured_endpoints(app.handle());
+                if update::updater_availability(&pubkey, update::signing_secret_missing())
+                    .is_available()
+                    && update::pin_configured_endpoints(&endpoints).is_ok()
+                {
+                    app.handle().plugin(
+                        tauri_plugin_updater::Builder::new()
+                            .default_version_comparator(|current, remote| {
+                                update::is_newer_version(
+                                    &current.to_string(),
+                                    &remote.version.to_string(),
+                                )
+                            })
+                            .build(),
+                    )?;
+                }
+            }
+            if let Some(w) = crate::main_window(app) {
+                if env::is_dev() {
+                    let _ = w.set_title(env::DEV_PRODUCT_NAME);
+                }
+                if window_place::should_remember(saved.win_place) {
+                    window_place::restore(&w, &window_place::file(&support));
+                }
+            }
+            app.manage(AppCoffee(coffee::Coffee::new(&support)));
+            coffee::spawn_guard(app.handle().clone());
+            app.manage(App {
+                sessions,
+                hooks,
+                layout_path: layout_path.clone(),
+                prompt_editor: prompt_ai::install(&support).ok(),
+                tmux_menu: AtomicBool::new(saved.tmux_menu),
+                win_place: AtomicBool::new(saved.win_place),
+                open_lock: Mutex::new(()),
+                #[cfg(target_os = "macos")]
+                mac_keys_map,
+                _watcher: Mutex::new(watcher),
+            });
+            let remote_handle = app.handle().clone();
+            app.manage(remote::PendingCalls::default());
+            app.manage(remote::RemoteState::new(
+                &support,
+                Arc::new(AppBridge::new(app.handle().clone())),
+                Box::new(move |devices| {
+                    let _ = remote_handle.emit("remote://status", devices);
+                }),
+            ));
+            app.manage(automations::AppAutomations(automations::start(app.handle(), &support)));
+            let mcp_engine = mcp::McpEngine::new(
+                support.clone(),
+                Arc::new(DesktopMcpHost::new(app.handle().clone())),
+                saved.mcp_enabled,
+                saved.mcp_daily_limit,
+            );
+            mcp_engine.cleanup_stale_files();
+            match mcp_engine.bind_loopback() {
+                Ok((listener, _port)) => {
+                    let srv = mcp_engine.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = srv.serve(listener).await {
+                            eprintln!("mcp server stopped: {e}");
+                        }
+                    });
+                }
+                Err(e) => {
+                    eprintln!("mcp server disabled: {e}");
+                    mcp_engine.record_bind_error(e);
+                }
+            }
+            let reap_engine = mcp_engine.clone();
+            let reap_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let live: std::collections::BTreeSet<String> = reap_handle
+                        .state::<App>()
+                        .sessions
+                        .list()
+                        .into_iter()
+                        .map(|s| s.slug)
+                        .collect();
+                    reap_engine.reconcile_live_sessions(&live);
+                }
+            });
+            app.manage(mcp::AppMcp(mcp_engine));
+            app.manage(dropdown::Dropdown::new(layout_path));
+            // Taken by another app: desk still starts, Options shows why.
+            if let Err(e) = dropdown::apply(app.handle()) {
+                eprintln!("dropdown: {e}");
+            }
+            #[cfg(feature = "voice")]
+            voice::setup(app.handle(), &support);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            bootstrap,
+            #[cfg(feature = "voice")]
+            voice::model::voice_model_status,
+            #[cfg(feature = "voice")]
+            voice::model::voice_model_download,
+            #[cfg(feature = "voice")]
+            voice::model::voice_model_cancel,
+            #[cfg(feature = "voice")]
+            voice::voice_start,
+            #[cfg(feature = "voice")]
+            voice::voice_stop,
+            #[cfg(feature = "voice")]
+            voice::tts::voice_speak,
+            #[cfg(feature = "voice")]
+            voice::tts::voice_speak_stop,
+            #[cfg(feature = "voice")]
+            voice::tts::voice_call_start,
+            #[cfg(feature = "voice")]
+            voice::shortcuts::voice_shortcut,
+            #[cfg(feature = "voice")]
+            voice::shortcuts::voice_set_shortcut,
+            screen::screen_ax,
+            screen::screen_ocr,
+            screen::screen_move,
+            screen::screen_click,
+            screen::screen_capture,
+            screen::screen_type,
+            screen::screen_key,
+            screen::screen_activity,
+            screen::guard::live_guard,
+            call_pending_dismiss,
+            remote_start,
+            remote_stop,
+            remote_status,
+            remote_pairing,
+            remote_devices,
+            remote_revoke,
+            remote_set_terminal_access,
+            remote_settings,
+            set_remote_settings,
+            cloudflared_status,
+            cloudflared_start,
+            cloudflared_stop,
+            prompt_ai_vpn,
+            set_prompt_ai_vpn,
+            open_session,
+            kill_session,
+            pty_attach,
+            pty_write,
+            pty_resize,
+            pty_close,
+            save_layout,
+            tile_info,
+            git_branches,
+            project_files,
+            project_dir,
+            search_files,
+            reveal_path,
+            browser_name,
+            agent_browser::agent_browser_status,
+            agent_browser::agent_browser_apply,
+            agent_browser::agent_browser_import_cookies,
+            agent_browser::agent_browser_import_profiles,
+            agent_browser::agent_browser_refresh_profile,
+            agent_browser::agent_browser_set_default_profile,
+            agent_browser::agent_browser_remove_profile,
+            update_check,
+            update_install,
+            open_file,
+            preview_file,
+            run_targets,
+            git_switch,
+            list_projects,
+            list_sessions,
+            coffee_status,
+            coffee_set,
+            coffee_restore,
+            coffee_uninstall,
+            lock_desk,
+            unlock_desk,
+            is_locked,
+            dropdown_apply,
+            dropdown_leave,
+            open_preview,
+            preview_bounds,
+            preview_visible,
+            preview_close,
+            preview_nav,
+            read_text,
+            write_text,
+            open_external,
+            chat_dir,
+            chat::chat_start,
+            chat::chat_send,
+            chat::chat_pick_attachments,
+            chat::chat_interrupt,
+            chat::chat_answer_permission,
+            chat::chat_close,
+            mirror::mirror_open,
+            mirror::mirror_close,
+            mirror::mirror_send,
+            mirror::mirror_interrupt,
+            mirror::mirror_answer,
+            orchestrator::workflow_list,
+            orchestrator::workflow_save,
+            orchestrator::workflow_delete,
+            orchestrator::workflow_run,
+            orchestrator::workflow_pause,
+            orchestrator::workflow_stop,
+            orchestrator::workflow_approve,
+            orchestrator::workflow_bus_messages,
+            orchestrator::workflow_bus_send,
+            orchestrator::create_session_worktree,
+            usage,
+            list_agents,
+            claude_discover_all,
+            accounts_list,
+            prepare_account_switch,
+            account_add,
+            account_rename,
+            account_remove,
+            account_set_default,
+            accounts_usage,
+            skills_mcp_sync,
+            create_project,
+            github_repos,
+            clone_project,
+            dropped_paths,
+            recent_conversations,
+            quit_desk,
+            automations_list,
+            automations_create,
+            automations_update,
+            automations_delete,
+            automations_pause,
+            automations_run_now,
+            automations_runs,
+            automations_templates,
+            automations_memory,
+            automations_save_memory,
+            automations_webhook,
+            docker_snapshot,
+            docker_start_container,
+            docker_stop_container,
+            docker_restart_container,
+            docker_remove_container,
+            docker_compose_up,
+            docker_compose_down,
+            docker_container_logs,
+            docker_logs_follow,
+            docker_logs_stop,
+            docker_set_agent_access,
+            servers_load,
+            servers_scan_ssh,
+            servers_save,
+            servers_map_prompt,
+            servers_map_result,
+            review_status,
+            review_diff,
+            review_stage_path,
+            review_unstage_path,
+            review_stage_hunk,
+            review_discard_path,
+            review_commit,
+            review_list_commits,
+            review_list_prs,
+            review_create_pr,
+            review_pr_checks,
+            mcp_status,
+            mcp_pending_approvals,
+            mcp_answer_approval,
+            mcp_action_log,
+            mcp_plan,
+        ])
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
+                window_place::save_soon(window.app_handle(), window_place::file(&env::support_dir()));
+            }
+            let locked = window.state::<lock::Lock>().is_locked();
+            if matches!(event, tauri::WindowEvent::Focused(false)) && !locked {
+                dropdown::blurred(window.app_handle());
+            }
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                dropdown::resized(window.app_handle());
+            }
+            if matches!(event, tauri::WindowEvent::Moved(_)) {
+                dropdown::moved(window.app_handle());
+            }
+            if !locked {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => api.prevent_close(),
+                // Locked: keep the window up front, whatever tried to move it away
+                // (except the unlock dialog itself).
+                tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Resized(_)
+                    if window.state::<lock::Lock>().holds_focus() =>
+                {
+                    if let Some(w) = crate::main_window(window.app_handle()) {
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
+                _ => {}
+            }
+        })
+        .build(ctx)
+        .expect("error while building desk")
+        .run(|handle, event| {
+            if let RunEvent::ExitRequested { api, .. } = &event
+                && handle.state::<lock::Lock>().is_locked()
+            {
+                api.prevent_exit();
+            }
+            if let RunEvent::Exit = event {
+                handle.state::<agent_browser::AgentBrowser>().shutdown();
+                #[cfg(feature = "voice")]
+                voice::cancel(handle);
+                if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+                    mcp.0.shutdown();
+                }
+                handle
+                    .state::<DockerLogs>()
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .1
+                    .clear();
+                handle.state::<chat::Chats>().shutdown();
+                // Detach every tile; tmux sessions keep running, native ones end.
+                handle.state::<App>().sessions.shutdown();
+                // Sleep goes back to normal (the lid watchdog also notices desk is gone).
+                handle.state::<AppCoffee>().0.shutdown(None);
+            }
+        });
+}
+
+#[cfg(test)]
+mod remote_bridge_tests {
+    use super::*;
+
+    fn pending(dir: &Path, slug: &str, tool_use_id: &str, ts: u64) -> String {
+        hooks::begin_request(
+            dir,
+            slug,
+            &format!(r#"{{"tool_name":"Write","tool_input":{{"file_path":"{tool_use_id}.txt"}},"tool_use_id":"{tool_use_id}"}}"#),
+            ts,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn review_stale_hook_cannot_approve_new_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = PermissionGate::default();
+        let now = remote::now();
+        let first = pending(dir.path(), "unit", "request-1", now);
+        // The first request ends (its hook timed out); a new one takes its place.
+        hooks::finish_request(dir.path(), &first);
+        let new_id = pending(dir.path(), "unit", "request-2", now + 1);
+        assert_ne!(first, new_id);
+        // The stale id can never approve the new request.
+        assert!(gate.answer(dir.path(), &first, true).is_err());
+        assert!(!dir.path().join("pending").join(format!("{new_id}.decision")).exists());
+        let listed = gate.list(dir.path());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, new_id);
+        assert!(gate.answer(dir.path(), &new_id, true).is_ok());
+    }
+
+    #[test]
+    fn decision_is_bound_to_its_id_and_consumed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = PermissionGate::default();
+        let now = remote::now();
+        let a = pending(dir.path(), "app-1", "t1", now);
+        let b = pending(dir.path(), "app-2", "t2", now);
+        let listed = gate.list(dir.path());
+        assert_eq!(listed.len(), 2);
+        let la = listed.iter().find(|p| p.id == a).unwrap();
+        assert_eq!(la.tool.as_deref(), Some("Write"));
+        assert_eq!(la.input.as_deref(), Some("file_path: t1.txt"));
+        gate.answer(dir.path(), &a, false).unwrap();
+        // Only a's decision exists, and it is deny.
+        assert_eq!(hooks::take_decision(dir.path(), &b), None);
+        let out = hooks::take_decision(dir.path(), &a).unwrap();
+        assert!(out.contains(r#""behavior":"deny""#), "{out}");
+        // Consumed: a second answer and a second take are refused.
+        assert!(gate.answer(dir.path(), &a, true).is_err());
+        assert_eq!(hooks::take_decision(dir.path(), &a), None);
+        // b is untouched and still answerable once.
+        gate.answer(dir.path(), &b, true).unwrap();
+        assert!(gate.answer(dir.path(), &b, true).is_err(), "already answered");
+    }
+
+    #[test]
+    fn unknown_malformed_and_notification_ids_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = PermissionGate::default();
+        let now = remote::now();
+        // A Notification prompt (no waiting hook) is never listed or answerable.
+        hooks::record(
+            dir.path(),
+            "app-3",
+            "Notification",
+            r#"{"notification_type":"permission_prompt","message":"Allow Bash?"}"#,
+            now,
+        )
+        .unwrap();
+        assert!(gate.list(dir.path()).is_empty());
+        for id in ["app-3", "nope.1.2", "../state", "a/b", "", "x..y"] {
+            for allow in [true, false] {
+                assert!(gate.answer(dir.path(), id, allow).is_err(), "{id}");
+            }
+        }
+        assert!(!dir.path().join("pending").exists() || std::fs::read_dir(dir.path().join("pending")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn request_of_a_dead_hook_goes_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = pending(dir.path(), "app-4", "t", 1_000);
+        assert!(hooks::read_pending_requests(dir.path(), 1_000).len() == 1);
+        assert!(hooks::read_pending_requests(dir.path(), 1_000 + 3600).is_empty());
+        assert!(hooks::answer_request(dir.path(), &old, true, 1_000 + 3600).is_err());
+    }
+
+    #[test]
+    fn late_watchdog_does_not_interrupt_next_turn() {
+        use chat::{Agent, ChatEvent, Chats, Config, Permission};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let chats = Chats::default();
+        let waiter = Arc::new(remote::TurnWaiter::default());
+        let (tx, rx) = mpsc::channel();
+        let sink = waiter.clone();
+        chats
+            .open(
+                "call-1".into(),
+                Config {
+                    agent: Agent::Claude,
+                    program: PathBuf::from("nonexistent-desk-watchdog-test"),
+                    cwd: PathBuf::new(),
+                    model: None,
+                    effort: None,
+                    permission: Permission::Read,
+                    env: Vec::new(),
+                },
+                move |event| {
+                    if let ChatEvent::TurnEnd { interrupted, .. } = &event {
+                        sink.finish(*interrupted);
+                    }
+                    let _ = tx.send(event);
+                },
+            )
+            .unwrap();
+
+        let t1 = waiter.begin().unwrap();
+        chats.start_fake_turn("call-1", t1).unwrap();
+        assert_eq!(rx.recv().unwrap(), ChatEvent::TurnStart);
+
+        // Watchdog for turn 1 expires while turn 1 is still running.
+        assert!(waiter.limit_reached(t1, Duration::from_millis(1)));
+
+        // Before the watchdog acquires the chat lock, turn 1 finishes and turn 2 begins.
+        chats.finish_fake_turn("call-1", false);
+        assert!(matches!(
+            rx.recv().unwrap(),
+            ChatEvent::TurnEnd {
+                interrupted: false,
+                ..
+            }
+        ));
+        let t2 = waiter.begin().unwrap();
+        assert_ne!(t1, t2);
+        chats.start_fake_turn("call-1", t2).unwrap();
+        assert_eq!(rx.recv().unwrap(), ChatEvent::TurnStart);
+
+        // The late watchdog for turn 1 must not interrupt turn 2.
+        assert_eq!(chats.interrupt_turn("call-1", t1), Ok(false));
+        assert!(chats.has_running_turn("call-1"));
+        assert!(rx.try_recv().is_err());
+
+        // The watchdog for turn 2 itself does interrupt turn 2.
+        assert!(fire_call_watchdog(
+            &waiter,
+            &chats,
+            "call-1",
+            t2,
+            Duration::from_millis(1),
+        ));
+        assert!(!chats.has_running_turn("call-1"));
+        assert!(matches!(
+            rx.recv().unwrap(),
+            ChatEvent::TurnEnd {
+                interrupted: true,
+                ..
+            }
+        ));
+        chats.close("call-1");
+    }
+
+    #[test]
+    fn early_watchdog_prevents_stale_turn_from_starting() {
+        use chat::{Agent, Chats, Config, Permission};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let chats = Chats::default();
+        let waiter = Arc::new(remote::TurnWaiter::default());
+        let (tx, rx) = mpsc::channel();
+        chats
+            .open(
+                "call-early".into(),
+                Config {
+                    agent: Agent::Claude,
+                    program: PathBuf::from("nonexistent-desk-watchdog-test"),
+                    cwd: PathBuf::new(),
+                    model: None,
+                    effort: None,
+                    permission: Permission::Read,
+                    env: Vec::new(),
+                },
+                move |event| {
+                    let _ = tx.send(event);
+                },
+            )
+            .unwrap();
+
+        let t1 = waiter.begin().unwrap();
+        // Watchdog expires before send_text_for_turn acquires the chat lock.
+        assert!(!fire_call_watchdog(
+            &waiter,
+            &chats,
+            "call-early",
+            t1,
+            Duration::from_millis(1),
+        ));
+        assert!(
+            chats
+                .send_text_for_turn("call-early", t1, "stale".into())
+                .is_err()
+        );
+        assert!(!chats.has_running_turn("call-early"));
+        assert!(rx.try_recv().is_err());
+
+        // Cancelling turn 1 allows turn 2 to proceed.
+        waiter.cancel();
+        let t2 = waiter.begin().unwrap();
+        assert_ne!(t1, t2);
+        chats.start_fake_turn("call-early", t2).unwrap();
+        assert!(chats.has_running_turn("call-early"));
+        chats.close("call-early");
+    }
+}
+
+#[cfg(test)]
+mod acl_tests {
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+    use tauri::webview::InvokeRequest;
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    fn call(label: &str, url: &str, cmd: &str) -> Result<String, String> {
+        let app = mock_builder()
+            .manage(super::lock::Lock::default())
+            .invoke_handler(tauri::generate_handler![super::is_locked])
+            .build(super::context())
+            .unwrap();
+        let url: url::Url = url.parse().unwrap();
+        let w = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url.clone()))
+            .build()
+            .unwrap();
+        invoke(&w, url, cmd)
+    }
+
+    /// The side panel: a second webview inside the main window.
+    fn call_panel(url: &str, cmd: &str) -> Result<String, String> {
+        let app = mock_builder()
+            .manage(super::lock::Lock::default())
+            .invoke_handler(tauri::generate_handler![super::is_locked])
+            .build(super::context())
+            .unwrap();
+        let main: url::Url = "tauri://localhost".parse().unwrap();
+        let w = WebviewWindowBuilder::new(&app, "main", WebviewUrl::External(main))
+            .build()
+            .unwrap();
+        let url: url::Url = url.parse().unwrap();
+        let panel = w
+            .as_ref()
+            .window()
+            .add_child(
+                tauri::webview::WebviewBuilder::new(
+                    crate::preview::LABEL,
+                    WebviewUrl::External(url.clone()),
+                ),
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(100.0, 100.0),
+            )
+            .unwrap();
+        invoke(&Panel(panel), url, cmd)
+    }
+
+    struct Panel(tauri::Webview<tauri::test::MockRuntime>);
+    impl AsRef<tauri::Webview<tauri::test::MockRuntime>> for Panel {
+        fn as_ref(&self) -> &tauri::Webview<tauri::test::MockRuntime> {
+            &self.0
+        }
+    }
+
+    fn invoke<W: AsRef<tauri::Webview<tauri::test::MockRuntime>>>(
+        w: &W,
+        url: url::Url,
+        cmd: &str,
+    ) -> Result<String, String> {
+        get_ipc_response(
+            w,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url,
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|b| format!("{:?}", b.deserialize::<serde_json::Value>().ok()))
+        .map_err(|e| e.to_string())
+    }
+
+    /// The preview window loads untrusted pages: none of desk's commands
+    /// (pty_write would type into a terminal) may be reachable from it.
+    /// The app's own origin: tauri://localhost, http://tauri.localhost on Windows.
+    const LOCAL: &str = if cfg!(windows) {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    };
+
+    /// Pages that are not desk's: a previewed file, a web page.
+    const UNTRUSTED: [&str; 2] = ["deskpreview://localhost/t/mock.html", "https://example.com/"];
+
+    #[test]
+    fn only_the_main_window_can_call_desk_commands() {
+        assert!(call("main", LOCAL, "is_locked").is_ok());
+        // Granted by webview, not window: the panel shares the main window.
+        assert!(call_panel(LOCAL, "is_locked").is_err());
+        for url in UNTRUSTED {
+            let denied = call("preview", url, "is_locked");
+            assert!(denied.is_err(), "{url}: {denied:?}");
+            let denied = call_panel(url, "is_locked");
+            assert!(denied.is_err(), "panel {url}: {denied:?}");
+        }
+    }
+
+    /// Global shortcuts, voice, screen access and chat belong to Desk's own page.
+    #[test]
+    fn only_the_main_window_can_control_shortcuts_voice_screen_and_chat() {
+        let denied = |r: Result<String, String>| r.is_err_and(|e| e.contains("not allowed"));
+        for cmd in [
+            "voice_model_status",
+            "voice_model_download",
+            "voice_model_cancel",
+            "voice_start",
+            "voice_stop",
+            "voice_speak",
+            "voice_speak_stop",
+            "voice_call_start",
+            "voice_shortcut",
+            "voice_set_shortcut",
+            "screen_ax",
+            "screen_ocr",
+            "screen_move",
+            "screen_click",
+            "screen_capture",
+            "screen_type",
+            "screen_key",
+            "screen_activity",
+            "live_guard",
+            "dropdown_apply",
+            "dropdown_leave",
+            "agent_browser_status",
+            "agent_browser_apply",
+            "agent_browser_import_cookies",
+            "agent_browser_import_profiles",
+            "agent_browser_refresh_profile",
+            "agent_browser_set_default_profile",
+            "agent_browser_remove_profile",
+            "chat_start",
+            "chat_send",
+            "chat_pick_attachments",
+            "chat_interrupt",
+            "chat_answer_permission",
+            "chat_close",
+            "mirror_open",
+            "mirror_close",
+            "mirror_send",
+            "mirror_interrupt",
+            "mirror_answer",
+            "mcp_status",
+            "mcp_pending_approvals",
+            "mcp_answer_approval",
+            "mcp_action_log",
+            "mcp_plan",
+        ] {
+            // Past the ACL (this mock app has no handler for it, so "not found").
+            let main = call("main", LOCAL, cmd);
+            assert!(main.as_ref().is_err_and(|e| e.contains("not found")), "{cmd}: {main:?}");
+            assert!(denied(call_panel(LOCAL, cmd)), "{cmd}");
+            for url in UNTRUSTED {
+                assert!(denied(call("preview", url, cmd)), "{cmd} {url}");
+                assert!(denied(call_panel(url, cmd)), "{cmd} panel {url}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod run_instance_tests {
+    use super::*;
+
+    fn sess(path: &str, agent: &str, instance: u32) -> tmux::SessionInfo {
+        tmux::SessionInfo {
+            slug: format!("{agent}-{instance}"),
+            path: path.into(),
+            agent: agent.into(),
+            instance,
+            account: String::new(),
+        }
+    }
+
+    #[test]
+    fn concurrent_run_launches_get_distinct_instances() {
+        let existing = vec![
+            sess("/p/app", "run", 1),
+            sess("/p/app", "claude", 2),
+            sess("/p/other", "run", 2),
+        ];
+        assert_eq!(next_free_run_instance(&existing, "/p/app", 1, |_| false), Ok(2));
+        assert_eq!(
+            next_free_run_instance(&existing, "/p/app", 1, |n| n == 2),
+            Ok(3)
+        );
+        assert_eq!(next_free_run_instance(&existing, "/p/app", 5, |_| false), Ok(5));
+        assert_eq!(next_free_run_instance(&existing, "/p/other", 1, |_| false), Ok(1));
+    }
+}
+
+#[cfg(test)]
+mod main_window_tests {
+    use tauri::test::mock_builder;
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+
+    /// A link opened in the side panel puts a second webview in the window;
+    /// ⌘` then did nothing until desk restarted.
+    #[test]
+    fn the_window_is_found_with_a_preview_open() {
+        let app = mock_builder().build(super::context()).unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+            .build()
+            .unwrap();
+        main.as_ref()
+            .window()
+            .add_child(
+                tauri::webview::WebviewBuilder::new(crate::preview::LABEL, WebviewUrl::default()),
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(100.0, 100.0),
+            )
+            .unwrap();
+        assert!(app.get_webview_window("main").is_none(), "the trap main_window avoids");
+        assert_eq!(super::main_window(&app).map(|w| w.label().to_string()), Some("main".into()));
+    }
+}
+
+#[cfg(test)]
+mod session_lock_tests {
+    use super::*;
+    use tauri::test::mock_builder;
+
+    struct NoopRunner;
+    impl automations::BotRunner for NoopRunner {
+        fn run(&self, _req: &automations::RunRequest) -> Result<String, String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn session_commands_refuse_while_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("proj");
+        std::fs::create_dir_all(&project).unwrap();
+        let app_state = App {
+            sessions: backend::Backend::Native(native::Native::new(Arc::new(|_, _| {}))),
+            hooks: hooks::HookFiles {
+                settings: dir.path().join("hooks.json"),
+                state_dir: dir.path().join("state"),
+            },
+            layout_path: dir.path().join("layout.json"),
+            prompt_editor: None,
+            tmux_menu: AtomicBool::new(false),
+            win_place: AtomicBool::new(true),
+            open_lock: Mutex::new(()),
+            #[cfg(target_os = "macos")]
+            mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            _watcher: Mutex::new(None),
+        };
+        let auto = automations::AppAutomations(Arc::new(automations::Automations::new(
+            dir.path(),
+            Arc::new(NoopRunner),
+            Arc::new(|_, _| {}),
+        )));
+        let app = mock_builder()
+            .manage(app_state)
+            .manage(lock::Lock::default())
+            .manage(auto)
+            .build(context())
+            .unwrap();
+
+        app.state::<lock::Lock>().set_locked_for_test(true);
+
+        // open_session and kill_session take a real AppHandle<Wry> (the MCP registry needs
+        // it), so the mock runtime cannot call them. Both start with unlocked(&lock); check
+        // that guard on the same managed Lock.
+        let lock_err = unlocked(&app.state::<lock::Lock>()).unwrap_err().to_lowercase();
+        assert!(lock_err.contains("zablokowany") || lock_err.contains("locked"), "{lock_err}");
+
+        // automations_run_now takes a real AppHandle<Wry>, so the mock runtime cannot call it;
+        // its first line is the same unlocked(&lock) check.
+    }
+}
+
+#[cfg(test)]
+mod automations_lock_tests {
+    use std::sync::Arc;
+    use tauri::Manager;
+    use tauri::test::mock_builder;
+
+    struct NoopRunner;
+    impl super::automations::BotRunner for NoopRunner {
+        fn run(&self, _req: &super::automations::RunRequest) -> Result<String, String> {
+            Ok("ok".into())
+        }
+    }
+
+    fn locked_err(err: String) -> bool {
+        err.contains("locked") || err.contains("zablokowany")
+    }
+
+    #[test]
+    fn automations_commands_require_unlocked_state() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Arc::new(super::automations::Automations::new(
+            tmp.path(),
+            Arc::new(NoopRunner),
+            Arc::new(|_, _| {}),
+        ));
+        let lock = super::lock::Lock::default();
+        let app = mock_builder()
+            .manage(lock)
+            .manage(super::automations::AppAutomations(engine.clone()))
+            .build(super::context())
+            .unwrap();
+
+        let spec = super::automations::BotSpec {
+            name: "Guarded".into(),
+            triggers: vec![super::automations::Trigger::Webhook {
+                path: "guard".into(),
+            }],
+            ..super::automations::BotSpec::default()
+        };
+        let bot = super::automations_create(app.state(), app.state(), spec.clone()).unwrap();
+        super::automations_save_memory(app.state(), app.state(), bot.id.clone(), "orig".into())
+            .unwrap();
+
+        app.state::<super::lock::Lock>().set_locked_for_test(true);
+
+        assert!(locked_err(
+            super::automations_create(app.state(), app.state(), spec.clone()).unwrap_err()
+        ));
+        assert!(locked_err(
+            super::automations_update(app.state(), app.state(), bot.id.clone(), spec).unwrap_err()
+        ));
+        assert!(locked_err(
+            super::automations_pause(app.state(), app.state(), bot.id.clone(), true).unwrap_err()
+        ));
+        assert!(locked_err(
+            super::automations_memory(app.state(), app.state(), bot.id.clone()).unwrap_err()
+        ));
+        assert!(locked_err(
+            super::automations_save_memory(app.state(), app.state(), bot.id.clone(), "new".into())
+                .unwrap_err()
+        ));
+        assert!(locked_err(
+            super::automations_webhook(app.state(), app.state(), bot.id.clone())
+                .err()
+                .expect("automations_webhook must fail while locked")
+        ));
+        assert!(locked_err(
+            super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()
+        ));
+
+        // Nothing was mutated while locked.
+        assert_eq!(engine.list().len(), 1);
+        assert!(!engine.list()[0].spec.paused);
+        assert_eq!(engine.memory(&bot.id).unwrap(), "orig");
+    }
+}

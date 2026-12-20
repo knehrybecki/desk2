@@ -1,0 +1,15 @@
+{
+  "name": "@desk2/protocol",
+  "version": "2.0.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "echo 'protocol ok'"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

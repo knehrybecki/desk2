@@ -1,0 +1,365 @@
+import type { ChatEvent } from "@desk2/protocol";
+
+/** Pure model of a chat thread: user messages and agent turns folded from the `chat://event` stream. */
+
+export type ToolStatus = "running" | "ok" | "error";
+export type PermissionState = "pending" | "allowed" | "denied" | "cancelled";
+
+export interface TextBlock { kind: "text"; text: string }
+export interface ThinkingBlock { kind: "thinking"; text: string }
+export interface ToolBlock { kind: "tool"; id: string; name: string; input: string; status: ToolStatus; output?: string }
+export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
+export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
+export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
+export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock;
+
+export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
+export interface AgentTurn {
+  id: string;
+  role: "agent";
+  blocks: Block[];
+  running: boolean;
+  interrupted: boolean;
+  at: number;
+  endedAt: number | null;
+  error: string | null;
+}
+export type Turn = UserTurn | AgentTurn;
+
+export interface ChatUsage { inputTokens: number; outputTokens: number; contextUsed: number | null; contextLimit: number | null }
+
+export interface ChatState {
+  turns: Turn[];
+  busy: boolean;
+  usage: ChatUsage | null;
+  /** Claude / Codex session id of the last finished turn (to resume or save the conversation). */
+  sessionId: string | null;
+  /** First permission request that was not answered yet. */
+  pending: PermissionDetails | null;
+  /** Error that is not tied to a turn (e.g. the process could not start). */
+  error: string | null;
+}
+
+export const emptyChat = (): ChatState => ({ turns: [], busy: false, usage: null, sessionId: null, pending: null, error: null });
+
+export type ChatAction =
+  | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
+  | { type: "event"; event: ChatEvent; at: number }
+  | { type: "permission_answered"; id: string; allow: boolean }
+  | { type: "failed"; message: string; at: number };
+
+let seq = 0;
+const nextId = (p: string) => `${p}${++seq}`;
+
+/** The blocks list that new content goes to: the innermost running sub-agent, else the turn itself. */
+function target(blocks: Block[]): Block[] {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.kind === "subagent" && b.status === "running") return target(b.children);
+  }
+  return blocks;
+}
+
+/** Applies `fn` to the innermost running sub-agent chain, copying only what changed. */
+function mapTarget(blocks: Block[], fn: (list: Block[]) => Block[]): Block[] {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.kind === "subagent" && b.status === "running") {
+      const next = blocks.slice();
+      next[i] = { ...b, children: mapTarget(b.children, fn) };
+      return next;
+    }
+  }
+  return fn(blocks);
+}
+
+function appendText(list: Block[], kind: "text" | "thinking", text: string): Block[] {
+  const last = list[list.length - 1];
+  if (last && last.kind === kind) return [...list.slice(0, -1), { kind, text: last.text + text }];
+  return [...list, { kind, text }];
+}
+
+/** Maps over every block, descending into sub-agents; copies only the path to a changed block. */
+function mapDeep(blocks: Block[], fn: (b: Block) => Block): Block[] {
+  let changed = false;
+  const out = blocks.map((b) => {
+    let n = b.kind === "subagent" ? { ...b, children: mapDeep(b.children, fn) } : b;
+    if (b.kind === "subagent" && n.kind === "subagent" && n.children.every((c, i) => c === b.children[i])) n = b;
+    n = fn(n);
+    if (n !== b) changed = true;
+    return n;
+  });
+  return changed ? out : blocks;
+}
+
+function lastAgent(state: ChatState): [number, AgentTurn] | null {
+  const i = state.turns.length - 1;
+  const t = state.turns[i];
+  return t && t.role === "agent" ? [i, t] : null;
+}
+
+function withAgent(state: ChatState, fn: (t: AgentTurn) => AgentTurn): ChatState {
+  const hit = lastAgent(state);
+  if (!hit) return state;
+  const turns = state.turns.slice();
+  turns[hit[0]] = fn(hit[1]);
+  return { ...state, turns };
+}
+
+/** Finishes everything still running in a turn (tools without a result, open sub-agents). */
+function settle(blocks: Block[]): Block[] {
+  return mapDeep(blocks, (b) => {
+    if (b.kind === "tool" && b.status === "running") return { ...b, status: "error" };
+    if (b.kind === "subagent" && b.status === "running") return { ...b, status: "done" };
+    return b;
+  });
+}
+
+function ensureTurn(state: ChatState, at: number): ChatState {
+  const hit = lastAgent(state);
+  if (hit && hit[1].running) return state;
+  const turn: AgentTurn = { id: nextId("a"), role: "agent", blocks: [], running: true, interrupted: false, at, endedAt: null, error: null };
+  return { ...state, turns: [...state.turns, turn], busy: true };
+}
+
+export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatState {
+  switch (ev.type) {
+    case "turn_start":
+      return ensureTurn({ ...state, error: null }, at);
+    case "user_message":
+      return {
+        ...state,
+        error: null,
+        busy: true,
+        turns: [...state.turns, { id: nextId("u"), role: "user", text: ev.text, attachments: [], at }],
+      };
+    case "reset":
+      return emptyChat();
+    case "text_delta":
+    case "thinking_delta": {
+      const kind = ev.type === "text_delta" ? "text" : "thinking";
+      return withAgent(ensureTurn(state, at), (t) => ({ ...t, blocks: mapTarget(t.blocks, (l) => appendText(l, kind, ev.text)) }));
+    }
+    case "tool_call":
+      return withAgent(ensureTurn(state, at), (t) => ({
+        ...t,
+        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running" }]),
+      }));
+    case "tool_result":
+      return withAgent(state, (t) => ({
+        ...t,
+        blocks: mapDeep(t.blocks, (b) => (b.kind === "tool" && b.id === ev.id ? { ...b, status: ev.ok ? "ok" : "error", output: ev.output } : b)),
+      }));
+    case "subagent_start":
+      return withAgent(ensureTurn(state, at), (t) => ({
+        ...t,
+        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] }]),
+      }));
+    case "subagent_end":
+      return withAgent(state, (t) => ({
+        ...t,
+        blocks: mapDeep(t.blocks, (b) => (b.kind === "subagent" && b.id === ev.parentToolId ? { ...b, status: "done", children: settle(b.children) } : b)),
+      }));
+    case "permission_request": {
+      const next = withAgent(ensureTurn(state, at), (t) => ({
+        ...t,
+        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]),
+      }));
+      return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule } };
+    }
+    case "permission_cancelled":
+      return resolvePermission(state, ev.id, "cancelled");
+    case "usage":
+      return { ...state, usage: { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, contextUsed: ev.contextUsed, contextLimit: ev.contextLimit } };
+    case "turn_end": {
+      const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settle(t.blocks) }));
+      return { ...next, busy: false, pending: null, sessionId: ev.sessionId ?? state.sessionId };
+    }
+    case "error": {
+      const hit = lastAgent(state);
+      if (hit && hit[1].running) {
+        const next = withAgent(state, (t) => ({ ...t, error: ev.message }));
+        return { ...next, error: ev.message };
+      }
+      return { ...state, error: ev.message, busy: false };
+    }
+  }
+}
+
+export function chatReducer(state: ChatState, a: ChatAction): ChatState {
+  switch (a.type) {
+    case "user_send":
+      return {
+        ...state,
+        error: null,
+        busy: true,
+        turns: [...state.turns, { id: a.id, role: "user", text: a.text, attachments: a.attachments, at: a.at }],
+      };
+    case "event":
+      return reduceEvent(state, a.event, a.at);
+    case "permission_answered":
+      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied");
+    case "failed": {
+      const next = withAgent(state, (t) => (t.running ? { ...t, running: false, endedAt: a.at, error: a.message, blocks: settle(t.blocks) } : t));
+      return { ...next, busy: false, pending: null, error: a.message };
+    }
+  }
+}
+
+function resolvePermission(state: ChatState, id: string, result: PermissionState): ChatState {
+  const next = withAgent(state, (t) => ({
+    ...t,
+    blocks: mapDeep(t.blocks, (b) => b.kind === "permission" && b.id === id && b.state === "pending" ? { ...b, state: result } : b),
+  }));
+  return { ...next, pending: state.pending?.id === id ? nextPending(next) : state.pending };
+}
+
+/** The next unanswered permission request in the last turn. */
+function nextPending(state: ChatState): ChatState["pending"] {
+  const hit = lastAgent(state);
+  if (!hit) return null;
+  let found: ChatState["pending"] = null;
+  mapDeep(hit[1].blocks, (b) => {
+    if (!found && b.kind === "permission" && b.state === "pending") found = { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule };
+    return b;
+  });
+  return found;
+}
+
+// ---- derived view data ------------------------------------------------------------------------
+
+export type ToolKind = "read" | "edit" | "skill" | "mcp" | "shell" | "task" | "other";
+
+export interface ToolInfo { kind: ToolKind; label: string; target: string }
+
+function parseInput(input: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(input);
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+/** Classifies a tool call for the "Przeczytał / Zmienił" rows. */
+export function describeTool(name: string, input: string): ToolInfo {
+  const i = parseInput(input);
+  const file = str(i.file_path) || str(i.path) || str(i.notebook_path);
+  if (/^(Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) return { kind: "read", label: name, target: file ? baseName(file) : str(i.pattern) || str(i.url) || str(i.query) };
+  if (/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) return { kind: "edit", label: name, target: file ? baseName(file) : str(i.file) };
+  if (/^Skill$/i.test(name)) return { kind: "skill", label: name, target: str(i.skill) || str(i.command) };
+  if (/^mcp__/.test(name)) {
+    const [, server = "", tool = ""] = name.split("__");
+    return { kind: "mcp", label: name, target: `${server} · ${tool}` };
+  }
+  if (/^(Bash|shell|command_execution|exec)$/i.test(name)) return { kind: "shell", label: name, target: str(i.command) };
+  if (/^(Task|Agent|spawn_agent)$/i.test(name)) return { kind: "task", label: name, target: str(i.description) || str(i.subagent_type) };
+  return { kind: "other", label: name, target: file || "" };
+}
+
+/** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */
+export function approvalSummary(name: string, input: string): string {
+  const i = parseInput(input);
+  const file = str(i.file_path) || str(i.path) || str(i.notebook_path) || str(i.file);
+  if (/^(Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) {
+    return file || str(i.pattern) || str(i.url) || str(i.query) || input;
+  }
+  if (/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) {
+    return file || input;
+  }
+  if (/^(Bash|shell|command_execution|exec)$/i.test(name)) {
+    return str(i.command) || input;
+  }
+  return input;
+}
+
+export interface ToolSummary { read: number; edited: string[]; skills: string[]; mcp: string[]; shell: number; failed: number }
+
+/** Counts the tools of a turn (descending into sub-agents) for the chip row. */
+export function summarizeTools(blocks: Block[]): ToolSummary {
+  const s: ToolSummary = { read: 0, edited: [], skills: [], mcp: [], shell: 0, failed: 0 };
+  const walk = (list: Block[]) => {
+    for (const b of list) {
+      if (b.kind === "subagent") walk(b.children);
+      if (b.kind !== "tool") continue;
+      const d = describeTool(b.name, b.input);
+      if (b.status === "error") s.failed++;
+      if (d.kind === "read") s.read++;
+      else if (d.kind === "edit") {
+        if (d.target && !s.edited.includes(d.target)) s.edited.push(d.target);
+      } else if (d.kind === "skill") s.skills.push(d.target);
+      else if (d.kind === "mcp") s.mcp.push(d.target);
+      else if (d.kind === "shell") s.shell++;
+    }
+  };
+  walk(blocks);
+  return s;
+}
+
+/** Context fill in percent: the CLI's own number when it reports one, else input tokens against `fallbackLimit`. */
+export function contextPercent(u: ChatUsage | null, fallbackLimit = 200_000): number {
+  if (!u) return 0;
+  const used = u.contextUsed ?? u.inputTokens;
+  const limit = u.contextLimit ?? fallbackLimit;
+  return limit > 0 ? Math.max(0, Math.min(100, Math.round((used / limit) * 100))) : 0;
+}
+
+/** "3 min" / "45 s" for the "Pracował …" label. */
+export function workedLabel(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.round(s / 60);
+  return `${m} min`;
+}
+
+export interface DiffLine { n: number; sign: "+" | "-"; text: string; cls: "add" | "del" }
+export interface EditDiff { path: string; add: number; del: number; lines: DiffLine[] }
+
+const clip = (text: string, max: number) => text.split("\n").slice(0, max);
+
+/** The added and removed lines of an edit tool call (Edit, MultiEdit, Write); null for anything else. */
+export function editDiff(name: string, input: string): EditDiff | null {
+  if (describeTool(name, input).kind !== "edit") return null;
+  const i = parseInput(input);
+  const path = str(i.file_path) || str(i.path) || str(i.file) || "";
+  const pairs: [string, string][] = [];
+  if (Array.isArray(i.edits)) for (const e of i.edits as Record<string, unknown>[]) pairs.push([str(e.old_string), str(e.new_string)]);
+  else if (typeof i.old_string === "string" || typeof i.new_string === "string") pairs.push([str(i.old_string), str(i.new_string)]);
+  else if (typeof i.content === "string") pairs.push(["", i.content]);
+  else return null;
+  const lines: DiffLine[] = [];
+  let add = 0;
+  let del = 0;
+  for (const [o, n] of pairs) {
+    if (o) {
+      const l = o.split("\n");
+      del += l.length;
+      clip(o, 8).forEach((text, k) => lines.push({ n: k + 1, sign: "-", text, cls: "del" }));
+    }
+    if (n) {
+      const l = n.split("\n");
+      add += l.length;
+      clip(n, 12).forEach((text, k) => lines.push({ n: k + 1, sign: "+", text, cls: "add" }));
+    }
+  }
+  return add + del ? { path, add, del, lines } : null;
+}
+
+/** Every edit diff of a turn, sub-agents included. */
+export function turnDiffs(blocks: Block[]): EditDiff[] {
+  const out: EditDiff[] = [];
+  const walk = (list: Block[]) => {
+    for (const b of list) {
+      if (b.kind === "subagent") walk(b.children);
+      else if (b.kind === "tool" && b.status !== "error") {
+        const d = editDiff(b.name, b.input);
+        if (d) out.push(d);
+      }
+    }
+  };
+  walk(blocks);
+  return out;
+}

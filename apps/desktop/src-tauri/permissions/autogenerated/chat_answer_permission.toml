@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-answer-permission"
+description = "Enables the chat_answer_permission command without any pre-configured scope."
+commands.allow = ["chat_answer_permission"]
+
+[[permission]]
+identifier = "deny-chat-answer-permission"
+description = "Denies the chat_answer_permission command without any pre-configured scope."
+commands.deny = ["chat_answer_permission"]

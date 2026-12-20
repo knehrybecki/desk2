@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import type { Bot, BotRun } from "@desk2/protocol";
+import { botView, fmtDuration, fmtRunTime, isJob, jobView, scheduleLabel, draftFromSpec, specFromDraft, specOf, MEMORY_MAX_BYTES, trimMemory, validLimit } from "./automationsModel";
+
+const bot = (over: Partial<Bot> = {}): Bot => ({
+  id: "b1", createdMs: 0, name: "Poranne", avatar: "#34d399", prompt: "Zbierz commity", host: "local", agent: "claude",
+  projectPath: "projects/acme-crm", triggers: [{ kind: "schedule", cron: "30 8 * * *" }],
+  permissions: { mode: "ask", allowedTools: [] }, replies: ["inApp"], dailyLimit: null, paused: false, ...over,
+});
+const run = (over: Partial<BotRun>): BotRun => ({ id: "r", botId: "b1", trigger: "schedule", startedMs: 0, endedMs: 36_000, status: "ok", summary: "ok", ...over });
+
+describe("automations model", () => {
+  it("splits timed bots from event bots and names the schedule", () => {
+    expect(isJob(bot())).toBe(true);
+    expect(isJob(bot({ triggers: [{ kind: "gitPr" }] }))).toBe(false);
+    expect(scheduleLabel(bot())).toBe("Codziennie o 8:30");
+    expect(scheduleLabel(bot({ triggers: [{ kind: "schedule", cron: "5 4 * * 2" }] }))).toBe("Cron 5 4 * * 2");
+    expect(scheduleLabel(bot({ triggers: [{ kind: "gitPr" }] }))).toBe("PR otwarty");
+  });
+
+  it("formats durations and run times", () => {
+    expect(fmtDuration(3800)).toBe("3,8 s");
+    expect(fmtDuration(36_000)).toBe("36 s");
+    expect(fmtDuration(251_000)).toBe("4 min 11 s");
+    const now = new Date(2026, 11, 20, 12, 0).getTime();
+    expect(fmtRunTime(new Date(2026, 11, 20, 8, 30).getTime(), now)).toBe("Dziś 08:30");
+    expect(fmtRunTime(new Date(2026, 11, 19, 8, 30).getTime(), now)).toBe("Wczoraj 08:30");
+    expect(fmtRunTime(new Date(2026, 11, 14, 7, 0).getTime(), now)).toBe("14.12 07:00");
+    expect(fmtRunTime(new Date(2026, 4, 3, 7, 5).getTime(), now)).toBe("03.05 07:05");
+  });
+
+  it("builds job and bot views from runs", () => {
+    const now = new Date(2026, 11, 20, 12, 0).getTime();
+    const runs = [run({ startedMs: now - 1000, status: "failed", summary: "boom" }), run({ id: "r2", startedMs: now - 5000 })];
+    const j = jobView(bot(), runs, now);
+    expect(j.project).toBe("acme-crm");
+    expect(j.history[0]).toMatchObject({ failed: true, result: "boom" });
+    expect(botView(bot({ permissions: { mode: "read", allowedTools: [] } }), runs, now)).toMatchObject({ access: "Tylko odczyt", last: "boom" });
+  });
+
+  it("keeps agent, replies and an optional positive integer daily limit", () => {
+    const d = { ...draftFromSpec("projects/acme-crm"), name: " Raport ", prompt: "Zrób", agent: "codex", preset: 1 };
+    expect(specFromDraft(d)).toMatchObject({
+      name: "Raport", agent: "codex", triggers: [{ kind: "schedule", cron: "0 9 * * 1-5" }],
+      permissions: { mode: "ask" }, projectPath: "projects/acme-crm", dailyLimit: null,
+    });
+    expect(specFromDraft({ ...d, dailyLimit: "3", replies: ["notification", "phonePush"] })).toMatchObject({
+      dailyLimit: 3, replies: ["notification", "phonePush"],
+    });
+    for (const bad of ["0", "-1", "1.5", "1e2", "4294967296", "NaN"]) expect(validLimit(bad)).toBe(false);
+    expect(specFromDraft({ ...d, preset: 3, cron: "0 7 * * 1" }).triggers).toEqual([{ kind: "schedule", cron: "0 7 * * 1" }]);
+  });
+
+  it("round trips template defaults with custom schedules, permissions, avatars and extra triggers", () => {
+    const base = specFromDraft({ ...draftFromSpec("project"), name: "Test", prompt: "Hello" });
+    for (const triggers of [
+      [{ kind: "webhook", path: "repair" }, { kind: "manual" }],
+      [{ kind: "gitPr" }], [{ kind: "schedule", cron: "30 8 * * 1-5" }],
+      [{ kind: "gitPush", branch: "feature/foo" }], [{ kind: "fileChange", glob: "src/**/*.ts" }],
+    ] as typeof base.triggers[]) {
+      const spec = { ...base, avatar: "bot-pr", permissions: { ...base.permissions, mode: "read" as const }, triggers };
+      expect(specFromDraft(draftFromSpec("project", spec))).toEqual(spec);
+    }
+    const repair = bot({ triggers: [{ kind: "webhook", path: "repair" }, { kind: "manual" }] });
+    expect(isJob(repair)).toBe(false);
+    expect(scheduleLabel(repair)).toContain("repair");
+  });
+
+  it("keeps unsupported hosts out of the runnable controls and explains skipped runs", () => {
+    expect(jobView(bot({ host: "server" }), [], 0).supported).toBe(false);
+    const skipped = run({ status: "skipped", summary: "daily run limit reached" });
+    expect(jobView(bot(), [skipped], 0).history[0]).toMatchObject({
+      skipped: true, result: "Osiągnięto dzienny limit uruchomień",
+    });
+  });
+
+  it("exposes live webhookUrl without leaking it into BotSpec and trims memory from the start", () => {
+    const b = bot({ triggers: [{ kind: "webhook", path: "hook" }], webhookUrl: "http://127.0.0.1:43210/hook" });
+    expect(botView(b, [], 0)).toMatchObject({ webhook: true, webhookUrl: "http://127.0.0.1:43210/hook", webhookOffline: false });
+    expect("webhookUrl" in specOf(b)).toBe(false);
+    const big = `OLD\n${"x".repeat(MEMORY_MAX_BYTES)}\nNEW`;
+    const trimmed = trimMemory(big);
+    expect(trimmed.trimmed).toBe(true);
+    expect(new TextEncoder().encode(trimmed.text).length).toBeLessThanOrEqual(MEMORY_MAX_BYTES);
+    expect(trimmed.text.includes("OLD")).toBe(false);
+    expect(trimmed.text.endsWith("NEW")).toBe(true);
+  });
+});

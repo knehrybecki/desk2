@@ -1,0 +1,627 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { listen as listenEvent } from "@tauri-apps/api/event";
+import { api, isTauriRuntime } from "@/lib/api";
+import { displayCombo, matchesKeyEvent } from "@/lib/keys";
+import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
+import { agentName } from "@/lib/projectView";
+import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
+import { useDesk } from "@/state/deskContext";
+import { legacySessionKey, storedSessionKey } from "@/state/sessionParity";
+import { useCall } from "@/state/call";
+import { newSimulatedCall } from "@/lib/callModel";
+import { getPrefs, setPrefs, useT } from "@/state/prefs";
+import type { MessageKey } from "@/i18n";
+import type { CoffeeLevel, Project, RunTarget, SessionInfo, Update } from "@desk2/protocol";
+import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
+import { DeskLockedContext } from "./lockContext";
+import { LiveProvider } from "@/state/live";
+import { CallOverlay, KillSessionDialog, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
+import { McpApprovalBanner } from "./McpApprovalBanner";
+import { Palette, type PaletteAction } from "./Palette";
+import { Rail } from "./Rail";
+import { AccountSwitchDialog } from "./AccountSwitchDialog";
+import { ToastProvider, useToast } from "./ui/toast";
+
+const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
+
+type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | { kind: "kill"; slug: string; name: string } | null;
+
+/** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
+export function AppShell() {
+  return (
+    <div className="app2">
+      <ToastProvider>
+        <ShellInner />
+      </ToastProvider>
+    </div>
+  );
+}
+
+/** `#/…?ov=lock|upd|quit|call` opens an overlay at start (parity screenshots, no backend needed). */
+function initialOverlay(): string | null {
+  if (isTauriRuntime()) return null;
+  return new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("ov");
+}
+
+function ShellInner() {
+  const t = useT();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const active = screenFromPath(path);
+  const desk = useDesk();
+  const {
+    layout, paletteOpen, setPaletteOpen, runOpen, setRunOpen,
+    newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName,
+    autostartNotice, clearAutostartNotice, locked, setLocked,
+  } = desk;
+
+  // Keep the confirmed tile snapshot while kill/restart briefly removes it from live sessions.
+  const accountSessionRef = useRef<SessionInfo | null>(null);
+  if (!desk.accountSwitchSlug) accountSessionRef.current = null;
+  else if (accountSessionRef.current?.slug !== desk.accountSwitchSlug) {
+    accountSessionRef.current = desk.sessions.find((s) => s.slug === desk.accountSwitchSlug) ?? null;
+  }
+  const ov = useRef(initialOverlay()).current;
+  const [dlg, setDlg] = useState<Dlg>(ov === "upd" || ov === "quit" ? { kind: ov } : null);
+  const [kawa, setKawa] = useState<0 | 1 | 2>(0);
+  const [listen, setListen] = useState<0 | 1 | 2>(0);
+  const [heard, setHeard] = useState("");
+  const { engine: callEngine, state: callState } = useCall();
+  const [update, setUpdate] = useState<Update | null>(null);
+  const timers = useRef<number[]>([]);
+  const callOpen = callState.phase === "ringing" || callState.phase === "active";
+
+  useEffect(() => {
+    if (ov === "call") void callEngine.triggerIncoming(newSimulatedCall());
+  }, [callEngine, ov]);
+
+  useEffect(() => {
+    callEngine.setLocked(locked);
+    if (!locked) return;
+    setPaletteOpen(false);
+    setRunOpen(false);
+    setNewProjectOpen(false);
+    setDlg(null);
+    timers.current.forEach((x) => window.clearTimeout(x));
+    timers.current = [];
+    setListen(0);
+    setHeard("");
+  }, [callEngine, locked, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+
+  useEffect(() => {
+    if (!autostartNotice) return;
+    if (autostartNotice.kind === "paused") {
+      toast(t("autostart.pausedLock", { n: autostartNotice.count }));
+    } else {
+      toast(t("autostart.failed", { p: autostartNotice.path, e: autostartNotice.error }));
+    }
+    clearAutostartNotice();
+  }, [autostartNotice, clearAutostartNotice, t, toast]);
+
+  const go = useCallback(
+    (s: Screen) => {
+      setPaletteOpen(false);
+      setNewProjectOpen(false);
+      setDlg(null);
+      void navigate({ to: SCREEN_ROUTE[s] });
+    },
+    [navigate, setNewProjectOpen, setPaletteOpen],
+  );
+
+  // Reply delivery must work even when the Automations screen is closed.
+  useEffect(() => {
+    if (locked || !isTauriRuntime()) return;
+    const listeners = ["automations://reply", "automations://error"].map((event) =>
+      listenEvent<string>(event, ({ payload }) => toast(payload)),
+    );
+    return () => listeners.forEach((listener) => void listener.then((off) => off()));
+  }, [locked, toast]);
+
+  // --- coffee (kawa) ---
+  useEffect(() => {
+    void api.coffeeStatus().then((s) => setKawa(LEVELS.indexOf(s.level) as 0 | 1 | 2));
+  }, []);
+  const cycleKawa = useCallback(() => {
+    if (locked) return;
+    const next = ((kawa + 1) % 3) as 0 | 1 | 2;
+    setPaletteOpen(false);
+    void api
+      .coffeeSet(LEVELS[next])
+      .then((s) => {
+        const lvl = LEVELS.indexOf(s.level) as 0 | 1 | 2;
+        setKawa(lvl);
+        toast(t(`toast.k${lvl}` as MessageKey));
+      })
+      .catch((e) => toast(t("toast.failed", { e: String(e) })));
+  }, [kawa, locked, setPaletteOpen, t, toast]);
+
+  const lock = useCallback(() => {
+    setPaletteOpen(false);
+    void api.lockDesk().then(() => setLocked(true)).catch((e) => toast(t("toast.failed", { e: String(e) })));
+  }, [setLocked, setPaletteOpen, t, toast]);
+
+  const toggleDrop = useCallback(() => {
+    if (locked) return;
+    setPaletteOpen(false);
+    if (!layout) return;
+    void desk.updateLayout({ dropdown: !layout.dropdown }).then(() => api.dropdownApply()).catch(() => {});
+  }, [desk, layout, locked, setPaletteOpen]);
+
+  const nextTheme = useCallback(() => {
+    if (locked) return;
+    const cur = getPrefs().windowTheme;
+    const i = WINDOW_THEMES.findIndex((x) => x.id === cur);
+    const n = WINDOW_THEMES[(i + 1) % WINDOW_THEMES.length];
+    setPrefs({ windowTheme: n.id });
+    setPaletteOpen(false);
+    toast(t("toast.theme", { name: windowThemeById(n.id).name }));
+  }, [locked, setPaletteOpen, t, toast]);
+
+  // --- voice orb (simulated like the mockup until the voice stage) ---
+  useEffect(() => () => timers.current.forEach((x) => window.clearTimeout(x)), []);
+  const toggleListen = useCallback(() => {
+    if (locked) return;
+    if (isTauriRuntime()) { go("glos"); return; }
+    if (listen) {
+      timers.current.forEach((x) => window.clearTimeout(x));
+      timers.current = [];
+      setListen(0);
+      setHeard("");
+      return;
+    }
+    setListen(1);
+    setHeard("");
+    const later = (fn: () => void, ms: number) => timers.current.push(window.setTimeout(fn, ms));
+    (["listen.heard1", "listen.heard2", "listen.heard3"] as const).forEach((k, i) => later(() => setHeard(t(k)), 700 + i * 550));
+    later(() => setListen(2), 2500);
+    later(() => {
+      setListen(0);
+      setHeard("");
+      go("sesje");
+      toast(`${t("listen.understood")}: ${t("listen.heard3")}`);
+    }, 3300);
+  }, [go, listen, locked, t, toast]);
+
+  // --- projects ---
+  const openProject = useCallback(
+    (projectPath: string, agentId: string, label: string) => {
+      if (locked) return;
+      const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
+      setPaletteOpen(false);
+      void desk
+        .openProjectSession(projectPath, agentId)
+        .then(() => {
+          toast(t("toast.opened", { p: name, a: label }));
+          go("sesje");
+        })
+        .catch((e) => toast(t("toast.failed", { e: String(e) })));
+    },
+    [desk, go, locked, setPaletteOpen, t, toast],
+  );
+
+  const toggleAuto = useCallback(
+    (p: Project) => {
+      if (locked || !layout) return;
+      const cur = layout.autostart ?? [];
+      const on = !cur.includes(p.path);
+      const next = on ? [...new Set([...cur, p.path])] : cur.filter((x) => x !== p.path);
+      void desk
+        .updateLayout({ autostart: next })
+        .then(() => toast(t(on ? "toast.autoOn" : "toast.autoOff", { p: p.name })))
+        .catch((e) => toast(t("toast.failed", { e: String(e) })));
+    },
+    [desk, layout, locked, t, toast],
+  );
+
+  const killProject = useCallback(
+    (p: Project) => {
+      if (locked) return;
+      const targets = desk.sessions.filter((x) => x.path === p.path);
+      if (targets.length === 0) return;
+      void Promise.all(targets.map((s) => desk.killSession(s.slug)))
+        .then(() => toast(t("toast.killed", { p: p.name })))
+        .catch((e) => toast(t("toast.failed", { e: String(e) })));
+    },
+    [desk, locked, t, toast],
+  );
+
+  const createProject = useCallback(
+    async (o: { name: string; agent: string; git: boolean; auto: boolean }) => {
+      if (locked) return;
+      try {
+        const parent = layout?.projectsDir ?? "";
+        const created = await api.createProject(parent, o.name, o.git);
+        if (o.auto) {
+          await desk.updateLayout({ autostart: [...new Set([...(layout?.autostart ?? []), created])] });
+        }
+        setNewProjectOpen(false);
+        await desk.openProjectSession(created, o.agent);
+        toast(t("toast.created", { p: o.name, a: agentName(o.agent) }));
+        go("sesje");
+      } catch (e) {
+        toast(t("toast.failed", { e: String(e) }));
+      }
+    },
+    [desk, go, layout, locked, setNewProjectOpen, t, toast],
+  );
+
+  const cloneProject = useCallback(
+    async (repo: string, agent: string) => {
+      if (locked) return;
+      try {
+        const name = repo.split("/").pop() ?? repo;
+        const cloned = await api.cloneProject(layout?.projectsDir ?? "", name, repo);
+        setNewProjectOpen(false);
+        await desk.openProjectSession(cloned, agent);
+        go("sesje");
+      } catch (e) {
+        toast(t("toast.failed", { e: String(e) }));
+      }
+    },
+    [desk, go, layout, locked, setNewProjectOpen, t, toast],
+  );
+
+  const openNew = useCallback(
+    (name = "") => {
+      if (locked) return;
+      setPaletteOpen(false);
+      setRunOpen(false);
+      setDlg(null);
+      setNewProjectName(name);
+      setNewProjectOpen(true);
+    },
+    [locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
+  );
+
+  const openRun = useCallback(() => {
+    if (locked) return;
+    setPaletteOpen(false);
+    setNewProjectOpen(false);
+    setDlg(null);
+    setRunOpen(true);
+  }, [locked, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+
+  const runTarget = useCallback(
+    (projectPath: string, target: RunTarget) => {
+      if (locked || !projectPath) return;
+      const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? projectPath;
+      setRunOpen(false);
+      void desk
+        .openProjectSession(projectPath, "run", { command: target.command })
+        .then(() => {
+          toast(t("toast.opened", { p: name, a: target.command }));
+          go("sesje");
+        })
+        .catch((e) => toast(t("toast.failed", { e: String(e) })));
+    },
+    [desk, go, locked, setRunOpen, t, toast],
+  );
+
+  const { activeSlug, home, sessions, openProjectSession, restoreLatestSessionTile, setSessionPreviewRequested } = desk;
+  const requestAccountSwitch = useCallback(() => {
+    const session = sessions.find((s) => s.slug === activeSlug);
+    if (!session) { toast(t("account.selectTile")); return; }
+    if (session.agent !== "claude") { toast(t("account.claudeOnly")); return; }
+    desk.setAccountSwitchSlug(session.slug);
+  }, [activeSlug, desk.setAccountSwitchSlug, sessions, t, toast]);
+
+  const openTerminal = useCallback(() => {
+    const path = sessions.find((session) => session.slug === activeSlug)?.path || home;
+    if (!path) return;
+    void openProjectSession(path, "shell").then(() => go("sesje")).catch((e) => toast(String(e)));
+  }, [activeSlug, go, home, openProjectSession, sessions, toast]);
+  const openPreview = useCallback(() => {
+    setPaletteOpen(false);
+    setRunOpen(false);
+    setNewProjectOpen(false);
+    if (active === "sesje") {
+      const shortcut = new CustomEvent("desk-shortcut", { detail: "preview", cancelable: true });
+      window.dispatchEvent(shortcut);
+      if (shortcut.defaultPrevented) return;
+    }
+    setSessionPreviewRequested(true);
+    go("sesje");
+  }, [active, go, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
+  const reopenTerminal = useCallback(() => {
+    void restoreLatestSessionTile().then((restored) => { if (restored) go("sesje"); }).catch((e) => toast(String(e)));
+  }, [go, restoreLatestSessionTile, toast]);
+
+  // --- shortcuts that need the shell (read from layout.keys; palette/lock/1-9 live in DeskProvider) ---
+  const keys = layout?.keys;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (locked || desk.accountSwitchSlug || e.defaultPrevented || e.isComposing) return;
+      if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
+      else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
+      else if (matchesKeyEvent(e, "newProject", keys)) { e.preventDefault(); openNew(); }
+      else if (matchesKeyEvent(e, "run", keys)) { e.preventDefault(); openRun(); }
+      else if (matchesKeyEvent(e, "files", keys)) { e.preventDefault(); go("pliki"); }
+      else if (matchesKeyEvent(e, "chat", keys)) { e.preventDefault(); go("rozmowa"); }
+      else if (matchesKeyEvent(e, "recent", keys)) { e.preventDefault(); go("rozmowa"); }
+      else if (matchesKeyEvent(e, "close", keys) && paletteOpen) { e.preventDefault(); setPaletteOpen(false); }
+      else if (active !== "sesje" && !desk.accountSwitchSlug && !paletteOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
+        if (matchesKeyEvent(e, "account", keys)) { e.preventDefault(); requestAccountSwitch(); }
+        else if (matchesKeyEvent(e, "terminal", keys)) { e.preventDefault(); openTerminal(); }
+        else if (matchesKeyEvent(e, "preview", keys)) { e.preventDefault(); openPreview(); }
+        else if (matchesKeyEvent(e, "restore", keys)) { e.preventDefault(); reopenTerminal(); }
+        else if (matchesKeyEvent(e, "close", keys) && active === "opcje") { e.preventDefault(); go("sesje"); }
+        if (e.defaultPrevented) return;
+      }
+      if (!e.defaultPrevented && matchesKeyEvent(e, "quit", keys)) { e.preventDefault(); setPaletteOpen(false); setRunOpen(false); setNewProjectOpen(false); setDlg({ kind: "quit" }); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, callOpen, cycleKawa, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+
+  // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
+  const shortcutCtxRef = useRef({
+    locked,
+    paletteOpen,
+    active,
+    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug),
+    requestAccountSwitch,
+    openTerminal,
+    openPreview,
+    reopenTerminal,
+    activeSlug: desk.activeSlug,
+    sessions: desk.sessions,
+    cycleKawa,
+    go,
+    openNew,
+    openRun,
+    lock,
+    toggleDrop,
+    closeSessionTile: desk.closeSessionTile,
+    killSession: desk.killSession,
+    setPaletteOpen,
+    setRunOpen,
+    setNewProjectOpen,
+    t,
+    toast,
+  });
+  shortcutCtxRef.current = {
+    locked,
+    paletteOpen,
+    active,
+    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug),
+    requestAccountSwitch,
+    openTerminal,
+    openPreview,
+    reopenTerminal,
+    activeSlug: desk.activeSlug,
+    sessions: desk.sessions,
+    cycleKawa,
+    go,
+    openNew,
+    openRun,
+    lock,
+    toggleDrop,
+    closeSessionTile: desk.closeSessionTile,
+    killSession: desk.killSession,
+    setPaletteOpen,
+    setRunOpen,
+    setNewProjectOpen,
+    t,
+    toast,
+  };
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let cancelled = false;
+    let unlisten: (() => void) | undefined;
+    void listenEvent<string>("shortcut", (ev) => {
+      const ctx = shortcutCtxRef.current;
+      if (ctx.locked) return;
+      const id = ev.payload;
+      if (id === "close" && ctx.paletteOpen) {
+        ctx.setPaletteOpen(false);
+        return;
+      }
+      if (ctx.overlayOpen && ["close", "kill", "terminal", "preview", "restore", "account"].includes(id)) return;
+      if (id === "close" && ctx.active === "opcje") {
+        ctx.go("sesje");
+        return;
+      }
+      const localEv = new CustomEvent("desk-shortcut", { detail: id, cancelable: true });
+      window.dispatchEvent(localEv);
+      if (localEv.defaultPrevented) return;
+      if (id === "palette") ctx.setPaletteOpen(!ctx.paletteOpen);
+      else if (id === "coffee") ctx.cycleKawa();
+      else if (id === "options") ctx.go("opcje");
+      else if (id === "newProject") ctx.openNew();
+      else if (id === "run") ctx.openRun();
+      else if (id === "files") ctx.go("pliki");
+      else if (id === "chat" || id === "recent") ctx.go("rozmowa");
+      else if (id === "lock") ctx.lock();
+      else if (id === "dropdown") ctx.toggleDrop();
+      else if (id === "terminal") ctx.openTerminal();
+      else if (id === "preview") ctx.openPreview();
+      else if (id === "restore") ctx.reopenTerminal();
+      else if (id === "account") ctx.requestAccountSwitch();
+      else if (id === "quit") {
+        ctx.setPaletteOpen(false);
+        ctx.setRunOpen(false);
+        ctx.setNewProjectOpen(false);
+        setDlg({ kind: "quit" });
+      } else if (id === "close" && ctx.activeSlug) {
+        ctx.closeSessionTile(ctx.activeSlug);
+      } else if (id === "kill" && ctx.activeSlug) {
+        const slug = ctx.activeSlug;
+        const sess = ctx.sessions.find((s) => s.slug === slug);
+        const name = sess?.path.split(/[\\/]/).filter(Boolean).pop() ?? slug;
+        ctx.setPaletteOpen(false);
+        ctx.setRunOpen(false);
+        ctx.setNewProjectOpen(false);
+        setDlg({ kind: "kill", slug, name });
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const actions: PaletteAction[] = (
+    [
+      ["sesje", "G S", () => go("sesje")],
+      ["newp", displayCombo("newProject", keys), () => openNew()],
+      ["conv", displayCombo("chat", keys), () => go("rozmowa")],
+      ["recent", displayCombo("recent", keys), () => go("rozmowa")],
+      ["files", displayCombo("files", keys), () => go("pliki")],
+      ["run", displayCombo("run", keys), openRun],
+      ["prev", displayCombo("preview", keys), openPreview],
+      ["second", displayCombo("second", keys), () => go("sesje")],
+      ["term", displayCombo("terminal", keys), openTerminal],
+      ["wf", "G W", () => go("workflow")],
+      ["review", "G R", () => go("przeglad")],
+      ["voice", "⌥⌘Space", () => go("glos")],
+      ["sync", "", () => go("skille")],
+      ["pair", "", () => go("zdalnie")],
+      ["kawa", displayCombo("coffee", keys), cycleKawa],
+      ["lock", displayCombo("lock", keys), lock],
+      ["drop", displayCombo("dropdown", keys), toggleDrop],
+      ["theme", "", nextTheme],
+      ["opts", displayCombo("options", keys), () => go("opcje")],
+      ["keys", "", () => go("opcje")],
+      ["call", "", () => { setPaletteOpen(false); setDlg(null); void callEngine.triggerIncoming(newSimulatedCall()); }],
+      ["map", "", () => { setPaletteOpen(false); setDlg({ kind: "news" }); }],
+    ] as [string, string, () => void][]
+  ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: t(`act.${id}` as MessageKey) }));
+
+  const closeAll = () => {
+    setPaletteOpen(false);
+    setRunOpen(false);
+    setNewProjectOpen(false);
+    setDlg(null);
+  };
+
+  const activeRunProject =
+    desk.sessions.find((s) => s.slug === desk.activeSlug)?.path ??
+    desk.sessions[0]?.path ??
+    desk.projects.find((p) => !p.worktreeOf)?.path ??
+    desk.projects[0]?.path ??
+    "";
+
+  return (
+    <>
+      <div className="body2" inert={locked || Boolean(desk.accountSwitchSlug)} aria-hidden={locked || undefined}>
+        <Rail
+          active={active}
+          go={go}
+          onSearch={() => { setDlg(null); setPaletteOpen(true); }}
+          onNews={() => setDlg({ kind: "news" })}
+          onLock={lock}
+          onDrop={toggleDrop}
+          onKawa={cycleKawa}
+          kawaLevel={kawa}
+          listening={listen > 0}
+          onToggleListen={toggleListen}
+          update={update}
+          onUpdate={() => setDlg({ kind: "upd" })}
+          canQuit={Boolean(layout?.dropdown)}
+          onQuit={() => setDlg({ kind: "quit" })}
+        />
+        <div className="panel">
+          <div className="main">
+            <DeskLockedContext.Provider value={locked}>
+              <LiveProvider>
+                <Outlet />
+              </LiveProvider>
+            </DeskLockedContext.Provider>
+          </div>
+        </div>
+      </div>
+
+      {desk.accountSwitchSlug && !locked && (() => {
+        const session = accountSessionRef.current;
+        return session ? <AccountSwitchDialog key={session.slug} session={session} accounts={desk.accounts}
+          title={layout?.titles[session.slug] ?? layout?.titles[storedSessionKey(session)] ?? layout?.titles[legacySessionKey(session)] ?? session.path.split(/[\\/]/).filter(Boolean).pop() ?? session.slug}
+          onSwitch={desk.switchAccount} onClose={() => desk.setAccountSwitchSlug(null)} /> : null;
+      })()}
+
+      {listen > 0 && !locked && (
+        <div className="listen-pop glass">
+          <div className="between">
+            <span className="row" style={{ gap: 10 }}>
+              <span className="wave"><i /><i /><i /><i /><i /><i /><i /></span>
+              <span className="subheading">{listen === 2 ? t("listen.understood") : t("listen.listening")}</span>
+            </span>
+            <button type="button" className="icon-btn" onClick={toggleListen} aria-label={t("common.cancel")}>✕</button>
+          </div>
+          <div style={{ fontSize: 17, lineHeight: "24px", minHeight: 24, fontFamily: "var(--font-display)" }}>
+            {heard}<span className="cursor" />
+          </div>
+          <div className="subtle" style={{ fontSize: 11 }}>{t("listen.wakeHint")}</div>
+        </div>
+      )}
+
+      {paletteOpen && !locked && (
+        <Palette
+          projects={desk.projects}
+          sessions={desk.sessions}
+          states={desk.states}
+          colors={layout?.colors ?? {}}
+          autostart={layout?.autostart ?? []}
+          agents={desk.agents}
+          actions={actions}
+          locked={locked}
+          onOpenProject={openProject}
+          onToggleAuto={toggleAuto}
+          onKill={killProject}
+          onNewProject={(name) => openNew(name)}
+          onClose={closeAll}
+        />
+      )}
+
+      {runOpen && !locked && (
+        <RunTargetsDialog
+          projects={desk.projects}
+          initialProjectPath={activeRunProject}
+          extraPaths={desk.sessions.map((s) => s.path)}
+          onClose={() => setRunOpen(false)}
+          onRun={runTarget}
+        />
+      )}
+      {newProjectOpen && !locked && (
+        <NewProjectDialog
+          initialName={newProjectName}
+          agents={desk.agents}
+          projectsDir={layout?.projectsDir ?? "~/Documents/projects"}
+          onClose={closeAll}
+          onCreate={(o) => void createProject(o)}
+          onClone={(repo, agent) => void cloneProject(repo, agent)}
+        />
+      )}
+      {dlg?.kind === "news" && !locked && <NewsDialog onClose={closeAll} onShow={go} />}
+      {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
+      {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
+      {dlg?.kind === "kill" && !locked && (
+        <KillSessionDialog
+          name={dlg.name}
+          onClose={closeAll}
+          onConfirm={() => {
+            const { slug, name } = dlg;
+            setDlg(null);
+            void desk
+              .killSession(slug)
+              .then(() => toast(t("toast.killed", { p: name })))
+              .catch((e) => toast(t("toast.failed", { e: String(e) })));
+          }}
+        />
+      )}
+      {callOpen && !locked && (
+        <CallOverlay
+          onReply={() => go("rozmowa")}
+          onBus={() => go("workflow")}
+          toast={toast}
+        />
+      )}
+      {locked && <LockOverlay onUnlocked={() => setLocked(false)} toast={toast} />}
+      <McpApprovalBanner locked={locked} />
+    </>
+  );
+}

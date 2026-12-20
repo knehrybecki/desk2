@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-servers-map-result"
+description = "Enables the servers_map_result command without any pre-configured scope."
+commands.allow = ["servers_map_result"]
+
+[[permission]]
+identifier = "deny-servers-map-result"
+description = "Denies the servers_map_result command without any pre-configured scope."
+commands.deny = ["servers_map_result"]

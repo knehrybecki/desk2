@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mirror-interrupt"
+description = "Enables the mirror_interrupt command without any pre-configured scope."
+commands.allow = ["mirror_interrupt"]
+
+[[permission]]
+identifier = "deny-mirror-interrupt"
+description = "Denies the mirror_interrupt command without any pre-configured scope."
+commands.deny = ["mirror_interrupt"]

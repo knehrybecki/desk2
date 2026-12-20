@@ -1,0 +1,398 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import type { ScreenCapture } from "@desk2/protocol";
+import { api, isTauriRuntime } from "@/lib/api";
+import { CHAT_MODELS, DEFAULT_CHAT } from "@/lib/chatCatalog";
+import { FnQuestion } from "@/lib/fnQuestion";
+import { micLease } from "@/lib/micLease";
+import { LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
+import { liveFixtureAsk } from "@/lib/liveFixture";
+import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, newAgentReply, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
+import { SCREEN_ROUTE } from "@/lib/nav";
+import { useDeskLocked } from "@/components/lockContext";
+import { useToast } from "@/components/ui/toast";
+import { useChats } from "./chats";
+import { CLICK_MODELS } from "@/routes/glosModel";
+
+/** Which chat model drives each CLICK_MODELS entry (null: no agent CLI for it yet). */
+export const CLICK_CHAT_MODEL: readonly (number | null)[] = [0, 2, null];
+
+const FN_KEY = "desk2.live.fnOn";
+const store = () => (typeof localStorage === "undefined" ? null : localStorage);
+
+export interface LiveStartOptions extends Omit<LiveOptions, "model"> {
+  clickModel: number;
+}
+
+export interface ScreenLiveValue {
+  state: LiveState;
+  history: LiveHistoryEntry[];
+  /** True in the browser: scripted agent, nothing touches the screen. */
+  fixture: boolean;
+  fnOn: boolean;
+  /** Fn (or the shortcut) is held and Desk is looking and listening. */
+  fnHold: boolean;
+  /** The person muted the microphone for this session. */
+  muted: boolean;
+  setFnOn(on: boolean): void;
+  setMuted(muted: boolean): void;
+  updateOptions(patch: Partial<Pick<LiveOptions, "ask" | "takeover" | "draw">>): void;
+  start(o: LiveStartOptions): void;
+  stop(): void;
+  pause(): void;
+  resume(): void;
+  allow(always: boolean, frame?: string): void;
+  deny(frame?: string): void;
+  /** Browser fixtures only. */
+  holdFn(down: boolean): void;
+}
+
+const Ctx = createContext<ScreenLiveValue | null>(null);
+
+/** Ekran na żywo and the hold-Fn question, app-wide: they must keep running when the person leaves Głos. */
+export function LiveProvider({ children }: { children: React.ReactNode }) {
+  const { store: chats } = useChats();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const locked = useDeskLocked();
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const threadRef = useRef<string | null>(null);
+  const sessionGenRef = useRef(0);
+  const liveMicTokenRef = useRef<number | null>(null);
+  const liveCaptureIdRef = useRef<number | null>(null);
+  const mutedRef = useRef(false);
+  const [muted, setMutedState] = React.useState(false);
+  const fixture = !isTauriRuntime();
+  const [fnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
+  const [fnHold, setFnHold] = React.useState(false);
+  const [history, setHistory] = React.useState<LiveHistoryEntry[]>(() => loadHistory(store()));
+  const fnOnRef = useRef(fnOn);
+  fnOnRef.current = fnOn;
+  const fnQuestion = useRef<FnQuestion | null>(null);
+  const chatDir = useRef("/tmp/desk-chat");
+  useEffect(() => {
+    void api.chatDir().then((d) => (chatDir.current = d)).catch(() => {});
+  }, []);
+
+  const session = useMemo(() => {
+    const ask = async (prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string> => {
+      if (fixture) return liveFixtureAsk(prompt);
+      const id = threadRef.current;
+      const myGen = sessionGenRef.current;
+      const alive = () => sessionGenRef.current === myGen && threadRef.current === id && !lockedRef.current;
+      if (!id || !alive()) throw new Error("Sesja została zatrzymana");
+      if (shouldProceed && !shouldProceed()) return "";
+      // Rozmowy lets the person change a thread's mode: the live chat never runs stronger than read.
+      if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) chats.configure(id, { perm: LIVE_PERMISSION });
+      if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) throw new Error("Rozmowa na żywo musi działać w trybie tylko do odczytu");
+      if (!alive()) throw new Error("Sesja została zatrzymana");
+      if (shouldProceed && !shouldProceed()) return "";
+      const before = chats.get(id)?.chat;
+      if (!before) throw new Error("Rozmowa z agentem została zamknięta");
+      if (before.busy) throw new Error("Agent jeszcze odpowiada na poprzednią wiadomość");
+      const turnsBefore = before.turns.length;
+      await chats.send(id, prompt, [imagePath]);
+      if (!alive()) {
+        void chats.interrupt(id);
+        throw new Error("Sesja została zatrzymana");
+      }
+      if (shouldProceed && !shouldProceed()) {
+        void chats.interrupt(id);
+        return "";
+      }
+      // The turn ends when the thread is no longer busy.
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          const t = chats.get(id);
+          if (!t || !t.chat.busy || !alive() || (shouldProceed && !shouldProceed())) {
+            off();
+            resolve();
+          }
+        };
+        const off = chats.subscribe(check);
+        check();
+      });
+      if (!alive()) throw new Error("Sesja została zatrzymana");
+      if (shouldProceed && !shouldProceed()) {
+        void chats.interrupt(id);
+        return "";
+      }
+      const t = chats.get(id);
+      if (!t) throw new Error("Rozmowa z agentem została zamknięta");
+      return newAgentReply(t.chat, turnsBefore);
+    };
+    const exec = async (a: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean) => {
+      if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
+      if (a.type === "click") {
+        const p = toScreenPoint(a, shot);
+        if (!isInDisplay(p, shot)) throw new Error("Punkt poza ekranem");
+        await api.screenClick(p.x, p.y, a.button, a.double);
+      } else if (a.type === "move") {
+        const p = toScreenPoint(a, shot);
+        if (!isInDisplay(p, shot)) throw new Error("Punkt poza ekranem");
+        await api.screenMove(p.x, p.y);
+      } else if (a.type === "type") await api.screenType(a.text);
+      else if (a.type === "key") await api.screenKey(a.key);
+    };
+    const deps: LiveDeps = {
+      capture: api.screenCapture,
+      exec,
+      activity: api.screenActivity,
+      target:
+        typeof api.screenAx === "function"
+          ? async () => {
+              try {
+                const snap = await api.screenAx();
+                return { app: snap.app, window: snap.window };
+              } catch {
+                return null;
+              }
+            }
+          : undefined,
+      ask,
+      interrupt: () => {
+        const id = threadRef.current;
+        if (id) void chats.interrupt(id);
+      },
+      guard: api.liveGuard,
+      every: (ms, fn) => {
+        const t = window.setInterval(fn, ms);
+        return () => window.clearInterval(t);
+      },
+      now: Date.now,
+      settle: () => new Promise((r) => setTimeout(r, 600)),
+      save: (entry) => setHistory(addHistory(store(), entry)),
+    };
+    return new LiveSession(deps);
+  }, [chats, fixture]);
+
+  const state = useSyncExternalStore(session.subscribe, session.getState);
+
+  const releaseLiveMic = useCallback(() => {
+    const token = liveMicTokenRef.current;
+    liveMicTokenRef.current = null;
+    liveCaptureIdRef.current = null;
+    if (!fixture && micLease.release("live", token ?? undefined)) void api.voiceStop().catch(() => {});
+  }, [fixture]);
+
+  const finish = useCallback(
+    (reason: StopReason) => {
+      sessionGenRef.current++;
+      session.stop(reason);
+      if (reason === "locked") {
+        fnQuestion.current?.drop();
+        setFnHold(false);
+      }
+      const id = threadRef.current;
+      threadRef.current = null;
+      if (id) void chats.close(id);
+      releaseLiveMic();
+      toast(reason === "locked" ? "Desk zablokowany. Sesja na żywo zatrzymana." : "Agent zatrzymany. Nie ma już dostępu do ekranu ani mikrofonu.");
+    },
+    [chats, releaseLiveMic, session, toast],
+  );
+
+  // A session that stops by itself (error, 200 actions) cleans up like Stop does.
+  const reported = useRef<LiveState["stopReason"]>(null);
+  useEffect(() => {
+    if (state.phase === "idle" && state.stopReason && (state.stopReason === "limit" || state.stopReason === "error") && state.stopReason !== reported.current) {
+      reported.current = state.stopReason;
+      sessionGenRef.current++;
+      const id = threadRef.current;
+      threadRef.current = null;
+      if (id) void chats.close(id);
+      releaseLiveMic();
+      toast(state.stopReason === "limit" ? "Agent zatrzymany: limit 200 akcji w jednej sesji." : (state.error ?? "Sesja na żywo zatrzymana przez błąd."));
+    }
+    if (state.phase !== "idle") reported.current = null;
+  }, [state.phase, state.stopReason, state.error, chats, releaseLiveMic, toast]);
+
+  useEffect(() => {
+    if (locked) {
+      fnQuestion.current?.drop();
+      setFnHold(false);
+      if (session.active) finish("locked");
+    }
+  }, [locked, session, finish]);
+
+  // Esc Esc (native guard) stops at once.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let dead = false;
+    void api.onLiveStop(() => session.active && finish("esc")).then((fn) => (dead ? fn() : (off = fn)));
+    return () => {
+      dead = true;
+      off?.();
+    };
+  }, [session, finish]);
+
+  // Esc Esc inside the window (the native guard covers every other app).
+  useEffect(() => {
+    let last = 0;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.repeat || !session.active) return;
+      const at = Date.now();
+      if (at - last <= 600) finish("esc");
+      last = at;
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [session, finish]);
+
+  /** Hold Fn: capture at press, and on the transcript open a thread with the default agent. */
+  useEffect(() => {
+    let alive = true;
+    const offs: (() => void)[] = [];
+    const track = (p: Promise<() => void>) => void p.then((o) => (alive ? offs.push(o) : o())).catch(() => {});
+    const question = new FnQuestion({
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (t) => window.clearTimeout(t as number),
+      send: (text, shot) => {
+        if (!alive || !fnOnRef.current || session.active || lockedRef.current) return;
+        const id = chats.create(fnThreadOptions(chatDir.current, DEFAULT_CHAT.modelIdx, text));
+        void chats.send(id, text, shot ? [shot.path] : []);
+        void navigate({ to: SCREEN_ROUTE.rozmowa });
+      },
+    });
+    fnQuestion.current = question;
+    track(
+      api.onVoiceState((ev) => {
+        if (!alive) return;
+        if (!ev.held) {
+          if (ev.owner === "live" && ev.captureId !== undefined) {
+            if (ev.listening) {
+              if (micLease.bindCapture("live", ev.captureId, liveMicTokenRef.current ?? undefined)) {
+                liveCaptureIdRef.current = ev.captureId;
+              }
+            } else if (liveCaptureIdRef.current === ev.captureId) {
+              liveCaptureIdRef.current = null;
+            }
+          }
+          return;
+        }
+        const holdKey = ev.holdId ?? ev.captureId ?? undefined;
+        if (ev.listening) {
+          if (!fnOnRef.current || session.active || lockedRef.current) return;
+          setFnHold(true);
+          const token = question.press(holdKey);
+          api
+            .screenCapture()
+            .then((s) => {
+              if (alive && fnOnRef.current && !session.active && !lockedRef.current) {
+                question.setShot(token, s);
+              }
+            })
+            .catch((e) => toast(String(e)));
+        } else {
+          // Always process a matching release even if Fn was turned off, Desk locked, or Live started.
+          if (question.release(holdKey) || !question.pending) {
+            setFnHold(false);
+          }
+        }
+      }),
+    );
+    track(
+      api.onVoiceFinal((ev) => {
+        if (!alive || lockedRef.current) return;
+        const holdKey = ev.holdId ?? undefined;
+        if (ev.owner === "hold" || holdKey !== undefined) {
+          if (!fnOnRef.current || session.active) return;
+          question.final(ev.text, holdKey);
+          return;
+        }
+        if (ev.owner === "call" || ev.owner === "live") {
+          if (ev.owner !== "live" || !micLease.accepts("live", ev, liveCaptureIdRef.current)) return;
+          const text = ev.text.trim();
+          if (session.active && !mutedRef.current && text) session.say(text);
+          return;
+        }
+        // Untagged final (e.g. fixture): while Fn is held (and for a moment after) it belongs to the question.
+        if (question.final(ev.text)) return;
+        if (!micLease.accepts("live", ev, liveCaptureIdRef.current)) return;
+        const text = ev.text.trim();
+        if (session.active && !mutedRef.current && text) session.say(text);
+      }),
+    );
+    return () => {
+      alive = false;
+      question.drop();
+      fnQuestion.current = null;
+      offs.forEach((o) => o());
+    };
+  }, [chats, navigate, session, toast]);
+
+  const start = useCallback(
+    (o: LiveStartOptions) => {
+      if (session.active || lockedRef.current) return;
+      // Mode change: discard any pending held-Fn question so it cannot leak into Live.
+      fnQuestion.current?.drop();
+      setFnHold(false);
+      sessionGenRef.current++;
+      let modelIdx = CLICK_CHAT_MODEL[o.clickModel] ?? null;
+      if (modelIdx === null) {
+        toast(`${CLICK_MODELS[o.clickModel]} nie ma jeszcze agenta w Desk. Używam ${CLICK_MODELS[0]}.`);
+        modelIdx = 0;
+        o = { ...o, clickModel: 0 };
+      }
+      if (!fixture) {
+        threadRef.current = chats.create(liveThreadOptions(chatDir.current, CHAT_MODELS[modelIdx] ? modelIdx : 0));
+        const grant = micLease.acquire("live");
+        liveMicTokenRef.current = grant.token;
+        liveCaptureIdRef.current = null;
+        void api.voiceStart({ language: "pl-PL", owner: "live" }).catch((e) => toast(String(e)));
+      }
+      mutedRef.current = false;
+      setMutedState(false);
+      void session.start({ model: CLICK_MODELS[o.clickModel], ask: o.ask, takeover: o.takeover, draw: o.draw }).then(() => {
+        // The browser has no microphone: the fixture person says the scripted request.
+        if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
+      });
+    },
+    [chats, fixture, session, toast],
+  );
+
+  const value = useMemo<ScreenLiveValue>(
+    () => ({
+      state,
+      history,
+      fixture,
+      fnOn,
+      fnHold,
+      muted,
+      setFnOn: (on) => {
+        fnOnRef.current = on;
+        if (!on) {
+          fnQuestion.current?.drop();
+          setFnHold(false);
+        }
+        setFnOnState(on);
+        try {
+          store()?.setItem(FN_KEY, on ? "1" : "0");
+        } catch {
+          /* not remembered */
+        }
+      },
+      setMuted: (m) => {
+        mutedRef.current = m;
+        setMutedState(m);
+      },
+      updateOptions: (patch) => session.updateOptions(patch),
+      start,
+      stop: () => finish("user"),
+      pause: () => session.pause(),
+      resume: () => session.resume(),
+      allow: (always, frame) => session.allow(always, frame),
+      deny: (frame) => session.deny(frame),
+      holdFn: (down) => api.fixtureHoldFn(down),
+    }),
+    [state, history, fixture, fnOn, fnHold, muted, start, finish, session],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useScreenLive(): ScreenLiveValue {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useScreenLive outside LiveProvider");
+  return v;
+}

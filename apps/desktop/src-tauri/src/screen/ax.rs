@@ -1,0 +1,240 @@
+//! Read a single frontmost window on a blocking worker. All retained AX
+//! references stay on that worker and expire with this snapshot.
+use super::{Element, Snapshot, input};
+use core_foundation::{
+    array::{CFArray, CFArrayRef},
+    base::{CFType, CFTypeID, CFTypeRef, TCFType},
+    boolean::CFBoolean,
+    string::{CFString, CFStringRef},
+};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSWorkspace;
+use std::{
+    ffi::c_void,
+    ptr,
+    time::{Duration, Instant},
+};
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
+    fn AXUIElementGetTypeID() -> CFTypeID;
+    fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(
+        element: CFTypeRef,
+        key: CFStringRef,
+        out: *mut CFTypeRef,
+    ) -> i32;
+    fn AXUIElementCopyMultipleAttributeValues(
+        element: CFTypeRef,
+        keys: CFArrayRef,
+        options: u32,
+        out: *mut CFArrayRef,
+    ) -> i32;
+    fn AXValueGetTypeID() -> CFTypeID;
+    fn AXValueGetValue(value: CFTypeRef, kind: u32, data: *mut c_void) -> u8;
+}
+
+const POINT: u32 = 1;
+const SIZE: u32 = 2;
+const NODE_LIMIT: usize = 4000;
+
+// CGPoint and CGSize are both pairs of doubles on 64-bit macOS.
+fn pair(value: &CFType, kind: u32) -> Option<[f64; 2]> {
+    let mut result = [0.0; 2];
+    unsafe {
+        (value.type_of() == AXValueGetTypeID()
+            && AXValueGetValue(value.as_CFTypeRef(), kind, result.as_mut_ptr().cast()) != 0)
+            .then_some(result)
+    }
+}
+fn string(v: &CFType) -> Option<String> {
+    v.downcast::<CFString>()
+        .map(|s| s.to_string())
+        .filter(|s| !s.trim().is_empty())
+}
+
+#[derive(Clone, PartialEq)]
+struct Node(CFType);
+
+impl Node {
+    fn from(v: CFType) -> Option<Self> {
+        (v.type_of() == unsafe { AXUIElementGetTypeID() }).then_some(Self(v))
+    }
+    fn get(&self, key: &str) -> Option<CFType> {
+        let mut out = ptr::null();
+        unsafe {
+            let code = AXUIElementCopyAttributeValue(
+                self.0.as_CFTypeRef(),
+                CFString::new(key).as_concrete_TypeRef(),
+                &mut out,
+            );
+            (code == 0 && !out.is_null()).then(|| CFType::wrap_under_create_rule(out))
+        }
+    }
+    fn attributes(&self, keys: &CFArray<CFString>) -> Option<CFArray<CFType>> {
+        let mut out = ptr::null();
+        // Copy returns a retained array of CF objects, including AX errors for missing attributes.
+        unsafe {
+            let code = AXUIElementCopyMultipleAttributeValues(
+                self.0.as_CFTypeRef(),
+                keys.as_concrete_TypeRef(),
+                0,
+                &mut out,
+            );
+            (code == 0 && !out.is_null()).then(|| CFArray::wrap_under_create_rule(out))
+        }
+    }
+}
+
+fn frontmost_window() -> Result<(String, String, Node, i32), String> {
+    input::require_access()?;
+    let (app, pid) = autoreleasepool(|_| {
+        let front = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        let name = front
+            .localizedName()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        Some((name, front.processIdentifier()))
+    })
+    .ok_or("No frontmost application")?;
+
+    // SAFETY: Create returns an owned AXUIElement for the selected process.
+    let root = unsafe {
+        let p = AXUIElementCreateApplication(pid);
+        if p.is_null() {
+            return Err("Cannot read the frontmost application".into());
+        }
+        let _ = AXUIElementSetMessagingTimeout(p, 0.5);
+        Node(CFType::wrap_under_create_rule(p))
+    };
+    let focused = ["AXFocusedWindow", "AXMainWindow"]
+        .iter()
+        .find_map(|k| root.get(k).and_then(Node::from))
+        .ok_or("The frontmost app has no accessible window")?;
+    let window = focused
+        .get("AXTitle")
+        .as_ref()
+        .and_then(string)
+        .unwrap_or_default();
+    Ok((app, window, focused, pid))
+}
+
+/// Frontmost application name and focused window title, without scanning the element tree.
+pub(super) fn active_window() -> Option<(String, String)> {
+    let (app, window, _focused, _pid) = frontmost_window().ok()?;
+    Some((app, window))
+}
+
+pub(super) fn snapshot() -> Result<Snapshot, String> {
+    let (app, window, focused, pid) = frontmost_window()?;
+    Ok(Snapshot {
+        app,
+        window,
+        elements: scan(focused, pid),
+    })
+}
+
+fn readable(role: &str) -> bool {
+    matches!(
+        role,
+        "AXButton"
+            | "AXLink"
+            | "AXTextField"
+            | "AXTextArea"
+            | "AXComboBox"
+            | "AXMenuItem"
+            | "AXCheckBox"
+            | "AXRadioButton"
+            | "AXTab"
+            | "AXPopUpButton"
+            | "AXMenuButton"
+            | "AXSwitch"
+            | "AXStaticText"
+            | "AXHeading"
+    )
+}
+
+fn scan(root: Node, pid: i32) -> Vec<Element> {
+    let keys = CFArray::from_CFTypes(
+        &[
+            "AXRole",
+            "AXTitle",
+            "AXDescription",
+            "AXHelp",
+            "AXPosition",
+            "AXSize",
+            "AXChildren",
+            "AXEnabled",
+            "AXHidden",
+        ]
+        .map(CFString::new),
+    );
+    let mut stack = vec![root];
+    let mut found = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    for index in 0..NODE_LIMIT {
+        let Some(node) = stack.pop() else { break };
+        if Instant::now() > deadline {
+            break;
+        }
+        let Some(attrs) = node.attributes(&keys) else {
+            continue;
+        };
+        let boolean = |i| attrs.get(i)?.downcast::<CFBoolean>().map(bool::from);
+        if boolean(8) == Some(true) {
+            continue;
+        }
+        if let Some(children) = attrs.get(6).and_then(|v| v.downcast::<CFArray>()) {
+            let count = (children.len() as usize).min(NODE_LIMIT - index - 1 - stack.len());
+            for i in (0..count).rev() {
+                let Some(child) = children.get(i as _) else {
+                    continue;
+                };
+                // SAFETY: AXChildren retains its CF objects. Take our own reference
+                // while the array is still alive and verify the element's type.
+                if let Some(child) = Node::from(unsafe { CFType::wrap_under_get_rule(*child) }) {
+                    stack.push(child);
+                }
+            }
+        }
+        let Some(role) = attrs.get(0).and_then(|s| string(&s)) else {
+            continue;
+        };
+        if !readable(&role) || boolean(7) == Some(false) {
+            continue;
+        }
+        let Some([x, y]) = attrs.get(4).and_then(|s| pair(&s, POINT)) else {
+            continue;
+        };
+        let Some([w, h]) = attrs.get(5).and_then(|s| pair(&s, SIZE)) else {
+            continue;
+        };
+        if w <= 0. || h <= 0. {
+            continue;
+        }
+        let title = (1..=3)
+            .find_map(|i| attrs.get(i).and_then(|v| string(&v)))
+            // Only static text may supply its value. Never read a text field's contents.
+            .or_else(|| {
+                (role == "AXStaticText")
+                    .then(|| node.get("AXValue"))
+                    .flatten()
+                    .as_ref()
+                    .and_then(string)
+            })
+            .unwrap_or_default();
+        found.push(Element {
+            id: format!("{pid}-{index}"),
+            role,
+            title,
+            x,
+            y,
+            w,
+            h,
+        });
+    }
+    found.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    found.truncate(150);
+    found
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-browser-apply"
+description = "Enables the agent_browser_apply command without any pre-configured scope."
+commands.allow = ["agent_browser_apply"]
+
+[[permission]]
+identifier = "deny-agent-browser-apply"
+description = "Denies the agent_browser_apply command without any pre-configured scope."
+commands.deny = ["agent_browser_apply"]

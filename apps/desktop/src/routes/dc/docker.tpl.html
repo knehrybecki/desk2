@@ -1,0 +1,477 @@
+<div class="scr dkr" onKeyDown="{{keys}}" tabIndex="-1">
+<sc-if value="{{hasOpenMenu}}" hint-placeholder-val="{{false}}">
+<div class="dkr-menu-dismiss" onClick="{{closeMenus}}" aria-hidden="true"></div>
+</sc-if>
+
+<sc-if value="{{previewOpen}}" hint-placeholder-val="{{false}}">
+<div class="dkr-preview-bar">
+<div class="row" style="gap: 6px; min-width: 0; flex: 1">
+<button type="button" class="icon-btn" onClick="{{previewBack}}" aria-label="Wstecz" title="Wstecz">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+</button>
+<button type="button" class="icon-btn" onClick="{{previewForward}}" aria-label="Dalej" title="Dalej">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+</button>
+<button type="button" class="icon-btn" onClick="{{previewReload}}" aria-label="Odśwież podgląd" title="Odśwież podgląd">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+</button>
+<span class="mono muted" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{previewUrl}}</span>
+</div>
+<div class="row" style="gap: 6px">
+<button type="button" class="btn-ghost btn-sm" onClick="{{previewExternal}}">Otwórz w przeglądarce</button>
+<button type="button" class="btn-ghost btn-sm" onClick="{{previewClose}}">Zamknij podgląd</button>
+</div>
+</div>
+</sc-if>
+
+<div class="dkr-scroll">
+<div class="page">
+
+<header class="dkr-top">
+<div class="dkr-title-wrap">
+<span class="dkr-mark" aria-hidden="true">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+<path d="m3.3 7 8.7 5 8.7-5"/>
+<path d="M12 22V12"/>
+</svg>
+</span>
+<h1 class="hero-title">Docker</h1>
+</div>
+
+<div class="seg" role="group" aria-label="Wybór hosta Docker">
+<button type="button" aria-pressed="{{true}}">Ten komputer · Docker</button>
+</div>
+
+<div class="dkr-top-right">
+<span class="{{engineChipCls}}">
+<span class="dkr-dot {{engineDotCls}}" aria-hidden="true"></span>
+<span class="mono">{{engineChipText}}</span>
+</span>
+<div class="dkr-menu-anchor">
+<button type="button" class="icon-btn icon-btn-bordered" onClick="{{toggleHeaderMenu}}" aria-haspopup="menu" aria-expanded="{{headerMenuOpen}}" aria-label="Menu silnika Docker" title="Menu silnika">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<circle cx="5" cy="12" r="1.5"/>
+<circle cx="12" cy="12" r="1.5"/>
+<circle cx="19" cy="12" r="1.5"/>
+</svg>
+</button>
+<sc-if value="{{headerMenuOpen}}" hint-placeholder-val="{{false}}">
+<div class="menu" role="menu" style="top: 38px; right: 0; width: 230px">
+<button type="button" role="menuitem" onClick="{{refreshHost}}">Odśwież stan</button>
+<sc-if value="{{engineOn}}" hint-placeholder-val="{{true}}">
+<button type="button" role="menuitem" onClick="{{openUnusedFromMenu}}">Pokaż nieużywane obrazy</button>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</div>
+</header>
+
+<sc-if value="{{isLoading}}" hint-placeholder-val="{{false}}">
+<section class="dkr-empty" aria-live="polite">
+<p class="muted">Wczytuję stan Dockera…</p>
+</section>
+</sc-if>
+
+<sc-if value="{{engineOff}}" hint-placeholder-val="{{false}}">
+<section class="dkr-empty" aria-live="polite">
+<div class="dkr-empty-icon" aria-hidden="true">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M12 2v10"/>
+<path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>
+</svg>
+</div>
+<div class="stack" style="gap: 6px; align-items: center">
+<h2 class="heading">{{engineOffTitle}}</h2>
+<p class="muted" style="max-width: 440px">{{engineOffDesc}}</p>
+</div>
+<button type="button" class="btn-primary" onClick="{{refreshHost}}">Odśwież stan</button>
+</section>
+</sc-if>
+
+<sc-if value="{{engineOn}}" hint-placeholder-val="{{true}}">
+<section class="dkr-resources" aria-label="Zasoby Dockera">
+<div class="dkr-res-item">
+<div class="dkr-res-head">
+<span class="overline">CPU</span>
+<span class="mono dkr-res-val">{{res.cpuText}}</span>
+</div>
+<div class="bar"><i style="width: {{res.cpuW}}; background: {{res.cpuColor}}"></i></div>
+<span class="dkr-res-sub">{{res.cpuSub}}</span>
+</div>
+<div class="dkr-res-item">
+<div class="dkr-res-head">
+<span class="overline">RAM</span>
+<span class="mono dkr-res-val">{{res.ramText}}</span>
+</div>
+<div class="bar"><i style="width: {{res.ramW}}; background: {{res.ramColor}}"></i></div>
+<span class="dkr-res-sub mono">{{res.ramSub}}</span>
+</div>
+<div class="dkr-res-item">
+<div class="dkr-res-head">
+<span class="overline">Dysk (obrazy i wolumeny)</span>
+<span class="mono dkr-res-val">{{res.diskText}}</span>
+</div>
+<div class="bar"><i style="width: {{res.diskW}}; background: {{res.diskColor}}"></i></div>
+<span class="dkr-res-sub mono">{{res.diskSub}}</span>
+</div>
+</section>
+
+<nav class="tabs" aria-label="Sekcje Docker">
+<sc-for list="{{tabs}}" as="tab" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{tab.on}}" onClick="{{tab.pick}}">
+<span>{{tab.label}}</span>
+<span class="dkr-tab-count mono">{{tab.count}}</span>
+</button>
+</sc-for>
+</nav>
+
+<sc-if value="{{isTabContainers}}" hint-placeholder-val="{{true}}">
+<sc-if value="{{noGroups}}" hint-placeholder-val="{{false}}">
+<section class="dkr-table-card">
+<div class="dkr-table-empty">Brak kontenerów na tym hoście.</div>
+</section>
+</sc-if>
+<div class="dkr-groups">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<section class="dkr-group" aria-label="{{g.ariaLabel}}">
+<div class="dkr-group-head">
+<div class="dkr-group-info">
+<span style="color: var(--fg-subtle); display: grid; place-items: center; flex: none" aria-hidden="true">
+<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>
+<path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>
+<path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>
+</svg>
+</span>
+<div class="dkr-group-meta">
+<div class="dkr-group-title-row">
+<h2 class="subheading">{{g.displayName}}</h2>
+<span class="dkr-pill {{g.countCls}} mono">{{g.countText}}</span>
+</div>
+<span class="mono dkr-group-path">{{g.metaText}}</span>
+</div>
+</div>
+<sc-if value="{{g.canCompose}}" hint-placeholder-val="{{true}}">
+<div class="dkr-group-actions">
+<button type="button" class="btn-ghost btn-sm" onClick="{{g.startAll}}" disabled="{{g.busy}}">Uruchom wszystko</button>
+<button type="button" class="btn-ghost btn-sm" onClick="{{g.stopAll}}" disabled="{{g.busy}}">Zatrzymaj wszystko</button>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{g.hasContainers}}" hint-placeholder-val="{{true}}">
+<div class="dkr-col-head dkr-col-head--c" aria-hidden="true">
+<span>Kontener</span>
+<span>Obraz</span>
+<span>Porty</span>
+<span>CPU / pamięć</span>
+<span>Stan i zdrowie</span>
+<span style="text-align: right">Akcje</span>
+</div>
+<div class="dkr-rows">
+<sc-for list="{{g.containers}}" as="c" hint-placeholder-count="3">
+<div class="dkr-c-wrap">
+<div class="dkr-c-row">
+<div class="dkr-c-name-cell">
+<span class="dkr-dot {{c.dotCls}}" aria-hidden="true"></span>
+<span class="dkr-c-name" title="{{c.titleAttr}}">{{c.name}}</span>
+</div>
+
+<span class="mono dkr-c-img" title="{{c.image}}">{{c.image}}</span>
+
+<div class="dkr-ports">
+<sc-for list="{{c.ports}}" as="p" hint-placeholder-count="1">
+<sc-if value="{{p.clickable}}" hint-placeholder-val="{{true}}">
+<button type="button" class="dkr-port-chip mono" onClick="{{p.open}}" title="{{p.title}}">{{p.label}}</button>
+</sc-if>
+<sc-if value="{{p.static}}" hint-placeholder-val="{{false}}">
+<span class="dkr-port-chip mono">{{p.label}}</span>
+</sc-if>
+</sc-for>
+<sc-if value="{{c.noPorts}}" hint-placeholder-val="{{false}}">
+<span class="mono subtle" style="font-size: 12px">—</span>
+</sc-if>
+</div>
+
+<div class="dkr-metrics mono">
+<span class="dkr-metrics-top">{{c.cpuText}}</span>
+<span>{{c.memText}}</span>
+</div>
+
+<div class="dkr-state-cell">
+<div class="dkr-state-line">
+<span class="dkr-pill {{c.healthCls}}">{{c.healthText}}</span>
+</div>
+<span class="dkr-uptime mono" title="{{c.uptimeText}}">{{c.uptimeText}}</span>
+</div>
+
+<div class="dkr-c-actions">
+<button type="button" class="switch sw-run" role="switch" aria-checked="{{c.isOn}}" aria-label="{{c.toggleLabel}}" title="{{c.toggleTitle}}" onClick="{{c.toggle}}" disabled="{{c.isBusy}}"></button>
+<button type="button" class="icon-btn" aria-label="{{c.restartAria}}" title="Restartuj" onClick="{{c.restart}}" disabled="{{c.isBusy}}">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+<path d="M3 3v5h5"/>
+</svg>
+</button>
+<button type="button" class="btn-ghost btn-sm" onClick="{{c.openLogs}}">Logi</button>
+<button type="button" class="btn-ghost btn-sm" onClick="{{c.openTerm}}" disabled="{{c.noTerm}}">Terminal</button>
+<div class="dkr-menu-anchor">
+<button type="button" class="icon-btn" aria-haspopup="menu" aria-expanded="{{c.menuOpen}}" aria-label="{{c.moreAria}}" title="Więcej akcji" onClick="{{c.toggleMenu}}">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<circle cx="5" cy="12" r="1.5"/>
+<circle cx="12" cy="12" r="1.5"/>
+<circle cx="19" cy="12" r="1.5"/>
+</svg>
+</button>
+<sc-if value="{{c.menuOpen}}" hint-placeholder-val="{{false}}">
+<div class="menu" role="menu" style="top: 36px; right: 0; width: 200px">
+<button type="button" role="menuitem" onClick="{{c.copyId}}">Kopiuj ID</button>
+<button type="button" role="menuitem" onClick="{{c.copyImg}}">Kopiuj nazwę obrazu</button>
+<div class="sep"></div>
+<button type="button" role="menuitem" class="danger" onClick="{{c.askRemove}}" disabled="{{c.cannotRemove}}" title="{{c.removeTitle}}">Usuń kontener</button>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+
+<sc-if value="{{c.showTrouble}}" hint-placeholder-val="{{false}}">
+<div class="dkr-trouble-hint">
+<div class="dkr-trouble-copy">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="color: var(--rose); flex: none" aria-hidden="true">
+<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/>
+<path d="M12 9v4"/>
+<path d="M12 17h.01"/>
+</svg>
+<span>Agent może sprawdzić logi i zaproponować poprawkę</span>
+</div>
+<button type="button" class="btn-ghost btn-sm" onClick="{{c.askClaude}}">Zapytaj Claude'a</button>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{g.isEmpty}}" hint-placeholder-val="{{false}}">
+<div class="dkr-table-empty">Brak kontenerów w tym projekcie.</div>
+</sc-if>
+</section>
+</sc-for>
+</div>
+
+<sc-if value="{{hasGroups}}" hint-placeholder-val="{{true}}">
+<section class="dkr-access" aria-label="Dostęp agentów do projektów Docker">
+<div class="between wrap">
+<h2 class="subheading">Dostęp agentów</h2>
+<span class="mono dkr-hint-muted">Uprawnienia per projekt compose</span>
+</div>
+<div class="dkr-agents">
+<sc-for list="{{accessProjects}}" as="ap" hint-placeholder-count="3">
+<div class="dkr-agent-card">
+<div class="dkr-agent-head">
+<span class="mono" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ap.displayName}}</span>
+<span class="dkr-pill {{ap.pillCls}}">{{ap.levelLabel}}</span>
+</div>
+<div class="seg seg--sm" role="group" aria-label="{{ap.ariaLabel}}">
+<sc-for list="{{ap.levels}}" as="lv" hint-placeholder-count="3">
+<button type="button" aria-pressed="{{lv.on}}" disabled="{{ap.busy}}" onClick="{{lv.pick}}">{{lv.label}}</button>
+</sc-for>
+</div>
+</div>
+</sc-for>
+</div>
+<div class="dkr-access-note">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="flex: none; color: var(--fg-subtle)" aria-hidden="true">
+<rect x="3" y="11" width="18" height="11" rx="2"/>
+<path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+</svg>
+<span>docker compose down -v i usuwanie wolumenów zawsze czekają na Twoją zgodę.</span>
+</div>
+</section>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isTabImages}}" hint-placeholder-val="{{false}}">
+<div class="stack" style="gap: 14px">
+<div class="dkr-toolbar">
+<div class="seg" role="group" aria-label="Filtr obrazów">
+<button type="button" aria-pressed="{{imgAllOn}}" onClick="{{showAllImages}}">{{imgAllLabel}}</button>
+<button type="button" aria-pressed="{{imgUnusedOn}}" onClick="{{showUnusedImages}}">{{imgUnusedLabel}}</button>
+</div>
+</div>
+
+<section class="dkr-table-card" aria-label="Lista obrazów">
+<div class="dkr-col-head dkr-col-head--img" aria-hidden="true">
+<span>Repozytorium</span>
+<span>Tag</span>
+<span>Rozmiar</span>
+<span>Utworzono</span>
+<span>Używany przez</span>
+</div>
+<sc-for list="{{images}}" as="im" hint-placeholder-count="6">
+<div class="dkr-img-row">
+<span class="mono" style="font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{im.repo}}</span>
+<span><span class="dkr-port-chip mono">{{im.tag}}</span></span>
+<span class="mono" style="color: var(--fg-muted)">{{im.sizeText}}</span>
+<span class="muted">{{im.created}}</span>
+<span><span class="dkr-pill {{im.useCls}}">{{im.useText}}</span></span>
+</div>
+</sc-for>
+<sc-if value="{{imagesEmpty}}" hint-placeholder-val="{{false}}">
+<div class="dkr-table-empty">Brak obrazów spełniających wybrany filtr.</div>
+</sc-if>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{isTabVolumes}}" hint-placeholder-val="{{false}}">
+<section class="dkr-table-card" aria-label="Lista wolumenów">
+<div class="dkr-col-head dkr-col-head--vol" aria-hidden="true">
+<span>Nazwa</span>
+<span>Rozmiar</span>
+<span>Używany przez</span>
+<span>Ścieżka montowania</span>
+</div>
+<sc-for list="{{volumes}}" as="v" hint-placeholder-count="5">
+<div class="dkr-vol-row">
+<span class="mono" style="font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{v.name}}</span>
+<span class="mono" style="color: var(--fg-muted)">{{v.sizeText}}</span>
+<div class="dkr-ports">
+<sc-for list="{{v.usedByChips}}" as="uc" hint-placeholder-count="1">
+<span class="dkr-port-chip mono">{{uc}}</span>
+</sc-for>
+<sc-if value="{{v.unused}}" hint-placeholder-val="{{false}}">
+<span class="dkr-pill dkr-pill--subtle">nieużywany</span>
+</sc-if>
+</div>
+<span class="mono muted" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" title="{{v.mount}}">{{v.mount}}</span>
+</div>
+</sc-for>
+<sc-if value="{{volumesEmpty}}" hint-placeholder-val="{{false}}">
+<div class="dkr-table-empty">Brak wolumenów na tym hoście.</div>
+</sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{isTabNetworks}}" hint-placeholder-val="{{false}}">
+<section class="dkr-table-card" aria-label="Lista sieci">
+<div class="dkr-col-head dkr-col-head--net" aria-hidden="true">
+<span>Sieć</span>
+<span>Projekt compose</span>
+<span>Podłączone kontenery</span>
+</div>
+<sc-for list="{{networks}}" as="net" hint-placeholder-count="4">
+<div class="dkr-net-row">
+<span class="mono" style="font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{net.name}}</span>
+<span class="muted" style="font-size: 12.5px">{{net.project}}</span>
+<div class="dkr-net-chips">
+<sc-for list="{{net.containers}}" as="nc" hint-placeholder-count="2">
+<button type="button" class="dkr-net-chip mono" onClick="{{nc.open}}" title="{{nc.ariaLabel}}">
+<span class="dkr-dot {{nc.dotCls}}" aria-hidden="true"></span>
+<span>{{nc.name}}</span>
+</button>
+</sc-for>
+<sc-if value="{{net.empty}}" hint-placeholder-val="{{false}}">
+<span class="dkr-hint-muted">brak podłączonych kontenerów</span>
+</sc-if>
+</div>
+</div>
+</sc-for>
+<sc-if value="{{networksEmpty}}" hint-placeholder-val="{{false}}">
+<div class="dkr-table-empty">Brak sieci podłączonych do kontenerów.</div>
+</sc-if>
+</section>
+</sc-if>
+
+</sc-if>
+</div>
+</div>
+
+<sc-if value="{{logsOpen}}" hint-placeholder-val="{{false}}">
+<div class="dkr-drawer-scrim" onClick="{{closeLogs}}">
+<aside class="dkr-drawer" role="dialog" aria-modal="true" aria-labelledby="dkr-log-title" onClick="{{stop}}">
+<div class="dkr-drawer-head">
+<div class="stack" style="gap: 2px; min-width: 0">
+<div class="row" style="gap: 8px">
+<span class="dkr-dot {{logInfo.dotCls}}" aria-hidden="true"></span>
+<h2 class="subheading" id="dkr-log-title">{{logInfo.title}}</h2>
+</div>
+<span class="mono dkr-hint-muted" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{logInfo.sub}}</span>
+</div>
+<button type="button" class="icon-btn" onClick="{{closeLogs}}" aria-label="Zamknij panel logów" title="Zamknij (Esc)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<path d="M18 6 6 18M6 6l12 12"/>
+</svg>
+</button>
+</div>
+
+<div class="dkr-drawer-tools">
+<div class="dkr-filter-wrap">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<circle cx="11" cy="11" r="8"/>
+<path d="m21 21-4.3-4.3"/>
+</svg>
+<label class="sr-only" for="dkr-log-filter">Filtruj linie logów</label>
+<input id="dkr-log-filter" class="field" value="{{logFilter}}" onChange="{{onLogFilter}}" placeholder="Filtruj logi…">
+</div>
+<div class="dkr-follow-toggle">
+<span id="dkr-follow-lbl">Śledź</span>
+<button type="button" class="switch" role="switch" aria-checked="{{logFollow}}" aria-labelledby="dkr-follow-lbl" onClick="{{toggleLogFollow}}"></button>
+</div>
+<button type="button" class="btn-ghost btn-sm" onClick="{{copyLogs}}">Kopiuj</button>
+<button type="button" class="btn-ghost btn-sm" onClick="{{clearLogs}}">Wyczyść</button>
+</div>
+
+<div class="{{logBodyCls}}" aria-live="polite">
+<sc-for list="{{logLines}}" as="ln" hint-placeholder-count="10">
+<div class="dkr-log-line">
+<span class="dkr-log-ts">{{ln.ts}}</span>
+<span class="dkr-log-lvl {{ln.lvlCls}}">{{ln.lvl}}</span>
+<span class="dkr-log-msg">{{ln.msg}}</span>
+</div>
+</sc-for>
+<sc-if value="{{logEmpty}}" hint-placeholder-val="{{false}}">
+<div class="dkr-table-empty" style="font-family: var(--font-sans)">{{logEmptyText}}</div>
+</sc-if>
+</div>
+
+<div class="dkr-drawer-foot">
+<div class="row wrap" style="gap: 10px">
+<span>{{logStreamStatus}}</span>
+<sc-if value="{{hasPausedLogs}}" hint-placeholder-val="{{false}}">
+<button type="button" class="btn-ghost btn-sm" onClick="{{resumeLogFollow}}">{{pausedLogsLabel}}</button>
+</sc-if>
+</div>
+<div class="row" style="gap: 10px">
+<span class="mono">{{logCountText}}</span>
+<sc-if value="{{logInfo.isTrouble}}" hint-placeholder-val="{{false}}">
+<button type="button" class="btn-ghost btn-sm" onClick="{{askClaudeFromDrawer}}">Zapytaj Claude'a</button>
+</sc-if>
+</div>
+</div>
+</aside>
+</div>
+</sc-if>
+
+<sc-if value="{{dlg.isRemoveContainer}}" hint-placeholder-val="{{false}}">
+<div class="scrim" onClick="{{closeDlg}}">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dkr-rm-c-title" onClick="{{stop}}">
+<div class="between">
+<h2 class="subheading" id="dkr-rm-c-title">{{dlg.title}}</h2>
+<button type="button" class="icon-btn" onClick="{{closeDlg}}" aria-label="Zamknij">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+</button>
+</div>
+<p class="muted">{{dlg.body}}</p>
+<div class="row" style="justify-content: flex-end; gap: 8px">
+<button type="button" class="btn-ghost" onClick="{{closeDlg}}">Anuluj</button>
+<button type="button" class="btn-danger-solid btn-sm" style="padding: 8px 14px; border-radius: 8px; font-size: 13px" onClick="{{confirmRemoveContainer}}" disabled="{{dlg.blocked}}">Usuń kontener</button>
+</div>
+</div>
+</div>
+</sc-if>
+
+</div>

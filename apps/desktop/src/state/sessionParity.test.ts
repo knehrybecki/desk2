@@ -1,0 +1,65 @@
+import { describe, expect, it, vi } from "vitest";
+import { legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
+import type { Layout, SessionInfo } from "@desk2/protocol";
+
+const old: SessionInfo = { slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 };
+
+describe("startup and the old layout", () => {
+  it("reuses live old sessions by identity and starts only the exact missing saved tabs", () => {
+    const layout = { lanes: [[old.path, "shell#1:/p/project", "codex#2:/p/other"]], autostart: [old.path, "/p/other", "broken"] };
+    expect(startupKeys(layout)).toEqual([old.path, "shell#1:/p/project", "codex#2:/p/other", "/p/other"]);
+    expect(startupSessionExists(old.path, layout, [old])).toBe(true);
+    expect(startupSessionExists("shell#1:/p/project", layout, [old])).toBe(false);
+    expect(startupSessionExists("/p/other", layout, [{ ...old, path: "/p/other", agent: "codex", instance: 2 }])).toBe(true);
+    expect(parseStoredSession("shell#1:C:\\test")).toEqual({ agent: "shell", instance: 1, path: "C:\\test" });
+  });
+
+  it("preserves explicit accounts and remembers that a tile was detached, not killed", () => {
+    const session = { ...old, account: "claude-work", instance: 3 };
+    const key = storedSessionKey(session);
+    expect(parseStoredSession(key)).toEqual({ path: old.path, agent: old.agent, instance: 3, account: "claude-work" });
+    const layout = { lanes: [[]], hiddenSessionSlugs: [] } as unknown as Layout;
+    const opened = { ...layout, ...rememberTile(layout, session, true) };
+    expect(opened.lanes).toEqual([[key]]);
+    const hidden = { ...opened, ...rememberTile(opened, session, false) };
+    expect(hidden.lanes).toEqual([[]]);
+    expect(hidden.hiddenSessionSlugs).toEqual([old.slug]);
+    expect(rememberTile(hidden, session, true).hiddenSessionSlugs).toEqual([]);
+  });
+});
+
+describe("reattaching a closed Desk tile", () => {
+  it("uses the live original slug without launching a second session", async () => {
+    const open = vi.fn(async () => "unused");
+    await expect(reopenTile(old.slug, old, [old], open)).resolves.toBe("old-slug");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("reopens a dead session by its saved identity and propagates launch failures", async () => {
+    const saved = { ...old, account: "claude-work", instance: 3 };
+    const open = vi.fn().mockResolvedValueOnce("reopened").mockRejectedValueOnce(new Error("not available"));
+    await expect(reopenTile(saved.slug, saved, [], open)).resolves.toBe("reopened");
+    expect(open).toHaveBeenCalledWith(saved);
+    await expect(reopenTile(saved.slug, saved, [], open)).rejects.toThrow("not available");
+    expect(legacySessionKey(old)).toBe("/p/project");
+    expect(legacySessionKey(saved)).toBe("claude#3:/p/project");
+  });
+});
+
+
+describe("classic Claude account choices", () => {
+  it("keeps an imported mapped tile in its original lane instead of duplicating it", () => {
+    const session = { ...old, account: "studio" };
+    const layout = { lanes: [["/other"], [old.path]], tileAccounts: { [old.path]: "studio" }, hiddenSessionSlugs: [] } as unknown as Layout;
+    const opened = { ...layout, ...rememberTile(layout, session, true) };
+    expect(opened.lanes).toEqual([["/other"], [storedSessionKey(session)]]);
+    expect(rememberTile(opened, session, false).lanes).toEqual([["/other"], []]);
+  });
+  it("restores a tile choice before its project choice and never applies it to Codex", () => {
+    const prefs = { tileAccounts: { [old.path]: "studio" }, projectAccounts: { [old.path]: "office" } };
+    expect(restoreAccount(old, prefs)).toBe("studio");
+    expect(restoreAccount({ ...old, instance: 1 }, prefs)).toBe("office");
+    expect(restoreAccount({ ...old, account: "explicit" }, prefs)).toBe("explicit");
+    expect(restoreAccount({ ...old, agent: "codex" }, prefs)).toBe("codex-default");
+  });
+});

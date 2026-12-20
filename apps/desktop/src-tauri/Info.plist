@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Desk 2 używa mikrofonu do rozpoznawania Twojej mowy, gdy słuchasz lub przytrzymujesz skrót do mówienia. Dźwięk jest przetwarzany tylko na tym komputerze i nie opuszcza go.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Desk 2 używa kamery, aby rozpoznawać Twoje gesty dłonią (na przykład pięść, kawa, blokada). Obraz z kamery nie opuszcza tego komputera.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>desk runs terminal sessions whose tools (opencode, node, Claude) connect to servers on the local network, such as a local model server.</string>
+</dict>
+</plist>

@@ -1,0 +1,181 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { AgentInfo, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { fmtHint, fmtKey } from "@/lib/platform";
+import { agentName, projectColor, projectStatus, type ProjectStatus } from "@/lib/projectView";
+import { useT } from "@/state/prefs";
+
+export interface PaletteAction {
+  id: string;
+  label: string;
+  key: string;
+  run: () => void;
+}
+
+interface PaletteProps {
+  projects: Project[];
+  sessions: SessionInfo[];
+  states: SessionState[];
+  colors: Record<string, number>;
+  autostart: string[];
+  agents: AgentInfo[];
+  actions: PaletteAction[];
+  locked?: boolean;
+  onOpenProject: (path: string, agentId: string, label: string) => void;
+  onToggleAuto: (project: Project) => void;
+  onKill: (project: Project) => void;
+  onNewProject: (name: string) => void;
+  onClose: () => void;
+}
+
+const STATE_COLOR: Record<ProjectStatus, string> = {
+  working: "var(--emerald)",
+  waiting: "var(--amber)",
+  idle: "var(--accent)",
+  none: "var(--fg-subtle)",
+};
+
+/** Pure guard used by Palette keyboard handling so locked screens never invoke callbacks. */
+export function shouldHandlePaletteKey(locked: boolean): boolean {
+  return !locked;
+}
+
+/** ⌘P command palette (mockup `.palette`): projects, then actions. */
+export function Palette(props: PaletteProps) {
+  const t = useT();
+  const { projects, sessions, states, colors, autostart, agents, actions } = props;
+  const [query, setQuery] = useState("");
+  const [agentIdx, setAgentIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!props.locked) inputRef.current?.focus();
+  }, [props.locked]);
+
+  const agentList = agents.length ? agents : [{ id: "claude", installed: true } as AgentInfo];
+  const agent = agentList[agentIdx % agentList.length];
+  const q = query.trim().toLowerCase();
+
+  const shownProjects = useMemo(
+    () => projects.filter((p) => !q || p.name.toLowerCase().includes(q)).slice(0, q ? 30 : 6),
+    [projects, q],
+  );
+  const shownActions = useMemo(() => actions.filter((a) => !q || a.label.toLowerCase().includes(q)), [actions, q]);
+
+  const open = (p: Project) => {
+    if (props.locked) return;
+    props.onOpenProject(p.path, agent.id, agentName(agent.id));
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!shouldHandlePaletteKey(Boolean(props.locked))) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      setAgentIdx((i) => (i + 1) % agentList.length);
+    } else if (e.key === "Escape") {
+      props.onClose();
+    } else if (e.key === "Enter") {
+      const first = shownProjects[0];
+      if (e.metaKey && first) props.onToggleAuto(first);
+      else if (first) open(first);
+      else if (shownActions[0]) shownActions[0].run();
+      else props.onNewProject(query);
+    } else if (e.key === "Backspace" && e.metaKey && shownProjects[0]) {
+      e.preventDefault();
+      props.onKill(shownProjects[0]);
+    }
+  };
+
+  const stText: Record<ProjectStatus, string> = {
+    working: t("pal.working"),
+    waiting: t("pal.waiting"),
+    idle: t("pal.idle"),
+    none: t("pal.none"),
+  };
+
+  return (
+    <div className="scrim" onClick={props.onClose}>
+      <div className="glass-window palette" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ padding: "12px 14px", borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={t("pal.placeholder")}
+            aria-label={t("pal.placeholder")}
+            style={{ flex: 1 }}
+          />
+          <button type="button" className="badge badge--claude" onClick={() => setAgentIdx((i) => (i + 1) % agentList.length)} title="Tab">
+            {t("pal.agent")}: {agentName(agent.id)} ⇥
+          </button>
+        </div>
+        <div style={{ padding: 8, display: "flex", flexDirection: "column", gap: 2, maxHeight: 430, overflow: "auto" }}>
+          {shownProjects.length > 0 && (
+            <div className="overline" style={{ padding: "6px 10px" }}>{t("pal.projects")}</div>
+          )}
+          {shownProjects.map((p) => {
+            const status = projectStatus(p.path, sessions, states);
+            const auto = autostart.includes(p.path);
+            return (
+              <div key={p.path} className="item" style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 10px" }}>
+                <button
+                  type="button"
+                  onClick={() => open(p)}
+                  style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, textAlign: "left", minWidth: 0 }}
+                >
+                  <span className="proj-dot" style={{ background: projectColor(p, colors) }} />
+                  <span style={{ fontWeight: 500 }}>{p.name}</span>
+                  <span className="mono subtle" style={{ fontSize: 10, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {p.path}
+                  </span>
+                </button>
+                <span className="mono" style={{ fontSize: 10, color: STATE_COLOR[status] }}>{stText[status]}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-pressed={auto}
+                  onClick={() => props.onToggleAuto(p)}
+                  title={`${t("pal.autostart")} (${fmtKey("⌘↵")})`}
+                  aria-label={t("pal.autostart")}
+                  style={{ color: auto ? "var(--amber)" : "var(--fg-subtle)" }}
+                >
+                  ★
+                </button>
+                {status !== "none" && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => props.onKill(p)}
+                    title={`${t("pal.kill")} (${fmtKey("⌘⌫")})`}
+                    aria-label={t("pal.kill")}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          {shownActions.length > 0 && (
+            <div className="overline" style={{ padding: "10px 10px 6px" }}>{t("pal.actions")}</div>
+          )}
+          {shownActions.map((a) => (
+            <button key={a.id} type="button" className="item" onClick={a.run}>
+              <span>{a.label}</span>
+              <span className="kbd">{a.key ? fmtKey(a.key) : "·"}</span>
+            </button>
+          ))}
+          {shownProjects.length === 0 && shownActions.length === 0 && (
+            <div className="muted" style={{ padding: "16px 10px" }}>{t("pal.empty")}</div>
+          )}
+        </div>
+        <div className="mono subtle" style={{ padding: "8px 14px", borderTop: "1px solid var(--hairline)", fontSize: 10 }}>
+          {fmtHint(t("pal.hint"))}
+        </div>
+      </div>
+    </div>
+  );
+}

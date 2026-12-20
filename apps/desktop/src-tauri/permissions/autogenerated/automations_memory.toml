@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-memory"
+description = "Enables the automations_memory command without any pre-configured scope."
+commands.allow = ["automations_memory"]
+
+[[permission]]
+identifier = "deny-automations-memory"
+description = "Denies the automations_memory command without any pre-configured scope."
+commands.deny = ["automations_memory"]

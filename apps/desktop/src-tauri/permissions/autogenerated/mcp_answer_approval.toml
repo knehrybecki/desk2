@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-answer-approval"
+description = "Enables the mcp_answer_approval command without any pre-configured scope."
+commands.allow = ["mcp_answer_approval"]
+
+[[permission]]
+identifier = "deny-mcp-answer-approval"
+description = "Denies the mcp_answer_approval command without any pre-configured scope."
+commands.deny = ["mcp_answer_approval"]
