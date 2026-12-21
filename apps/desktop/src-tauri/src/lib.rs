@@ -55,6 +55,7 @@ pub mod preview;
 pub mod process_guard;
 pub mod file_panel;
 pub mod file_panel_preview;
+pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
