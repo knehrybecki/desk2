@@ -232,20 +232,79 @@ async fn probe_with_timeout(config: Value, timeout: Duration) -> Result<ResultIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    fn stdio_fixture(dir: &std::path::Path, scenario: &str) -> Value {
+        let file = dir.join(format!("{scenario}.sh"));
+        std::fs::write(&file, r#"
+expect() {
+    IFS= read -r line || exit 2
+    case "$line" in *"\"method\":\"$1\""*) ;; *) exit 3;; esac
+}
+expect initialize
+case "$1" in
+    wait) read -r line; exit ;;
+    invalid) printf '%s\n' not-json; exit ;;
+esac
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{},"capabilities":{"tools":{}}}}'
+expect notifications/initialized
+expect tools/list
+if [ "$1" = paged ]; then
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{}],"nextCursor":"page2"}}'
+    expect tools/list
+    case "$line" in *'"cursor":"page2"'*) ;; *) exit 4;; esac
+    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"tools":[{},{}]}}'
+else
+    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{},{}]}}'
+fi
+"#).unwrap();
+        json!({"command":"/bin/sh","args":[file,scenario]})
+    }
+
+    #[cfg(windows)]
+    fn stdio_fixture(dir: &std::path::Path, scenario: &str) -> Value {
+        let file = dir.join(format!("{scenario}.ps1"));
+        std::fs::write(&file, r#"
+param([string]$Scenario)
+$ErrorActionPreference = 'Stop'
+function Expect-Request($Method, $Cursor) {
+    $request = [Console]::ReadLine() | ConvertFrom-Json
+    if ($request.method -cne $Method -or $request.params.cursor -cne $Cursor) { exit 3 }
+}
+Expect-Request 'initialize'
+switch ($Scenario) {
+    'wait' { [void][Console]::ReadLine(); exit }
+    'invalid' { [Console]::WriteLine('not-json'); exit }
+}
+[Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{},"capabilities":{"tools":{}}}}')
+Expect-Request 'notifications/initialized'
+Expect-Request 'tools/list'
+if ($Scenario -eq 'paged') {
+    [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"tools":[{}],"nextCursor":"page2"}}')
+    Expect-Request 'tools/list' 'page2'
+    [Console]::WriteLine('{"jsonrpc":"2.0","id":3,"result":{"tools":[{},{}]}}')
+} else {
+    [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"tools":[{},{}]}}')
+}
+"#).unwrap();
+        json!({"command":"powershell.exe","args":["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",file,scenario]})
+    }
+
     #[tokio::test]
     async fn stdio_uses_initialize_and_tools_list_and_never_tools_call() {
-        let t = tempfile::tempdir().unwrap(); let file = t.path().join("fixture.sh");
-        std::fs::write(&file,"read a\ncase \"$a\" in *initialize*) ;; *) exit 2;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{\"name\":\"fixture\",\"version\":\"1\"},\"capabilities\":{\"tools\":{}}}}'\nread b\nread c\ncase \"$c\" in *tools/list*) ;; *) exit 3;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{},{}]}}'\n").unwrap();
-        let result = probe_with_timeout(json!({"command":"/bin/sh","args":[file]}),Duration::from_secs(2)).await.unwrap();
+        let t = tempfile::tempdir().unwrap();
+        let result = probe_with_timeout(stdio_fixture(t.path(), "single"), TIMEOUT).await.unwrap();
         assert_eq!(result.tools,2);
     }
     #[tokio::test]
     async fn stdio_timeout_invalid_response_and_missing_binary_are_errors() {
-        let t = tempfile::tempdir().unwrap(); let file = t.path().join("wait.sh"); std::fs::write(&file,"read a\nread b\n").unwrap();
-        let result = probe_with_timeout(json!({"command":"/bin/sh","args":[file]}),Duration::from_millis(30)).await;
+        let t = tempfile::tempdir().unwrap();
+        let result = probe_with_timeout(stdio_fixture(t.path(), "wait"), Duration::from_secs(1)).await;
         assert!(result.unwrap_err().contains("czas"));
-        assert!(probe_with_timeout(json!({"command":"/bin/echo","args":["not-json"]}),Duration::from_secs(1)).await.is_err());
-        assert!(probe_with_timeout(json!({"command":t.path().join("missing")}),Duration::from_secs(1)).await.is_err());
+        let invalid = probe_with_timeout(stdio_fixture(t.path(), "invalid"), TIMEOUT).await.unwrap_err();
+        assert!(invalid.contains("JSON-RPC"), "{invalid}");
+        let missing = probe_with_timeout(json!({"command":t.path().join("missing")}), TIMEOUT).await.unwrap_err();
+        assert!(missing.contains("Nie można uruchomić"), "{missing}");
     }
     #[tokio::test]
     async fn http_initializes_with_session_and_reports_real_tool_count() {
@@ -293,8 +352,7 @@ mod tests {
     }
     #[tokio::test]
     async fn stdio_counts_tools_from_each_page() {
-        let t = tempfile::tempdir().unwrap(); let file = t.path().join("paged.sh");
-        std::fs::write(&file,"read a\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"serverInfo\":{},\"capabilities\":{\"tools\":{}}}}'\nread b\nread c\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{}],\"nextCursor\":\"page2\"}}'\nread d\ncase \"$d\" in *page2*) ;; *) exit 3;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"tools\":[{},{}]}}'\n").unwrap();
-        assert_eq!(probe_with_timeout(json!({"command":"/bin/sh","args":[file]}),Duration::from_secs(2)).await.unwrap().tools,3);
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(probe_with_timeout(stdio_fixture(t.path(), "paged"), TIMEOUT).await.unwrap().tools, 3);
     }
 }

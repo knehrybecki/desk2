@@ -67,6 +67,13 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().is_ok_and(|x| b.canonicalize().is_ok_and(|y| x == y))
 }
 
+pub(crate) fn codex_rollout_in_dir(path: &Path, cwd: &Path) -> bool {
+    header(path).is_some_and(|meta| {
+        meta["type"] == "session_meta"
+            && meta["payload"]["cwd"].as_str().is_some_and(|path| same_dir(Path::new(path), cwd))
+    })
+}
+
 fn codex(path: PathBuf, pane: &ChatPane, selector: &Selector) -> Option<Transcript> {
     let name = path.file_name()?.to_str()?.strip_prefix("rollout-")?.strip_suffix(".jsonl")?;
     if let Selector::Id(id) = selector && !name.contains(id) { return None; }

@@ -4280,7 +4280,8 @@ mod tests {
         assert!(commit_worktree(&a, "Desk: A").unwrap());
         assert!(!commit_worktree(&a, "Desk: nothing").unwrap(), "no empty commits");
         let b = create_worktree_with_bases(&project, "wf1", "task-b", &["task-a".into()]).unwrap();
-        assert_eq!(std::fs::read_to_string(b.join("a.txt")).unwrap(), "a\n");
+        let contents = std::fs::read_to_string(b.join("a.txt")).unwrap();
+        assert!(matches!(contents.as_str(), "a\n" | "a\r\n"), "unexpected checkout: {contents:?}");
         // Conflict: C changes the same line differently and also builds on A.
         let c0 = create_worktree(&project, "wf1", "task-c").unwrap();
         std::fs::write(c0.join("shared.txt"), "from c\n").unwrap();

@@ -6,6 +6,7 @@
 //! reference described in THIRD_PARTY_NOTICES.md. Only a direct human action (a Tauri command
 //! from the UI) starts or resumes a run; the agent's tools (`persistent_*` over the Desk MCP)
 //! can finish, stop, wait and ask for helpers, never start or resume.
+use crate::process_guard::ManagedProcess;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -324,16 +325,6 @@ fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<String
     })
 }
 
-#[cfg(unix)]
-fn kill_group(child: &mut std::process::Child) {
-    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
-    let _ = child.kill();
-}
-#[cfg(not(unix))]
-fn kill_group(child: &mut std::process::Child) {
-    let _ = child.kill();
-}
-
 /// Run the operator's command through the shell. Bounded by `timeout`; `cancel` kills it at once.
 pub fn run_verify(command: &str, cwd: &Path, timeout: Duration, cancel: &AtomicBool, now: &dyn Fn() -> i64) -> VerifyOutcome {
     let failed = |error: String, exit: i32, output: String, timed_out: bool| VerifyOutcome {
@@ -341,43 +332,43 @@ pub fn run_verify(command: &str, cwd: &Path, timeout: Duration, cancel: &AtomicB
         blocked: true,
     };
     #[cfg(windows)]
-    let mut cmd = { let mut c = Command::new("cmd.exe"); c.args(["/d", "/s", "/c", command]); c };
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("cmd.exe");
+        // /s strips the outer quotes. Preserve the shell syntax inside them verbatim.
+        cmd.args(["/d", "/s", "/c"]).raw_arg(format!("\"{command}\""));
+        cmd
+    };
     #[cfg(not(windows))]
     let mut cmd = { let mut c = Command::new("/bin/sh"); c.args(["-c", command]); c };
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return failed(e.to_string(), -1, String::new(), false),
+    let mut process = match ManagedProcess::spawn(cmd) {
+        Ok(process) => process,
+        Err(error) => return failed(error, -1, String::new(), false),
     };
-    let out = drain(child.stdout.take().unwrap());
-    let err = drain(child.stderr.take().unwrap());
+    let out = drain(process.child.stdout.take().unwrap());
+    let err = drain(process.child.stderr.take().unwrap());
     let started = Instant::now();
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
-            kill_group(&mut child);
-            let _ = child.wait();
+            process.kill_tree();
             return failed("Verification cancelled".into(), -1, tail(&out.join().unwrap_or_default()), false);
         }
-        match child.try_wait() {
+        match process.try_wait() {
             Ok(Some(s)) => break s,
             Ok(None) if started.elapsed() >= timeout => {
-                kill_group(&mut child);
-                let _ = child.wait();
+                process.kill_tree();
                 let output = tail(&[out.join().unwrap_or_default(), err.join().unwrap_or_default()].join("\n"));
                 return failed(format!("Verification command timed out after {}s", timeout.as_secs().max(1)), -1, output, true);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(e) => return failed(e.to_string(), -1, String::new(), false),
+            Err(error) => return failed(error, -1, String::new(), false),
         }
     };
     let output = tail(&[out.join().unwrap_or_default(), err.join().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"));
     let code = status.code().unwrap_or(-1);
-    if code == 126 || code == 127 || code < 0 {
+    // cmd.exe reports a command it cannot find as 9009.
+    if code == 126 || code == 127 || code < 0 || (cfg!(windows) && code == 9009) {
         return failed(format!("Verification command could not execute (exit {code})"), code, output, false);
     }
     VerifyOutcome {

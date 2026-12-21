@@ -160,6 +160,7 @@ pub fn sweep_expired(
 
 fn purge(support: &Path, home: &Path, chat: &TempChat) -> Result<(), String> {
     let cwd = PathBuf::from(&chat.cwd);
+    remove_codex_rollouts(&home.join(".codex/sessions"), &cwd);
     if cwd.starts_with(temp_root(support)) {
         let _ = fs::remove_dir_all(&cwd);
     }
@@ -167,7 +168,6 @@ fn purge(support: &Path, home: &Path, chat: &TempChat) -> Result<(), String> {
     if claude_dir.starts_with(home.join(".claude/projects")) {
         let _ = fs::remove_dir_all(&claude_dir);
     }
-    remove_codex_rollouts(&home.join(".codex/sessions"), &cwd);
     for wt in &chat.worktrees {
         remove_worktree_if_clean(Path::new(wt));
     }
@@ -176,8 +176,7 @@ fn purge(support: &Path, home: &Path, chat: &TempChat) -> Result<(), String> {
 }
 
 fn remove_codex_rollouts(root: &Path, cwd: &Path) {
-    let needle = cwd.display().to_string();
-    if needle.is_empty() || !root.is_dir() {
+    if cwd.as_os_str().is_empty() || !root.is_dir() {
         return;
     }
     let mut stack = vec![root.to_path_buf()];
@@ -197,10 +196,7 @@ fn remove_codex_rollouts(root: &Path, cwd: &Path) {
             if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(&path) else {
-                continue;
-            };
-            if text.contains(&needle) {
+            if crate::mirror::codex_rollout_in_dir(&path, cwd) {
                 let _ = fs::remove_file(&path);
             }
         }
@@ -259,14 +255,13 @@ mod tests {
         fs::write(dir.join(format!("{id}.jsonl")), "{\"type\":\"user\"}\n").unwrap();
     }
 
-    fn write_codex_rollout(home: &Path, cwd: &Path) {
+    fn write_codex_rollout(home: &Path, name: &str, cwd: &Path) -> PathBuf {
         let dir = home.join(".codex/sessions/2026/12/20");
         fs::create_dir_all(&dir).unwrap();
-        let body = format!(
-            "{{\"cwd\":{}}}\n",
-            serde_json::to_string(&cwd.display().to_string()).unwrap()
-        );
-        fs::write(dir.join("rollout-temp.jsonl"), body).unwrap();
+        let meta = serde_json::json!({"type": "session_meta", "payload": {"cwd": cwd}});
+        let path = dir.join(name);
+        fs::write(&path, format!("{meta}\n")).unwrap();
+        path
     }
 
     #[test]
@@ -280,7 +275,12 @@ mod tests {
         let created = create(&support, "chat-temp-1").unwrap();
         fs::write(Path::new(&created.cwd).join("note.txt"), "secret").unwrap();
         write_claude_transcript(&home, Path::new(&created.cwd), "sess-temp");
-        write_codex_rollout(&home, Path::new(&created.cwd));
+        let rollout = write_codex_rollout(&home, "rollout-temp.jsonl", Path::new(&created.cwd));
+        let other_rollout = write_codex_rollout(
+            &home,
+            "rollout-other.jsonl",
+            Path::new(&format!("{}-other", created.cwd)),
+        );
 
         let worktree = tmp.path().join("proj-worktrees").join("mcp").join("scratch");
         fs::create_dir_all(&worktree).unwrap();
@@ -301,10 +301,8 @@ mod tests {
             !crate::conversations::folder(&home.join(".claude/projects"), Path::new(&created.cwd)).exists(),
             "Claude transcript folder must be gone"
         );
-        assert!(
-            !home.join(".codex/sessions/2026/12/20/rollout-temp.jsonl").exists(),
-            "Codex rollout for the temp cwd must be gone"
-        );
+        assert!(!rollout.exists(), "Codex rollout for the temp cwd must be gone");
+        assert!(other_rollout.is_file(), "other Codex rollouts must stay");
         assert!(!worktree.exists(), "Desk-created worktree must be gone");
         let leftover = fs::read_to_string(&log).unwrap_or_default();
         assert!(

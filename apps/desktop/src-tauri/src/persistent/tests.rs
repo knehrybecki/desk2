@@ -142,7 +142,11 @@ fn finishing_without_a_gate_needs_a_summary() {
 fn the_verify_gate_counts_only_with_exit_zero() {
     let dir = tempfile::tempdir().unwrap();
     let (e, ..) = engine(dir.path());
-    started(&e, StartRequest { verify_command: Some("echo boom; exit 3".into()), ..req("x") });
+    #[cfg(windows)]
+    let command = r#"echo "boom" & exit /b 3"#;
+    #[cfg(not(windows))]
+    let command = "echo boom; exit 3";
+    started(&e, StartRequest { verify_command: Some(command.into()), ..req("x") });
     e.confirm_finish("c", None).unwrap();
     let out = e.finish("c", "done, trust me", dir.path(), false).unwrap();
     assert_eq!(out["accepted"], false);
@@ -306,10 +310,16 @@ fn a_gate_that_cannot_run_or_times_out_pauses_instead_of_looping() {
     e.finish("c", "s", dir.path(), false).unwrap();
     assert_eq!(e.get("c").reason.as_deref(), Some("verify-failed"));
 
+    #[cfg(windows)]
+    let command = r#"powershell.exe -NoProfile -NonInteractive -Command "Start-Sleep -Seconds 30""#;
+    #[cfg(not(windows))]
+    let command = "sleep 30";
     let (e, ..) = engine(dir.path());
-    started(&e, StartRequest { verify_command: Some("sleep 5".into()), verify_timeout_seconds: Some(1), ..req("x") });
+    started(&e, StartRequest { verify_command: Some(command.into()), verify_timeout_seconds: Some(1), ..req("x") });
     e.confirm_finish("c", None).unwrap();
+    let started_at = Instant::now();
     let out = e.finish("c", "s", dir.path(), false).unwrap();
+    assert!(started_at.elapsed() < Duration::from_secs(10));
     assert_eq!(out["accepted"], false);
     let run = e.get("c");
     assert_eq!(run.status, Status::Paused);

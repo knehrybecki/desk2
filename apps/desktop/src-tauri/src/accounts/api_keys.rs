@@ -259,6 +259,7 @@ mod tests {
             assert!(!super::super::list(dir.path(),home.path()).iter().any(|a|a.id==account.id));
         }
     }
+    #[cfg(unix)] // The API session launcher uses /bin/sh and is unavailable on Windows.
     #[test]
     fn only_the_child_gets_the_selected_key_and_no_fallback_shell() {
         let vars = vec![("OPENAI_API_KEY".into(), "fixture-api-only".into())];

@@ -8,6 +8,7 @@ mod files;
 pub(crate) mod launch;
 mod stream;
 
+pub(crate) use files::codex_rollout_in_dir;
 use crate::chat::ChatEvent;
 use crate::tmux::ChatPane;
 use serde::Serialize;

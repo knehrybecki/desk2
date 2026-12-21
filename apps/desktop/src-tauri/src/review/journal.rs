@@ -701,14 +701,16 @@ mod tests {
     fn undo_discard_checks_the_worktree_and_restores_exact_bytes() {
         let temp = repo();
         let d = temp.path();
+        git(d, &["config", "core.autocrlf", "true"]).unwrap();
+        let checkout = b"a\r\nb\r\nc\r\nd\r\n";
         let binary = [0, 0xff, 13];
         fs::write(d.join("a.txt"), binary).unwrap();
         discard(d, "a.txt").unwrap();
-        assert_eq!(fs::read(d.join("a.txt")).unwrap(), b"a\nb\nc\nd\n");
+        assert_eq!(fs::read(d.join("a.txt")).unwrap(), checkout);
         fs::write(d.join("a.txt"), "later edit").unwrap();
         assert!(undo(d).is_err());
         assert_eq!(fs::read(d.join("a.txt")).unwrap(), b"later edit");
-        fs::write(d.join("a.txt"), "a\nb\nc\nd\n").unwrap();
+        fs::write(d.join("a.txt"), checkout).unwrap();
         assert!(undo(d).unwrap());
         assert_eq!(fs::read(d.join("a.txt")).unwrap(), binary);
         fs::remove_file(d.join("a.txt")).unwrap();
