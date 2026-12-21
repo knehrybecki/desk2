@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 /** The same Rust desk/1 client as iOS, with bounded concurrent background requests. */
 class DeskIrohModule : Module() {
-  private val registry = ClientRegistry { NativeBridge.close(it) }
+  private val clientRegistry = ClientRegistry { NativeBridge.close(it) }
   private val executor = ThreadPoolExecutor(6, 6, 30, TimeUnit.SECONDS, LinkedBlockingQueue(128))
   @Volatile private var destroyed = false
 
@@ -26,7 +26,7 @@ class DeskIrohModule : Module() {
     }
     AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, promise: Promise ->
       io(promise) {
-        registry.register(NativeBridge.connect(
+        clientRegistry.register(NativeBridge.connect(
           secret.toByteArray(Charsets.UTF_8), node.toByteArray(Charsets.UTF_8),
           relay?.toByteArray(Charsets.UTF_8), addrs.joinToString(",").toByteArray(Charsets.UTF_8)
         ))
@@ -34,15 +34,15 @@ class DeskIrohModule : Module() {
     }
     AsyncFunction("request") { handle: Int, json: String, promise: Promise ->
       io(promise) {
-        registry.use(handle) { pointer ->
+        clientRegistry.use(handle) { pointer ->
           NativeBridge.request(pointer, json.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)
         }
       }
     }
-    AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { registry.close(handle); null } }
+    AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { clientRegistry.close(handle); null } }
     OnDestroy {
       destroyed = true
-      val idle = registry.destroy()
+      val idle = clientRegistry.destroy()
       // Cleanup must not wait for a network timeout on the UI thread.
       Thread({ idle.forEach(NativeBridge::close) }, "desk-iroh-close").start()
       executor.shutdown()

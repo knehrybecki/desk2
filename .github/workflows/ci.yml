@@ -4,6 +4,56 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  android:
+    name: Android APK build check
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          prefix-key: v1-rust-android
+      - name: Accept Android SDK licences and install the pinned toolchain
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the Android project (no native sources edited by hand)
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Native unit tests and debug APK
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew :desk-iroh:testDebugUnitTest :app:assembleDebug \
+            -PreactNativeArchitectures=x86_64 --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+
   check:
     strategy:
       fail-fast: false
