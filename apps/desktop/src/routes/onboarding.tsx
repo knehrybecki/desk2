@@ -119,14 +119,28 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           {step === "agents" && <div className="stack">
             <p className="muted">{t("onboard.agentHint")}</p>
             <div className="onboard-agents" role="radiogroup" aria-label={t("onboard.agents")}>
-              {snapshot.agents.map(agent => <div key={agent.id} className="onboard-agent">
-                <label><input type="radio" name="agent" value={agent.id} checked={draft.agent === agent.id} disabled={!agent.installed} onChange={() => patchDraft({ agent: agent.id })} />{agent.id === "shell" ? t("onboard.terminal") : agent.id}<span className="muted">{t(agent.installed ? "onboard.installed" : "onboard.notInstalled")}</span></label>
+              {snapshot.agents.map(agent => <div key={agent.id} className="onboard-agent" data-installed={agent.installed}>
+                <label>
+                  <input type="radio" name="agent" value={agent.id} checked={draft.agent === agent.id} disabled={!agent.installed} onChange={() => patchDraft({ agent: agent.id })} />
+                  <span className="onboard-agent-name">{agent.id === "shell" ? t("onboard.terminal") : agent.id}</span>
+                  <span className={agent.installed ? "badge badge--emerald" : "badge"}>
+                    <span className={agent.installed ? "dot dot--emerald" : "dot"} aria-hidden="true" />
+                    {t(agent.installed ? "onboard.installed" : "onboard.notInstalled")}
+                  </span>
+                </label>
                 {!agent.installed && AGENT_HELP[agent.id] && <button type="button" className="btn-ghost btn-sm" onClick={() => void run(() => api.openExternal(AGENT_HELP[agent.id].install))}>{t("onboard.installHelp")}</button>}
               </div>)}
             </div>
             <p className="muted">{t("onboard.accountHint")}</p>
             {accounts.length ? accounts.map(account => <div className="onboard-account" key={account.id}>
-              <strong>{account.name}</strong><span className="muted">{t(account.present ? "onboard.accountPresent" : "onboard.accountMissing")}</span><code>{account.loginHint}</code>
+              <div className="onboard-account-head">
+                <strong>{account.name}</strong>
+                <span className={account.present ? "badge badge--emerald" : "badge badge--amber"}>
+                  <span className={account.present ? "dot dot--emerald" : "dot dot--amber"} aria-hidden="true" />
+                  {t(account.present ? "onboard.accountPresent" : "onboard.accountMissing")}
+                </span>
+              </div>
+              <code>{account.loginHint}</code>
             </div>) : <p className="muted">{t("onboard.noAccounts")}</p>}
             <div className="row wrap"><button className="btn-ghost" type="button" onClick={() => void run(refresh)}>{t("onboard.refresh")}</button><button className="btn-ghost" type="button" onClick={() => void navigate({ to: "/accounts" })}>{t("onboard.accountsOpen")}</button></div>
           </div>}
@@ -142,10 +156,18 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           {step === "permissions" && <div className="stack">
             <p className="muted">{t("onboard.permissionHint")}</p>
             {snapshot.platform !== "macos" && <p className="muted">{t("onboard.permissionOther")}</p>}
-            {(Object.keys(snapshot.permissions) as PermissionName[]).map(permission => <div className="onboard-permission" key={permission}>
-              <div><strong>{t(`onboard.${permission}`)}</strong><span className="muted">{t(`onboard.${snapshot.permissions[permission]}`)}</span></div>
-              <button type="button" className="btn-ghost" disabled={!native || snapshot.platform !== "macos"} onClick={() => void run(() => onboardingApi.openPermission(permission))}>{t("onboard.openPermission")}</button>
-            </div>)}
+            {(Object.keys(snapshot.permissions) as PermissionName[]).map(permission => {
+              const status = snapshot.permissions[permission];
+              const badgeClass = status === "granted" ? "badge badge--emerald" : status === "denied" ? "badge badge--rose" : "badge badge--amber";
+              const dotClass = status === "granted" ? "dot dot--emerald" : status === "denied" ? "dot dot--rose" : "dot dot--amber";
+              return <div className="onboard-permission" key={permission}>
+                <div>
+                  <strong>{t(`onboard.${permission}`)}</strong>
+                  <span className={badgeClass}><span className={dotClass} aria-hidden="true" />{t(`onboard.${status}`)}</span>
+                </div>
+                <button type="button" className="btn-ghost" disabled={!native || snapshot.platform !== "macos"} onClick={() => void run(() => onboardingApi.openPermission(permission))}>{t("onboard.openPermission")}</button>
+              </div>;
+            })}
             <button type="button" className="btn-ghost" onClick={() => void run(refresh)}>{t("onboard.refresh")}</button>
           </div>}
           {step === "features" && <div className="stack">

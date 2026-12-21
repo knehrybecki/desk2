@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android CI and release workflows now cache the `apps/mobile/native/desk-iroh` Rust workspace and reuse the cached `cargo-ndk` binary.
 
 ### Fixed
+- First-run onboarding: centered step numbers inside their circular indicators, aligned step labels, constrained the header width, and added emerald/neutral/status badges for installed agents, accounts, and permissions.
 - Release workflow now passes the supported `includeUpdaterJson` input to `tauri-apps/tauri-action` instead of the ignored `uploadUpdaterJson` and `uploadUpdaterSignatures` inputs.
 
 ## [2.0.0-alpha.2] - 2026-12-21

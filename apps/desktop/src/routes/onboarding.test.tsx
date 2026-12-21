@@ -43,8 +43,12 @@ describe("first-run view and real rail progress", () => {
   it("renders real agent detection and account hints without claiming a valid provider session", () => {
     const data = fresh();
     data.state.ownerName = "Zofia";
+    data.agents.push({ id: "aider", name: "Aider", command: "aider", installed: false, installable: true, builtin: true, acp: false, installHint: "" });
     const html = render(data);
     expect(html).toContain('role="radiogroup"');
+    expect(html).toContain('class="badge badge--emerald"');
+    expect(html).toContain('data-installed="true"');
+    expect(html).toContain('data-installed="false"');
     expect(html).not.toContain("fixture");
   });
   it("missing OS permissions are displayed, not a checked box pretending consent", () => {

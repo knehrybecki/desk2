@@ -1,12 +1,36 @@
 .onboard { display: flex; flex-direction: column; gap: 24px; overflow: auto; padding: 32px; }
-.onboard-head { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; }
+.onboard-head { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; max-width: 1024px; width: 100%; }
+.onboard-head > div { min-width: 0; }
+.onboard-head > .btn-ghost { flex-shrink: 0; white-space: nowrap; }
 .onboard-head p { max-width: 720px; margin-top: 12px; }
 .onboard-layout { display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 750px); gap: 24px; align-items: start; }
 .onboard-steps { display: flex; flex-direction: column; gap: 6px; }
-.onboard-steps .nav-btn { display: flex; align-items: center; gap: 10px; text-align: left; }
+.onboard-steps .nav-btn { display: flex; align-items: center; justify-content: flex-start; gap: 10px; text-align: left; }
 .onboard-steps [aria-current="step"] { background: var(--elevated-2); color: var(--accent); }
-.onboard-number { width: 24px; height: 24px; border: 1px solid var(--hairline-strong); border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; }
-.onboard-number[data-done="true"] { color: var(--emerald); }
+.onboard-steps .nav-btn > .onboard-number {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.onboard-steps .nav-btn > .onboard-number[data-done="true"] {
+  color: var(--emerald);
+  border-color: color-mix(in oklab, var(--emerald) 45%, transparent);
+  background: color-mix(in oklab, var(--emerald) 12%, transparent);
+}
+.onboard-steps .nav-btn[aria-current="step"] > .onboard-number:not([data-done="true"]) {
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 55%, transparent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+}
 .onboard-card { border: 1px solid var(--hairline); border-radius: 20px; padding: 28px; min-width: 0; }
 .onboard-card > h2 { margin-bottom: 20px; }
 .onboard-card fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
@@ -14,11 +38,14 @@
 .onboard-card input[type="text"], .onboard-card input:not([type]) { font-size: 16px; width: 100%; }
 .onboard-error { color: var(--rose); margin-bottom: 16px; overflow-wrap: anywhere; }
 .onboard-permission { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid var(--hairline); }
-.onboard-permission > div > span { display: block; margin-top: 4px; }
+.onboard-permission > div > strong { display: block; }
+.onboard-permission > div > span { margin-top: 6px; }
 .onboard-permission p { margin-top: 6px; }
 .onboard-agent { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--hairline); padding: 12px 0; }
 .onboard-agent label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.onboard-agent[data-installed="false"] .onboard-agent-name { color: var(--fg-muted); }
 .onboard-account { display: grid; gap: 6px; }
+.onboard-account-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .onboard-account code, .onboard-path { overflow-wrap: anywhere; }
 .onboard-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .onboard-themes .opt-choice { display: flex; flex-direction: column; gap: 10px; }
