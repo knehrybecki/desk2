@@ -53,7 +53,7 @@ Właściciel wybrał 1 z klockiem „lider”, z zastrzeżeniem: żadnych gotowy
 2. Agent dopytuje tylko o to, czego nie da się rozsądnie założyć. Własne założenia wymienia nad schematem.
 3. W rozmowie pojawia się karta: nazwa, schemat, cztery zasady (zmiana konta, koniec, co gdy utknie, main) oraz „Uruchom teraz” i „O godzinie…”.
 4. Poprawki pisze pod spodem, a karta się odświeża.
-5. Po uruchomieniu ekran Workflow pokazuje schemat na żywo. Kliknięcie sesji otwiera ją.
+5. Po uruchomieniu ekran Workflow pokazuje schemat na żywo. Kliknięcie sesji pokazuje, co robi, i pozwala ją otworzyć.
 6. Na koniec widzi, co jest gotowe do scalenia i jakie decyzje czekają.
 
 ## Klocki (wewnętrzne)
@@ -111,9 +111,17 @@ Workflow z pętlą bez warunku końca dostaje domyślny: 2 rundy bez nowych pozy
 
 ## Ekrany
 
+Wygląd pochodzi z ekranu Workflow w klikalnym prototypie (https://claude.ai/artifact/LsYgFUbrZXKQVeMsaLrAyT), który właściciel wolał od pierwszej wersji tej makiety: karty sesji z logo i statusem, łączenia z ruchem tam, gdzie trwa praca, kropkowane tło, Bus po prawej. Style i układ kart są już w repo, w `apps/desktop/src`: `styles/workflow.css`, `routes/dc/workflow.tpl.html`, `routes/workflowModel.ts`.
+
 - **Karta w rozmowie** (makieta 1). W widoku terminala zamiast niej pojawia się powiadomienie z odnośnikiem do ekranu Workflow.
-- **Ekran Workflow** (makiety 2 i 3): lista workflow projektu, schemat na żywo, „Co sesje sobie przekazują”, „Odłożone na rano”, „Zmień słowami”, „Wstrzymaj”, „Zatrzymaj”. Układ schematu liczy Desk. Przy „dla każdego” widać do 6 sesji, reszta jest zwinięta w jedną kartę.
-- **Po zakończeniu** (makieta 4): poprawki gotowe do scalenia, pytania z odpowiedziami do wyboru i „Scal do main”.
+- **Ekran Workflow** (makiety 2 i 3):
+  - nazwa u góry rozwija listę workflow projektu i „Opisz nowy”; obok „Wstrzymaj”, „Zatrzymaj”, „Zmień słowami”;
+  - schemat na żywo. Pętle to linie przerywane z podpisem, karta pokazuje limit konta. Układ liczy Desk. Przy „dla każdego” widać do 6 sesji, reszta jest zwinięta w jedną kartę;
+  - kliknięcie karty pokazuje pod schematem, co ta sesja robi, i ostatnie linie z terminala. Stamtąd „Dopisz tej sesji” i „Otwórz sesję”;
+  - na dole lista pozycji z bieżącej rundy albo kopie kodu;
+  - Bus agentów: wszystko, co sesje sobie przekazują. „Pytania” to sprawy odłożone dla właściciela, z odpowiedziami do wyboru. Pole na dole pisze do wszystkich albo do wybranej sesji.
+- **Po zakończeniu** (makieta 4): ten sam ekran. Ostatnia karta to właściciel ze „Scal do main”, pod schematem są poprawki, a w Busie otwarte pytania.
+- „Sub-agenci jednego agenta” działa tak jak w prototypie. Etap 1 go nie obejmuje.
 - „Zmień słowami” otwiera sesję, która ułożyła workflow, a gdy jej nie ma, nową sesję w projekcie z dołączoną definicją. Zmiana działającego workflow wchodzi od następnego kroku, po kliknięciu „Zastosuj”.
 - „Scal do main” najpierw łączy zmiany w osobnej kopii i uruchamia testy (istniejąca bramka z `manager.rs`). Potem scala lokalnie, bez push. Gdy testy nie przejdą albo w main są kolidujące, niezapisane zmiany, nic nie robi i mówi dlaczego.
 
@@ -132,7 +140,7 @@ Każdy etap da się używać osobno.
 - [ ] „Uruchom teraz” otwiera prawdziwe sesje. Można do nich wejść i pisać.
 - [ ] Workflow z trzema rolami i dwiema pętlami przechodzi co najmniej 2 rundy na prawdziwych agentach.
 - [ ] Workflow sam się kończy na każdym z trzech warunków końca.
-- [ ] Zablokowana sprawa trafia do „Odłożone na rano”, a reszta idzie dalej.
+- [ ] Zablokowana sprawa trafia do „Pytań” w Busie, a reszta idzie dalej.
 - [ ] Schemat na żywo pokazuje pracującą sesję, rundę i przekazane wiadomości.
 - [ ] „Zadania” zniknęły z menu.
 
