@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-describe('Android release destination', () => {
+// The release step runs on a Linux runner; Windows has no /bin/bash.
+describe.skipIf(process.platform === 'win32')('Android release destination', () => {
   it.each(['true', 'false', 'missing'])('uploads only to a confirmed draft (%s)', (draft) => {
     const root = mkdtempSync(join(tmpdir(), 'desk-android-draft-'));
     try {

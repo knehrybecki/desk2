@@ -62,7 +62,8 @@ pub fn open_in_terminal(path: &Path) -> Result<(), String> {
         Err(tr!(
             "nie znalazłem terminala",
             "found no terminal"
-        ))
+        )
+        .to_string())
     }
 }
 
