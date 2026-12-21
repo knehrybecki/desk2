@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, existsSync } from "node:fs";
+import { readFileSync, mkdtempSync, existsSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
+import os from "node:os";
 import path from "node:path";
 import { test } from "vitest";
+import { computeHelperStamp, canReuseCachedHelper } from "./reverb-helper.mjs";
 
 const root = new URL("../", import.meta.url);
 test("macOS app bundles the source-built voice helper, not model weights", () => {
@@ -15,6 +17,29 @@ test("macOS app bundles the source-built voice helper, not model weights", () =>
   assert.match(build, /18e1bd7e513971330432b4d0f5b217cf5237dbc1/);
   assert.match(build, /--target.*reverb-tts-helper/);
   assert.ok(config.bundle.resources.includes("binaries/reverb-third-party.txt"));
+});
+
+test("reverb-helper cache reuse requires matching input stamp, license file, and working binary", async () => {
+  const stamp = await computeHelperStamp();
+  assert.match(stamp, /^[0-9a-f]{64}$/);
+  if (process.platform === "win32") return;
+  const dir = mkdtempSync(path.join(os.tmpdir(), "desk-reverb-cache-"));
+  try {
+    const destination = path.join(dir, "reverb-tts-helper");
+    const licensePath = path.join(dir, "reverb-third-party.txt");
+    const stampPath = path.join(dir, "reverb-helper.stamp");
+    writeFileSync(destination, "#!/bin/sh\necho 'desk-reverb-helper 2 (local Reverb, GGUF, Metal)'\n");
+    chmodSync(destination, 0o755);
+    writeFileSync(licensePath, "MIT License\n");
+    writeFileSync(stampPath, `${stamp}\n`);
+
+    assert.equal(await canReuseCachedHelper({ destination, licensePath, stampPath, expectedStamp: stamp }), true);
+    assert.equal(await canReuseCachedHelper({ destination, licensePath, stampPath, expectedStamp: "0".repeat(64) }), false);
+    writeFileSync(licensePath, "incomplete notice\n");
+    assert.equal(await canReuseCachedHelper({ destination, licensePath, stampPath, expectedStamp: stamp }), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("source adapter accepts stdin and explicit WAV output, never system synthesis", () => {

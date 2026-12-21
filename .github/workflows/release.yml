@@ -39,22 +39,6 @@ jobs:
         with:
           toolchain: stable
           targets: ${{ matrix.rust_target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: apps/desktop/src-tauri
-          prefix-key: v1-rust
-          # sherpa-rs-sys keeps its downloaded libraries outside target/ (see ci.yml).
-          cache-directories: |
-            ~/.cache/sherpa-rs
-            ~/Library/Caches/sherpa-rs
-            ~/AppData/Local/sherpa-rs
-      - name: Linux libs for Tauri and voice
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm check:versions
       - name: Resolve release metadata and changelog
         id: meta
         shell: bash
@@ -68,6 +52,32 @@ jobs:
         run: |
           echo "CARGO_PROFILE_RELEASE_LTO=thin" >> "$GITHUB_ENV"
           echo "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/desktop/src-tauri
+          prefix-key: v2-rust-${{ steps.meta.outputs.prerelease == 'true' && 'pre' || 'stable' }}
+          cache-on-failure: true
+          # sherpa-rs-sys keeps its downloaded libraries outside target/ (see ci.yml).
+          cache-directories: |
+            ~/.cache/sherpa-rs
+            ~/Library/Caches/sherpa-rs
+            ~/AppData/Local/sherpa-rs
+      - name: Cache Reverb voice helper (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            apps/desktop/src-tauri/binaries/reverb-tts-helper-*
+            apps/desktop/src-tauri/binaries/reverb-third-party.txt
+            .voice-work/reverb-helper-*.stamp
+          key: reverb-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/scripts/reverb-helper.mjs', 'apps/desktop/src-tauri/reverb-helper/**') }}
+      - name: Linux libs for Tauri and voice
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libpam0g-dev libxdo-dev libasound2-dev libclang-dev
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:versions
       - name: Check Tauri updater signing secret (optional)
         id: updater_sign
         shell: bash
@@ -171,8 +181,7 @@ jobs:
           releaseBody: ${{ steps.meta.outputs.body }}
           releaseDraft: true
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          uploadUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
-          uploadUpdaterSignatures: ${{ steps.updater_sign.outputs.enabled == 'true' }}
+          includeUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
           updaterJsonPreferNsis: true
           tauriScript: ${{ runner.os != 'macOS' && 'node ../../scripts/release-tauri.mjs' || '' }}
           args: ${{ steps.release_cfg.outputs.args }}
@@ -198,8 +207,7 @@ jobs:
           releaseBody: ${{ steps.meta.outputs.body }}
           releaseDraft: true
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
-          uploadUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
-          uploadUpdaterSignatures: ${{ steps.updater_sign.outputs.enabled == 'true' }}
+          includeUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
           updaterJsonPreferNsis: true
           args: ${{ steps.release_cfg.outputs.args }}
 
@@ -256,8 +264,9 @@ jobs:
           targets: aarch64-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: apps/desktop/src-tauri
-          prefix-key: v1-rust-android
+          workspaces: apps/mobile/native/desk-iroh
+          prefix-key: v2-rust-android
+          cache-on-failure: true
       - name: Accept Android SDK licences and install the pinned toolchain
         shell: bash
         run: |
@@ -265,7 +274,14 @@ jobs:
           yes | sdkmanager --licenses
           set -o pipefail
           sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"
-      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Install cargo-ndk (cached)
+        shell: bash
+        run: |
+          if cargo ndk --version 2>/dev/null | grep -q '4.1.2'; then
+            echo "Reusing cached cargo-ndk 4.1.2."
+          else
+            cargo install cargo-ndk --version 4.1.2 --locked
+          fi
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:versions
       - run: pnpm typecheck

@@ -65,7 +65,7 @@ Na Linuksie i Windowsie workflow najpierw kompiluje aplikację, a potem przekazu
 
 ### Brak `TAURI_SIGNING_PRIVATE_KEY` (aktualizator Tauri)
 
-Wydanie nadal się buduje (`bundle.createUpdaterArtifacts: false`, `uploadUpdaterJson: false`, `uploadUpdaterSignatures: false`).
+Wydanie nadal się buduje (`bundle.createUpdaterArtifacts: false`, `includeUpdaterJson: false`).
 Workflow przekazuje `DESK_UPDATER_SIGNING_MISSING=0` tylko wtedy, gdy `TAURI_SIGNING_PRIVATE_KEY` jest ustawiony; w przeciwnym razie przekazuje `1`, a `build.rs` domyślnie (fail-closed) ustawia `1` również dla lokalnych buildów bez tej zmiennej.
 W aplikacji Opcje → Aktualizacje pokazuje wtedy stan **„Aktualizacje niedostępne”** z uczciwym powodem i linkiem do wydań GitHub — bez crasha i bez fałszywego „Masz najnowszą wersję”.
 To samo dzieje się, gdy w `tauri.conf.json` nadal jest placeholder `REPLACE_WITH_TAURI_SIGNER_PUBKEY`.

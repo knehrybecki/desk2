@@ -3,6 +3,17 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-alpha.3] - 2026-12-21
+
+### Changed
+- Desktop Rust crate now builds only `rlib` instead of redundant `staticlib` and `cdylib` artifacts, removing two duplicate LTO link passes on every release build.
+- Release workflow now configures prerelease optimization flags before restoring/saving `rust-cache` with separate prerelease and stable keys so cached artifacts are actually reused.
+- macOS CI and release workflows cache the source-built `reverb-tts-helper` binary by input SHA-256 stamp instead of recompiling `llama.cpp` on every run.
+- Android CI and release workflows now cache the `apps/mobile/native/desk-iroh` Rust workspace and reuse the cached `cargo-ndk` binary.
+
+### Fixed
+- Release workflow now passes the supported `includeUpdaterJson` input to `tauri-apps/tauri-action` instead of the ignored `uploadUpdaterJson` and `uploadUpdaterSignatures` inputs.
+
 ## [2.0.0-alpha.2] - 2026-12-21
 
 ### Added
