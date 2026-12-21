@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { api } from "@/lib/api";
+import { remoteNative } from "./remoteNativeApi";
+import { api, isTauriRuntime } from "@/lib/api";
+import { serverActivity, mergeServerActivity, type ServerActivity } from "@/lib/serverActivity";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
@@ -44,7 +46,15 @@ export function ServersView() {
     queryFn: () => api.serversLoad(),
   });
 
-  const inventory: ServerInventory = inventoryQuery.data ?? { hosts: [], knownHostsCount: 0 };
+  const activityQuery = useQuery({ queryKey: ["server-activity"], queryFn: serverActivity.list, refetchInterval: 30_000 });
+  useEffect(() => {
+    const listener = serverActivity.listen(event => {
+      qc.setQueryData<ServerActivity[]>(["server-activity"], current => mergeServerActivity(current ?? [], [event]));
+    });
+    return () => { void listener.then(off => off()).catch(() => {}); };
+  }, [qc]);
+
+  const inventory: ServerInventory = inventoryQuery.data ?? { hosts: [], knownHostsCount: 0, changes: {} };
 
   const autoCheckedRef = useRef(false);
   useEffect(() => {
@@ -119,7 +129,7 @@ export function ServersView() {
         return next;
       },
       openSshTerminal: async (host: ServerHost) => {
-        const cmd = formatSshCommand(host);
+        const cmd = isTauriRuntime() ? await remoteNative.sshCommand(host.alias) : formatSshCommand(host);
         if (cmd === null) {
           toast(tr("Alias hosta zawiera niedozwolone znaki."));
           return;
@@ -146,6 +156,8 @@ export function ServersView() {
       logic={Component}
       props={{
         inventory,
+        activity: activityQuery.data ?? [],
+        activityError: activityQuery.isError,
         isLoading: inventoryQuery.isLoading,
         actions,
         toast,

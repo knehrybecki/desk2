@@ -71,4 +71,14 @@ describe('polecenia głosowe', () => {
     expect(parseCommand('pelny ekran')).toEqual({ type: 'window', op: 'fullscreen' });
     expect(parseCommand('naucz dlon')).toEqual({ type: 'tune' });
   });
+
+  it('rozpoznaje polecenia transkrypcji z „desk” i „hej desk”', () => {
+    expect(parseCommand('desk, transkrypcja')).toEqual({ type: 'transcription', op: 'start' });
+    expect(parseCommand('hej desk, transkrypcja')).toEqual({ type: 'transcription', op: 'start' });
+    expect(parseCommand('Hej desk zacznij transkrypcję')).toEqual({ type: 'transcription', op: 'start' });
+    expect(parseCommand('desk, koniec transkrypcji')).toEqual({ type: 'transcription', op: 'stop' });
+    expect(parseCommand('hej desk, zakończ transkrypcję!')).toEqual({ type: 'transcription', op: 'stop' });
+    expect(parseCommand('desk, pauza transkrypcji')).toEqual({ type: 'transcription', op: 'pause' });
+    expect(parseCommand('desk, wznów transkrypcję')).toEqual({ type: 'transcription', op: 'resume' });
+  });
 });

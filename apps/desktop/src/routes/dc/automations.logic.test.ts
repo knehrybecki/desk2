@@ -19,16 +19,16 @@ const repair: BotTemplate = {
 };
 const input = (value: string) => ({ target: { value } });
 
-function screen(paired = false, lang: "pl" | "en" = "pl") {
+function screen(paired = false, lang: "pl" | "en" = "pl", channels: { smtpReady?: boolean; grokReady?: boolean; hosts?: string[] } = {}) {
   const actions = {
-    runNow: vi.fn(), setPaused: vi.fn(), copyWebhook: vi.fn(), save: vi.fn(), setPrompt: vi.fn(),
+    remove: vi.fn(), chooseProject: vi.fn(), retry: vi.fn(), runNow: vi.fn(), setPaused: vi.fn(), copyWebhook: vi.fn(), save: vi.fn(), setPrompt: vi.fn(),
     memory: vi.fn(async () => "Z dysku"), saveMemory: vi.fn(),
   };
   const bot = botView({ id: "b", createdMs: 1, ...repair.spec }, [], 0);
   const tr = makeTr(lang);
   const toast = vi.fn();
   const logic = new Component({
-    actions, tr, toast, templates: [repair], templateError: false, paired, jobs: [], bots: [bot], running: new Set(),
+    actions, tr, toast, ...channels, templates: [repair], templateError: false, paired, jobs: [], bots: [bot], running: new Set(),
     projects: [{ path: "work/project", name: "project", isGit: true, worktreeOf: null, lastActiveMs: 1, claudeSessions: 0 }],
   });
   const view = () => logic.renderVals();
@@ -37,6 +37,61 @@ function screen(paired = false, lang: "pl" | "en" = "pl") {
 }
 
 describe("automation dialog and cards", () => {
+  it("requires a configured email channel and an explicit per-bot recipient", async () => {
+    const h = screen(false, "pl", { smtpReady: true, grokReady: true });
+    h.view().newJob(); h.view().typeName(input("Raport")); h.view().typePrompt(input("Podsumuj wynik"));
+    h.view().channels.find((c) => c.id === "email")!.toggle();
+    await h.view().saveJob(); expect(h.actions.save).not.toHaveBeenCalled();
+    h.view().typeEmail(input("owner@example.test"));
+    h.view().toggleReview();
+    expect(h.html()).toContain("zezwalasz na wysyłanie wyników");
+    await h.view().saveJob();
+    expect(h.actions.save).toHaveBeenCalledWith(expect.objectContaining({
+      emailTo: "owner@example.test", reviewWithGrok: true, replies: ["inApp", "email"],
+    }), undefined);
+    const missing = screen();
+    missing.view().newJob(); missing.view().typeName(input("Raport")); missing.view().typePrompt(input("Podsumuj"));
+    missing.view().channels.find((c) => c.id === "email")!.toggle(); missing.view().typeEmail(input("owner@example.test"));
+    await missing.view().saveJob(); expect(missing.actions.save).not.toHaveBeenCalled();
+  });
+
+  it("locks a selected saved SSH host to a separately approved read-only report", async () => {
+    const h = screen(false, "pl", { hosts: ["reports"] });
+    h.view().newJob(); h.view().typeName(input("Raport")); h.view().typePrompt(input("Podsumuj"));
+    h.view().pickHost(input("reports")); h.view().pickProject(input("/srv/project"));
+    expect(h.view().draft.permissions).toEqual({ mode: "read", allowedTools: [] });
+    expect(h.view().draft.kind).toBe("manual");
+    await h.view().saveJob(); expect(h.actions.save).not.toHaveBeenCalled();
+    h.view().toggleRemote();
+    await h.view().saveJob();
+    expect(h.actions.save).toHaveBeenCalledWith(expect.objectContaining({
+      host: "reports", remoteReport: true, permissions: { mode: "read", allowedTools: [] },
+    }), undefined);
+    h.view().newJob(); h.view().typeName(input("Raport")); h.view().typePrompt(input("Podsumuj"));
+    h.view().pickHost(input("not-saved")); h.view().pickProject(input("/srv/project")); h.view().toggleRemote();
+    await h.view().saveJob(); expect(h.actions.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that the fixed remote report covers index and working-tree changes", () => {
+    const h = screen(false, "pl", { hosts: ["reports"] });
+    h.view().newJob();
+    h.view().pickHost(input("reports"));
+    expect(h.html()).toContain("zmiany w indeksie i w drzewie roboczym");
+    expect(h.html()).toContain("(indeks i drzewo robocze) i ostatnich 10 commitów");
+    const en = screen(false, "en", { hosts: ["reports"] });
+    en.view().newJob(); en.view().pickHost(input("reports"));
+    expect(en.html()).toContain("index and working-tree changes");
+  });
+
+  it("clears the Grok option when the owner changes the executor", () => {
+    const h = screen(false, "en", { grokReady: true });
+    h.view().newJob(); h.view().toggleReview();
+    expect(h.html()).toContain("execution and review");
+    h.view().pickAgent(input("codex"));
+    expect(h.view().draft.reviewWithGrok).toBe(false);
+    expect(h.view().reviewDisabled).toBe(true);
+  });
+
   it("fills the dialog from the supplied template and saves changes to the chosen channels", async () => {
     const { actions, view, html } = screen(true);
     view().newJob();
@@ -60,10 +115,13 @@ describe("automation dialog and cards", () => {
     const { view, html } = screen(false, "en");
     view().newJob();
     expect(view().channels.find((c) => c.id === "phonePush")).toMatchObject({ checked: false, disabled: true });
-    expect(view().agents.map((a) => a.id)).toEqual(["claude", "codex", "gemini"]);
+    expect(view().agents.map((a) => a.id)).toEqual(["auto", "agy", "claude", "codex", "gemini", "opencode"]);
     expect(html()).toContain("Bots");
     expect(html()).toContain("Pair your phone");
-    expect(html().match(/coming soon/g)).toHaveLength(3);
+    expect(html()).not.toContain("Slack");
+    expect(html()).not.toContain("Telegram");
+    expect(html()).not.toContain("coming soon");
+    expect(view().channels.find((c) => c.id === "email")).toBeDefined();
     expect(html()).toContain("Runs per day");
     expect(screen(false, "pl").html()).toContain("Boty");
   });

@@ -57,8 +57,22 @@ export function restoreAccount(session: StoredSession, layout?: Pick<Layout, "ti
     : undefined) || accountOf(session);
 }
 
-export function startupKeys(layout: Pick<Layout, "lanes" | "autostart">): string[] {
-  return [...new Set([...layout.lanes.flat(), ...layout.autostart])].filter((key) => parseStoredSession(key) !== null);
+export function startupKeys(layout: Pick<Layout, "lanes" | "autostart" | "slept" | "hiddenProjects">): string[] {
+  const slept = layout.slept ?? [];
+  const hidden = layout.hiddenProjects ?? [];
+  return [...new Set([...layout.lanes.flat(), ...layout.autostart])]
+    .filter((key) => parseStoredSession(key) !== null)
+    .filter((key) => {
+      const session = parseStoredSession(key);
+      if (!session) return false;
+      if (hidden.some((path) => session.path === path || session.path.startsWith(`${path}/`) || session.path.startsWith(`${path}\\`))) {
+        return false;
+      }
+      if (key === session.path) {
+        return !slept.some((item) => item.path === session.path || item.path.startsWith(`${session.path}/`) || item.path.startsWith(`${session.path}\\`));
+      }
+      return !slept.some((item) => item.path === session.path && item.agent === session.agent && item.instance === session.instance);
+    });
 }
 
 export function startupSessionExists(

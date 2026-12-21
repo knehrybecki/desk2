@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { api, isTauriRuntime } from "@/lib/api";
+import { useT } from "@/state/prefs";
+import { useOnboardingStatus } from "@/state/onboarding";
+import { onboardingApi } from "@/lib/onboardingApi";
+import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
+import { AGENT_HELP, ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
+import { WINDOW_THEMES } from "@/lib/windowThemes";
+import { Switch } from "@/components/ui/switch";
+import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
+import type { RemotePairing } from "@desk2/protocol";
+import { qrFor } from "./remoteModel";
+import "./onboarding.css";
+
+export function OnboardingView() {
+  const query = useOnboardingStatus();
+  const t = useT();
+  if (!query.data) return <section className="onboard scr stage-bg" aria-label={t("onboard.title")}>
+    <p role={query.isError ? "alert" : "status"}>{t(query.isError ? "onboard.loadError" : "onboard.loading")}</p>
+    {query.isError && <button className="btn-ghost" onClick={() => void query.refetch()}>{t("onboard.refresh")}</button>}
+  </section>;
+  return <OnboardingWizard snapshot={query.data} refresh={async () => { await query.refetch(); }} />;
+}
+
+/** Injectable snapshot keeps all rendering tests separate from native permissions and account data. */
+export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSnapshot; refresh: () => Promise<void> }) {
+  const t = useT();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const progress = onboardingProgress(snapshot);
+  const [index, setIndex] = useState(() => Math.max(0, progress.steps.findIndex(s => !s.done)));
+  const [draft, setDraft] = useState<OnboardingSettings>(() => ({
+    ...snapshot.state, ownerName: snapshot.state.ownerName || snapshot.systemName || "",
+  }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [pairing, setPairing] = useState<RemotePairing | null>(null);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const claimed = useRef(false);
+  const step = ONBOARDING_STEPS[index];
+  const native = isTauriRuntime();
+  const patchDraft = (patch: OnboardingPatch) => setDraft(value => ({ ...value, ...patch }));
+
+  useEffect(() => {
+    if (snapshot.state.shown || claimed.current) return;
+    claimed.current = true;
+    void onboardingApi.markShown().then(state => qc.setQueryData<OnboardingSnapshot>(ONBOARDING_QUERY, old => old ? { ...old, state } : old)).catch(e => {
+      claimed.current = false; setError(String(e));
+    });
+  }, [qc, snapshot.state.shown]);
+
+  useEffect(() => {
+    const focus = () => void refresh().catch(e => setError(String(e)));
+    window.addEventListener("focus", focus);
+    const timer = step === "phone" ? window.setInterval(() => { setNow(Math.floor(Date.now() / 1000)); focus(); }, 2000) : undefined;
+    return () => { window.removeEventListener("focus", focus); if (timer !== undefined) clearInterval(timer); };
+  }, [refresh, step]);
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true); setError("");
+    try { await action(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+  }
+
+  async function save(patch: OnboardingPatch) {
+    const state = await onboardingApi.save(patch);
+    setDraft(state);
+    applyOnboardingPreferences(state, Object.keys(patch) as (keyof OnboardingSettings)[]);
+    await qc.invalidateQueries({ queryKey: ["bootstrap"] });
+    await refresh();
+    return state;
+  }
+
+  async function next() {
+    const patch: OnboardingPatch = step === "owner" ? { ownerName: draft.ownerName }
+      : step === "agents" ? { agent: draft.agent }
+      : step === "project" ? { projectPath: draft.projectPath }
+      : step === "permissions" ? { permissionsReviewed: true }
+      : step === "features" ? { voiceEnabled: draft.voiceEnabled ?? false, gesturesEnabled: draft.gesturesEnabled ?? false }
+      : step === "theme" ? { windowTheme: draft.windowTheme || "obsidian" }
+      : step === "phone" ? { phone: snapshot.paired ? "done" : "skipped" }
+      : draft.legacy === "done" ? {} : { legacy: "skipped" };
+    await save(patch);
+    if (index < ONBOARDING_STEPS.length - 1) setIndex(index + 1);
+    else void navigate({ to: "/" });
+  }
+
+  const accounts = snapshot.accounts.filter(a => a.agent === draft.agent);
+  const ready = step === "owner" ? Boolean(draft.ownerName.trim())
+    : step === "agents" ? snapshot.agents.some(a => a.id === draft.agent && a.installed)
+    : step === "project" ? Boolean(draft.projectPath)
+    : step === "phone" ? snapshot.paired : true;
+  const qr = pairing && pairing.expiresAt > now ? qrFor(pairing.payload) : null;
+
+  return <section className="onboard scr stage-bg" aria-label={t("onboard.title")}>
+    <header className="onboard-head">
+      <div><h1 className="hero-title">{t("onboard.title")}</h1><p className="muted">{t("onboard.intro")}</p></div>
+      <button className="btn-ghost" disabled={busy} onClick={() => void navigate({ to: "/" })}>{t("onboard.later")}</button>
+    </header>
+    {!native && <p className="muted" role="note">{t("onboard.preview")}</p>}
+    <div className="onboard-layout">
+      <nav className="onboard-steps" aria-label={t("onboard.title")}>
+        {progress.steps.map((item, n) => <button key={item.id} className="nav-btn" aria-current={index === n ? "step" : undefined} disabled={busy} onClick={() => setIndex(n)}>
+          <span className="onboard-number" data-done={item.done}>{item.done ? "✓" : n + 1}</span><span>{t(`onboard.${item.id}`)}</span>
+        </button>)}
+        <p className="muted">{t("onboard.progress", { done: progress.done, total: progress.steps.length })}</p>
+      </nav>
+      <div className="onboard-card glass">
+        <h2 className="section">{t(`onboard.${step}`)}</h2>
+        {error && <p className="onboard-error" role="alert">{error}</p>}
+        <fieldset disabled={busy}>
+          {step === "owner" && <div className="stack">
+            <label htmlFor="onboarding-name">{t("onboard.owner")}</label>
+            <input id="onboarding-name" className="field" value={draft.ownerName} maxLength={80} autoComplete="given-name" onChange={e => patchDraft({ ownerName: e.target.value })} />
+            <p className="muted">{t("onboard.nameHint")}</p>
+          </div>}
+          {step === "agents" && <div className="stack">
+            <p className="muted">{t("onboard.agentHint")}</p>
+            <div className="onboard-agents" role="radiogroup" aria-label={t("onboard.agents")}>
+              {snapshot.agents.map(agent => <div key={agent.id} className="onboard-agent">
+                <label><input type="radio" name="agent" value={agent.id} checked={draft.agent === agent.id} disabled={!agent.installed} onChange={() => patchDraft({ agent: agent.id })} />{agent.id === "shell" ? t("onboard.terminal") : agent.id}<span className="muted">{t(agent.installed ? "onboard.installed" : "onboard.notInstalled")}</span></label>
+                {!agent.installed && AGENT_HELP[agent.id] && <button type="button" className="btn-ghost btn-sm" onClick={() => void run(() => api.openExternal(AGENT_HELP[agent.id].install))}>{t("onboard.installHelp")}</button>}
+              </div>)}
+            </div>
+            <p className="muted">{t("onboard.accountHint")}</p>
+            {accounts.length ? accounts.map(account => <div className="onboard-account" key={account.id}>
+              <strong>{account.name}</strong><span className="muted">{t(account.present ? "onboard.accountPresent" : "onboard.accountMissing")}</span><code>{account.loginHint}</code>
+            </div>) : <p className="muted">{t("onboard.noAccounts")}</p>}
+            <div className="row wrap"><button className="btn-ghost" type="button" onClick={() => void run(refresh)}>{t("onboard.refresh")}</button><button className="btn-ghost" type="button" onClick={() => void navigate({ to: "/accounts" })}>{t("onboard.accountsOpen")}</button></div>
+          </div>}
+          {step === "project" && <div className="stack">
+            <p className="muted">{t("onboard.folderHint")}</p>
+            <output className="onboard-path">{draft.projectPath || "…"}</output>
+            <button type="button" className="btn-ghost" disabled={!native} onClick={() => void run(async () => {
+              const { open } = await import("@tauri-apps/plugin-dialog");
+              const path = await open({ directory: true, multiple: false, title: t("onboard.chooseFolder") });
+              if (typeof path === "string") patchDraft({ projectPath: path });
+            })}>{t("onboard.chooseFolder")}</button>
+          </div>}
+          {step === "permissions" && <div className="stack">
+            <p className="muted">{t("onboard.permissionHint")}</p>
+            {snapshot.platform !== "macos" && <p className="muted">{t("onboard.permissionOther")}</p>}
+            {(Object.keys(snapshot.permissions) as PermissionName[]).map(permission => <div className="onboard-permission" key={permission}>
+              <div><strong>{t(`onboard.${permission}`)}</strong><span className="muted">{t(`onboard.${snapshot.permissions[permission]}`)}</span></div>
+              <button type="button" className="btn-ghost" disabled={!native || snapshot.platform !== "macos"} onClick={() => void run(() => onboardingApi.openPermission(permission))}>{t("onboard.openPermission")}</button>
+            </div>)}
+            <button type="button" className="btn-ghost" onClick={() => void run(refresh)}>{t("onboard.refresh")}</button>
+          </div>}
+          {step === "features" && <div className="stack">
+            <p className="muted">{t("onboard.featureHint")}</p>
+            <div className="onboard-permission"><div><strong>{t("onboard.voice")}</strong><p className="muted">{t("onboard.voiceHint")}</p></div><Switch label={t("onboard.voice")} checked={draft.voiceEnabled === true} onChange={value => patchDraft({ voiceEnabled: value })} /></div>
+            {draft.voiceEnabled === true && native && <ReverbDownloadPanel />}
+            <div className="onboard-permission"><div><strong>{t("onboard.gestures")}</strong><p className="muted">{t("onboard.gesturesHint")}</p></div><Switch label={t("onboard.gestures")} checked={draft.gesturesEnabled === true} onChange={value => patchDraft({ gesturesEnabled: value })} /></div>
+          </div>}
+          {step === "theme" && <div className="stack">
+            <p className="muted">{t("onboard.themeHint")}</p>
+            <div className="onboard-themes" role="radiogroup" aria-label={t("onboard.theme")}>{WINDOW_THEMES.map(theme => <button key={theme.id} type="button" className="opt-choice" role="radio" aria-checked={(draft.windowTheme || "obsidian") === theme.id} onClick={() => patchDraft({ windowTheme: theme.id })}>
+              <span className="onboard-swatch" data-theme={theme.id} /><span>{theme.name}</span>
+            </button>)}</div>
+          </div>}
+          {step === "phone" && <div className="stack">
+            <p className="muted">{t("onboard.phoneHint")}</p>
+            <strong role="status">{t(snapshot.paired ? "onboard.paired" : "onboard.notPaired")}</strong>
+            {qr && <svg className="onboard-qr" viewBox={qr.view} role="img" aria-label={t("onboard.qrLabel")}><path d={qr.path} /></svg>}
+            {pairing && !qr && <p role="status">{t("onboard.expiredQr")}</p>}
+            <button type="button" className="btn-ghost" disabled={!native} onClick={() => void run(async () => { await api.remoteStart(); setPairing(await api.remotePairing()); setNow(Math.floor(Date.now() / 1000)); })}>{t("onboard.makeQr")}</button>
+            {!snapshot.paired && <button type="button" className="btn-ghost" onClick={() => void run(async () => { await save({ phone: "skipped" }); setIndex(index + 1); })}>{t("onboard.skipPhone")}</button>}
+          </div>}
+          {step === "legacy" && <div className="stack">
+            <p className="muted">{t("onboard.legacyHint")}</p>
+            <strong>{t(draft.legacy === "done" ? "onboard.legacyImported" : snapshot.legacy === "available" ? "onboard.legacyFound" : "onboard.legacyMissing")}</strong>
+            {snapshot.legacy === "available" && draft.legacy !== "done" && <button type="button" className="btn-ghost" disabled={!native} onClick={() => void run(async () => {
+              const saved = await onboardingApi.importLegacy(); setDraft(saved);
+              await qc.invalidateQueries({ queryKey: ["bootstrap"] }); await refresh();
+            })}>{t("onboard.import")}</button>}
+          </div>}
+        </fieldset>
+        <footer className="onboard-footer">
+          <button type="button" className="btn-ghost" disabled={busy || index === 0} onClick={() => setIndex(index - 1)}>{t("onboard.back")}</button>
+          <button type="button" className="btn btn-primary" disabled={busy || !ready} onClick={() => void run(next)}>{busy ? t("onboard.saving") : step === "legacy" ? t("onboard.finish") : t("onboard.next")}</button>
+        </footer>
+      </div>
+    </div>
+  </section>;
+}

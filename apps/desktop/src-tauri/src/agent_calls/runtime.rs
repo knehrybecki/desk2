@@ -1,0 +1,659 @@
+use super::terminal::Agent;
+use super::*;
+use crate::tmux::{CallFrame, CallPane};
+use chrono::Timelike;
+use std::cell::Cell;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub struct Calls {
+    pub store: Store,
+    active: Mutex<BTreeMap<String, Active>>,
+}
+#[derive(Clone)]
+struct Active {
+    session: Session,
+    target: CallTarget,
+    waiter: Arc<crate::remote::TurnWaiter>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CallTarget {
+    pane: CallPane,
+    agent: Agent,
+    claude_id: Option<String>,
+}
+
+impl CallTarget {
+    fn pin(app: &AppHandle, session: &Session) -> Result<Self, String> {
+        let agent =
+            Agent::from_id(&session.agent).ok_or("Ten agent nie obsługuje połączeń z sesją.")?;
+        let state = app.state::<crate::App>();
+        let pane = state.sessions.call_tmux()?.call_pane(&session.slug)?;
+        let claude_id = if agent == Agent::Claude {
+            read_claude_hook(app, session)?.session_id
+        } else {
+            None
+        };
+        let target = Self {
+            pane,
+            agent,
+            claude_id,
+        };
+        target.frame(app, 0)?;
+        Ok(target)
+    }
+
+    fn frame(&self, app: &AppHandle, history: u32) -> Result<CallFrame, String> {
+        let frame = app
+            .state::<crate::App>()
+            .sessions
+            .call_tmux()?
+            .call_frame(&self.pane, history)?;
+        self.agent.check_command(&frame.command)?;
+        Ok(frame)
+    }
+
+    fn hook(
+        &self,
+        app: &AppHandle,
+        session: &Session,
+    ) -> Result<Option<crate::mirror::HookState>, String> {
+        let Some(id) = &self.claude_id else {
+            return Ok(None);
+        };
+        let state = read_claude_hook(app, session)?;
+        if state.session_id.as_ref() != Some(id) {
+            return Err("Rozmowa w sesji zmieniła się.".into());
+        }
+        Ok(Some(state))
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    rules: Rules,
+    agents: Vec<String>,
+    sessions: Vec<Session>,
+    history: Vec<Ring>,
+    phone_ready: bool,
+}
+fn minute() -> u16 {
+    let n = chrono::Local::now();
+    (n.hour() * 60 + n.minute()) as u16
+}
+fn sessions(app: &AppHandle) -> Vec<Session> {
+    app.state::<crate::App>()
+        .sessions
+        .list()
+        .into_iter()
+        .filter(|s| Agent::from_id(&s.agent).is_some())
+        .map(|s| Session {
+            slug: s.slug,
+            agent: s.agent,
+            path: s.path,
+        })
+        .collect()
+}
+fn ready(app: &AppHandle) -> bool {
+    app.state::<crate::remote::RemoteState>()
+        .devices()
+        .iter()
+        .any(|d| d.device.terminal_access)
+}
+#[tauri::command]
+pub fn agent_calls_status(app: AppHandle) -> Result<Status, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let calls = app.state::<Calls>();
+    let e = calls.store.engine.lock().unwrap();
+    let sessions = sessions(&app);
+    let mut agents: BTreeSet<_> =
+        crate::agents::list(&crate::layout::load(&app.state::<crate::App>().layout_path).agents)
+            .into_iter()
+            .filter(|a| a.installed && a.id != "shell")
+            .map(|a| a.id)
+            .collect();
+    agents.extend(sessions.iter().map(|s| s.agent.clone()));
+    Ok(Status {
+        rules: e.rules.clone(),
+        agents: agents.into_iter().collect(),
+        sessions,
+        history: e.history.iter().rev().cloned().collect(),
+        phone_ready: ready(&app),
+    })
+}
+#[tauri::command]
+pub fn agent_calls_save(app: AppHandle, rules: Rules) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    rules.validate()?;
+    let calls = app.state::<Calls>();
+    let mut e = calls.store.engine.lock().unwrap();
+    let old = e.rules.clone();
+    e.rules = rules;
+    if let Err(err) = calls.store.save(&e) {
+        e.rules = old;
+        return Err(err);
+    }
+    Ok(())
+}
+/// iroh is the authenticated, paired transport. Merely choosing Phone does not pair or enable a server.
+pub struct IrohPhonePush<'a>(pub &'a AppHandle);
+impl PhonePush for IrohPhonePush<'_> {
+    fn ring(&self, r: &Ring) -> Result<(), String> {
+        if !ready(self.0) {
+            return Err("Najpierw sparuj telefon i włącz dostęp do swoich sesji.".into());
+        }
+        self.0
+            .state::<crate::remote::PendingCalls>()
+            .push(crate::remote::PendingCall {
+                id: r.id.clone(),
+                agent: r.session.agent.clone(),
+                title: format!("{} dzwoni", r.session.agent),
+                reason: r.reason.text().into(),
+                project: Some(r.session.path.clone()),
+                initial_prompt: None,
+                ts: r.at,
+            });
+        // At integration the same function also queues:
+        // RemoteState::push().send(&r.id, EventKind::Call, r.at).
+        // The adapter must keep pairing + explicit device opt-in; its payload is generic.
+        Ok(())
+    }
+}
+fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
+    if app.state::<crate::lock::Lock>().is_locked() {
+        return Err("Desk jest zablokowany.".into());
+    }
+    let target = match &r.target {
+        Some(target) => target
+            .frame(app, 0)
+            .and_then(|_| target.hook(app, &r.session))
+            .map(|_| target.clone()),
+        None if !r.reminder => CallTarget::pin(app, &r.session),
+        None => Err("Sesja poprzedniego połączenia nie jest już dostępna.".into()),
+    };
+    let target = target.inspect_err(|_| {
+        let _ = finish(app, &r.id, "ended");
+    })?;
+    let calls = app.state::<Calls>();
+    let mut engine = calls.store.engine.lock().unwrap();
+    let ring = engine
+        .history
+        .iter_mut()
+        .find(|saved| saved.id == r.id && saved.status == "ringing")
+        .ok_or("To połączenie już nie dzwoni.")?;
+    ring.target = Some(target);
+    route(
+        r,
+        |r| {
+            let project = std::path::Path::new(&r.session.path)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            let _=app.emit_to("main","call://incoming",serde_json::json!({
+            "id":r.id,"agent":r.session.agent,"title":format!("{} dzwoni",r.session.agent),
+            "subtitle":project,"reason":r.reason.text(),"cwd":r.session.path,"sessionSlug":r.session.slug,
+        }));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+            }
+        },
+        &IrohPhonePush(app),
+    )
+}
+#[tauri::command]
+pub fn agent_calls_test(app: AppHandle, slug: String) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let session = sessions(&app)
+        .into_iter()
+        .find(|s| s.slug == slug)
+        .ok_or("Wybierz działającą sesję agenta.")?;
+    let calls = app.state::<Calls>();
+    let mut e = calls.store.engine.lock().unwrap();
+    if matches!(e.rules.destination, Destination::Phone | Destination::Both) && !ready(&app) {
+        return Err("Najpierw sparuj telefon i włącz dostęp do swoich sesji.".into());
+    }
+    let ring = e
+        .observe(&session, Event::Test, crate::remote::now(), minute())
+        .ok_or("Trwa inne połączenie lub obowiązuje cisza nocna.")?;
+    calls.store.save(&e)?;
+    drop(e);
+    dispatch(&app, &ring)
+}
+#[tauri::command]
+pub fn agent_call_finish(app: AppHandle, id: String, status: String) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    if !["declined", "later", "ended"].contains(&status.as_str()) {
+        return Err("Nieprawidłowy stan połączenia.".into());
+    }
+    finish(&app, &id, &status)
+}
+pub fn finish(app: &AppHandle, id: &str, status: &str) -> Result<(), String> {
+    let calls = app.state::<Calls>();
+    let mut e = calls.store.engine.lock().unwrap();
+    if !e.finish(id, status, crate::remote::now()) {
+        return Err("Połączenie nie jest już aktywne.".into());
+    }
+    calls.store.save(&e)?;
+    app.state::<crate::remote::PendingCalls>()
+        .take(id, crate::remote::now());
+    let _ = app.emit("call://remote-handled", id);
+    Ok(())
+}
+pub fn is_call(app: &AppHandle, id: &str) -> bool {
+    app.state::<Calls>()
+        .store
+        .engine
+        .lock()
+        .unwrap()
+        .history
+        .iter()
+        .any(|r| r.id == id)
+}
+/// The caller's live pane was pinned before dispatch, on both desktop and phone.
+pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let calls = app.state::<Calls>();
+    let mut e = calls.store.engine.lock().unwrap();
+    let ring = e
+        .history
+        .iter()
+        .find(|r| {
+            r.id == id && r.status == "ringing" && crate::remote::now().saturating_sub(r.at) < 60
+        })
+        .cloned()
+        .ok_or("To połączenie już nie dzwoni.")?;
+    let target = ring
+        .target
+        .ok_or("Brak działającego panelu tego połączenia.")?;
+    target.frame(app, 0)?;
+    target.hook(app, &ring.session)?;
+    e.finish(id, "answered", crate::remote::now());
+    calls.store.save(&e)?;
+    calls.active.lock().unwrap().insert(
+        id.into(),
+        Active {
+            session: ring.session.clone(),
+            target,
+            waiter: Arc::new(crate::remote::TurnWaiter::default()),
+        },
+    );
+    app.state::<crate::remote::PendingCalls>()
+        .take(id, crate::remote::now());
+    Ok(crate::remote::StartedCall {
+        call_id: id.into(),
+        project: Some(ring.session.path),
+        greeting: Some(ring.reason.text().into()),
+    })
+}
+fn read_claude_hook(
+    app: &AppHandle,
+    session: &Session,
+) -> Result<crate::mirror::HookState, String> {
+    let state =
+        crate::mirror::read_hook_state(&app.state::<crate::App>().hooks.state_dir, &session.slug)
+            .ok_or("Sesja nie udostępniła jeszcze stanu rozmowy.")?;
+    if state.event == "SessionEnd" || state.session_id.is_none() {
+        return Err("Sesja zakończyła się.".into());
+    }
+    Ok(state)
+}
+#[tauri::command]
+pub fn agent_call_answer(app: AppHandle, id: String) -> Result<String, String> {
+    answer(&app, &id).map(|s| s.call_id)
+}
+#[tauri::command]
+pub async fn agent_call_say(app: AppHandle, id: String, text: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || say(&app, &id, &text))
+        .await
+        .map_err(|e| e.to_string())?
+}
+pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let a = app
+        .state::<Calls>()
+        .active
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or("Połączenie zakończone.")?;
+    let waiter = a.waiter.clone();
+    let turn = if text.trim().is_empty() {
+        waiter.running_turn().ok_or("Brak trwającej odpowiedzi.")?
+    } else {
+        let clean = crate::mirror::sanitize(text);
+        if clean.len() > 16 * 1024 || clean.trim().is_empty() {
+            return Err("Wiadomość jest pusta lub zbyt długa.".into());
+        }
+        let state = a.target.hook(app, &a.session)?;
+        let transcript = state
+            .map(|state| -> Result<_, String> {
+                check_hook_permission(&state)?;
+                let path = state
+                    .transcript
+                    .clone()
+                    .filter(|p| p.is_file())
+                    .ok_or("Brak transkryptu tej sesji.")?;
+                let pos = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+                Ok((path, pos, state))
+            })
+            .transpose()?;
+        let backend = app.state::<crate::App>();
+        let tmux = backend.sessions.call_tmux()?;
+        let clean = if transcript.is_none() {
+            // This is a message in an interactive composer, where slash and
+            // shell prefixes are commands. A single line also keeps tmux
+            // from translating embedded newlines into terminal keys.
+            let line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.starts_with(['/', '!']) {
+                format!("Odpowiedź z połączenia: {line}")
+            } else {
+                line
+            }
+        } else {
+            clean
+        };
+        let echoes = Cell::new(0);
+        let history = if transcript.is_some() {
+            0
+        } else {
+            TERMINAL_REPLY_HISTORY
+        };
+        let turn = waiter.begin()?;
+        let result = tmux.paste_call_text(&a.target.pane, &clean, history, |frame, pasted| {
+            check_call_active(app, id)?;
+            if let Some(current) = a.target.hook(app, &a.session)? {
+                a.target.agent.check_command(&frame.command)?;
+                check_hook_permission(&current)?;
+                if crate::mirror::shows_permission_dialog(&frame.text) {
+                    return Err("Agent czeka na zgodę w osobnym oknie.".into());
+                }
+            } else {
+                a.target
+                    .agent
+                    .check_input(&frame, pasted.then_some(clean.as_str()))?;
+                if !pasted {
+                    echoes.set(a.target.agent.echo_count(&frame, &clean));
+                }
+            }
+            Ok(())
+        });
+        if let Err(err) = result {
+            waiter.cancel();
+            return Err(err);
+        }
+        let handle = app.clone();
+        let call = id.to_string();
+        let echoes = echoes.get();
+        std::thread::spawn(move || {
+            if let Some((path, pos, state)) = transcript {
+                follow_claude_reply(handle, call, a, path, pos, state);
+            } else {
+                follow_terminal_reply(handle, call, a, clean, echoes);
+            }
+        });
+        turn
+    };
+    waiter.wait_turn(turn, crate::remote::CALL_TURN_TIMEOUT)
+}
+const TERMINAL_REPLY_HISTORY: u32 = 200;
+const REPLY_DEADLINE: Duration = Duration::from_secs(120);
+const REPLY_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    if !app.state::<Calls>().active.lock().unwrap().contains_key(id) {
+        return Err("Połączenie zakończone.".into());
+    }
+    Ok(())
+}
+
+fn check_hook_permission(state: &crate::mirror::HookState) -> Result<(), String> {
+    if state.is_permission() {
+        return Err("Agent czeka na zgodę. Otwórz okno zatwierdzenia.".into());
+    }
+    Ok(())
+}
+
+fn fail_turn(waiter: &crate::remote::TurnWaiter, message: String) {
+    waiter.fail(message);
+    waiter.finish(false);
+}
+fn follow_terminal_reply(app: AppHandle, id: String, a: Active, prompt: String, echoes: usize) {
+    let deadline = Instant::now() + REPLY_DEADLINE;
+    let mut previous = None;
+    while Instant::now() < deadline {
+        let frame = match check_call_active(&app, &id)
+            .and_then(|_| a.target.frame(&app, TERMINAL_REPLY_HISTORY))
+        {
+            Ok(frame) => frame,
+            Err(error) => return fail_turn(&a.waiter, error),
+        };
+        let reply = a.target.agent.reply(&frame, &prompt, echoes);
+        if let Some(text) = &reply {
+            if reply == previous {
+                a.waiter.push(text);
+                a.waiter.finish(false);
+                return;
+            }
+        }
+        previous = reply;
+        std::thread::sleep(REPLY_POLL_INTERVAL);
+    }
+    fail_turn(
+        &a.waiter,
+        "Nie udało się odczytać odpowiedzi z terminala tej sesji.".into(),
+    );
+}
+
+fn follow_claude_reply(
+    app: AppHandle,
+    id: String,
+    a: Active,
+    path: PathBuf,
+    mut pos: u64,
+    mut last_hook: crate::mirror::HookState,
+) {
+    let deadline = Instant::now() + REPLY_DEADLINE;
+    let mut replay = crate::mirror::Replay::new(a.target.claude_id.clone());
+    let mut partial = String::new();
+    while Instant::now() < deadline {
+        let state = check_call_active(&app, &id)
+            .and_then(|_| a.target.hook(&app, &a.session))
+            .and_then(|state| state.ok_or("Sesja zakończyła się.".into()));
+        match &state {
+            Ok(hook) if hook.is_permission() => {
+                return fail_turn(
+                    &a.waiter,
+                    "Agent czeka na zgodę. Otwórz okno zatwierdzenia.".into(),
+                );
+            }
+            Err(error) => return fail_turn(&a.waiter, error.clone()),
+            _ => {}
+        }
+        if let Ok(mut f) = std::fs::File::open(&path) {
+            let mut bytes = Vec::new();
+            if f.seek(SeekFrom::Start(pos)).is_ok()
+                && f.take(2 * 1024 * 1024).read_to_end(&mut bytes).is_ok()
+            {
+                pos += bytes.len() as u64;
+                partial.push_str(&String::from_utf8_lossy(&bytes));
+                if partial.len() > 2 * 1024 * 1024 {
+                    fail_turn(&a.waiter, "Odpowiedź przekracza limit rozmowy.".into());
+                    return;
+                }
+                if let Some(cut) = partial.rfind('\n') {
+                    let done: String = partial.drain(..=cut).collect();
+                    let mut events = vec![];
+                    for line in done.lines() {
+                        replay.line(line, &mut |_| false, &mut events);
+                    }
+                    if let Ok(ref hook) = state {
+                        if *hook != last_hook {
+                            replay.hook(hook, &mut events);
+                            last_hook = hook.clone();
+                        }
+                    }
+                    for event in events {
+                        match event {
+                            crate::chat::ChatEvent::TextDelta { text } => a.waiter.push(&text),
+                            crate::chat::ChatEvent::TurnEnd { interrupted, .. } => {
+                                a.waiter.finish(interrupted);
+                                return;
+                            }
+                            crate::chat::ChatEvent::Error { message } => {
+                                fail_turn(&a.waiter, message);
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(ref hook) = state {
+            if *hook != last_hook {
+                let mut events = vec![];
+                replay.hook(hook, &mut events);
+                last_hook = hook.clone();
+                if events
+                    .iter()
+                    .any(|e| matches!(e, crate::chat::ChatEvent::TurnEnd { .. }))
+                {
+                    a.waiter.finish(false);
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(REPLY_POLL_INTERVAL);
+    }
+    fail_turn(
+        &a.waiter,
+        "Agent nie odpowiedział w ciągu dwóch minut. Sesja nadal działa.".into(),
+    );
+}
+pub fn end(app: &AppHandle, id: &str) {
+    if let Some(active) = app.state::<Calls>().active.lock().unwrap().remove(id) {
+        fail_turn(&active.waiter, "Połączenie zakończone.".into());
+    }
+    let _ = finish(app, id, "ended");
+}
+#[tauri::command]
+pub fn agent_call_end(app: AppHandle, id: String) {
+    end(&app, &id)
+}
+/// Watcher callback: process every structured tool result rather than sampling only the last one.
+pub fn hook_event(app: &AppHandle, path: &std::path::Path) {
+    let Some(calls) = app.try_state::<Calls>() else {
+        return;
+    };
+    let Some(slug) = crate::hooks::state_slug(path) else {
+        return;
+    };
+    let Some(s) = sessions(app).into_iter().find(|s| s.slug == slug) else {
+        return;
+    };
+    let Some(v) = std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+    else {
+        return;
+    };
+    let Some(event) = tool_event(&v) else { return };
+    let mut e = calls.store.engine.lock().unwrap();
+    let r = e.observe(&s, event, crate::remote::now(), minute());
+    let saved = calls.store.save(&e).is_ok();
+    drop(e);
+    if saved {
+        if let Some(r) = r {
+            let _ = dispatch(app, &r);
+        }
+    }
+}
+pub fn setup(app: &AppHandle, support: &std::path::Path) {
+    app.manage(Calls {
+        store: Store::new(support.join("agent-calls.json")),
+        active: Mutex::new(BTreeMap::new()),
+    });
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let now = crate::remote::now();
+            let calls = handle.state::<Calls>();
+            let mut e = calls.store.engine.lock().unwrap();
+            let before = e.history.clone();
+            let seen_before = e.seen.clone();
+            let mut rings = e.tick(now, minute());
+            if !handle.state::<crate::lock::Lock>().is_locked() {
+                for s in sessions(&handle) {
+                    let dir = handle.state::<crate::App>().hooks.state_dir.clone();
+                    let state = crate::mirror::read_hook_state(&dir, &s.slug);
+                    let event = state
+                        .filter(|s| s.is_permission())
+                        .map_or(Event::NotWaiting, |s| Event::Approval { since: s.ts });
+                    if let Some(r) = e.observe(&s, event, now, minute()) {
+                        rings.push(r);
+                    }
+                    // Existing statusline output, never fetch a provider or read login credentials.
+                    if let Some(v) = std::fs::read(dir.join(format!("{}.status", s.slug)))
+                        .ok()
+                        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                    {
+                        for key in ["five_hour", "seven_day"] {
+                            let w = &v["rate_limits"][key];
+                            if let (Some(used), Some(reset)) =
+                                (w["used_percentage"].as_f64(), w["resets_at"].as_u64())
+                            {
+                                if let Some(r) =
+                                    e.observe(&s, Event::Limit { used, reset }, now, minute())
+                                {
+                                    rings.push(r);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let expired: Vec<_> = e
+                .history
+                .iter()
+                .filter(|r| {
+                    r.status == "missed"
+                        && before.iter().any(|b| b.id == r.id && b.status == "ringing")
+                })
+                .map(|r| r.id.clone())
+                .collect();
+            if e.history != before || e.seen != seen_before {
+                let _ = calls.store.save(&e);
+            }
+            drop(e);
+            for id in expired {
+                handle.state::<crate::remote::PendingCalls>().take(&id, now);
+                let _ = handle.emit("call://remote-handled", id);
+            }
+            for r in rings {
+                let _ = dispatch(&handle, &r);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn call_error_finishes_waiter_without_hanging_or_sending_another_turn() {
+        let waiter = crate::remote::TurnWaiter::default();
+        let turn = waiter.begin().unwrap();
+        fail_turn(&waiter, "Sesja zakończona".into());
+        assert_eq!(
+            waiter.wait_turn(turn, Duration::ZERO),
+            Err("Sesja zakończona".into())
+        );
+        assert!(!waiter.running());
+    }
+}

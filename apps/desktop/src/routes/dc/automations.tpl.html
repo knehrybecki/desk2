@@ -1,16 +1,21 @@
 <div class="scr stage-bg desk-auto">
 <div class="page" aria-hidden="{{modal}}">
   <header class="page-head">
-    <h1 class="hero-title">Automatyzacje i boty</h1>
+    <h1 class="hero-title">{{pageTitle}}</h1>
     <button class="btn-primary" onClick="{{newJob}}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Nowa automatyzacja
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>{{addLabel}}
     </button>
   </header>
   <div class="tabs" role="group" aria-label="Widok">
-    <button class="row" aria-pressed="{{showJobs}}" onClick="{{jobsTab}}">Automatyzacje <span class="badge mono">{{jobCount}}</span></button>
-    <button class="row" aria-pressed="{{showBots}}" onClick="{{botsTab}}">Boty <span class="badge mono">{{botCount}}</span></button>
+    <sc-if value="{{legacyTabs}}">
+      <button class="row" aria-pressed="{{showJobs}}" onClick="{{jobsTab}}">Automatyzacje <span class="badge mono">{{jobCount}}</span></button>
+      <button class="row" aria-pressed="{{showBots}}" onClick="{{botsTab}}">Boty <span class="badge mono">{{botCount}}</span></button>
+    </sc-if>
     <span class="row caption muted"><span class="dot {{countDot}}"></span>Włączone <span class="mono">{{enabledCount}}</span></span>
   </div>
+  <sc-if value="{{loading}}"><p role="status" class="muted">Wczytuję boty…</p></sc-if>
+  <sc-if value="{{loadError}}"><div class="card surface stack" role="alert"><p>Nie udało się wczytać botów.</p><p class="muted">{{loadError}}</p><button class="btn-ghost" onClick="{{retry}}">Spróbuj ponownie</button></div></sc-if>
+  <sc-if value="{{empty}}"><div class="card surface stack"><h2 class="heading">{{emptyText}}</h2><p class="muted">Dodaj nazwę, polecenie i folder projektu. Bot uruchomi się dopiero według wybranego wyzwalacza.</p><button class="btn-primary" onClick="{{newJob}}">{{addLabel}}</button></div></sc-if>
 
   <sc-if value="{{showJobs}}" hint-placeholder-val="{{true}}">
     <div class="stack">
@@ -35,7 +40,7 @@
               </div>
               <div class="row">
                 <span class="av-stack">
-                  <span class="av av--sm av--{{job.agent}}" aria-hidden="true" data-live="{{job.live}}"></span>
+                  <desk-avatar id="{{job.agent}}" size="sm" state="{{job.avatarState}}" live="{{job.live}}"></desk-avatar>
                 </span>
                 <span>{{job.agentName}}</span>
               </div>
@@ -61,9 +66,11 @@
               <div class="activity stack view-fade">
                 <div class="between wrap"><h3 class="ui-strong">Historia uruchomień</h3><div class="row wrap">
                   <button class="btn-ghost btn-sm" disabled="{{job.editDisabled}}" onClick="{{job.edit}}">Edytuj</button>
+                  <button class="btn-ghost btn-sm" disabled="{{job.removeDisabled}}" onClick="{{job.remove}}">Usuń</button>
                   <button class="btn-ghost btn-sm" disabled="{{job.busy}}" aria-expanded="{{job.open}}" onClick="{{job.toggleMemory}}">{{job.memoryLabel}}</button>
                 </div></div>
                 <p class="muted">{{job.prompt}}</p>
+                <sc-if value="{{job.historyError}}"><p role="alert" class="t-rose">{{job.historyError}}</p><button class="btn-ghost btn-sm" onClick="{{retry}}">Spróbuj ponownie</button></sc-if>
           <sc-if value="{{job.open}}" hint-placeholder-val="{{false}}">
             <div class="doc stack view-fade">
               <label class="lbl">
@@ -109,11 +116,11 @@
       <sc-for list="{{bots}}" as="bot" hint-placeholder-count="2">
         <article class="card surface stack bot {{bot.classes}}">
           <div class="row" style="gap:15px">
-            <span class="av av--lg av--{{bot.avatar}}" data-live="{{bot.enabled}}" aria-hidden="true"></span>
+            <desk-avatar id="{{bot.avatar}}" size="lg" state="{{bot.avatarState}}" live="{{bot.running}}"></desk-avatar>
             <div class="grow stack" style="gap:5px">
               <h2 class="heading">{{bot.name}}</h2>
               <div class="row muted caption wrap">
-                <span class="av av--xs av--{{bot.agent}}" aria-hidden="true"></span>{{bot.agent}}
+                <desk-avatar id="{{bot.agent}}" size="xs" state="{{bot.avatarState}}"></desk-avatar>{{bot.agent}}
                 <span class="dot {{bot.dot}}"></span>{{bot.status}}
               </div>
             </div>
@@ -145,12 +152,28 @@
           <div class="row wrap">
           <button class="btn-ghost btn-sm" disabled="{{bot.cannotRun}}" onClick="{{bot.run}}">Uruchom teraz</button>
           <button class="btn-ghost btn-sm" disabled="{{bot.editDisabled}}" onClick="{{bot.edit}}">Edytuj</button>
+          <button class="btn-ghost btn-sm" onClick="{{bot.toggleHistory}}" aria-expanded="{{bot.expanded}}">Historia</button>
+          <button class="btn-ghost btn-sm" disabled="{{bot.removeDisabled}}" onClick="{{bot.remove}}">Usuń</button>
           <button class="btn-ghost btn-sm" disabled="{{bot.busy}}" aria-expanded="{{bot.open}}" onClick="{{bot.toggleMemory}}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19V5a2 2 0 0 1 2-2h12v18H7a2 2 0 0 1 0-4h12M9 7h6m-6 4h4"/></svg>
             {{bot.memoryLabel}}
             <svg class="arrow" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </button>
           </div>
+          <sc-if value="{{bot.expanded}}">
+            <section class="stack" aria-label="Historia uruchomień">
+              <h3 class="subheading">Historia uruchomień</h3>
+              <sc-if value="{{bot.historyError}}"><p role="alert" class="t-rose">{{bot.historyError}}</p><button class="btn-ghost btn-sm" onClick="{{retry}}">Spróbuj ponownie</button></sc-if>
+              <sc-if value="{{bot.noRuns}}"><p class="muted">Brak uruchomień. Możesz uruchomić bota teraz.</p></sc-if>
+              <sc-for list="{{bot.history}}" as="run">
+                <div class="history-line">
+                  <span class="mono-caption">{{run.time}}</span><span class="mono-caption muted">{{run.duration}}</span>
+                  <span class="row outcome"><span class="{{run.tone}}">{{run.status}}</span><span class="muted">{{run.result}}</span></span>
+                  <button class="log" onClick="{{run.openLog}}">Pokaż log</button>
+                </div>
+              </sc-for>
+            </section>
+          </sc-if>
           <sc-if value="{{bot.open}}" hint-placeholder-val="{{false}}">
             <div class="doc stack view-fade">
               <label class="lbl">
@@ -179,7 +202,7 @@
       <div class="list stagger">
         <sc-for list="{{feed}}" as="entry" hint-placeholder-count="2">
           <div class="row feed-row">
-            <span class="av av--{{entry.avatar}}" aria-hidden="true"></span>
+            <desk-avatar id="{{entry.avatar}}" size="32" state="{{entry.avatarState}}"></desk-avatar>
             <div class="grow stack" style="gap:4px">
               <div class="row wrap"><strong>{{entry.name}}</strong><span class="mono-caption muted">{{entry.time}}</span></div>
               <p class="body"><span class="muted">{{entry.request}}</span> <span class="t-accent">→</span> {{entry.result}}</p>
@@ -220,6 +243,18 @@
   </section>
 </div>
 
+<sc-if value="{{deleting}}">
+  <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
+    <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Usunąć bota?" onClick="{{stop}}">
+      <h2 class="heading">Usunąć bota?</h2>
+      <p class="ui-strong">{{deleting.name}}</p>
+      <p>Usuniesz też jego historię uruchomień i MEMORY.md. Tej operacji nie można cofnąć.</p>
+      <sc-if value="{{hasError}}"><p role="alert" class="t-rose">{{error}}</p></sc-if>
+      <div class="row"><button class="btn-ghost" autoFocus="{{true}}" disabled="{{saving}}" onClick="{{closeDialog}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{confirmRemove}}">Usuń bota</button></div>
+    </div>
+  </div>
+</sc-if>
+
 <sc-if value="{{log}}">
   <div class="scrim" onClick="{{closeDialog}}" onKeyDown="{{dialogKey}}">
     <div class="dialog glass" role="dialog" aria-modal="true" aria-label="Wynik uruchomienia" onClick="{{stop}}">
@@ -250,33 +285,53 @@
       <label class="lbl">Nazwa
         <input class="field" autoFocus="{{true}}" value="{{draft.name}}" onChange="{{typeName}}" placeholder="Przegląd nowych PR" maxlength="80">
       </label>
+      <label class="lbl">Model (puste = domyślny CLI)<input class="field" value="{{draft.model}}" onChange="{{typeModel}}"></label>
+      <label class="lbl">Effort<input class="field" value="{{draft.effort}}" onChange="{{typeEffort}}"></label>
+      <label class="lbl">Budżet tokenów na dzień (puste = bez limitu)<input class="field" type="number" min="1" value="{{draft.tokenBudget}}" onChange="{{typeBudget}}"></label>
       <label class="lbl">Polecenie dla agenta
         <textarea class="field" rows="3" value="{{draft.prompt}}" onChange="{{typePrompt}}" placeholder="Sprawdź otwarte PR i wypisz te, które czekają na moją decyzję."></textarea>
       </label>
       <div class="pair">
-        <label class="lbl">Projekt
+        <sc-if value="{{localSelected}}"><label class="lbl">Projekt
           <select class="field" value="{{draft.project}}" onChange="{{pickProject}}">
+            <option value="">Wybierz folder projektu</option>
             <sc-for list="{{projectOptions}}" as="po" hint-placeholder-count="5"><option value="{{po.id}}">{{po.name}}</option></sc-for>
           </select>
-        </label>
+          <button class="btn-ghost btn-sm" type="button" disabled="{{saving}}" onClick="{{chooseProject}}">Wybierz folder…</button>
+        </label></sc-if>
         <label class="lbl">Agent
           <span class="row">
             <span class="av-stack">
-              <span class="av av--sm av--{{draft.agent}}" aria-hidden="true"></span>
+              <desk-avatar id="{{draft.agent}}" size="sm"></desk-avatar>
             </span>
-            <select class="field" value="{{draft.agent}}" onChange="{{pickAgent}}">
+            <select class="field" disabled="{{remoteSelected}}" value="{{draft.agent}}" onChange="{{pickAgent}}">
               <sc-for list="{{agents}}" as="agent"><option value="{{agent.id}}">{{agent.name}}</option></sc-for>
             </select>
           </span>
         </label>
       </div>
+      <label class="check"><input type="checkbox" checked="{{draft.reviewWithGrok}}" onChange="{{toggleReview}}" disabled="{{reviewDisabled}}">Claude + Grok: wykonanie i sprawdzenie</label>
+      <sc-if value="{{draft.reviewWithGrok}}"><p class="caption muted">Claude wykonuje zadanie w wybranym trybie uprawnień. Grok otrzymuje polecenie i wynik do sprawdzenia, bez narzędzi. Klucz xAI i model ustaw w Kanałach automatyzacji.</p></sc-if>
+      <label class="lbl">Miejsce pracy
+        <select class="field" value="{{draft.host}}" onChange="{{pickHost}}">
+          <option value="local">Ten komputer</option>
+          <sc-for list="{{remoteHosts}}" as="host"><option value="{{host}}">{{host}}</option></sc-for>
+        </select>
+      </label>
+      <sc-if value="{{remoteSelected}}">
+        <label class="lbl">Folder repozytorium na serwerze
+          <input class="field" value="{{draft.project}}" onChange="{{pickProject}}" placeholder="/srv/projekt" maxlength="1024">
+        </label>
+        <label class="check"><input type="checkbox" checked="{{draft.remoteReport}}" onChange="{{toggleRemote}}">Zezwalam na odczyt zmian w repozytorium (indeks i drzewo robocze) i ostatnich 10 commitów przez SSH</label>
+        <p class="caption muted">Tylko stały raport repozytorium: zmiany w indeksie i w drzewie roboczym (także nowe pliki) oraz ostatnie commity. Bez zmian plików i bez uruchamiania agenta na serwerze. Claude opisuje wynik lokalnie, bez narzędzi.</p>
+      </sc-if>
       <div class="stack">
         <div class="between wrap">
           <span class="caption muted">Wyzwalacz</span>
           <div class="seg" role="group" aria-label="Wyzwalacz">
             <button aria-pressed="{{manual}}" onClick="{{manualTrigger}}">Ręcznie</button>
             <button aria-pressed="{{timed}}" onClick="{{timedTrigger}}">Harmonogram</button>
-            <button aria-pressed="{{eventBased}}" onClick="{{eventTrigger}}">Zdarzenie</button>
+            <button disabled="{{remoteSelected}}" aria-pressed="{{eventBased}}" onClick="{{eventTrigger}}">Zdarzenie</button>
           </div>
         </div>
         <sc-if value="{{timed}}" hint-placeholder-val="{{true}}">
@@ -338,7 +393,7 @@
           <input class="field" inputMode="numeric" value="{{draft.dailyLimit}}" onChange="{{typeLimit}}" placeholder="Bez limitu" maxlength="10">
         </label>
         <label class="lbl">Uprawnienia
-          <select class="field" value="{{draft.permissions.mode}}" onChange="{{pickMode}}">
+          <select class="field" disabled="{{remoteSelected}}" value="{{draft.permissions.mode}}" onChange="{{pickMode}}">
             <option value="read">Tylko odczyt</option>
             <option value="ask">Bez automatycznej zgody</option>
             <option value="yolo">Działa bez pytania</option>
@@ -354,11 +409,13 @@
         </div>
         <sc-if value="{{noPhone}}"><span class="caption muted">Aby wysyłać odpowiedzi na telefon, najpierw go sparuj.</span></sc-if>
         <sc-if value="{{paired}}"><span class="caption muted">Odpowiedzi trafią na wszystkie sparowane telefony przez iroh.</span></sc-if>
-        <div class="row wrap muted">
-          <label class="check"><input type="checkbox" disabled="{{true}}">Slack · wkrótce</label>
-          <label class="check"><input type="checkbox" disabled="{{true}}">Telegram · wkrótce</label>
-          <label class="check"><input type="checkbox" disabled="{{true}}">E-mail · wkrótce</label>
-        </div>
+        <sc-if value="{{emailSelected}}">
+          <label class="lbl">Odbiorca e-mail
+            <input class="field" type="email" value="{{draft.emailTo}}" onChange="{{typeEmail}}" maxlength="254" autoComplete="off">
+          </label>
+          <p class="caption muted">Zapisując, zezwalasz na wysyłanie wyników tego bota na podany adres. Agent nie może zmienić odbiorcy.</p>
+          <sc-if value="{{emailNotReady}}"><p class="t-rose" role="alert">Najpierw skonfiguruj SMTP w Kanałach automatyzacji.</p></sc-if>
+        </sc-if>
       </div>
       <sc-if value="{{hasError}}" hint-placeholder-val="{{false}}"><p class="t-rose" role="alert">{{error}}</p></sc-if>
       <div class="row" style="justify-content:flex-end;border-top:1px solid var(--hairline);padding-top:16px">

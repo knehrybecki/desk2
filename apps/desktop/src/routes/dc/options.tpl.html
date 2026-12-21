@@ -66,12 +66,13 @@
 <div class="page view-fade">
 <div class="page-head"><h1 class="hero-title">Agenci</h1><button class="btn-ghost" onClick="{{toggleAgentForm}}" aria-expanded="{{s.adding}}">{{addAgentLabel}}</button></div>
 <div class="row muted"><span class="kbd">Tab</span> w palecie wybiera agenta.</div>
+<p class="opt-hint">Domyślny lider nowych sesji Desk MCP. Nowe workflow używają wybranego lidera, jeśli to Claude albo Codex; istniejące kroki zachowują własnego agenta.</p>
 <div class="surface card stack">
 <div class="between"><div><h2 class="section">Domyślny tryb zgód</h2><span class="opt-hint">{{permDefaultHint}}</span></div>
 <div class="seg" role="group" aria-label="Domyślny tryb zgód">
 <sc-for list="{{permDefaults}}" as="pd" hint-placeholder-count="3"><button aria-pressed="{{pd.selected}}" onClick="{{pd.pick}}">{{pd.name}}</button></sc-for>
 </div></div>
-<span class="opt-hint">Nowe sesje, czaty i telefon startują w tym trybie. W każdej sesji zmienisz go w kompozytorze. Projekt może wyłączyć YOLO w swoich ustawieniach Claude.</span>
+<span class="opt-hint">Tryb dotyczy nowych sesji Claude, Codex i Gemini. W czacie opcja edycji zachowuje pytanie o zgodę. Własne komendy z jawnymi flagami pozostają bez zmian.</span>
 </div>
 <sc-if value="{{s.adding}}" hint-placeholder-val="{{false}}">
 <div class="surface card stack view-fade" onKeyDown="{{agentFormKey}}">
@@ -80,6 +81,7 @@
 <label class="lbl">Nazwa<input class="field" placeholder="amp" value="{{s.name}}" autoFocus="{{true}}" onChange="{{typeName}}"></label>
 <label class="lbl">Komenda<input class="field mono" placeholder="amp --dangerously-allow-all" value="{{s.command}}" onChange="{{typeCommand}}" spellCheck="{{false}}"></label>
 </div>
+<label class="check"><input type="checkbox" checked="{{s.acp}}" onChange="{{toggleAcp}}"> Agent mówi ACP (czat w Desk, jeśli komenda sama startuje serwer ACP)</label>
 <sc-if value="{{s.agentError}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose">{{s.agentError}}</div></sc-if>
 <div class="row" style="justify-content: flex-end"><button class="btn-ghost" onClick="{{cancelAgent}}">Anuluj</button><button class="btn-primary" onClick="{{addAgent}}">Dodaj</button></div>
 </div>
@@ -90,10 +92,10 @@
 <tbody class="stagger">
 <sc-for list="{{agents}}" as="agent" hint-placeholder-count="7">
 <tr>
-<td><div class="row" style="gap: 12px; min-height: 38px"><span class="av av--{{agent.art}}" aria-hidden="true"></span><div class="grow"><div class="ui-strong">{{agent.name}}</div><span class="mono muted caption">{{agent.command}}</span></div></div></td>
+<td><div class="row" style="gap: 12px; min-height: 38px"><desk-avatar id="{{agent.art}}" size="32"></desk-avatar><div class="grow"><div class="ui-strong">{{agent.name}}</div><span class="mono muted caption">{{agent.command}}</span><sc-if value="{{agent.acp}}" hint-placeholder-val="{{false}}"><span class="badge caption"> ACP</span></sc-if></div></div></td>
 <td>
 <sc-if value="{{agent.ready}}" hint-placeholder-val="{{true}}"><span class="t-emerald row"><span class="dot dot--emerald"></span>jest</span></sc-if>
-<sc-if value="{{agent.missing}}" hint-placeholder-val="{{false}}"><div class="row wrap"><span class="subtle">brak w PATH</span><button class="btn-ghost btn-sm" aria-label="{{agent.installLabel}}" onClick="{{agent.install}}">Zainstaluj</button></div></sc-if>
+<sc-if value="{{agent.missing}}" hint-placeholder-val="{{false}}"><div class="row wrap"><span class="subtle">brak w PATH</span><sc-if value="{{agent.canInstall}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" aria-label="{{agent.installLabel}}" onClick="{{agent.install}}">Zainstaluj</button></sc-if><span class="mono muted caption">{{agent.how}}</span></div></sc-if>
 <sc-if value="{{agent.installing}}" hint-placeholder-val="{{false}}"><div class="stack" style="gap: 6px; max-width: 150px" role="status"><span class="thinking">Instaluję…</span><div class="bar"><i style="width: 100%; background: var(--accent)"></i></div></div></sc-if>
 </td>
 <td><label class="check" style="justify-content: center; padding: 8px"><input type="radio" name="opt-leader" aria-label="{{agent.leaderLabel}}" checked="{{agent.leader}}" disabled="{{agent.unavailable}}" onChange="{{agent.pick}}"></label></td>
@@ -101,6 +103,39 @@
 </sc-for>
 </tbody>
 </table>
+</div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{is.chat}}" hint-placeholder-val="{{false}}">
+<section class="opt-panel" aria-label="Czat i głos">
+<div class="page view-fade">
+<div class="page-head"><h1 class="hero-title">Czat i głos</h1></div>
+<div class="surface card between" style="gap: 16px">
+<div class="stack" style="gap: 6px"><h2 class="section">{{chat.title}}</h2><p class="muted">{{chat.hint}}</p></div>
+<button class="btn-ghost" disabled="{{chat.saving}}" onClick="{{chat.toggle}}">{{chat.action}}</button>
+</div>
+<div class="stack" style="gap: 6px"><h2 class="section">Domyślny tryb uruchamiania dla agenta</h2><p class="muted">Wybierz, czy agent otwiera się w czacie, czy w swoim CLI.</p></div>
+<div class="surface list opt-list">
+<sc-for list="{{chat.agents}}" as="agent">
+<div class="between" style="gap: 16px">
+<div class="row" style="gap: 12px; min-width: 0"><span class="av av--{{agent.art}}" aria-hidden="true"></span><div class="stack" style="gap: 5px; min-width: 0">
+<span class="ui-strong">{{agent.name}}</span>
+<sc-if value="{{agent.missing}}"><div class="row wrap"><span class="muted">Nie zainstalowany.</span><button class="btn-ghost btn-sm" aria-label="{{agent.installLabel}}" disabled="{{agent.installDisabled}}" onClick="{{agent.install}}">Zainstaluj</button></div></sc-if>
+<sc-if value="{{agent.installing}}"><span class="thinking" role="status">Instaluję…</span></sc-if>
+<sc-if value="{{agent.hint}}"><span class="opt-hint">{{agent.hint}}</span></sc-if>
+</div></div>
+<div class="seg" role="group" aria-label="{{agent.label}}" style="flex-shrink: 0"><button type="button" aria-pressed="{{agent.chat}}" disabled="{{agent.chatDisabled}}" title="{{agent.hint}}" onClick="{{agent.asChat}}">Czat</button><button type="button" aria-pressed="{{agent.cli}}" disabled="{{agent.cliDisabled}}" onClick="{{agent.asCli}}">CLI</button></div>
+</div>
+</sc-for>
+</div>
+<h2 class="section">Wygląd</h2>
+<div class="surface list opt-list">
+<div class="between" style="gap: 16px"><div><label for="opt-chat-match">Dopasuj do terminala</label><span class="opt-hint">Czcionka i kolory czatu jak w terminalu.</span></div><button id="opt-chat-match" class="switch" role="switch" aria-label="Dopasuj do terminala" aria-checked="{{chat.matchTerminal}}" disabled="{{chat.saving}}" onClick="{{chat.toggleMatch}}"></button></div>
+<div class="between"><label for="opt-chat-contrast">Kontrast<span class="opt-hint">Jasność tekstu względem tła czatu.</span></label><span class="mono t-accent">{{chat.contrast}}%</span></div>
+<input id="opt-chat-contrast" type="range" min="50" max="100" step="1" value="{{chat.contrast}}" onChange="{{chat.contrastChange}}" style="width: 100%; accent-color: var(--accent); cursor: pointer">
+<div class="between muted"><span>Łagodniej</span><span>Ostrzej</span></div>
 </div>
 </div>
 </section>
@@ -183,16 +218,16 @@
 </div>
 </div>
 <div class="surface card stack">
-<div class="between"><div><h2 class="section">Przytrzymaj <span class="kbd">Fn</span>, żeby pokazać i powiedzieć</h2><span class="opt-hint">Gdy trzymasz Fn, Desk widzi Twój ekran i słucha. Puść, a pytanie trafia do głównego agenta razem ze zrzutem. Nic nie jest nagrywane, gdy Fn jest puszczony.</span></div>
-<button class="switch" role="switch" aria-label="Przytrzymaj Fn, żeby pokazać i powiedzieć" aria-checked="{{s.fnTalk}}" disabled="{{nativeOnly}}" onClick="{{toggleFnTalk}}"></button></div>
+<div class="between"><div><h2 class="section">Przytrzymaj <span class="kbd">Fn</span>, żeby pokazać i powiedzieć</h2><span class="opt-hint">Gdy trzymasz Fn, Desk widzi Twój ekran i słucha. Puść, a pytanie trafia do głównego agenta razem ze zrzutem. Nic nie jest nagrywane, gdy Fn jest puszczony.</span><sc-if value="{{fnTalkHint}}" hint-placeholder-val="{{false}}"><div role="alert" class="opt-hint t-amber">{{fnTalkHint}}</div></sc-if></div>
+<button class="switch" role="switch" aria-label="Przytrzymaj Fn, żeby pokazać i powiedzieć" aria-checked="{{s.fnTalk}}" disabled="{{fnTalkDisabled}}" onClick="{{toggleFnTalk}}"></button></div>
 </div>
 <div class="surface card stack">
-<div class="between"><div><h2 class="section">Steruj komputerem</h2><sc-if value="{{nativeOnly}}"><span class="opt-hint">{{nativeUnavailable}}</span></sc-if><span class="opt-hint">Agent klika, pisze i przewija w aplikacjach na Macu oraz korzysta z otwartych sesji przeglądarki. Wymaga uprawnień macOS: Nagrywanie ekranu i Dostępność.</span></div>
-<button class="switch" role="switch" aria-label="Steruj komputerem" aria-checked="{{s.computerUse}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerUse}}"></button></div>
+<div class="between"><div><h2 class="section">Steruj komputerem</h2><span class="opt-hint">{{computerHint}}</span><sc-if value="{{computerPermWarn}}" hint-placeholder-val="{{false}}"><div role="alert" class="opt-hint t-amber">{{computerPermWarn}}</div></sc-if></div>
+<button class="switch" role="switch" aria-label="Steruj komputerem" aria-checked="{{s.computerUse}}" disabled="{{computerUnsupported}}" onClick="{{toggleComputerUse}}"></button></div>
 <sc-if value="{{s.computerUse}}" hint-placeholder-val="{{false}}">
 <div class="stack" style="gap: 8px">
-<div class="between"><span>Pytaj przed kliknięciem i wpisaniem</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{s.computerAsk}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerAsk}}"></button></div>
-<div class="between"><span>Pauza, gdy ruszysz myszą albo klawiaturą</span><button class="switch" role="switch" aria-label="Pauza, gdy ruszysz myszą albo klawiaturą" aria-checked="{{s.computerPause}}" disabled="{{nativeOnly}}" onClick="{{toggleComputerPause}}"></button></div>
+<div class="between"><span>Pytaj przy każdym odczycie i przewijaniu</span><button class="switch" role="switch" aria-label="Pytaj przy każdym odczycie i przewijaniu" aria-checked="{{s.computerAsk}}" disabled="{{computerUnsupported}}" onClick="{{toggleComputerAsk}}"></button></div>
+<div class="between"><span>Pauza, gdy ruszysz myszą albo klawiaturą</span><button class="switch" role="switch" aria-label="Pauza, gdy ruszysz myszą albo klawiaturą" aria-checked="{{s.computerPause}}" disabled="{{computerUnsupported}}" onClick="{{toggleComputerPause}}"></button></div>
 <div class="between"><span>Zatrzymanie: <span class="kbd">Esc</span> <span class="kbd">Esc</span></span><button class="btn-ghost btn-sm" onClick="{{openLive}}">Otwórz Ekran na żywo</button></div>
 </div>
 </sc-if>
@@ -211,7 +246,7 @@
 <sc-if value="{{is.orchestration}}" hint-placeholder-val="{{false}}">
 <section class="opt-panel" aria-label="Orkiestracja">
 <div class="page view-fade">
-<div class="page-head"><h1 class="hero-title">Orkiestracja</h1></div><sc-if value="{{nativeOnly}}"><p class="opt-hint">{{nativeUnavailable}}</p></sc-if>
+<div class="page-head"><h1 class="hero-title">Orkiestracja</h1></div>
 <div class="row muted">Główny agent przekazuje pracę innym agentom i worktree, a Desk pilnuje kontekstu.</div>
 <div class="surface card stack">
 <div class="between">
@@ -232,19 +267,52 @@
 <h2 class="section" style="margin-top: 6px">Agenci</h2>
 <div class="row wrap" style="gap: 8px">
 <sc-for list="{{orchAgents}}" as="oa" hint-placeholder-count="8">
-<span class="opt-chip"><span class="av av--xs av--{{oa.art}}" aria-hidden="true"></span><span class="ui-strong">{{oa.name}}</span><span class="{{oa.cls}}">{{oa.state}}</span></span>
+<span class="opt-chip"><desk-avatar id="{{oa.art}}" size="xs"></desk-avatar><span class="ui-strong">{{oa.name}}</span><span class="{{oa.cls}}">{{oa.state}}</span></span>
 </sc-for>
 </div>
 </div>
 <div class="surface card stack">
-<div class="between"><div><h2 class="section">Limit zagnieżdżenia workerów</h2><span class="opt-hint">Ile poziomów workerów może działać. Przy 1 workery uruchamia tylko koordynator.</span></div>
+<div class="between">
+  <div class="row wrap" style="gap: 8px"><h2 class="section">Lokalny strażnik 24/7</h2><span class="{{guardian.badge}} mono">{{guardian.badgeText}}</span></div>
+  <button class="switch" role="switch" aria-label="Lokalny strażnik 24/7" aria-checked="{{guardian.enabled}}" onClick="{{guardian.toggle}}"></button>
+</div>
+<span class="opt-hint">Domyślnie wyłączony. Najpierw działają reguły w Ruście (czekająca zgoda, limit konta, błędy testów, bezczynność). Model GGUF (gramatyka JSON, bez thinking) uruchamia się przez llama-server tylko dla niejednoznacznych zdarzeń. Po bezczynności proces modelu jest zamykany. Budżet 1 GB wymaga jeszcze pomiaru na docelowym komputerze.</span>
+<sc-if value="{{guardian.error}}" hint-placeholder-val="{{false}}"><div role="alert" class="t-rose caption">{{guardian.error}}</div></sc-if>
+<sc-if value="{{guardian.runtimeMissing}}" hint-placeholder-val="{{false}}"><div class="t-amber caption">Nie ma pakietu lokalnego modelu dla tego systemu. Reguły działają bez modelu.</div></sc-if>
+<div class="between wrap" style="gap: 10px">
+  <div><h2 class="section">Model lokalny</h2><span class="opt-hint mono">{{guardian.modelMeta}}</span></div>
+  <div class="seg" role="group" aria-label="Model lokalnego strażnika">
+    <sc-for list="{{guardian.models}}" as="gm" hint-placeholder-count="2"><button aria-pressed="{{gm.selected}}" disabled="{{gm.disabled}}" onClick="{{gm.pick}}">{{gm.name}}</button></sc-for>
+  </div>
+</div>
+<sc-if value="{{guardian.isDownloading}}" hint-placeholder-val="{{false}}"><span class="caption" role="status">{{guardian.downloadProgressText}}</span><div class="bar"><i style="width: {{guardian.progress}}%; background: var(--accent)"></i></div></sc-if>
+<div class="row wrap" style="gap: 8px">
+  <sc-if value="{{guardian.canDownload}}" hint-placeholder-val="{{true}}"><button class="btn-primary btn-sm" onClick="{{guardian.download}}">{{guardian.downloadText}}</button></sc-if>
+  <sc-if value="{{guardian.canCancel}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" onClick="{{guardian.cancel}}">Anuluj pobieranie</button></sc-if>
+  <sc-if value="{{guardian.canRemove}}" hint-placeholder-val="{{false}}"><button class="btn-ghost btn-sm" onClick="{{guardian.remove}}">Usuń model</button></sc-if>
+  <button class="btn-ghost btn-sm" disabled="{{guardian.selftestDisabled}}" onClick="{{guardian.selftest}}">{{guardian.selftestText}}</button>
+</div>
+<sc-if value="{{guardian.hasStats}}" hint-placeholder-val="{{false}}"><span class="mono caption muted">{{guardian.stats}}</span></sc-if>
+<div class="between">
+  <div><h2 class="section">Uśpienie po bezczynności (s)</h2><span class="opt-hint">Po tym czasie proces llama-server jest zamykany i zwalnia pamięć modelu. 0 = trzymaj uruchomiony.</span></div>
+  <div class="opt-stepper">
+    <button class="icon-btn" aria-label="Krótszy czas uśpienia" disabled="{{guardian.idleUnload.atMin}}" onClick="{{guardian.idleUnload.down}}">−</button>
+    <input type="number" aria-label="Uśpienie po bezczynności (s)" min="0" max="3600" value="{{guardian.idleUnload.raw}}" disabled="{{guardian.disabled}}" onChange="{{guardian.idleUnload.type}}" onBlur="{{guardian.idleUnload.finish}}">
+    <button class="icon-btn" aria-label="Dłuższy czas uśpienia" disabled="{{guardian.idleUnload.atMax}}" onClick="{{guardian.idleUnload.up}}">+</button>
+  </div>
+</div>
+<div class="between"><div><h2 class="section">Kieruj komendy głosowe „hej desk”</h2><span class="opt-hint">Przekazuje rozpoznane komendy do lokalnego routera narzędzi MCP „desk”.</span></div><button class="switch" role="switch" aria-label="Kieruj komendy głosowe hej desk" aria-checked="{{guardian.autoRouteVoice}}" disabled="{{guardian.disabled}}" onClick="{{guardian.toggleVoice}}"></button></div>
+<div class="between"><div><h2 class="section">Pozwól proponować akcje zapisu MCP</h2><span class="opt-hint">Domyślnie wyłączone (strażnik tylko czyta i alarmuje). Każda propozycja zapisu i tak wymaga Twojej zgody.</span></div><button class="switch" role="switch" aria-label="Pozwól proponować akcje zapisu MCP" aria-checked="{{guardian.allowProposeWrites}}" disabled="{{guardian.disabled}}" onClick="{{guardian.toggleWrites}}"></button></div>
+</div>
+<div class="surface card stack">
+<div class="between"><div><h2 class="section">Limit zagnieżdżenia workerów</h2><span class="opt-hint">Limit nowych sesji tworzonych przez Desk MCP. Przy 1 tylko sesja główna uruchamia workery. Nie ogranicza sub-agentów wewnątrz samego CLI.</span></div>
 <div class="opt-stepper">
 <button class="icon-btn" aria-label="Mniej poziomów" disabled="{{nest.atMin}}" onClick="{{nest.down}}">−</button>
-<input type="number" aria-label="Limit zagnieżdżenia workerów" disabled="{{nativeOnly}}" min="1" max="8" value="{{nest.raw}}" onChange="{{nest.type}}" onBlur="{{nest.finish}}">
+<input type="number" aria-label="Limit zagnieżdżenia workerów" min="1" max="8" value="{{nest.raw}}" onChange="{{nest.type}}" onBlur="{{nest.finish}}">
 <button class="icon-btn" aria-label="Więcej poziomów" disabled="{{nest.atMax}}" onClick="{{nest.up}}">+</button>
 </div></div>
-<div class="between"><div><h2 class="section">Zamykaj skończone workery</h2><span class="opt-hint">Terminal albo czat workera zamyka się 2 min po skończeniu, chyba że wybierzesz „Zostaw otwarte”. Nowa praca liczy czas od nowa.</span></div><button class="switch" role="switch" aria-label="Zamykaj skończone workery" aria-checked="{{s.autoClose}}" disabled="{{nativeOnly}}" onClick="{{toggleAutoClose}}"></button></div>
-<div class="between"><div><h2 class="section">Koordynator zatwierdza zgody workerów</h2><span class="opt-hint">Koordynator może zatwierdzić prośbę workera z podanym powodem. Ty też możesz zatwierdzić albo odrzucić; liczy się pierwsza odpowiedź.</span></div><button class="switch" role="switch" aria-label="Koordynator zatwierdza zgody workerów" aria-checked="{{s.coordApprove}}" disabled="{{nativeOnly}}" onClick="{{toggleCoordApprove}}"></button></div>
+<div class="between"><div><h2 class="section">Zamykaj skończone workery</h2><span class="opt-hint">Czat ukończonego kroku aktywnego workflow zamyka się po 2 min. Nie dotyczy terminali ani sub-agentów wewnątrz CLI.</span></div><button class="switch" role="switch" aria-label="Zamykaj skończone workery" aria-checked="{{s.autoClose}}" onClick="{{toggleAutoClose}}"></button></div>
+<div class="between"><div><h2 class="section">Koordynator zatwierdza zgody workerów</h2><span class="opt-hint">Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.</span></div><button class="switch" role="switch" aria-label="Koordynator zatwierdza zgody workerów" aria-checked="{{s.coordApprove}}" disabled="{{coordApproveDisabled}}" onClick="{{toggleCoordApprove}}"></button></div>
 </div>
 <div class="surface card stack">
 <h2 class="section">Jak tego używać</h2>

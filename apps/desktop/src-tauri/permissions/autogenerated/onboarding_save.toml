@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-onboarding-save"
+description = "Enables the onboarding_save command without any pre-configured scope."
+commands.allow = ["onboarding_save"]
+
+[[permission]]
+identifier = "deny-onboarding-save"
+description = "Denies the onboarding_save command without any pre-configured scope."
+commands.deny = ["onboarding_save"]

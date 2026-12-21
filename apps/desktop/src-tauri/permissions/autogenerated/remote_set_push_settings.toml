@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-set-push-settings"
+description = "Enables the remote_set_push_settings command without any pre-configured scope."
+commands.allow = ["remote_set_push_settings"]
+
+[[permission]]
+identifier = "deny-remote-set-push-settings"
+description = "Denies the remote_set_push_settings command without any pre-configured scope."
+commands.deny = ["remote_set_push_settings"]

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CallEngine } from "./callEngine";
+import { CallEngine, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";
 
-function make(opts: { mic?: MicLease; interruptClears?: boolean; claim?: boolean | (() => Promise<boolean>) } = {}) {
+function make(opts: { mic?: MicLease; interruptClears?: boolean; backend?: Partial<CallBackend>; claim?: boolean | (() => Promise<boolean>) } = {}) {
   const dismissed: string[] = [];
   const spoken: string[] = [];
   const calls: string[] = [];
@@ -36,6 +36,7 @@ function make(opts: { mic?: MicLease; interruptClears?: boolean; claim?: boolean
         dismissed.push(id);
         return typeof opts.claim === "function" ? opts.claim() : (opts.claim ?? true);
       },
+      ...opts.backend,
     },
     Date.now,
     opts.mic ?? new MicLease(),
@@ -204,4 +205,61 @@ describe("CallEngine answer needs the one atomic claim", () => {
     await answering;
     expect(slow.created).toEqual([]);
   });
+});
+
+describe("managed calls keep the exact live session", () => {
+  it.each(["claude", "codex", "agy", "opencode"])("replies by text to the %s call without opening a new chat or microphone", async (agent) => {
+    const sent: [string, string][] = [];
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      agentCallSay: async (id, text) => { sent.push([id, text]); return "Gotowe."; },
+    } });
+    const id = `call-${agent}`;
+    a.engine.handleIncoming(incoming({ id, agent, sessionSlug: `session-${agent}` }));
+    await a.engine.answer("Wyjaśnij wynik.");
+    expect(sent).toEqual([[id, "Wyjaśnij wynik."]]);
+    expect(a.created).toEqual([]);
+    expect(a.calls).not.toContain("voiceStart");
+    expect(a.spoken).toEqual([]);
+    expect(a.engine.getSnapshot().lines.map((line) => line.text)).toContain("Gotowe.");
+  });
+
+  it("uses the same session and collects a timeout without resending the words", async () => {
+    const sent: [string, string][] = [];
+    const a=make({backend:{
+      agentCallAnswer:async id=>id,
+      agentCallSay:async(id,text)=>{sent.push([id,text]);if(text)throw "timeout";return "Gotowe.";},
+    }});
+    a.engine.handleIncoming(incoming({sessionSlug:"project-1"}));
+    await a.engine.answer();
+    expect(a.created).toEqual([]);
+    await a.engine.sendUserMessage("Wyjaśnij wynik.");
+    expect(sent).toEqual([["c1","Wyjaśnij wynik."],["c1",""]]);
+    expect(a.engine.getSnapshot().lines.map(l=>l.text)).toContain("Gotowe.");
+  });
+  it("failed claim never starts a microphone or creates a substitute conversation",async()=>{
+    const a=make({backend:{agentCallAnswer:async()=>{throw new Error("Sesja zakończona");}}});
+    a.engine.handleIncoming(incoming({sessionSlug:"project-1"}));await a.engine.answer();
+    expect(a.created).toEqual([]);expect(a.calls).not.toContain("voiceStart");
+    expect(a.engine.getSnapshot().error).toContain("Sesja zakończona");
+  });
+  it("decline/later/end use the managed lifecycle and cannot approve a tool",async()=>{
+    const actions:string[]=[];
+    const b={agentCallFinish:async(id:string,status:string)=>void actions.push(id+":"+status),agentCallAnswer:async(id:string)=>id,agentCallEnd:async(id:string)=>void actions.push(id+":end")};
+    const a=make({backend:b});a.engine.handleIncoming(incoming({sessionSlug:"p"}));a.engine.later();
+    const d=make({backend:b});d.engine.handleIncoming(incoming({id:"d",sessionSlug:"p"}));d.engine.decline();
+    const e=make({backend:b});e.engine.handleIncoming(incoming({id:"e",sessionSlug:"p"}));await e.engine.answer();e.engine.end();
+    expect(actions).toEqual(["c1:later","d:declined","e:end"]);
+    expect([...a.sent,...d.sent,...e.sent]).toEqual([]);
+  });
+});
+
+
+it("a remote answer stops only the local ring and never declines the answered call",()=>{
+ const actions:string[]=[];
+ const a=make({backend:{agentCallFinish:async(id,status)=>void actions.push(id+status)}});
+ a.engine.handleIncoming(incoming({sessionSlug:"project"}));
+ a.engine.remoteHandled("other");expect(a.engine.getSnapshot().phase).toBe("ringing");
+ a.engine.remoteHandled("c1");expect(a.engine.getSnapshot().phase).toBe("declined");
+ expect(actions).toEqual([]);expect(a.dismissed).toEqual([]);
 });

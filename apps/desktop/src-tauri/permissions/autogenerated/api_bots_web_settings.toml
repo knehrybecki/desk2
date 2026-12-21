@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-bots-web-settings"
+description = "Enables the api_bots_web_settings command without any pre-configured scope."
+commands.allow = ["api_bots_web_settings"]
+
+[[permission]]
+identifier = "deny-api-bots-web-settings"
+description = "Denies the api_bots_web_settings command without any pre-configured scope."
+commands.deny = ["api_bots_web_settings"]

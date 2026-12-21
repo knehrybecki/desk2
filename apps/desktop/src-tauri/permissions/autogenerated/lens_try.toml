@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lens-try"
+description = "Enables the lens_try command without any pre-configured scope."
+commands.allow = ["lens_try"]
+
+[[permission]]
+identifier = "deny-lens-try"
+description = "Denies the lens_try command without any pre-configured scope."
+commands.deny = ["lens_try"]

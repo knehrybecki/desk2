@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { DCLogic } from "@/dc/logic";
+import { TileViewChoices } from "@/lib/chatUi";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
@@ -22,8 +23,7 @@ const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 
 const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
 
 const HOSTS = [
-  { id: 'local', name: 'Ten Mac', detail: '', icon: IC_LAPTOP },
-  { id: 'mini', name: 'mac-mini', detail: 'mac-mini.local', icon: IC_SERVER }
+  { id: 'local', name: 'Ten Mac', detail: '', icon: IC_LAPTOP }
 ];
 
 const WT_HOST_OPTS = [
@@ -87,18 +87,23 @@ function isReducedMotion() {
 function statusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald live-dot' };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka', working: false, badge: 'badge se-status badge--amber', dot: 'dot dot--amber live-dot' };
+  if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false, badge: 'badge se-status badge--rose', dot: 'dot dot--rose' };
+  if (st === 'finished') return { icon: IC_CHECK, stateText: 'zakończony', working: false, badge: 'badge se-status badge--emerald', dot: 'dot dot--emerald' };
   return { icon: IC_CHECK, stateText: 'bezczynny', working: false, badge: 'badge se-status', dot: 'dot' };
 }
 
 function treeStatusMeta(st) {
   if (st === 'working') return { icon: IC_SPIN, stateText: 'pracuje', working: true };
   if (st === 'waiting') return { icon: IC_DOT, stateText: 'czeka na Ciebie', working: false };
+  if (st === 'error') return { icon: IC_DOT, stateText: 'błąd', working: false };
+  if (st === 'finished') return { icon: IC_CHECK, stateText: 'zakończony', working: false };
   return { icon: IC_CHECK, stateText: 'gotowe', working: false };
 }
 
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
+    this.tileViews = props.tileViews || new TileViewChoices();
     const startMode = props && props.req && (props.req.mode === 'full' || props.req.mode === 'preview') ? props.req.mode : (props && props.req && props.req.mode === 'grid' && props.req.n ? 'grid' : 'full');
     this.state = {
       mode: startMode,
@@ -252,8 +257,11 @@ export class Component extends DCLogic {
       const o = prevP.get(p.id);
       return { ...p, collapsed: o ? o.collapsed : false, weight: o ? o.weight : p.weight, branches: o ? o.branches : [] };
     });
-    const startView = /[?&]view=chat/.test(window.location.hash) ? 'chat' : BLANK_SESSION.view; // view=chat: parity hook
-    const sessions = model.sessions.map((x) => ({ ...BLANK_SESSION, view: startView, ...(prevS.get(x.id) || {}), ...x }));
+    this.tileViews.retain(model.sessions.map((x) => x.id));
+    const sessions = model.sessions.map((x) => ({
+      ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
+      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash),
+    }));
     const requested = sessions.find((x) => x.slug === active);
     const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
     const live = projects.find((p) => p.inGrid && !p.empty);
@@ -320,6 +328,7 @@ export class Component extends DCLogic {
     const proj = s.projects.find((p) => p.id === s.focusedProj && p.inGrid && !p.empty) || s.projects.find((p) => p.inGrid && !p.empty);
     if (!proj) return;
     const cur = s.sessions.find((x) => x.id === s.focusedSess && x.projId === proj.id);
+    if(this.props.actions.launch){this.props.actions.launch(proj.path,cur ? cur.agent : 'claude');return;}
     this.props.actions.open(proj.path, cur ? cur.agent : 'claude')
       .then(() => this.notify(this.tr('Dodano drugą sesję w {name}.', { name: proj.name })))
       .catch((e) => this.notify(String(e)));
@@ -748,6 +757,7 @@ export class Component extends DCLogic {
     if (proj.approvalPending) return 'waiting';
     const ps = sessions.filter((x) => x.projId === proj.id);
     if (ps.some((x) => x.status === 'waiting')) return 'waiting';
+    if (ps.some((x) => x.status === 'error')) return 'error';
     if (ps.some((x) => x.status === 'working')) return 'working';
     return 'idle';
   }
@@ -835,14 +845,28 @@ export class Component extends DCLogic {
     }
   }
 
+  canChat(sess) {
+    return !!sess && this.props.persistent !== false && !this.props.unavailable?.has(sess.slug)
+      && ['claude', 'codex', 'gemini', 'agy', 'antigravity'].includes(sess.agent);
+  }
+
+  setSessionView(id, view) {
+    const session = this.state.sessions.find((x) => x.id === id);
+    if (!session || (view === 'chat' && !this.canChat(session))) return;
+    this.tileViews.set(id, view);
+    this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => x.id === id ? { ...x, view } : x) }));
+  }
+
   buildPane(sess, proj, activeFlag, choices, forceMode) {
     const s = this.state;
-    const canChat = sess.agent === 'claude' || sess.agent === 'codex';
-    const isChat = canChat && sess.view === 'chat'; // the chat view is a headless agent chat in the session's folder (components/chat)
+    const canChat = this.canChat(sess);
+    const isChat = canChat && sess.view === 'chat';
     const st = statusMeta(sess.status);
     const modelObj = MODEL_CYCLE[sess.modelIdx % MODEL_CYCLE.length];
     return {
       id: sess.id,
+      path: sess.wtId,
+      projPath: proj.path,
       active: activeFlag,
       tooltip: proj.name + ' · ' + sess.name + ' · ' + sess.title,
       focus: () => { if (s.focusedSess !== sess.id) { this.props.actions.focus(sess.slug); this.setState({ focusedSess: sess.id, focusedProj: proj.id }); } },
@@ -859,8 +883,8 @@ export class Component extends DCLogic {
       canChat,
       chat: isChat,
       terminal: !isChat,
-      asChat: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, view: 'chat' } : x)) })),
-      asTerm: () => this.setState((prev) => ({ sessions: prev.sessions.map((x) => (x.id === sess.id ? { ...x, view: 'term' } : x)) })),
+      asChat: () => this.setSessionView(sess.id, 'chat'),
+      asTerm: () => this.setSessionView(sess.id, 'term'),
       worker: !!sess.isWorker,
       taskOpen: !!sess.taskOpen,
       taskIcon: sess.taskOpen ? IC_CHEV_UP : IC_CHEV_DOWN,
@@ -945,6 +969,7 @@ export class Component extends DCLogic {
       id: sess.id,
       agent: sess.agent,
       name: sess.name,
+      status: sess.status,
       tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
       selected,
       wait: sess.status === 'waiting',
@@ -960,6 +985,7 @@ export class Component extends DCLogic {
       return {
         empty: true,
         live: false,
+        id: proj.id,
         color: proj.color,
         name: proj.name,
         path: proj.path,
@@ -975,6 +1001,7 @@ export class Component extends DCLogic {
         pick: () => this.reopenProject(proj.id),
         rename: () => {},
         branch: proj.branch,
+        hasBranch: !!proj.branch,
         branches: () => {},
         switching: false,
         badge: 'badge se-status',
@@ -1058,6 +1085,7 @@ export class Component extends DCLogic {
     return {
       empty: false,
       live: true,
+      id: proj.id,
       color: proj.color,
       name: proj.name,
       path: proj.path,
@@ -1076,6 +1104,7 @@ export class Component extends DCLogic {
       },
       rename: () => this.setState({ renamingId: proj.id, rename: proj.name, moreMenuId: null }),
       branch: proj.branch,
+      hasBranch: !!proj.branch,
       branches: () => {
         this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, moreMenuId: null }));
         this.props.actions.loadBranches(proj.path).then((list) => this.setState((prev) => ({ branchList: { ...prev.branchList, [proj.id]: list } }))).catch(() => {});
@@ -1168,6 +1197,7 @@ export class Component extends DCLogic {
             return {
               branch: wt.branch,
               path: wt.path,
+              projPath: p.path,
               color: wSess.length ? wtColor : 'var(--fg-subtle)',
               main: !!wt.main,
               on: wSess.some((x) => x.id === s.focusedSess),
@@ -1181,6 +1211,12 @@ export class Component extends DCLogic {
               sessions: wSess.map((en) => {
                 const tm = treeStatusMeta(en.status);
                 return {
+                  id: en.id,
+                  slug: en.slug,
+                  path: en.wtId,
+                  projPath: p.path,
+                  unread: !!en.unread,
+                  slept: !!en.slept,
                   agent: en.agent,
                   working: tm.working,
                   title: en.title,
@@ -1197,8 +1233,14 @@ export class Component extends DCLogic {
             };
           });
           return {
+            id: p.id,
+            path: p.path,
             name: p.name,
             color: p.color,
+            pinned: !!p.pinned,
+            unread: !!p.unread,
+            muted: !!p.muted,
+            groupName: p.groupName || '',
             open: s.projOpen[p.id] !== false,
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
@@ -1226,6 +1268,9 @@ export class Component extends DCLogic {
       const tm = treeStatusMeta(en.status);
       return {
         id: en.id,
+        slug: en.slug,
+        path: en.wtId,
+        projPath: (p && p.path) || en.projId,
         active: en.id === s.focusedSess,
         agent: en.agent,
         working: tm.working,
@@ -1249,6 +1294,10 @@ export class Component extends DCLogic {
         const tm = treeStatusMeta(en.status);
         const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
         return {
+          id: en.id,
+          slug: en.slug,
+          path: en.wtId,
+          projPath: (p && p.path) || en.projId,
           agent: en.agent,
           working: tm.working,
           name: en.name,
@@ -1268,9 +1317,11 @@ export class Component extends DCLogic {
     let lanes = [];
     if (s.mode === 'grid') {
       const visible = s.projects.filter((p) => p.inGrid);
-      const lane0 = visible.filter((p) => p.lane !== 1).map((p) => this.buildFrame(p));
-      const lane1 = visible.filter((p) => p.lane === 1).map((p) => this.buildFrame(p));
-      lanes = [{ frames: lane0 }, { frames: lane1 }];
+      const layoutCfg = this.props.layout || {};
+      const laneCount = layoutCfg.autoLayout === false ? Math.max(1, Math.min(8, layoutCfg.columns || 2)) : 2;
+      lanes = Array.from({ length: laneCount }, (_, idx) => ({
+        frames: visible.filter((p) => (laneCount === 1 ? true : Math.min(laneCount - 1, Math.max(0, p.lane)) === idx)).map((p) => this.buildFrame(p)),
+      }));
     } else if (s.mode === 'full' && s.split) {
       const byId = (id) => s.sessions.find((x) => x.id === id);
       const lead = byId(s.pairA) || curSess;
@@ -1393,12 +1444,15 @@ export class Component extends DCLogic {
       tabs,
       minis,
       barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),
-      gearCanChat: !!curSess && (curSess.agent === 'claude' || curSess.agent === 'codex'),
+      gearHasSession: !!curSess,
+      gearNoChat: !this.canChat(curSess),
+      gearChatLabel: this.canChat(curSess) ? this.tr('Czat') : this.tr('Czat niedostępny dla tego agenta'),
       gearSessName: curSess ? curSess.name : '',
-      gearChat: !!curSess && curSess.view === 'chat' && (curSess.agent === 'claude' || curSess.agent === 'codex'),
-      gearTerm: !(curSess && curSess.view === 'chat' && (curSess.agent === 'claude' || curSess.agent === 'codex')),
-      gearToChat: () => this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => (x.id === prev.focusedSess ? { ...x, view: 'chat' } : x)) })),
-      gearToTerm: () => this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => (x.id === prev.focusedSess ? { ...x, view: 'term' } : x)) })),
+      gearChat: this.canChat(curSess) && curSess.view === 'chat',
+      gearTerm: !(this.canChat(curSess) && curSess.view === 'chat'),
+      gearCanChat: this.canChat(curSess),
+      gearToChat: () => this.setSessionView(this.state.focusedSess, 'chat'),
+      gearToTerm: () => this.setSessionView(this.state.focusedSess, 'term'),
       gearViews: [
         { label: 'Jedna sesja', key: '⌘E', on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
         { label: 'Siatka', key: '', on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false, barMenu: false }) },
@@ -1581,15 +1635,22 @@ export class Component extends DCLogic {
       branchMenuOpen: !!branchProj,
       branchMenuFrame: branchProj ? branchProj.name : '',
       branchMenuDirty: !!(branchProj && branchProj.dirty),
+      branchMenuDirtyText: branchProj && branchProj.dirty
+        ? (branchProj.dirtyCount
+          ? this.tr('Niezapisane zmiany: {n}', { n: branchProj.dirtyCount })
+          : this.tr('Niezapisane zmiany w repozytorium'))
+        : '',
       branchMenuStyle: branchProj && branchProj.lane === 1 ? 'position: absolute; top: 146px; right: 24px; z-index: 40' : 'position: absolute; top: 146px; left: 320px; z-index: 40',
-      branchItems: branchProj ? (s.branchList[branchProj.id] || [branchProj.branch]).map((br) => ({
+      branchItems: branchProj ? (s.branchList[branchProj.id] || (branchProj.branch ? [branchProj.branch] : [])).map((br) => ({
         name: br,
         current: br === branchProj.branch,
         pick: () => {
           if (br === branchProj.branch) { this.setState({ branchMenuId: null }); return; }
           if (branchProj.dirty) {
             this.setState({ branchMenuId: null });
-            this.notify('Najpierw commit albo stash: 3 zmienione pliki');
+            this.notify(branchProj.dirtyCount
+              ? this.tr('Najpierw commit albo stash ({n} zmienionych plików).', { n: branchProj.dirtyCount })
+              : this.tr('Najpierw commit albo stash niezapisanych zmian.'));
             return;
           }
           this.setState({ branchMenuId: null });

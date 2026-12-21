@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { useMemo } from "react";
+import {useNavigate} from "@tanstack/react-router";
+import {SCREEN_ROUTE} from "@/lib/nav";
 import { useQuery } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
@@ -8,20 +10,30 @@ import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useToast } from "@/components/ui/toast";
+import { isAcp, threadModel } from "@/lib/tileChat";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
+import { ChatAppearance } from "./ChatAppearance";
+import { PersistentBar } from "./PersistentBar";
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({ threadId, tile = false, go }: { threadId: string; tile?: boolean; go: (to: "pliki" | "workflow") => void }) {
   const tr = useTr();
   const toast = useToast();
+  const navigate=useNavigate();
   const { store, threads } = useChats();
-  const { projects, layout } = useDesk();
+  const { projects, layout, ownerFirstName } = useDesk();
   const thread = threads.find((t) => t.meta.id === threadId);
   const cwd = thread?.meta.cwd ?? "";
   const extra = layout?.extraFolders ?? [];
   const { data: files = [] } = useQuery({ queryKey: ["project-files", cwd], queryFn: () => api.projectFiles(cwd), enabled: !!cwd, staleTime: 60_000 });
   const { data: discover } = useQuery({ queryKey: ["claude-discover", extra], queryFn: () => api.claudeDiscoverAll(extra), staleTime: 60_000 });
+  const usesSharedMcp = !!thread && !thread.meta.mirror && isAcp(threadModel(thread.meta).agent);
+  const { data: sharedMcp } = useQuery({
+    queryKey: ["chat-shared-mcp"],
+    queryFn: () => isTauriRuntime() ? invoke<string[]>("chat_shared_mcp") : Promise.resolve([]),
+    enabled: usesSharedMcp,
+  });
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: info = [] } = useQuery({ queryKey: ["tile-info", [cwd]], queryFn: () => api.tileInfo([cwd]), enabled: !!cwd && !!thread?.meta.projectPath, staleTime: 30_000 });
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => ({ path: p.path, name: p.name })), [projects]);
@@ -31,9 +43,14 @@ export function ChatPane({ threadId, tile = false, go }: { threadId: string; til
     const id = thread.meta.id;
     return {
       thread,
+      ownerFirstName,
       files,
       skills: (discover?.skills ?? []).map((s) => s.name),
-      mcp: (discover?.mcpServers ?? []).map((m) => ({ id: m.id, name: m.name })),
+      mcp: thread.meta.mirror && thread.meta.tileAgent !== "claude" ? [] : usesSharedMcp
+        ? (sharedMcp ?? []).map((name) => ({ id: name, name }))
+        : (discover?.mcpServers ?? [])
+          .filter((m) => !m.projectPath || m.projectPath === thread.meta.cwd)
+          .map((m) => ({ id: m.id, name: m.name })),
       projects: roots,
       cleanDir,
       branch: info[0]?.branch ?? null,
@@ -43,6 +60,7 @@ export function ChatPane({ threadId, tile = false, go }: { threadId: string; til
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         configure: (patch) => store.configure(id, patch),
+        setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);
           store.configure(id, path && p ? { cwd: path, projectPath: path, projectName: p.name } : { cwd: cleanDir, projectPath: null, projectName: "" });
@@ -58,6 +76,9 @@ export function ChatPane({ threadId, tile = false, go }: { threadId: string; til
         },
         openFolder: () => go("pliki"),
         workflow: () => go("workflow"),
+        improve: (text) => invoke<string>("chat_rewrite", {text}),
+        copy: async(text) => {if(isTauriRuntime()){const {writeText}=await import("@tauri-apps/plugin-clipboard-manager");await writeText(text);}else await navigator.clipboard.writeText(text);},
+        fork: (turnId) => {if(store.fork(id,turnId))void navigate({to:SCREEN_ROUTE.rozmowa});},
       },
       tr: (text: string, vars?: Record<string, string | number>) => {
         const out = tr(text);
@@ -66,8 +87,13 @@ export function ChatPane({ threadId, tile = false, go }: { threadId: string; til
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, files, discover, roots, cleanDir, info, tile, store, tr]);
+  }, [thread, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, tile, store, tr]);
 
   if (!props) return null;
-  return <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />;
+  return (
+    <ChatAppearance layout={layout}>
+      <PersistentBar threadId={threadId} />
+      <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />
+    </ChatAppearance>
+  );
 }

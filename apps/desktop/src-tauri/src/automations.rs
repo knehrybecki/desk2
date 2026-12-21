@@ -21,6 +21,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 
 mod events;
+pub mod channels;
+pub mod smtp;
+mod grok_review;
+mod remote_report;
 mod webhook;
 pub use webhook::WebhookInfo;
 
@@ -75,6 +79,7 @@ pub enum Reply {
     InApp,
     Notification,
     PhonePush,
+    Email,
 }
 
 /// Everything the user edits about a bot.
@@ -86,13 +91,21 @@ pub struct BotSpec {
     pub avatar: String,
     /// "Who it is and what it does": the system prompt.
     pub prompt: String,
-    /// `local` or a remote host id (remote runs are not supported yet).
+    /// Local execution or an explicitly opted-in, read-only SSH repository report.
     pub host: String,
     pub agent: String,
+    pub model: String,
+    pub effort: String,
+    pub account_id: String,
+    /// Daily reported-token cap; zero disables it.
+    pub token_budget: u64,
     pub project_path: String,
     pub triggers: Vec<Trigger>,
     pub permissions: Permissions,
     pub replies: Vec<Reply>,
+    pub email_to: Option<String>,
+    pub review_with_grok: bool,
+    pub remote_report: bool,
     /// Runs per local day; `None` is unlimited.
     pub daily_limit: Option<u32>,
     pub paused: bool,
@@ -106,10 +119,14 @@ impl Default for BotSpec {
             prompt: String::new(),
             host: "local".into(),
             agent: "claude".into(),
+            model: String::new(), effort: String::new(), account_id: String::new(), token_budget: 0,
             project_path: String::new(),
             triggers: vec![Trigger::Manual],
             permissions: Permissions::default(),
             replies: vec![Reply::InApp],
+            email_to: None,
+            review_with_grok: false,
+            remote_report: false,
             daily_limit: None,
             paused: false,
         }
@@ -319,6 +336,9 @@ pub struct RunRequest {
 /// runner can replace the CLI one.
 pub trait BotRunner: Send + Sync {
     fn run(&self, req: &RunRequest) -> Result<String, String>;
+    fn run_with_progress(&self, req: &RunRequest, _progress: &dyn Fn(&str)) -> Result<String, String> {
+        self.run(req)
+    }
 }
 
 /// Program and arguments of the agent CLI in non-interactive mode.
@@ -328,7 +348,8 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
     let s = &bot.spec;
     let p = &s.permissions;
     let mut a: Vec<String> = vec![];
-    match s.agent.as_str() {
+    crate::router::validate_choice(&s.agent, &s.model, &s.effort)?;
+    let (program, mut args): (String, Vec<String>) = match s.agent.as_str() {
         "claude" => {
             a.push("-p".into());
             a.extend(
@@ -368,8 +389,30 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
             }
             Ok(("gemini".into(), a))
         }
+        "agy" => {
+            if p.mode == PermissionMode::Yolo { return Err("agy: uruchomienia bota wymagają trybu odczytu lub pytania".into()); }
+            a.extend(["--print".into(), "--mode".into(), "plan".into(), "--sandbox".into(), "--disable-slash-commands".into()]);
+            Ok(("agy".into(), a))
+        }
+        "opencode" => {
+            // `opencode run` has no read-only switch: it approves its own tool calls, so it
+            // only runs where the owner already allowed everything.
+            if p.mode != PermissionMode::Yolo { return Err("opencode: uruchomienia bota wymagają pełnego trybu (brak trybu tylko do odczytu)".into()); }
+            a.extend(["run".into(), "--format".into(), "json".into(), "--pure".into(), "--auto".into()]);
+            Ok(("opencode".into(), a))
+        }
         other => Err(format!("agent \"{other}\" has no headless mode yet")),
+    }?;
+    if !s.model.is_empty() { args.extend(["--model".into(), s.model.clone()]); }
+    if !s.effort.is_empty() {
+        match s.agent.as_str() {
+            "codex" => args.extend(["-c".into(), format!("model_reasoning_effort=\"{}\"", s.effort)]),
+            "claude" | "agy" => args.extend(["--effort".into(), s.effort.clone()]),
+            "opencode" => args.extend(["--variant".into(), s.effort.clone()]),
+            _ => return Err("Ten CLI nie udostępnia parametru effort".into()),
+        }
     }
+    Ok((program, args))
 }
 
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
@@ -494,7 +537,7 @@ fn parse_npm_shim(dir: &Path, content: &str) -> Option<NpmShim> {
 
 /// On Windows, replace standard npm `.cmd`/`.bat` shims with a direct `node`
 /// or `.exe` invocation so `cmd.exe` and batch-argument restrictions are skipped.
-fn resolve_npm_shim(
+pub(crate) fn resolve_npm_shim(
     exe: &Path,
     args: &[String],
     find_bin: impl Fn(&str) -> Option<PathBuf>,
@@ -642,210 +685,11 @@ fn drain_bounded(mut r: impl Read, max_bytes: usize) -> (String, bool) {
     tail.finish()
 }
 
-#[cfg(windows)]
-mod win_job {
-    use std::ffi::c_void;
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
+use crate::process_guard::ManagedProcess;
 
-    type Handle = *mut c_void;
-
-    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
-    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-
-    #[repr(C)]
-    struct BasicLimitInformation {
-        per_process_user_time_limit: i64,
-        per_job_user_time_limit: i64,
-        limit_flags: u32,
-        minimum_working_set_size: usize,
-        maximum_working_set_size: usize,
-        active_process_limit: u32,
-        affinity: usize,
-        priority_class: u32,
-        scheduling_class: u32,
-    }
-
-    #[repr(C)]
-    struct IoCounters {
-        read_operation_count: u64,
-        write_operation_count: u64,
-        other_operation_count: u64,
-        read_transfer_count: u64,
-        write_transfer_count: u64,
-        other_transfer_count: u64,
-    }
-
-    #[repr(C)]
-    struct ExtendedLimitInformation {
-        basic_limit_information: BasicLimitInformation,
-        io_info: IoCounters,
-        process_memory_limit: usize,
-        job_memory_limit: usize,
-        peak_process_memory_used: usize,
-        peak_job_memory_used: usize,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn CreateJobObjectW(lp_job_attributes: *const c_void, lp_name: *const u16) -> Handle;
-        fn SetInformationJobObject(
-            h_job: Handle,
-            info_class: i32,
-            info: *const c_void,
-            info_len: u32,
-        ) -> i32;
-        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
-        fn TerminateJobObject(h_job: Handle, exit_code: u32) -> i32;
-        fn CloseHandle(h_object: Handle) -> i32;
-    }
-
-    pub(super) struct Job(Handle);
-
-    // SAFETY: Windows Job Object handles are safe to transfer across threads.
-    unsafe impl Send for Job {}
-
-    impl Job {
-        pub(super) fn assign(child: &Child) -> Option<Self> {
-            // SAFETY: Null attributes and name create an anonymous job object.
-            let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-            if handle.is_null() {
-                return None;
-            }
-            let job = Self(handle);
-            // SAFETY: ExtendedLimitInformation is all integer fields; zeroed is valid.
-            let mut info: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
-            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            // SAFETY: `job.0` is valid and `info` matches class 9 layout and size.
-            let ok = unsafe {
-                SetInformationJobObject(
-                    job.0,
-                    JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-                    std::ptr::addr_of!(info).cast::<c_void>(),
-                    std::mem::size_of::<ExtendedLimitInformation>() as u32,
-                )
-            };
-            if ok == 0 {
-                return None;
-            }
-            // SAFETY: `job.0` is valid and `child.as_raw_handle()` is the live child process handle.
-            let assigned = unsafe { AssignProcessToJobObject(job.0, child.as_raw_handle()) };
-            if assigned == 0 {
-                return None;
-            }
-            Some(job)
-        }
-
-        pub(super) fn terminate(&self) {
-            // SAFETY: `self.0` is a valid job handle held open until `Drop`.
-            unsafe {
-                TerminateJobObject(self.0, 1);
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` is owned exclusively by this `Job` and closed once.
-            unsafe {
-                CloseHandle(self.0);
-            }
-        }
-    }
-}
-
-struct ManagedProcess {
-    child: std::process::Child,
-    #[cfg(windows)]
-    job: Option<win_job::Job>,
-    reaped: bool,
-    tree_killed: bool,
-}
-
-impl ManagedProcess {
-    fn spawn(mut cmd: Command) -> Result<Self, String> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let child = cmd.spawn().map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        let job = win_job::Job::assign(&child);
-        Ok(Self {
-            child,
-            #[cfg(windows)]
-            job,
-            reaped: false,
-            tree_killed: false,
-        })
-    }
-
-    fn try_wait(&mut self) -> Result<Option<std::process::ExitStatus>, String> {
-        if self.reaped {
-            return Ok(None);
-        }
-        match self.child.try_wait() {
-            Ok(Some(st)) => {
-                self.reaped = true;
-                Ok(Some(st))
-            }
-            Ok(None) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
-    fn kill_tree(&mut self) {
-        if self.tree_killed {
-            return;
-        }
-        self.tree_killed = true;
-        #[cfg(unix)]
-        {
-            let pgid = self.child.id() as libc::pid_t;
-            if pgid > 0 {
-                // SAFETY: `process_group(0)` placed this child and its descendants in group `pgid`.
-                unsafe {
-                    libc::killpg(pgid, libc::SIGKILL);
-                }
-            }
-        }
-        #[cfg(windows)]
-        {
-            if let Some(job) = &self.job {
-                job.terminate();
-            } else {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill.exe")
-                    .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                    .creation_flags(0x0800_0000)
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-            }
-        }
-        if !self.reaped {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-            self.reaped = true;
-        }
-    }
-}
-
-impl Drop for ManagedProcess {
-    fn drop(&mut self) {
-        if !self.reaped {
-            self.kill_tree();
-        }
-    }
-}
-
-enum CommandOutput {
+// Bot runs read output through the metered runner; this shape stays for the timeout runner and its tests.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) enum CommandOutput {
     Ok {
         stdout: String,
         stdout_truncated: bool,
@@ -867,7 +711,7 @@ fn format_timeout(timeout: Duration) -> String {
     }
 }
 
-fn run_command_with_timeout(
+pub(crate) fn run_command_with_timeout(
     program: &str,
     mut cmd: Command,
     prompt: Option<String>,
@@ -978,53 +822,181 @@ pub struct CliRunner;
 
 impl BotRunner for CliRunner {
     fn run(&self, req: &RunRequest) -> Result<String, String> {
-        let s = &req.bot.spec;
-        if s.host != "local" && !s.host.is_empty() {
-            return Err(format!("remote host \"{}\" is not supported yet", s.host));
+        self.run_with_progress(req, &|_| {})
+    }
+    fn run_with_progress(&self, req: &RunRequest, progress: &dyn Fn(&str)) -> Result<String, String> {
+        run_routed(req, progress, None)
+    }
+}
+
+/// The app's runner: a bot that may use Computer Use gets its own scoped session.
+struct DesktopCliRunner(AppHandle);
+impl BotRunner for DesktopCliRunner {
+    fn run(&self, req: &RunRequest) -> Result<String, String> {
+        self.run_with_progress(req, &|_| {})
+    }
+    fn run_with_progress(&self, req: &RunRequest, progress: &dyn Fn(&str)) -> Result<String, String> {
+        let mcp = self.0.try_state::<crate::mcp::AppMcp>().ok_or("Desk jeszcze uruchamia narzędzia. Spróbuj ponownie.")?;
+        let session = mcp.0.register_computer_session(&req.bot.spec.agent, &req.bot.spec.project_path, req.bot.spec.permissions.mode == PermissionMode::Read)?;
+        run_routed(req, progress, session.as_ref())
+    }
+}
+
+fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate::mcp::ComputerSession>) -> Result<String, String> {
+    // An API bot answers through its saved provider profile: no CLI, no routing, text only.
+    if req.bot.spec.agent.starts_with("api:") {
+        return crate::api_bots::run_profile(&req.bot.spec.agent, &full_prompt(req));
+    }
+    let av = if req.bot.spec.agent == crate::router::AUTO {
+        crate::routing_runtime::current_availability(&[])
+    } else { crate::router::Availability::default() };
+    crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(r, remaining, p, computer))
+}
+
+#[cfg(test)]
+fn tail_clip(s: &str, max_chars: usize) -> String {
+    let t = s.trim();
+    let count = t.chars().count();
+    if count <= max_chars {
+        return t.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let start = t.char_indices().nth(count - keep).map(|(i, _)| i).unwrap_or(t.len());
+    format!("…{}", &t[start..])
+}
+
+#[cfg(test)]
+fn summarize_command_output(
+    result: Result<CommandOutput, String>,
+    clean: impl Fn(&str) -> String,
+) -> Result<String, String> {
+    match result.map_err(|error| clean(&error))? {
+        CommandOutput::Ok {
+            stdout,
+            stdout_truncated,
+        } => {
+            let clean = clean(&stdout);
+            Ok(if stdout_truncated {
+                tail_clip(&clean, SUMMARY_MAX)
+            } else {
+                clean.trim().to_string()
+            })
         }
-        let prompt = full_prompt(req);
-        let (program, args) = cli_command(&req.bot)?;
-        let exe = resolve_executable(&program);
-        let (exe, launch_args) = resolve_npm_shim(&exe, &args, crate::agents::which);
-        let mut cmd = Command::new(exe);
-        cmd.args(launch_args);
-        if !s.project_path.is_empty() {
-            cmd.current_dir(&s.project_path);
-        }
-        match run_command_with_timeout(&program, cmd, Some(prompt), RUN_TIMEOUT, OUTPUT_MAX_BYTES)? {
-            CommandOutput::Ok {
-                stdout,
-                stdout_truncated,
-            } => {
-                let clean = redact(&stdout);
-                Ok(if stdout_truncated {
-                    tail_clip(&clean, SUMMARY_MAX)
-                } else {
-                    clean.trim().to_string()
-                })
-            }
-            CommandOutput::Failed {
-                code,
-                stdout,
-                stdout_truncated,
-                stderr,
-                stderr_truncated,
-            } => {
-                let (msg, truncated) = if stderr.trim().is_empty() {
-                    (stdout, stdout_truncated)
-                } else {
-                    (stderr, stderr_truncated)
-                };
-                let clean = redact(&msg);
-                let clipped = if truncated {
-                    tail_clip(&clean, SUMMARY_MAX.saturating_sub(32))
-                } else {
-                    clean.trim().to_string()
-                };
-                Err(format!("exit {code}: {clipped}"))
-            }
+        CommandOutput::Failed {
+            code,
+            stdout,
+            stdout_truncated,
+            stderr,
+            stderr_truncated,
+        } => {
+            let (msg, truncated) = if stderr.trim().is_empty() {
+                (stdout, stdout_truncated)
+            } else {
+                (stderr, stderr_truncated)
+            };
+            let clean = clean(&msg);
+            let clipped = if truncated {
+                tail_clip(&clean, SUMMARY_MAX.saturating_sub(32))
+            } else {
+                clean.trim().to_string()
+            };
+            Err(format!("exit {code}: {clipped}"))
         }
     }
+}
+
+/// Meter while the child runs; only this child/process group can be stopped.
+fn run_cli_attempt(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64), computer: Option<&crate::mcp::ComputerSession>) -> crate::routing_runtime::Attempt {
+    run_cli_attempt_cancel(req, remaining, progress, computer, &std::sync::atomic::AtomicBool::new(false))
+}
+
+/// Like [`run_cli_attempt`]; setting `cancel` kills the agent's process tree.
+pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, progress: &dyn Fn(u64), computer: Option<&crate::mcp::ComputerSession>, cancel: &std::sync::atomic::AtomicBool) -> crate::routing_runtime::Attempt {
+    use crate::routing_runtime::Attempt;
+    let execute = || -> Result<Attempt, String> {
+        let s = &req.bot.spec;
+        if s.host != "local" && !s.host.is_empty() { return Err("Zdalny host bota nie jest obsługiwany".into()); }
+        let prompt = full_prompt(req);
+        if remaining.is_some_and(|r| crate::router::estimate_tokens(&prompt) >= r) {
+            return Err("Budżet tokenów nie wystarcza na treść polecenia. Nie uruchomiono agenta.".into());
+        }
+        let (program, mut args) = cli_command(&req.bot)?;
+        match s.agent.as_str() {
+            "codex" => args.insert(1, "--json".into()),
+            "claude" => args.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]),
+            "opencode" => {} // `--format json` is already in its arguments
+            _ => args.extend(["--output-format".into(), "stream-json".into()]),
+        }
+        if let Some(computer) = computer {
+            let at = args.iter().position(|arg| arg == "-").unwrap_or(args.len());
+            args.splice(at..at, computer.arguments());
+        }
+        let (exe, args) = resolve_npm_shim(&resolve_executable(&program), &args, crate::agents::which);
+        let mut cmd = Command::new(exe);
+        if let Some(computer) = computer { computer.apply_env(&mut cmd); }
+        cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if !s.project_path.is_empty() { cmd.current_dir(&s.project_path); }
+        cmd.envs(crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?);
+        if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
+        let clean = |text: &str| match computer {
+            Some(session) => session.redact_output(text),
+            None => redact(text),
+        };
+        metered_command(cmd, prompt, remaining, RUN_TIMEOUT, progress, &clean, cancel)
+    };
+    execute().unwrap_or_else(|e| Attempt { error: Some(e), ..Default::default() })
+}
+
+fn metered_command(cmd: Command, prompt: String, remaining: Option<u64>, timeout: Duration, progress: &dyn Fn(u64), clean: &dyn Fn(&str) -> String, cancel: &std::sync::atomic::AtomicBool) -> Result<crate::routing_runtime::Attempt, String> {
+        use std::io::{BufRead, BufReader};
+        let mut proc = ManagedProcess::spawn(cmd).map_err(|e| format!("Nie można uruchomić agenta: {e}"))?;
+        let mut stdin = proc.child.stdin.take().ok_or("no stdin")?;
+        let input_size = crate::router::estimate_tokens(&prompt);
+        std::thread::spawn(move || { let _ = stdin.write_all(prompt.as_bytes()); });
+        let stdout = proc.child.stdout.take().ok_or("no stdout")?;
+        let stderr = proc.child.stderr.take().ok_or("no stderr")?;
+        let (tx, rx) = mpsc::sync_channel(32);
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = Vec::new();
+                // Bound each NDJSON record; a corrupt CLI cannot allocate an unbounded line.
+                let read = reader.by_ref().take(512 * 1024 + 1).read_until(b"\n"[0], &mut line);
+                match read { Ok(0) | Err(_) => break, _ => {} }
+                if line.len() > 512 * 1024 { let _ = tx.send(Err("Odpowiedź CLI jest za duża".to_string())); break; }
+                if tx.send(Ok(String::from_utf8_lossy(&line).into_owned())).is_err() { break; }
+            }
+        });
+        let (err_tx, err_rx) = mpsc::channel();
+        std::thread::spawn(move || { let _ = err_tx.send(drain_bounded(stderr, OUTPUT_MAX_BYTES).0); });
+        let mut meter = crate::run_meter::Meter::default();
+        let deadline = Instant::now() + timeout;
+        let mut ended = None;
+        let mut closed = false;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(25)) {
+                Ok(Ok(line)) => meter.line(&line),
+                Ok(Err(e)) => { meter.error = Some(e); proc.kill_tree(); break; }
+                Err(mpsc::RecvTimeoutError::Disconnected) => closed = true,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            let used = meter.accounted(input_size);
+            progress(used);
+            if remaining.is_some_and(|r| used >= r) { meter.error = Some("Osiągnięto budżet tokenów. Zatrzymano agenta.".into()); proc.kill_tree(); break; }
+            // A provider limit ends the attempt the moment the agent reports it, so the
+            // caller can move the work to another agent instead of waiting for the exit.
+            if meter.error.as_deref().is_some_and(crate::router::is_limit_error) { proc.kill_tree(); break; }
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) { meter.error = Some("Przerwano".into()); proc.kill_tree(); break; }
+            if Instant::now() >= deadline { meter.error = Some("Przekroczono czas uruchomienia (30 min)".into()); proc.kill_tree(); break; }
+            if ended.is_none() { ended = proc.try_wait()?; }
+            if ended.is_some() && closed { break; }
+        }
+        if ended.is_some_and(|st| !st.success()) && meter.error.is_none() {
+            let error = err_rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+            meter.error = Some(if error.trim().is_empty() { meter.text.clone() } else { error });
+        }
+        let tokens = meter.accounted(input_size);
+        Ok(crate::routing_runtime::Attempt { text: clean(&meter.text), error: meter.error.map(|e| clean(&e)), tokens, estimated: !meter.reported })
 }
 
 // ── Engine ──────────────────────────────────────────────────────────────────
@@ -1062,6 +1034,15 @@ pub(crate) fn redact(input: &str) -> String {
     let step2 = redact_urls(&step1);
     let step3 = redact_key_values(&step2);
     redact_tokens(&step3)
+}
+
+pub(crate) fn redact_with_session(input: &str, session_token: Option<&str>) -> String {
+    match session_token.filter(|token| !token.is_empty()) {
+        // A bare token has no recognizable prefix. Remove the exact value
+        // before any normalization or summary clipping can split it.
+        Some(token) => redact(&input.replace(token, "[REDACTED]")),
+        None => redact(input),
+    }
 }
 
 fn redact_pem_blocks(s: &str) -> String {
@@ -1214,7 +1195,7 @@ fn redact_urls(s: &str) -> String {
 
 fn is_sensitive_key(key: &str) -> bool {
     let norm = key.to_ascii_lowercase().replace('-', "_");
-    matches!(
+    norm.starts_with("desk_mcp_") || matches!(
         norm.as_str(),
         "api_key"
             | "apikey"
@@ -1290,13 +1271,13 @@ fn is_header_line_key(key: &str) -> bool {
     let norm = key.to_ascii_lowercase().replace('-', "_");
     matches!(
         norm.as_str(),
-        "authorization" | "proxy_authorization" | "cookie" | "set_cookie"
+        "authorization" | "proxy_authorization" | "cookie" | "set_cookie" | "desk_mcp_auth"
     )
 }
 
 fn is_auth_header_key(key: &str) -> bool {
     let norm = key.to_ascii_lowercase().replace('-', "_");
-    matches!(norm.as_str(), "authorization" | "proxy_authorization")
+    matches!(norm.as_str(), "authorization" | "proxy_authorization" | "desk_mcp_auth")
 }
 
 fn skip_hws(bytes: &[u8], mut i: usize) -> usize {
@@ -1700,21 +1681,6 @@ fn clip(s: &str) -> String {
     }
 }
 
-fn tail_clip(s: &str, max_chars: usize) -> String {
-    let t = s.trim();
-    let count = t.chars().count();
-    if count <= max_chars {
-        return t.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let start = t
-        .char_indices()
-        .nth(count - keep)
-        .map(|(i, _)| i)
-        .unwrap_or(t.len());
-    format!("…{}", &t[start..])
-}
-
 fn load_store(path: &Path) -> Result<Store, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -1965,6 +1931,9 @@ impl Automations {
         if let Some(err) = &state.init_error {
             return Err(format!("automations store is unavailable: {err}"));
         }
+        if state.active_runs.contains_key(id) {
+            return Err("Bot pracuje. Poczekaj na zakończenie, zanim go usuniesz.".into());
+        }
         let mut next = state.data.clone();
         next.bots.retain(|b| b.id != id);
         next.runs.remove(id);
@@ -2175,9 +2144,18 @@ impl Automations {
         if run.status == RunStatus::Skipped {
             return Ok(run);
         }
-        let result = self.memory(bot_id).and_then(|memory| self.runner.run(&RunRequest {
+        let progress = |summary: &str| {
+            let snapshot = {
+                let mut state = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                state.data.runs.get_mut(bot_id).and_then(|runs| runs.iter_mut().find(|r| r.id == run.id)).map(|r| {
+                    r.summary = clip(&redact(summary)); r.clone()
+                })
+            };
+            if let Some(r) = snapshot { (self.notify)(&r, None); }
+        };
+        let result = self.memory(bot_id).and_then(|memory| self.runner.run_with_progress(&RunRequest {
             event_data: event.and_then(|ev| ev.data(&bot)), bot, memory, trigger: trigger.to_string(),
-        }));
+        }, &progress));
         self.finish(&run, result)
     }
 
@@ -2248,6 +2226,8 @@ pub(crate) fn validate_spec(spec: &BotSpec) -> Result<(), String> {
 }
 
 fn validate(spec: &BotSpec) -> Result<(), String> {
+    crate::router::validate_choice(&spec.agent, &spec.model, &spec.effort)?;
+    channels::validate_bot(spec)?;
     if spec.name.trim().is_empty() {
         return Err("a bot needs a name".into());
     }
@@ -2355,11 +2335,15 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
             let _ = handle.emit_to("main", "automations://reply", format!("{title} · {body}"));
         }
         if bot.spec.replies.contains(&Reply::Notification) {
-            let locked = handle.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked());
-            let notice = handle.notification().builder().title(title);
-            let notice = if locked { notice } else { notice.body(body) };
-            if let Err(err) = notice.show() {
-                let _ = handle.emit_to("main", "automations://error", err.to_string());
+            let layout = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir()));
+            let allowed = crate::layout::notifications_allowed(&layout, &bot.id, Some(&bot.spec.project_path));
+            if allowed {
+                let locked = handle.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked());
+                let notice = handle.notification().builder().title(title);
+                let notice = if locked { notice } else { notice.body(body) };
+                if let Err(err) = notice.show() {
+                    let _ = handle.emit_to("main", "automations://error", err.to_string());
+                }
             }
         }
         if bot.spec.replies.contains(&Reply::PhonePush) {
@@ -2385,7 +2369,10 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
 pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
     let engine = Arc::new(Automations::new(
         support,
-        Arc::new(CliRunner),
+        Arc::new(channels::ExtendedRunner {
+            local: Arc::new(DesktopCliRunner(app.clone())),
+            services: Arc::new(channels::NativeServices { support: support.to_path_buf() }),
+        }),
         make_notify(app.clone()),
     ));
     if let Some(err) = engine.init_error() {
@@ -2444,6 +2431,57 @@ pub fn start(app: &AppHandle, support: &Path) -> Arc<Automations> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agy_model_and_effort_never_enable_automatic_permissions() {
+        let mut bot = cli_bot("agy", PermissionMode::Ask);
+        bot.spec.model = "fixture-model".into(); bot.spec.effort = "high".into();
+        let (program, args) = cli_command(&bot).unwrap();
+        assert_eq!(program, "agy");
+        assert!(args.windows(2).any(|p| p == ["--mode", "plan"]));
+        assert!(args.windows(2).any(|p| p == ["--model", "fixture-model"]));
+        assert!(args.windows(2).any(|p| p == ["--effort", "high"]));
+        assert!(args.contains(&"--sandbox".into()));
+        assert!(!args.iter().any(|a| a.contains("skip-permissions") || a.contains("bypass")));
+        bot.spec.permissions.mode = PermissionMode::Yolo;
+        assert!(cli_command(&bot).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn metered_child_is_stopped_at_budget_without_waiting_for_its_timeout() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":80,\"output_tokens\":20}}'; sleep 30"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let before = Instant::now();
+        let out = metered_command(cmd, String::new(), Some(100), Duration::from_secs(10), &|_| {}, &redact, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        assert_eq!(out.tokens, 100); assert!(!out.estimated);
+        assert!(out.error.as_deref().unwrap().contains("budżet"));
+        assert!(before.elapsed() < Duration::from_secs(5));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn metered_child_is_stopped_the_moment_it_reports_a_limit() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf '%s\\n' '{\"type\":\"error\",\"error\":{\"message\":\"You have hit your usage limit\"}}'; sleep 30"])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let before = Instant::now();
+        let out = metered_command(cmd, String::new(), None, Duration::from_secs(20), &|_| {}, &redact, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        assert!(crate::router::is_limit_error(out.error.as_deref().unwrap()));
+        assert!(before.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn opencode_runs_headless_only_with_full_permissions() {
+        let mut bot = Bot { id: "b".into(), created_ms: 0, spec: BotSpec { agent: "opencode".into(), ..BotSpec::default() } };
+        bot.spec.permissions.mode = PermissionMode::Read;
+        assert!(cli_command(&bot).is_err());
+        bot.spec.permissions.mode = PermissionMode::Yolo;
+        let (program, args) = cli_command(&bot).unwrap();
+        assert_eq!(program, "opencode");
+        assert_eq!(args, ["run", "--format", "json", "--pure", "--auto"]);
+    }
+
     use std::sync::atomic::AtomicUsize;
 
     fn dt(s: &str) -> NaiveDateTime {
@@ -2473,6 +2511,19 @@ mod tests {
 
     fn spec(name: &str) -> BotSpec {
         BotSpec { name: name.into(), ..BotSpec::default() }
+    }
+
+    #[test]
+    fn running_bot_cannot_be_deleted_until_it_finishes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _) = engine(tmp.path(), false);
+        let bot = engine.create(spec("Notes")).unwrap();
+        engine.store.lock().unwrap().active_runs.insert(bot.id.clone(), "active".into());
+        assert!(engine.delete(&bot.id).is_err());
+        assert_eq!(engine.list().len(), 1);
+        engine.store.lock().unwrap().active_runs.remove(&bot.id);
+        engine.delete(&bot.id).unwrap();
+        assert!(engine.list().is_empty());
     }
 
     #[test]
@@ -2984,6 +3035,21 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn runner_helper_keeps_bounded_failure_details() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "printf detail; printf issue >&2; exit 7"]);
+        let out = run_command_with_timeout("sh", cmd, None, Duration::from_secs(5), 1024).unwrap();
+        match out {
+            CommandOutput::Failed { code, stdout, stdout_truncated, stderr, stderr_truncated } => {
+                assert_eq!(code, 7); assert_eq!(stdout, "detail"); assert_eq!(stderr, "issue");
+                assert!(!stdout_truncated && !stderr_truncated);
+            }
+            CommandOutput::Ok { .. } => panic!("expected failure"),
+        }
+    }
+
+    #[test]
     #[cfg(windows)]
     fn windows_timeout_terminates_process_tree() {
         let mut cmd = Command::new("cmd.exe");
@@ -3053,12 +3119,40 @@ mod tests {
 
     // Finding 16 (automations part): redact secrets, restrict events to main, private file mode.
     #[test]
+    fn redacts_the_computer_session_token_from_success_failure_and_error_summaries() {
+        const SESSION: &str = "fixture-computer-scope-12345";
+        let output = format!("Test output: {SESSION}\nINTEGRATION_TOKEN=fixture-1\nDESK_MCP_URL=fixture-2\nDESK_MCP_AUTH=Bearer fixture-3");
+        let clean = |text: &str| redact_with_session(text, Some(SESSION));
+        let good = summarize_command_output(Ok(CommandOutput::Ok {
+            stdout: output.clone(), stdout_truncated: false,
+        }), clean).unwrap();
+        let bad = summarize_command_output(Ok(CommandOutput::Failed {
+            code: 4, stdout: String::new(), stdout_truncated: false,
+            stderr: output, stderr_truncated: false,
+        }), clean).unwrap_err();
+        let error = summarize_command_output(Err(format!("Test output: {SESSION}")), clean).unwrap_err();
+        for text in [&good, &bad, &error] {
+            assert!(text.contains("Test output: [REDACTED]"));
+            for value in [SESSION, "fixture-1", "fixture-2", "fixture-3"] {
+                assert!(!text.contains(value));
+            }
+        }
+        assert!(good.contains("INTEGRATION_TOKEN=[REDACTED]"));
+        assert!(good.contains("DESK_MCP_URL=[REDACTED]"));
+        assert!(good.contains("DESK_MCP_AUTH=Bearer [REDACTED]"));
+    }
+
+    #[test]
     fn redacts_sensitive_output_before_persistence_and_emission() {
         struct SecretRunner;
         impl BotRunner for SecretRunner {
             fn run(&self, _req: &RunRequest) -> Result<String, String> {
-                Ok(concat!(
+                summarize_command_output(Ok(CommandOutput::Ok {
+                    stdout: concat!(
                     "Tests passed: 12\n",
+                    "Run: fixture-one-run-mcp-token\n",
+                    "FIXTURE_TOKEN=integration-fixture-value\n",
+                    "DESK_MCP_URL=local-fixture-url\n",
                     "url=https://alice:s3cr3t@db.internal/app?api_key=qsecret&ok=1\n",
                     "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U\n",
                     "OPENAI_API_KEY=sk-proj-1234567890abcdef1234567890\n",
@@ -3070,8 +3164,9 @@ mod tests {
                     "-----BEGIN PRIVATE KEY-----\n",
                     "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw\n",
                     "-----END PRIVATE KEY-----\n",
-                )
-                .into())
+                    ).into(),
+                    stdout_truncated: false,
+                }), |text| redact_with_session(text, Some("fixture-one-run-mcp-token")))
             }
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -3086,6 +3181,9 @@ mod tests {
         let persisted = std::fs::read_to_string(tmp.path().join("automations.json")).unwrap();
         let emitted_last = emitted.lock().unwrap().last().cloned().unwrap();
         let leaked = [
+            "fixture-one-run-mcp-token",
+            "integration-fixture-value",
+            "local-fixture-url",
             "s3cr3t",
             "qsecret",
             "eyJhbGciOiJIUzI1NiJ9",

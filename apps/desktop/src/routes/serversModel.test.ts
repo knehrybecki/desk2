@@ -7,6 +7,8 @@ import {
   isSafeSshAlias,
   layoutTopology,
   mergeSshScan,
+  recordHostChange,
+  removeHostFromInventory,
   removeServiceFromHost,
   seedTouchFeed,
   tagCounts,
@@ -81,9 +83,9 @@ describe("servers model", () => {
     expect(topo.edges.find((e) => e.to === "internal")?.from).toBe("bastion");
     expect(topo.edges.find((e) => e.to === "internal")?.dashed).toBe(true);
 
-    expect(isSafeSshAlias("vps-crm_1")).toBe(true);
+    expect(isSafeSshAlias("vps-app_1")).toBe(true);
     expect(isSafeSshAlias("-oProxyCommand=x")).toBe(false);
-    expect(formatSshCommand(host("vps-crm"))).toBe("ssh vps-crm");
+    expect(formatSshCommand(host("vps-app"))).toBe("ssh vps-app");
     expect(isSafeSshAlias(".")).toBe(false);
     expect(isSafeSshAlias("..")).toBe(false);
     expect(seedTouchFeed(hosts).length).toBeGreaterThan(0);
@@ -99,5 +101,25 @@ describe("formatSshCommand never builds a command from unsafe fields", () => {
   });
   it("uses only the alias for a safe host, even with odd user and host name", () => {
     expect(formatSshCommand(host("web-1", { user: "root;x", hostName: "$(id)", port: 2222 }))).toBe("ssh web-1");
+  });
+});
+
+describe("persisted host change history", () => {
+  it("caps changes at 4, preserves them across SSH scans, and removes them with the host", () => {
+    let inv: ServerInventory = { hosts: [host("web-1")], knownHostsCount: 1, changes: {} };
+    for (let i = 1; i <= 5; i++) {
+      inv = recordHostChange(inv, "web-1", `change ${i}`, `12:0${i}`);
+    }
+    expect(inv.changes?.["web-1"]?.map((c) => c.text)).toEqual([
+      "change 5",
+      "change 4",
+      "change 3",
+      "change 2",
+    ]);
+    const merged = mergeSshScan(inv, { hosts: [host("web-1", { port: 2222 })], knownHostsCount: 2 });
+    expect(merged.inventory.changes?.["web-1"]?.length).toBe(4);
+    expect(merged.inventory.changes?.["web-1"]?.[0].text).toBe("change 5");
+    const removed = removeHostFromInventory(merged.inventory, "web-1");
+    expect(removed.changes?.["web-1"]).toBeUndefined();
   });
 });

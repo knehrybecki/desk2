@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcription-accept-privacy"
+description = "Enables the transcription_accept_privacy command without any pre-configured scope."
+commands.allow = ["transcription_accept_privacy"]
+
+[[permission]]
+identifier = "deny-transcription-accept-privacy"
+description = "Denies the transcription_accept_privacy command without any pre-configured scope."
+commands.deny = ["transcription_accept_privacy"]

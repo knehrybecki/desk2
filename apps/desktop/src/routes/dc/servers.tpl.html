@@ -9,7 +9,7 @@
   </div>
   <div class="row wrap" style="gap: 8px">
     <button class="btn-ghost" onClick="{{mapWithClaude}}" disabled="{{mapDisabled}}" aria-label="Zmapuj z Claude">
-      <span class="av av--xs av--claude" aria-hidden="true" style="--av: 16px"></span>
+      <desk-avatar id="claude" size="16"></desk-avatar>
       {{mapLabel}}
     </button>
     <button class="btn-ghost" onClick="{{loadMapResult}}" disabled="{{mapResultDisabled}}" aria-label="Wczytaj wynik mapowania">
@@ -54,7 +54,7 @@
       </svg>
       <div class="dn-init-card">
         <div class="row" style="gap: 10px">
-          <span class="av av--xs av--claude" aria-hidden="true"></span>
+          <desk-avatar id="claude" size="xs"></desk-avatar>
           <span class="overline">Inicjalizacja infrastruktury</span>
         </div>
         <div class="stack" style="gap: 6px">
@@ -215,7 +215,7 @@
                   <div class="{{ev.rowCls}}" data-active="{{ev.active}}" data-pending="{{ev.pending}}">
                     <div class="between wrap" style="gap: 8px">
                       <div class="row wrap" style="gap: 7px">
-                        <span class="av av--xs av--{{ev.agent}}" aria-hidden="true"></span>
+                        <desk-avatar id="{{ev.agent}}" size="xs" waiting="{{ev.pending}}"></desk-avatar>
                         <b class="dn-small">{{ev.agentName}}</b>
                         <span class="muted">·</span>
                         <span class="mono dn-small">{{ev.session}}</span>
@@ -250,7 +250,7 @@
                     <sc-if value="{{ev.notPending}}" hint-placeholder-val="{{true}}">
                       <div class="between wrap" style="gap: 8px">
                         <span class="{{ev.statusCls}}">{{ev.statusText}}</span>
-                        <button class="dn-link" onClick="{{ev.openSession}}">Otwórz sesję</button>
+                        <sc-if value="{{ev.hasSession}}"><button class="dn-link" onClick="{{ev.openSession}}">Otwórz sesję</button></sc-if>
                       </div>
                     </sc-if>
 
@@ -276,7 +276,7 @@
               <div class="dn-agents">
                 <sc-for list="{{agents}}" as="a" hint-placeholder-count="6">
                   <div class="stack dn-agent">
-                    <div class="row"><span class="av av--sm av--{{a.id}}" aria-hidden="true"></span><b>{{a.name}}</b></div>
+                    <div class="row"><desk-avatar id="{{a.id}}" size="sm"></desk-avatar><b>{{a.name}}</b></div>
                     <sc-for list="{{a.rights}}" as="r" hint-placeholder-count="2">
                       <div class="between"><span class="muted">{{r.name}}</span><button class="switch" role="switch" aria-label="{{r.label}}" aria-checked="{{r.on}}" disabled="{{nativeOnly}}" onClick="{{r.toggle}}"></button></div>
                     </sc-for>
@@ -405,7 +405,7 @@
           </div>
           <div class="dn-meta-chips">
             <sc-for list="{{det.accessChips}}" as="ac" hint-placeholder-count="3">
-              <span class="badge"><span class="av av--xs av--{{ac.id}}" aria-hidden="true" style="--av: 15px"></span>{{ac.label}}</span>
+              <span class="badge"><desk-avatar id="{{ac.id}}" size="15"></desk-avatar>{{ac.label}}</span>
             </sc-for>
           </div>
         </div>
@@ -416,7 +416,7 @@
             <div class="list">
               <sc-for list="{{det.changes}}" as="ch" hint-placeholder-count="3">
                 <div class="dn-chg-row">
-                  <span class="av av--xs av--{{ch.authorId}}" aria-hidden="true"></span>
+                  <desk-avatar id="{{ch.authorId}}" size="xs"></desk-avatar>
                   <div class="grow stack" style="gap: 1px">
                     <span class="dn-small">{{ch.text}}</span>
                     <span class="muted" style="font-size: 11px">{{ch.authorName}} · <span class="mono">{{ch.time}}</span></span>

@@ -1,11 +1,24 @@
 //! Microphone capture and offline recognition have independent lifetimes.
 //! Releasing the key closes the input stream but must still deliver its final.
+pub mod engine;
+pub mod keys;
+pub mod live;
+mod diarize;
 mod mic;
+mod reverb_download;
+mod reverb_session;
 pub mod model;
+mod playback;
 pub mod shortcuts;
 mod stt;
+mod tools;
+mod system_audio;
+pub mod transcription;
+mod transcription_agent;
+mod transcription_flow;
 pub mod tts;
 mod vad;
+mod wake;
 
 use model::Model;
 use std::{
@@ -15,6 +28,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::Instant,
 };
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -22,9 +36,11 @@ use tauri::{AppHandle, Emitter, Manager};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MicOwner {
+    Chat,
     Call,
     Live,
     Hold,
+    Wake,
 }
 
 #[derive(Default)]
@@ -53,10 +69,20 @@ impl Controls {
         self.begin_with_owner(held, None).1
     }
 
+    #[cfg(test)]
     fn begin_with_owner(
         &mut self,
         held: bool,
         owner: Option<MicOwner>,
+    ) -> (Option<Session>, Session) {
+        self.begin_with_wake(held, owner, None)
+    }
+
+    fn begin_with_wake(
+        &mut self,
+        held: bool,
+        owner: Option<MicOwner>,
+        wake_word: Option<String>,
     ) -> (Option<Session>, Session) {
         let prev = self.current.take().map(|s| {
             s.running.store(false, Ordering::Release);
@@ -78,6 +104,8 @@ impl Controls {
             displaced: Arc::new(AtomicBool::new(false)),
             cancelled: self.cancelled.clone(),
             held,
+            wake: wake_word.map(|phrase| Arc::new(Mutex::new(wake::WakeGate::new(phrase)))),
+            started: Instant::now(),
         };
         self.current = Some(session.clone());
         (prev, session)
@@ -115,6 +143,8 @@ struct Session {
     displaced: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     held: bool,
+    wake: Option<Arc<Mutex<wake::WakeGate>>>,
+    started: Instant,
 }
 
 impl Session {
@@ -128,6 +158,11 @@ impl Session {
 
     fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn stale(&self, partial: bool) -> bool {
+        self.cancelled() || self.displaced()
+            || ((partial || self.wake.is_some()) && !self.running())
     }
 }
 
@@ -147,6 +182,12 @@ pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(tts::Tts::new(support, reverb));
     app.manage(Mic::default());
     app.manage(stt::Stt::new());
+    app.manage(engine::EngineHub::new(
+        std::sync::Arc::new(keys::OsKeychain),
+        support.to_path_buf(),
+    ));
+    app.manage(live::LiveHub::default());
+    transcription::setup(app, support);
     shortcuts::setup(app, support);
 }
 
@@ -156,6 +197,12 @@ fn error(app: &AppHandle, message: String) {
         "voice://error",
         serde_json::json!({ "message": message }),
     );
+}
+
+fn capture_error(app: &AppHandle, session: &Session, message: String) {
+    let _ = app.emit_to("main", "voice://error", serde_json::json!({
+        "message": message, "owner": session.owner, "captureId": session.id,
+    }));
 }
 
 /// `held`: the session is a hold-to-talk one (Fn or the shortcut kept down).
@@ -181,18 +228,31 @@ fn listening(
 }
 
 fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), String> {
+    start_with_wake(app, held, owner, None)
+}
+
+fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_word: Option<String>) -> Result<(), String> {
+    if transcription::is_active(app) {
+        return Err("Najpierw zakończ transkrypcję, aby użyć mikrofonu w innym trybie.".into());
+    }
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
     }
-    if controls.same_active(held, owner) {
+    if controls.same_active(held, owner) && controls.current.as_ref().is_some_and(|session| {
+        session.wake.as_ref().map(|gate| gate.lock().unwrap().phrase().to_string()) == wake_word
+    }) {
         return Ok(());
     }
     if !app.state::<Model>().installed() {
         return Err(tr!("Najpierw pobierz model Parakeet", "Download Parakeet first").into());
     }
-    let (prev, worker) = controls.begin_with_owner(held, owner);
+    // A background listener never steals a call/hold, including a start racing its ready event.
+    if owner == Some(MicOwner::Wake) && controls.current.as_ref().is_some_and(|s| s.owner != Some(MicOwner::Wake)) {
+        return Err("Mikrofon jest teraz używany przez rozmowę lub dyktowanie.".into());
+    }
+    let (prev, worker) = controls.begin_with_wake(held, owner, wake_word);
     let handle = app.clone();
     let thread_worker = worker.clone();
     let result = thread::Builder::new()
@@ -203,6 +263,7 @@ fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), Str
             let mic = handle.state::<Mic>();
             let mut controls = mic.0.lock().unwrap();
             if thread_worker.running() {
+                thread_worker.running.store(false, Ordering::Release);
                 controls.current = None;
                 listening(
                     &handle,
@@ -217,7 +278,7 @@ fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), Str
                 && !thread_worker.cancelled()
                 && !thread_worker.displaced()
             {
-                error(&handle, e);
+                capture_error(&handle, &thread_worker, e);
             }
         });
     if let Some(prev) = prev {
@@ -234,14 +295,7 @@ fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), Str
         controls.stop_session(false);
         return Err(e.to_string());
     }
-    listening(
-        app,
-        true,
-        held,
-        Some(worker.id),
-        worker.owner,
-        worker.hold_id,
-    );
+    // The capture thread emits listening=true only after permission and stream.play() succeed.
     Ok(())
 }
 
@@ -262,6 +316,7 @@ fn stop(app: &AppHandle, held_only: bool) {
 
 pub fn cancel(app: &AppHandle) {
     app.state::<tts::Tts>().stop();
+    transcription::cancel(app);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
     if let Some(session) = controls.cancel_session() {
@@ -277,12 +332,10 @@ pub fn cancel(app: &AppHandle) {
 }
 
 pub fn running(app: &AppHandle) -> bool {
-    app.state::<Mic>().0.lock().unwrap().current.is_some()
+    app.state::<Mic>().0.lock().unwrap().current.is_some() || transcription::is_active(app)
 }
 
-/// `language` and `wake_word` are accepted for the frontend's
-/// `VoiceStartOptions`; Parakeet v3 detects the language itself and the
-/// agent trigger is fixed to "Desk".
+/// Local recognition; wake capture publishes only commands addressed to the configured phrase.
 #[tauri::command]
 pub fn voice_start(
     app: AppHandle,
@@ -291,17 +344,31 @@ pub fn voice_start(
     wake_word: Option<String>,
     owner: Option<MicOwner>,
 ) -> Result<(), String> {
-    let _ = (language, wake_word);
+    let _ = language; // The current local recognizer detects language itself.
     if let Some(id) = model_id
         && id != model::MODEL_ID
     {
         return Err(format!("Nieznany model: {id}"));
     }
-    start(&app, false, owner)
+    let wake_word = if owner == Some(MicOwner::Wake) {
+        Some(wake::phrase(wake_word.as_deref())?)
+    } else { None };
+    start_with_wake(&app, false, owner, wake_word)
 }
 
 #[tauri::command]
-pub fn voice_stop(app: AppHandle) {
+pub fn voice_stop(app: AppHandle, owner: Option<MicOwner>, capture_id: Option<u64>) {
+    if owner.is_some() || capture_id.is_some() {
+        let mic = app.state::<Mic>();
+        let mut controls = mic.0.lock().unwrap();
+        if !controls.current.as_ref().is_some_and(|session| {
+            owner.is_none_or(|owner| session.owner == Some(owner)) && capture_id.is_none_or(|id| session.id == id)
+        }) { return; }
+        if let Some(session) = controls.stop_session(false) {
+            listening(&app, false, session.held, Some(session.id), session.owner, session.hold_id);
+        }
+        return;
+    }
     stop(&app, false);
 }
 
@@ -355,4 +422,17 @@ fn handover_displaces_previous_owner_and_tags_distinct_captures_and_holds() {
     assert!(prev.is_none());
     assert_ne!(hold2.id, hold1.id);
     assert_eq!(hold2.hold_id, Some(2));
+}
+
+#[test]
+fn stopping_wake_drops_pending_commands_but_hold_release_keeps_its_final() {
+    let mut controls = Controls::default();
+    let (_, wake) = controls.begin_with_wake(false, Some(MicOwner::Wake), Some("hej desk".into()));
+    assert!(!wake.stale(false));
+    controls.stop_session(false);
+    assert!(wake.stale(false));
+    let held = controls.begin(true);
+    controls.stop_session(true);
+    assert!(!held.stale(false));
+    assert!(held.stale(true));
 }

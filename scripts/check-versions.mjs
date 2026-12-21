@@ -39,10 +39,15 @@ const entries = jsonFiles.map((relPath) => {
   return { file: relPath, version: data.version };
 });
 
+entries.push({ file: 'apps/mobile/app.json', version: JSON.parse(fs.readFileSync(path.join(root, 'apps/mobile/app.json'), 'utf8')).expo.version });
+
 entries.push({
   file: "apps/desktop/src-tauri/Cargo.toml",
   version: readCargoVersion("apps/desktop/src-tauri/Cargo.toml"),
 });
+
+const mobile = JSON.parse(fs.readFileSync(path.join(root, "apps/mobile/app.json"), "utf8"));
+entries.push({ file: "apps/mobile/app.json expo.version", version: mobile.expo?.version });
 
 const unique = new Set(entries.map((e) => e.version));
 if (unique.size !== 1) {

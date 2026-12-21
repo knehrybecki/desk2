@@ -26,6 +26,14 @@ pub fn branch(work_tree: &Path) -> Option<String> {
     parse_head(&head)
 }
 
+/// Number of entries in `git status --porcelain=v1`, or `None` outside a git repository.
+pub fn dirty_count(work_tree: &Path) -> Option<u32> {
+    git_dir(work_tree)?;
+    let out = git(work_tree, &["status", "--porcelain=v1", "--untracked-files=all"]).ok()?;
+    let count = out.lines().filter(|l| !l.is_empty()).count();
+    u32::try_from(count).ok().or(Some(u32::MAX))
+}
+
 pub fn parse_head(head: &str) -> Option<String> {
     let head = head.trim();
     if let Some(r) = head.strip_prefix("ref:") {
@@ -194,5 +202,28 @@ mod tests {
         assert_eq!(branch(&main).as_deref(), Some("main"));
         assert_eq!(branch(&wt).as_deref(), Some("feature"));
         assert_eq!(branch(tmp.path()), None);
+    }
+
+    #[test]
+    fn reports_dirty_count_only_for_git_repos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        assert_eq!(dirty_count(d), None);
+
+        let run = |args: &[&str]| git(d, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a.txt"), "1").unwrap();
+        run(&["add", "."]);
+        run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "1"]);
+        assert_eq!(dirty_count(d), Some(0));
+
+        std::fs::write(d.join("a.txt"), "2").unwrap();
+        std::fs::write(d.join("b.txt"), "new").unwrap();
+        assert_eq!(dirty_count(d), Some(2));
+
+        std::fs::create_dir(d.join("new-files")).unwrap();
+        std::fs::write(d.join("new-files/c.txt"), "new").unwrap();
+        std::fs::write(d.join("new-files/d.txt"), "new").unwrap();
+        assert_eq!(dirty_count(d), Some(4));
     }
 }

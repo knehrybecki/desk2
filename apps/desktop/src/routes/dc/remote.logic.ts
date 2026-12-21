@@ -36,8 +36,6 @@ const REMOTE_ICONS = {
   server: 'M3 4h18v6H3zM3 14h18v6H3zM6 7h.01M6 17h.01',
   ssh: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 9l3 3-3 3m6 0h4',
   cloud: 'M6 19a5 5 0 0 1-1-9 7 7 0 0 1 13.5-.8A5 5 0 0 1 18 19Z',
-  slack: 'M5 9h15M4 15h15M10 4 8 20M16 4l-2 16',
-  telegram: 'M21 3 3 10l8 3 3 8zM11 13 21 3',
   mail: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM3 7l9 6 9-6'
 };
 
@@ -51,18 +49,11 @@ export class Component extends DCLogic {
     this.state = {
       now: Math.floor(Date.now() / 1000), terminalFlags: {},
       tab: 'start', decision: '', chat: false, gitStatus: false, output: [], strokes: 0,
-      machines: isBrowserPreview() ? [
-        {kind: 'local',name: 'Ten Mac',detail: 'lokalnie',connected: true},
-        {kind: 'server',name: 'Serwer Desk',detail: 'desk.mm.local · zdalny serwer Desk',connected: true},
-        {kind: 'ssh',name: 'Host SSH',host: 'gpu-box',detail: 'gpu-box · GPU',connected: false},
-        {kind: 'cloud',name: 'Maszyna w chmurze na worktree',detail: 'acme-crm · wt/oauth-fix',connected: false}
-      ] : [],
+      machines: [],
       channels: [
-        {kind: 'slack',name: 'Slack',detail: '(#dev)',on: false},
-        {kind: 'telegram',name: 'Telegram',detail: '',on: false},
         {kind: 'mail',name: 'E-mail',detail: '',on: false}
       ],
-      dialog: '', host: '', user: '', identity: 'id_ed25519', hostError: '', notice: '',
+      dialog: '', host: '', user: '', identity: '', hostError: '', notice: '',
       route: 'iroh', testStep: -1, pushOn: {ios: false, android: false},
       pushEvents: [['Agent czeka na zgodę',false],['Agent skończył pracę',false],['CI na czerwono',false],['Agent dzwoni',false],['Raport bota',false]],
       quiet: false, banner: false, delivery: ''
@@ -310,6 +301,7 @@ export class Component extends DCLogic {
       toggleGit: isBrowserPreview() ? set({gitStatus: !s.gitStatus}) : soon,
       busMessage: s.strokes ? 'Ostatni klawisz z Pixela: ' + s.output[s.output.length-1].key : 'Testy OAuth przeszły. Sprawdzam diff.',
       output: s.output, keys,
+      machinesEmpty: !s.machines.length,
       machines: s.machines.map((m,i) => ({
         ...m, icon: REMOTE_ICONS[m.kind], toggle: toggleItem('machines',i,'connected'),
         style: m.connected ? 'row caption t-emerald' : 'row caption muted',
@@ -335,8 +327,8 @@ export class Component extends DCLogic {
         try { await this.props.actions.revoke(target.id); notify(this.tr('Odłączono {name}.',{name: target.name})); }
         catch (e) { notify(String(e)); }
       },
-      openSSH: set({dialog: 'ssh',host: '',user: '',identity: 'id_ed25519',hostError: '',notice: ''}),
-      host: s.host,user: s.user,identity: s.identity,identities: ['id_ed25519','desk-work'],
+      openSSH: set({dialog: 'ssh',host: '',user: '',identity: '',hostError: '',notice: ''}),
+      host: s.host,user: s.user,identity: s.identity,identities: [],
       typeHost: field('host'),typeUser: field('user'),chooseIdentity: field('identity'),
       hostError: s.hostError,addHost: () => this.addHost(),
       localToast: s.notice, dismiss: set({notice: ''})

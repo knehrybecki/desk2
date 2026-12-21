@@ -1,0 +1,58 @@
+import type { ChatAgent, Layout, SessionInfo } from "@desk2/protocol";
+import { CHAT_MODELS, type ChatModelOption } from "./chatCatalog";
+import type { ChatStore, ThreadMeta } from "./chatStore";
+import {agentLabel} from "./chatChoices";
+
+export type TileView = "chat" | "term";
+
+const BUILTIN_CHAT = ["claude", "codex", "gemini", "opencode"];
+
+/** Catalog and custom agents whose chat runs over ACP (installed, outside the four built-ins). */
+let acpAgents = new Set<string>();
+export function setAcpAgents(agents: readonly { id: string; acp: boolean; installed: boolean }[]) {
+  acpAgents = new Set(agents.filter((a) => a.acp && a.installed && !BUILTIN_CHAT.includes(a.id)).map((a) => a.id));
+}
+/** True for an agent that chats through the generic ACP path rather than a built-in backend. */
+export const isGenericAcp = (agent?: string) => !!agent && acpAgents.has(agent);
+
+export function supportsTileChat(agent: string): agent is ChatAgent {
+  return BUILTIN_CHAT.includes(agent) || acpAgents.has(agent);
+}
+
+export const isAcp = (agent?: string) => agent === "gemini" || agent === "opencode" || isGenericAcp(agent);
+
+/** Resolve the view before open_session. A terminal login command must always get a PTY. */
+export function launchView(
+  agent: string, requested?: TileView, layout?: Partial<Layout> & { chatUi?: boolean; launchModes?: Record<string, string> },
+  hash = typeof window === "undefined" ? "" : window.location.hash,
+): TileView {
+  if (!supportsTileChat(agent) || layout?.chatUi === false) return "term";
+  const view = requested ?? new URLSearchParams(hash.split("?")[1]).get("view");
+  if (view === "term" || view === "chat") return view;
+  return layout?.launchModes?.[agent] === "chat" ? "chat" : "term";
+}
+
+/** ACP uses the selected agent's own model. Never substitute a catalog model from another CLI. */
+export function threadModel(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "acpModel" | "selectedModel">): ChatModelOption {
+  if(meta.selectedModel){const m=meta.selectedModel;return {...m,author:agentLabel(m.agent,m.program),short:agentLabel(m.agent,m.program),vendor:""};}
+  const agent = meta.tileAgent;
+  if (agent && isAcp(agent)) {
+    const name = agentLabel(agent);
+    return { agent, name, author: name, short: name, vendor: "", id: meta.acpModel ?? "" };
+  }
+  return CHAT_MODELS[meta.modelIdx] ?? CHAT_MODELS[0];
+}
+
+export function openTileChat(store: ChatStore, session: SessionInfo) {
+  const { agent, slug, path, sessionId } = session;
+  if (!supportsTileChat(agent) || session.view === "term") return;
+  const id = `tile:${slug}`;
+  if (store.get(id)) {
+    store.resumeTile(id, sessionId);
+    return;
+  }
+  store.create({
+    id, tile: slug, tileAgent: agent, account:session.account||undefined, cwd: path, projectPath: path, projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+    modelIdx: CHAT_MODELS.findIndex((model) => model.agent === agent), perm: "ask", sessionId: sessionId ?? undefined,
+  });
+}

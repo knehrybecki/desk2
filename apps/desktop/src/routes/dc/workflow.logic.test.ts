@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentBusMessage, Workflow } from "@desk2/protocol";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
@@ -8,6 +8,8 @@ import { makeTr } from "@/i18n/tpl";
 import { fromTemplate, TEMPLATES } from "../workflowModel";
 import { Component } from "./workflow.logic";
 import template from "./workflow.tpl.html?raw";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function screen(over: Record<string, unknown> = {}, lang: "pl" | "en" = "pl") {
   const wf: Workflow & { runState?: string } = fromTemplate(TEMPLATES[0], "/work/acme-crm", "acme-crm");
@@ -130,5 +132,32 @@ describe("Workflow screen (team view on real data)", () => {
     expect(html).toContain("Completed steps");
     expect(html).toContain("Agent Bus");
     expect(html).not.toContain("Uruchom workflow");
+  });
+});
+
+
+describe("native workflow option persistence", () => {
+  it("uses agent names rather than demonstration model versions in the picker", () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    const { vals } = screen();
+    expect(vals.saAgents.map((a: { label: string }) => a.label)).toEqual(["Claude Code", "Codex", "Gemini"]);
+  });
+
+  it("does not claim a saved policy before persistence or after a failed save", async () => {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    let finish!: () => void;
+    const patchLayout = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const toast = vi.fn();
+    const { vals } = screen({ layout: { autoCloseWorkers: false, nestLimit: 4 }, actions: { patchLayout }, toast });
+    const saving = vals.saToggleAutoClose();
+    expect(toast).not.toHaveBeenCalled();
+    finish();
+    await saving;
+    expect(patchLayout).toHaveBeenLastCalledWith({ autoCloseWorkers: true });
+    expect(toast).toHaveBeenCalledTimes(1);
+    toast.mockClear();
+    patchLayout.mockRejectedValueOnce(new Error("fixture save failure"));
+    await vals.saIncMax();
+    expect(toast).toHaveBeenCalledExactlyOnceWith("Error: fixture save failure");
   });
 });

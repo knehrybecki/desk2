@@ -48,6 +48,18 @@ fn right_click_bindings(list_keys: &str) -> String {
         .collect()
 }
 
+/// Snapshot used to rebuild a background terminal when its tab is shown again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneRestore {
+    pub ansi: String,
+    pub cursor_x: u16,
+    pub cursor_y: u16,
+    pub cols: u16,
+    pub rows: u16,
+    pub alternate: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
@@ -61,6 +73,69 @@ pub struct SessionInfo {
     pub account: String,
 }
 
+/// Pin the mirror to a particular launch, even if a slug gets reused.
+/// Only the selector and the relevant account root are read from tmux.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChatPane {
+    pub id: String,
+    pub pid: u32,
+    pub agent: String,
+    pub cwd: PathBuf,
+    pub created: i64,
+    pub selector: String,
+    pub root: PathBuf,
+}
+
+impl ChatPane {
+    fn accepts(&self, current: &str) -> bool {
+        match self.agent.as_str() {
+            "claude" => is_claude_process_name(current),
+            "codex" if current == "codex" || current.starts_with("codex-aarch64-") || current.starts_with("codex-x86_64-") => true,
+            "gemini" if current == "gemini" => true,
+            "agy" | "antigravity" => current == "agy",
+            // A bare node process is insufficient. Verify the pane's original
+            // launch shell is still running this CLI, before its exec of a login shell.
+            "codex" | "gemini" if current == "node" && !self.selector.is_empty() => {
+                let flag = if self.agent == "gemini" {
+                    format!("--session-id {}", self.selector)
+                } else {
+                    "tui.terminal_title=".into()
+                };
+                Command::new("ps").args(["-p", &self.pid.to_string(), "-o", "command=", "-ww"])
+                    .output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&flag))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A tile runs `agent; exec $SHELL -l` without job control. An agent that does
+/// not take the terminal's process group for itself (Codex does not) leaves the
+/// launch shell as tmux's current command while it runs. Then the agent is the
+/// shell's only direct child in the shell's own process group; a job started
+/// later from the interactive shell has its own group and tmux names it itself.
+pub(crate) fn foreground_name(pane_pid: u32, current: &str) -> String {
+    if !matches!(current.trim_start_matches('-'), "zsh" | "bash" | "sh" | "fish" | "dash" | "ksh" | "tcsh") {
+        return current.into();
+    }
+    let Ok(out) = Command::new("ps").args(["-A", "-o", "pid=,ppid=,pgid=,comm="]).output() else {
+        return current.into();
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let children: Vec<String> = text.lines().filter_map(|line| {
+        let mut f = line.split_whitespace();
+        let _pid = f.next()?;
+        let ppid: u32 = f.next()?.parse().ok()?;
+        let pgid: u32 = f.next()?.parse().ok()?;
+        let comm = f.collect::<Vec<_>>().join(" ");
+        (ppid == pane_pid && pgid == pane_pid).then(|| comm.rsplit('/').next().unwrap_or(&comm).to_string())
+    }).collect();
+    match children.as_slice() {
+        [one] => one.clone(),
+        _ => current.into(),
+    }
+}
+
 #[derive(Clone)]
 pub struct Tmux {
     conf: PathBuf,
@@ -69,6 +144,20 @@ pub struct Tmux {
     bin: PathBuf,
     /// Per-pane mutex so literal text + Enter (and single keys) never interleave.
     pane_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CallPane {
+    id: String,
+    identity: String,
+}
+
+pub(crate) struct CallFrame {
+    pub text: String,
+    pub visible_start: usize,
+    pub cursor: Option<usize>,
+    pub cursor_column: usize,
+    pub command: String,
 }
 
 /// The tmux to run: the one in PATH, else the one shipped inside desk (macOS
@@ -110,6 +199,14 @@ fn install_copy(bundled: &Path, support_dir: &Path) -> Option<PathBuf> {
 }
 
 impl Tmux {
+    #[cfg(all(test, unix))]
+    pub(crate) fn private_for_chat_test(dir: &Path) -> Self {
+        Self {
+            socket: format!("desk-tile-{}-{}", std::process::id(), rand::random::<u32>()),
+            ..Self::new(dir, "tmux".into()).unwrap()
+        }
+    }
+
     pub fn new(support_dir: &Path, bin: PathBuf) -> std::io::Result<Self> {
         let runtime = crate::env::runtime_dir(support_dir);
         std::fs::create_dir_all(&runtime)?;
@@ -216,6 +313,13 @@ impl Tmux {
             .is_ok()
     }
 
+    pub fn file_panel_base(&self, slug: &str) -> Option<String> {
+        self.run(&["show-options", "-qv", "-t", &format!("={slug}:"), "@desk_file_panel_base"])
+            .ok()
+            .map(|value| value.trim_end().to_string())
+            .filter(|value| !value.is_empty())
+    }
+
     /// Start `script` (see `agents::launch_script`) in a new detached session
     /// and tag it with the project path, agent, sub-session number and account.
     #[allow(clippy::too_many_arguments)]
@@ -248,11 +352,15 @@ impl Tmux {
             args.extend(["-e", e]);
         }
         args.extend([shell.as_str(), "-lc", script]);
+        let file_base = crate::file_panel::Baseline::capture(cwd);
         self.run(&args)?;
         if let Err(e) = self.tag(slug, &cwd_s, agent, instance, account) {
             // An untagged session would later be taken for another one.
             let _ = self.kill_session(slug);
             return Err(e);
+        }
+        if let Some(base) = file_base {
+            let _ = self.run(&["set-option", "-t", &format!("={slug}:"), "@desk_file_panel_base", &base]);
         }
         Ok(())
     }
@@ -340,6 +448,77 @@ impl Tmux {
         self.run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", &from])
     }
 
+    /// Full history plus the visible pane, with colours and cursor, so a tile
+    /// that was in the background can rebuild xterm without losing lines.
+    pub fn capture_restore(&self, slug: &str) -> Result<PaneRestore, String> {
+        let pane = self.pane_id(slug)?;
+        let meta = self.run(&[
+            "display-message",
+            "-p",
+            "-t",
+            &pane,
+            "#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{alternate_on}\t#{history_size}",
+        ])?;
+        let mut parts = meta.trim().split('\t');
+        let cursor_x = parts.next().unwrap_or("0").parse().unwrap_or(0);
+        let cursor_y = parts.next().unwrap_or("0").parse().unwrap_or(0);
+        let cols = parts.next().unwrap_or("80").parse().unwrap_or(80);
+        let rows = parts.next().unwrap_or("24").parse().unwrap_or(24);
+        let alternate = parts.next().unwrap_or("0") == "1";
+        let history: u32 = parts.next().unwrap_or("0").parse().unwrap_or(0);
+        let start = if history == 0 {
+            "0".to_string()
+        } else {
+            format!("-{}", history.min(10_000))
+        };
+        let ansi = if alternate {
+            let history_ansi = if history > 0 {
+                self.run(&[
+                    "capture-pane",
+                    "-p",
+                    "-e",
+                    "-J",
+                    "-t",
+                    &pane,
+                    "-S",
+                    &start,
+                    "-E",
+                    "-1",
+                ])
+                .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let screen = self.run(&["capture-pane", "-p", "-e", "-J", "-a", "-t", &pane])?;
+            if history_ansi.is_empty() {
+                screen
+            } else if screen.is_empty() {
+                history_ansi
+            } else {
+                format!("{history_ansi}\n{screen}")
+            }
+        } else {
+            self.run(&[
+                "capture-pane",
+                "-p",
+                "-e",
+                "-J",
+                "-t",
+                &pane,
+                "-S",
+                &start,
+            ])?
+        };
+        Ok(PaneRestore {
+            ansi,
+            cursor_x,
+            cursor_y,
+            cols,
+            rows,
+            alternate,
+        })
+    }
+
     /// Type `text` into the pinned pane literally, then Enter, serialized per pane.
     pub fn send_text(&self, slug: &str, text: &str) -> Result<(), String> {
         let pane = self.pane_id(slug)?;
@@ -349,27 +528,182 @@ impl Tmux {
         self.run(&["send-keys", "-t", &pane, "Enter"]).map(|_| ())
     }
 
-    /// Chat is an agent input surface, not a fallback shell. Unknown foreground
-    /// programs (including older Node wrappers) fail closed; use Terminal there.
-    fn ensure_chat_agent(&self, pane: &str) -> Result<(), String> {
-        let current = self.run(&["display-message", "-p", "-t", pane, "#{pane_current_command}"])?;
-        if !is_claude_process_name(current.trim()) {
+    pub(crate) fn chat_pane(&self, slug: &str, home: &Path) -> Result<ChatPane, String> {
+        let target = Self::pane_target(slug);
+        let info = self.run(&["display-message", "-p", "-t", &target,
+            "#{pane_id}\t#{pane_pid}\t#{@desk_agent}\t#{session_created}\t#{DESK_MIRROR_ID}\t#{CODEX_HOME}\t#{GEMINI_CLI_HOME}\t#{@desk_path}"])?;
+        let invalid = || "mirror-unavailable".to_string();
+        let fields: Vec<_> = info.trim_end_matches('\n').split('\t').collect();
+        let [id, pid, agent, created, selector, codex, gemini, cwd] = fields.as_slice() else { return Err(invalid()) };
+        if !id.strip_prefix('%').is_some_and(|s| s.parse::<u32>().is_ok()) {
+            return Err(invalid());
+        }
+        let root = match *agent {
+            "claude" | "" => PathBuf::new(),
+            "codex" => if codex.is_empty() { home.join(".codex") } else { PathBuf::from(codex) }.join("sessions"),
+            "gemini" => if gemini.is_empty() { home.to_owned() } else { PathBuf::from(gemini) }.join(".gemini/tmp"),
+            "agy" | "antigravity" => home.join(".gemini/antigravity-cli/brain"),
+            _ => return Err(invalid()),
+        };
+        Ok(ChatPane {
+            id: id.to_string(),
+            pid: pid.parse().map_err(|_| invalid())?,
+            agent: if agent.is_empty() { "claude".into() } else { agent.to_string() },
+            created: created.parse().map_err(|_| invalid())?,
+            selector: selector.to_string(),
+            cwd: PathBuf::from(cwd),
+            root,
+        })
+    }
+
+    /// The visible pane only. Scrollback can contain a previous approval.
+    pub(crate) fn chat_screen(&self, pane: &ChatPane) -> Result<(String, String), String> {
+        let result = self.run(&["display-message", "-p", "-t", &pane.id, "#{pane_pid}\t#{pane_title}",
+            ";", "capture-pane", "-p", "-J", "-t", &pane.id])?;
+        let (header, screen) = result.split_once('\n').ok_or("missing pane")?;
+        let (pid, title) = header.split_once('\t').ok_or("missing pane")?;
+        if pid != pane.pid.to_string() {
+            return Err("expired: pane changed".into());
+        }
+        Ok((title.to_owned(), screen.to_owned()))
+    }
+
+    fn ensure_chat_agent(&self, target: &ChatPane) -> Result<(), String> {
+        let current = self.run(&["display-message", "-p", "-t", &target.id, "#{pane_pid}\t#{pane_current_command}"])?;
+        if !current.trim().split_once('\t').is_some_and(|(pid, command)|
+            pid == target.pid.to_string() && target.accepts(&foreground_name(target.pid, command))) {
             return Err(tr!(
-                "Nie można potwierdzić, że Claude nadal działa w tym kafelku. Przejdź do Terminala.",
-                "Cannot confirm Claude is still running in this tile. Switch to Terminal."
+                "Nie można potwierdzić, że agent nadal działa w tym kafelku. Przejdź do Terminala.",
+                "Cannot confirm the agent is still running in this tile. Switch to Terminal."
             ).into());
         }
         Ok(())
     }
 
+    /// Submit a local Claude command only at the empty prompt in the pinned pane.
+    pub(crate) fn submit_chat_command(
+        &self,
+        target: &ChatPane,
+        command: &str,
+        check_idle: impl Fn() -> Result<(), String>,
+        confirmed: impl Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        let pane = target.id.as_str();
+        let capture = || self.run(&["capture-pane", "-p", "-J", "-t", pane, "-S", "-40"]);
+        let input = || -> Result<String, String> {
+            let row = self.run(&["display-message", "-p", "-t", pane, "#{cursor_y}"])?;
+            let row = row.trim().parse::<u16>().map_err(|_| "Invalid terminal cursor")?.to_string();
+            let line = self.run(&["capture-pane", "-p", "-J", "-t", pane, "-S", &row, "-E", &row])?;
+            Ok(line.trim_start().strip_prefix('❯').ok_or("Claude prompt is unavailable")?.trim().to_string())
+        };
+        let count_confirmations = |screen: &str| screen.lines().filter(|line| confirmed(line)).count();
+        let previous_results = std::cell::Cell::new(0);
+        self.paste_text_guarded(pane, command, |pasted| {
+            self.ensure_chat_agent(target)?;
+            check_idle()?;
+            if !pasted {
+                previous_results.set(count_confirmations(&capture()?));
+                if !input()?.is_empty() {
+                    return Err("Terminal musi pokazywać pusty wiersz poleceń agenta.".into());
+                }
+                return Ok(());
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                self.ensure_chat_agent(target)?;
+                check_idle()?;
+                if input().is_ok_and(|text| text == command) {
+                    return Ok(());
+                }
+                if std::time::Instant::now() >= deadline {
+                    return Err("Terminal nie potwierdził wpisania polecenia MCP.".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }, || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while std::time::Instant::now() < deadline {
+                self.ensure_chat_agent(target)?;
+                if count_confirmations(&capture()?) > previous_results.get() {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err("Terminal nie potwierdził zmiany MCP. Sprawdź stan w /mcp.".into())
+        })
+    }
+
     /// Paste `text` into the pinned pane as one bracketed paste (newlines stay
     /// inside the message), then Enter, serialized per pane.
-    pub fn paste_text(&self, slug: &str, text: &str) -> Result<(), String> {
+    pub(crate) fn paste_text(&self, target: &ChatPane, text: &str) -> Result<(), String> {
+        self.paste_text_checked(target, text, || Ok(()))
+    }
+
+    /// Check local-command availability under the same pane lock as paste/Enter.
+    pub(crate) fn paste_text_checked(&self, target: &ChatPane, text: &str, verify: impl Fn() -> Result<(), String>) -> Result<(), String> {
+        self.paste_text_guarded(&target.id, text, |_| {
+            self.ensure_chat_agent(target)?;
+            verify()
+        }, || Ok(()))
+    }
+
+    pub(crate) fn call_pane(&self, slug: &str) -> Result<CallPane, String> {
+        let target = Self::pane_target(slug);
+        let identity = self.run(&["display-message", "-p", "-t", &target, CALL_PANE_IDENTITY])?;
+        let identity = identity.trim();
+        let id = identity.split('/').nth(2).unwrap_or_default();
+        if !id.strip_prefix('%').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            return Err("Połączenie nie ma działającego panelu terminala.".into());
+        }
+        Ok(CallPane { id: id.into(), identity: identity.into() })
+    }
+
+    pub(crate) fn call_frame(&self, pane: &CallPane, history: u32) -> Result<CallFrame, String> {
+        let start = format!("-{history}");
+        let captured = self.run(&[
+            "display-message", "-p", "-t", &pane.id, CALL_PANE_FRAME, ";",
+            "capture-pane", "-p", "-t", &pane.id, "-S", &start,
+        ])?;
+        let changed = || "Panel połączenia zakończył się lub zmienił.".to_string();
+        let (header, text) = captured.split_once('\n').ok_or_else(changed)?;
+        let mut fields = header.split('\t');
+        if fields.next() != Some(&pane.identity) || fields.next() != Some("0") {
+            return Err(changed());
+        }
+        let command = fields.next().filter(|s| !s.is_empty()).ok_or_else(changed)?;
+        let pane_pid = pane.identity.rsplit('/').next().and_then(|p| p.parse().ok()).ok_or_else(changed)?;
+        let command = foreground_name(pane_pid, command);
+        let height: usize = fields.next().and_then(|s| s.parse().ok()).ok_or_else(changed)?;
+        let visible_start = text.lines().count().checked_sub(height).ok_or_else(changed)?;
+        let cursor_y = fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or_else(changed)?;
+        let cursor = (fields.next() == Some("1") && cursor_y < height).then(|| visible_start + cursor_y);
+        let cursor_column = fields.next().and_then(|s| s.parse().ok()).ok_or_else(changed)?;
+        Ok(CallFrame { text: text.into(), visible_start, cursor, cursor_column, command })
+    }
+
+    /// The verifier runs before paste and again after the application has
+    /// painted the draft. The last check must pass before Enter can be sent.
+    pub(crate) fn paste_call_text(
+        &self,
+        pane: &CallPane,
+        text: &str,
+        history: u32,
+        verify: impl Fn(CallFrame, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.paste_text_guarded(&pane.id, text, |pasted| verify(self.call_frame(pane, history)?, pasted), || Ok(()))
+    }
+
+    fn paste_text_guarded(
+        &self,
+        pane: &str,
+        text: &str,
+        check: impl Fn(bool) -> Result<(), String>,
+        submitted: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
         use std::io::Write;
-        let pane = self.pane_id(slug)?;
-        let lock = self.pane_lock(&pane);
+        let lock = self.pane_lock(pane);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.ensure_chat_agent(&pane)?;
+        check(false)?;
         let buffer = format!("desk-chat-{}", pane.trim_start_matches('%'));
         let mut child = self
             .command()
@@ -389,32 +723,40 @@ impl Tmux {
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
         }
-        if let Err(error) = self.ensure_chat_agent(&pane) {
+        if let Err(error) = check(false) {
             let _ = self.run(&["delete-buffer", "-b", &buffer]);
             return Err(error);
         }
-        self.run(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &pane])?;
+        self.run(&["paste-buffer", "-p", "-d", "-b", &buffer, "-t", pane])?;
         // Let the agent take the paste before Enter submits it.
         std::thread::sleep(std::time::Duration::from_millis(150));
-        self.ensure_chat_agent(&pane)?;
-        self.run(&["send-keys", "-t", &pane, "Enter"]).map(|_| ())
+        check(true)?;
+        self.run(&["send-keys", "-t", pane, "Enter"])?;
+        submitted()
     }
 
     /// Capture and answer the same immutable pane, serially with chat input.
-    pub fn answer_chat_permission(
+    pub(crate) fn answer_chat_permission(
         &self,
-        slug: &str,
+        target: &ChatPane,
         key: &str,
-        verify: impl FnOnce(&str) -> Result<(), String>,
+        verify: impl FnOnce(&str, &str) -> Result<(), String>,
     ) -> Result<(), String> {
-        let pane = self.pane_id(slug)?;
-        let lock = self.pane_lock(&pane);
+        let pane = target.id.as_str();
+        let lock = self.pane_lock(pane);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.ensure_chat_agent(&pane)?;
-        let screen = self.run(&["capture-pane", "-p", "-J", "-t", &pane, "-S", "-60"])?;
-        verify(&screen)?;
-        self.ensure_chat_agent(&pane)?;
-        self.run(&["send-keys", "-t", &pane, key]).map(|_| ())
+        self.ensure_chat_agent(target)?;
+        let (title, screen) = self.chat_screen(target)?;
+        verify(&title, &screen)?;
+        self.ensure_chat_agent(target)?;
+        self.run(&["send-keys", "-t", pane, key]).map(|_| ())
+    }
+
+    pub(crate) fn interrupt_chat(&self, target: &ChatPane) -> Result<(), String> {
+        let lock = self.pane_lock(&target.id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.ensure_chat_agent(target)?;
+        self.run(&["send-keys", "-t", &target.id, "Escape"]).map(|_| ())
     }
 
     /// One named tmux key (`Enter`, `Escape`, ...) sent to the pinned pane.
@@ -423,6 +765,45 @@ impl Tmux {
         let lock = self.pane_lock(&pane);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         self.run(&["send-keys", "-t", &pane, key]).map(|_| ())
+    }
+
+    /// Pid of the process the session's pane started (its shell).
+    pub fn pane_pid(&self, slug: &str) -> Option<u32> {
+        let pane = self.pane_id(slug).ok()?;
+        self.run(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]).ok()?.trim().parse().ok()
+    }
+
+    /// A client on another socket: tests never touch the real `desk` one.
+    #[cfg(test)]
+    pub fn with_socket(mut self, socket: &str) -> Self {
+        self.socket = socket.to_string();
+        self
+    }
+
+    /// kill-session detaches the PTY before its shell and command have
+    /// necessarily finished handling SIGHUP. Wait for the pane process group.
+    pub fn stop_for_chat(&self, slug: &str) -> Result<(), String> {
+        #[cfg(unix)]
+        let group = {
+            let target = Self::pane_target(slug);
+            let pid = self.run(&["display-message", "-p", "-t", &target, "#{pane_pid}"])?;
+            pid.trim().parse::<i32>().ok().filter(|pid| *pid > 1).ok_or("Invalid pane PID")?
+        };
+        self.kill_session(slug)?;
+        #[cfg(unix)]
+        {
+            let start = std::time::Instant::now();
+            loop {
+                // SAFETY: signal zero checks existence without sending a signal.
+                if unsafe { libc::kill(-group, 0) } < 0
+                    && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    break;
+                }
+                if start.elapsed().as_secs() >= 5 { return Err("Terminal did not exit".into()); }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+        Ok(())
     }
 
     pub fn kill_session(&self, slug: &str) -> Result<(), String> {
@@ -607,7 +988,7 @@ pub fn shell_quote(s: &str) -> String {
 /// The foreground command tmux reports for a running Claude Code. The native
 /// CLI names its process after its version (for example `2.1.353`), older
 /// installs show `claude`. A shell or any other program is not Claude.
-fn is_claude_process_name(name: &str) -> bool {
+pub(crate) fn is_claude_process_name(name: &str) -> bool {
     if name == "claude" {
         return true;
     }
@@ -615,8 +996,32 @@ fn is_claude_process_name(name: &str) -> bool {
     parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+const CALL_PANE_IDENTITY: &str = "#{pid}/#{session_id}/#{pane_id}/#{pane_pid}";
+const CALL_PANE_FRAME: &str = concat!(
+    "#{pid}/#{session_id}/#{pane_id}/#{pane_pid}\t#{pane_in_mode}\t#{pane_current_command}",
+    "\t#{pane_height}\t#{cursor_y}\t#{cursor_flag}\t#{cursor_x}",
+);
+
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn an_agent_in_the_launch_shells_group_is_the_foreground_program() {
+        use std::os::unix::process::CommandExt;
+        // Like a tile: the shell runs the agent in its own process group, without job control.
+        let mut shell = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 5; exit 0"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(super::foreground_name(shell.id(), "sh"), "sleep");
+        // Another program name is never replaced.
+        assert_eq!(super::foreground_name(shell.id(), "vim"), "vim");
+        let _ = shell.kill();
+        let _ = shell.wait();
+    }
+
     #[test]
     fn claude_process_names_include_the_native_version_title() {
         assert!(super::is_claude_process_name("claude"));
@@ -634,18 +1039,52 @@ mod tests {
         fs::write(&bin, r#"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 case "$*" in
+  *'#{pid}/'*'#{cursor_y}'*)
+    printf '11/$3/%%42/%s\t0\t%s\t1\t0\t1\t0\n' "$(cat pane-pid)" "$(cat foreground)"
+    cat screen
+    printf '%s\n' "$*" >> log
+    exit;;
+  *'#{pid}/'*) printf '11/$3/%%42/%s\n' "$(cat pane-pid)"; exit;;
   *'#{pane_id}'*) echo '%42'; exit;;
-  *'#{pane_current_command}'*) cat foreground; exit;;
+  *'#{pane_current_command}'*) printf '101\t'; cat foreground; exit;;
+  *'#{cursor_y}'*) echo 9; exit;;
 esac
 printf '%s\n' "$*" >> log
 case "$*" in
-  *'load-buffer'*) cat >/dev/null;;
-  *'paste-buffer'*) if test -f exit-on-paste; then echo zsh > foreground; fi;;
+  *'capture-pane'*'-E 9'*) cat input;;
+  *'capture-pane'*'-S -40'*) if test -f confirmation; then cat confirmation; fi;;
+  *'capture-pane'*) printf '101\tunit\n';;
+  *'load-buffer'*) cat >paste;;
+  *'paste-buffer'*)
+    if test -f exit-on-paste; then echo zsh > foreground; fi
+    if test -f input; then printf '❯ %s\n' "$(cat paste)" > input; fi;;
+  *'send-keys'*' Enter'*) printf 'Turned off MCP server "docs"\n' > confirmation;;
 esac
 "#).unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(dir.path().join("pane-pid"), "21").unwrap();
+        fs::write(dir.path().join("screen"), "\n").unwrap();
         let tmux = Tmux::new(dir.path(), bin).unwrap();
         (dir, tmux)
+    }
+
+    #[cfg(unix)]
+    fn chat_target(agent: &str) -> ChatPane {
+        ChatPane { id: "%42".into(), pid: 101, agent: agent.into(), ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configuration_paste_refuses_before_input_and_submits_once_when_idle() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        assert!(tmux.paste_text_checked(&chat_target("claude"), "/model sonnet", || Err("mirror_busy".into())).is_err());
+        assert!(!dir.path().join("log").exists(), "busy means no buffer, paste or Enter");
+        tmux.paste_text_checked(&chat_target("claude"), "/effort max", || Ok(())).unwrap();
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(log.lines().filter(|l| l.contains("paste-buffer")).count(), 1);
+        assert_eq!(log.lines().filter(|l| l.contains("send-keys") && l.ends_with("Enter")).count(), 1);
+        assert!(log.lines().all(|l| !l.contains("paste-buffer") || l.ends_with("-t %42")));
     }
 
     #[cfg(unix)]
@@ -653,7 +1092,7 @@ esac
     fn chat_paste_refuses_a_finished_agent_before_any_terminal_input() {
         let (dir, tmux) = chat_fixture();
         std::fs::write(dir.path().join("foreground"), "zsh\n").unwrap();
-        assert!(tmux.paste_text("unit", "hello from chat").is_err());
+        assert!(tmux.paste_text(&chat_target("claude"), "hello from chat").is_err());
         assert!(!dir.path().join("log").exists());
     }
 
@@ -663,7 +1102,7 @@ esac
         let (dir, tmux) = chat_fixture();
         std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
         std::fs::write(dir.path().join("exit-on-paste"), "").unwrap();
-        assert!(tmux.paste_text("unit", "hello from chat").is_err());
+        assert!(tmux.paste_text(&chat_target("claude"), "hello from chat").is_err());
         let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
         assert!(log.contains("paste-buffer"));
         assert!(!log.contains("send-keys"), "an exited CLI must not submit to its shell");
@@ -674,7 +1113,7 @@ esac
     fn chat_permission_never_sends_a_key_when_verification_fails() {
         let (dir, tmux) = chat_fixture();
         std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
-        let result = tmux.answer_chat_permission("unit", "Enter", |_| Err("expired".into()));
+        let result = tmux.answer_chat_permission(&chat_target("claude"), "Enter", |_, _| Err("expired".into()));
         assert_eq!(result, Err("expired".into()));
         let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
         assert!(log.contains("capture-pane"));
@@ -683,10 +1122,113 @@ esac
 
     #[cfg(unix)]
     #[test]
+    fn chat_paste_submits_to_codex_with_the_attachment_path() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "codex\n").unwrap();
+        let message = crate::mirror::compose("check", &["/p/my file".into()]);
+        tmux.paste_text(&chat_target("codex"), &message).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("paste")).unwrap(), "check \"/p/my file\"");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_voice_paste_never_submits_if_approval_appears_during_paste() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        let checks = std::cell::Cell::new(0);
+        let pane = tmux.call_pane("unit").unwrap();
+        let result = tmux.paste_call_text(&pane, "continue our conversation", 0, |_, _| {
+            checks.set(checks.get() + 1);
+            if checks.get() >= 3 { Err("approval required".into()) } else { Ok(()) }
+        });
+        assert_eq!(result, Err("approval required".into()));
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert!(log.contains("paste-buffer"));
+        assert!(!log.contains("send-keys"), "voice must never press Enter on an approval");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_voice_paste_refuses_before_input_and_checks_the_pinned_pane() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        let pane = tmux.call_pane("unit").unwrap();
+        let result = tmux.paste_call_text(&pane, "hello", 0, |_, _| Err("session changed".into()));
+        assert_eq!(result, Err("session changed".into()));
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert!(log.contains("capture-pane -p -t %42"));
+        assert!(!log.contains("load-buffer"));
+        assert!(!log.contains("paste-buffer"));
+        assert!(!log.contains("send-keys"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn call_paste_refuses_a_replaced_pane_even_if_the_slug_and_agent_are_the_same() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "codex\n").unwrap();
+        let pane = tmux.call_pane("unit").unwrap();
+        std::fs::write(dir.path().join("pane-pid"), "22").unwrap();
+        assert!(tmux.paste_call_text(&pane, "hello", 0, |_, _| Ok(())).is_err());
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert!(!log.contains("load-buffer"));
+        assert!(!log.contains("send-keys"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn call_reply_stays_in_the_originating_pane_after_switching_windows() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let socket = format!("desk-call-test-{}", std::process::id());
+        let tmux = Tmux { socket, ..Tmux::new(dir.path(), "tmux".into()).unwrap() };
+        struct OwnedServer<'a>(&'a Tmux);
+        impl Drop for OwnedServer<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.run(&["kill-server"]);
+            }
+        }
+        let _server = OwnedServer(&tmux);
+        tmux.run(&["new-session", "-d", "-s", "caller", "/bin/sh", "-c",
+            "read -r reply; printf 'Call reply: %s\\n' \"$reply\"; sleep 10"]).unwrap();
+        let pane = tmux.call_pane("caller").unwrap();
+        tmux.run(&["new-window", "-t", "=caller:", "/bin/sleep", "10"]).unwrap();
+        let other = tmux.call_pane("caller").unwrap();
+        assert_ne!(pane, other);
+
+        tmux.paste_call_text(&pane, "same session", 0, |_, _| Ok(())).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !tmux.call_frame(&pane, 0).unwrap().text.contains("Call reply: same session") {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!tmux.call_frame(&other, 0).unwrap().text.contains("same session"));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn chat_paste_submits_once_to_a_confirmed_claude_process() {
         let (dir, tmux) = chat_fixture();
         std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
-        tmux.paste_text("unit", "hello from chat").unwrap();
+        tmux.paste_text(&chat_target("claude"), "hello from chat").unwrap();
+        let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.contains("send-keys") && line.ends_with("Enter")).count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn chat_mcp_command_checks_the_prompt_and_waits_for_confirmation() {
+        let (dir, tmux) = chat_fixture();
+        std::fs::write(dir.path().join("foreground"), "claude\n").unwrap();
+        std::fs::write(dir.path().join("input"), "❯ unfinished draft\n").unwrap();
+        let submit = || tmux.submit_chat_command(&chat_target("claude"), "/mcp disable docs", || Ok(()),
+            |line| line == "Turned off MCP server \"docs\"");
+        assert!(submit().is_err());
+        assert!(!std::fs::read_to_string(dir.path().join("log")).unwrap().contains("send-keys"));
+        std::fs::write(dir.path().join("input"), "❯ \n").unwrap();
+        submit().unwrap();
         let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
         assert_eq!(log.lines().filter(|line| line.contains("send-keys") && line.ends_with("Enter")).count(), 1);
     }
@@ -1004,6 +1546,14 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
             ..Tmux::new(tmp.path(), "tmux".into()).unwrap()
         };
         let dir = tmp.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let result = Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            assert!(result.status.success());
+            String::from_utf8(result.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q"]);
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Base", "--allow-empty"]);
+        let start = git(&["rev-parse", "HEAD"]);
         let slug = session_slug(&dir, "codex", 1);
         t.new_session(&slug, &dir, "sleep 60", &[], "codex", 1, "codex-work")
             .unwrap();
@@ -1015,6 +1565,9 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
             account: "codex-work".into(),
         };
         assert_eq!(t.list_sessions(), vec![want.clone()]);
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "Next", "--allow-empty"]);
+        let file_base: serde_json::Value = serde_json::from_str(&t.file_panel_base(&slug).unwrap()).unwrap();
+        assert_eq!(file_base["commit"], start);
 
         for k in ["@desk_path", "@desk_agent", "@desk_instance"] {
             t.run(&["set-option", "-u", "-t", &format!("={slug}:"), k])
@@ -1105,6 +1658,36 @@ bind-key -T root M-MouseDown3Status        display-menu -O -T y
         t.send_key(&io_slug, "Enter").unwrap();
         wait_for("AFTER_ENTER");
 
+        let restored = t.capture_restore(&io_slug).unwrap();
+        assert!(
+            restored.ansi.contains("ready") && restored.ansi.contains("AFTER_ENTER"),
+            "restore must keep history, got {:?}",
+            restored.ansi
+        );
+        assert!(restored.cols > 0 && restored.rows > 0);
+
         let _ = t.run(&["kill-server"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn capture_restore_rejects_an_invalid_pane() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tmux");
+        fs::write(
+            &bin,
+            r#"#!/bin/sh
+    cd "$(dirname "$0")" || exit 1
+    shift 5
+    if [ "$1" = display-message ]; then echo 'not-a-pane'; exit; fi
+    printf '%s\n' "$*" >> log
+    "#,
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let t = Tmux::new(dir.path(), bin).unwrap();
+        assert!(t.capture_restore("unit").is_err());
+        assert!(!dir.path().join("log").exists());
     }
 }

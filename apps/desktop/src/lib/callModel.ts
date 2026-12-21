@@ -12,6 +12,7 @@ export interface CallLine {
 }
 
 export interface CallState {
+  error: string | null;
   phase: CallPhase;
   call: IncomingCallEvent | null;
   chatId: string | null;
@@ -30,6 +31,7 @@ export interface CallState {
 }
 
 export type CallAction =
+  | { type: "error"; message: string | null }
   | { type: "incoming"; call: IncomingCallEvent; at: number }
   | { type: "start_live"; call: IncomingCallEvent; chatId: string; at: number }
   | { type: "answer"; chatId: string; at: number }
@@ -48,6 +50,7 @@ export type CallAction =
   | { type: "tick"; at: number };
 
 export const initialCallState = (): CallState => ({
+  error: null,
   phase: "idle",
   call: null,
   chatId: null,
@@ -65,6 +68,7 @@ export const initialCallState = (): CallState => ({
 
 export function callReducer(state: CallState, action: CallAction): CallState {
   switch (action.type) {
+    case "error": return { ...state, error: action.message };
     case "incoming":
       // Do not hijack an already ringing or active call.
       if (state.phase === "ringing" || state.phase === "active") return state;
@@ -382,7 +386,7 @@ export const DEFAULT_SIMULATED_CALL: IncomingCallEvent = {
   agent: "claude",
   title: "Claude dzwoni",
   subtitle: "acme-crm · lider · konto #1",
-  reason: "Cześć Adam, tu Claude z acme-crm. Testy webhooków są zielone, została migracja bazy na stagingu. Zatwierdzasz?",
+  reason: "Cześć, tu Claude z acme-crm. Testy webhooków są zielone, została migracja bazy na stagingu. Zatwierdzasz?",
   initialPrompt: null,
 };
 

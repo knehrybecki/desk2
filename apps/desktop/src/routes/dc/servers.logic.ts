@@ -1,6 +1,7 @@
 // @ts-nocheck -- logic ported from Serwery.dc.html (mockup runtime contract); real SSH inventory comes from props (routes/servers.tsx, serversModel.ts).
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
+import { dataPl } from "@/i18n/data";
 import { DCLogic } from "@/dc/logic";
 import {
   ALL_SERVICE_KINDS,
@@ -13,6 +14,7 @@ import {
   hostSubtitle,
   inferHostIcon,
   layoutTopology,
+  recordHostChange,
   removeHostFromInventory,
   removeServiceFromHost,
   seedTouchFeed,
@@ -46,7 +48,7 @@ const AUTHOR_NAMES = {
   codex: "Codex",
   gemini: "Gemini",
   shell: "Shell",
-  adam: "Adam",
+  adam: "Właściciel",
 };
 
 function isCalm() {
@@ -80,6 +82,7 @@ export class Component extends DCLogic {
     this.feedIntervalId = null;
     this.feedSeq = 1;
     this.seededForCount = -1;
+    this.latestActivity = props.activity;
     const hosts = props.inventory?.hosts || [];
     this.state = {
       selected: hosts[0]?.alias || "mac",
@@ -87,14 +90,13 @@ export class Component extends DCLogic {
       tagFilter: "all",
       detTab: "map",
       leftTab: "feed",
-      feed: seedTouchFeed(hosts),
-      feedLive: isBrowserPreview() && !isCalm(),
+      feed: isBrowserPreview() ? seedTouchFeed(hosts) : this.nativeFeed(props.activity),
+      feedLive: !isBrowserPreview() || !isCalm(),
       feedTypeFilter: "all",
       feedHostFilter: "all",
       selectedFeedId: "",
       expandedDiffs: {},
       accessMap: {},
-      changesMap: {},
       headMenuOpen: false,
       nodeMenuOpen: false,
       forceEmpty: false,
@@ -107,6 +109,17 @@ export class Component extends DCLogic {
       formError: "",
     };
     if (hosts.length > 0) this.seededForCount = hosts.length;
+  }
+
+  nativeFeed(events = []) {
+    const kinds = { saved: "srv.activity.saved", removed: "srv.activity.removed",
+      scanned: "srv.activity.scanned", prepared: "srv.activity.prepared", mapped: "srv.activity.mapped" };
+    return events.filter(ev => kinds[ev.kind]).map(ev => ({
+      id: ev.id, agent: "shell", agentName: "Desk", session: "", project: "",
+      hostId: ev.host || "mac", type: ["saved", "removed", "mapped"].includes(ev.kind) ? "change" : "read",
+      text: this.tr(dataPl[kinds[ev.kind]], { n: ev.count }), answer: "",
+      time: new Date(ev.tsMs).toLocaleString(), pending: false, decision: "", diffLines: [], fresh: false,
+    }));
   }
 
   componentDidMount() {
@@ -122,12 +135,16 @@ export class Component extends DCLogic {
   }
 
   componentDidUpdate() {
+    if (!isBrowserPreview() && this.latestActivity !== this.props.activity) {
+      this.latestActivity = this.props.activity;
+      if (this.state.feedLive) this.setState({ feed: this.nativeFeed(this.props.activity) });
+    }
     const hosts = this.props.inventory?.hosts || [];
     if (this.seededForCount <= 0 && hosts.length > 0) {
       this.seededForCount = hosts.length;
       this.setState((s) => ({
         selected: s.selected === "mac" || !hosts.some((h) => h.alias === s.selected) ? hosts[0].alias : s.selected,
-        feed: s.feed.length ? s.feed : seedTouchFeed(hosts),
+        feed: isBrowserPreview() && !s.feed.length ? seedTouchFeed(hosts) : s.feed,
       }));
     } else if (this.state.selected !== "mac" && hosts.length > 0 && !hosts.some((h) => h.alias === this.state.selected)) {
       this.setState({ selected: hosts[0].alias });
@@ -170,13 +187,8 @@ export class Component extends DCLogic {
     return this.tr("{n} sesji", { n });
   }
 
-  recordChange(alias, text) {
-    this.setState((s) => ({
-      changesMap: {
-        ...s.changesMap,
-        [alias]: [{ authorId: "adam", text, time: nowHHMM() }, ...(s.changesMap[alias] || [])].slice(0, 4),
-      },
-    }));
+  withChange(inv, alias, text) {
+    return recordHostChange(inv, alias, text, new Date().toISOString(), isBrowserPreview() ? "adam" : "owner");
   }
 
   copyText(text) {
@@ -229,7 +241,7 @@ export class Component extends DCLogic {
     try {
       const next = await this.props.actions.loadMapResult(host.alias);
       if (next) {
-        this.recordChange(host.alias, this.tr("Wczytano wynik mapowania"));
+        await this.saveInventory(this.withChange(next, host.alias, this.tr("Wczytano wynik mapowania")));
       }
     } catch (e) {
       this.props.toast(this.tr("Błąd: {e}", { e: String(e) }));
@@ -239,11 +251,14 @@ export class Component extends DCLogic {
   }
 
   resolveFeedDecision(ev, decision) {
+    if (!isBrowserPreview()) return;
     const approved = decision === "approved";
     this.setState((s) => ({
       feed: s.feed.map((x) => (x.id === ev.id ? { ...x, pending: false, decision } : x)),
     }));
-    this.recordChange(ev.hostId, approved ? this.tr("Zatwierdzono: {text}", { text: ev.text }) : this.tr("Odrzucono: {text}", { text: ev.text }));
+    const inv = this.props.inventory || { hosts: [], knownHostsCount: 0, changes: {} };
+    const text = approved ? this.tr("Zatwierdzono: {text}", { text: ev.text }) : this.tr("Odrzucono: {text}", { text: ev.text });
+    void this.saveInventory(this.withChange(inv, ev.hostId, text));
     this.props.toast(
       approved
         ? this.tr("Zatwierdzono zmianę na {host}.", { host: ev.hostId })
@@ -264,8 +279,10 @@ export class Component extends DCLogic {
     const sessionsByHost = {};
     s.feed.forEach((ev) => {
       if (ev.pending) pendingByHost[ev.hostId] = (pendingByHost[ev.hostId] || 0) + 1;
-      if (!sessionsByHost[ev.hostId]) sessionsByHost[ev.hostId] = new Set();
-      sessionsByHost[ev.hostId].add(ev.session);
+      if (ev.session) {
+        if (!sessionsByHost[ev.hostId]) sessionsByHost[ev.hostId] = new Set();
+        sessionsByHost[ev.hostId].add(ev.session);
+      }
     });
 
     const nodes = topo.nodes.map((n) => {
@@ -284,7 +301,7 @@ export class Component extends DCLogic {
         hasBadges: hasPending || hasSessions,
         pendingText: this.pluralChanges(pendCount),
         sessionText: this.pluralSessions(sessCount),
-        dot: hasPending ? "dot--amber" : "dot--emerald",
+        dot: hasPending ? "dot--amber" : isBrowserPreview() ? "dot--emerald" : "",
         icon: ICONS[n.icon] || ICONS.server,
         title: n.title,
         subtitle: n.subtitle,
@@ -300,7 +317,7 @@ export class Component extends DCLogic {
       return {
         id: e.id,
         path: e.path,
-        cls: e.dashed && !isCalm() ? "dn-wire edge edge-flow" : "dn-wire edge",
+        cls: isBrowserPreview() && e.dashed && !isCalm() ? "dn-wire edge edge-flow" : "dn-wire edge",
         color: edgeColor,
         weight: s.highlightEdge === e.id ? 3.2 : highlighted ? 2.6 : 1.9,
         opacity: highlighted ? 1 : 0.72,
@@ -329,10 +346,10 @@ export class Component extends DCLogic {
         }
       });
     }
-    if (isBrowserPreview()) accessChips.push({ id: "adam", label: this.tr("Adam (klucz)") });
+    if (isBrowserPreview()) accessChips.push({ id: "adam", label: this.tr("Właściciel (klucz)") });
 
     const selPending = selectedHost ? pendingByHost[selectedHost.alias] || 0 : 0;
-    const changes = selectedHost ? s.changesMap[selectedHost.alias] || [] : [];
+    const changes = selectedHost ? (inv.changes && inv.changes[selectedHost.alias]) || [] : [];
 
     const det = {
       isRemote,
@@ -340,9 +357,9 @@ export class Component extends DCLogic {
       title: selectedHost ? selectedHost.alias : this.tr("Ten Mac"),
       subtitle: selectedHost ? hostSubtitle(selectedHost) : "~/.ssh/config",
       icon: selectedHost ? ICONS[inferHostIcon(selectedHost)] || ICONS.server : ICONS.mac,
-      dot: selPending > 0 ? "dot--amber" : "dot--emerald",
-      statusCls: selPending > 0 ? "badge badge--amber" : "badge badge--emerald",
-      statusText: selPending > 0 ? this.pluralChanges(selPending) : isRemote ? "SSH" : this.tr("Lokalnie"),
+      dot: selPending > 0 ? "dot--amber" : isBrowserPreview() ? "dot--emerald" : "",
+      statusCls: selPending > 0 ? "badge badge--amber" : isBrowserPreview() ? "badge badge--emerald" : "badge",
+      statusText: selPending > 0 ? this.pluralChanges(selPending) : isRemote ? (isBrowserPreview() ? "SSH" : this.tr(nativePl["native.configured"])) : this.tr("Lokalnie"),
       hostName: selectedHost?.hostName || "—",
       user: selectedHost?.user || "—",
       port: selectedHost ? String(selectedHost.port) : "—",
@@ -358,8 +375,7 @@ export class Component extends DCLogic {
             on: selectedHost.tags.includes(tg),
             cls: tagBadgeClass(tg),
             toggle: () => {
-              const next = updateHostTags(inv, selectedHost.alias, tg);
-              this.recordChange(selectedHost.alias, this.tr("Zmieniono tag {tag}", { tag: tg }));
+              const next = this.withChange(updateHostTags(inv, selectedHost.alias, tg), selectedHost.alias, this.tr("Zmieniono tag {tag}", { tag: tg }));
               void this.saveInventory(next);
             },
           }))
@@ -378,8 +394,7 @@ export class Component extends DCLogic {
         removeAria: this.tr("Usuń usługę {name}", { name: svc.name }),
         remove: () => {
           if (!selectedHost) return;
-          const next = removeServiceFromHost(inv, selectedHost.alias, idx);
-          this.recordChange(selectedHost.alias, this.tr("Usunięto usługę: {name}", { name: svc.name }));
+          const next = this.withChange(removeServiceFromHost(inv, selectedHost.alias, idx), selectedHost.alias, this.tr("Usunięto usługę: {name}", { name: svc.name }));
           void this.saveInventory(next, this.tr("Usunięto usługę {name}.", { name: svc.name }));
         },
       })),
@@ -394,7 +409,7 @@ export class Component extends DCLogic {
       noChanges: changes.length === 0,
       changes: changes.map((ch) => ({
         authorId: ch.authorId,
-        authorName: (!isBrowserPreview() && ch.authorId === "adam" ? this.tr("Ty") : AUTHOR_NAMES[ch.authorId]) || ch.authorId,
+        authorName: !isBrowserPreview() && (ch.authorId === "owner" || ch.authorId === "adam") ? this.tr("Ty") : this.tr(AUTHOR_NAMES[ch.authorId] || ch.authorId),
         text: ch.text,
         time: ch.time,
       })),
@@ -451,6 +466,7 @@ export class Component extends DCLogic {
         answer: ev.answer,
         pending: ev.pending,
         notPending: !ev.pending,
+        hasSession: !!ev.session,
         statusText,
         statusCls,
         active: s.selectedFeedId === ev.id,
@@ -537,7 +553,7 @@ export class Component extends DCLogic {
     return {
       isEmpty,
       showWorkspace: !isEmpty,
-      headDotCls: isEmpty ? "dot" : "dot dot--emerald live-dot",
+      headDotCls: isEmpty || !isBrowserPreview() ? "dot" : "dot dot--emerald live-dot",
       headStatus: isEmpty
         ? this.tr("Brak hostów w ~/.ssh/config")
         : `${this.pluralHosts(hosts.length)}, ${this.pluralServices(totalSvc)} · ${knownHostsLabel}`,
@@ -598,9 +614,9 @@ export class Component extends DCLogic {
       feedTotal: String(s.feed.length),
       hasPendingChanges: pendingTotal > 0,
       pendingCountLabel: this.tr("{n} do decyzji", { n: pendingTotal }),
-      feedLiveNote: isCalm() ? this.tr("Tryb statyczny") : s.feedLive ? this.tr("Na żywo · stan lokalny") : this.tr("Wstrzymano"),
+      feedLiveNote: s.feedLive ? this.tr(isBrowserPreview() ? "Na żywo · stan lokalny" : dataPl["srv.activity.live"]) : this.tr("Wstrzymano"),
       feedLiveBtn: s.feedLive ? this.tr("Wstrzymaj") : this.tr("Wznów"),
-      toggleFeedLive: () => this.setState((st) => ({ feedLive: !st.feedLive })),
+      toggleFeedLive: () => this.setState((st) => ({ feedLive: !st.feedLive, ...(!isBrowserPreview() && !st.feedLive ? { feed: this.nativeFeed(this.props.activity) } : {}) })),
       feedTypeFilters: [
         { id: "all", label: this.tr("Wszystko") },
         { id: "read", label: this.tr("Odczyt") },
@@ -616,7 +632,7 @@ export class Component extends DCLogic {
       onFeedHostFilter: (e) => this.setState({ feedHostFilter: e.target.value }),
       hasFeedItems: feedItems.length > 0,
       noFeedItems: feedItems.length === 0,
-      feedEmptyText: this.tr(isBrowserPreview() ? "Brak zdarzeń dla wybranych filtrów." : nativePl["native.activity"]),
+      feedEmptyText: this.tr(isBrowserPreview() ? "Brak zdarzeń dla wybranych filtrów." : this.props.activityError ? dataPl["srv.activity.error"] : nativePl["native.activity"]),
       nativeOnly: !isBrowserPreview(), nativeUnavailable: this.tr(nativePl["native.unavailable"]),
       feedItems,
       accessAllowed: isRemote,
@@ -692,8 +708,7 @@ export class Component extends DCLogic {
           tags: s.form.tags,
           services: [],
         };
-        const next = addHostToInventory(inv, newHost);
-        this.recordChange(alias, this.tr("Dodano serwer z poziomu Desk"));
+        const next = this.withChange(addHostToInventory(inv, newHost), alias, this.tr("Dodano serwer z poziomu Desk"));
         this.setState({ dlg: null, selected: alias, forceEmpty: false, formError: "" });
         void this.saveInventory(next, this.tr("Dodano serwer {alias}.", { alias }));
       },
@@ -714,13 +729,16 @@ export class Component extends DCLogic {
         }
         const parsedPort = parseInt(s.svcForm.port, 10);
         const port = Number.isFinite(parsedPort) && parsedPort >= 0 && parsedPort <= 65535 ? parsedPort : 0;
-        const next = addServiceToHost(inv, selectedHost.alias, {
-          name,
-          port,
-          kind: s.svcForm.kind,
-          deployPath: s.svcForm.deployPath.trim() || null,
-        });
-        this.recordChange(selectedHost.alias, this.tr("Dodano usługę: {name}", { name }));
+        const next = this.withChange(
+          addServiceToHost(inv, selectedHost.alias, {
+            name,
+            port,
+            kind: s.svcForm.kind,
+            deployPath: s.svcForm.deployPath.trim() || null,
+          }),
+          selectedHost.alias,
+          this.tr("Dodano usługę: {name}", { name }),
+        );
         this.setState({ dlg: null, formError: "" });
         void this.saveInventory(next, this.tr("Dodano usługę {name}.", { name }));
       },

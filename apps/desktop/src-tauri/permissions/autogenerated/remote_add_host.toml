@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-add-host"
+description = "Enables the remote_add_host command without any pre-configured scope."
+commands.allow = ["remote_add_host"]
+
+[[permission]]
+identifier = "deny-remote-add-host"
+description = "Denies the remote_add_host command without any pre-configured scope."
+commands.deny = ["remote_add_host"]

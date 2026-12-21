@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-worker-test"
+description = "Enables the local_worker_test command without any pre-configured scope."
+commands.allow = ["local_worker_test"]
+
+[[permission]]
+identifier = "deny-local-worker-test"
+description = "Denies the local_worker_test command without any pre-configured scope."
+commands.deny = ["local_worker_test"]

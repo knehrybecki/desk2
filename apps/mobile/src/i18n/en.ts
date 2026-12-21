@@ -40,12 +40,12 @@ export const en: Messages = {
   pairTunnelStep3: 'Connection test (38 ms)',
   pairTunnelReady: 'Cloudflare tunnel ready · 38 ms',
   pairTunnelOff: 'Disabled remote access',
-  pairDoneTitle: 'Connected to MacBook Pro (Adam)',
+  pairDoneTitle: 'Connected to your computer',
   pairDoneSub: 'The phone only displays. Code, keys and agents stay on your computer.',
   pairGoStart: 'Go to Start',
   pairOpenSession: 'Open webhook-retry session',
-  pairToastQr: 'Connected to MacBook Pro (Adam)',
-  pairToastCode: 'Connected by code to MacBook Pro (Adam)',
+  pairToastQr: 'Connected to your computer',
+  pairToastCode: 'Connected to your computer by code',
 
   // Start (Home)
   homeHello: 'Welcome back',

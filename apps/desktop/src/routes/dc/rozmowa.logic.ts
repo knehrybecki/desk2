@@ -1,3 +1,4 @@
+import { mapAvatarState } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
@@ -7,7 +8,6 @@ import type { Thread } from "@/lib/chatStore";
 
 export interface RzConversation { id: string; title: string; branch: string | null; time: string; open: boolean }
 export interface RzSaved { id: string; name: string; description: string }
-export interface RzBot { id: string; name: string; av: string; time: string; last: string; live: boolean }
 
 export interface RozmowaProps {
   /** Open chat threads (tabs), newest first; tile chats are not listed. */
@@ -17,10 +17,12 @@ export interface RozmowaProps {
   project: string;
   recent: RzConversation[];
   saved: RzSaved[];
-  bots: RzBot[];
   keys?: KeyMap;
   actions: {
     newChat: () => void;
+    newTempChat: () => void;
+    keepTemp: () => void;
+    openHandoff: () => void;
     pick: (id: string) => void;
     closeTab: (id: string) => void;
     chooseProject: (path: string) => void;
@@ -32,11 +34,10 @@ export interface RozmowaProps {
     isPinned: boolean;
     resumeInTile: () => void;
     canResume: boolean;
-    openBot: (id: string) => void;
-    newBot: () => void;
   };
   tr: (text: string) => string;
   toast: (text: string) => void;
+  handoff?: { projectName: string; slug: string } | null;
 }
 
 interface RzState { query: string; menu: string; editing: string; newName: string; fs: number; width: number }
@@ -51,14 +52,19 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
   }
 
   renderVals(): Vals {
-    const { threads, activeId, projects, project, recent, saved, bots, actions } = this.props;
+    const { threads, activeId, projects, project, recent, saved, actions } = this.props;
     const s = this.state;
     const q = s.query.trim().toLowerCase();
     const match = (...xs: (string | null | undefined)[]) => !q || xs.some((x) => (x ?? "").toLowerCase().includes(q));
     const active = threads.find((t) => t.meta.id === activeId);
     const model = (t: Thread) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
-    const loose = threads.filter((t) => !t.meta.projectPath && match(t.meta.title)).map((t) => ({ title: t.meta.title || this.tr("Nowa rozmowa"), active: t.meta.id === activeId, pick: () => actions.pick(t.meta.id) }));
+    const loose = threads.filter((t) => !t.meta.projectPath && (!t.meta.temporary || !q) && match(t.meta.title, t.meta.temporary ? this.tr("tymczasowa") : "")).map((t) => ({
+      title: t.meta.title || this.tr("Nowa rozmowa"),
+      temporary: !!t.meta.temporary,
+      active: t.meta.id === activeId,
+      pick: () => actions.pick(t.meta.id),
+    }));
     const rows = recent.filter((r) => match(r.title, r.branch)).map((r) => ({ ...r, active: threads.some((t) => t.meta.id === activeId && t.chat.sessionId === r.id), branch: r.branch ?? "", pick: () => actions.resumeRecent(r.id) }));
     const pins = saved.filter((p) => match(p.name, p.description)).map((p) => {
       const commit = () => {
@@ -73,8 +79,13 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       };
     });
     const tabs = threads.map((t) => ({
-      title: t.meta.title || this.tr("Nowa rozmowa"), av: model(t).agent, on: t.meta.id === activeId, canClose: true,
-      pick: () => actions.pick(t.meta.id), close: () => actions.closeTab(t.meta.id),
+      title: (t.meta.title || this.tr("Nowa rozmowa")) + (t.meta.temporary ? " · " + this.tr("tymczasowa") : ""),
+      av: model(t).agent,
+      state: mapAvatarState({ error: t.chat.error, waitingForApproval: !!t.chat.pending, busy: t.chat.busy }),
+      on: t.meta.id === activeId,
+      canClose: true,
+      pick: () => actions.pick(t.meta.id),
+      close: () => actions.closeTab(t.meta.id),
     }));
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
     const setFs = (n: number) => this.setState({ fs: Math.max(12, Math.min(20, n)) });
@@ -92,9 +103,13 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       chatKey: displayCombo("chat", this.props.keys),
       outside: (e: MouseEvent) => { if (s.menu && !(e.target as HTMLElement).closest("[data-popup]")) this.setState({ menu: "" }); },
       newChat: () => actions.newChat(),
+      newTempChat: () => actions.newTempChat(),
+      keepTemp: () => actions.keepTemp(),
+      openHandoff: () => actions.openHandoff(),
+      isTemp: !!active?.meta.temporary,
+      handoff: this.props.handoff ?? null,
+      hasHandoff: !!this.props.handoff,
       query: s.query, search: (e: { target: { value: string } }) => this.setState({ query: e.target.value }),
-      newBot: () => actions.newBot(),
-      bots: bots.map((b) => ({ name: b.name, av: b.av, live: b.live, time: b.time, last: b.last, active: false, pick: () => actions.openBot(b.id) })),
       savedCount: pins.length, saved: pins, noSaved: !pins.length, savedHint: q ? this.tr("Brak pasujących nazw.") : this.tr("Użyj zakładki przy tytule rozmowy."),
       newName: s.newName, typeName: (e: { target: { value: string } }) => this.setState({ newName: e.target.value }), cancelRename: () => this.setState({ editing: "", newName: "" }),
       hasLoose: !!loose.length, loose,

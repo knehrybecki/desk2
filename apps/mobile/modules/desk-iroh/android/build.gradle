@@ -6,15 +6,40 @@ plugins {
 group = 'expo.modules.deskiroh'
 version = '0.1.0'
 
-android {
-  namespace "expo.modules.deskiroh"
-  defaultConfig {
-    versionCode 1
-    versionName "0.1.0"
-  }
+def rustRoot = file('../../../native/desk-iroh')
+def rustAbis = (project.findProperty('reactNativeArchitectures') ?: 'arm64-v8a,x86_64').split(',')
+def buildRustIroh = tasks.register('buildRustIroh', Exec) {
+  inputs.files(fileTree(rustRoot) { include 'src/**', 'Cargo.toml', 'Cargo.lock', 'desk_iroh.h' })
+  inputs.file(file('../../../native/build-android.sh'))
+  inputs.property('abis', rustAbis.join(','))
+  outputs.files(rustAbis.collect { file("rustlibs/${it}/libdesk_iroh.a") })
+  workingDir projectDir
+  doFirst { environment 'ANDROID_NDK_HOME', android.ndkDirectory.absolutePath }
+  commandLine(['bash', file('../../../native/build-android.sh').absolutePath] + rustAbis.toList())
 }
 
-// TODO(android): build native/desk-iroh for aarch64-linux-android (and x86_64 for the
-// emulator) with cargo-ndk, add a small JNI shim over the same C ABI (desk_iroh.h) and
-// ship the .so under src/main/jniLibs. Until then this module only reports that iroh is
-// not available; the JS side shows "Połączenie iroh na Androidzie wkrótce".
+android {
+  namespace "expo.modules.deskiroh"
+  ndkVersion "27.1.12297006"
+  defaultConfig {
+    minSdkVersion 24
+    testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    versionCode 1
+    versionName "0.1.0"
+    consumerProguardFiles 'consumer-rules.pro'
+    ndk { abiFilters(*rustAbis) }
+    externalNativeBuild { cmake { cppFlags '-fexceptions' } }
+  }
+  externalNativeBuild { cmake { path 'CMakeLists.txt'; version '3.22.1' } }
+}
+
+tasks.configureEach {
+  if (name.startsWith('configureCMake') || name.startsWith('buildCMake') || name == 'preBuild') {
+    dependsOn(buildRustIroh)
+  }
+}
+dependencies {
+  testImplementation 'junit:junit:4.13.2'
+  androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+  androidTestImplementation 'androidx.test:runner:1.6.2'
+}

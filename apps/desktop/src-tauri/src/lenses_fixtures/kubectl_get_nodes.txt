@@ -1,0 +1,2 @@
+NAME           STATUS   ROLES                  AGE   VERSION
+681538bd0962   Ready    control-plane,master   19s   v1.31.5+k3s1

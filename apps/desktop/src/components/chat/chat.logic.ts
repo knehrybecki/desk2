@@ -1,11 +1,19 @@
-import type { ChatPermission } from "@desk2/protocol";
+import { createElement } from "react";
+import {ModelPicker} from "./ModelPicker";
+import { RichMarkdown } from "./RichMarkdown";
+import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
+import { api } from "@/lib/api";
+import { micLease } from "@/lib/micLease";
+import { mapAvatarState, type ChatPermission, type ClaudeQuotaStatus } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
-import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS } from "@/lib/chatCatalog";
+import { isAcp, threadModel } from "@/lib/tileChat";
+import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import {
   approvalSummary,
   contextPercent,
   describeTool,
+  subagentCards,
   summarizeTools,
   turnDiffs,
   workedLabel,
@@ -17,6 +25,7 @@ import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 
 export interface ChatPaneProps {
   thread: Thread;
+  ownerFirstName?: string;
   /** Project files for the @ menu and installed skills for the / menu. */
   files: string[];
   skills: string[];
@@ -31,11 +40,15 @@ export interface ChatPaneProps {
     send: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
-    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "effort" | "perm">>) => boolean;
+    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "disabledMcp">>) => boolean | Promise<boolean>;
+    setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
     openFolder: () => void;
     workflow: () => void;
+    fork?: (turnId: string) => void;
+    copy?: (text: string) => Promise<void>;
+    improve?: (text: string) => Promise<string>;
   };
   tr: (text: string, vars?: Record<string, string | number>) => string;
   toast: (text: string) => void;
@@ -65,14 +78,13 @@ const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 const plural = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
 const MENTION = /(^|\s)([@/])([^\s]*)$/;
 
-function polishPrompt(text: string): string {
-  let clean = text.trim().replace(/\s+/g, " ").replace(/^(hej|proszę|weź)[, ]+/i, "").replace(/\s+([.,!?])/g, "$1");
-  if (!clean) return "Sprawdź ostatnie zmiany, opisz możliwe ryzyko i zaproponuj testy weryfikujące poprawkę.";
-  clean = clean.replace(/^zrób testy/i, "Przygotuj testy").replace(/^ogarnij/i, "Przeanalizuj");
-  clean = clean.charAt(0).toUpperCase() + clean.slice(1);
-  if (!/[.!?]$/.test(clean)) clean += ".";
-  return clean + " " + (/test/i.test(clean) ? "Uwzględnij przypadki brzegowe i podaj polecenie uruchomienia testów." : "Opisz krótko proponowane kroki i sposób weryfikacji wyniku.");
-}
+
+const QUOTA_COPY: Record<ClaudeQuotaStatus, string> = {
+  credits_required: "Claude potwierdził wyczerpanie limitu subskrypcji. Ta wiadomość nie została wykonana; wyślij ją ponownie.",
+  cli_resumed: "Claude zgłosił, że sam wznowił pracę po limicie subskrypcji. Desk nie ponowił wiadomości.",
+  reset_awaiting_user: "Claude zgłosił reset limitu. Na decyzję o wznowieniu czeka w terminalu tej sesji.",
+  wait_ended: "Claude zakończył oczekiwanie po limicie subskrypcji bez automatycznego wznowienia.",
+};
 
 const hasWorkBlock = (blocks: Block[]): boolean => blocks.some((b) => b.kind === "tool" || b.kind === "subagent" || b.kind === "permission");
 const textOf = (blocks: Block[]) => blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
@@ -86,7 +98,6 @@ interface PaneState {
   sub: Record<string, boolean>;
   toolOpen: Record<string, boolean>;
   askOpen: Record<string, boolean>;
-  mcpOff: Record<string, boolean>;
   listening: boolean;
   tick: number;
 }
@@ -94,11 +105,20 @@ interface PaneState {
 /** Rozmowa.dc.html conversation (history + composer) on a real chat thread. */
 export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private timer: number | undefined;
-  private mic: number | undefined;
+  private dictation: ChatDictation | undefined;
+  private rewriting = false;
+  private disposed = false;
+  private async rewrite() {
+    if(this.rewriting || !this.props.actions.improve) return;
+    this.rewriting=true;
+    try { await rewriteDraft(()=>this.disposed ? "" : this.draft, text=>this.setDraft(text,{menu:""}),this.props.actions.improve); }
+    catch(e){this.props.toast(String(e));}
+    finally{this.rewriting=false;}
+  }
 
   constructor(props: ChatPaneProps) {
     super(props);
-    this.state = { drafts: {}, attachments: {}, menu: "", work: {}, sub: {}, toolOpen: {}, askOpen: {}, mcpOff: {}, listening: false, tick: 0 };
+    this.state = { drafts: {}, attachments: {}, menu: "", work: {}, sub: {}, toolOpen: {}, askOpen: {}, listening: false, tick: 0 };
   }
 
   private outside = (e: MouseEvent) => {
@@ -114,7 +134,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   componentWillUnmount() {
     document.removeEventListener("mousedown", this.outside);
     window.clearInterval(this.timer);
-    window.clearTimeout(this.mic);
+    this.disposed=true;
+    void this.dictation?.dispose();
   }
 
   private get id() {
@@ -143,7 +164,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
     const text = this.draft.trim();
     const atts = this.atts();
-    if ((!text && !atts.length) || this.state.listening) return;
+    if ((!text && !atts.length) || this.state.listening || this.props.thread.meta.mcpChanging) return;
     const hist = (e?.currentTarget as HTMLElement | undefined)?.closest?.(".dc-talk")?.querySelector<HTMLElement>(".history");
     if (hist) hist.scrollTop = 0;
     this.props.actions.send(text, atts);
@@ -158,7 +179,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   }
 
   /** Rows of the "Pracował…" list: tool calls and sub-agent cards, children indented under their sub-agent. */
-  private rows(blocks: Block[], depth: number, out: Vals[]) {
+  private rows(blocks: Block[], depth: number, out: Vals[], cards = subagentCards(blocks)) {
     const s = this.state;
     blocks.forEach((b, i) => {
       const pad = depth * 18 + "px";
@@ -183,14 +204,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       } else if (b.kind === "subagent") {
         const open = s.sub[b.id] ?? true;
         const detail = open ? subText(b) : "";
+        const card = cards.find((c) => c.id === b.id);
+        const failed = card?.status === "failed";
+        const result = open && card ? card.result : "";
         out.push({
+          task: card?.task ?? "", hasTask: !!card?.task, step: card?.step ?? "", hasStep: !!card?.step,
+          result: result.length > 1200 ? result.slice(0, 1200) + "…" : result, hasResult: !!result, failed,
           isSub: true, isTool: false, pad, av: /gemini/i.test(b.agent) ? "gemini" : /codex/i.test(b.agent) ? "codex" : "claude",
+          avatarState: mapAvatarState({ status: b.status, working: b.status === "running" }),
           text: b.status === "running" ? this.tr("Sub-agent pracuje") : this.tr("Sub-agent zakończył"), agent: b.agent,
-          running: b.status === "running", state: b.status === "running" ? this.tr("w toku") : this.tr("gotowe"), open, chev: open ? D.chevUp : D.chevDown,
+          running: b.status === "running", state: b.status === "running" ? this.tr("w toku") : failed ? this.tr("błąd") : this.tr("gotowe"), open, chev: open ? D.chevUp : D.chevDown,
           detail, hasDetail: !!detail,
           toggle: () => this.setState((p) => ({ sub: { ...p.sub, [b.id]: !(p.sub[b.id] ?? true) } })),
         });
-        if (open) this.rows(b.children, depth + 1, out);
+        if (open) this.rows(b.children, depth + 1, out, cards);
       }
     });
   }
@@ -208,6 +235,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (sum.shell) chips.push({ tone: "", icon: D.shell, text: this.tr("Polecenia: {n}", { n: sum.shell }) });
     if (sum.edited.length) chips.push({ tone: "t-emerald", icon: D.edit, text: this.tr("Zmienił") + " " + sum.edited.slice(0, 2).join(", ") + (sum.edited.length > 2 ? ` +${sum.edited.length - 2}` : "") });
     const text = textOf(t.blocks);
+    const usage = thread.meta.mirror && t.usage;
+    const tokens = usage ? this.tr("Tokeny wejścia {input} · wyjścia {output}", { input: usage.inputTokens, output: usage.outputTokens }) : "";
     const running = t.running;
     const workOpen = s.work[t.id] ?? (running && !/[?&]work=0/.test(window.location.hash)); // work=0: parity screenshots
     const elapsed = (running ? Date.now() : t.endedAt ?? t.at) - t.at;
@@ -220,12 +249,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
     return {
       agentTurn: true, user: false, running, time: hhmm(t.at),
+      avatarState: mapAvatarState({ error: t.error, waitingForApproval: ask, working: running }),
       thinking: running && !text && !rows.length,
       hasWork: hasWorkBlock(t.blocks), rows, workOpen, workIcon: workOpen ? D.chevDown : D.chevRight,
       workLabel: running ? this.tr("Pracuje · {t}", { t: workedLabel(elapsed) }) : this.tr("Pracował {t}", { t: workedLabel(elapsed) }),
       toggleWork: () => this.setState((p) => ({ work: { ...p.work, [t.id]: !(p.work[t.id] ?? workOpen) } })),
       chips, hasChips: chips.length > 0, hasText: !!text, text,
-      diffs: turnDiffs(t.blocks),
+      richText: createElement(RichMarkdown,{text,root:thread.meta.cwd}),
+      copy: () => void this.props.actions.copy?.(text).catch(e=>this.props.toast(String(e))),
+      quote: () => this.setDraft(text.split("\n").map(line=>"> "+line).join("\n")+"\n\n"),
+      fork: () => this.props.actions.fork?.(t.id),
+      diffs: turnDiffs(t.blocks), usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
       ask, askTitle: pend ? this.tr("Zezwolić: {tool}?", { tool: pend.tool }) : "",
       askHasCwd: !!pend?.cwd,
       askCwd: pend?.cwd ? this.tr("Katalog: {cwd}", { cwd: pend.cwd }) : "",
@@ -250,8 +284,23 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   renderVals(): Vals {
     const { thread, files, skills, mcp, projects, cleanDir, branch, actions } = this.props;
     const { meta, chat } = thread;
+    const owner = this.props.ownerFirstName?.trim() ?? "";
     const s = this.state;
-    const model = CHAT_MODELS[meta.modelIdx] ?? CHAT_MODELS[0];
+    const model = threadModel(meta);
+    const acp = isAcp(model.agent);
+    const chosenModel = meta.selectedModel?.id ?? meta.acpModel ?? chat.currentModel;
+    const activeModel = chat.models.find((m) => m.id === chat.currentModel)?.name ?? chat.currentModel ?? model.name;
+    const mirrorEffortNames: Record<string, string> = { xhigh: "Bardzo wysoki", auto: "Domyślny (terminal)" };
+    const modelName = meta.mirror
+      ? CHAT_MODELS.find((m) => m.agent === "claude" && m.id === meta.mirrorModel)?.name ?? meta.mirrorModel ?? this.tr("Model z terminala")
+      : meta.autoModel ? meta.autoDecision ? "Auto · " + model.author + " · " + activeModel : "Auto"
+      : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
+    const effortName = meta.mirror
+      ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
+      : meta.selectedModel?.effort ?? CHAT_EFFORTS[meta.effort];
+    const tileAgent = meta.tileAgent;
+    const claudeMirror = meta.mirror && (tileAgent ?? model.agent) === "claude";
+    const author = tileAgent === "gemini" ? "Gemini" : tileAgent === "agy" || tileAgent === "antigravity" ? "Antigravity" : model.author;
     const perm = CHAT_PERMS.find((p) => p.id === meta.perm) ?? CHAT_PERMS[2];
     const lastAgent = [...chat.turns].reverse().find((t) => t.role === "agent");
     const turns = chat.turns.map((t) =>
@@ -269,20 +318,26 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
-    const set = (patch: Partial<Pick<ThreadMeta, "modelIdx" | "effort" | "perm">>, msg?: string) => {
+    const set = async (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "disabledMcp">>, msg?: string) => {
       this.setState({ menu: "" });
-      // Switching restarts the agent process: not while it answers.
-      if (!actions.configure(patch)) return this.props.toast(this.tr("Poczekaj, aż agent skończy odpowiedź"));
+      // Headless chats restart; mirrors send a local command. Neither changes mid-turn.
+      if (!await actions.configure(patch)) return this.props.toast(this.tr("Poczekaj, aż agent skończy odpowiedź"));
       if (msg) this.props.toast(msg);
     };
-    const folderFixed = chat.turns.length > 0;
+    const folderFixed = !!meta.tile || chat.turns.length > 0;
     return {
+      greeting: owner ? this.tr("Od czego zaczynamy, {name}?", { name: owner }) : this.tr("Od czego zaczynamy?"),
+      ownerLabel: owner || this.tr("Ty"),
       hasTurns: turns.length > 0, stamp: this.tr("Dziś, {t}", { t: stampTime }),
-      empty: !turns.length, agent: model.agent, name: model.author, model: model.name, thinkLabel: this.tr("{who} myśli…", { who: model.short }),
+      empty: !turns.length, agent: tileAgent ?? model.agent, name: author, model: meta.mirror && !claudeMirror ? "" : modelName, thinkLabel: this.tr("{who} myśli…", { who: tileAgent ? author : model.short }),
       suggestPlan: (e: unknown) => this.insert(this.tr("Ułóż plan pracy na dziś.") + " ", e as { currentTarget?: unknown }),
       suggestTest: (e: unknown) => this.insert(this.tr("Zaproponuj testy dla") + " ", e as { currentTarget?: unknown }),
       turns,
       chatError: !!chat.error && !(lastAgent && lastAgent.error), chatErrorText: chat.error ?? "",
+      // Which one answers now: the API fallback (until its reset time) or the subscription.
+      quotaNotice: meta.apiFallback && Date.now() < meta.apiFallback.until
+        ? this.tr("Aktywne: Claude API (profil {profile}) do {until}, potem wrócisz na subskrypcję.", { profile: meta.apiFallback.profile, until: new Date(meta.apiFallback.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
+        : chat.claudeQuota ? this.tr(QUOTA_COPY[chat.claudeQuota]) : "",
       // composer
       draft, promptHint: this.tr("Zapytaj o cokolwiek, @ plik albo / skill"),
       typeDraft: (e: { target: { value: string } }) => {
@@ -295,8 +350,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           if (!chat.busy) this.submit(e as unknown as { currentTarget?: unknown });
         } else if (e.ctrlKey && e.key.toLowerCase() === "g") {
           e.preventDefault();
-          this.setDraft(polishPrompt(draft));
-        } else if (e.key === "Escape") this.setState({ menu: "" });
+          void this.rewrite();
+        } else if (e.key === "Escape") {
+          this.setState({ menu: "" });
+          if (meta.mirror && !e.isComposing && !e.nativeEvent?.isComposing) {
+            e.preventDefault();
+            actions.interrupt();
+          }
+        }
       },
       attachments: atts.map((p, i) => ({ path: p.path, name: p.external ? this.tr("Poza projektem") + " · " + p.path : base(p.path), remove: () => this.setState((st) => ({ attachments: { ...st.attachments, [meta.id]: atts.filter((_, j) => j !== i) } })) })),
       hasAttachments: atts.length > 0,
@@ -308,33 +369,50 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       showPlus: s.menu === "plus", plusMenu: menu("plus"),
       files: fileList.map((path) => ({ path, add: (e: unknown) => this.insert("@" + path + " ", e as { currentTarget?: unknown }) })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: (e: unknown) => this.insert("/" + name + " ", e as { currentTarget?: unknown }) })), noSkills: !skillList.length,
-      connectors: mcp.map((m) => ({ name: m.name, on: !s.mcpOff[m.id], toggle: () => this.setState((p) => ({ mcpOff: { ...p.mcpOff, [m.id]: !p.mcpOff[m.id] } })) })), noConnectors: !mcp.length,
-      rewrite: () => { this.setDraft(polishPrompt(draft), { menu: "" }); this.props.toast(this.tr("Prompt poprawiony")); },
+      connectors: [...new Set(mcp.map(m => m.name))].map((name) => ({
+        name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging || chat.busy,
+        toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
+          .catch(error => this.props.toast(error instanceof Error ? error.message : String(error))),
+      })), noConnectors: !mcp.length,
+      rewrite: () => void this.rewrite(),
       workflow: actions.workflow,
-      canConfigure: !meta.mirror, mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
+      canConfigure: !meta.mirror && !acp,
+      canConfigureModel: !meta.mirror || claudeMirror,
+      canConfigureEffort: !acp && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
+      routeReason: meta.autoDecision?.reason ?? "",
+      modelLabel: acp ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
+      mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
       // codex exec has no approval channel: "Ask" is not offered for it (the backend would only make it read-only).
       perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
-      effortName: this.tr(CHAT_EFFORTS[meta.effort]), showModels: s.menu === "model", modelMenu: menu("model"),
-      models: CHAT_MODELS.map((m, i) => ({ ...m, on: i === meta.modelIdx, use: () => set({ modelIdx: i, ...(m.agent === "codex" && meta.perm === "ask" ? { perm: "read" as ChatPermission } : {}) }) })),
-      efforts: CHAT_EFFORTS.map((name, i) => ({ name: this.tr(name), on: i === meta.effort, pick: () => set({ effort: i }) })),
+      // A terminal mirror keeps the short Claude list below (one /model command); other chats use the full picker.
+      picker: s.menu==="model" && !meta.mirror ? createElement(ModelPicker,{cwd:meta.cwd,account:meta.account,agent:meta.tileAgent,selected:meta.selectedModel,allowAuto:!meta.tile,onClose:()=>this.setState({menu:""}),known:acp?chat.models.map(m=>({...m,agent:model.agent,efforts:[]})):[],onPick:m=>set(m?{selectedModel:m,autoModel:false,...(!meta.tile&&isAcp(m.agent)?{perm:"ask" as ChatPermission}:{})}:{autoModel:true})}):null,
+      effortName: this.tr(effortName), showModels: s.menu === "model", modelMenu: menu("model"),
+      models: acp
+        ? chat.models.map((m) => ({ ...m, vendor: "", agent: model.agent, on: m.id === chosenModel, use: () => set({ acpModel: m.id }) }))
+        : CHAT_MODELS.map((m, i) => ({ ...m, index: i }))
+          .filter((m) => (!meta.mirror || m.agent === "claude") && (!meta.tileAgent || m.agent === meta.tileAgent))
+          .map(({ index: i, ...m }) => ({ ...m, on: meta.mirror ? m.id === meta.mirrorModel : i === meta.modelIdx, use: () => set({ modelIdx: i, ...(m.agent === "codex" && meta.perm === "ask" ? { perm: "read" as ChatPermission } : {}) }) })),
+      efforts: CHAT_EFFORTS.map((name, i) => ({ name: this.tr(name), on: meta.mirror ? effortArg("claude", i) === meta.mirrorEffort : i === meta.effort, pick: () => set({ effort: i }) })),
       ctxTitle: this.tr("Kontekst: {p}% z {l} tys. tokenów", { p: pct, l: Math.round(limit / 1000) }),
       ctxDash: ((pct / 100) * 50.27).toFixed(1) + " 50.3", ctxColor: pct >= 70 ? "var(--amber)" : "var(--fg-muted)",
       listening: s.listening,
       dictate: () => {
-        if (s.listening) { window.clearTimeout(this.mic); this.setState({ listening: false }); return; }
-        this.props.toast(this.tr("Dyktowanie lokalne: pełna obsługa w sekcji Głos."));
+        if(s.listening) { void this.dictation?.stop().catch(e=>this.props.toast(String(e))); return; }
+        void (async()=>{
+          await this.dictation?.dispose();
+          this.dictation=new ChatDictation(api,micLease,text=>this.setDraft((this.draft.trimEnd()+" "+text).trim()),on=>this.setState({listening:on}));
+          await this.dictation.start();
+        })().catch(e=>this.props.toast(String(e)));
       },
       working: chat.busy, idle: !chat.busy,
-      disabled: !chat.busy && (s.listening || (!draft.trim() && !atts.length)),
+      disabled: !chat.busy && (s.listening || !!meta.mcpChanging || (!draft.trim() && !atts.length)),
       sendLabel: chat.busy ? this.tr("Zatrzymaj odpowiedź") : this.tr("Wyślij (Enter)"),
       send: (e: unknown) => this.submit(e as { currentTarget?: unknown }),
       // meta line
       host: this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
       hosts: [
         { name: this.tr("Ten Mac"), note: this.tr("lokalnie"), on: true, off: false, pick: () => this.setState({ menu: "" }) },
-        { name: "vps-crm", note: this.tr("SSH, wkrótce"), on: false, off: true, pick: () => {} },
-        { name: "Serwer GPU", note: this.tr("sieć lokalna, wkrótce"), on: false, off: true, pick: () => {} },
       ],
       folder: meta.projectName || this.tr("rozmowa"), folderTitle: folderFixed ? this.tr("Pokaż w plikach") : this.tr("Wybierz folder rozmowy"),
       showFolders: s.menu === "folders" && !folderFixed,

@@ -1,10 +1,11 @@
 import { isTauriRuntime } from "./runtime";
 import type { ChatAttachment } from "./chatStore";
+import { launchView, setAcpAgents, type TileView } from "./tileChat";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   workflowFixtureApprove, workflowFixtureBus, workflowFixtureDelete, workflowFixtureList, workflowFixtureOnBus, workflowFixtureOnStatus,
-  workflowFixturePause, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
+  workflowFixturePause, workflowFixtureReassign, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
 } from "./workflowFixture";
 import { fixtureAnswer, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
 import {
@@ -17,6 +18,14 @@ import {
   voiceFixtureSetShortcut,
   voiceFixtureShortcut,
   voiceFixtureModelStatus,
+  voiceFixtureEngineStatus,
+  voiceFixtureEngineSet,
+  voiceFixtureEngineSetKey,
+  voiceFixtureEngineClearKey,
+  voiceFixtureLiveStart,
+  voiceFixtureLiveStop,
+  voiceFixtureLiveText,
+  voiceFixtureListenLive,
   voiceFixtureStart,
   voiceFixtureStop,
   voiceFixtureHold,
@@ -31,11 +40,17 @@ import {
   VOICE_STATE_EVENT,
   LIVE_STOP_EVENT,
   VOICE_SPEAKING_EVENT,
+  VOICE_LIVE_EVENT,
+  VOICE_OUTPUT_LEVEL_EVENT,
   CALL_INCOMING_EVENT,
   CALL_REMOTE_HANDLED_EVENT,
   MCP_APPROVAL_EVENT,
   MCP_ACTION_LOG_EVENT,
   MCP_NOTIFICATION_EVENT,
+  GUARDIAN_DOWNLOAD_EVENT,
+  GUARDIAN_STATUS_EVENT,
+  GUARDIAN_ALERT_EVENT,
+  TRANSCRIPTION_UPDATE_EVENT,
 } from "@desk2/protocol";
 import {
   callFixtureListenIncoming,
@@ -48,8 +63,10 @@ import { WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT } from "@desk2/protocol";
 import type {
   ScreenActivity,
   ScreenCapture,
+  ScreenPermissions,
   ScreenSnapshot,
   AgentBusMessage,
+  GateReport,
   Workflow,
   WorkflowBusEvent,
   WorkflowStatusEvent,
@@ -63,11 +80,15 @@ import type {
   BotRun,
   BotSpec,
   BotTemplate,
+  AutomationChannelsInput,
+  AutomationChannelsStatus,
   ChatAgent,
   ChatEvent,
+  PersistentStatus,
   ChatPermission,
   CloudflaredStatus,
   CommitInfo,
+  CommitGraphRow,
   DiffFile,
   DiffHunk,
   DockerAgentAccess,
@@ -102,7 +123,10 @@ import type {
   VoiceEvents,
   VoiceFinalEvent,
   VoiceLevelEvent,
+  VoiceOutputLevelEvent,
   VoiceModelStatus,
+  VoiceLiveEngineStatus,
+  VoiceLiveEvent,
   VoicePartialEvent,
   VoiceShortcut,
   VoiceSpeakingEvent,
@@ -111,9 +135,47 @@ import type {
   McpActionLogEntry,
   McpNotificationEvent,
   McpPendingApproval,
+  RestoredSession,
   McpPlanItem,
   McpStatus,
+  GuardianAlertEvent,
+  GuardianClassifyResult,
+  GuardianDownloadEvent,
+  GuardianEventRecord,
+  GuardianSelftestResult,
+  GuardianSettings,
+  GuardianStatus,
+  TranscriptionAnswer,
+  TranscriptionAudioSource,
+  TranscriptionListItem,
+  TranscriptionLiveStatus,
+  TranscriptionRecord,
+  TranscriptionSettings,
+  TranscriptionSummaryAgent,
+  TranscriptionTaskStatus,
 } from "@desk2/protocol";
+import {
+  trFixtureAcceptPrivacy,
+  trFixtureAppendNote,
+  trFixtureCreatePlanTask,
+  trFixtureDelete,
+  trFixtureGet,
+  trFixtureList,
+  trFixtureListen,
+  trFixturePause,
+  trFixtureRenameSpeaker,
+  trFixtureResume,
+  trFixtureSaveToProject,
+  trFixtureSetSettings,
+  trFixtureSetTaskStatus,
+  trFixtureSettings,
+  trFixtureStart,
+  trFixtureStatus,
+  trFixtureStop,
+  trFixtureSummarize,
+  trFixtureAsk,
+  trFixtureUpdateTitle,
+} from "./transcriptionFixture";
 
 function fixtureConversations(): Conversation[] {
   const t = new Date();
@@ -131,6 +193,9 @@ function fixtureConversations(): Conversation[] {
 const chatFixturePerm = new Map<string, ChatPermission>();
 
 export { isTauriRuntime } from "./runtime";
+
+/** A build-relevant file a manager branch changed, with its diff (shown before the final gate). */
+export interface GateChangedFile { branch: string; path: string; diff: string }
 
 export type AgentBrowserAction = "enable" | "disable" | "install" | "signIn" | "share";
 export type AgentBrowserPlatform = "macos" | "windows" | "linux";
@@ -292,6 +357,32 @@ const FALLBACK_LAYOUT: Layout = {
   promptAi: { enabled: false, url: "", model: "" },
   mcpEnabled: true,
   mcpDailyLimit: 50,
+  lenses: true,
+  lensesOff: [],
+  chatUi: true,
+  launchModes: { claude: "chat" },
+  chatMatchTerminal: false,
+  chatContrast: 100,
+  columns: 3,
+  permDefault: "ask",
+  computerUse: false,
+  computerAsk: true,
+  computerPause: true,
+  leaderAgent: "claude",
+  nestLimit: 4,
+  autoCloseWorkers: false,
+  coordApprove: false,
+  lastSeenVersion: "",
+  guardian: {
+    enabled: false,
+    modelId: "qwen3.5-0.8b-q4_k_m",
+    idleUnloadSecs: 180,
+    stuckAfterSecs: 300,
+    dailyLlmCallsLimit: 200,
+    autoRouteVoice: false,
+    allowProposeWrites: false,
+    limitAlertPercent: 90,
+  },
 };
 
 const FALLBACK_IMPORT: ClaudeImportSummary = {
@@ -764,7 +855,7 @@ const FALLBACK_CHECKS: PrCheck[] = [
 let FALLBACK_SERVERS: ServerInventory = {
   hosts: [
     {
-      alias: "vps-crm",
+      alias: "vps-app",
       hostName: "203.0.113.10",
       user: "adam",
       port: 22,
@@ -780,15 +871,15 @@ let FALLBACK_SERVERS: ServerInventory = {
       ],
     },
     {
-      alias: "crm-mcp",
+      alias: "app-mcp",
       hostName: "10.0.10.5",
       user: "adam",
       port: 22,
       identityFile: "~/.ssh/id_ed25519_vps",
-      proxyJump: "vps-crm",
+      proxyJump: "vps-app",
       tags: ["prod"],
       services: [
-        { name: "crm-mcp", port: 8443, kind: "web", deployPath: "/opt/crm-mcp" },
+        { name: "app-mcp", port: 8443, kind: "web", deployPath: "/opt/app-mcp" },
         { name: "wg-quick@wg0", port: 51820, kind: "other", deployPath: "/etc/wireguard/wg0.conf" },
         { name: "node_exporter", port: 9100, kind: "other", deployPath: null },
       ],
@@ -861,6 +952,12 @@ function isSafeFixtureAlias(alias: string): boolean {
 }
 
 function cloneServerInventory(inv: ServerInventory): ServerInventory {
+  const changes: ServerInventory["changes"] = {};
+  if (inv.changes) {
+    for (const [alias, list] of Object.entries(inv.changes)) {
+      changes[alias] = list.map((c) => ({ ...c }));
+    }
+  }
   return {
     knownHostsCount: inv.knownHostsCount,
     hosts: inv.hosts.map((h) => ({
@@ -868,6 +965,7 @@ function cloneServerInventory(inv: ServerInventory): ServerInventory {
       tags: [...h.tags],
       services: h.services.map((svc) => ({ ...svc })),
     })),
+    changes,
   };
 }
 
@@ -908,6 +1006,7 @@ export const api = {
         sessions: FALLBACK_SESSIONS,
         states: FALLBACK_STATES(),
         home: "/Users/adam",
+        ownerFirstName: "Adam",
         projectsDir: "/Users/adam/Documents/projects",
         tmuxMissing: false,
         version: "2.0.0-alpha.1",
@@ -948,6 +1047,8 @@ export const api = {
     resume?: string,
     restore = false,
     account?: string,
+    view: TileView = launchView(agent),
+    model?:string, effort?:string,
   ): Promise<string> => {
     if (!isTauriRuntime()) return `${agent}-${instance}`;
     return invoke<string>("open_session", {
@@ -958,7 +1059,11 @@ export const api = {
       resume: resume ?? null,
       restore,
       account: account ?? null,
+      view, model:model??null,effort:effort??null,
     });
+  },
+  setTileView: async (slug: string, view: TileView): Promise<void> => {
+    if (isTauriRuntime()) await invoke("set_tile_view", { slug, view });
   },
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
@@ -969,18 +1074,24 @@ export const api = {
   openFile: async (path: string, file: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_file", { path, file });
   },
-  previewFile: async (path: string, file: string, bounds: PreviewBounds): Promise<string> =>
-    isTauriRuntime() ? invoke<string>("preview_file", { path, file, bounds }) : file,
+  previewFile: async (path: string, file: string, bounds: PreviewBounds, source?: boolean): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("preview_file", { path, file, bounds, source }) : file,
   runTargets: async (path: string): Promise<RunTarget[]> =>
     isTauriRuntime() ? invoke<RunTarget[]>("run_targets", { path }) : [{ source: "package.json", command: "pnpm dev" }],
   listAgents: async (): Promise<AgentInfo[]> => {
+    const list = await api.listAgentsRaw();
+    setAcpAgents(list);
+    return list;
+  },
+  listAgentsRaw: async (): Promise<AgentInfo[]> => {
     if (!isTauriRuntime()) {
       return [
-        { id: "claude", command: "claude", installed: true, installable: false, builtin: true },
-        { id: "codex", command: "codex", installed: true, installable: false, builtin: true },
-        { id: "gemini", command: "gemini", installed: true, installable: false, builtin: true },
-        { id: "opencode", command: "opencode", installed: false, installable: true, builtin: true },
-        { id: "shell", command: "", installed: true, installable: false, builtin: true },
+        { id: "claude", name: "Claude Code", command: "claude", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
+        { id: "codex", name: "Codex", command: "codex", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
+        { id: "gemini", name: "Gemini", command: "gemini", installed: true, installable: false, builtin: true, acp: true, installHint: "" },
+        { id: "opencode", name: "OpenCode", command: "opencode", installed: false, installable: true, builtin: true, acp: true, installHint: "curl -fsSL https://opencode.ai/install | bash" },
+        { id: "goose", name: "Goose", command: "goose", installed: false, installable: true, builtin: true, acp: true, installHint: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash" },
+        { id: "shell", name: "shell", command: "", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
       ];
     }
     return invoke<AgentInfo[]>("list_agents");
@@ -996,11 +1107,24 @@ export const api = {
   killSession: async (slug: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("kill_session", { slug });
   },
+  /** Sessions a restart took, saved and waiting paused (empty in the browser preview). */
+  restorePending: async (): Promise<RestoredSession[]> =>
+    isTauriRuntime() ? invoke<RestoredSession[]>("restore_pending") : [],
+  restoreScreen: async (slug: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("restore_screen", { slug }) : null,
+  restoreResume: async (slug: string): Promise<string> => invoke<string>("restore_resume", { slug }),
+  restoreDiscard: async (slug: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("restore_discard", { slug });
+  },
   saveLayout: async (layout: Layout): Promise<void> => {
     if (isTauriRuntime()) await invoke("save_layout", { layout });
   },
   tileInfo: async (paths: string[]): Promise<TileInfo[]> =>
-    isTauriRuntime() ? invoke<TileInfo[]>("tile_info", { paths }) : paths.map((path) => ({ path, branch: "main" })),
+    isTauriRuntime()
+      ? invoke<TileInfo[]>("tile_info", { paths })
+      : paths.map((path) => ({ path, branch: "main", dirtyCount: 0 })),
+  changelogText: async (): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("changelog_text") : "",
   ptyAttach: async (
     slug: string,
     cols: number,
@@ -1011,11 +1135,25 @@ export const api = {
   ptyResize: async (id: number, cols: number, rows: number): Promise<void> =>
     invoke<void>("pty_resize", { id, cols, rows }),
   ptyClose: async (id: number): Promise<void> => invoke<void>("pty_close", { id }),
+  ptyCaptureRestore: async (slug: string): Promise<import("./terminalSurface").PaneRestore> =>
+    invoke("pty_capture_restore", { slug }),
+  /** Native view of a finished command, or null to keep the raw terminal output. */
+  lensTry: async (command: string, output: string): Promise<import("@/lib/lenses").LensView | null> => {
+    if (!isTauriRuntime()) return null;
+    return invoke("lens_try", { command, output });
+  },
   /** Types a line into a running session: attach, write, detach (tmux keeps the session). */
   typeIntoSession: async (slug: string, text: string): Promise<void> => {
     if (!isTauriRuntime()) return;
     const id = await invoke<number>("pty_attach", { slug, cols: 100, rows: 30, onData: new Channel<ArrayBuffer>() });
     await invoke("pty_write", { id, data: `${text}\r` });
+    window.setTimeout(() => void invoke("pty_close", { id }).catch(() => {}), 600);
+  },
+  /** Puts text into a running session's prompt as one bracketed paste, without pressing Enter. */
+  pasteIntoSession: async (slug: string, text: string): Promise<void> => {
+    if (!isTauriRuntime()) return;
+    const id = await invoke<number>("pty_attach", { slug, cols: 100, rows: 30, onData: new Channel<ArrayBuffer>() });
+    await invoke("pty_write", { id, data: `\x1b[200~${text.replace(/\x1b/g, "")}\x1b[201~` });
     window.setTimeout(() => void invoke("pty_close", { id }).catch(() => {}), 600);
   },
   coffeeStatus: async (): Promise<CoffeeStatus> =>
@@ -1037,6 +1175,13 @@ export const api = {
     if (isTauriRuntime()) await invoke("unlock_desk", { password: password ?? null });
   },
   isLocked: async (): Promise<boolean> => (isTauriRuntime() ? invoke<boolean>("is_locked") : false),
+  gestureEnvironment: async (): Promise<{ sleeping: boolean; revision: number }> =>
+    isTauriRuntime() ? invoke("gesture_environment") : { sleeping: false, revision: 0 },
+  onGestureEnvironment: async (cb: (state: { sleeping: boolean; revision: number }) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<{ sleeping: boolean; revision: number }>("gestures://environment", ev => cb(ev.payload)) : () => {},
+  openCameraSettings: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_camera_settings");
+  },
   quitDesk: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("quit_desk");
   },
@@ -1062,6 +1207,15 @@ export const api = {
     isTauriRuntime() ? invoke<string[]>("search_files", { path, query }) : [],
   revealPath: async (path: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("reveal_path", { path });
+  },
+  openInTerminal: async (path: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_in_terminal", { path });
+  },
+  openFolderInEditor: async (path: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_folder_in_editor", { path });
+  },
+  openSessionWindow: async (kind: string, id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("open_session_window", { kind, id });
   },
   openExternal: async (url: string, browser?: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_external", { url, browser });
@@ -1195,9 +1349,12 @@ export const api = {
         },
   updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
   // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
-  chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_start", { chatId, agent, cwd, model, effort, permission, resume });
-    else chatFixturePerm.set(chatId, permission);
+  chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null> => {
+    // Outside the four built-in backends the generic ACP kind carries the agent id.
+    const builtin = ["claude", "codex", "gemini", "opencode"].includes(agent);
+    if (isTauriRuntime()) return invoke<string | null>("chat_start", { chatId, agent: builtin ? agent : "acp", acpAgent: builtin ? null : agent, cwd, model, effort, permission, resume, disabledMcp:options?.disabledMcp??[],account:options?.account??null,provider:options?.provider??null });
+    chatFixturePerm.set(chatId, permission);
+    return null;
   },
   chatSend: async (chatId: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments });
@@ -1211,15 +1368,43 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_answer_permission", { chatId, requestId, allow, always });
     else fixtureAnswer(chatId, allow);
   },
-  // --- tile chat = the terminal's own conversation (mirror.rs) ---
+  chatAnswerQuestion: async (chatId: string, requestId: string, answers: Record<string, string>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_answer_question", { chatId, requestId, answers });
+    else fixtureAnswer(chatId, true);
+  },
+  // --- persistent mode (persistent.rs) and the local worker (local_worker.rs). No demo data in the browser preview. ---
+  persistentGet: async (chatId: string): Promise<PersistentStatus> =>
+    isTauriRuntime() ? invoke<PersistentStatus>("persistent_get", { chatId }) : { status: "idle" },
+  persistentStart: async (chatId: string, r: PersistentStartRequest, cwd: string): Promise<{ kicked: boolean; run: PersistentStatus }> => {
+    if (!isTauriRuntime()) throw new Error("Tryb wytrwały działa tylko w aplikacji desktopowej Desk.");
+    return invoke("persistent_start", { chatId, objective: r.objective, maxRounds: r.maxRounds ?? null, maxMinutes: r.maxMinutes ?? null, maxErrors: r.maxErrors ?? null, maxAgents: r.maxAgents ?? null, verifyCommand: r.verifyCommand ?? null, verifyTimeout: null, verifyCwd: cwd || null });
+  },
+  persistentResume: async (chatId: string, maxRounds?: number, maxMinutes?: number): Promise<{ kicked: boolean; run: PersistentStatus }> =>
+    invoke("persistent_resume", { chatId, maxRounds: maxRounds ?? null, maxMinutes: maxMinutes ?? null }),
+  persistentPause: async (chatId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("persistent_pause", { chatId });
+  },
+  persistentConfirmFinish: async (chatId: string, reviewId?: string): Promise<PersistentStatus> =>
+    invoke<PersistentStatus>("persistent_confirm_finish", { chatId, verificationReviewId: reviewId ?? null }),
+  persistentStop: async (chatId: string): Promise<PersistentStatus> => invoke<PersistentStatus>("persistent_stop", { chatId }),
+  persistentReset: async (chatId: string): Promise<PersistentStatus> =>
+    isTauriRuntime() ? invoke<PersistentStatus>("persistent_reset", { chatId }) : { status: "idle" },
+  localWorkerGet: async (): Promise<LocalWorkerInfo> =>
+    isTauriRuntime() ? invoke<LocalWorkerInfo>("local_worker_get") : { url: "", model: "", configured: false, calls: 0 },
+  localWorkerSet: async (url: string, model: string): Promise<LocalWorkerInfo> => invoke<LocalWorkerInfo>("local_worker_set", { url, model }),
+  localWorkerTest: async (): Promise<string> => invoke<string>("local_worker_test"),
+  // --- optional terminal transcript viewer (mirror.rs) ---
   mirrorOpen: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("mirror_open", { chatId });
   },
   mirrorClose: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("mirror_close", { chatId });
   },
-  mirrorSend: async (chatId: string, text: string, attachments: string[]): Promise<void> => {
-    if (isTauriRuntime()) await invoke("mirror_send", { chatId, text, attachments });
+  mirrorSend: async (chatId: string, text: string, attachments: string[], reviewPath?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_send", { chatId, text, attachments, reviewPath });
+  },
+  mirrorSetMcp: async (chatId: string, name: string, enabled: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("mirror_set_mcp", { chatId, name, enabled });
   },
   mirrorInterrupt: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("mirror_interrupt", { chatId });
@@ -1235,6 +1420,22 @@ export const api = {
   onChatEvent: async (cb: (e: ChatEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<ChatEvent>("chat://event", (ev) => cb(ev.payload)) : fixtureListen(cb),
   chatDir: async (): Promise<string> => (isTauriRuntime() ? invoke<string>("chat_dir") : "/tmp/desk-chat"),
+  tempChatCreate: async (id: string): Promise<{ id: string; cwd: string }> =>
+    isTauriRuntime() ? invoke("temp_chat_create", { id }) : { id, cwd: `/tmp/desk-chat-temp/${id}` },
+  tempChatKeep: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("temp_chat_keep", { id });
+  },
+  tempChatClose: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("temp_chat_close", { id });
+  },
+  handoffForSession: async (slug: string): Promise<{ slug: string; projectPath: string; projectName: string; fromChat: string; title: string } | null> =>
+    isTauriRuntime() ? invoke("handoff_for_session_cmd", { slug }) : null,
+  onFocusSession: async (cb: (ev: { slug: string; projectPath: string; fromChat: string; projectName: string }) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://focus-session", (ev) => cb(ev.payload as { slug: string; projectPath: string; fromChat: string; projectName: string })) : () => {},
+  onHandoff: async (cb: (ev: { slug: string; projectPath: string; projectName: string; fromChat: string; title: string }) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://handoff", (ev) => cb(ev.payload as { slug: string; projectPath: string; projectName: string; fromChat: string; title: string })) : () => {},
+  onProjectsChanged: async (cb: () => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://projects-changed", () => cb()) : () => {},
   gitBranches: async (path: string): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("git_branches", { path }) : ["main"],
   gitSwitch: async (path: string, branch: string): Promise<void> =>
@@ -1347,6 +1548,20 @@ export const api = {
     if (isTauriRuntime()) await invoke("workflow_stop", { id });
     else workflowFixtureStop(id);
   },
+  /** Change who does a step; a running step moves to the new agent with the old one's context. */
+  workflowReassign: async (id: string, nodeId: string, agent: string, accountId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("workflow_reassign", { id, nodeId, agent, accountId });
+    else workflowFixtureReassign(id, nodeId, agent, accountId);
+  },
+  /** Full final text of a finished step of the current run (null: none kept). */
+  workflowNodeOutput: async (id: string, nodeId: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("workflow_node_output", { id, nodeId }) : null,
+  managerGateStart: async (id: string, confirmBuildChanges = false): Promise<boolean> => (isTauriRuntime() ? invoke<boolean>("manager_gate_start", { id, confirmBuildChanges }) : false),
+  managerGatePreview: async (id: string): Promise<GateChangedFile[]> => (isTauriRuntime() ? invoke<GateChangedFile[]>("manager_gate_preview", { id }) : []),
+  managerGateStatus: async (id: string): Promise<GateReport | null> => (isTauriRuntime() ? invoke<GateReport | null>("manager_gate_status", { id }) : null),
+  managerGateReset: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("manager_gate_reset", { id });
+  },
   workflowApprove: async (id: string, nodeId: string, decisionId: string, approve: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("workflow_approve", { id, nodeId, decisionId, approve });
     else workflowFixtureApprove(id, nodeId, decisionId, approve);
@@ -1363,12 +1578,18 @@ export const api = {
     isTauriRuntime() ? listen<WorkflowBusEvent>(WORKFLOW_BUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnBus(cb),
 
   // --- automations (automations.rs) ---
+  automationsChannels: async (): Promise<AutomationChannelsStatus> => isTauriRuntime()
+    ? invoke("automations_channels") : { settings: { smtp: null, grokModel: "" }, smtpReady: false, grokReady: false, hosts: [] },
+  automationsChannelsSave: (input: AutomationChannelsInput): Promise<AutomationChannelsStatus> => invoke("automations_channels_save", { input }),
+  automationsTestEmail: (to: string): Promise<void> => invoke("automations_test_email", { to }),
   automationsList: async (): Promise<Bot[]> => (isTauriRuntime() ? invoke<Bot[]>("automations_list") : FALLBACK_BOTS),
   automationsCreate: async (spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_create", { spec }),
   automationsUpdate: async (id: string, spec: BotSpec): Promise<Bot> => invoke<Bot>("automations_update", { id, spec }),
   automationsDelete: async (id: string): Promise<void> => invoke<void>("automations_delete", { id }),
   automationsPause: async (id: string, paused: boolean): Promise<Bot> => invoke<Bot>("automations_pause", { id, paused }),
-  automationsRunNow: async (id: string): Promise<void> => invoke<void>("automations_run_now", { id }),
+  automationsRunNow: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("automations_run_now", { id });
+  },
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
   automationsMemory: async (id: string): Promise<string> => invoke<string>("automations_memory", { id }),
@@ -1567,9 +1788,9 @@ export const api = {
       f.unstaged = true;
     }
   },
-  reviewStageHunk: async (path: string, file: string, hunk: DiffHunk): Promise<void> => {
+  reviewStageHunk: async (path: string, file: string, hunk: DiffHunk, line?: number): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("review_stage_hunk", { path, file, hunk });
+      await invoke("review_stage_hunk", { path, file, hunk, line });
       return;
     }
     const f = FALLBACK_REVIEW_STATUS.files.find((x) => x.path === file);
@@ -1601,6 +1822,12 @@ export const api = {
     FALLBACK_REVIEW_STATUS.files = FALLBACK_REVIEW_STATUS.files.filter((f) => !f.staged);
     return hash;
   },
+  reviewUntrackedDiff: (path: string, file: string): Promise<DiffFile | null> =>
+    isTauriRuntime() ? invoke("review_untracked_diff", { path, file }) : Promise.resolve(null),
+  reviewGraph: (path: string): Promise<CommitGraphRow[]> =>
+    isTauriRuntime() ? invoke("review_graph", { path, limit: 100 }) : Promise.resolve([]),
+  reviewUndo: (path: string, perform: boolean): Promise<boolean> =>
+    isTauriRuntime() ? invoke("review_undo", { path, perform }) : Promise.resolve(false),
   reviewListCommits: async (path: string, limit = 40): Promise<CommitInfo[]> =>
     isTauriRuntime() ? invoke<CommitInfo[]>("review_list_commits", { path, limit }) : FALLBACK_COMMITS.slice(0, limit),
   reviewListPrs: async (path: string): Promise<PullRequest[]> =>
@@ -1721,6 +1948,31 @@ export const api = {
     isTauriRuntime() ? invoke<VoiceShortcut>("voice_shortcut") : voiceFixtureShortcut(),
   voiceSetShortcut: async (shortcut: string): Promise<VoiceShortcut> =>
     isTauriRuntime() ? invoke<VoiceShortcut>("voice_set_shortcut", { shortcut }) : voiceFixtureSetShortcut(shortcut),
+  voiceEngineStatus: async (): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_status") : voiceFixtureEngineStatus(),
+  voiceEngineSet: async (choice: string): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set", { choice }) : voiceFixtureEngineSet(choice),
+  voiceEngineSetKey: async (provider: string, key: string): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set_key", { provider, key }) : voiceFixtureEngineSetKey(provider, key),
+  voiceEngineClearKey: async (provider: string): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_clear_key", { provider }) : voiceFixtureEngineClearKey(provider),
+  voiceLiveStart: async (): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_live_start") : voiceFixtureLiveStart(),
+  voiceLiveStop: async (): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("voice_live_stop");
+      return;
+    }
+    voiceFixtureLiveStop();
+  },
+  voiceLiveText: async (text: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("voice_live_text", { text }) : voiceFixtureLiveText(text),
+  onVoiceLive: async (cb: (e: VoiceLiveEvent) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceLiveEvent>(VOICE_LIVE_EVENT, (ev) => cb(ev.payload))
+      : voiceFixtureListenLive(cb),
+  onVoiceOutputLevel: async (cb: (e: VoiceOutputLevelEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<VoiceOutputLevelEvent>(VOICE_OUTPUT_LEVEL_EVENT, (ev) => cb(ev.payload)) : () => {},
   onVoiceLevel: async (cb: (e: VoiceLevelEvent) => void): Promise<() => void> =>
     isTauriRuntime()
       ? listen<VoiceLevelEvent>(VOICE_LEVEL_EVENT, (ev) => cb(ev.payload))
@@ -1741,6 +1993,10 @@ export const api = {
   fixtureHoldFn: (down: boolean): void => voiceFixtureHold(down),
 
   // --- Ekran na żywo (screen/): capture and input on the primary display ---
+  screenPermissions: async (): Promise<ScreenPermissions> =>
+    isTauriRuntime()
+      ? invoke<ScreenPermissions>("screen_permissions")
+      : { supported: true, accessibility: true, screenRecording: true, reason: null },
   screenAx: async (): Promise<ScreenSnapshot> =>
     isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
   screenCapture: async (): Promise<ScreenCapture> =>
@@ -1842,4 +2098,220 @@ export const api = {
     isTauriRuntime() ? listen<McpActionLogEntry>(MCP_ACTION_LOG_EVENT, (ev) => cb(ev.payload)) : () => {},
   onMcpNotification: async (cb: (ev: McpNotificationEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<McpNotificationEvent>(MCP_NOTIFICATION_EVENT, (ev) => cb(ev.payload)) : () => {},
+
+  // --- Local 24/7 guardian (guardian/) ---
+  guardianStatus: async (): Promise<GuardianStatus> =>
+    isTauriRuntime()
+      ? invoke<GuardianStatus>("guardian_status")
+      : {
+          enabled: Boolean(FALLBACK_LAYOUT.guardian?.enabled),
+          modelId: FALLBACK_LAYOUT.guardian?.modelId ?? "qwen3.5-0.8b-q4_k_m",
+          state: FALLBACK_LAYOUT.guardian?.enabled ? "missingModel" : "disabled",
+          runtimePhase: "stopped",
+          runtimeAvailable: false,
+          runtimeDownloadPinned: false,
+          lastRssBytes: null,
+          lastLatencyMs: null,
+          todayRuleEvents: 0,
+          todayLlmCalls: 0,
+          dailyLlmCallsLimit: FALLBACK_LAYOUT.guardian?.dailyLlmCallsLimit ?? 200,
+          error: null,
+          models: [
+            {
+              id: "qwen3.5-0.8b-q4_k_m",
+              name: "Qwen3.5-0.8B (Q4_K_M)",
+              license: "Apache-2.0",
+              sizeBytes: 532_517_120,
+              estimatedRamMb: 850,
+              recommended: true,
+              state: "missing",
+              progress: 0,
+              error: null,
+            },
+            {
+              id: "qwen3-0.6b-q4_k_m",
+              name: "Qwen3-0.6B (Q4_K_M)",
+              license: "Apache-2.0",
+              sizeBytes: 396_705_472,
+              estimatedRamMb: 680,
+              recommended: false,
+              state: "missing",
+              progress: 0,
+              error: null,
+            },
+          ],
+        },
+  guardianSetEnabled: async (enabled: boolean): Promise<GuardianStatus> => {
+    if (isTauriRuntime()) return invoke<GuardianStatus>("guardian_set_enabled", { enabled });
+    const next: GuardianSettings = {
+      enabled,
+      modelId: FALLBACK_LAYOUT.guardian?.modelId ?? "qwen3.5-0.8b-q4_k_m",
+      idleUnloadSecs: FALLBACK_LAYOUT.guardian?.idleUnloadSecs ?? 180,
+      stuckAfterSecs: FALLBACK_LAYOUT.guardian?.stuckAfterSecs ?? 300,
+      dailyLlmCallsLimit: FALLBACK_LAYOUT.guardian?.dailyLlmCallsLimit ?? 200,
+      autoRouteVoice: FALLBACK_LAYOUT.guardian?.autoRouteVoice ?? false,
+      allowProposeWrites: FALLBACK_LAYOUT.guardian?.allowProposeWrites ?? false,
+      limitAlertPercent: FALLBACK_LAYOUT.guardian?.limitAlertPercent ?? 90,
+    };
+    FALLBACK_LAYOUT.guardian = next;
+    return api.guardianStatus();
+  },
+  guardianModelDownload: async (modelId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("guardian_model_download", { modelId });
+  },
+  guardianModelCancel: async (modelId?: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("guardian_model_cancel", { modelId: modelId ?? null });
+  },
+  guardianModelRemove: async (modelId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("guardian_model_remove", { modelId });
+  },
+  guardianEvents: async (limit = 50): Promise<GuardianEventRecord[]> =>
+    isTauriRuntime() ? invoke<GuardianEventRecord[]>("guardian_events", { limit }) : [],
+  guardianClassifyNow: async (
+    kind: "event" | "route" | "summary" | "log",
+    payload: string,
+    slug?: string,
+  ): Promise<GuardianClassifyResult> => {
+    if (isTauriRuntime()) {
+      return invoke<GuardianClassifyResult>("guardian_classify_now", {
+        kind,
+        payload,
+        slug: slug ?? null,
+      });
+    }
+    return {
+      source: "rule",
+      classification: {
+        category: "idle",
+        alert: false,
+        urgency: "low",
+        reason_pl: "Podgląd przeglądarkowy: brak lokalnego modelu.",
+      },
+      route: null,
+      summary: null,
+      latencyMs: 0,
+      bridgeNote: null,
+    };
+  },
+  guardianRunSelftest: async (): Promise<GuardianSelftestResult> =>
+    isTauriRuntime()
+      ? invoke<GuardianSelftestResult>("guardian_run_selftest")
+      : { passed: 0, total: 5, avgLatencyMs: 0, lastRssBytes: null, items: [] },
+  onGuardianDownload: async (cb: (ev: GuardianDownloadEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<GuardianDownloadEvent>(GUARDIAN_DOWNLOAD_EVENT, (ev) => cb(ev.payload)) : () => {},
+  onGuardianStatus: async (cb: (st: GuardianStatus) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<GuardianStatus>(GUARDIAN_STATUS_EVENT, (ev) => cb(ev.payload)) : () => {},
+  onGuardianAlert: async (cb: (ev: GuardianAlertEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<GuardianAlertEvent>(GUARDIAN_ALERT_EVENT, (ev) => cb(ev.payload)) : () => {},
+  // --- Live transcription (voice/transcription.rs) ---
+  transcriptionStatus: async (): Promise<TranscriptionLiveStatus> =>
+    isTauriRuntime() ? invoke<TranscriptionLiveStatus>("transcription_status") : trFixtureStatus(),
+  transcriptionSettings: async (): Promise<TranscriptionSettings> =>
+    isTauriRuntime() ? invoke<TranscriptionSettings>("transcription_settings") : trFixtureSettings(),
+  transcriptionSetSettings: async (settings: TranscriptionSettings): Promise<TranscriptionSettings> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionSettings>("transcription_set_settings", { settings })
+      : trFixtureSetSettings(settings),
+  transcriptionAcceptPrivacy: async (): Promise<TranscriptionSettings> =>
+    isTauriRuntime() ? invoke<TranscriptionSettings>("transcription_accept_privacy") : trFixtureAcceptPrivacy(),
+  transcriptionStart: async (opts?: {
+    title?: string;
+    source?: TranscriptionAudioSource;
+    diarize?: boolean;
+    saveAudio?: boolean;
+    projectPath?: string | null;
+  }): Promise<TranscriptionLiveStatus> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionLiveStatus>("transcription_start", {
+          title: opts?.title ?? null,
+          source: opts?.source ?? null,
+          diarize: opts?.diarize ?? null,
+          saveAudio: opts?.saveAudio ?? null,
+          projectPath: opts?.projectPath ?? null,
+        })
+      : trFixtureStart(opts),
+  transcriptionPause: async (): Promise<TranscriptionLiveStatus> =>
+    isTauriRuntime() ? invoke<TranscriptionLiveStatus>("transcription_pause") : trFixturePause(),
+  transcriptionResume: async (): Promise<TranscriptionLiveStatus> =>
+    isTauriRuntime() ? invoke<TranscriptionLiveStatus>("transcription_resume") : trFixtureResume(),
+  transcriptionStop: async (): Promise<TranscriptionRecord> =>
+    isTauriRuntime() ? invoke<TranscriptionRecord>("transcription_stop") : trFixtureStop(),
+  transcriptionList: async (query?: string): Promise<TranscriptionListItem[]> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionListItem[]>("transcription_list", { query: query?.trim() ? query.trim() : null })
+      : trFixtureList(query),
+  transcriptionGet: async (id: string): Promise<TranscriptionRecord> =>
+    isTauriRuntime() ? invoke<TranscriptionRecord>("transcription_get", { id }) : trFixtureGet(id),
+  transcriptionRenameSpeaker: async (id: string, speakerId: string, name: string): Promise<TranscriptionRecord> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionRecord>("transcription_rename_speaker", { id, speakerId, name })
+      : trFixtureRenameSpeaker(id, speakerId, name),
+  transcriptionUpdateTitle: async (id: string, title: string): Promise<TranscriptionRecord> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionRecord>("transcription_update_title", { id, title })
+      : trFixtureUpdateTitle(id, title),
+  transcriptionSetTaskStatus: async (
+    id: string,
+    taskId: string,
+    status: TranscriptionTaskStatus,
+  ): Promise<TranscriptionRecord> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionRecord>("transcription_set_task_status", { id, taskId, status })
+      : trFixtureSetTaskStatus(id, taskId, status),
+  transcriptionSummarize: async (
+    id: string,
+    agent: TranscriptionSummaryAgent = "local",
+    allowCloud = false,
+  ): Promise<TranscriptionRecord> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionRecord>("transcription_summarize", { id, agent, allowCloud })
+      : trFixtureSummarize(id, agent, allowCloud),
+  transcriptionAsk: async (
+    id: string,
+    question: string,
+    agent: TranscriptionSummaryAgent = "local",
+    allowCloud = false,
+  ): Promise<TranscriptionAnswer> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionAnswer>("transcription_ask", { id, question, agent, allowCloud })
+      : trFixtureAsk(id, question, agent, allowCloud),
+  transcriptionSaveToProject: async (id: string, projectPath: string): Promise<TranscriptionRecord> =>
+    isTauriRuntime()
+      ? invoke<TranscriptionRecord>("transcription_save_to_project", { id, projectPath })
+      : trFixtureSaveToProject(id, projectPath),
+  transcriptionAppendNote: async (id: string, taskId: string, projectPath: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("transcription_append_note", { id, taskId, projectPath })
+      : trFixtureAppendNote(id, taskId, projectPath),
+  transcriptionCreatePlanTask: async (
+    id: string,
+    taskId: string,
+    projectPath: string,
+  ): Promise<McpPlanItem> =>
+    isTauriRuntime()
+      ? invoke<McpPlanItem>("transcription_create_plan_task", { id, taskId, projectPath })
+      : trFixtureCreatePlanTask(id, taskId, projectPath),
+  transcriptionSendPhone: async (id: string): Promise<void> => {
+    if (!isTauriRuntime()) throw new Error("Podgląd w przeglądarce nie wysyła na telefon.");
+    await invoke("transcription_send_phone", { id });
+  },
+  transcriptionDelete: async (id: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("transcription_delete", { id });
+    else trFixtureDelete(id);
+  },
+  onTranscriptionUpdate: async (cb: (status: TranscriptionLiveStatus) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<TranscriptionLiveStatus>(TRANSCRIPTION_UPDATE_EVENT, (ev) => cb(ev.payload))
+      : trFixtureListen(cb),
 };
+
+export interface PersistentStartRequest {
+  objective: string;
+  maxRounds?: number;
+  maxMinutes?: number;
+  maxErrors?: number;
+  maxAgents?: number;
+  verifyCommand?: string;
+}
+
+export interface LocalWorkerInfo { url: string; model: string; configured: boolean; calls: number }

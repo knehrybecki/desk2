@@ -161,7 +161,7 @@ export function SessionsScreen({
                 ]}
               >
                 <View style={styles.cardTop}>
-                  <Avatar id={agentToAvatar(session.agent)} size="sm" />
+                  <Avatar id={agentToAvatar(session.agent)} size="sm" status={session.state} />
                   <View style={styles.main}>
                     <Text
                       style={[styles.title, { color: theme.fg, fontFamily: FONTS.sans }]}

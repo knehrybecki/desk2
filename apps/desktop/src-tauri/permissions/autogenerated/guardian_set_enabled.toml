@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-guardian-set-enabled"
+description = "Enables the guardian_set_enabled command without any pre-configured scope."
+commands.allow = ["guardian_set_enabled"]
+
+[[permission]]
+identifier = "deny-guardian-set-enabled"
+description = "Denies the guardian_set_enabled command without any pre-configured scope."
+commands.deny = ["guardian_set_enabled"]

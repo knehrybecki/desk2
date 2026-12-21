@@ -1,11 +1,32 @@
-//! Persistent layout and options in `layout.json`: lanes (columns) of project
+//! Persistent layout and options in `layout-desk2.json`: lanes (columns) of project
 //! paths and their sizes, projects started with the app, hand-added folders.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_LANES: usize = 4;
+pub const DEFAULT_COLUMNS: u32 = 3;
+pub const DEFAULT_NEST_LIMIT: u32 = 4;
 pub const DEFAULT_MCP_DAILY_LIMIT: u32 = 50;
+pub const DEFAULT_PERM_MODE: &str = "ask";
+pub const DEFAULT_LEADER_AGENT: &str = "claude";
+
+pub fn normalize_perm_default(mode: &str) -> String {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "ask" => "ask".into(),
+        "edits" => "edits".into(),
+        "auto" => "auto".into(),
+        "yolo" => "yolo".into(),
+        _ => DEFAULT_PERM_MODE.into(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaunchMode {
+    Chat,
+    Cli,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -22,6 +43,7 @@ pub struct Layout {
     /// Folders added by hand, listed even when discovery does not find them.
     pub extra_folders: Vec<String>,
     pub notifications: bool,
+    pub status_bar: bool,
     /// Color picked by hand per project path (index into the UI palette);
     /// projects not listed get a color derived from their path.
     pub colors: std::collections::BTreeMap<String, u32>,
@@ -93,6 +115,122 @@ pub struct Layout {
     pub mcp_enabled: bool,
     /// Per-agent daily limit of MCP write actions (0 disables writes).
     pub mcp_daily_limit: u32,
+    /// Native tables, trees and badges for common command output. On by default.
+    pub lenses: bool,
+    /// Session slugs whose command lenses are turned off.
+    pub lenses_off: Vec<String>,
+    /// Default presentation for newly opened/restored tiles, not a permission setting.
+    pub chat_ui: bool,
+    pub launch_modes: std::collections::BTreeMap<String, LaunchMode>,
+    pub chat_match_terminal: bool,
+    pub chat_contrast: u32,
+    /// Manual column count when `auto_layout` is false (1..=8).
+    pub columns: u32,
+    /// Default permission mode passed to launched agents: "ask" | "edits" | "yolo".
+    pub perm_default: String,
+    /// Allow live computer control (input events) from Options.
+    pub computer_use: bool,
+    /// Ask before clicking or typing during live computer control.
+    pub computer_ask: bool,
+    /// Pause live computer control when the user moves the mouse or types.
+    pub computer_pause: bool,
+    /// Default leader/coordinator agent id for orchestration.
+    pub leader_agent: String,
+    /// Maximum new Desk MCP child-session nesting depth (1..=8), not workflow sequence length.
+    pub nest_limit: u32,
+    /// Automatically close completed workflow worker chats after 2 minutes.
+    pub auto_close_workers: bool,
+    /// Legacy compatibility field, always false: only a person can approve requests.
+    pub coord_approve: bool,
+    /// Last app version whose CHANGELOG entries the user acknowledged in "What's new".
+    pub last_seen_version: String,
+    /// Session slugs and project paths pinned to the top of Sesje.
+    pub pinned: Vec<String>,
+    pub unread: Vec<String>,
+    pub muted: Vec<String>,
+    pub slept: Vec<SleptSession>,
+    /// Projects removed from Desk; discovery still finds the folder on disk.
+    pub hidden_projects: Vec<String>,
+    pub statuses: std::collections::BTreeMap<String, String>,
+    pub project_groups: Vec<ProjectGroup>,
+    pub project_group_of: std::collections::BTreeMap<String, String>,
+    /// Optional local 24/7 guardian model settings (off by default).
+    pub guardian: GuardianSettings,
+}
+
+pub const DEFAULT_GUARDIAN_MODEL_ID: &str = "qwen3.5-0.8b-q4_k_m";
+pub const DEFAULT_GUARDIAN_IDLE_UNLOAD_SECS: u64 = 180;
+pub const DEFAULT_GUARDIAN_STUCK_AFTER_SECS: u64 = 300;
+pub const DEFAULT_GUARDIAN_DAILY_LLM_LIMIT: u32 = 200;
+pub const DEFAULT_GUARDIAN_LIMIT_ALERT_PERCENT: f64 = 90.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GuardianSettings {
+    /// Off by default; spawns no background worker or runtime until enabled.
+    pub enabled: bool,
+    /// Model id from `guardian::model::CATALOG`.
+    pub model_id: String,
+    /// Terminate `llama-server` after this many idle seconds (0 = keep warm).
+    pub idle_unload_secs: u64,
+    /// Seconds without hook changes in `Working` before running a stuck check.
+    pub stuck_after_secs: u64,
+    /// Daily cap on local LLM inferences (deterministic rules are uncapped).
+    pub daily_llm_calls_limit: u32,
+    /// Forward `"hej desk"` / `"desk"` voice commands to the local router.
+    pub auto_route_voice: bool,
+    /// Allow the guardian to propose MCP write tools (still gated by owner approval).
+    pub allow_propose_writes: bool,
+    /// Emit `limit_hit` alert when an account rate-limit window reaches this percent.
+    pub limit_alert_percent: f64,
+}
+
+impl Default for GuardianSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model_id: DEFAULT_GUARDIAN_MODEL_ID.into(),
+            idle_unload_secs: DEFAULT_GUARDIAN_IDLE_UNLOAD_SECS,
+            stuck_after_secs: DEFAULT_GUARDIAN_STUCK_AFTER_SECS,
+            daily_llm_calls_limit: DEFAULT_GUARDIAN_DAILY_LLM_LIMIT,
+            auto_route_voice: false,
+            allow_propose_writes: false,
+            limit_alert_percent: DEFAULT_GUARDIAN_LIMIT_ALERT_PERCENT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SleptSession {
+    pub slug: String,
+    pub path: String,
+    pub agent: String,
+    pub instance: u32,
+    pub account: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectGroup {
+    pub id: String,
+    pub name: String,
+}
+
+/// Desktop notifications stay off when the owner muted this session or its project.
+pub fn notifications_allowed(layout: &Layout, session: &str, project: Option<&str>) -> bool {
+    if !layout.notifications {
+        return false;
+    }
+    if layout.muted.iter().any(|key| key == session) {
+        return false;
+    }
+    if let Some(path) = project {
+        if layout.muted.iter().any(|key| key == path) {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -117,6 +255,7 @@ impl Default for Layout {
             project_accounts: Default::default(),
             extra_folders: Vec::new(),
             notifications: true,
+            status_bar: true,
             colors: Default::default(),
             agents: Vec::new(),
             runs: Default::default(),
@@ -148,6 +287,31 @@ impl Default for Layout {
             prompt_ai: PromptAi::default(),
             mcp_enabled: true,
             mcp_daily_limit: DEFAULT_MCP_DAILY_LIMIT,
+            lenses: true,
+            lenses_off: Vec::new(),
+            chat_ui: true,
+            launch_modes: [("claude".into(), LaunchMode::Chat)].into(),
+            chat_match_terminal: false,
+            chat_contrast: 100,
+            columns: DEFAULT_COLUMNS,
+            perm_default: DEFAULT_PERM_MODE.into(),
+            computer_use: false,
+            computer_ask: true,
+            computer_pause: true,
+            leader_agent: DEFAULT_LEADER_AGENT.into(),
+            nest_limit: DEFAULT_NEST_LIMIT,
+            auto_close_workers: false,
+            coord_approve: false,
+            last_seen_version: String::new(),
+            pinned: Vec::new(),
+            unread: Vec::new(),
+            muted: Vec::new(),
+            slept: Vec::new(),
+            hidden_projects: Vec::new(),
+            statuses: Default::default(),
+            project_groups: Vec::new(),
+            project_group_of: Default::default(),
+            guardian: GuardianSettings::default(),
         }
     }
 }
@@ -166,6 +330,28 @@ impl Layout {
         self.autostart.retain(|p| seen.insert(p.clone()));
         let mut seen = std::collections::HashSet::new();
         self.extra_folders.retain(|p| seen.insert(p.clone()));
+        self.chat_contrast = self.chat_contrast.clamp(50, 100);
+        self.columns = self.columns.clamp(1, 8);
+        self.nest_limit = self.nest_limit.clamp(1, 8);
+        self.perm_default = normalize_perm_default(&self.perm_default);
+        // Only the person can answer permission requests. Old settings cannot change that.
+        self.coord_approve = false;
+        if self.leader_agent.trim().is_empty() {
+            self.leader_agent = DEFAULT_LEADER_AGENT.into();
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.pinned.retain(|p| seen.insert(p.clone()));
+        let mut seen = std::collections::HashSet::new();
+        self.unread.retain(|p| seen.insert(p.clone()));
+        let mut seen = std::collections::HashSet::new();
+        self.muted.retain(|p| seen.insert(p.clone()));
+        let mut seen = std::collections::HashSet::new();
+        self.hidden_projects.retain(|p| seen.insert(p.clone()));
+        let mut seen = std::collections::HashSet::new();
+        self.slept.retain(|s| seen.insert(s.slug.clone()));
+        self.project_groups.retain(|g| !g.id.is_empty() && !g.name.trim().is_empty());
+        let known: std::collections::HashSet<_> = self.project_groups.iter().map(|g| g.id.clone()).collect();
+        self.project_group_of.retain(|_, group| known.contains(group));
         self
     }
 }
@@ -280,6 +466,7 @@ const MAC_DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("run", "⌘U"),
     ("chat", "⌘R"),
     ("recent", "⌘S"),
+    ("bots", "⌘⌥B"),
     ("account", "⌘⇧A"),
     ("preview", "⌘W"),
     ("coffee", "⌘K"),
@@ -340,6 +527,35 @@ mod tests {
         let l = load(&tmp.path().join("layout.json"));
         assert_eq!(l.lanes.len(), 4);
         assert!(l.autostart.is_empty());
+    }
+
+    #[test]
+    fn old_layout_has_chat_defaults_without_changing_classic_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let classic = tmp.path().join("layout.json");
+        let old = r#"{"lanes":[[]],"fontSize":13}"#;
+        std::fs::write(&classic, old).unwrap();
+        let layout = load_startup_layout(tmp.path()).unwrap();
+        let json = serde_json::to_value(&layout).unwrap();
+        assert_eq!(json["chatUi"], true);
+        assert_eq!(json["launchModes"]["claude"], "chat");
+        assert_eq!(json["chatMatchTerminal"], false);
+        assert_eq!(json["chatContrast"], 100);
+        save(&desk2_path(tmp.path()), &layout).unwrap();
+        assert_eq!(std::fs::read_to_string(classic).unwrap(), old);
+    }
+
+    #[test]
+    fn chat_options_round_trip_through_desk2_layout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout: Layout = serde_json::from_str(r#"{"chatUi":false,"launchModes":{"claude":"cli","codex":"cli"},"chatMatchTerminal":true,"chatContrast":70}"#).unwrap();
+        let path = desk2_path(tmp.path());
+        save(&path, &layout).unwrap();
+        let json = serde_json::to_value(load(&path)).unwrap();
+        assert_eq!(json["chatUi"], false);
+        assert_eq!(json["launchModes"]["claude"], "cli");
+        assert_eq!(json["chatMatchTerminal"], true);
+        assert_eq!(json["chatContrast"], 70);
     }
 
     #[test]
@@ -454,5 +670,141 @@ mod tests {
         let round_tripped = load(&p);
         assert!(!round_tripped.win_place);
         assert!(!round_tripped.drop_path);
+    }
+
+    #[test]
+    fn lenses_default_on_and_round_trip_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"lanes":[]}"#).unwrap();
+        let loaded = load(&p);
+        assert!(loaded.lenses);
+        assert!(loaded.lenses_off.is_empty());
+
+        let updated = Layout {
+            lenses: false,
+            lenses_off: vec!["shell#0:/tmp/project".into()],
+            ..loaded
+        };
+        save(&p, &updated).unwrap();
+        let raw = std::fs::read_to_string(&p).unwrap();
+        assert!(raw.contains("\"lenses\": false"), "{raw}");
+        assert!(raw.contains("shell#0:/tmp/project"), "{raw}");
+        let round_tripped = load(&p);
+        assert!(!round_tripped.lenses);
+        assert_eq!(round_tripped.lenses_off, vec!["shell#0:/tmp/project".to_string()]);
+    }
+    #[test]
+    fn options_fields_round_trip_and_clamp() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"columns":99,"nestLimit":0,"permDefault":"bogus","leaderAgent":""}"#).unwrap();
+        let l = load(&p);
+        assert_eq!(l.columns, 8);
+        assert_eq!(l.nest_limit, 1);
+        assert_eq!(l.perm_default, DEFAULT_PERM_MODE);
+        assert_eq!(l.leader_agent, DEFAULT_LEADER_AGENT);
+        assert!(!l.computer_use);
+        assert!(l.computer_ask);
+        assert!(l.computer_pause);
+        assert!(!l.auto_close_workers);
+        assert!(!l.coord_approve);
+        assert_eq!(l.last_seen_version, "");
+
+        let updated = Layout {
+            columns: 5,
+            perm_default: "edits".into(),
+            computer_use: true,
+            computer_ask: false,
+            computer_pause: false,
+            leader_agent: "codex".into(),
+            nest_limit: 2,
+            auto_close_workers: true,
+            coord_approve: true,
+            last_seen_version: "2.0.0-alpha.1".into(),
+            ..l
+        };
+        save(&p, &updated).unwrap();
+        assert_eq!(load(&p), updated.normalized());
+    }
+    #[test]
+    fn context_menu_fields_round_trip_and_default_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"lanes":[]}"#).unwrap();
+        let loaded = load(&p);
+        assert!(loaded.pinned.is_empty());
+        assert!(loaded.unread.is_empty());
+        assert!(loaded.muted.is_empty());
+        assert!(loaded.slept.is_empty());
+        assert!(loaded.hidden_projects.is_empty());
+        assert!(loaded.statuses.is_empty());
+        assert!(loaded.project_groups.is_empty());
+        assert!(loaded.project_group_of.is_empty());
+
+        let updated = Layout {
+            pinned: vec!["/p/crm".into()],
+            unread: vec!["/p/crm".into()],
+            muted: vec!["crm-claude-0".into()],
+            slept: vec![SleptSession {
+                slug: "crm-claude-0".into(),
+                path: "/p/crm".into(),
+                agent: "claude".into(),
+                instance: 0,
+                account: None,
+            }],
+            hidden_projects: vec!["/p/old".into()],
+            statuses: [("/p/crm".to_string(), "doing".to_string())].into(),
+            project_groups: vec![ProjectGroup {
+                id: "shop".into(),
+                name: "Sklep".into(),
+            }],
+            project_group_of: [("/p/crm".to_string(), "shop".to_string())].into(),
+            ..loaded
+        };
+        save(&p, &updated).unwrap();
+        let round_tripped = load(&p);
+        assert_eq!(round_tripped.pinned, vec!["/p/crm".to_string()]);
+        assert_eq!(round_tripped.slept[0].slug, "crm-claude-0");
+        assert_eq!(round_tripped.hidden_projects, vec!["/p/old".to_string()]);
+        assert_eq!(round_tripped.statuses["/p/crm"], "doing");
+        assert_eq!(round_tripped.project_groups[0].name, "Sklep");
+        assert_eq!(round_tripped.project_group_of["/p/crm"], "shop");
+    }
+    #[test]
+    fn options_never_turn_unknown_or_old_defaults_into_unattended_access() {
+        assert_eq!(Layout::default().perm_default, "ask");
+        assert_eq!(normalize_perm_default("unknown"), "ask");
+        assert!(!Layout { coord_approve: true, ..Layout::default() }.normalized().coord_approve);
+    }
+
+    #[test]
+    fn guardian_defaults_off_and_round_trips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("layout.json");
+        std::fs::write(&p, r#"{"lanes":[]}"#).unwrap();
+        let loaded = load(&p);
+        assert!(!loaded.guardian.enabled);
+        assert_eq!(loaded.guardian.model_id, DEFAULT_GUARDIAN_MODEL_ID);
+        assert_eq!(loaded.guardian.idle_unload_secs, DEFAULT_GUARDIAN_IDLE_UNLOAD_SECS);
+        assert!(!loaded.guardian.allow_propose_writes);
+        assert!(!loaded.guardian.auto_route_voice);
+
+        let updated = Layout {
+            guardian: GuardianSettings {
+                enabled: true,
+                model_id: "qwen3-0.6b-q4_k_m".into(),
+                idle_unload_secs: 60,
+                stuck_after_secs: 180,
+                daily_llm_calls_limit: 50,
+                auto_route_voice: true,
+                allow_propose_writes: false,
+                limit_alert_percent: 85.0,
+            },
+            ..loaded
+        };
+        save(&p, &updated).unwrap();
+        let back = load(&p);
+        assert_eq!(back.guardian, updated.guardian);
     }
 }

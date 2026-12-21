@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "desk"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 dependencies = [
  "base64 0.21.7",
  "block2",
@@ -1345,8 +1345,11 @@ dependencies = [
  "core-graphics",
  "cpal",
  "dirs 7.0.0",
+ "flate2",
  "futures-util",
  "glob",
+ "hound",
+ "http",
  "httparse",
  "image",
  "iroh",
@@ -1365,11 +1368,16 @@ dependencies = [
  "portable-pty",
  "pulldown-cmark",
  "rand 0.9.5",
+ "reqwest",
  "rustix 1.1.5",
+ "rustls",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "shell-words",
  "sherpa-rs",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
@@ -1381,12 +1389,15 @@ dependencies = [
  "tokio",
  "tokio-websockets",
  "toml 1.1.8+spec-1.1.0",
+ "toml_edit 0.25.17+spec-1.1.0",
  "unicode-segmentation",
  "ureq",
  "url",
+ "webpki-roots 1.0.12",
  "windows",
  "windows-future",
  "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -7029,6 +7040,7 @@ dependencies = [
  "rand 0.10.5",
  "ring 0.17.14",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "sha1_smol",
  "simdutf8",
  "tokio",
@@ -7114,6 +7126,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime 1.1.2+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 
@@ -8729,6 +8742,7 @@ checksum = "9fffaf455379727f22cc7e9c3cbb53957829e61d7d92d8462d626e7f9114d304"
 dependencies = [
  "constant_time_eq",
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",

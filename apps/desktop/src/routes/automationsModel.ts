@@ -14,8 +14,8 @@ export const EVENTS = {
   fileChange: "Zmiana plików",
 } as const;
 
-export const AGENTS = { claude: "Claude", codex: "Codex", gemini: "Gemini" } as const;
-export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon" } as const;
+export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode" } as const;
+export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon", email: "E-mail" } as const;
 export const MEMORY_MAX_BYTES = 64 * 1024;
 const ACCESS = {
   read: ["Tylko odczyt", "badge--emerald"],
@@ -96,7 +96,8 @@ export function jobView(bot: Bot, runs: BotRun[], now: number, tr: Tr = identity
       skipped: r.status === "skipped",
     }));
   const trigger = primaryTrigger(bot);
-  const supported = (!bot.host || bot.host === "local") && Object.hasOwn(AGENTS, bot.agent);
+  const remoteReport = !!bot.remoteReport && bot.agent === "claude" && bot.permissions.mode === "read";
+  const supported = (!bot.host || bot.host === "local" || remoteReport) && (Object.hasOwn(AGENTS, bot.agent) || /^api:[a-zA-Z0-9_-]+$/.test(bot.agent));
   const [access, accessClass] = ACCESS[bot.permissions.mode];
   return {
     id: bot.id,
@@ -139,6 +140,10 @@ export type JobView = ReturnType<typeof jobView>;
 export type BotView = ReturnType<typeof botView>;
 
 export interface JobDraft {
+  accountId: string;
+  model: string;
+  effort: string;
+  tokenBudget: string;
   templateId: string;
   name: string;
   avatar: string;
@@ -155,6 +160,10 @@ export interface JobDraft {
   permissions: BotSpec["permissions"];
   replies: BotReply[];
   dailyLimit: string;
+  host: string;
+  emailTo: string;
+  reviewWithGrok: boolean;
+  remoteReport: boolean;
   paused: boolean;
 }
 
@@ -164,6 +173,10 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
   const preset = SCHEDULES.findIndex((s) => s.cron === cron);
   return {
     templateId,
+    accountId: spec?.accountId ?? "",
+    model: spec?.model ?? "",
+    effort: spec?.effort ?? "",
+    tokenBudget: spec?.tokenBudget ? String(spec.tokenBudget) : "",
     name: spec?.name ?? "",
     avatar: spec?.avatar ?? "#34d399",
     prompt: spec?.prompt ?? "",
@@ -179,6 +192,10 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     permissions: spec?.permissions ?? { mode: "ask", allowedTools: [] },
     replies: spec?.replies ?? ["inApp"],
     dailyLimit: spec?.dailyLimit?.toString() ?? "",
+    host: spec?.host || "local",
+    emailTo: spec?.emailTo ?? "",
+    reviewWithGrok: spec?.reviewWithGrok ?? false,
+    remoteReport: spec?.remoteReport ?? false,
     paused: spec?.paused ?? false,
   };
 }
@@ -198,13 +215,21 @@ function triggerFromDraft(d: JobDraft): BotTrigger {
 }
 
 export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
+  if (!validLimit(d.tokenBudget)) throw new Error("Nieprawidłowy budżet tokenów.");
   if (!validLimit(d.dailyLimit)) throw new Error("Nieprawidłowy limit uruchomień.");
   return {
     name: d.name.trim(),
     avatar: d.avatar,
     prompt: d.prompt.trim(),
-    host: "local",
+    host: d.host || "local",
+    ...(d.emailTo ? { emailTo: d.emailTo.trim() } : {}),
+    ...(d.reviewWithGrok ? { reviewWithGrok: true } : {}),
+    ...(d.remoteReport ? { remoteReport: true } : {}),
     agent: d.agent,
+    accountId: d.agent === "auto" ? "" : d.accountId,
+    model: d.model.trim(),
+    effort: d.effort.trim(),
+    tokenBudget: d.tokenBudget ? Number(d.tokenBudget) : 0,
     projectPath,
     triggers: [triggerFromDraft(d), ...d.additional.filter((t) => t.kind !== d.kind)],
     permissions: d.permissions,

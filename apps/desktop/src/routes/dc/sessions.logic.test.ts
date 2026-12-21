@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Component } from "./sessions.logic";
+import { makeTr } from "@/i18n/tpl";
 import { renderToStaticMarkup } from "react-dom/server";
 import { compile } from "@/dc/logic";
 import { renderTemplate } from "@/dc/render";
@@ -139,6 +140,44 @@ describe("sessions.logic controller regressions", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+
+  it.each(["claude", "codex"])("switches a %s tile between chat and terminal without restarting it", (agent) => {
+    const { c } = makeController();
+    c.state.sessions[0].agent = agent;
+    const html = () => renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), (text: string) => text));
+    c.renderVals().gearToChat();
+    expect(html()).toContain('data-chat="s1"');
+    expect(html()).not.toContain('data-xterm="s1"');
+    c.renderVals().gearToTerm();
+    expect(html()).toContain('data-xterm="s1"');
+    expect(html()).not.toContain('data-chat="s1"');
+  });
+
+  it.each(["codex", "gemini", "agy", "antigravity"])("offers two views for the same %s tile", (agent) => {
+    const { c, actions } = makeController();
+    c.state.sessions[0].agent = agent;
+    c.renderVals().gearToChat();
+    const pane = () => c.buildPane(c.state.sessions[0], c.state.projects[0], true, [], null);
+    expect(pane().chat).toBe(true);
+    c.renderVals().gearToTerm();
+    expect(pane().terminal).toBe(true);
+    expect(actions.open).not.toHaveBeenCalled();
+  });
+
+  it.each([["shell", true], ["custom", true], ["codex", false]] as const)(
+    "keeps %s in the terminal when chat is unavailable (tmux %s)", (agent, persistent) => {
+      for (const lang of ["pl", "en"] as const) {
+        const tr = makeTr(lang);
+        const { c } = makeController({}, { tr, persistent });
+        Object.assign(c.state.sessions[0], { agent, view: "chat" });
+        c.setState({ barMenu: true });
+        const html = renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), tr));
+        expect(html).toContain(lang === "pl" ? "Czat niedostępny dla tego agenta" : "Chat unavailable for this agent");
+        expect(html).toContain('data-xterm="s1"');
+        expect(html).not.toContain('data-chat="s1"');
+      }
+    },
+  );
 
   it("keeps the single Claude tile header visible when it contains an account label", () => {
     const { c } = makeController();

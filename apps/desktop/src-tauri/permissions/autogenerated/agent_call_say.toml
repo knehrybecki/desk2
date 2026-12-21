@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-call-say"
+description = "Enables the agent_call_say command without any pre-configured scope."
+commands.allow = ["agent_call_say"]
+
+[[permission]]
+identifier = "deny-agent-call-say"
+description = "Denies the agent_call_say command without any pre-configured scope."
+commands.deny = ["agent_call_say"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-guardian-model-remove"
+description = "Enables the guardian_model_remove command without any pre-configured scope."
+commands.allow = ["guardian_model_remove"]
+
+[[permission]]
+identifier = "deny-guardian-model-remove"
+description = "Denies the guardian_model_remove command without any pre-configured scope."
+commands.deny = ["guardian_model_remove"]

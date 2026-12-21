@@ -9,6 +9,7 @@ type FrameHandlers = {
   face: (result: ReturnType<FaceLandmarker['detectForVideo']> | null, video: Size, now: number, dt: number) => void;
   event: (type: string, data?: object) => void;
   error: (message: string) => void;
+  cameraLost?: (status: CameraStatus) => void;
 };
 
 export class Vision {
@@ -24,7 +25,7 @@ export class Vision {
   readonly size: Size = { width: 1280, height: 720 };
 
   /** `faceOnly` loads and runs just the face model (the locked screen watches for a face, never for hands). */
-  constructor(readonly camera: HTMLVideoElement, private readonly handlers: FrameHandlers, private readonly faceOnly = false) {}
+  constructor(readonly camera: HTMLVideoElement, private readonly handlers: FrameHandlers, private readonly faceOnly = false, private readonly handsOnly = false) {}
 
   /** Resolves to the camera state; `running` only when frames are flowing. */
   async startCamera(): Promise<CameraStatus> {
@@ -41,6 +42,9 @@ export class Vision {
       this.camera.srcObject = this.stream;
       await this.camera.play();
       const track = this.stream.getVideoTracks()[0];
+      track?.addEventListener('ended', () => {
+        if (!this.stopped) this.handlers.cameraLost?.('none');
+      }, { once: true });
       this.handlers.event('camera', {
         vw: this.camera.videoWidth, vh: this.camera.videoHeight, label: track?.label, settings: track?.getSettings(),
       });
@@ -63,7 +67,7 @@ export class Vision {
         if (problem) throw new Error(name + ': ' + problem);
         return bytes;
       };
-      const [handModel, faceModel] = await Promise.all([this.faceOnly ? null : load('gesture_recognizer'), load('face_landmarker')]);
+      const [handModel, faceModel] = await Promise.all([this.faceOnly ? null : load('gesture_recognizer'), this.handsOnly ? null : load('face_landmarker')]);
       if (this.stopped) return false;
       const fileset = await FilesetResolver.forVisionTasks(assets + 'mediapipe');
       const hand = (delegate: 'GPU' | 'CPU', model: Uint8Array) => GestureRecognizer.createFromOptions(fileset, {
@@ -87,6 +91,7 @@ export class Vision {
         }
       }
       this.handlers.event('vision_ready');
+      if (!faceModel) return !this.stopped;
       try {
         this.face = await FaceLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetBuffer: faceModel, delegate: 'CPU' },

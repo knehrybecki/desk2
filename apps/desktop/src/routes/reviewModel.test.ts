@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentInfo, DiffFile, ReviewStatusFile, SessionInfo } from "@desk2/protocol";
 import {
-  BRACKETED_PASTE_END,
-  BRACKETED_PASTE_START,
   buildDiffTotals,
   canDiscard,
   fileTone,
@@ -16,7 +14,6 @@ import {
   splitPath,
   summarizeCheck,
   summarizeRollup,
-  wrapBracketedPaste,
 } from "./reviewModel";
 
 const statusFile = (over: Partial<ReviewStatusFile> = {}): ReviewStatusFile => ({
@@ -52,10 +49,13 @@ const session = (slug: string, path: string, agent: string, instance = 1): Sessi
 
 const agentInfo = (id: string, command: string, builtin = false): AgentInfo => ({
   id,
+  name: id,
   command,
   installed: true,
   installable: false,
   builtin,
+  acp: false,
+  installHint: "",
 });
 
 describe("review model", () => {
@@ -139,14 +139,15 @@ describe("review model", () => {
       session("shop-custom-1", "/p/shop", "my-coder"),
       session("other-codex-1", "/p/other", "codex"),
     ];
-    expect(findAgentSessionForProject(mixed, "/p/shop", "shop-shell-1", customAgents)?.slug).toBe("shop-claude-1");
+    expect(findAgentSessionForProject(mixed, "/p/shop", "shop-shell-1", customAgents)).toBeNull();
+    expect(findAgentSessionForProject(mixed, "/p/shop", "shop-claude-1", customAgents)?.slug).toBe("shop-claude-1");
     expect(findAgentSessionForProject(mixed, "/p/shop", "shop-custom-1", customAgents)?.slug).toBe("shop-custom-1");
     expect(findAgentSessionForProject(mixed, "/p/missing", "shop-claude-1", customAgents)).toBeNull();
     expect(findAgentSessionForProject(mixed, "", "shop-claude-1", customAgents)).toBeNull();
     expect(findAgentSessionForProject([session("other-claude", "/p/other", "claude")], "/p/shop", null, customAgents)).toBeNull();
   });
 
-  it("strips control characters and wraps notes in a single bracketed paste block", () => {
+  it("strips control characters and includes the removed line when sending a note", () => {
     expect(sanitizeNoteText("a\x00b\x07c\x08d\te\x0bf\x0cg\rh\x1b[31mi\x7fj\u009bk\r\nl\nm")).toBe(
       "abcdefgh[31mijk\nl\nm",
     );
@@ -164,12 +165,7 @@ describe("review model", () => {
     ]);
     expect(formatted).toBe("- src/ab.ts:7 — first\nsecond[201~evil");
 
-    const wrapped = wrapBracketedPaste("line1\nline2\x1b[201~break\u009b201~\rline3\x00");
-    expect(wrapped).toBe(`${BRACKETED_PASTE_START}line1\nline2[201~break201~line3${BRACKETED_PASTE_END}`);
-    expect(wrapped.startsWith("\x1b[200~")).toBe(true);
-    expect(wrapped.endsWith("\x1b[201~")).toBe(true);
-    expect(wrapped.slice(BRACKETED_PASTE_START.length, -BRACKETED_PASTE_END.length)).not.toMatch(
-      /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/,
-    );
+    expect(formatNotesForAgent([{ file: "src/old.ts", line: 8, id: "2", text: "Restore this", sent: false, removed: true, code: "before" }]))
+      .toBe("- src/old.ts:8 [-before] — Restore this");
   });
 });

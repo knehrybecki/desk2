@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-untracked-diff"
+description = "Enables the review_untracked_diff command without any pre-configured scope."
+commands.allow = ["review_untracked_diff"]
+
+[[permission]]
+identifier = "deny-review-untracked-diff"
+description = "Denies the review_untracked_diff command without any pre-configured scope."
+commands.deny = ["review_untracked_diff"]

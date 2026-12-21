@@ -51,7 +51,9 @@ export function Palette(props: PaletteProps) {
     if (!props.locked) inputRef.current?.focus();
   }, [props.locked]);
 
-  const agentList = agents.length ? agents : [{ id: "claude", installed: true } as AgentInfo];
+  // Tab cycles the agents that can start now; the catalog has many that are not installed.
+  const startable = agents.filter((a) => a.installed);
+  const agentList = startable.length ? startable : [{ id: "claude", installed: true } as AgentInfo];
   const agent = agentList[agentIdx % agentList.length];
   const q = query.trim().toLowerCase();
 

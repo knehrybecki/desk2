@@ -193,3 +193,11 @@
 .se .se-chat.se-chat-host { overflow:hidden; display:flex; flex-direction:column; padding:0 }
 .se .chat-tile .chev { width:12px; height:12px }
 .dc-talk .se-work, .dc-talk .se-tools-list, .dc-talk .turn-body > .stack { align-items:stretch }
+
+/* Chat-only appearance: theme variables remain live when the terminal theme changes. */
+.dc-talk .chat-appearance { display:flex; flex-direction:column; flex:1; min-height:0; color:var(--chat-fg); background:var(--chat-bg); font-family:var(--chat-font) }
+.dc-talk .chat-appearance :is(.say,.composer textarea) { color:var(--chat-fg); font-family:var(--chat-font) }
+.dc-talk .chat-appearance :is(.muted,.stamp,.se-result,.se-meta-toggle,.se-tools-list,.comp-meta) { color:var(--chat-muted) }
+.dc-talk .chat-appearance .composer textarea::placeholder { color:var(--chat-muted) }
+.dc-talk .chat-appearance[data-match-terminal="true"] :is(.hero-title,.ui-strong,.overline) { font-family:var(--chat-font) }
+.dc-talk .chat-appearance[data-match-terminal="true"] :is(.composer,.bubble.say) { background:color-mix(in srgb,var(--chat-bg) 92%,var(--chat-fg)) }

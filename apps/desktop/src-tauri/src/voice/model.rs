@@ -84,6 +84,7 @@ pub struct VoiceModelStatus {
     active_stt_id: Option<&'static str>,
     active_tts_id: Option<&'static str>,
     running: bool,
+    tts: Option<super::tts::EngineStatus>,
 }
 
 /// protocol `VoiceDownloadEvent`, emitted on `voice://download`.
@@ -113,10 +114,6 @@ pub(crate) fn percent(done: u64, total: u64) -> u8 {
 
 /// Aborts a transfer between reads once the user cancels.
 pub(crate) struct Cancellable<'a, R>(R, &'a AtomicBool);
-
-pub(crate) fn cancellable_read<'a, R: Read>(reader: R, cancel: &'a AtomicBool) -> Cancellable<'a, R> {
-    Cancellable(reader, cancel)
-}
 
 impl<R: Read> Read for Cancellable<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -235,6 +232,7 @@ impl Model {
             active_stt_id: snap.ready.then_some(MODEL_ID),
             active_tts_id: None,
             running,
+            tts: None,
         }
     }
 
@@ -356,9 +354,9 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
         let mut status = app.state::<Model>().info(&FILES, running);
         let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
         let reverb_info = reverb.model_info();
-        if reverb_info.state == "ready" {
-            status.active_tts_id = Some(super::tts::MODEL_ID);
-        }
+        let tts = app.state::<super::tts::Tts>().status();
+        status.active_tts_id = (tts.engine != "unavailable").then_some(tts.engine);
+        status.tts = Some(tts);
         status.models.push(reverb_info);
         status
     })
@@ -594,7 +592,7 @@ mod tests {
         let status = serde_json::to_value(Model::new(tmp.path()).info(&FILES, true)).unwrap();
         let mut keys: Vec<_> = status.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["activeSttId", "activeTtsId", "models", "running"]);
+        assert_eq!(keys, ["activeSttId", "activeTtsId", "models", "running", "tts"]);
         assert_eq!(status["running"], true);
         assert!(status["activeSttId"].is_null());
         let m = &status["models"][0];

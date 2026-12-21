@@ -1,0 +1,144 @@
+//! CLI model catalogs without a user prompt or a tool-capable turn.
+use super::{Agent, Config, Permission, valid_model, EFFORTS};
+use serde::Serialize;
+use serde_json::{Value,json};
+use std::io::{BufRead,BufReader,Read,Write};
+use std::process::{Child,Stdio};
+use std::sync::mpsc;
+use std::time::{Duration,Instant};
+
+#[derive(Debug,Clone,Serialize)]
+pub struct Choice { pub agent: &'static str,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String> }
+#[derive(Serialize,Default)]
+pub struct Catalog {pub models:Vec<Choice>,pub errors:Vec<String>,pub programs:std::collections::BTreeMap<String,String>}
+fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent::Codex=>"codex",Agent::Gemini=>"gemini",Agent::Opencode=>"opencode",Agent::Acp=>"acp"}}
+
+fn choices(agent:Agent,result:&Value)->Vec<Choice>{
+ if agent.acp() && let Some((models, _)) = super::rpc::models(result) {
+  return models.into_iter().take(500).map(|m| Choice {
+   agent: agent_id(agent), id: m.id, name: m.name.chars().take(200).collect(), efforts: vec![], program: None,
+  }).collect();
+ }
+ let rows=match agent {Agent::Claude=>result["models"].as_array(),Agent::Codex=>result["data"].as_array(),_=>result["models"]["availableModels"].as_array()};
+ rows.into_iter().flatten().filter_map(|row|{
+  if row["hidden"]==true || row["disabled"]==true{return None;}
+  let (id,name,efforts)=match agent{
+   Agent::Claude=>(row["value"].as_str(),row["displayName"].as_str(),row["supportedEffortLevels"].as_array()),
+   Agent::Codex=>(row["model"].as_str().or(row["id"].as_str()),row["displayName"].as_str(),row["supportedReasoningEfforts"].as_array()),
+   _=>(row["modelId"].as_str(),row["name"].as_str(),None)
+  };
+  let id=id.filter(|id|valid_model(id))?;
+  let efforts=efforts.into_iter().flatten().filter_map(|e|e.as_str().or(e["reasoningEffort"].as_str())).filter(|e|EFFORTS.contains(e)).map(str::to_string).collect();
+  Some(Choice{agent:agent_id(agent),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None})
+ }).take(500).collect()
+}
+struct OwnedChild(Child);
+impl Drop for OwnedChild{fn drop(&mut self){
+ #[cfg(unix)] unsafe {libc::kill(-(self.0.id() as i32),libc::SIGKILL);}
+ let _=self.0.kill();let _=self.0.wait();
+}}
+fn write(input:&mut impl Write,v:Value)->Result<(),String>{writeln!(input,"{v}").and_then(|_|input.flush()).map_err(|e|e.to_string())}
+
+/// No shell, no model prompt, bounded line/output/deadline. All unsolicited server requests are rejected.
+pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
+ let mut command=cfg.base_command();
+ match cfg.agent{
+  Agent::Claude=>{command.args(["-p","--input-format","stream-json","--output-format","stream-json","--verbose"]).args(super::CLAUDE_ISOLATION).args(super::CLAUDE_NO_TOOLS);}
+  Agent::Codex=>{command.args(["app-server","-c","mcp_servers={}"]);}
+  Agent::Gemini if super::is_agy(&cfg.program)=>{command.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE","true");}
+  Agent::Gemini=>{command.args(["--acp","--approval-mode","default"]).env("NO_BROWSER","true");}
+  Agent::Opencode=>{super::policy::opencode_command(&mut command);}
+  Agent::Acp=>return Err("Ten agent nie udostępnia katalogu modeli.".into()),
+ }
+ #[cfg(unix)] {use std::os::unix::process::CommandExt;command.process_group(0);}
+ let mut child=OwnedChild(command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"Nie można uruchomić CLI do odczytu modeli.")?);
+ let mut input=child.0.stdin.take().ok_or("Brak wejścia CLI")?;
+ let output=child.0.stdout.take().ok_or("Brak wyjścia CLI")?;
+ let(tx,rx)=mpsc::sync_channel(64);
+ std::thread::spawn(move||{
+  let mut reader=BufReader::new(output);let mut total=0usize;
+  loop{
+   let mut line=Vec::new();
+   match reader.by_ref().take(512*1024+1).read_until(b'\n',&mut line){Ok(0)|Err(_)=>break,_=>{}}
+   total+=line.len();if line.len()>512*1024||total>4*1024*1024{let _=tx.send(Err("Katalog CLI przekroczył limit danych.".to_string()));break;}
+   if let Ok(value)=serde_json::from_slice::<Value>(&line){if tx.send(Ok(value)).is_err(){break;}}
+  }
+ });
+ let acp=cfg.agent.acp();let until=Instant::now()+timeout;let mut seq=1;let mut stage=0;let mut all=vec![];let mut cursors=std::collections::BTreeSet::new();
+ if cfg.agent==Agent::Claude{write(&mut input,json!({"type":"control_request","request_id":"desk-models","request":{"subtype":"list_models"}}))?;}
+ else{write(&mut input,if acp{json!({"jsonrpc":"2.0","id":seq,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"desk","version":"1"}}})}else{json!({"id":seq,"method":"initialize","params":{"clientInfo":{"name":"desk","version":"1"}}})})?;}
+ loop{
+  let message=rx.recv_timeout(until.saturating_duration_since(Instant::now())).map_err(|_|"Nie udało się odczytać modeli CLI w ciągu 12 s.")??;
+  if cfg.agent==Agent::Claude{
+   if message["type"]!="control_response" || message["response"]["request_id"]!="desk-models"{continue;}
+   if message["response"]["subtype"]!="success"{return Err("CLI nie udostępnia listy modeli. Zaktualizuj CLI.".into());}
+   all=choices(cfg.agent,&message["response"]["response"]);break;
+  }
+  if message["method"].is_string() && !message["id"].is_null(){
+   write(&mut input,json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Catalog probe does not run tools"}}))?;continue;
+  }
+  if message["id"].as_i64()!=Some(seq){continue;}
+  if !message["error"].is_null(){return Err("CLI odmówiło odczytu katalogu. Sprawdź logowanie i wersję CLI.".into());}
+  if stage==0{
+   if cfg.agent==Agent::Opencode{super::policy::check_opencode(&message["result"])?;}
+   seq+=1;stage=1;
+   if acp{write(&mut input,json!({"jsonrpc":"2.0","id":seq,"method":"session/new","params":{"cwd":cfg.cwd,"mcpServers":[]}}))?;}
+   else{write(&mut input,json!({"method":"initialized"}))?;write(&mut input,json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false}}))?;}
+  }else{
+   all.extend(choices(cfg.agent,&message["result"]));
+   if !acp && let Some(cursor)=message["result"]["nextCursor"].as_str().filter(|s|!s.is_empty()){
+    if !cursors.insert(cursor.to_string())||cursors.len()>10{return Err("CLI zwróciło nieprawidłową paginację modeli.".into());}
+    seq+=1;write(&mut input,json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false,"cursor":cursor}}))?;
+   }else{break;}
+  }
+ }
+ if all.is_empty(){return Err("CLI nie zwróciło żadnego modelu. Nie podstawiono modeli przykładowych.".into());}
+ for row in &mut all{row.program=Some(if cfg.agent==Agent::Gemini&&super::is_agy(&cfg.program){"agy"}else{cfg.agent.program()}.into());}
+ all.dedup_by(|a,b|a.id==b.id);Ok(all)
+}
+
+#[tauri::command(async)]
+pub fn chat_catalog(handle:tauri::AppHandle,agent:Option<Agent>,account:Option<String>,cwd:std::path::PathBuf)->Result<Catalog,String>{
+ use tauri::Manager;
+ super::unlocked(&handle.state::<crate::lock::Lock>())?;
+ // Discovery must not read project hooks/config. ACP's required cwd is an empty temporary folder.
+ let folder=tempfile::tempdir().map_err(|e|e.to_string())?;
+ if !cwd.as_os_str().is_empty()&&!cwd.is_dir(){return Err("Folder projektu nie istnieje.".into());}
+ let mut out=Catalog::default();
+ let agents=agent.map(|a|vec![a]).unwrap_or_else(||vec![Agent::Claude,Agent::Codex,Agent::Gemini,Agent::Opencode]);
+ for agent in agents{
+  let name=super::pick_program(agent,crate::agents::which("agy").is_some());
+  out.programs.insert(agent_id(agent).into(),name.into());
+  let Some(program)=crate::agents::which(name)else{out.errors.push(format!("{name}: CLI nie jest zainstalowane."));continue;};
+  let env=if name=="agy"{
+   if account.as_deref().is_some_and(|a|!a.is_empty()&&a!="gemini-default"&&a!="agy-default"){return Err("Wybór innego konta Antigravity nie jest jeszcze obsługiwany.".into());}
+   vec![]
+  }else{crate::accounts::env_for(&crate::env::support_dir(),&crate::env::home(),agent_id(agent),account.as_deref().filter(|a|!a.is_empty()))?};
+  let config=Config{agent,program,cwd:folder.path().to_owned(),model:None,effort:None,permission:Permission::Read,env,disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:None};
+  match probe(&config,Duration::from_secs(12)){Ok(rows)=>out.models.extend(rows),Err(e)=>out.errors.push(format!("{name}: {e}"))}
+ }
+ Ok(out)
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn parses_real_protocol_shapes_and_ignores_placeholder_models(){
+  let c=choices(Agent::Claude,&json!({"models":[{"value":"sonnet","displayName":"Sonnet","supportedEffortLevels":["low","high","bogus"]},{"value":"--bad"},{"value":"update","disabled":true}]}));
+  assert_eq!(c.len(),1);assert_eq!(c[0].efforts,["low","high"]);
+  let c=choices(Agent::Codex,&json!({"data":[{"id":"id","model":"model-1","displayName":"Model","supportedReasoningEfforts":[{"reasoningEffort":"xhigh"}]}]}));
+  assert_eq!(c[0].id,"model-1");assert_eq!(c[0].efforts,["xhigh"]);
+  let pool=choices(Agent::Gemini,&json!({"models":{"availableModels":[{"modelId":"pool-a","name":"Gemini Fast"},{"modelId":"pool-b","name":"Claude High"},{"modelId":"pool-c","name":"GPT Code"}]}}));
+  assert_eq!(pool.iter().map(|m|m.id.as_str()).collect::<Vec<_>>(),["pool-a","pool-b","pool-c"]);
+  assert!(pool.iter().all(|m|m.agent=="gemini"&&m.efforts.is_empty()));
+ }
+ #[cfg(unix)]
+ #[test]fn fake_cli_lists_without_a_prompt_or_tools_and_is_stopped(){
+  use std::os::unix::fs::PermissionsExt;
+  let dir=tempfile::tempdir().unwrap();let file=dir.path().join("fake");
+  std::fs::write(&file,"#!/usr/bin/env python3\nimport sys,json\nfor line in sys.stdin:\n m=json.loads(line)\n assert m['type']=='control_request' and m['request']['subtype']=='list_models'\n print(json.dumps({'type':'control_response','response':{'subtype':'success','request_id':m['request_id'],'response':{'models':[{'value':'small','displayName':'Small'}]}}}),flush=True)\n").unwrap();
+  std::fs::set_permissions(&file,std::fs::Permissions::from_mode(0o700)).unwrap();
+  let cfg=Config{agent:Agent::Claude,program:file,cwd:dir.path().into(),model:None,effort:None,permission:Permission::Read,env:vec![],disabled_mcp:vec![],mcp:Default::default(),computer:None,acp:None};
+  assert_eq!(probe(&cfg,Duration::from_secs(2)).unwrap()[0].id,"small");
+ }
+}

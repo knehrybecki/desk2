@@ -3,10 +3,10 @@
 <div class="page">
 <header class="page-head">
 <h1 class="title">Głos, gesty i połączenia</h1>
-<button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
+<sc-if value="{{showMicControl}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{toggleMic}}" aria-pressed="{{muted}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19v3m-4 0h8M5 10v2a7 7 0 0 0 14 0v-2M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z"/><sc-if value="{{muted}}" hint-placeholder-val="{{false}}"><path d="m3 3 18 18"/></sc-if></svg>
 {{micAction}} <span class="kbd">⌥⌘M</span>
-</button>
+</button></sc-if>
 </header>
 
 <section class="dv-hero pop-in">
@@ -49,7 +49,7 @@
 </div>
 
 <nav class="tabs" aria-label="Ustawienia sterowania">
-<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5"><button aria-pressed="{{t.active}}" onClick="{{t.pick}}">{{t.name}}</button></sc-for>
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="6"><button aria-pressed="{{t.active}}" onClick="{{t.pick}}">{{t.name}}</button></sc-for>
 </nav>
 
 <sc-if value="{{showGestures}}" hint-placeholder-val="{{true}}">
@@ -87,16 +87,17 @@
 <section class="surface card dv-voice">
 <div class="stack dv-block">
 <div class="row wrap" style="gap: 18px">
-<label class="lbl grow">Słowo wybudzające<input class="field" value="{{wakeField}}" onChange="{{editWake}}" onBlur="{{commitWake}}" maxLength="20" placeholder="desk"></label>
+<sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><label class="lbl grow">Słowo wybudzające<input class="field" value="{{wakeField}}" onChange="{{editWake}}" onBlur="{{commitWake}}" maxLength="20" placeholder="desk"></label></sc-if>
+<sc-if value="{{showVoiceTrial}}" hint-placeholder-val="{{false}}"><div class="stack grow" style="gap: 6px"><span class="muted">Słowo wybudzające</span><span class="field mono">{{wake}}</span><span class="muted">{{wakeReadOnly}}</span></div></sc-if>
 <div class="stack" style="gap: 6px"><span class="muted">Język</span><span class="field mono">Polski · pl-PL</span></div>
 </div>
-<div class="stack">
+<sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><div class="stack">
 <h2 class="subheading">Polecenia głosowe</h2>
 <div class="row wrap dv-commands">
 <sc-for list="{{commands}}" as="c" hint-placeholder-count="26"><button class="chip" onClick="{{c.play}}" aria-pressed="{{c.active}}">{{c.label}}</button></sc-for>
 </div>
 <p class="muted">{{voiceAgentHint}}</p>
-</div>
+</div></sc-if>
 </div>
 <div class="stack dv-listen">
 <sc-if value="{{listening}}" hint-placeholder-val="{{false}}"><span class="wave wave--big" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></sc-if>
@@ -108,8 +109,8 @@
 <sc-if value="{{reaction}}" hint-placeholder-val="{{false}}"><div class="ln-a">{{reaction}}</div></sc-if>
 </div>
 </sc-if>
-<sc-if value="{{voiceIdle}}" hint-placeholder-val="{{true}}"><p class="muted">Wybierz polecenie lub wypróbuj przykładową wypowiedź. Mikrofon pozostanie wyłączony podczas próby.</p></sc-if>
-<button class="btn-primary" onClick="{{listen}}">{{listenLabel}}</button>
+<sc-if value="{{voiceIdle}}" hint-placeholder-val="{{true}}"><p class="muted">{{voiceIdleHint}}</p></sc-if>
+<button class="btn-primary" disabled="{{listenDisabled}}" onClick="{{listen}}">{{listenLabel}}</button>
 </div>
 </section>
 </sc-if>
@@ -118,13 +119,14 @@
 <section class="surface card stack dv-block">
 <div class="between wrap">
 <div class="row" style="gap: 14px">
-<div class="call-av"><span class="ring"></span><span class="ring"></span><span class="av av--md av--claude" aria-hidden="true"></span></div>
-<div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie próbne od Claude Code</p></div>
+<div class="call-av" data-speaking="{{callPreviewSpeaking}}"><span class="ring"></span><span class="ring"></span><desk-avatar id="claude" size="md" state="{{callPreviewState}}" output-source="tts"></desk-avatar></div>
+<div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie z działającą sesją agenta</p></div>
 </div>
-<button class="btn-primary" onClick="{{callNow}}">
+<div class="row wrap"><select class="field" aria-label="Sesja do połączenia próbnego" value="{{callSession}}" onChange="{{chooseCallSession}}"><option value="">Wybierz sesję</option><sc-for list="{{callSessions}}" as="s"><option value="{{s.id}}">{{s.name}}</option></sc-for></select>
+<button class="btn-primary" disabled="{{noCallSessions}}" onClick="{{callNow}}">
 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17v3a2 2 0 0 1-2.2 2A20 20 0 0 1 2 4.2 2 2 0 0 1 4 2h3a2 2 0 0 1 2 1.7L10 8l-2 2a16 16 0 0 0 6 6l2-2 4.3 1a2 2 0 0 1 1.7 2Z"/></svg>
 Zadzwoń teraz (test)
-</button>
+</button></div>
 </div>
 <div class="dv-calls">
 <div>
@@ -139,10 +141,10 @@ Zadzwoń teraz (test)
 </div>
 </div>
 <div>
-<h3 class="subheading">Kto może zadzwonić</h3>
+<h3 class="subheading">Kto może zadzwonić</h3><sc-if value="{{noCallAgents}}"><p class="muted">Nie wykryto agentów. Uruchom sesję albo zainstaluj agenta.</p></sc-if>
 <div class="list">
 <sc-for list="{{agents}}" as="a" hint-placeholder-count="4">
-<div class="li"><span class="av av--sm av--{{a.id}}" aria-hidden="true"></span><span class="grow">{{a.name}}</span><button class="switch" role="switch" aria-checked="{{a.on}}" aria-label="{{a.aria}}" data-color="cyan" onClick="{{a.toggle}}"></button></div>
+<div class="li"><desk-avatar id="{{a.id}}" size="sm"></desk-avatar><span class="grow">{{a.name}}</span><button class="switch" role="switch" aria-checked="{{a.on}}" aria-label="{{a.aria}}" data-color="cyan" onClick="{{a.toggle}}"></button></div>
 </sc-for>
 </div>
 </div>
@@ -150,15 +152,21 @@ Zadzwoń teraz (test)
 <div class="hr"></div>
 <div class="between wrap">
 <div class="row wrap"><b>Gdzie dzwoni</b><div class="seg" role="group" aria-label="Urządzenie"><sc-for list="{{devices}}" as="d" hint-placeholder-count="3"><button aria-pressed="{{d.active}}" onClick="{{d.pick}}">{{d.name}}</button></sc-for></div></div>
-<div class="row"><b>Cisza nocna</b><span class="mono muted">22:00–7:00</span><button class="switch" role="switch" aria-label="Cisza nocna" aria-checked="{{quiet}}" data-color="cyan" onClick="{{toggleQuiet}}"></button></div>
+<div class="row"><b>Cisza nocna</b><input class="field mono" type="time" aria-label="Cisza nocna od" value="{{quietStart}}" onChange="{{editQuietStart}}"><span>-</span><input class="field mono" type="time" aria-label="Cisza nocna do" value="{{quietEnd}}" onChange="{{editQuietEnd}}"><button class="switch" role="switch" aria-label="Cisza nocna" aria-checked="{{quiet}}" data-color="cyan" onClick="{{toggleQuiet}}"></button></div>
 </div>
+<p class="muted">iPhone: lokalne powiadomienie pilne, bez PushKit/CallKit. Zamknięta aplikacja nie odbierze połączenia bez usługi push. Android wymaga natywnego transportu iroh i zgody systemu na pełny ekran.</p>
+<p class="muted">Odpowiedź trafia do sesji, która dzwoni. Gdy agent prosi o zgodę na narzędzie, użyj okna zatwierdzenia.</p>
+<sc-if value="{{!phoneReady}}"><p class="muted">Aby telefon dzwonił, sparuj go i włącz dostęp do sesji.</p></sc-if>
+<h3 class="subheading">Historia połączeń</h3>
+<sc-if value="{{noCallHistory}}"><p class="muted">Nie ma jeszcze połączeń</p></sc-if>
+<div class="list"><sc-for list="{{callHistory}}" as="h"><div class="li"><span class="grow">{{h.title}}<small class="muted">{{h.reason}}</small></span><span class="muted">{{h.when}}</span><b>{{h.status}}</b></div></sc-for></div>
 </section>
 </sc-if>
 
 <sc-if value="{{showLive}}" hint-placeholder-val="{{false}}">
 <section class="surface card stack dv-block">
 <div class="between wrap">
-<h2 class="heading">Rozmowa na żywo</h2>
+<div class="row"><sc-if value="{{showVoiceAvatar}}" hint-placeholder-val="{{false}}"><desk-avatar id="{{cloudAvatarId}}" size="md" state="{{outputAvatarState}}" output-source="{{voiceAvatarSource}}"></desk-avatar></sc-if><h2 class="heading">Rozmowa na żywo</h2></div>
 <button class="btn-primary" onClick="{{liveCallToggle}}">{{liveCallLabel}}</button>
 </div>
 <div class="dv-models stagger" role="group" aria-label="Model do rozmowy">
@@ -170,10 +178,21 @@ Zadzwoń teraz (test)
 </button>
 </sc-for>
 </div>
+<div class="muted" style="font-size: 13px">{{engineCost}}</div>
+<div class="stack" style="gap: 8px">
+<sc-for list="{{engineKeys}}" as="k" hint-placeholder-count="3">
+<label class="lbl">{{k.label}} <span class="muted">{{k.status}}</span>
+<div class="row wrap">
+<input class="field" type="password" value="{{k.draft}}" onInput="{{k.change}}" autocomplete="off">
+<button class="btn-ghost" onClick="{{k.save}}">{{k.saveLabel}}</button>
+</div>
+</label>
+</sc-for>
+</div>
 <div class="between wrap">
 <div class="row wrap" style="align-items: flex-end">
 <label class="lbl">Głos agenta
-<select class="field" value="{{voice}}" onChange="{{voiceChange}}"><option value="regular">Reverb-TTS (lokalnie)</option><option value="slow">Reverb-TTS (lokalnie) · wolniej</option></select>
+<select class="field" value="{{voice}}" onChange="{{voiceChange}}" disabled><option value="regular">{{engineLabel}}</option></select>
 </label>
 <button class="btn-ghost" onClick="{{sample}}">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Zm13-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg>{{sampleLabel}}
@@ -194,8 +213,8 @@ Zadzwoń teraz (test)
 </div>
 </section>
 <section class="surface card stack dv-block">
-<div class="between"><h2 class="heading">Modele mowy i głosu</h2><span class="row" style="gap: 10px"><span class="muted">Pobieraj zalecane po instalacji</span><button class="switch" role="switch" aria-checked="{{autoDl}}" onClick="{{toggleAutoDl}}" aria-label="Pobieraj zalecane modele po instalacji"></button></span></div>
-<div class="muted" style="font-size: 13px; line-height: 20px">Po instalacji Desk sam pobiera zalecane modele: rozpoznawanie mowy Parakeet TDT v3 i głos Reverb-TTS. Działają lokalnie, dźwięk nie wychodzi z komputera.</div>
+<div class="between"><h2 class="heading">Modele mowy i głosu</h2><sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><span class="row" style="gap: 10px"><span class="muted">Pobieraj zalecane po instalacji</span><button class="switch" role="switch" aria-checked="{{autoDl}}" onClick="{{toggleAutoDl}}" aria-label="Pobieraj zalecane modele po instalacji"></button></span></sc-if></div>
+<div class="muted" style="font-size: 13px; line-height: 20px">Pobierz wybrane modele: Parakeet do rozpoznawania mowy i Reverb do syntezy. Działają lokalnie. Wagi Reverb są wyłącznie do użytku niekomercyjnego (CC BY-NC 4.0).</div>
 <div class="list">
 <sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="5">
 <div class="li" style="gap: 14px; align-items: center">
@@ -209,6 +228,7 @@ Zadzwoń teraz (test)
 <sc-if value="{{sm.done}}" hint-placeholder-val="{{false}}"><span class="t-emerald">✓ Pobrano</span></sc-if>
 <sc-if value="{{sm.busy}}" hint-placeholder-val="{{false}}"><span class="mono t-accent">{{sm.pct}}</span></sc-if>
 <sc-if value="{{sm.idle}}" hint-placeholder-val="{{true}}"><button class="btn-ghost btn-sm" onClick="{{sm.get}}">Pobierz</button></sc-if>
+<sc-if value="{{sm.unavailable}}" hint-placeholder-val="{{false}}"><span class="muted">Niedostępny w tej paczce</span></sc-if>
 </span>
 </div>
 </sc-for>
@@ -225,7 +245,7 @@ Zadzwoń teraz (test)
 </div>
 
 <div class="sl-bar" data-on="{{liveOn}}" role="group" aria-label="Pasek sesji">
-<span class="av av--md av--bot-blob-orange" aria-hidden="true"></span>
+<desk-avatar id="bot-blob-orange" size="md" round="{{true}}" state="{{liveAvatarState}}" output-source="tts"></desk-avatar>
 <div class="stack" style="gap: 2px; min-width: 0">
 <b>{{liveStatus}}</b>
 <span class="mono muted caption">{{liveMeta}}</span>
@@ -239,16 +259,6 @@ Zadzwoń teraz (test)
 
 <div class="sl-screen" aria-label="Podgląd tego, co widzi agent">
 <sc-if value="{{liveImage}}" hint-placeholder-val="{{false}}"><img class="sl-shot" src="{{liveImage}}" alt="Zrzut ekranu widziany przez agenta"></sc-if>
-<sc-if value="{{liveSample}}" hint-placeholder-val="{{true}}">
-<div class="sl-win">
-<div class="sl-win-top"><i></i><i></i><i></i><span>Terminal — acme-crm</span></div>
-<div class="sl-win-body mono">
-<div>$ pnpm db:migrate --env staging</div>
-<div class="muted">? Uruchomić 1 migrację (0042_webhook_retry)?</div>
-<div class="sl-target">[ Uruchom migrację ]</div>
-</div>
-</div>
-</sc-if>
 <sc-for list="{{liveLabels}}" as="lb" hint-placeholder-count="1"><div class="sl-note" style="left: {{lb.left}}; top: {{lb.top}}"><span class="sl-arrow" aria-hidden="true"></span>{{lb.text}}</div></sc-for>
 <sc-if value="{{liveCursor}}" hint-placeholder-val="{{false}}"><span class="sl-cursor" aria-hidden="true" style="left: {{liveCursorLeft}}; top: {{liveCursorTop}}"></span></sc-if>
 <sc-if value="{{livePaused}}" hint-placeholder-val="{{false}}">
@@ -264,7 +274,7 @@ Zadzwoń teraz (test)
 
 <sc-if value="{{showConsent}}" hint-placeholder-val="{{false}}">
 <div class="sl-consent" role="alertdialog" aria-label="Zgoda na kliknięcie">
-<div class="row" style="gap: 10px; min-width: 0"><span class="av av--sm av--claude" aria-hidden="true"></span><span class="stack" style="gap: 2px; min-width: 0"><span><b>Agent chce</b> {{consentText}}</span><sc-if value="{{consentMeta}}" hint-placeholder-val="{{false}}"><span class="muted caption">{{consentMeta}}</span></sc-if></span></div>
+<div class="row" style="gap: 10px; min-width: 0"><desk-avatar id="claude" size="sm" state="waiting-for-approval"></desk-avatar><span class="stack" style="gap: 2px; min-width: 0"><span><b>Agent chce</b> {{consentText}}</span><sc-if value="{{consentMeta}}" hint-placeholder-val="{{false}}"><span class="muted caption">{{consentMeta}}</span></sc-if></span></div>
 <div class="row wrap"><button class="btn-primary btn-sm" onClick="{{allowClick}}">Zezwól</button><button class="btn-ghost btn-sm" onClick="{{allowApp}}">{{alwaysLabel}}</button><button class="btn-ghost btn-sm" onClick="{{denyClick}}">Odrzuć</button></div>
 </div>
 </sc-if>
@@ -281,7 +291,7 @@ Zadzwoń teraz (test)
 <h2 class="subheading">Kto klika</h2>
 <span class="muted caption">Słucha Parakeet, mówi Reverb-TTS. Klika model z obrazem, który wybierzesz.</span>
 <div class="seg" role="group" aria-label="Model, który klika">
-<sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="3"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
+<sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="2"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
 </div>
 <div class="between"><span>Pytaj przed kliknięciem i wpisaniem</span><button class="switch" role="switch" aria-label="Pytaj przed kliknięciem i wpisaniem" aria-checked="{{liveAsk}}" onClick="{{toggleLiveAsk}}"></button></div>
 <div class="between"><span>Pauza, gdy przejmiesz mysz</span><button class="switch" role="switch" aria-label="Pauza, gdy przejmiesz mysz" aria-checked="{{liveTakeover}}" onClick="{{toggleLiveTakeoverOpt}}"></button></div>
@@ -299,6 +309,10 @@ Zadzwoń teraz (test)
 </div>
 </div>
 </section>
+</sc-if>
+
+<sc-if value="{{showTranscription}}" hint-placeholder-val="{{false}}">
+<div data-transcription-host></div>
 </sc-if>
 </div>
 </div>

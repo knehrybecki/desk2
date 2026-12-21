@@ -1,6 +1,6 @@
 [package]
 name = "desk"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 description = "Grid of Claude Code sessions, one per project"
 authors = ["Adam"]
 edition = "2024"
@@ -20,18 +20,19 @@ tauri-build = { version = "2", features = [] }
 [features]
 default = ["voice"]
 voice = [
-    "dep:cpal", "dep:sherpa-rs", "dep:sha2",
+    "dep:cpal", "dep:hound", "dep:sherpa-rs",
     "dep:unicode-segmentation", "dep:objc2-av-foundation",
 ]
 
 [dependencies]
-tauri = { version = "2", features = ["unstable"] }
+tauri = { version = "2", features = ["unstable", "macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9.0"
 notify = "8.2.1"
 glob = "0.3"
 httparse = "1"
+http = "1"
 tauri-plugin-notification = "2.7.0"
 dirs = "7.0.0"
 tauri-plugin-dialog = "2.8.3"
@@ -48,11 +49,20 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 rand = "0.9"
 iroh = "1.7.0"
 cpal = { version = "0.17.3", optional = true }
-sha2 = { version = "0.10", optional = true }
+hound = { version = "3.5", optional = true }
+sha2 = "0.10"
+shell-words = "1.1"
+flate2 = "1.1"
+tar = { version = "0.4", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
-tokio-websockets = { version = "0.13", features = ["client", "ring", "rand"] }
+# The API-bot transport needs an async socket that can be dropped on workflow pause.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+tokio-websockets = { version = "0.13", features = ["client", "ring", "rand", "rustls-platform-verifier"] }
 futures-util = { version = "0.3", features = ["sink"] }
 toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = "0.25"
 tempfile = "3.27.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 unicode-segmentation = { version = "1", optional = true }
@@ -81,21 +91,23 @@ libc = "0.2"
 libloading = "0.7"
 
 [target.'cfg(windows)'.dependencies]
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 windows = { version = "0.62", features = ["Security_Credentials_UI", "Foundation", "Win32_Foundation", "Win32_System_WinRT", "Win32_System_Power"] }
 windows-future = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7.0"
 sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "static"], optional = true }
-core-graphics = "0.25"
+core-graphics = { version = "0.25", features = ["elcapitan"] }
 core-foundation = "0.10"
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGImage", "CGWindow"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGEventTypes", "CGImage", "CGWindow"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }
 objc2-vision = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 
 [dev-dependencies]

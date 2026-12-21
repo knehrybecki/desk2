@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ProgramStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { vi } from "vitest";
 import {
@@ -60,6 +61,44 @@ describe("sessions model", () => {
     expect(ageText(10_000)).toBe("teraz");
     expect(ageText(5 * 60_000)).toBe("5 min");
     expect(ageText(2 * 3_600_000)).toBe("2 godz.");
+  });
+
+  it("hides removed projects, keeps slept sessions listed, and sorts pinned projects first", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("live", "/p/shop")], hidden: [], states: [],
+      branches: new Map(),
+      layout: {
+        ...layout,
+        autostart: ["/p/crm", "/p/shop"],
+        hiddenProjects: ["/p/crm"],
+        pinned: ["/p/shop"],
+        unread: ["live"],
+        muted: ["/p/shop"],
+        slept: [{ slug: "crm-claude-0", path: "/p/shop", agent: "claude", instance: 0 }],
+        statuses: { "/p/shop": "review" },
+        projectGroups: [{ id: "ops", name: "Ops" }],
+        projectGroupOf: { "/p/shop": "ops" },
+      },
+      now,
+    });
+    expect(m.projects.map((p) => p.path)).toEqual(["/p/shop"]);
+    expect(m.projects[0]).toMatchObject({ pinned: true, muted: true, status: "review", groupName: "Ops" });
+    expect(m.sessions.map((s) => [s.slug, s.slept, s.unread])).toEqual([["live", false, true], ["crm-claude-0", true, false]]);
+  });
+
+  it("treats a still-listed slept session as asleep until it is woken", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("crm-claude-0", "/p/crm"), sess("live", "/p/shop")], hidden: [], states: [],
+      branches: new Map(),
+      layout: {
+        ...layout,
+        autostart: ["/p/crm", "/p/shop"],
+        slept: [{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0 }],
+      },
+      now,
+    });
+    expect(m.sessions.map((s) => [s.slug, s.slept])).toEqual([["live", false], ["crm-claude-0", true]]);
+    expect(m.projects.find((p) => p.path === "/p/crm")?.empty).toBe(true);
   });
 });
 
@@ -213,4 +252,54 @@ it("shows the actual Claude account only when at least two Claude accounts exist
   const input = { projects: [], sessions: [{ ...sess("s", "/p/app"), account: "studio" }, sess("x", "/p/app", "codex")], hidden: [], states: [], branches: new Map(), layout, now: 0 };
   expect(buildSesModel({ ...input, accounts }).sessions.map((s) => s.accountName)).toEqual(["Studio testowe", null]);
   expect(buildSesModel({ ...input, accounts: accounts.slice(0, 1) }).sessions[0].accountName).toBeNull();
+});
+
+it("does not invent a main branch or fake dirty flag when git data is missing", () => {
+  const m = buildSesModel({
+    projects: [proj("/p/nogit", { isGit: false }), proj("/p/repo")],
+    sessions: [sess("a", "/p/nogit"), sess("b", "/p/repo")],
+    hidden: [],
+    states: [],
+    branches: new Map([["/p/nogit", null], ["/p/repo", "feat/real"]]),
+    dirtyCounts: new Map([["/p/nogit", null], ["/p/repo", 4]]),
+    layout: { ...layout, autoLayout: false, columns: 4, lanes: [[], [], [], ["/p/repo"]] },
+    now: 0,
+  });
+  const nogit = m.projects.find((p) => p.path === "/p/nogit")!;
+  const repo = m.projects.find((p) => p.path === "/p/repo")!;
+  expect(nogit.branch).toBe("");
+  expect(nogit.worktrees[0].branch).toBe("");
+  expect(nogit.dirty).toBe(false);
+  expect(nogit.dirtyCount).toBeNull();
+  expect(repo.branch).toBe("feat/real");
+  expect(repo.dirty).toBe(true);
+  expect(repo.dirtyCount).toBe(4);
+  expect(repo.lane).toBe(3);
+});
+
+describe("tab status", () => {
+  const projects = [proj("/p/crm")];
+  const base = { projects, hidden: [], branches: new Map<string, string | null>(), layout, now: 1_000_000 };
+  const status = (states: SessionState[], programs?: Record<string, ProgramStatus>) =>
+    buildSesModel({ ...base, sessions: [sess("a", "/p/crm")], states, ...(programs ? { programs } : {}) }).sessions[0].status;
+  const prog = (status: ProgramStatus["status"]): ProgramStatus => ({ status, report: { state: "idle" }, ts: 1 });
+
+  it("keeps the hook state of a Claude session", () => {
+    expect(status([state("a", "working", 1)])).toBe("working");
+    expect(status([state("a", "waiting", 1)])).toBe("waiting");
+    expect(status([])).toBe("idle");
+  });
+  it("a session that exited reads finished", () => {
+    expect(status([state("a", "exited", 1)])).toBe("finished");
+  });
+  it("shows what a program reports through the status escape, also without hooks (ssh)", () => {
+    expect(status([], { a: prog("working") })).toBe("working");
+    expect(status([], { a: prog("waiting") })).toBe("waiting");
+    expect(status([], { a: prog("finished") })).toBe("finished");
+    expect(status([], { a: prog("error") })).toBe("error");
+  });
+  it("a hook that works or waits wins over a stale program report, idle hook does not hide an error", () => {
+    expect(status([state("a", "waiting", 1)], { a: prog("working") })).toBe("waiting");
+    expect(status([state("a", "idle", 1)], { a: prog("error") })).toBe("error");
+  });
 });

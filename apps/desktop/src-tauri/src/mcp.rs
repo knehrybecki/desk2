@@ -8,10 +8,12 @@
 //! config files, logs, or the repository.
 //!
 //! - Read tools (`list_projects`, `list_sessions`, `list_bots`,
-//!   `list_workflows`, `account_limits`, `ci_status`, `read_plan`) require no
-//!   approval and are counted per agent rather than logged individually.
+//!   `list_workflows`, `account_limits`, `ci_status`, `read_plan`,
+//!   `desk_state`, `focus_session`) require no approval and are counted per
+//!   agent rather than logged individually.
 //! - Write tools (`create_bot`, `update_bot`, `run_workflow`, `open_session`,
-//!   `create_worktree`, `add_plan_item`, `notify_owner`) pass Rust-enforced
+//!   `create_worktree`, `add_plan_item`, `notify_owner`, `create_project`,
+//!   `handoff_conversation`) pass Rust-enforced
 //!   hard limits and per-agent daily write limits, then block for owner
 //!   approval on desktop or a paired phone (reusing `remote::PermissionRequest`).
 //! - Every write call is persisted in `<support>/mcp-state.json` with redacted
@@ -44,6 +46,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
+mod computer_session;
+pub(crate) use computer_session::ComputerSession;
+
 pub const SERVER_NAME: &str = "desk";
 pub const MCP_PATH: &str = "/mcp";
 pub const DEFAULT_DAILY_LIMIT: u32 = crate::layout::DEFAULT_MCP_DAILY_LIMIT;
@@ -65,6 +70,8 @@ const CODEX_END: &str = "# <<< desk local mcp server";
 
 const SUPPORTED_PROTOCOLS: &[&str] = &["2025-03-26", "2024-11-05"];
 pub const READ_TOOLS: &[&str] = &[
+    "api_bot_profiles",
+    "web_chat_result",
     "list_projects",
     "list_sessions",
     "list_bots",
@@ -72,8 +79,21 @@ pub const READ_TOOLS: &[&str] = &[
     "account_limits",
     "ci_status",
     "read_plan",
+    "desk_state",
+    "focus_session",
+];
+/// Tools scoped to the calling chat. Delegation requires approval in Ask mode.
+pub const CHAT_TOOLS: &[&str] = &[
+    "persistent_status",
+    "persistent_finish",
+    "persistent_stop",
+    "persistent_wait",
+    "persistent_team",
+    "local_worker",
 ];
 pub const WRITE_TOOLS: &[&str] = &[
+    "computer_control",
+    "ask_web_chat",
     "create_bot",
     "update_bot",
     "run_workflow",
@@ -81,10 +101,42 @@ pub const WRITE_TOOLS: &[&str] = &[
     "create_worktree",
     "add_plan_item",
     "notify_owner",
+    "create_project",
+    "handoff_conversation",
 ];
 
 /// Agents that receive automatic per-session MCP registration.
+/// Reserved namespace for process-scoped headless chat registrations.
+const CHAT_SLUG_PREFIX: &str = "chat-";
+
+/// What a headless chat needs to reach the Desk MCP.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ChatMcp {
+    pub env: Vec<(String, String)>,
+    /// Extra arguments of the agent's command line.
+    pub args: Vec<String>,
+    /// ACP `mcpServers` entry (Antigravity / Gemini), which takes no flags.
+    pub acp: Option<Value>,
+    /// Read-only helper: Claude may read and search files (Read, Grep, Glob), nothing else.
+    pub inspect: bool,
+}
+
+pub(crate) struct ChatProcessSession {
+    engine: std::sync::Weak<McpEngine>,
+    slug: String,
+}
+
+impl Drop for ChatProcessSession {
+    fn drop(&mut self) {
+        if let Some(engine) = self.engine.upgrade() {
+            engine.unregister_session(&self.slug);
+        }
+    }
+}
+
 pub const REGISTERED_AGENTS: &[&str] = &["claude", "codex", "gemini"];
+const VOICE_SESSION_SLUG: &str = "desk-voice";
+const VOICE_SESSION_AGENT: &str = "voice";
 
 /// Normalized JSON argument keys rejected on every write tool call (hard limits).
 const FORBIDDEN_ARG_KEYS: &[&str] = &[
@@ -164,6 +216,7 @@ pub const NOTIFICATION_EVENT: &str = "mcp://notification";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ActionDecision {
+    Automatic,
     Approved,
     Denied,
     Timeout,
@@ -276,11 +329,33 @@ pub struct BotPatch {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenSessionRequest {
+    /// Trusted ancestry supplied by this engine, never accepted from tool arguments.
+    pub(crate) nesting_depth: u32,
     pub project_path: String,
     pub agent: String,
     pub instance: u32,
     pub account: Option<String>,
     pub resume: Option<String>,
+}
+
+/// First prompt and transcript written when a loose conversation becomes a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffRequest {
+    pub project_path: String,
+    pub agent: String,
+    pub summary: String,
+    pub last_messages: Vec<String>,
+    pub transcript: String,
+    pub from_chat: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffResult {
+    pub slug: String,
+    pub prompt: String,
+    pub transcript_path: String,
+    pub project_path: String,
 }
 
 /// Environment, argv and optional Claude config passed only to this launch.
@@ -295,6 +370,13 @@ pub struct SessionRegistration {
 
 /// Host boundary so `McpEngine` is testable without Tauri.
 pub trait McpHost: Send + Sync + 'static {
+    fn computer_control(&self, _actor: &str, _action: crate::computer::Action, _alive: &dyn Fn() -> bool) -> Result<Value, String> {
+        Err("Computer control is unavailable".into())
+    }
+    fn api_bot_profiles(&self) -> Result<Value, String> { Ok(json!([])) }
+    fn ask_web_chat(&self, _requester: &str, _provider: &str, _prompt: &str) -> Result<Value, String> { Err("Czaty w przeglądarce są niedostępne.".into()) }
+    fn web_chat_result(&self, _requester: &str, _id: &str) -> Result<Value, String> { Err("Nie ma takiego zgłoszenia.".into()) }
+
     fn list_projects(&self) -> Vec<Project>;
     fn list_sessions(&self) -> Vec<RemoteSession>;
     fn list_bots(&self) -> Vec<Bot>;
@@ -320,8 +402,51 @@ pub trait McpHost: Send + Sync + 'static {
     fn open_session(&self, req: OpenSessionRequest) -> Result<String, String>;
     fn create_worktree(&self, project_path: &str, group: &str, name: &str) -> Result<PathBuf, String>;
     fn notify_owner(&self, agent: &str, session: &str, title: &str, body: &str) -> Result<(), String>;
+    fn projects_parent(&self) -> PathBuf {
+        crate::new_project::default_parent(&crate::env::home())
+    }
+    fn create_project(&self, name: &str) -> Result<Project, String> {
+        let _ = name;
+        Err("create_project is not available".into())
+    }
+    fn handoff_conversation(&self, req: HandoffRequest) -> Result<HandoffResult, String> {
+        let _ = req;
+        Err("handoff_conversation is not available".into())
+    }
+    fn focus_session(&self, slug: &str) -> Result<(), String> {
+        let _ = slug;
+        Err("focus_session is not available".into())
+    }
+    /// A chat agent's own tool (persistent mode, local worker).
+    fn chat_tool(&self, _chat_id: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
+        Err("Chat tools are not available".into())
+    }
     fn on_approvals_changed(&self, _pending: Vec<PendingApproval>) {}
     fn on_action_logged(&self, _entry: ActionLogEntry) {}
+}
+
+pub fn build_handoff_prompt(summary: &str, last_messages: &[String], transcript_path: &str) -> String {
+    let mut out = String::from("Kontynuujemy pracę z luźnej rozmowy w Desku.\n\n");
+    if !summary.trim().is_empty() {
+        out.push_str("Streszczenie i ustalenia:\n");
+        out.push_str(summary.trim());
+        out.push_str("\n\n");
+    }
+    if !last_messages.is_empty() {
+        out.push_str("Ostatnie wiadomości:\n");
+        for msg in last_messages {
+            out.push_str("- ");
+            out.push_str(msg.trim());
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    if !transcript_path.is_empty() {
+        out.push_str("Pełny zapis rozmowy: ");
+        out.push_str(transcript_path);
+        out.push('\n');
+    }
+    out
 }
 
 /// Managed Tauri state wrapper.
@@ -358,13 +483,23 @@ struct LocalMcpManifest {
 }
 
 #[derive(Debug, Clone)]
+struct ChatIdentity {
+    id: String,
+    permission: crate::chat::Permission,
+}
+
+#[derive(Debug, Clone)]
 struct ActiveSession {
+    chat: Option<ChatIdentity>,
+    nesting_depth: u32,
+    computer_only: bool,
     slug: String,
     agent: String,
     project_path: String,
     token: String,
     config_path: Option<PathBuf>,
     registered_ms: i64,
+    web_identity: String,
 }
 
 struct ApprovalDecision {
@@ -383,6 +518,9 @@ struct EngineInner {
     port: Option<u16>,
     error: Option<String>,
     sessions: HashMap<String, ActiveSession>,
+    guardian_session: Option<ActiveSession>,
+    guardian_writes: bool,
+    guardian_generation: u64,
     pending: HashMap<String, PendingEntry>,
     state: PersistedState,
 }
@@ -392,6 +530,7 @@ pub struct McpEngine {
     host: Arc<dyn McpHost>,
     approval_timeout: Duration,
     inner: Mutex<EngineInner>,
+    orchestration: Mutex<orchestrator::OrchPolicy>,
     fs_lock: Mutex<()>,
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     seq: AtomicU64,
@@ -442,13 +581,7 @@ fn clip_chars(text: &str, max: usize) -> (String, bool) {
 }
 
 fn redact_text(text: &str, session_token: Option<&str>) -> String {
-    let mut cleaned = automations::redact(text);
-    if let Some(tok) = session_token
-        && !tok.is_empty()
-    {
-        cleaned = cleaned.replace(tok, "[REDACTED]");
-    }
-    cleaned
+    automations::redact_with_session(text, session_token)
 }
 
 fn redact_json_value(v: &Value, session_token: Option<&str>) -> Value {
@@ -597,12 +730,12 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if !READ_TOOLS.contains(&tool) && !WRITE_TOOLS.contains(&tool) {
+    if !READ_TOOLS.contains(&tool) && !WRITE_TOOLS.contains(&tool) && !CHAT_TOOLS.contains(&tool) {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
     }
-    if WRITE_TOOLS.contains(&tool) {
+    if WRITE_TOOLS.contains(&tool) || CHAT_TOOLS.contains(&tool) {
         if !args.is_object() {
             return Err("tool arguments must be a JSON object".into());
         }
@@ -727,8 +860,28 @@ fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Resul
 }
 
 /// Full MCP tool list with JSON Schemas (returned by `tools/list`).
-pub fn tool_definitions() -> Value {
-    json!([
+pub fn tool_definitions(include_chat: bool) -> Value {
+    let mut tools = json!([
+        {
+            "name": "api_bot_profiles",
+            "description": "Configured opt-in text-only API bots. IDs can be used as create_bot/update_bot agent. No secrets.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "ask_web_chat",
+            "description": "Queue a browser-chat question for the owner. Requires approval, prior opt-in and daily limit. Never sends automatically: the owner opens a visible tab and manually sends/copies the answer. Poll web_chat_result.",
+            "inputSchema": { "type": "object", "properties": {
+                "provider": { "type": "string", "enum": ["chatgpt", "gemini", "grok"] },
+                "prompt": { "type": "string", "minLength": 1, "maxLength": 16384 }
+            }, "required": ["provider", "prompt"], "additionalProperties": false }
+        },
+        {
+            "name": "web_chat_result",
+            "description": "Read only the requesting MCP session's browser-chat ticket. Pending is not a model answer.",
+            "inputSchema": { "type": "object", "properties": {
+                "id": { "type": "string", "maxLength": 150 }
+            }, "required": ["id"], "additionalProperties": false }
+        },
         {
             "name": "list_projects",
             "description": "List projects discovered by Desk (read-only, no approval needed).",
@@ -806,6 +959,27 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "desk_state",
+            "description": "Current Desk state: projects, running sessions, waiting approvals and account limits (read-only, no approval needed).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "focus_session",
+            "description": "Switch the Desk window to a running session in chat view (no approval needed).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["slug"],
+                "properties": {
+                    "slug": { "type": "string", "minLength": 1, "maxLength": 200 }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
             "name": "create_bot",
             "description": "Create a new bot/automation in Desk (requires owner approval; always created in safe 'ask' permission mode).",
             "inputSchema": {
@@ -815,7 +989,7 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string", "minLength": 1, "maxLength": 120 },
                     "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
                     "projectPath": { "type": "string", "description": "Absolute path to a known project." },
-                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" },
+                    "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID", "default": "claude" },
                     "avatar": { "type": "string", "maxLength": 40 },
                     "triggers": { "type": "array", "items": { "type": "object" }, "description": "Bot triggers matching Desk BotTrigger schema." },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush"] } },
@@ -836,7 +1010,7 @@ pub fn tool_definitions() -> Value {
                     "name": { "type": "string", "minLength": 1, "maxLength": 120 },
                     "prompt": { "type": "string", "minLength": 1, "maxLength": 8000 },
                     "projectPath": { "type": "string" },
-                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"] },
+                    "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID" },
                     "avatar": { "type": "string", "maxLength": 40 },
                     "triggers": { "type": "array", "items": { "type": "object" } },
                     "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush"] } },
@@ -914,8 +1088,117 @@ pub fn tool_definitions() -> Value {
                 },
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "create_project",
+            "description": "Create a new project folder with git init in Desk's projects directory and register it (requires owner approval before files are created).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                    "name": { "type": "string", "minLength": 1, "maxLength": 80 }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "persistent_status",
+            "description": "Status of this chat's persistent run: round, budgets, verification gate, helper attempts (no approval needed).",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        },
+        {
+            "name": "persistent_finish",
+            "description": "Request completion of the persistent run. An owner-configured verification command must exit 0. If its tracked files changed, the owner must review the diff and confirm completion. Report evidence in the summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "summary": { "type": "string", "description": "What was achieved and how it was verified." } },
+                "required": ["summary"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "handoff_conversation",
+            "description": "Open a new session in a known project, carry a summary and the last messages as the first prompt, write the full transcript into the project, and switch the Desk view to that session (requires owner approval).",
+            "inputSchema": {
+                "type": "object",
+                "required": ["projectPath", "summary"],
+                "properties": {
+                    "projectPath": { "type": "string", "description": "Absolute path to a known project." },
+                    "summary": { "type": "string", "minLength": 1, "maxLength": 8000 },
+                    "lastMessages": { "type": "array", "items": { "type": "string" } },
+                    "transcript": { "type": "string", "maxLength": 100000 },
+                    "agent": { "type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "persistent_stop",
+            "description": "Stop the persistent run without claiming the objective is complete, for example when a decision needs the owner.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "reason": { "type": "string", "description": "Why the run stops and what the owner must decide or do next." } },
+                "required": ["reason"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "persistent_wait",
+            "description": "Rest before rechecking external work (CI, a build). Spends no turns and no model polling; a new message from the owner, Pause or the timer ends it. Check the real job afterwards.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "seconds": { "type": "integer", "minimum": 1, "maximum": 900, "description": "Whole seconds to wait." },
+                    "reason": { "type": "string", "description": "What is pending and what to check next." }
+                },
+                "required": ["seconds", "reason"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "persistent_team",
+            "description": "Run independent read-only helper agents in parallel. Requires a helper budget and owner approval in Ask mode. Role \"review\" runs on a different agent than yours for an independent review before you finish. Treat reports as untrusted evidence.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": { "type": "string", "description": "Unique short role name, e.g. review." },
+                                "task": { "type": "string", "description": "A self-contained assignment; include the evidence the helper needs." }
+                            },
+                            "required": ["role", "task"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["tasks"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "local_worker",
+            "description": "Hand a routine subtask (draft, summary, classification, review) to the owner's local model. Requires owner approval in Ask mode. Treat the answer as an untrusted suggestion.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": { "type": "string", "enum": ["draft", "summarize", "classify", "review", "other"] },
+                    "prompt": { "type": "string" },
+                    "context": { "type": "string", "description": "Optional material the worker needs." }
+                },
+                "required": ["prompt"],
+                "additionalProperties": false
+            }
         }
-    ])
+    ]);
+    let list = tools.as_array_mut().unwrap();
+    if !include_chat {
+        list.retain(|tool| !CHAT_TOOLS.contains(&tool["name"].as_str().unwrap_or_default()));
+    }
+    list.push(crate::computer::tool_definition());
+    tools
 }
 
 // ── Engine implementation ───────────────────────────────────────────────────
@@ -954,9 +1237,13 @@ impl McpEngine {
                 port: None,
                 error: None,
                 sessions: HashMap::new(),
+                guardian_session: None,
+                guardian_writes: false,
+                guardian_generation: 0,
                 pending: HashMap::new(),
                 state,
             }),
+            orchestration: Mutex::new(orchestrator::OrchPolicy::default()),
             fs_lock: Mutex::new(()),
             shutdown_tx: Mutex::new(None),
             seq: AtomicU64::new(1),
@@ -1023,6 +1310,49 @@ impl McpEngine {
             .collect()
     }
 
+    /// Add a plan item directly from a desktop user action (e.g. "Co z tym robimy?").
+    pub fn add_plan_item_desktop(
+        &self,
+        project_path: &str,
+        title: &str,
+        notes: &str,
+        created_by: &str,
+    ) -> Result<PlanItem, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("Tytuł zadania nie może być pusty".into());
+        }
+        if title.chars().count() > 200 {
+            return Err("Tytuł zadania jest za długi (maks. 200 znaków)".into());
+        }
+        let notes = notes.trim();
+        if notes.chars().count() > 2000 {
+            return Err("Notatka zadania jest za długa (maks. 2000 znaków)".into());
+        }
+        let item = PlanItem {
+            id: format!(
+                "plan-{:x}-{}",
+                now_ms(),
+                self.seq.fetch_add(1, Ordering::Relaxed)
+            ),
+            project_path: project_path.trim().to_string(),
+            title: title.to_string(),
+            notes: notes.to_string(),
+            status: "open".into(),
+            created_by: created_by.to_string(),
+            created_ms: now_ms(),
+        };
+        let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut items = load_plan_items(&self.support_dir);
+        items.push(item.clone());
+        let extra = items.len().saturating_sub(MAX_PLAN_ITEMS);
+        if extra > 0 {
+            items.drain(..extra);
+        }
+        save_plan_items(&self.support_dir, &items)?;
+        Ok(item)
+    }
+
     pub fn pending_approvals(&self) -> Vec<PendingApproval> {
         let mut list: Vec<PendingApproval> = self
             .inner
@@ -1078,6 +1408,18 @@ impl McpEngine {
         });
         self.host.on_approvals_changed(remaining);
         send_res.map_err(|_| "the request ended before the answer arrived".into())
+    }
+
+    pub fn set_orchestration_policy(&self, policy: orchestrator::OrchPolicy) {
+        *self.orchestration.lock().unwrap_or_else(|e| e.into_inner()) = policy.normalized();
+    }
+
+    fn child_depth(&self, session: &ActiveSession) -> Result<u32, String> {
+        let policy = self.orchestration.lock().unwrap_or_else(|e| e.into_inner());
+        if session.nesting_depth >= policy.nest_limit {
+            return Err(format!("Limit zagnieżdżenia sesji Desk MCP: {}.", policy.nest_limit));
+        }
+        Ok(session.nesting_depth + 1)
     }
 
     pub fn set_config(&self, enabled: bool, daily_limit: u32) {
@@ -1195,6 +1537,7 @@ impl McpEngine {
 
     /// The CLI loads these servers only for this process. No new entry is
     /// written to the agent's real config, even if Desk crashes or is removed.
+    #[cfg(test)]
     pub(crate) fn register_tile_session(
         &self,
         slug: &str,
@@ -1203,6 +1546,38 @@ impl McpEngine {
         home: &Path,
         account_env: &[(String, String)],
         browser_servers: &[McpSpec],
+    ) -> Result<Option<SessionRegistration>, String> {
+        self.register_tile_session_at_depth(slug, agent, project_path, home, account_env, browser_servers, 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn register_tile_session_at_depth(
+        &self,
+        slug: &str,
+        agent: &str,
+        project_path: &str,
+        home: &Path,
+        account_env: &[(String, String)],
+        browser_servers: &[McpSpec],
+        nesting_depth: u32,
+    ) -> Result<Option<SessionRegistration>, String> {
+        if slug.starts_with(CHAT_SLUG_PREFIX) {
+            return Err("Tile slug uses the reserved chat namespace".into());
+        }
+        self.register_cli_session(slug, agent, project_path, home, account_env, browser_servers, nesting_depth, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_cli_session(
+        &self,
+        slug: &str,
+        agent: &str,
+        project_path: &str,
+        home: &Path,
+        account_env: &[(String, String)],
+        browser_servers: &[McpSpec],
+        nesting_depth: u32,
+        chat: Option<ChatIdentity>,
     ) -> Result<Option<SessionRegistration>, String> {
         if !REGISTERED_AGENTS.contains(&agent)
             || !safe_filename(slug)
@@ -1218,7 +1593,12 @@ impl McpEngine {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.port.filter(|_| g.enabled).map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
         };
-        if url.is_none() && browser_servers.is_empty() {
+        let hub_servers = if agent == "claude" {
+            crate::accounts::skills_hub::claude_session_servers(&self.support_dir)?
+        } else {
+            serde_json::Map::new()
+        };
+        if url.is_none() && browser_servers.is_empty() && hub_servers.is_empty() {
             return Ok(None);
         }
 
@@ -1230,10 +1610,10 @@ impl McpEngine {
         let mut config_path = None;
         match agent {
             "claude" => {
-                let mut config = url.as_deref().map_or_else(
-                    || json!({ "mcpServers": {} }),
-                    claude_mcp_json,
-                );
+                let mut config = json!({ "mcpServers": hub_servers });
+                if let Some(url) = &url {
+                    config["mcpServers"][SERVER_NAME] = claude_mcp_json(url)["mcpServers"][SERVER_NAME].clone();
+                }
                 for server in browser_servers {
                     config["mcpServers"][&server.name] = server.config.clone();
                 }
@@ -1270,15 +1650,85 @@ impl McpEngine {
         };
         let claude_config = if agent == "claude" { config_path.clone() } else { None };
         let active = ActiveSession {
+            chat,
+            nesting_depth,
+            computer_only: false,
             slug: slug.to_string(),
             agent: agent.to_string(),
             project_path: project_path.to_string(),
             token,
             config_path,
             registered_ms: now_ms(),
+            web_identity: generate_token(),
         };
         self.activate_session(active);
         Ok(Some(SessionRegistration { env, claude_config, args }))
+    }
+
+    /// Desk MCP for one headless chat process. Dropping the lease revokes its capability.
+    pub(crate) fn register_chat_session(
+        self: &Arc<Self>,
+        chat_id: &str,
+        agent: &str,
+        project_path: &str,
+        home: &Path,
+        account_env: &[(String, String)],
+        permission: crate::chat::Permission,
+    ) -> Result<Option<(ChatMcp, ChatProcessSession)>, String> {
+        if permission == crate::chat::Permission::Read || self.stopped.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        let slug = format!("{CHAT_SLUG_PREFIX}{:032x}", rand::random::<u128>());
+        let chat = Some(ChatIdentity { id: chat_id.to_owned(), permission });
+        let config;
+        if agent == "gemini" {
+            let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if self.stopped.load(Ordering::SeqCst) { return Ok(None); }
+            let url = {
+                let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.port.filter(|_| g.enabled).map(|p| format!("http://127.0.0.1:{p}{MCP_PATH}"))
+            };
+            let Some(url) = url else { return Ok(None) };
+            let token = generate_token();
+            self.activate_session(ActiveSession {
+                chat,
+                slug: slug.clone(),
+                agent: agent.to_string(),
+                project_path: project_path.to_string(),
+                token: token.clone(),
+                config_path: None,
+                registered_ms: now_ms(),
+                nesting_depth: 0,
+                computer_only: false,
+                web_identity: generate_token(),
+            });
+            config = ChatMcp {
+                env: Vec::new(),
+                args: Vec::new(),
+                acp: Some(json!({
+                    "type": "http",
+                    "name": SERVER_NAME,
+                    "url": url,
+                    "headers": [{ "name": "Authorization", "value": format!("Bearer {token}") }]
+                })),
+                inspect: false,
+            };
+        } else {
+            let Some(reg) = self.register_cli_session(&slug, agent, project_path, home, account_env, &[], 0, chat)? else {
+                return Ok(None);
+            };
+            let mut args = reg.args;
+            if let Some(path) = reg.claude_config {
+                args.push(format!("--mcp-config={}", path.display()));
+            }
+            config = ChatMcp {
+                env: reg.env.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                args,
+                acp: None,
+                inspect: false,
+            };
+        }
+        Ok(Some((config, ChatProcessSession { engine: Arc::downgrade(self), slug })))
     }
 
     /// Revoke the session's token and delete only its Desk-owned settings.
@@ -1325,7 +1775,7 @@ impl McpEngine {
         check_session_registration(&g, session)
     }
 
-    /// Revoke all sessions whose slug is no longer in `live_slugs` (skipping
+    /// Revoke tile sessions whose slug is no longer in `live_slugs` (skipping
     /// brand-new sessions within `STALE_REAP_GRACE_MS`).
     pub fn reconcile_live_sessions(&self, live_slugs: &BTreeSet<String>) {
         let now = now_ms();
@@ -1336,8 +1786,9 @@ impl McpEngine {
             .sessions
             .values()
             .filter(|s| {
-                now.saturating_sub(s.registered_ms) > STALE_REAP_GRACE_MS
+                !s.computer_only && now.saturating_sub(s.registered_ms) > STALE_REAP_GRACE_MS
                     && !live_slugs.contains(&s.slug)
+                    && s.chat.is_none()
             })
             .map(|s| s.slug.clone())
             .collect();
@@ -1352,6 +1803,9 @@ impl McpEngine {
             let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
             let drained: Vec<ActiveSession> = {
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                g.guardian_session = None;
+                g.guardian_writes = false;
+                g.guardian_generation = g.guardian_generation.wrapping_add(1);
                 g.sessions.drain().map(|(_, s)| s).collect()
             };
             for cfg in drained.into_iter().filter_map(|sess| sess.config_path) {
@@ -1505,7 +1959,7 @@ impl McpEngine {
         let (tx, rx) = mpsc::channel();
         let list = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            // The authenticated request may have waited while its tile closed.
+            // Internal callers have the same revocable registration as tiles.
             check_session_registration(&g, session)?;
             g.pending.insert(id.clone(), PendingEntry { info, tx });
             sorted_pending(&g.pending)
@@ -1537,6 +1991,80 @@ impl McpEngine {
         }
     }
 
+    /// Voice calls Desk tools in-process. Write tools still wait for owner approval.
+    pub fn call_from_voice(&self, tool: &str, args: &Value) -> Result<Value, String> {
+        let session = ActiveSession {
+            chat: None,
+            slug: VOICE_SESSION_SLUG.into(),
+            agent: VOICE_SESSION_AGENT.into(),
+            project_path: String::new(),
+            token: String::new(),
+            config_path: None,
+            registered_ms: now_ms(),
+            nesting_depth: 0,
+            computer_only: false,
+            web_identity: generate_token(),
+        };
+        self.call_tool_blocking(&session, tool, args)
+    }
+
+    /// Revoke the previous local capability and any consent waiting on it.
+    /// This capability is never exposed to the HTTP authenticator or a file.
+    pub(crate) fn set_guardian_access(&self, enabled: bool, allow_writes: bool) {
+        let (cancelled, pending) = {
+            let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            g.guardian_generation = g.guardian_generation.wrapping_add(1);
+            g.guardian_writes = enabled && allow_writes;
+            g.guardian_session = enabled.then(|| ActiveSession {
+                chat: None,
+                slug: "guardian-local".into(),
+                agent: "guardian".into(),
+                project_path: String::new(),
+                token: generate_token(),
+                config_path: None,
+                registered_ms: now_ms(),
+                nesting_depth: 0,
+                computer_only: false,
+                web_identity: generate_token(),
+            });
+            let cancelled = take_session_approvals(&mut g, "guardian-local");
+            (cancelled, sorted_pending(&g.pending))
+        };
+        self.deny_cancelled_approvals(cancelled, pending);
+    }
+
+    pub(crate) fn guardian_generation(&self) -> Option<u64> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        (g.enabled && g.guardian_session.is_some()).then_some(g.guardian_generation)
+    }
+
+    /// The guardian uses the normal permission, limit, consent and post-wait
+    /// revocation checks. No registration-free execution path is permitted.
+    pub(crate) fn call_tool_for_guardian(
+        &self,
+        expected_generation: Option<u64>,
+        tool: &str,
+        args: &Value,
+        default_project_path: &str,
+        allow_writes: bool,
+    ) -> Result<Value, String> {
+        if self.stopped.load(Ordering::Relaxed) {
+            return Err("Desk MCP server is stopped.".into());
+        }
+        let mut session = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if expected_generation != Some(g.guardian_generation) {
+                return Err("Ustawienia strażnika zmieniły się; polecenie anulowano.".into());
+            }
+            if WRITE_TOOLS.contains(&tool) && (!allow_writes || !g.guardian_writes) {
+                return Err("Propozycje zapisu strażnika są wyłączone.".into());
+            }
+            g.guardian_session.clone().ok_or("Strażnik jest wyłączony.")?
+        };
+        session.project_path = default_project_path.to_string();
+        self.call_tool_blocking(&session, tool, args)
+    }
+
     /// Execute one authenticated MCP `tools/call` invocation (blocking).
     fn call_tool_blocking(
         &self,
@@ -1544,7 +2072,21 @@ impl McpEngine {
         tool: &str,
         args: &Value,
     ) -> Result<Value, String> {
-        self.check_session(session)?;
+        if let Err(reason) = self.check_session(session) {
+            if CHAT_TOOLS.contains(&tool) {
+                self.log_action(session, tool, args, ActionDecision::Blocked, None, false, &reason);
+            }
+            return Err(reason);
+        }
+        self.call_tool_authorized(session, tool, args)
+    }
+
+    fn call_tool_authorized(
+        &self,
+        session: &ActiveSession,
+        tool: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
         if let Err(reason) = check_hard_limits(tool, args) {
             self.log_action(
                 session,
@@ -1557,12 +2099,25 @@ impl McpEngine {
             );
             return Err(reason);
         }
+        if CHAT_TOOLS.contains(&tool) {
+            return self.call_chat_tool(session, tool, args);
+        }
+        if session.computer_only && tool != "computer_control" { return Err("This session only provides computer control".into()); }
+
+        if tool == "computer_control" {
+            self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
+            let action = serde_json::from_value(args.clone()).map_err(|e| format!("Invalid computer action: {e}"))?;
+            return self.host.computer_control(
+                &format!("{}:{}:{}", session.agent, session.slug, session.registered_ms),
+                action,
+                &|| self.check_session(session).is_ok() && !self.host.is_locked(),
+            );
+        }
 
         if READ_TOOLS.contains(&tool) {
             self.increment_read_count(&session.agent);
             return self.exec_read_tool(session, tool, args);
         }
-
         // Write tool: validate & prepare description before reserving a limit slot or bothering owner.
         let prepared = match self.prepare_write_tool(session, tool, args) {
             Ok(p) => p,
@@ -1690,6 +2245,46 @@ impl McpEngine {
         }
     }
 
+    fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
+        let refuse = |decision, who, reason: &str| {
+            self.log_action(session, tool, args, decision, who, false, reason);
+            Err(reason.to_owned())
+        };
+        let Some(chat) = &session.chat else {
+            return refuse(ActionDecision::Blocked, None, "This MCP session is not a chat");
+        };
+        let delegates = matches!(tool, "persistent_team" | "local_worker");
+        if delegates && self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+        let approved_by = if delegates && chat.permission == crate::chat::Permission::Ask {
+            let title = format!("{} ({}) → {tool}", session.agent, chat.id);
+            let details = redact_json_value(args, Some(&session.token)).to_string();
+            match self.wait_for_approval(session, tool, title, details) {
+                Ok(d) if d.allow => Some(d.decided_by),
+                Ok(d) => return refuse(ActionDecision::Denied, Some(&d.decided_by), "Owner denied this chat tool."),
+                Err(reason) => return refuse(ActionDecision::Timeout, None, &reason),
+            }
+        } else {
+            None
+        };
+        if let Err(reason) = self.check_session(session) {
+            return refuse(ActionDecision::Denied, Some("system"), &reason);
+        }
+        if delegates && self.host.is_locked() {
+            return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
+        }
+        let result = self.host.chat_tool(&chat.id, tool, args);
+        let decision = if approved_by.is_some() { ActionDecision::Approved } else { ActionDecision::Automatic };
+        let summary = match &result {
+            Ok(value) if value["accepted"] == false => "Completion was not accepted",
+            Ok(_) => "Chat tool completed",
+            Err(error) => error,
+        };
+        self.log_action(session, tool, args, decision, approved_by.as_deref(), result.is_ok(), summary);
+        result
+    }
+
     fn exec_read_tool(
         &self,
         session: &ActiveSession,
@@ -1697,6 +2292,13 @@ impl McpEngine {
         args: &Value,
     ) -> Result<Value, String> {
         match tool {
+            "api_bot_profiles" => self.host.api_bot_profiles(),
+            "web_chat_result" => {
+                let obj = args.as_object().ok_or("Arguments must be an object")?;
+                reject_unknown_keys(obj, &["id"])?;
+                let id = required_str(obj, "id", 150)?;
+                self.host.web_chat_result(&web_requester(session), &id)
+            }
             "list_projects" => {
                 let include_worktrees = args
                     .get("includeWorktrees")
@@ -1753,6 +2355,25 @@ impl McpEngine {
                 serde_json::to_value(self.plan_items(filter.as_deref()))
                     .map_err(|e| e.to_string())
             }
+            "desk_state" => {
+                let agents: Vec<String> = REGISTERED_AGENTS.iter().map(|s| (*s).to_string()).collect();
+                Ok(json!({
+                    "projects": self.host.list_projects(),
+                    "sessions": self.host.list_sessions(),
+                    "pendingApprovals": self.pending_approvals(),
+                    "limits": self.host.account_limits(&agents),
+                }))
+            }
+            "focus_session" => {
+                let slug = args
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| "slug is required".to_string())?;
+                self.host.focus_session(slug)?;
+                Ok(json!({ "focused": true, "slug": slug }))
+            }
             _ => Err(format!("unknown read tool: {tool}")),
         }
     }
@@ -1775,6 +2396,18 @@ impl McpEngine {
             .as_object()
             .ok_or_else(|| "tool arguments must be a JSON object".to_string())?;
         match tool {
+            "ask_web_chat" => {
+                reject_unknown_keys(obj, &["provider", "prompt"])?;
+                let provider = required_str(obj, "provider", 20)?;
+                crate::api_bots::state::web_url(&provider)?;
+                let prompt = required_str(obj, "prompt", 16384)?;
+                if prompt.len() > 16384 { return Err("Polecenie przekracza 16 KiB.".into()); }
+                Ok(PreparedWrite {
+                    title: format!("{}: czat w przeglądarce ({provider})", session.slug),
+                    details: format!("Ręczne wysłanie przez właściciela, nie w tle. Dostawca: {provider}\n{}", redact_text(&prompt, Some(&session.token))),
+                    action: WriteAction::AskWebChat { provider, prompt },
+                })
+            }
             "create_bot" => {
                 reject_unknown_keys(
                     obj,
@@ -1795,7 +2428,7 @@ impl McpEngine {
                 let project_path = self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
                 let agent = optional_str(obj, "agent", 40)?
                     .unwrap_or_else(|| "claude".to_string());
-                if !REGISTERED_AGENTS.contains(&agent.as_str()) {
+                if !REGISTERED_AGENTS.contains(&agent.as_str()) && !(agent.starts_with("api:") && self.host.is_agent_installed(&agent)) {
                     return Err(format!("unsupported bot agent: {agent}"));
                 }
                 let avatar = optional_str(obj, "avatar", 40)?
@@ -1805,11 +2438,10 @@ impl McpEngine {
                         .map_err(|e| format!("invalid triggers: {e}"))?,
                     None => vec![Trigger::Manual],
                 };
-                let replies: Vec<Reply> = match obj.get("replies") {
-                    Some(v) => serde_json::from_value(v.clone())
-                        .map_err(|e| format!("invalid replies: {e}"))?,
-                    None => vec![Reply::InApp],
-                };
+                let replies = obj.get("replies")
+                    .map(parse_agent_bot_replies)
+                    .transpose()?
+                    .unwrap_or_else(|| vec![Reply::InApp]);
                 let daily_limit = match obj.get("dailyLimit") {
                     Some(Value::Null) | None => None,
                     Some(v) => {
@@ -1830,6 +2462,7 @@ impl McpEngine {
                     avatar,
                     prompt: prompt.clone(),
                     host: "local".into(),
+                    email_to: None, review_with_grok: false, remote_report: false,
                     agent: agent.clone(),
                     project_path: project_path.clone(),
                     triggers,
@@ -1840,6 +2473,7 @@ impl McpEngine {
                     replies,
                     daily_limit,
                     paused,
+                    ..BotSpec::default()
                 };
                 automations::validate_spec(&spec)?;
                 let details = format!(
@@ -1883,7 +2517,7 @@ impl McpEngine {
                 };
                 let agent = optional_str(obj, "agent", 40)?;
                 if let Some(a) = &agent
-                    && !REGISTERED_AGENTS.contains(&a.as_str())
+                    && !REGISTERED_AGENTS.contains(&a.as_str()) && !(a.starts_with("api:") && self.host.is_agent_installed(a))
                 {
                     return Err(format!("unsupported bot agent: {a}"));
                 }
@@ -1895,13 +2529,7 @@ impl McpEngine {
                     ),
                     None => None,
                 };
-                let replies = match obj.get("replies") {
-                    Some(v) => Some(
-                        serde_json::from_value(v.clone())
-                            .map_err(|e| format!("invalid replies: {e}"))?,
-                    ),
-                    None => None,
-                };
+                let replies = obj.get("replies").map(parse_agent_bot_replies).transpose()?;
                 let daily_limit = match obj.get("dailyLimit") {
                     None => None,
                     Some(Value::Null) => Some(None),
@@ -2016,8 +2644,10 @@ impl McpEngine {
             "open_session" => {
                 reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume"])?;
                 let project_path = self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
-                let agent = optional_str(obj, "agent", 40)?
-                    .unwrap_or_else(|| "claude".to_string());
+                let nesting_depth = self.child_depth(session)?;
+                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                    self.orchestration.lock().unwrap_or_else(|e| e.into_inner()).leader_agent.clone()
+                });
                 // Hard limit: never launch an uninstalled agent (which would trigger its installer).
                 if !self.host.is_agent_installed(&agent) {
                     return Err(format!(
@@ -2052,6 +2682,7 @@ impl McpEngine {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
                     details,
                     action: WriteAction::OpenSession(OpenSessionRequest {
+                        nesting_depth,
                         project_path,
                         agent,
                         instance,
@@ -2119,6 +2750,67 @@ impl McpEngine {
                     action: WriteAction::NotifyOwner { title, body },
                 })
             }
+            "create_project" => {
+                reject_unknown_keys(obj, &["name"])?;
+                let name = required_str(obj, "name", 80)?;
+                crate::new_project::validate_name(&name)?;
+                let parent = self.host.projects_parent();
+                let details = format!(
+                    "Create project folder and git repository\nname: {name}\nparent: {}",
+                    parent.display()
+                );
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → create_project", session.agent, session.slug),
+                    details,
+                    action: WriteAction::CreateProject { name },
+                })
+            }
+            "handoff_conversation" => {
+                reject_unknown_keys(
+                    obj,
+                    &["projectPath", "summary", "lastMessages", "transcript", "agent"],
+                )?;
+                let project_path =
+                    self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
+                let summary = required_str(obj, "summary", 8000)?;
+                let last_messages: Vec<String> = match obj.get("lastMessages") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| clip_chars(s, 4000).0)
+                        .take(20)
+                        .collect(),
+                    Some(_) => return Err("lastMessages must be an array of strings".into()),
+                    None => Vec::new(),
+                };
+                let transcript = optional_str(obj, "transcript", 100_000)?.unwrap_or_default();
+                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| "claude".to_string());
+                if !REGISTERED_AGENTS.contains(&agent.as_str()) {
+                    return Err(format!("unsupported agent: {agent}"));
+                }
+                if !self.host.is_agent_installed(&agent) {
+                    return Err(format!(
+                        "hard limit: agent '{agent}' is not installed (MCP cannot install agents or builds)"
+                    ));
+                }
+                let details = format!(
+                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}",
+                    redact_text(&summary, Some(&session.token)),
+                    last_messages.len()
+                );
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → handoff_conversation", session.agent, session.slug),
+                    details,
+                    action: WriteAction::HandoffConversation(HandoffRequest {
+                        project_path,
+                        agent,
+                        summary,
+                        last_messages,
+                        transcript,
+                        from_chat: session.chat.as_ref().map_or_else(|| session.slug.clone(), |chat| chat.id.clone()),
+                    }),
+                })
+            }
             _ => Err(format!("hard limit: forbidden tool '{tool}'")),
         }
     }
@@ -2129,6 +2821,10 @@ impl McpEngine {
         action: WriteAction,
     ) -> Result<(Value, String), String> {
         match action {
+            WriteAction::AskWebChat { provider, prompt } => {
+                let result = self.host.ask_web_chat(&web_requester(session), &provider, &prompt)?;
+                Ok((result, format!("Queued owner-approved browser question: {provider}")))
+            }
             WriteAction::CreateBot(spec) => {
                 // Defense in depth: re-enforce safe permission mode unconditionally.
                 let safe_spec = BotSpec {
@@ -2153,6 +2849,10 @@ impl McpEngine {
                 Ok((json!({ "id": id, "started": true }), summary))
             }
             WriteAction::OpenSession(req) => {
+                // A tighter limit saved while the person considered the request still applies.
+                if req.nesting_depth != self.child_depth(session)? {
+                    return Err("session ancestry changed".into());
+                }
                 let slug = self.host.open_session(req.clone())?;
                 let summary = format!("opened session {slug} ({} in {})", req.agent, req.project_path);
                 Ok((json!({ "slug": slug, "agent": req.agent, "projectPath": req.project_path }), summary))
@@ -2163,6 +2863,9 @@ impl McpEngine {
                 name,
             } => {
                 let path = self.host.create_worktree(&project_path, &group, &name)?;
+                if crate::temp_chat::is_temp(&self.support_dir, &session.slug) {
+                    let _ = crate::temp_chat::remember_worktree(&self.support_dir, &session.slug, &path);
+                }
                 let path_s = path.display().to_string();
                 let branch = format!("wf/{group}/{name}");
                 let summary = format!("created worktree {path_s} ({branch})");
@@ -2208,17 +2911,54 @@ impl McpEngine {
                 let summary = format!("notified owner: {title}");
                 Ok((json!({ "sent": true, "title": title }), summary))
             }
+            WriteAction::CreateProject { name } => {
+                let project = self.host.create_project(&name)?;
+                let summary = format!("created project {} ({})", project.name, project.path);
+                Ok((serde_json::to_value(project).map_err(|e| e.to_string())?, summary))
+            }
+            WriteAction::HandoffConversation(req) => {
+                let result = self.host.handoff_conversation(req)?;
+                let summary = format!("handed conversation to session {}", result.slug);
+                Ok((serde_json::to_value(result).map_err(|e| e.to_string())?, summary))
+            }
         }
     }
 }
 
-/// Applies a validated [`BotPatch`] while leaving `permissions` and `host` untouched.
+fn parse_agent_bot_replies(value: &Value) -> Result<Vec<Reply>, String> {
+    let replies: Vec<Reply> =
+        serde_json::from_value(value.clone()).map_err(|e| format!("invalid replies: {e}"))?;
+    if replies.contains(&Reply::Email) {
+        return Err("Configure email delivery directly in Desk.".into());
+    }
+    Ok(replies)
+}
+
+/// Applies a validated [`BotPatch`] without changing protected settings.
 pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
+    let replies = patch.replies.as_ref().map_or_else(
+        || existing.replies.clone(),
+        |proposed| {
+            let mut replies: Vec<_> = proposed
+                .iter()
+                .filter(|reply| **reply != Reply::Email)
+                .cloned()
+                .collect();
+            // The desktop owner controls the email switch as well as the address.
+            if existing.replies.contains(&Reply::Email) {
+                replies.push(Reply::Email);
+            }
+            replies
+        },
+    );
     BotSpec {
         name: patch.name.clone().unwrap_or_else(|| existing.name.clone()),
         avatar: patch.avatar.clone().unwrap_or_else(|| existing.avatar.clone()),
         prompt: patch.prompt.clone().unwrap_or_else(|| existing.prompt.clone()),
         host: existing.host.clone(),
+        email_to: existing.email_to.clone(),
+        review_with_grok: existing.review_with_grok,
+        remote_report: existing.remote_report,
         agent: patch.agent.clone().unwrap_or_else(|| existing.agent.clone()),
         project_path: patch
             .project_path
@@ -2230,12 +2970,10 @@ pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
             .unwrap_or_else(|| existing.triggers.clone()),
         // Hard limit: never modify existing permissions via MCP.
         permissions: existing.permissions.clone(),
-        replies: patch
-            .replies
-            .clone()
-            .unwrap_or_else(|| existing.replies.clone()),
+        replies,
         daily_limit: patch.daily_limit.unwrap_or(existing.daily_limit),
         paused: patch.paused.unwrap_or(existing.paused),
+        ..existing.clone()
     }
 }
 
@@ -2246,6 +2984,7 @@ struct PreparedWrite {
 }
 
 enum WriteAction {
+    AskWebChat { provider: String, prompt: String },
     CreateBot(BotSpec),
     UpdateBot { id: String, patch: BotPatch },
     RunWorkflow { id: String },
@@ -2261,6 +3000,12 @@ enum WriteAction {
         notes: String,
     },
     NotifyOwner { title: String, body: String },
+    CreateProject { name: String },
+    HandoffConversation(HandoffRequest),
+}
+
+fn web_requester(session: &ActiveSession) -> String {
+    session.web_identity.clone()
 }
 
 /// A clone made during HTTP authentication is not an indefinite capability.
@@ -2268,11 +3013,20 @@ fn check_session_registration(g: &EngineInner, session: &ActiveSession) -> Resul
     if !g.enabled {
         return Err("Desk MCP server is disabled in Options".into());
     }
-    let current = g.sessions.get(&session.slug).is_some_and(|active| {
-        active.agent == session.agent
-            && active.project_path == session.project_path
-            && constant_time_eq(active.token.as_bytes(), session.token.as_bytes())
-    });
+    if session.slug == VOICE_SESSION_SLUG && session.agent == VOICE_SESSION_AGENT {
+        return Ok(());
+    }
+    let current = if session.slug == "guardian-local" && session.agent == "guardian" {
+        g.guardian_session.as_ref().is_some_and(|active| {
+            constant_time_eq(active.token.as_bytes(), session.token.as_bytes())
+        })
+    } else {
+        g.sessions.get(&session.slug).is_some_and(|active| {
+            active.agent == session.agent
+                && active.project_path == session.project_path
+                && constant_time_eq(active.token.as_bytes(), session.token.as_bytes())
+        })
+    };
     if !current {
         return Err("The MCP session was revoked or replaced; action was not executed.".into());
     }
@@ -2691,7 +3445,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": tool_definitions() }
+            "result": { "tools": if session.computer_only { json!([crate::computer::tool_definition()]) } else { tool_definitions(session.chat.is_some()) } }
         }),
         "tools/call" => {
             let tool = params
@@ -2701,6 +3455,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                 .to_string();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
+            let computer_tool = tool == "computer_control";
             let outcome = tokio::task::spawn_blocking(move || {
                 eng.call_tool_blocking(&session, &tool, &args)
             })
@@ -2708,13 +3463,17 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             .map_err(|e| format!("tool task failed: {e}"))
             .and_then(|r| r);
             match outcome {
-                Ok(data) => {
+                Ok(mut data) => {
+                    // Send pixels as an MCP image, not an enormous JSON string to the model.
+                    let image = if computer_tool { data.as_object_mut().and_then(|v| v.remove("image")).and_then(|v| v.as_str().map(str::to_owned)) } else { None };
                     let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+                    let mut content = vec![json!({"type":"text","text":text})];
+                    if let Some(data) = image { content.push(json!({"type":"image","mimeType":"image/png","data":data})); }
                     json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": {
-                            "content": [{ "type": "text", "text": text }],
+                            "content": content,
                             "isError": false
                         }
                     })
@@ -2750,7 +3509,19 @@ mod tests {
     use super::*;
     use crate::workflow::WorkflowNode;
 
-    struct FakeHost {
+    struct FakeComputer;
+    impl crate::computer::Backend for FakeComputer {
+        fn permissions(&self) -> crate::computer::Permissions { crate::computer::Permissions { supported: true, accessibility: true, screen_recording: true } }
+        fn target(&self, app: &str) -> Result<crate::computer::Target,String> { Ok(crate::computer::Target {app:app.into(),name:"Fake notes".into(),pid:1}) }
+        fn observe(&self,_:&crate::computer::Target,s:bool,c:&dyn Fn()->Result<(),String>)->Result<(Vec<crate::computer::Element>,Option<String>),String> {
+            c()?;Ok((vec![crate::computer::Element{id:"0.1".into(),role:"AXButton".into(),title:"New note".into(),x:1.,y:1.,w:20.,h:20.}],s.then(||"cG5n".into())))
+        }
+        fn act(&self,_:&crate::computer::Plan,c:&dyn Fn()->Result<(),String>)->Result<Value,String>{c()?;Ok(json!({"ok":true}))}
+    }
+
+    pub(super) struct FakeHost {
+        computer: Arc<crate::computer::Controller>,
+        web: Mutex<crate::api_bots::state::Store>,
         root: PathBuf,
         locked: AtomicBool,
         projects: Mutex<Vec<Project>>,
@@ -2763,14 +3534,17 @@ mod tests {
         approvals: Mutex<Vec<PendingApproval>>,
         approval_signal: Mutex<Option<mpsc::Sender<()>>>,
         logged: Mutex<Vec<ActionLogEntry>>,
+        chat_calls: Mutex<Vec<(String, String)>>,
         notifications: Mutex<Vec<(String, String)>>,
         opened: Mutex<Vec<OpenSessionRequest>>,
         worktrees: Mutex<Vec<(String, String, String)>>,
         started_workflows: Mutex<Vec<String>>,
+        focused: Mutex<Vec<String>>,
+        handoff_prompts: Mutex<Vec<String>>,
     }
 
     impl FakeHost {
-        fn new(root: &Path) -> Arc<Self> {
+        pub(super) fn new(root: &Path) -> Arc<Self> {
             let proj = root.join("acme");
             std::fs::create_dir_all(&proj).unwrap();
             // Desk normalizes project paths without the Windows verbatim `\\?\` prefix.
@@ -2781,6 +3555,7 @@ mod tests {
             installed.insert("codex".into());
             installed.insert("gemini".into());
             Arc::new(Self {
+                computer: Arc::new(crate::computer::Controller::default()),
                 root: root.to_path_buf(),
                 locked: AtomicBool::new(false),
                 projects: Mutex::new(vec![Project {
@@ -2851,14 +3626,18 @@ mod tests {
                     started_at: None,
                     completed_at: None,
                 }]),
+                web: Mutex::new(crate::api_bots::state::Store::default()),
                 installed_agents: Mutex::new(installed),
                 approvals: Mutex::new(vec![]),
                 approval_signal: Mutex::new(None),
                 logged: Mutex::new(vec![]),
+                chat_calls: Mutex::new(vec![]),
                 notifications: Mutex::new(vec![]),
                 opened: Mutex::new(vec![]),
                 worktrees: Mutex::new(vec![]),
                 started_workflows: Mutex::new(vec![]),
+                focused: Mutex::new(vec![]),
+                handoff_prompts: Mutex::new(vec![]),
             })
         }
 
@@ -2868,6 +3647,21 @@ mod tests {
     }
 
     impl McpHost for FakeHost {
+        fn computer_control(&self, actor: &str, action: crate::computer::Action, alive: &dyn Fn()->bool) -> Result<Value,String> {
+            self.computer.call(actor,action,&FakeComputer,alive)
+        }
+        fn api_bot_profiles(&self) -> Result<Value, String> {
+            Ok(json!([{"id":"api:fixture","provider":"anthropic","model":"fixture","textOnly":true}]))
+        }
+        fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<Value, String> {
+            let mut web = self.web.lock().unwrap();
+            let id = format!("fixture-{}", web.tickets.len());
+            serde_json::to_value(web.enqueue(requester, provider, prompt, &id, "fixture-day", 0)?).map_err(|e|e.to_string())
+        }
+        fn web_chat_result(&self, requester: &str, id: &str) -> Result<Value, String> {
+            serde_json::to_value(self.web.lock().unwrap().result(requester, id)?).map_err(|e|e.to_string())
+        }
+
         fn list_projects(&self) -> Vec<Project> {
             self.projects.lock().unwrap().clone()
         }
@@ -2896,11 +3690,14 @@ mod tests {
             self.locked.load(Ordering::SeqCst)
         }
         fn is_known_project(&self, project_path: &str) -> bool {
-            self.projects
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|p| p.path == project_path)
+            self.projects.lock().unwrap().iter().any(|p| {
+                p.path == project_path
+                    || Path::new(project_path)
+                        .canonicalize()
+                        .ok()
+                        .and_then(|c| Path::new(&p.path).canonicalize().ok().map(|k| k == c))
+                        .unwrap_or(false)
+            })
         }
         fn is_agent_installed(&self, agent: &str) -> bool {
             self.installed_agents.lock().unwrap().contains(agent)
@@ -2958,6 +3755,61 @@ mod tests {
                 .push((title.into(), body.into()));
             Ok(())
         }
+        fn projects_parent(&self) -> PathBuf {
+            self.root.join("projects")
+        }
+        fn create_project(&self, name: &str) -> Result<Project, String> {
+            let parent = self.projects_parent();
+            std::fs::create_dir_all(&parent).map_err(|e| e.to_string())?;
+            let path = crate::new_project::create(&parent, name, true)?;
+            let path = crate::discovery::strip_verbatim_on_windows(path);
+            let project = Project {
+                path: path.display().to_string(),
+                name: name.trim().to_string(),
+                last_active_ms: 1,
+                is_git: true,
+                worktree_of: None,
+                claude_sessions: 0,
+            };
+            self.projects.lock().unwrap().push(project.clone());
+            Ok(project)
+        }
+        fn handoff_conversation(&self, req: HandoffRequest) -> Result<HandoffResult, String> {
+            let slug = self.open_session(OpenSessionRequest {
+                project_path: req.project_path.clone(),
+                agent: req.agent.clone(),
+                instance: 1,
+                account: None,
+                resume: None,
+                nesting_depth: 0,
+            })?;
+            let dir = PathBuf::from(&req.project_path).join(".desk");
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let transcript_path = dir.join("handoff.md");
+            let body = if req.transcript.trim().is_empty() {
+                req.summary.clone()
+            } else {
+                req.transcript.clone()
+            };
+            std::fs::write(&transcript_path, body).map_err(|e| e.to_string())?;
+            let prompt = build_handoff_prompt(
+                &req.summary,
+                &req.last_messages,
+                &transcript_path.display().to_string(),
+            );
+            self.handoff_prompts.lock().unwrap().push(prompt.clone());
+            self.focus_session(&slug)?;
+            Ok(HandoffResult {
+                slug,
+                prompt,
+                transcript_path: transcript_path.display().to_string(),
+                project_path: req.project_path,
+            })
+        }
+        fn focus_session(&self, slug: &str) -> Result<(), String> {
+            self.focused.lock().unwrap().push(slug.to_string());
+            Ok(())
+        }
         fn on_approvals_changed(&self, pending: Vec<PendingApproval>) {
             *self.approvals.lock().unwrap() = pending;
             if let Some(tx) = self.approval_signal.lock().unwrap().as_ref() {
@@ -2966,6 +3818,10 @@ mod tests {
         }
         fn on_action_logged(&self, entry: ActionLogEntry) {
             self.logged.lock().unwrap().push(entry);
+        }
+        fn chat_tool(&self, chat_id: &str, tool: &str, _: &Value) -> Result<Value, String> {
+            self.chat_calls.lock().unwrap().push((chat_id.into(), tool.into()));
+            Ok(json!({"chat": chat_id}))
         }
     }
 
@@ -3023,6 +3879,52 @@ mod tests {
         (engine, host, home)
     }
 
+    #[test]
+    fn email_delivery_configuration_stays_out_of_agent_bot_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "fixture", "fixture-token");
+        {
+            let mut bots = host.bots.lock().unwrap();
+            bots[0].spec.email_to = Some("owner@example.test".into());
+        }
+        let project = host.projects.lock().unwrap()[0].path.clone();
+        let creation = engine.prepare_write_tool(&session, "create_bot", &json!({
+            "name": "Fixture", "prompt": "Fixture", "projectPath": project, "replies": ["email"]
+        }));
+        assert!(creation.is_err());
+        let update = engine.prepare_write_tool(&session, "update_bot", &json!({
+            "id": "bot-1", "replies": ["email"]
+        }));
+        assert!(update.is_err(), "a remembered address is not authority to restore a removed channel");
+        assert!(engine.pending_approvals().is_empty());
+        let ordinary = engine.prepare_write_tool(&session, "update_bot", &json!({
+            "id": "bot-1", "name": "Updated fixture"
+        }));
+        assert!(ordinary.is_ok());
+        let patch = BotPatch {
+            name: None,
+            avatar: None,
+            prompt: None,
+            agent: None,
+            project_path: None,
+            triggers: None,
+            replies: Some(vec![Reply::Notification]),
+            daily_limit: None,
+            paused: None,
+        };
+        let mut existing = host.bots.lock().unwrap()[0].spec.clone();
+        let without_email = apply_bot_patch(&existing, &BotPatch {
+            replies: Some(vec![Reply::Notification, Reply::Email]),
+            ..patch.clone()
+        });
+        assert_eq!(without_email.replies, vec![Reply::Notification]);
+        existing.replies.push(Reply::Email);
+        let updated = apply_bot_patch(&existing, &patch);
+        assert_eq!(updated.replies, vec![Reply::Notification, Reply::Email]);
+        assert_eq!(updated.email_to, existing.email_to);
+    }
+
     fn approve_next(engine: &Arc<McpEngine>, decided_by: &str, allow: bool) -> std::thread::JoinHandle<PendingApproval> {
         let eng = engine.clone();
         let who = decided_by.to_string();
@@ -3040,15 +3942,197 @@ mod tests {
 
     fn consent_session(engine: &McpEngine, slug: &str, token: &str) -> ActiveSession {
         let session = ActiveSession {
+            chat: None,
+            nesting_depth: 0,
+            computer_only: false,
             slug: slug.into(),
             agent: "claude".into(),
             project_path: "/fixture".into(),
             token: token.into(),
             config_path: None,
             registered_ms: now_ms(),
+            web_identity: generate_token(),
         };
         engine.activate_session(session.clone());
         session
+    }
+
+    fn chat_session(
+        engine: &Arc<McpEngine>, home: &Path, id: &str, permission: crate::chat::Permission,
+    ) -> (ActiveSession, ChatProcessSession) {
+        let (_, lease) = engine.register_chat_session(id, "claude", "/fixture", home, &[], permission)
+            .unwrap().unwrap();
+        let session = engine.inner.lock().unwrap().sessions[&lease.slug].clone();
+        (session, lease)
+    }
+
+    #[test]
+    fn tile_slugs_cannot_enter_the_chat_namespace_or_dispatch_chat_tools() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (chat, lease) = chat_session(&engine, &home, "loose", Permission::Yolo);
+        assert!(engine.register_session(&chat.slug, "claude", "/fixture", &home, &[]).is_err());
+        assert!(engine.register_session("chat-other", "claude", "/fixture", &home, &[]).is_err());
+        engine.register_session("tile", "claude", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = engine.inner.lock().unwrap().sessions["tile"].clone();
+        let err = engine.call_tool_blocking(&tile, "persistent_status", &json!({})).unwrap_err();
+        assert!(err.contains("not a chat"));
+        assert!(host.chat_calls.lock().unwrap().is_empty());
+        for session in engine.inner.lock().unwrap().sessions.values_mut() {
+            session.registered_ms = 0;
+        }
+        engine.reconcile_live_sessions(&BTreeSet::new());
+        assert!(engine.check_session(&tile).is_err());
+        assert!(engine.check_session(&chat).is_ok());
+        drop(lease);
+        assert!(engine.authenticate(Some(&format!("Bearer {}", chat.token))).is_none());
+    }
+
+    #[test]
+    fn every_chat_tool_is_logged_and_rejects_forbidden_nested_arguments() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (chat, _lease) = chat_session(&engine, &home, "loose", Permission::Yolo);
+        for tool in CHAT_TOOLS {
+            let result = engine.call_tool_blocking(&chat, tool, &json!({})).unwrap();
+            assert_eq!(result["chat"], "loose");
+            let err = engine.call_tool_blocking(&chat, tool, &json!({"items":[{"permission_Mode":"yolo"}]})).unwrap_err();
+            assert!(err.contains("hard limit"));
+        }
+        assert_eq!(host.chat_calls.lock().unwrap().len(), CHAT_TOOLS.len());
+        let entries = engine.action_log(100);
+        assert_eq!(entries.len(), 2 * CHAT_TOOLS.len());
+        for tool in CHAT_TOOLS {
+            assert!(entries.iter().any(|e| e.tool == *tool && e.decision == ActionDecision::Automatic && e.ok));
+            assert!(entries.iter().any(|e| e.tool == *tool && e.decision == ActionDecision::Blocked && !e.ok));
+        }
+    }
+
+    #[test]
+    fn ask_chat_delegation_requires_approval_and_never_dispatches_while_locked() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (ask, _ask_lease) = chat_session(&engine, &home, "ask", Permission::Ask);
+        let (yolo, _yolo_lease) = chat_session(&engine, &home, "yolo", Permission::Yolo);
+        for tool in ["persistent_team", "local_worker"] {
+            host.locked.store(true, Ordering::SeqCst);
+            for session in [&ask, &yolo] {
+                let err = engine.call_tool_blocking(session, tool, &json!({})).unwrap_err();
+                assert!(err.contains("locked"));
+            }
+            assert!(engine.pending_approvals().is_empty());
+            host.locked.store(false, Ordering::SeqCst);
+
+            let deny = approve_next(&engine, "desktop", false);
+            assert!(engine.call_tool_blocking(&ask, tool, &json!({"task":"review this"})).is_err());
+            assert_eq!(deny.join().unwrap().tool, tool);
+            let allow = approve_next(&engine, "desktop", true);
+            engine.call_tool_blocking(&ask, tool, &json!({"task":"review this"})).unwrap();
+            assert!(allow.join().unwrap().details.contains("review this"));
+        }
+        assert_eq!(*host.chat_calls.lock().unwrap(), [("ask".into(), "persistent_team".into()), ("ask".into(), "local_worker".into())]);
+        let entries = engine.action_log(100);
+        assert_eq!(entries.iter().filter(|e| e.decided_by.as_deref() == Some("lock") && !e.ok).count(), 4);
+        assert_eq!(entries.iter().filter(|e| e.decision == ActionDecision::Denied && e.decided_by.as_deref() == Some("desktop")).count(), 2);
+        assert_eq!(entries.iter().filter(|e| e.decision == ActionDecision::Approved && e.decided_by.as_deref() == Some("desktop")).count(), 2);
+    }
+
+    #[test]
+    fn chat_process_revocation_cancels_pending_delegation() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (session, lease) = chat_session(&engine, &home, "loose", Permission::Ask);
+        let (tx, rx) = mpsc::channel();
+        *host.approval_signal.lock().unwrap() = Some(tx);
+        let eng = engine.clone();
+        let call = std::thread::spawn(move || eng.call_tool_blocking(&session, "local_worker", &json!({})));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let id = engine.pending_approvals()[0].id.clone();
+        drop(lease);
+        assert!(engine.answer_approval(&id, true, "desktop").is_err());
+        assert!(call.join().unwrap().is_err());
+        assert!(host.chat_calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn locking_desk_after_chat_approval_stops_dispatch() {
+        use crate::chat::Permission;
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (session, _lease) = chat_session(&engine, &home, "loose", Permission::Ask);
+        let (tx, rx) = mpsc::channel();
+        *host.approval_signal.lock().unwrap() = Some(tx);
+        let eng = engine.clone();
+        let call = std::thread::spawn(move || eng.call_tool_blocking(&session, "persistent_team", &json!({})));
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        {
+            let mut state = engine.inner.lock().unwrap();
+            let id = state.pending.keys().next().unwrap().clone();
+            let entry = state.pending.remove(&id).unwrap();
+            entry.tx.send(ApprovalDecision { allow: true, decided_by: "desktop".into() }).unwrap();
+            host.locked.store(true, Ordering::SeqCst);
+        }
+        assert!(call.join().unwrap().unwrap_err().contains("locked"));
+        assert!(host.chat_calls.lock().unwrap().is_empty());
+        assert_eq!(engine.action_log(1)[0].decided_by.as_deref(), Some("lock"));
+    }
+
+    #[test]
+    fn computer_mcp_roundtrip_requires_human_and_revoke_stops_it() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        host.computer.configure(true, true);
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        assert!(engine.register_computer_session("claude", "/fixture", true).unwrap().is_none());
+        let lease = engine.register_computer_session("claude", "/fixture", false).unwrap().unwrap();
+        let session = engine.inner.lock().unwrap().sessions.values().find(|s| s.computer_only).unwrap().clone();
+        let auth = format!("Bearer {}", session.token);
+        let address = format!("127.0.0.1:{port}");
+        let call = |method: &str, params: Value| {
+            let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+            let (code, body) = http_post(port,&address,Some(&auth),&body);
+            (code, serde_json::from_str::<Value>(&body).unwrap())
+        };
+        let (_, tools) = call("tools/list",json!({}));
+        assert_eq!(tools["result"]["tools"].as_array().unwrap().len(),1);
+        assert_eq!(tools["result"]["tools"][0]["name"],"computer_control");
+        assert!(engine.call_tool_blocking(&session,"list_projects",&json!({})).is_err());
+        let approve = |allow:bool| {
+            let controller = host.computer.clone();
+            std::thread::spawn(move || {
+                let until = std::time::Instant::now()+Duration::from_secs(3);
+                loop {
+                    if let Some(p) = controller.status().pending.first() { controller.answer(&p.id,allow,false).unwrap();return; }
+                    assert!(std::time::Instant::now()<until);std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        };
+        let args = json!({"name":"computer_control","arguments":{"action":"observe","app":"test.notes","screenshot":true}});
+        let human = approve(false);
+        let (_, denied) = call("tools/call",args.clone());human.join().unwrap();
+        assert_eq!(denied["result"]["isError"],true);
+        let human = approve(true);
+        let (_, allowed) = call("tools/call",args);human.join().unwrap();
+        assert_eq!(allowed["result"]["isError"],false);
+        assert_eq!(allowed["result"]["content"][1]["type"],"image");
+        assert!(!allowed["result"]["content"][0]["text"].as_str().unwrap().contains("cG5n"));
+        engine.reconcile_live_sessions(&BTreeSet::new());
+        assert!(engine.check_session(&session).is_ok());
+        drop(lease);
+        assert!(engine.check_session(&session).is_err());
+        server.abort();
     }
 
     fn insert_consent(engine: &McpEngine, slug: &str, id: &str) -> mpsc::Receiver<ApprovalDecision> {
@@ -3067,6 +4151,51 @@ mod tests {
         };
         engine.inner.lock().unwrap().pending.insert(id.into(), PendingEntry { info, tx });
         rx
+    }
+
+    #[test]
+    fn browser_question_requires_approval_opt_in_and_session_ownership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let one = consent_session(&engine, "one", "fixture-one");
+        let two = consent_session(&engine, "two", "fixture-two");
+        let args = json!({"provider":"chatgpt","prompt":"Synthetic question"});
+        let denied = approve_next(&engine, "desktop", false);
+        assert!(engine.call_tool_blocking(&one, "ask_web_chat", &args).is_err());
+        denied.join().unwrap();
+        assert!(host.web.lock().unwrap().tickets.is_empty());
+        let approved = approve_next(&engine, "desktop", true);
+        assert!(engine.call_tool_blocking(&one, "ask_web_chat", &args).is_err());
+        approved.join().unwrap(); // Still disabled in the owner's settings.
+        host.web.lock().unwrap().web.enabled = true;
+        let approved = approve_next(&engine, "desktop", true);
+        let ticket = engine.call_tool_blocking(&one, "ask_web_chat", &args).unwrap();
+        approved.join().unwrap();
+        assert_eq!(ticket["status"], "pending"); // Never an automatic browser send.
+        let id = ticket["id"].as_str().unwrap();
+        assert!(engine.call_tool_blocking(&one, "web_chat_result", &json!({"id":id})).is_ok());
+        assert!(engine.call_tool_blocking(&two, "web_chat_result", &json!({"id":id})).is_err());
+        let replacement = consent_session(&engine, "one", "fixture-replacement");
+        assert_ne!(web_requester(&one), web_requester(&replacement));
+        assert!(engine.call_tool_blocking(&replacement, "web_chat_result", &json!({"id":id})).is_err());
+        assert!(host.notifications.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn configured_api_bot_can_be_selected_without_mcp_permission_escalation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let session = consent_session(&engine, "one", "fixture-one");
+        host.installed_agents.lock().unwrap().insert("api:fixture".into());
+        let approval = approve_next(&engine, "desktop", true);
+        let created = engine.call_tool_blocking(&session, "create_bot", &json!({
+            "name":"API fixture","prompt":"Synthetic only","agent":"api:fixture","projectPath":host.project_path()
+        })).unwrap();
+        approval.join().unwrap();
+        assert_eq!(created["agent"], "api:fixture");
+        assert_eq!(created["permissions"]["mode"], "ask");
+        assert_eq!(created["permissions"]["allowedTools"], json!([]));
+        assert!(engine.call_tool_blocking(&session, "api_bot_profiles", &json!({})).unwrap()[0].get("key").is_none());
     }
 
     #[test]
@@ -3146,6 +4275,20 @@ mod tests {
         assert!(!cancelled.try_recv().unwrap().allow);
         assert!(engine.pending_approvals().is_empty());
         assert!(engine.check_session(&current).is_ok());
+    }
+
+    #[test]
+    fn voice_can_call_read_tools_without_an_agent_session() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let listed = engine
+            .call_from_voice("list_projects", &json!({}))
+            .expect("voice read");
+        assert!(listed.as_array().is_some_and(|rows| !rows.is_empty()));
+        engine.set_config(false, 50);
+        let denied = engine.call_from_voice("list_projects", &json!({}));
+        assert!(denied.is_err());
+        let _ = host;
     }
 
     #[test]
@@ -3229,7 +4372,7 @@ mod tests {
         let (code, _) = http_post(port, "evil.example.com", Some(&auth), body);
         assert_eq!(code, 403);
 
-        // Valid token -> 200 with all tools listed
+        // A tile token lists the tools available to a tile.
         let (code, payload) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), body);
         assert_eq!(code, 200);
         let v: Value = serde_json::from_str(&payload).unwrap();
@@ -3242,6 +4385,7 @@ mod tests {
         for expected in READ_TOOLS.iter().chain(WRITE_TOOLS.iter()) {
             assert!(names.contains(expected), "missing tool {expected}");
         }
+        assert!(CHAT_TOOLS.iter().all(|tool| !names.contains(tool)));
 
         // Token revoked on unregister -> 401
         engine.unregister_session("s1");
@@ -3339,6 +4483,50 @@ mod tests {
         let servers = &settings["mcpServers"];
         assert_eq!(servers["desk"]["headers"]["Authorization"], "$DESK_MCP_AUTH");
         assert_eq!(servers["desk-browser"]["env"]["DESK_SUPPORT_DIR"], "$DESK_SUPPORT_DIR");
+    }
+
+    #[test]
+    fn claude_tile_loads_hub_mcp_even_with_the_desk_api_disabled() {
+        use crate::accounts::skills_hub::{AddInput, add, toggle};
+
+        let temp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(temp.path(), 50, Duration::from_secs(1));
+        engine.set_config(false, 50);
+        let preferences = home.join(".claude.json");
+        let original = br#"{"mcpServers":{"personal":{"command":"personal-mcp"}}}"#;
+        std::fs::write(&preferences, original).unwrap();
+        add(&engine.support_dir, &home, &[], AddInput {
+            name: "docs".into(),
+            command: "docs-mcp --format text".into(),
+            env_names: vec!["DOCS_TOKEN".into()],
+            agent: "claude".into(),
+        }).unwrap();
+
+        let project = host.project_path();
+        let registration = engine.register_session("hub-only", "claude", &project, &home, &[])
+            .unwrap().unwrap();
+        assert!(registration.env.is_empty());
+        let path = registration.claude_config.unwrap();
+        let config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config["mcpServers"], json!({
+            "docs": {"type": "stdio", "command": "docs-mcp", "args": ["--format", "text"], "env": {"DOCS_TOKEN": "${DOCS_TOKEN}"}}
+        }));
+        engine.unregister_session("hub-only");
+        assert!(!path.exists());
+
+        let _listener = engine.bind_loopback().unwrap();
+        engine.set_config(true, 50);
+        let browser = crate::accounts::browser_mcp::session_specs(Path::new("/test/desk"), true, &[]);
+        let registration = engine.register_tile_session("merged", "claude", &project, &home, &[], &browser).unwrap().unwrap();
+        let config: Value = serde_json::from_slice(&std::fs::read(registration.claude_config.unwrap()).unwrap()).unwrap();
+        let servers = config["mcpServers"].as_object().unwrap();
+        assert!(servers.contains_key("docs") && servers.contains_key("desk") && servers.contains_key("desk-browser"));
+        engine.unregister_session("merged");
+
+        engine.set_config(false, 50);
+        toggle(&engine.support_dir, &home, &[], "mcp", "docs::global", "claude", false).unwrap();
+        assert!(engine.register_session("disabled", "claude", &project, &home, &[]).unwrap().is_none());
+        assert_eq!(std::fs::read(preferences).unwrap(), original);
     }
 
     #[test]
@@ -3503,6 +4691,21 @@ mod tests {
                 json!({ "title": "Done", "body": "All checks green" }),
                 "desktop",
             ),
+            (
+                "create_project",
+                json!({ "name": "mcp-nowy" }),
+                "desktop",
+            ),
+            (
+                "handoff_conversation",
+                json!({
+                    "projectPath": proj,
+                    "summary": "Kontynuacja z rozmowy",
+                    "lastMessages": ["dalej"],
+                    "agent": "claude"
+                }),
+                "phone",
+            ),
         ];
 
         for (tool, args, who) in &cases {
@@ -3529,14 +4732,16 @@ mod tests {
             *host.started_workflows.lock().unwrap(),
             vec!["wf-1".to_string()]
         );
-        assert_eq!(host.opened.lock().unwrap().len(), 1);
+        assert_eq!(host.opened.lock().unwrap().len(), 2);
         assert_eq!(host.worktrees.lock().unwrap().len(), 1);
         assert_eq!(engine.plan_items(Some(&proj)).len(), 1);
         assert_eq!(host.notifications.lock().unwrap().len(), 1);
+        assert!(host.list_projects().iter().any(|p| p.name == "mcp-nowy"));
+        assert!(!host.focused.lock().unwrap().is_empty());
 
-        // Log contains all 7 approved entries with secrets and session token scrubbed.
+        // Log contains all approved entries with secrets and session token scrubbed.
         let log = engine.action_log(50);
-        assert_eq!(log.len(), 7);
+        assert_eq!(log.len(), 9);
         for entry in &log {
             assert_eq!(entry.decision, ActionDecision::Approved);
             assert!(entry.ok);
@@ -3548,12 +4753,12 @@ mod tests {
         let projects = engine
             .call_tool_blocking(&session, "list_projects", &json!({}))
             .unwrap();
-        assert_eq!(projects.as_array().unwrap().len(), 1);
+        assert_eq!(projects.as_array().unwrap().len(), 2);
         let bots_read = engine
             .call_tool_blocking(&session, "list_bots", &json!({}))
             .unwrap();
         assert!(!bots_read.to_string().contains("super-secret-value"));
-        assert_eq!(engine.action_log(50).len(), 7);
+        assert_eq!(engine.action_log(50).len(), 9);
         assert_eq!(engine.status().read_counts.get("claude").copied(), Some(2));
     }
 
@@ -3671,9 +4876,9 @@ mod tests {
 
     #[test]
     fn tool_definitions_cover_every_read_and_write_tool_with_schemas() {
-        let defs = tool_definitions();
+        let defs = tool_definitions(true);
         let arr = defs.as_array().unwrap();
-        assert_eq!(arr.len(), READ_TOOLS.len() + WRITE_TOOLS.len());
+        assert_eq!(arr.len(), READ_TOOLS.len() + WRITE_TOOLS.len() + CHAT_TOOLS.len());
         for t in arr {
             assert!(t["name"].as_str().is_some());
             assert!(t["description"].as_str().is_some());
@@ -3681,4 +4886,201 @@ mod tests {
         }
         let _ = std::mem::size_of::<WorkflowNode>();
     }
+    #[test]
+    fn options_leader_and_depth_apply_before_and_after_human_consent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        engine.set_orchestration_policy(orchestrator::OrchPolicy {
+            leader_agent: "codex".into(), nest_limit: 2, ..Default::default()
+        });
+        let mut session = consent_session(&engine, "root", "test-token");
+        let args = json!({"projectPath": host.project_path()});
+        let prepared = engine.prepare_write_tool(&session, "open_session", &args).unwrap();
+        let WriteAction::OpenSession(req) = prepared.action else { panic!("wrong action") };
+        assert_eq!(req.agent, "codex");
+        assert_eq!(req.nesting_depth, 1);
+        assert!(host.opened.lock().unwrap().is_empty());
+        session.nesting_depth = 1;
+        let prepared = engine.prepare_write_tool(&session, "open_session", &args).unwrap();
+        engine.set_orchestration_policy(orchestrator::OrchPolicy { nest_limit: 1, ..Default::default() });
+        assert!(engine.exec_write_tool(&session, prepared.action).is_err());
+        assert!(host.opened.lock().unwrap().is_empty());
+        assert!(engine.prepare_write_tool(&session, "open_session", &args).is_err());
+        assert!(engine.prepare_write_tool(&session, "open_session", &json!({
+            "projectPath": host.project_path(), "nestingDepth": 0
+        })).is_err());
+    }
+
+
+    fn rpc_call(port: u16, token: &str, id: u64, tool: &str, args: Value) -> Value {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/call",
+            "params": { "name": tool, "arguments": args }
+        })
+        .to_string();
+        let auth = format!("Bearer {token}");
+        let (code, payload) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), &body);
+        assert_eq!(code, 200, "{payload}");
+        serde_json::from_str(&payload).unwrap()
+    }
+
+    fn tool_text(resp: &Value) -> String {
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    }
+
+    #[test]
+    fn conversation_mcp_tools_round_trip_over_http_with_temp_support_dir() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let handle = rt.spawn(async move {
+            let _ = srv.serve(listener).await;
+        });
+
+        let chat_cwd = tmp.path().join("support").join("rozmowa");
+        std::fs::create_dir_all(&chat_cwd).unwrap();
+        let (reg, lease) = engine
+            .register_chat_session("loose-1", "claude", &chat_cwd.display().to_string(), &home, &[], crate::chat::Permission::Yolo)
+            .unwrap()
+            .unwrap();
+        let token = reg.env.iter().find(|(k, _)| k == "DESK_MCP_TOKEN").unwrap().1.clone();
+
+        let listed = {
+            let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+            let auth = format!("Bearer {token}");
+            let (code, payload) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), body);
+            assert_eq!(code, 200);
+            serde_json::from_str::<Value>(&payload).unwrap()
+        };
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        for expected in [
+            "desk_state",
+            "create_project",
+            "handoff_conversation",
+            "focus_session",
+        ] {
+            assert!(names.contains(&expected), "missing tool {expected} in {names:?}");
+        }
+        assert!(CHAT_TOOLS.iter().all(|tool| names.contains(tool)));
+
+        let state = rpc_call(port, &token, 2, "desk_state", json!({}));
+        assert_eq!(state["result"]["isError"], false, "{state}");
+        let state_json: Value = serde_json::from_str(&tool_text(&state)).unwrap();
+        assert!(state_json["projects"].as_array().unwrap().iter().any(|p| p["name"] == "acme"));
+        assert!(state_json["sessions"].is_array());
+        assert!(state_json["pendingApprovals"].is_array());
+        assert!(state_json["limits"].is_array());
+
+        let waiter = approve_next(&engine, "desktop", true);
+        let created = rpc_call(
+            port,
+            &token,
+            3,
+            "create_project",
+            json!({ "name": "nowy-projekt" }),
+        );
+        let seen = waiter.join().unwrap();
+        assert_eq!(seen.tool, "create_project");
+        assert_eq!(created["result"]["isError"], false, "{created}");
+        let created_json: Value = serde_json::from_str(&tool_text(&created)).unwrap();
+        let project_path = created_json["path"].as_str().unwrap().to_string();
+        assert!(Path::new(&project_path).join(".git").is_dir(), "{project_path}");
+        assert!(
+            host.list_projects().iter().any(|p| p.path == project_path),
+            "created project must be registered in Desk"
+        );
+
+        let handoff_wait = approve_next(&engine, "desktop", true);
+        let handed = rpc_call(
+            port,
+            &token,
+            4,
+            "handoff_conversation",
+            json!({
+                "projectPath": project_path,
+                "summary": "Zakładamy sklep z rowerami.",
+                "lastMessages": ["zróbmy katalog", "i koszyk"],
+                "agent": "claude"
+            }),
+        );
+        handoff_wait.join().unwrap();
+        assert_eq!(handed["result"]["isError"], false, "{handed}");
+        let handed_json: Value = serde_json::from_str(&tool_text(&handed)).unwrap();
+        let slug = handed_json["slug"].as_str().unwrap().to_string();
+        let prompt = handed_json["prompt"].as_str().unwrap();
+        assert!(prompt.contains("Zakładamy sklep z rowerami."), "{prompt}");
+        assert!(prompt.contains("zróbmy katalog"), "{prompt}");
+        assert!(prompt.contains("i koszyk"), "{prompt}");
+        let transcript = handed_json["transcriptPath"].as_str().unwrap();
+        assert!(Path::new(transcript).is_file(), "{transcript}");
+        assert_eq!(host.opened.lock().unwrap().last().unwrap().project_path, project_path);
+        assert!(
+            host.focused.lock().unwrap().iter().any(|s| s == &slug),
+            "handoff must focus the new session"
+        );
+
+        let focused = rpc_call(port, &token, 5, "focus_session", json!({ "slug": slug }));
+        assert_eq!(focused["result"]["isError"], false, "{focused}");
+
+        drop(lease);
+        engine.shutdown();
+        let _ = rt.block_on(handle);
+    }
+
+    #[test]
+    fn handoff_opens_a_session_with_the_carried_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _ = engine.bind_loopback().unwrap();
+        let proj = host.project_path();
+        engine
+            .register_session("tile-handoff", "claude", &proj, &home, &[])
+            .unwrap();
+        let session = engine.inner.lock().unwrap().sessions["tile-handoff"].clone();
+
+        let waiter = approve_next(&engine, "desktop", true);
+        let result = engine
+            .call_tool_blocking(
+                &session,
+                "handoff_conversation",
+                &json!({
+                    "projectPath": proj,
+                    "summary": "Ustalenia: API zostaje lokalne.",
+                    "lastMessages": ["ostatnia wiadomość właściciela"],
+                    "transcript": "pełny zapis rozmowy"
+                }),
+            )
+            .unwrap();
+        waiter.join().unwrap();
+
+        let prompt = result["prompt"].as_str().unwrap();
+        assert!(prompt.contains("Ustalenia: API zostaje lokalne."), "{prompt}");
+        assert!(prompt.contains("ostatnia wiadomość właściciela"), "{prompt}");
+        let opened = host.opened.lock().unwrap();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].project_path, proj);
+        let carried = host.handoff_prompts.lock().unwrap();
+        assert_eq!(carried.len(), 1);
+        assert!(carried[0].contains("Ustalenia: API zostaje lokalne."));
+        let transcript = result["transcriptPath"].as_str().unwrap();
+        assert_eq!(std::fs::read_to_string(transcript).unwrap(), "pełny zapis rozmowy");
+        assert_eq!(host.focused.lock().unwrap().as_slice(), &[result["slug"].as_str().unwrap().to_string()]);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_host(root: &Path) -> Arc<dyn McpHost> {
+    tests::FakeHost::new(root)
 }

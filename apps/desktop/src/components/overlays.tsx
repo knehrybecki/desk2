@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionInfo, Update } from "@desk2/protocol";
+import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
+import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { useT, usePrefs } from "@/state/prefs";
 import { isLinux } from "@/lib/platform";
 import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlockModel";
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
+import { startCallRingtone } from "@/lib/callRingtone";
 import { Dialog } from "@/components/ui/dialog";
 
 /**
@@ -238,12 +240,16 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const { engine, state } = useCall();
   const { home, projects } = useDesk();
   const [approved, setApproved] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const logRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [state.lines.length, state.lines[state.lines.length - 1]?.text]);
 
+  useEffect(() => state.phase === "ringing" ? startCallRingtone() : undefined, [state.phase]);
   const call = state.call;
   if (!call || (state.phase !== "ringing" && state.phase !== "active")) return null;
 
@@ -275,6 +281,23 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
     void engine.sendUserMessage(t("call.y1"));
     toast(t("call.approved"));
   };
+  const sendReply = async () => {
+    if (!draft.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      if (isActive) await engine.sendUserMessage(draft, false);
+      else await engine.answer(draft);
+      if (!engine.getSnapshot().error) setDraft("");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const callAvatarState = mapAvatarState({
+    speaking: state.speaking,
+    waitingForApproval: state.phase === "ringing",
+    busy: state.streamingReply,
+  });
 
   return (
     <div className="call" role="dialog" aria-modal="true" aria-label={who}>
@@ -283,12 +306,13 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
           <span className="ring" />
           <span className="ring" />
           <span className="ring" />
-          <span className={`av av--xl av--${avatarAgent}`} data-live="true" />
+          <VoiceAvatar id={avatarAgent} size="xl" state={callAvatarState} source="tts" />
         </div>
         <div>
           <div className="title">{who}</div>
           <div className="muted" style={{ marginTop: 4 }}>{sub}</div>
         </div>
+        {state.error && <p role="alert" className="t-rose">{state.error}</p>}
         {!isActive ? (
           <>
             <div className="muted" style={{ maxWidth: 360 }}>{why}</div>
@@ -351,18 +375,22 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.decline")}</span>
               </span>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
-                <button type="button" className="call-btn call-btn--mid" onClick={() => { engine.decline(); onReply(); }} aria-label={t("call.reply")}>
+                <button type="button" className="call-btn call-btn--mid" onClick={() => {
+                  if (call.sessionSlug) setTyping((open) => !open);
+                  else { engine.decline(); onReply(); }
+                }} aria-label={t("call.reply")} aria-expanded={call.sessionSlug ? typing : undefined}>
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
                 </button>
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.reply")}</span>
               </span>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
-                <button type="button" className="call-btn call-btn--ok" onClick={() => void engine.answer()} aria-label={t("call.answer")}>
+                <button type="button" className="call-btn call-btn--ok" disabled={submitting} onClick={() => void engine.answer()} aria-label={t("call.answer")}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z" /></svg>
                 </button>
                 <span className="subtle" style={{ fontSize: 11 }}>{t("call.answer")}</span>
               </span>
             </div>
+            <button type="button" className="btn-ghost" onClick={()=>engine.later()}>{t("agentCalls.later")}</button>
             <div className="subtle" style={{ fontSize: 11 }}>{t("call.gest")}</div>
           </>
         ) : (
@@ -383,7 +411,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               <button type="button" className="btn-ghost btn-sm" aria-pressed={state.muted} onClick={() => engine.toggleMute()}>
                 {state.muted ? t("call.unmute") : t("call.mute")}
               </button>
-              {!approved && call.workflowId && (
+              {!call.sessionSlug && !approved && call.workflowId && (
                 <button type="button" className="btn-primary btn-sm" onClick={approve}>{t("call.approve")}</button>
               )}
               <button type="button" className="btn-ghost btn-sm" onClick={() => { engine.end(); onBus(); }}>
@@ -393,8 +421,20 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">{x}</svg>
               </button>
             </div>
-            <div className="subtle mono" style={{ fontSize: 10 }}>{t("call.model")}</div>
+            <div className="subtle mono" style={{ fontSize: 10 }}>{call.sessionSlug ? t("agentCalls.liveSession") : t("call.model")}</div>
           </>
+        )}
+        {call.sessionSlug && typing && (
+          <form className="row" style={{ width: "100%" }} onSubmit={(event) => {
+            event.preventDefault();
+            void sendReply();
+          }}>
+            <input autoFocus className="field grow" aria-label={t("call.reply")} value={draft}
+              disabled={submitting} onChange={(event) => setDraft(event.currentTarget.value)} />
+            <button type="submit" className="btn-primary" disabled={submitting || !draft.trim()}>
+              {t("agentCalls.sendReply")}
+            </button>
+          </form>
         )}
       </div>
     </div>

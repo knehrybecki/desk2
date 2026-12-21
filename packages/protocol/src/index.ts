@@ -20,12 +20,37 @@ export interface PromptAi {
 export interface CustomAgent {
   id: string;
   command: string;
+  /** The command speaks ACP over stdio. */
+  acp?: boolean;
+}
+
+export interface SleptSession {
+  slug: string;
+  path: string;
+  agent: string;
+  instance: number;
+  account?: string | null;
+}
+
+export interface ProjectGroup {
+  id: string;
+  name: string;
 }
 
 export interface Layout {
+  statusBar?: boolean;
   /** Account choices are metadata only; credentials remain in the CLI directories. */
   tileAccounts?: Record<string, string>;
   projectAccounts?: Record<string, string>;
+  /** Session slugs and project paths pinned to the top of Sesje. */
+  pinned?: string[];
+  unread?: string[];
+  muted?: string[];
+  slept?: SleptSession[];
+  hiddenProjects?: string[];
+  statuses?: Record<string, string>;
+  projectGroups?: ProjectGroup[];
+  projectGroupOf?: Record<string, string>;
 
   version: number;
   lanes: string[][];
@@ -63,6 +88,37 @@ export interface Layout {
   promptAi: PromptAi;
   mcpEnabled: boolean;
   mcpDailyLimit: number;
+  /** Native tables, trees and badges for common command output. Missing = on. */
+  lenses?: boolean;
+  /** Session slugs whose command lenses are turned off. */
+  lensesOff?: string[];
+  /** Optional when talking to a version predating chat defaults. */
+  chatUi?: boolean;
+  launchModes?: Record<string, "chat" | "cli">;
+  chatMatchTerminal?: boolean;
+  chatContrast?: number;
+  columns?: number;
+  permDefault?: "ask" | "edits" | "auto" | "yolo";
+  computerUse?: boolean;
+  computerAsk?: boolean;
+  computerPause?: boolean;
+  leaderAgent?: string;
+  nestLimit?: number;
+  autoCloseWorkers?: boolean;
+  coordApprove?: boolean;
+  lastSeenVersion?: string;
+  guardian?: GuardianSettings;
+}
+
+export interface GuardianSettings {
+  enabled: boolean;
+  modelId: string;
+  idleUnloadSecs: number;
+  stuckAfterSecs: number;
+  dailyLlmCallsLimit: number;
+  autoRouteVoice: boolean;
+  allowProposeWrites: boolean;
+  limitAlertPercent: number;
 }
 
 export interface Update {
@@ -96,10 +152,16 @@ export interface RunTarget {
 
 export interface AgentInfo {
   id: string;
+  /** Name to show; the id for a custom agent. */
+  name: string;
   command: string;
   installed: boolean;
   installable: boolean;
   builtin: boolean;
+  /** Speaks ACP, so its chat can open in desk. */
+  acp: boolean;
+  /** How to install a missing agent: the command, or the page to read. */
+  installHint: string;
 }
 
 export interface GithubRepo {
@@ -109,11 +171,28 @@ export interface GithubRepo {
 }
 
 export interface SessionInfo {
+  view?: "chat" | "term";
+  sessionId?: string | null;
   slug: string;
   path: string;
   agent: string;
   instance: number;
   account?: string;
+}
+
+/** A session a restart took (tmux gone): saved, paused until the human resumes it. */
+export interface RestoredSession {
+  slug: string;
+  path: string;
+  agent: string;
+  instance: number;
+  account: string;
+  /** Exact conversation it will resume (Claude session UUID, Codex thread); null when none was known. */
+  resume: string | null;
+  /** Unix seconds of the last snapshot. */
+  savedAt: number;
+  /** Last lines of the saved screen. */
+  preview: string;
 }
 
 export type HookState = "working" | "waiting" | "idle" | "exited";
@@ -140,8 +219,11 @@ export interface Bootstrap {
   sessions: SessionInfo[];
   states: SessionState[];
   home: string;
+  /** Local account display label; absent/unknown means a nameless greeting. */
+  ownerFirstName?: string | null;
   projectsDir: string;
   tmuxMissing: boolean;
+  persistent?: boolean;
   version?: string;
   isDev?: boolean;
   supportDir?: string;
@@ -151,6 +233,14 @@ export interface Bootstrap {
 export interface TileInfo {
   path: string;
   branch: string | null;
+  dirtyCount?: number | null;
+}
+
+export interface ScreenPermissions {
+  supported: boolean;
+  accessibility: boolean;
+  screenRecording: boolean;
+  reason: string | null;
 }
 
 export type CoffeeLevel = "off" | "awake" | "lid";
@@ -178,8 +268,35 @@ export interface PtyExit {
   slug: string;
 }
 
-export type ChatAgent = "claude" | "codex";
+/** "Tryb wytrwały": Desk sends the next round itself until the agent finishes with evidence, stops, is paused or a budget is hit. */
+export type PersistentState = "idle" | "active" | "paused" | "done" | "stopped";
+export interface PersistentStatus {
+  status: PersistentState;
+  objective?: string;
+  round?: number;
+  maxRounds?: number;
+  elapsedMinutes?: number;
+  maxMinutes?: number;
+  /** What the run waits for right now: helpers, an external job or the operator's verification command. */
+  activity?: "team" | "waiting" | "verifying" | null;
+  agentsUsed?: number;
+  maxAgents?: number;
+  /** Set only by the owner; the agent cannot change it. */
+  verifyCommand?: string | null;
+  lastVerification?: { passed: boolean; exitCode: number; output: string; timedOut: boolean; error: string | null; checkChanged?: boolean } | null;
+  /** Calls of this run that went to the local worker model. */
+  workerCalls?: number;
+  /** The agent asked to finish but no independent review is possible: the owner must confirm. */
+  awaitingConfirm?: boolean;
+  verificationReview?: { id: string; diff: string; baselineMissing: boolean };
+  reason?: string | null;
+}
+
+/** The four built-in chat backends, or the id of a catalog/custom agent that speaks ACP. */
+export type ChatAgent = "claude" | "codex" | "gemini" | "opencode" | (string & {});
 export type ChatPermission = "yolo" | "ask" | "read";
+/** CLI diagnosis. Only `credits_required` (with the CLI's own reset time) lets Desk use the owner's configured API fallback. */
+export type ClaudeQuotaStatus = "credits_required" | "wait_ended" | "cli_resumed" | "reset_awaiting_user";
 
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
 export type ChatEvent = { chatId: string } & (
@@ -188,10 +305,12 @@ export type ChatEvent = { chatId: string } & (
   | { type: "user_message"; text: string }
   /** Tile chat (mirror): the terminal moved to another conversation; start over. */
   | { type: "reset" }
+  /** Settings observed in the terminal, never inferred from chat defaults. */
+  | { type: "configuration"; model?: string; effort?: string }
   | { type: "text_delta"; text: string }
   | { type: "thinking_delta"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: string }
-  | { type: "tool_result"; id: string; ok: boolean; output: string }
+  | { type: "tool_call"; id: string; name: string; input: string; filePaths?: string[]; recordedAt?: number }
+  | { type: "tool_result"; id: string; ok: boolean; output: string; filePaths?: string[] }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
   /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */
@@ -203,9 +322,13 @@ export type ChatEvent = { chatId: string } & (
       outputTokens: number;
       contextUsed: number | null;
       contextLimit: number | null;
+      costUsd?: string;
     }
   | { type: "turn_end"; sessionId: string | null; interrupted: boolean }
+  | { type: "models"; models: { id: string; name: string }[]; current: string | null }
+  | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
+  | { type: "persistent"; status: PersistentStatus }
 );
 
 // ── Desk 2.0: Auto-Import from Claude (MCP Servers & Skills) ────────────────
@@ -236,7 +359,7 @@ export interface DiscoveredSkill {
   name: string;
   description: string;
   path: string;
-  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "custom";
+  source: "claude-global" | "claude-project" | "claude-plugin" | "agents-global" | "grok-global" | "grok-project" | "custom";
   projectPath: string | null;
   hasScripts: boolean;
   /** Target agents receiving this skill via transpiler/injector */
@@ -253,9 +376,11 @@ export interface ClaudeImportSummary {
 
 // ── Desk 2.0: Accounts per agent (accounts.rs) ──────────────────────────────
 
-export type AccountAgent = "claude" | "codex" | "gemini";
+export type AccountAgent = "claude" | "codex" | "gemini" | "opencode";
 
 export interface Account {
+  apiProvider?: "openai" | "anthropic" | "grok";
+  apiModel?: string;
   id: string;
   agent: AccountAgent;
   name: string;
@@ -297,6 +422,15 @@ export interface SkillsMcpSyncReport {
 export type WorkflowNodeStatus = "pending" | "running" | "completed" | "waiting" | "paused" | "failed" | "stopped" | "rejected";
 
 export interface WorkflowNode {
+  model?: string;
+  effort?: string;
+  tokenBudget?: number;
+  routeReason?: string;
+  usedTokens?: number;
+  /** Desk may hand this step to another agent on a usage limit or a stall. */
+  handover?: boolean;
+  /** Review step: id of the step it reviews (it runs on another provider and sends gaps back). */
+  reviews?: string;
   id: string;
   role: string;
   agent: string;
@@ -316,10 +450,24 @@ export interface WorkflowEdge {
   to: string;
 }
 
+/** Step of the manager's final gate (orchestrator: manager.rs). */
+export interface GateStep { name: string; state: "pending" | "running" | "passed" | "failed" | "skipped"; output: string }
+/** Result of the final gate: works / partial / none. */
+export interface GateReport {
+  workflowId: string;
+  finished: boolean;
+  verdict: "works" | "partial" | "none" | null;
+  merged: string[];
+  conflicts: string[];
+  steps: GateStep[];
+  note: string;
+}
+
 export type WorkflowRunState = "idle" | "running" | "paused" | "done" | "failed" | "stopped";
 
 /** A saved workflow (orchestrator.rs `workflow_list` adds `runState`). */
 export interface Workflow {
+  tokenBudget?: number;
   id: string;
   name: string;
   nodes: WorkflowNode[];
@@ -370,9 +518,13 @@ export type BotTrigger =
   | { kind: "fileChange"; glob: string }
   | { kind: "manual" };
 
-export type BotReply = "inApp" | "notification" | "phonePush";
+export type BotReply = "inApp" | "notification" | "phonePush" | "email";
 
 export interface BotSpec {
+  model?: string;
+  effort?: string;
+  accountId?: string;
+  tokenBudget?: number;
   name: string;
   /** Dot colour (#rrggbb) or an animal id */
   avatar: string;
@@ -385,6 +537,12 @@ export interface BotSpec {
   triggers: BotTrigger[];
   permissions: { mode: BotPermissionMode; allowedTools: string[] };
   replies: BotReply[];
+  /** Explicit human-selected delivery address; never inferred from agent output. */
+  emailTo?: string | null;
+  /** A text-only review of Claude's result, without tool access or a follow-up loop. */
+  reviewWithGrok?: boolean;
+  /** Fixed read-only SSH repository report, not remote agent execution. */
+  remoteReport?: boolean;
   /** Runs per local day; null is unlimited */
   dailyLimit: number | null;
   paused: boolean;
@@ -432,10 +590,12 @@ export interface VoiceShortcut {
 /** Payload of voice://agent. */
 export interface VoiceAgentEvent {
   text: string;
+  owner?: MicOwner | null;
+  captureId?: number;
 }
 
 /** Owner of the active microphone capture for transcript routing. */
-export type MicOwner = "call" | "live" | "hold";
+export type MicOwner = "call" | "live" | "hold" | "wake" | "chat";
 
 /** Listen on the main webview. Only voice://agent requests agent action. */
 export interface VoiceEvents {
@@ -446,6 +606,8 @@ export interface VoiceEvents {
   /** Final utterance with its leading "Desk," or "Desk " removed. */
   "voice://agent": VoiceAgentEvent;
   "voice://speaking": VoiceSpeakingEvent;
+  "voice://output-level": VoiceOutputLevelEvent;
+  "voice://engine": VoiceEngineStatus;
   /** `held`: a hold-to-talk session (Fn or the shortcut kept down). */
   "voice://state": {
     listening: boolean;
@@ -454,7 +616,8 @@ export interface VoiceEvents {
     owner?: MicOwner | null;
     holdId?: number | null;
   };
-  "voice://error": { message: string };
+  "voice://error": { message: string; owner?: MicOwner | null; captureId?: number };
+  "voice://live": VoiceLiveEvent;
   "call://incoming": IncomingCallEvent;
   /** Payload: the call id. A paired phone answered or declined the ring. */
   "call://remote-handled": string;
@@ -528,6 +691,13 @@ export interface VoiceScreenCommands {
   voice_call_start(args: { call: IncomingCallEvent }): void;
   voice_shortcut(): VoiceShortcut;
   voice_set_shortcut(args: { shortcut: string }): VoiceShortcut;
+  voice_engine_status(): VoiceLiveEngineStatus;
+  voice_engine_set(args: { choice: string }): VoiceLiveEngineStatus;
+  voice_engine_set_key(args: { provider: string; key: string }): VoiceLiveEngineStatus;
+  voice_engine_clear_key(args: { provider: string }): VoiceLiveEngineStatus;
+  voice_live_start(): VoiceLiveEngineStatus;
+  voice_live_stop(): void;
+  voice_live_text(args: { text: string }): string;
   screen_ax(): ScreenSnapshot;
   /** Omit the PNG to read the main display. */
   screen_ocr(args?: { pngBase64?: string }): ScreenOcr;
@@ -676,10 +846,12 @@ export type RemoteRequest =
   | { type: "callSay"; callId: string; text: string }
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
-  | { type: "pendingCalls" };
+  | { type: "pendingCalls" }
+  | { type: "pushSubscription" };
 
 export type RemoteResponse =
   | { type: "paired" }
+  | { type: "pushSubscription"; subscription: RemotePushSubscription | null }
   | { type: "sessions"; sessions: RemoteSession[] }
   | { type: "deskInfo"; info: RemoteDeskInfo }
   | { type: "lines"; slug: string; text: string }
@@ -851,6 +1023,12 @@ export interface CommitInfo {
   body: string;
 }
 
+export interface CommitGraphRow {
+  lanes: string;
+  commit: CommitInfo | null;
+  refs: string;
+}
+
 export interface GhError {
   kind: "missing" | "notAuthenticated" | "commandFailed" | "invalidJson";
   message: string;
@@ -922,9 +1100,16 @@ export interface ServerHost {
   services: ServerService[];
 }
 
+export interface ServerChange {
+  authorId: string;
+  text: string;
+  time: string;
+}
+
 export interface ServerInventory {
   hosts: ServerHost[];
   knownHostsCount: number;
+  changes?: Record<string, ServerChange[]>;
 }
 
 export interface MapPrompt {
@@ -941,6 +1126,8 @@ export const VOICE_FINAL_EVENT = "voice://final";
 export const VOICE_STATE_EVENT = "voice://state";
 export const VOICE_DOWNLOAD_EVENT = "voice://download";
 export const VOICE_SPEAKING_EVENT = "voice://speaking";
+export const VOICE_OUTPUT_LEVEL_EVENT = "voice://output-level";
+export const VOICE_LIVE_EVENT = "voice://live";
 export const CALL_INCOMING_EVENT = "call://incoming";
 export const CALL_REMOTE_HANDLED_EVENT = "call://remote-handled";
 
@@ -963,6 +1150,35 @@ export interface VoiceModelStatus {
   activeSttId: string | null;
   activeTtsId: string | null;
   running: boolean;
+  tts?: VoiceEngineStatus;
+}
+
+export interface VoiceEngineStatus {
+  engine: "reverb" | "system" | "unavailable";
+  reason: "helper_missing" | "weights_missing" | "start_failed" | "unsupported_platform" | null;
+}
+
+export type VoiceEngineChoice = "auto" | "local" | "openai" | "gemini" | "claude";
+export type VoiceEngineId = "local" | "openai" | "gemini" | "claude";
+
+/** Cloud/local live voice engine choice (Głos → silnik). Not the TTS engine status. */
+export interface VoiceLiveEngineStatus {
+  choice: VoiceEngineChoice;
+  active: VoiceEngineId;
+  openaiKey: boolean;
+  geminiKey: boolean;
+  claudeKey: boolean;
+  costUsd: number;
+  computerControl: boolean;
+}
+
+export interface VoiceLiveEvent {
+  kind: "start" | "stop" | "reply" | "fallback";
+  engine?: VoiceEngineId | string;
+  choice?: VoiceEngineChoice | string;
+  text?: string;
+  dropped?: boolean;
+  history?: string[];
 }
 
 export interface VoiceStartOptions {
@@ -1011,6 +1227,13 @@ export interface VoiceSpeakingEvent {
   text: string;
 }
 
+export interface VoiceOutputLevelEvent {
+  source: "tts" | "live";
+  streamId: number;
+  /** RMS of played PCM in 0..1. Null means playback has no audio queued. */
+  level: number | null;
+}
+
 export type CallPhase = "idle" | "ringing" | "active" | "ended" | "declined";
 
 export interface IncomingCallEvent {
@@ -1022,6 +1245,8 @@ export interface IncomingCallEvent {
   cwd?: string | null;
   initialPrompt?: string | null;
   workflowId?: string | null;
+  /** Live session offered by the opt-in rule engine; never create a new chat for it. */
+  sessionSlug?: string;
 }
 
 // ── Desk 2.0: Local MCP server "desk" (apps/desktop/src-tauri/src/mcp.rs) ────
@@ -1031,6 +1256,7 @@ export const MCP_ACTION_LOG_EVENT = "mcp://action-log";
 export const MCP_NOTIFICATION_EVENT = "mcp://notification";
 
 export type McpActionDecision =
+  | "automatic"
   | "approved"
   | "denied"
   | "timeout"
@@ -1089,4 +1315,250 @@ export interface McpNotificationEvent {
   body: string;
   agent: string;
   session: string;
+}
+
+// ── Desk 2.0: Local 24/7 guardian (apps/desktop/src-tauri/src/guardian/) ────
+
+export const GUARDIAN_DOWNLOAD_EVENT = "guardian://download";
+export const GUARDIAN_STATUS_EVENT = "guardian://status";
+export const GUARDIAN_ALERT_EVENT = "guardian://alert";
+
+export type GuardianModelState = "missing" | "downloading" | "ready" | "error";
+
+export interface GuardianModelInfo {
+  id: string;
+  name: string;
+  license: string;
+  sizeBytes: number;
+  estimatedRamMb: number;
+  recommended: boolean;
+  state: GuardianModelState;
+  progress: number;
+  error: string | null;
+}
+
+export interface GuardianStatus {
+  enabled: boolean;
+  modelId: string;
+  state:
+    | "disabled"
+    | "missingModel"
+    | "missingRuntime"
+    | "downloading"
+    | "ready"
+    | "starting"
+    | "running"
+    | "sleeping"
+    | "error";
+  runtimePhase: "stopped" | "starting" | "running" | "sleeping";
+  runtimeAvailable: boolean;
+  runtimeDownloadPinned: boolean;
+  lastRssBytes: number | null;
+  lastLatencyMs: number | null;
+  todayRuleEvents: number;
+  todayLlmCalls: number;
+  dailyLlmCallsLimit: number;
+  error: string | null;
+  models: GuardianModelInfo[];
+}
+
+export interface GuardianDownloadEvent {
+  modelId: string;
+  part: "model" | "runtime";
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  done: boolean;
+  error: string | null;
+}
+
+export interface GuardianEventRecord {
+  id: string;
+  tsMs: number;
+  source: "rule" | "llm" | "mcp";
+  kind: string;
+  slug: string;
+  alert: boolean;
+  urgency: string | null;
+  summary: string;
+  latencyMs: number | null;
+}
+
+export interface GuardianAlertEvent {
+  slug: string;
+  category:
+    | "stuck_agent"
+    | "waiting_approval"
+    | "limit_hit"
+    | "test_failing"
+    | "idle"
+    | "normal_progress";
+  urgency: "low" | "medium" | "high";
+  reasonPl: string;
+  source: string;
+  tsMs: number;
+}
+
+export interface GuardianSelftestItem {
+  id: string;
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}
+
+export interface GuardianSelftestResult {
+  passed: number;
+  total: number;
+  avgLatencyMs: number;
+  lastRssBytes: number | null;
+  items: GuardianSelftestItem[];
+}
+
+export interface GuardianClassifyResult {
+  source: string;
+  classification: {
+    category: GuardianAlertEvent["category"];
+    alert: boolean;
+    urgency: GuardianAlertEvent["urgency"];
+    reason_pl: string;
+  } | null;
+  route: {
+    tool: string;
+    args: Record<string, unknown>;
+    needs_clarification: boolean;
+  } | null;
+  summary: { lines: string[] } | null;
+  latencyMs: number | null;
+  bridgeNote: string | null;
+}
+
+export interface RemotePushSubscription { server: string; topic: string; mode: "ntfy"; }
+// ── Desk 2.0: Live transcription (apps/desktop/src-tauri/src/voice/transcription.rs) ─
+
+export const TRANSCRIPTION_UPDATE_EVENT = "transcription://update";
+
+export type TranscriptionAudioSource = "mic" | "micAndSystem";
+export type TranscriptionSummaryAgent = "local" | "claude" | "codex" | "antigravity";
+export type TranscriptionPhase = "idle" | "recording" | "paused" | "summarizing";
+export type TranscriptionTaskStatus =
+  | "open"
+  | "session"
+  | "workflow"
+  | "task"
+  | "notes"
+  | "skipped";
+
+export interface SystemAudioSupport {
+  supported: boolean;
+  backend: string;
+  note: string;
+}
+
+export interface TranscriptionSettings {
+  privacyAccepted: boolean;
+  retentionDays: number | null;
+  saveAudio: boolean;
+  diarize: boolean;
+  defaultSource: TranscriptionAudioSource;
+  defaultProjectPath: string | null;
+}
+
+export interface TranscriptionSegment {
+  id: number;
+  startMs: number;
+  endMs: number;
+  speakerId: string;
+  channel: string;
+  text: string;
+}
+
+export interface TranscriptionTask {
+  id: string;
+  owner: string;
+  title: string;
+  due: string;
+  status: TranscriptionTaskStatus;
+}
+
+export interface TranscriptionSummary {
+  overview: string;
+  decisions: string[];
+  tasks: TranscriptionTask[];
+  openQuestions: string[];
+  modelUsed: string;
+  generatedMs: number;
+}
+
+export interface TranscriptionRecord {
+  id: string;
+  title: string;
+  createdMs: number;
+  durationMs: number;
+  source: TranscriptionAudioSource;
+  projectPath: string | null;
+  markdownPath: string;
+  audioPath: string | null;
+  speakers: Record<string, string>;
+  segments: TranscriptionSegment[];
+  summary: TranscriptionSummary | null;
+  saved: boolean;
+}
+
+export interface TranscriptionListItem {
+  id: string;
+  title: string;
+  createdMs: number;
+  durationMs: number;
+  source: TranscriptionAudioSource;
+  projectPath: string | null;
+  segmentCount: number;
+  speakerCount: number;
+  hasSummary: boolean;
+  taskCount: number;
+  snippet: string;
+}
+
+export interface TranscriptionLiveStatus {
+  phase: TranscriptionPhase;
+  sessionId: string | null;
+  title: string;
+  source: TranscriptionAudioSource;
+  diarize: boolean;
+  saveAudio: boolean;
+  projectPath: string | null;
+  startedMs: number;
+  elapsedMs: number;
+  paused: boolean;
+  partialText: string;
+  partialChannel: string;
+  segments: TranscriptionSegment[];
+  speakers: Record<string, string>;
+  chunkCount: number;
+  droppedChunks: number;
+  audioWarning: string | null;
+  lastRecordId: string | null;
+  systemAudio: SystemAudioSupport;
+}
+
+export interface TranscriptionAnswer {
+  answer: string;
+  modelUsed: string;
+  citations: string[];
+}
+
+export * from "./avatar";
+export interface AutomationChannels {
+  smtp: { host: string; port: number; username: string; from: string; tls: "implicit" | "startTls" } | null;
+  grokModel: string;
+}
+export interface AutomationChannelsStatus {
+  settings: AutomationChannels;
+  smtpReady: boolean;
+  grokReady: boolean;
+  hosts: string[];
+}
+export interface AutomationChannelsInput {
+  settings: AutomationChannels;
+  smtpPassword?: string;
+  grokKey?: string;
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-persistent-get"
+description = "Enables the persistent_get command without any pre-configured scope."
+commands.allow = ["persistent_get"]
+
+[[permission]]
+identifier = "deny-persistent-get"
+description = "Denies the persistent_get command without any pre-configured scope."
+commands.deny = ["persistent_get"]

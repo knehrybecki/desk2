@@ -184,7 +184,7 @@
       </div>
     </sc-if>
     <sc-if value="{{code}}" hint-placeholder-val="{{false}}">
-      <pre class="code grow" aria-label="{{fileLabel}}"><sc-for list="{{lines}}" as="line" hint-placeholder-count="16"><span class="source-line {{line.extra}}"><span class="ln">{{line.n}}</span><sc-for list="{{line.parts}}" as="part" hint-placeholder-count="3"><span class="{{part.kind}}">{{part.text}}</span></sc-for></span></sc-for></pre>
+      <pre class="code grow" aria-label="{{fileLabel}}" data-sel-path="{{selPath}}"><sc-for list="{{lines}}" as="line" hint-placeholder-count="16"><span class="source-line {{line.extra}}" data-sel-line="{{line.n}}"><span class="ln">{{line.n}}</span><sc-for list="{{line.parts}}" as="part" hint-placeholder-count="3"><span class="{{part.kind}}">{{part.text}}</span></sc-for></span></sc-for></pre>
     </sc-if>
     <sc-if value="{{csv}}" hint-placeholder-val="{{false}}">
       <div class="scroll grow" style="padding:24px">

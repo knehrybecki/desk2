@@ -35,6 +35,8 @@ export interface ReviewNote {
   line: number;
   text: string;
   sent: boolean;
+  removed?: boolean;
+  code?: string;
 }
 
 export function splitPath(path: string): SplitPath {
@@ -132,14 +134,13 @@ export function formatRelativeDate(iso: string, lang: "pl" | "en", nowMs: number
   return lang === "pl" ? `${diffD} dni temu` : `${diffD}d ago`;
 }
 
-export const BRACKETED_PASTE_START = "\x1b[200~";
-export const BRACKETED_PASTE_END = "\x1b[201~";
-
 /** Built-in coding agents from agents.rs (excludes `shell` and project `run` commands). */
 export const BUILTIN_CODING_AGENTS: ReadonlySet<string> = new Set([
   "claude",
   "codex",
   "gemini",
+  "agy",
+  "antigravity",
   "opencode",
   "aider",
   "cursor",
@@ -165,18 +166,17 @@ export function isCodingAgent(
   });
 }
 
-/** Picks the target coding-agent session for a project (preferring `activeSlug`), ignoring shell/run sessions. */
+/** Resolve only the selected agent, even when other agents share its folder. */
 export function findAgentSessionForProject(
   sessions: readonly SessionInfo[],
   projectPath: string,
   activeSlug: string | null,
   agents: readonly Pick<AgentInfo, "id" | "command">[] = [],
 ): SessionInfo | null {
-  if (!projectPath) return null;
-  const matching = sessions.filter(
-    (s) => s.path === projectPath && isCodingAgent(s.agent, agents),
-  );
-  return matching.find((s) => s.slug === activeSlug) ?? matching[0] ?? null;
+  if (!projectPath || !activeSlug) return null;
+  return sessions.find((session) =>
+    session.slug === activeSlug && session.path === projectPath && isCodingAgent(session.agent, agents),
+  ) ?? null;
 }
 
 /** Strips control characters (C0, DEL, C1) except newline; normalizes CRLF to LF first. */
@@ -193,11 +193,16 @@ export function sanitizeFilePath(path: string): string {
 export function formatNotesForAgent(notes: ReviewNote[]): string {
   if (!notes.length) return "";
   return notes
-    .map((n) => `- ${sanitizeFilePath(n.file)}:${n.line} — ${sanitizeNoteText(n.text)}`)
+    .map((n) => {
+      const excerpt = n.code === undefined ? "" : ` [${n.removed ? "-" : " "}${sanitizeNoteText(n.code).slice(0, 240)}]`;
+      return `- ${sanitizeFilePath(n.file)}:${n.line}${excerpt} — ${sanitizeNoteText(n.text)}`;
+    })
     .join("\n");
 }
 
-/** Sanitizes text (preserving newlines) and wraps it in a single bracketed-paste block. */
-export function wrapBracketedPaste(text: string): string {
-  return `${BRACKETED_PASTE_START}${sanitizeNoteText(text)}${BRACKETED_PASTE_END}`;
+export function repoUndoShortcut(event: KeyboardEvent): boolean {
+  const target = event.target as HTMLElement | null;
+  return !event.defaultPrevented && !event.repeat && !event.isComposing
+    && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === "KeyZ"
+    && !target?.closest?.("input,textarea,select,[contenteditable]:not([contenteditable=false]),.xterm");
 }

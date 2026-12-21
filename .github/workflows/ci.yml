@@ -42,6 +42,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build:web
+      - name: Build Reverb helper
+        if: runner.os == 'macOS'
+        run: node apps/desktop/scripts/reverb-helper.mjs
       - name: Rust check and tests
         working-directory: apps/desktop/src-tauri
         shell: bash

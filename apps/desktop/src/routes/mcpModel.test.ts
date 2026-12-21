@@ -199,6 +199,7 @@ describe("Automations MCP action log section", () => {
       mcpLog,
       mcpReadTotal,
       actions: {
+        remove: vi.fn(), chooseProject: vi.fn(), retry: vi.fn(),
         setPaused: vi.fn(),
         runNow: vi.fn(),
         setPrompt: vi.fn(),

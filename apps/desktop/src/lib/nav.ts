@@ -1,6 +1,6 @@
-// The 14 mockup screens and the route each one lives at.
+// Every workspace screen and its route.
 export const SCREENS = [
-  "start", "sesje", "rozmowa", "pliki", "workflow", "przeglad", "automaty",
+  "start", "sesje", "rozmowa", "boty", "pliki", "workflow", "przeglad", "automaty",
   "glos", "skille", "konta", "zdalnie", "serwery", "docker", "opcje",
 ] as const;
 
@@ -10,6 +10,7 @@ export const SCREEN_ROUTE = {
   start: "/",
   sesje: "/sessions",
   rozmowa: "/rozmowa",
+  boty: "/bots",
   pliki: "/pliki",
   workflow: "/workflow",
   przeglad: "/przeglad",

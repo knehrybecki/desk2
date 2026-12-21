@@ -1,0 +1,158 @@
+//! Fail closed when an ACP provider cannot confirm Desk's interactive policy.
+//! This is an application permission boundary, not an operating-system sandbox.
+use super::{Agent, Config, is_agy};
+use serde_json::{Value, json};
+
+const OPENCODE_ASK: &str = "desk-ask";
+
+pub(super) fn opencode_command(cmd: &mut std::process::Command) -> &mut std::process::Command {
+    // The shared MCP file is loaded by the ACP client. Loading it in OpenCode
+    // too would give unchecked servers a second route into this chat.
+    cmd.arg("acp")
+        .env_remove("OPENCODE_CONFIG")
+        .env_remove("OPENCODE_CONFIG_DIR")
+        .env_remove("OPENCODE_PERMISSION")
+        .env("OPENCODE_DISABLE_PROJECT_CONFIG", "true")
+        .env("OPENCODE_CONFIG_CONTENT", json!({
+            "default_agent": OPENCODE_ASK,
+            "agent": {OPENCODE_ASK: {"mode":"primary","permission":{"*":"ask","task":"deny"}}}
+        }).to_string())
+}
+
+pub(super) fn check_opencode(init: &Value) -> Result<(), String> {
+    // This policy uses the v1 agent and permission schema. Refuse an
+    // unrecognized implementation before opening a session or running a turn.
+    if init["agentInfo"]["name"] != "OpenCode"
+        || !init["agentInfo"]["version"].as_str().is_some_and(opencode_version_supported)
+    {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+pub(crate) fn opencode_version_supported(version: &str) -> bool {
+    crate::update::parse_version(version.trim())
+        .is_some_and(|v| v.major == 1 && (v.minor, v.patch) >= (19, 3) && !v.is_prerelease())
+}
+
+pub(super) fn unavailable() -> String {
+    tr!(
+        "Nie można potwierdzić trybu pytania o zgodę. Czat nie został uruchomiony. Użyj terminala albo zaktualizuj agenta.",
+        "The ask-for-permission mode could not be confirmed. Chat was not started. Use the terminal or update the agent."
+    ).into()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum AskPolicy {
+    Config,
+    Mode,
+    Opencode,
+}
+
+fn mode_option(result: &Value) -> Option<&Value> {
+    result["configOptions"].as_array()?.iter()
+        .find(|option| option["id"] == "mode" && option["type"] == "select")
+}
+
+impl AskPolicy {
+    pub fn from_open(cfg: &Config, result: &Value) -> Result<Self, String> {
+        if cfg.agent == Agent::Opencode {
+            let policy = Self::Opencode;
+            policy.confirm(result)?;
+            return Ok(policy);
+        }
+        let agy = cfg.agent == Agent::Gemini && is_agy(&cfg.program);
+        // Antigravity and a generic ACP agent offer ask as a "mode" config option; a
+        // generic one may instead advertise session modes. Anything else fails closed.
+        if agy || cfg.agent == Agent::Acp {
+            if let Some(option) = mode_option(result) {
+                let offers_ask = option["options"].as_array().is_some_and(|options|
+                    options.iter().any(|option| option["value"] == "default"));
+                return offers_ask.then_some(Self::Config).ok_or_else(unavailable);
+            }
+            return if agy { Err(unavailable()) } else { Self::from_modes(result) };
+        }
+        // The legacy CLI is launched with --approval-mode default. Reapply the
+        // advertised ACP default before each turn, including resumed sessions.
+        if cfg.agent == Agent::Gemini {
+            return Self::from_modes(result);
+        }
+        Err(unavailable())
+    }
+
+    fn from_modes(result: &Value) -> Result<Self, String> {
+        result["modes"]["availableModes"].as_array()
+            .is_some_and(|options| options.iter().any(|option| option["id"] == "default"))
+            .then_some(Self::Mode)
+            .ok_or_else(unavailable)
+    }
+
+    pub fn request(self, session: &str) -> (&'static str, Value) {
+        match self {
+            Self::Config => ("session/set_config_option",
+                json!({"sessionId":session,"configId":"mode","value":"default"})),
+            Self::Mode => ("session/set_mode", json!({"sessionId":session,"modeId":"default"})),
+            Self::Opencode => ("session/set_config_option",
+                json!({"sessionId":session,"configId":"mode","value":OPENCODE_ASK})),
+        }
+    }
+
+    pub fn confirm(self, result: &Value) -> Result<(), String> {
+        match self {
+            Self::Config if mode_option(result).is_none_or(|option| option["currentValue"] != "default") =>
+                Err(unavailable()),
+            Self::Opencode if mode_option(result).is_none_or(|option| option["currentValue"] != OPENCODE_ASK) =>
+                Err(unavailable()),
+            // SetSessionMode returns an empty result on success.
+            _ => Ok(()),
+        }
+    }
+
+    pub fn check_update(self, update: &Value) -> Result<(), String> {
+        let expected = if matches!(self, Self::Opencode) { OPENCODE_ASK } else { "default" };
+        match update["sessionUpdate"].as_str() {
+            Some("current_mode_update") if update["currentModeId"] != expected => Err(unavailable()),
+            Some("config_options_update") if mode_option(update)
+                .is_some_and(|option| option["currentValue"] != expected) => Err(unavailable()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opencode_must_advertise_the_configured_ask_agent() {
+        assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"1.19.3"}})).is_ok());
+        assert!(check_opencode(&json!({"agentInfo":{"name":"OpenCode","version":"2.0.0"}})).is_err());
+        let ask = AskPolicy::Opencode;
+        assert!(ask.confirm(&json!({"configOptions":[
+            {"id":"mode","type":"select","currentValue":"desk-ask"}
+        ]})).is_ok());
+        assert!(ask.confirm(&json!({"configOptions":[
+            {"id":"mode","type":"select","currentValue":"build"}
+        ]})).is_err());
+        assert!(ask.check_update(&json!({"sessionUpdate":"current_mode_update","currentModeId":"build"})).is_err());
+    }
+    #[test]
+    fn ask_policy_confirms_the_actual_value_and_rejects_later_downgrades() {
+        let confirmed = json!({"configOptions":[{"id":"mode","type":"select","currentValue":"default"}]});
+        assert!(AskPolicy::Config.confirm(&confirmed).is_ok());
+        assert!(AskPolicy::Config.confirm(&json!({})).is_err());
+        assert!(AskPolicy::Config.confirm(&json!({"configOptions":[
+            {"id":"mode","type":"select","currentValue":"auto"}
+        ]})).is_err());
+        assert!(AskPolicy::Config.check_update(&json!({
+            "sessionUpdate":"current_mode_update","currentModeId":"auto"
+        })).is_err());
+        assert!(AskPolicy::Config.check_update(&json!({
+            "sessionUpdate":"config_options_update","configOptions":[
+                {"id":"mode","type":"select","currentValue":"auto"}
+            ]
+        })).is_err());
+        assert!(AskPolicy::Config.check_update(&json!({
+            "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}
+        })).is_ok());
+    }
+}

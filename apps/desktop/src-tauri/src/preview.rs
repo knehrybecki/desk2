@@ -188,6 +188,21 @@ fn doc_url(path: &Path) -> Result<Url, String> {
     Ok(url)
 }
 
+/// Open the source of a project HTML file for editing without navigating the preview.
+pub(crate) fn edit_html_source(path: &Path) -> Result<String, String> {
+    if !editable_html(path) {
+        return Err(tr!("Nie można edytować źródła HTML.", "This HTML source cannot be edited.").into());
+    }
+    token_for(&DOCS, path.to_path_buf());
+    Ok(path.display().to_string())
+}
+
+fn editable_html(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext|
+        ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+        && std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_DOC)
+}
+
 /// The token of `path` in `map`, registering it. Random, so a previewed page
 /// cannot guess the tokens of other folders or files.
 fn token_for(map: &Mutex<Option<HashMap<String, PathBuf>>>, path: PathBuf) -> String {
@@ -219,6 +234,7 @@ fn local_url(path: &Path) -> Result<Url, String> {
 /// Protocol handler: a file inside a registered folder, nothing outside it.
 pub fn serve(req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let path = req.uri().path();
+    if path.starts_with("/panel/") { return crate::file_panel_preview::serve(req); }
     if path == "/_desk/mermaid.js" {
         return Response::builder()
             .header(header::CONTENT_TYPE, "text/javascript; charset=utf-8")
@@ -496,7 +512,7 @@ fn editable(path: &Path) -> Result<PathBuf, String> {
             .unwrap()
             .as_ref()
             .is_some_and(|r| r.values().any(|d| path.starts_with(d)));
-    if (opened || in_folder) && Doc::of(&path).is_some() {
+    if (opened && editable_html(&path)) || ((opened || in_folder) && Doc::of(&path).is_some()) {
         Ok(path)
     } else {
         Err(tr!(
@@ -585,6 +601,14 @@ fn document(path: &Path, kind: Doc) -> Response<Vec<u8>> {
 }
 
 pub fn render(path: &Path, kind: Doc, text: &str, nonce: &str) -> String {
+    render_base(path, kind, text, nonce, true)
+}
+
+pub(crate) fn render_scoped(path: &Path, kind: Doc, text: &str, nonce: &str) -> String {
+    render_base(path, kind, text, nonce, false)
+}
+
+fn render_base(path: &Path, kind: Doc, text: &str, nonce: &str, folder_links: bool) -> String {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -607,8 +631,7 @@ pub fn render(path: &Path, kind: Doc, text: &str, nonce: &str) -> String {
         Doc::Text => format!(r#"<pre class="code">{}</pre>"#, esc(text)),
     };
     // Relative links and images resolve inside the file's folder, when it may be served.
-    let base = file_url(path)
-        .ok()
+    let base = folder_links.then(|| file_url(path).ok()).flatten()
         .map(|u| format!(r#"<base href="{}">"#, esc(u.as_str())))
         .unwrap_or_default();
     let mermaid = if body.contains("language-mermaid") || kind == Doc::Mermaid {
@@ -938,6 +961,24 @@ mod tests {
             Ok(External::Open(_))
         ));
         assert!(open_external("javascript:alert(1)", "system").is_err());
+    }
+
+    #[test]
+    fn project_html_source_can_be_edited_without_changing_its_preview_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        let index = project.join("index.html");
+        std::fs::write(&index, "<h1>Before</h1>").unwrap();
+        let file = crate::project::inside(&project, "index.html").unwrap();
+
+        let url = local_url(&file).unwrap();
+        assert!(!url.path().starts_with("/doc/"));
+        assert!(read_text(&file).is_err());
+        assert_eq!(edit_html_source(&file).unwrap(), file.display().to_string());
+        assert_eq!(read_text(&file).unwrap(), "<h1>Before</h1>");
+        write_text(&file, "<h1>After</h1>").unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "<h1>After</h1>");
     }
 
     #[test]

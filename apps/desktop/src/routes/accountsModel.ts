@@ -1,4 +1,5 @@
 import type { Account, AccountUsage } from "@desk2/protocol";
+import type { UsageSample, ApiProvider } from "@/lib/accountDataApi";
 
 export interface QuotaWindow {
   label: "5h" | "7d";
@@ -13,6 +14,8 @@ export interface AccountRow {
   dir: string;
   builtin: boolean;
   isDefault: boolean;
+  apiProvider?: ApiProvider;
+  apiModel?: string;
   windows: QuotaWindow[];
 }
 
@@ -36,6 +39,8 @@ export function buildAccountRows(accounts: Account[], usage: AccountUsage[]): Ac
     dir: a.dir,
     builtin: a.builtin,
     isDefault: a.isDefault,
+    apiProvider: a.apiProvider,
+    apiModel: a.apiModel,
     windows: (byId.get(a.id)?.windows ?? []).map((w) => ({ label: w.label, percent: Math.round(w.usedPercent), resetsAt: w.resetsAt })),
   }));
 }
@@ -56,3 +61,18 @@ export function switchAdvice(rows: AccountRow[]): { from: AccountRow; to: Accoun
 
 export const quotaColor = (percent: number): string =>
   percent >= 90 ? "var(--rose)" : percent >= 70 ? "var(--amber)" : "var(--emerald)";
+
+/** Daily maxima of observed 5h quota only. Missing observations stay missing. */
+export function accountWeek(samples: UsageSample[], accountId: string | undefined, now: Date) {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  start.setDate(start.getDate() - (start.getDay() + 6) % 7);
+  const names = [["Pn", "Poniedziałek"], ["Wt", "Wtorek"], ["Śr", "Środa"], ["Cz", "Czwartek"], ["Pt", "Piątek"], ["Sb", "Sobota"], ["Nd", "Niedziela"]];
+  return names.map(([label, day], index) => {
+    const date = new Date(start); date.setDate(start.getDate() + index);
+    const end = new Date(date); end.setDate(date.getDate() + 1);
+    const values = samples.filter(s => s.accountId === accountId && s.label === "5h"
+      && s.recordedAt >= date.getTime() / 1000 && s.recordedAt < end.getTime() / 1000
+      && s.recordedAt <= now.getTime() / 1000 && Number.isFinite(s.usedPercent) && s.usedPercent >= 0 && s.usedPercent <= 100);
+    return { label, day, value: values.length ? Math.round(Math.max(...values.map(s => s.usedPercent))) : null };
+  });
+}

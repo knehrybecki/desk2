@@ -1,3 +1,4 @@
+import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
-import { Component, type RzBot, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
+import { Component, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
 import template from "./dc/rozmowa.tpl.html?raw";
 
 const stamp = (ms: number) => {
@@ -34,6 +35,7 @@ export function ConversationsView() {
   const [project, setProject] = useState("");
   const [activeId, setActiveId] = useState("");
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
   const threads = useMemo(() => all.filter((t) => !t.meta.tile), [all]);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
 
@@ -58,19 +60,33 @@ export function ConversationsView() {
     queryFn: () => api.recentConversations(project, savedIds),
     enabled: !!project,
   });
-  const { data: botList = [] } = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList() });
 
   const active = threads.find((t) => t.meta.id === activeId);
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
 
+  const defaultPerm = layout?.permDefault === "yolo" ? "yolo" : "ask";
   const newChat = () => {
-    const id = store.create({ cwd: cleanDir || "/tmp/desk-chat", projectPath: null, projectName: "" });
+    const id = store.create({ cwd: cleanDir || "/tmp/desk-chat", projectPath: null, projectName: "", perm: defaultPerm });
     setActiveId(id);
   };
+  const newTempChat = () => {
+    const id = `chat-${Date.now().toString(36)}-t`;
+    void api.tempChatCreate(id).then((created) => {
+      store.create({ id: created.id, cwd: created.cwd, projectPath: null, projectName: "", temporary: true, title: tr("Rozmowa tymczasowa") });
+      setActiveId(created.id);
+    }).catch((e) => toast(String(e)));
+  };
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void api.onHandoff((ev) => {
+      setHandoff({ projectName: ev.projectName, slug: ev.slug });
+    }).then((fn) => { off = fn; });
+    return () => off?.();
+  }, []);
   /** A recent or saved conversation continues in a headless chat (same agent session, `--resume`). */
   const resumeHere = (path: string, id: string, title: string) => {
     const name = roots.find((r) => r.path === path)?.name ?? "";
-    setActiveId(store.create({ cwd: path, projectPath: path, projectName: name, sessionId: id, title }));
+    setActiveId(store.create({ cwd: path, projectPath: path, projectName: name, sessionId: id, title, perm: defaultPerm }));
     toast(tr("Wznawiam rozmowę"));
   };
   const resumeInTile = async (path: string, id: string) => {
@@ -94,18 +110,34 @@ export function ConversationsView() {
       const c = convs.find((x) => x.id === id);
       return { id, name, description: (c?.title ?? c?.prompt ?? "") + " · " + (roots.find((r) => r.path === project)?.name ?? "") };
     });
-    const bots: RzBot[] = botList
-      .filter((b) => !b.triggers.some((t) => t.kind === "schedule"))
-      .map((b) => ({ id: b.id, name: b.name, av: b.avatar.startsWith("bot-") ? b.avatar : "bot-blob-orange", time: stamp(b.createdMs), last: b.prompt, live: !b.paused }));
-    return { recent, saved, bots };
-  }, [threads, convs, savedMap, botList, roots, project]);
+    return { recent, saved };
+  }, [threads, convs, savedMap, roots, project]);
 
   const sessionId = active?.chat.sessionId ?? null;
   const pinned = !!sessionId && sessionId in savedMap;
   const actions = {
     newChat,
+    newTempChat,
+    keepTemp: () => {
+      if (!active?.meta.temporary) return;
+      void api.tempChatKeep(active.meta.id).then(() => {
+        store.keep(active.meta.id);
+        toast(tr("Rozmowa zachowana"));
+      }).catch((e) => toast(String(e)));
+    },
+    openHandoff: () => {
+      if (!handoff) return;
+      try { sessionStorage.setItem("desk.focusSlug", handoff.slug); } catch { /* ignore */ }
+      void navigate({ to: SCREEN_ROUTE.sesje });
+      window.location.hash = `#${SCREEN_ROUTE.sesje}?view=chat`;
+    },
     pick: (id: string) => setActiveId(id),
-    closeTab: (id: string) => void store.close(id),
+    closeTab: (id: string) => {
+      const temp = threads.find((t) => t.meta.id === id)?.meta.temporary;
+      void store.close(id).then(() => {
+        if (temp) void api.tempChatClose(id).catch(() => {});
+      });
+    },
     chooseProject: (path: string) => setProject(path),
     resumeRecent: (id: string) => {
       const live = threads.find((t) => t.chat.sessionId === id);
@@ -140,8 +172,6 @@ export function ConversationsView() {
       if (sessionId && active?.meta.projectPath) void resumeInTile(active.meta.projectPath, sessionId);
       else toast(tr("Wznowienie możliwe po pierwszej odpowiedzi agenta w projekcie."));
     },
-    openBot: () => go("automaty"),
-    newBot: () => go("automaty"),
   };
 
   // The shared chat pane renders into the `.chat-host` the template leaves for it.
@@ -159,14 +189,16 @@ export function ConversationsView() {
   }, [activeId]);
 
   return (
-    <>
+    <FilePanelLayout sessionKey={active?.meta.id ?? ""} root={active?.meta.cwd ?? ""} base={active?.meta.fileBase} turns={active?.chat.turns}
+      conversation={active?.chat.sessionId} temporary={active?.meta.temporary}
+      review={active?.meta.projectPath ? { thread: active.meta.id } : undefined}>
       <DcView
         template={template}
         logic={Component}
-        props={{ threads, activeId, projects: roots, project, ...rz, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t) }}
+        props={{ threads, activeId, projects: roots, project, ...rz, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff }}
         tr={tr}
       />
       {host && active && createPortal(<ChatPane threadId={active.meta.id} go={(to) => go(to === "pliki" ? "pliki" : "workflow")} />, host)}
-    </>
+    </FilePanelLayout>
   );
 }

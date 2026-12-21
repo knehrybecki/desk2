@@ -12,6 +12,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { mapAvatarState } from '@desk2/protocol';
+import type { CallPhase } from '../callLogic';
 import { Avatar } from '../components/Avatar';
 import {
   ChatBubbleIcon,
@@ -41,6 +43,9 @@ interface CallScreenProps {
     liveTitle: string;
     /** What the agent is doing now ("Słucham…", "Agent myśli…"), null for nothing. */
     status: string | null;
+    /** Machine state is independent of translated status text. */
+    phase?: CallPhase;
+    error?: string | null;
     onBargeIn: () => void;
     textReply?: { value: string; busy: boolean; onChange: (value: string) => void; onSend: () => void };
   };
@@ -158,6 +163,9 @@ export function CallScreen({
   const callSecStr = String(callSec % 60).padStart(2, '0');
   const waitingLine = real ? false : callState === 'live' && callLines.length < scriptLength;
 
+  const liveAvatarState = mapAvatarState(real
+    ? { status: real.phase, error: real.error }
+    : { speaking: waitingLine });
   const ringColor = theme.agentClaudeMark;
 
   return (
@@ -174,6 +182,7 @@ export function CallScreen({
         },
       ]}
     >
+      {real && callState === 'ringing' && <Text style={{color:theme.fgMuted,fontSize:12,textAlign:'center'}}>{copy.callDelivery}</Text>}
       {callState === 'ringing' ? (
         <>
           <View
@@ -246,7 +255,7 @@ export function CallScreen({
                   { borderColor: withAlpha(ringColor, 0.28) },
                 ]}
               >
-                <Avatar id="bot-blob-orange" size="xl" round />
+                <Avatar id="bot-blob-orange" size="xl" round waitingForApproval />
                 <View
                   style={[
                     styles.badgeWrap,
@@ -256,7 +265,7 @@ export function CallScreen({
                     },
                   ]}
                 >
-                  <Avatar id="claude" size="sm" round />
+                  <Avatar id="claude" size="sm" round waitingForApproval />
                 </View>
               </View>
             </View>
@@ -332,7 +341,12 @@ export function CallScreen({
         <>
           <View style={styles.topLive}>
             <View style={styles.avLiveWrap}>
-              <Avatar id="bot-blob-orange" size="lg" round />
+              <Avatar
+                id="bot-blob-orange"
+                size="lg"
+                round
+                state={liveAvatarState}
+              />
               <View
                 style={[
                   styles.badgeWrapLive,
@@ -342,7 +356,7 @@ export function CallScreen({
                   },
                 ]}
               >
-                <Avatar id="claude" size="xs" round />
+                <Avatar id="claude" size="xs" round state={liveAvatarState} />
               </View>
             </View>
             <Text style={[styles.titleLive, { color: theme.fg, fontFamily: FONTS.sans }]}>

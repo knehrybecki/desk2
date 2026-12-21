@@ -140,7 +140,7 @@ export function FilesView() {
       recordRecent,
       loadDir: (rel: string) => api.projectDir(projectPath, rel),
       searchContent: (query: string) => api.searchFiles(projectPath, query),
-      readProjectFile: async (rel: string): Promise<{ absPath: string; text: string }> => {
+      readProjectFile: async (rel: string, htmlSource = false): Promise<{ absPath: string; text: string }> => {
         if (!tauri) {
           const absPath = joinProjectPath(projectPath, rel);
           const text = await api.readText(absPath);
@@ -148,8 +148,8 @@ export function FilesView() {
         }
         // Register the file in preview.rs DOCS so read_text / write_text allow it,
         // then hide the native webview while our DOM viewer renders it.
-        const absPath = await api.previewFile(projectPath, rel, slotBounds());
-        await api.previewVisible(false).catch(() => {});
+        const absPath = await api.previewFile(projectPath, rel, slotBounds(), htmlSource || undefined);
+        if (!htmlSource) await api.previewVisible(false).catch(() => {});
         const text = await api.readText(absPath);
         return { absPath, text };
       },

@@ -47,3 +47,29 @@ describe("dc template runtime", () => {
     expect(html("<p>a&amp;b&nbsp;&hellip;</p>", {})).toBe("<div><p>a&amp;b\u00a0…</p></div>");
   });
 });
+
+describe("animated avatar template binding", () => {
+  it("renders real SVG characters with scoped status, numeric audio level and translated labels", () => {
+    const out = html(
+      `<sc-for list="{{agents}}" as="a"><desk-avatar id="{{a.id}}" state="{{a.state}}" audio-level="{{a.level}}" size="{{a.size}}" aria-label="Agent {{a.name}}"></desk-avatar></sc-for>`,
+      { agents: [{ id: "claude", state: "speaking", level: 0.6, size: 40, name: "One" }, { id: "codex", state: "error", level: 0, size: 20, name: "Two" }] },
+      (text) => text.replace("Agent ", "Pomocnik "),
+    );
+    expect(out).not.toContain("<desk-avatar");
+    expect(out).toContain("data-state=\"speaking\"");
+    expect(out).toContain("--av-level:0.600");
+    expect(out).toContain("--av:40px");
+    expect(out).toContain("aria-label=\"Pomocnik One\"");
+    expect(out).toContain("data-state=\"error\"");
+    const clips = [...out.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(clips).size).toBe(2);
+    expect(out).toContain("stop-color=\"var(--av-base)\"");
+  });
+
+  it("binds boolean false, hides decorative avatars and ignores an invalid numeric size", () => {
+    const out = html(`<desk-avatar id="grok" waiting="{{false}}" speaking="false" size="{{size}}"></desk-avatar>`, { size: -30 });
+    expect(out).toContain("data-state=\"idle\"");
+    expect(out).toContain("aria-hidden=\"true\"");
+    expect(out).not.toContain("--av:-30px");
+  });
+});

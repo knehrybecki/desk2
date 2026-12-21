@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { translate, type Lang, type MessageKey } from "@/i18n";
+import { en } from "@/i18n/en";
+import { pl } from "@/i18n/pl";
+import { tplEn } from "@/i18n/tpl.en";
+import { tplPl } from "@/i18n/tpl.pl";
+import { StartView } from "@/routes/start";
+import { ChatPane } from "@/components/chat/ChatPane";
+import { ChatStore, type ChatBackend, type Thread } from "./chatStore";
+import { en as mobileEn } from "../../../mobile/src/i18n/en";
+import { pl as mobilePl } from "../../../mobile/src/i18n/pl";
+
+const state = vi.hoisted(() => ({ lang: "pl" as Lang, ownerFirstName: "", threads: [] as Thread[] }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-query", () => ({ useQuery: () => ({ data: undefined }), useQueries: () => [], useQueryClient: () => ({}) }));
+vi.mock("@/state/prefs", () => ({
+  useT: () => (key: MessageKey, vars?: Record<string, string | number>) => translate(state.lang, key, vars),
+  usePrefs: () => ({ lang: state.lang }),
+  getPrefs: () => ({}), setPrefs: vi.fn(),
+}));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, layout: null, setNewProjectOpen: vi.fn() }) }));
+vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {} }) }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
+
+beforeEach(() => {
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { hash: "" } });
+  const store = new ChatStore({} as ChatBackend);
+  const id = store.create({ id: "test", cwd: "/sample", projectPath: "/sample", projectName: "sample" });
+  state.threads = [store.get(id)!];
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
+  const chat = () => renderToStaticMarkup(<ChatPane threadId="test" go={vi.fn()} />);
+
+  it("passes the Bootstrap owner's first name to the native Start screen", () => {
+    state.lang = lang;
+    state.ownerFirstName = "Zofia";
+    expect(renderToStaticMarkup(<StartView />)).toContain(lang === "pl" ? "Dobry wieczór, Zofia" : "Good evening, Zofia");
+  });
+
+  it("greets without a name when the local account name is unavailable", () => {
+    state.lang = lang;
+    state.ownerFirstName = "";
+    const html = renderToStaticMarkup(<StartView />);
+    expect(html).toContain(lang === "pl" ? ">Dobry wieczór</h1>" : ">Good evening</h1>");
+    expect(html).not.toContain("Adam");
+  });
+
+  it("passes the owner to the real conversation template and own-message label", () => {
+    state.lang = lang;
+    state.ownerFirstName = "Zofia";
+    expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy, Zofia?" : "What shall we start with, Zofia?");
+    state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
+    expect(chat()).toContain("Zofia · ");
+    expect(chat()).not.toContain("Adam");
+  });
+
+  it("uses a nameless conversation and You for an empty or whitespace-only name", () => {
+    state.lang = lang;
+    for (const name of ["", "   "]) {
+      state.ownerFirstName = name;
+      state.threads[0].chat.turns = [];
+      expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy?" : "What shall we start with?");
+      state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
+      expect(chat()).toContain(lang === "pl" ? "Ty · " : "You · ");
+      expect(chat()).not.toContain("Adam");
+    }
+  });
+
+  it("has no fictional owner in native greetings, voice samples or server-key translations", () => {
+    const messages = lang === "pl" ? pl : en;
+    const templates = lang === "pl" ? tplPl : tplEn;
+    for (const key of ["start.greeting", "call.l1", "srv.ownerKey", "glos.sampleText"] as const) {
+      expect(messages[key]).not.toMatch(/Adam/i);
+    }
+    expect(templates["rz.002"]).not.toMatch(/Adam/i);
+  });
+
+  it("never claims that mobile pairing connected to a fictional person's Mac", () => {
+    const messages = lang === "pl" ? mobilePl : mobileEn;
+    for (const key of ["pairDoneTitle", "pairToastQr", "pairToastCode"] as const) {
+      expect(messages[key]).not.toMatch(/Adam|MacBook Pro/);
+    }
+  });
+});

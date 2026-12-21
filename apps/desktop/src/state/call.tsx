@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { api } from "@/lib/api";
+import { agentCalls } from "@/lib/agentCalls";
 import { CallEngine } from "@/lib/callEngine";
 import type { CallState } from "@/lib/callModel";
 import { useChats } from "./chats";
@@ -36,6 +37,10 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceSpeakStop: api.voiceSpeakStop,
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
+          agentCallAnswer: agentCalls.answer,
+          agentCallSay: agentCalls.say,
+          agentCallEnd: agentCalls.end,
+          agentCallFinish: agentCalls.finish,
         },
       ),
     [store],
@@ -59,8 +64,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     track(api.onCallIncoming(engine.handleIncoming));
     track(
       api.onCallRemoteHandled((id) => {
-        const s = engine.getSnapshot();
-        if (s.phase === "ringing" && s.call?.id === id) engine.decline();
+        engine.remoteHandled(id);
       }),
     );
     track(api.onVoiceState(engine.handleVoiceState));

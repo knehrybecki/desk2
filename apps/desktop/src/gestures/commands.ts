@@ -14,6 +14,7 @@ export type Action =
   | { type: 'scale'; factor: number }
   | { type: 'scroll'; dir: 'up' | 'down' }
   | { type: 'write' | 'preview' | 'mic'; enabled: boolean }
+  | { type: 'transcription'; op: 'start' | 'stop' | 'pause' | 'resume' }
   | { type: 'type' | 'send' | 'draft' | 'agent'; text: string };
 
 export const normalize = (text: string) => text.toLowerCase().replace(/ł/g, 'l').normalize('NFD')
@@ -65,6 +66,10 @@ export function parseCommand(raw: string, claudeOpen = false): Action {
   if (/^(escape|esc|wyjdz)$/.test(t)) return { type: 'escape' };
   if (/^(koniec pisania|przestan pisac|wylacz pisanie)$/.test(t)) return { type: 'write', enabled: false };
   if (/^(pisz|pisanie|tryb pisania|wlacz pisanie)$/.test(t)) return { type: 'write', enabled: true };
+  if (/^(transkrypcja|zacznij transkrypcje|rozpocznij transkrypcje|start transkrypcji|wlacz transkrypcje|spisuj rozmowe|transcribe|start transcription)$/.test(t)) return { type: 'transcription', op: 'start' };
+  if (/^(koniec transkrypcji|zakoncz transkrypcje|zatrzymaj transkrypcje|stop transkrypcji|wylacz transkrypcje|stop transcription)$/.test(t)) return { type: 'transcription', op: 'stop' };
+  if (/^(pauza transkrypcji|wstrzymaj transkrypcje|pause transcription)$/.test(t)) return { type: 'transcription', op: 'pause' };
+  if (/^(wznow transkrypcje|resume transcription)$/.test(t)) return { type: 'transcription', op: 'resume' };
   if (/^(wyslij|wykonaj|zatwierdz)( szkic)?$/.test(t)) return { type: 'send-draft' };
   if (/^(wyczysc|skasuj)( szkic)?$/.test(t)) return { type: 'clear' };
 

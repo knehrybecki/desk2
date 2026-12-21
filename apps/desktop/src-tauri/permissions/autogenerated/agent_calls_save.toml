@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-calls-save"
+description = "Enables the agent_calls_save command without any pre-configured scope."
+commands.allow = ["agent_calls_save"]
+
+[[permission]]
+identifier = "deny-agent-calls-save"
+description = "Denies the agent_calls_save command without any pre-configured scope."
+commands.deny = ["agent_calls_save"]

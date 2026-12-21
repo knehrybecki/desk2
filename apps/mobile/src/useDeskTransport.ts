@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Linking, Platform, Settings } from 'react-native';
-import { ANDROID_SOON_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
+import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
 import { getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
@@ -118,7 +118,7 @@ export function useDeskTransport(): DeskTransportState {
         return false;
       }
       if (!native) {
-        say(Platform.OS === 'android' ? ANDROID_SOON_MESSAGE : 'Parowanie nie jest tu dostępne');
+        say(NATIVE_UNAVAILABLE_MESSAGE);
         return false;
       }
       return serial(async () => {

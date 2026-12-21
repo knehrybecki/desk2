@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-test-host"
+description = "Enables the remote_test_host command without any pre-configured scope."
+commands.allow = ["remote_test_host"]
+
+[[permission]]
+identifier = "deny-remote-test-host"
+description = "Denies the remote_test_host command without any pre-configured scope."
+commands.deny = ["remote_test_host"]

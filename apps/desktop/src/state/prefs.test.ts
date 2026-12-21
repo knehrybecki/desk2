@@ -36,14 +36,14 @@ describe("prefs", () => {
     const first = await freshPrefs();
     first.setPrefs({ windowTheme: "las", term: "nord", lang: "pl" });
     const second = await freshPrefs();
-    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false });
+    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false, gesturesEnabled: false });
     expect(second.hasStored("term")).toBe(true);
   });
 
   it("falls back to defaults for unknown stored ids", async () => {
     vi.stubGlobal("navigator", { language: "pl" });
     localStorage.setItem("desk2.prefs", JSON.stringify({ lang: "xx", windowTheme: "nope", term: "nope" }));
-    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false });
+    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false, gesturesEnabled: false });
   });
 
   it("face unlock is off by default and the choice persists", async () => {
@@ -54,5 +54,14 @@ describe("prefs", () => {
     expect((await freshPrefs()).getPrefs().faceUnlock).toBe(true);
     localStorage.setItem("desk2.prefs", JSON.stringify({ faceUnlock: "yes" }));
     expect((await freshPrefs()).getPrefs().faceUnlock).toBe(false);
+  });
+
+  it("never opts into the gesture camera implicitly and remembers an explicit choice", async () => {
+    const first = await freshPrefs();
+    expect(first.getPrefs().gesturesEnabled).toBe(false);
+    first.setPrefs({ gesturesEnabled: true });
+    expect((await freshPrefs()).getPrefs().gesturesEnabled).toBe(true);
+    localStorage.setItem("desk2.prefs", JSON.stringify({ gesturesEnabled: "true" }));
+    expect((await freshPrefs()).getPrefs().gesturesEnabled).toBe(false);
   });
 });

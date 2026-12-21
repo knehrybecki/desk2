@@ -11,9 +11,30 @@ export interface ModelOption {
 }
 
 export const MODELS: readonly ModelOption[] = [
-  { place: "Na tym Macu", name: "Parakeet v3 + mały model MLX + Reverb-TTS", ms: 900, note: "Mieści się w 16 GB, działa bez internetu" },
+  { place: "Na tym Macu", name: "Parakeet v3 + Reverb-TTS", ms: 900, note: "Lokalne rozpoznawanie i synteza mowy" },
   { place: "Na serwerze GPU w sieci lokalnej", name: "Qwen3-ASR + Qwen3.8-Flash + Reverb-TTS", ms: 800, note: "GPU 128 GB, wspólny dla zespołu" },
   { place: "W chmurze", name: "Model głosowy w chmurze", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
+];
+
+export type EngineChoiceId = "auto" | "local" | "openai" | "gemini" | "claude";
+
+export interface EngineChoiceOption {
+  id: EngineChoiceId;
+  place: string;
+  name: string;
+  ms: number;
+  note: string;
+  cloud?: boolean;
+}
+
+export const DEFAULT_ENGINE_CHOICE: EngineChoiceId = "auto";
+
+export const ENGINE_CHOICES: readonly EngineChoiceOption[] = [
+  { id: "auto", place: "Auto", name: "To, co jest dostępne", ms: 250, note: "Klucz z pęku, bez sieci wraca lokalnie" },
+  { id: "local", place: "Lokalnie", name: "Parakeet + Reverb", ms: 900, note: "Działa bez internetu" },
+  { id: "openai", place: "OpenAI", name: "Realtime", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
+  { id: "gemini", place: "Gemini", name: "Live", ms: 250, note: "Wysyła dźwięk poza sieć", cloud: true },
+  { id: "claude", place: "Claude", name: "Kaskada STT, Claude, TTS", ms: 700, note: "Rozpoznawanie i głos zostają lokalnie", cloud: true },
 ];
 
 export interface SpeechCatalogEntry {
@@ -27,10 +48,7 @@ export interface SpeechCatalogEntry {
 
 export const SPEECH: readonly SpeechCatalogEntry[] = [
   { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich, także polski.", size: "740 MB", rec: true },
-  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos, własny głos agenta z 3–10 s nagrania. Wagi na licencji CC BY-NC.", size: "307 MB", rec: true },
-  { id: "tiny", name: "Whisper Tiny", kind: "rozpoznawanie mowy", note: "Najmniejszy. Dobry na próbę dyktowania.", size: "46 MB" },
-  { id: "turbo", name: "Whisper Large v3 Turbo", kind: "rozpoznawanie mowy", note: "Około 100 języków. Bez GPU wolniejszy.", size: "886 MB" },
-  { id: "mlx", name: "Mały model rozmowy (MLX, 4B)", kind: "odpowiedzi", note: "Odpowiada bez internetu, gdy serwer GPU jest niedostępny.", size: "2,4 GB" },
+  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos standardowy, lokalny model i dekoder audio. Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: true },
 ];
 
 export const ICONS: Record<string, string> = {
@@ -210,16 +228,18 @@ export function voiceCommands(wake: string): VoiceCommandTuple[] {
     ["naucz dłoń", "Pokażę pięć kroków nauki dłoni."],
     ["pisz", "Włączę pisanie w powietrzu."],
     ["koniec pisania", "Zakończę pisanie w powietrzu."],
+    ["transkrypcja", "Otworzę przypomnienie o prywatności przed rozpoczęciem spisywania."],
+    ["koniec transkrypcji", "Zakończę spisywanie i przygotuję podsumowanie."],
     ["cisza", "Wyciszę mikrofon."],
     ["słuchaj", "Włączę mikrofon."],
     ["pokaż kamerę", "Pokażę punkty dłoni bez obrazu z kamery."],
     ["ukryj kamerę", "Ukryję podgląd dłoni."],
-    ["Claude, …", "Przekażę Claude Code zadanie sprawdzenia testów w acme-crm.", "Claude, sprawdź testy w acme-crm"],
-    [`${w}, …`, "Przygotuję nową wiadomość do Ani. Zobaczysz szkic przed wysłaniem.", `${w}, napisz nowego maila do Ani`],
+    ["Claude, …", "Przekażę zadanie do Claude Code.", "Claude, sprawdź testy w projekcie"],
+    [`${w}, …`, "Przekażę polecenie do aktywnego agenta.", `${w}, podsumuj ostatnie zmiany`],
   ];
 }
 
-/** Matches a final spoken utterance to a reaction text using the ported gesture command parser. */
+/** Matches a final spoken utterance to a reaction text using the gesture command parser. */
 export function matchVoiceReaction(text: string, wake: string): string {
   const action = parseCommand(text);
   const w = wake.trim() || "desk";
@@ -234,17 +254,25 @@ export function matchVoiceReaction(text: string, wake: string): string {
     case "calibrate": return "Uruchomię kalibrację wzroku.";
     case "tune": return "Pokażę pięć kroków nauki dłoni.";
     case "write": return action.enabled ? "Włączę pisanie w powietrzu." : "Zakończę pisanie w powietrzu.";
+    case "transcription":
+      return action.op === "start"
+        ? "Otworzę przypomnienie o prywatności przed rozpoczęciem spisywania."
+        : action.op === "stop"
+          ? "Zakończę spisywanie i przygotuję podsumowanie."
+          : action.op === "pause"
+            ? "Wstrzymam transkrypcję."
+            : "Wznowię transkrypcję.";
     case "mic": return action.enabled ? "Włączę mikrofon." : "Wyciszę mikrofon.";
     case "preview": return action.enabled ? "Pokażę punkty dłoni bez obrazu z kamery." : "Ukryję podgląd dłoni.";
-    case "send": return "Przekażę Claude Code zadanie sprawdzenia testów w acme-crm.";
-    case "agent": return "Przygotuję nową wiadomość do Ani. Zobaczysz szkic przed wysłaniem.";
+    case "send": return "Przekażę zadanie do Claude Code.";
+    case "agent": return "Przekażę polecenie do aktywnego agenta.";
     default: {
       const lower = text.toLowerCase();
       if (lower.includes("kawa")) return "Włączę kawę: Mac nie zaśnie przez godzinę.";
       if (lower.includes("zablokuj")) return "Zablokuję desk. Odblokujesz twarzą, Touch ID albo hasłem.";
       if (lower.includes("odblokuj")) return "Głosem nie odblokuję. Spójrz w kamerę i pokaż dłoń albo użyj Touch ID.";
       if (lower.startsWith(`hej ${w.toLowerCase()}`)) return "Obudzę desk i włączę sterowanie.";
-      return "Przygotuję nową wiadomość do Ani. Zobaczysz szkic przed wysłaniem.";
+      return "Nie rozpoznano polecenia głosowego.";
     }
   }
 }
@@ -274,7 +302,7 @@ export const RIPPLES = Array.from({ length: 17 }, (_, i) => {
   };
 });
 
-export const CLICK_MODELS = ["Claude Opus 5.5", "GPT-6.3", "Gemini Helium"] as const;
+export const CLICK_MODELS = ["Claude Opus 5.5", "GPT-6.3"] as const;
 
 export const LIVE_HISTORY_SEED: readonly { title: string; meta: string }[] = [
   { title: "Migracja webhooków na stagingu", meta: "dziś 21:44 · 3 min 12 s · Claude" },
@@ -335,7 +363,7 @@ export function buildPipeline(modelIndex: number): { stages: PipelineStage[]; la
   const model = MODELS[modelIndex] ?? MODELS[0];
   const raw: [string, string, number, string][] = [
     ["Mikrofon", "mic", 10, ""],
-    ["Rozpoznawanie mowy", "audio", 120, "Parakeet TDT v3 albo Whisper Large v3 Turbo, pl"],
+    ["Rozpoznawanie mowy", "audio", 120, "Parakeet TDT v3, pl"],
     ["Model", "model", model.ms, model.name],
     ["Reverb-TTS", "audio", 80, "Lokalnie"],
     ["Głośnik", "speaker", 10, ""],

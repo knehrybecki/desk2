@@ -1,0 +1,138 @@
+# Auto i pasek stanu
+
+## Zakres
+
+Boty i kroki workflow mają wybór `Auto`, pole modelu, poziom effort i budżet
+tokenów. Ręczny wybór pozostaje ręczny, także po błędzie dostawcy. Dla okna
+nowej sesji jest wspólne API `routing_resolve`; podłączenie tego okna należy
+do osobnego zadania. Ten zakres nie zmienia widoku czatu ani jego silnika.
+
+Router nie udziela zgód. Kolejna próba zachowuje tryb uprawnień, narzędzia,
+projekt i treść zadania. Workflow nadal wymaga dotychczasowych zatwierdzeń
+człowieka. Odpowiedź agenta nie może otworzyć bramki zatwierdzenia.
+
+## Reguły
+
+Opcje > Ogólne > Dobór modelu Auto zawiera edytor reguł JSON oraz ostatnie
+decyzje. Kolejność reguł oznacza priorytet. Pusta lista przywraca reguły
+domyślne. Dane są w `router.json` w katalogu danych Desk 2. Błędny plik
+powoduje komunikat i blokuje zapis/uruchomienie, zamiast zerować budżet.
+
+Przykładowa reguła:
+
+```json
+[
+  {
+    "kind": "code",
+    "minSize": "medium",
+    "maxSize": "large",
+    "needsTools": true,
+    "needsVision": false,
+    "agent": "claude",
+    "accountId": "",
+    "model": "sonnet",
+    "effort": "high"
+  },
+  { "agent": "codex", "model": "", "effort": "" }
+]
+```
+
+- `kind`: `code`, `review`, `research`, `writing`, `quick`.
+- `minSize`, `maxSize`: `small`, `medium`, `large`.
+- Pominięte warunki pasują do dowolnego zadania. Profil jest wyznaczany
+  lokalną heurystyką z polecenia. API pozwala przekazać jawny `profile`.
+- `agent`: `claude`, `codex`, `gemini`, `agy`. Nieinstalowane CLI są pomijane.
+- `accountId`: identyfikator konta Desk. Pusty wybiera pierwsze dostępne
+  konto dostawcy, z domyślnym na początku. Nieistniejące konto nie jest
+  zastępowane ukradkiem innym.
+- Pusty `model` lub `effort` pozostawia domyślną wartość CLI. Nazwa modelu
+  jest osobnym argumentem procesu, nie fragmentem polecenia powłoki.
+- Profil narzędzi/obrazu jest warunkiem reguły, nie wykrywaniem możliwości
+  każdego dowolnie wpisanego modelu. Administrator reguł dobiera taki model,
+  który faktycznie obsługuje potrzebne wejście. Reguły nie nadają uprawnień.
+
+Router używa istniejących odczytów limitów dostawców i kont. Znane pełne okno
+pomija; brak odczytu jest stanem nieznanym, nie zmyślonym limitem. Przy
+błędzie limitu podczas próby Auto wyklucza to konto i próbuje następnego,
+maksymalnie 16 razy. Inny błąd nie uruchamia fallbacku. Kolejna próba dostaje
+informację, aby najpierw sprawdzić wykonane już działania i nie powtarzać
+wysyłek. Nie jest to transakcja cofająca skutki wcześniejszego działania.
+
+Powód wyboru jest w bieżącym wyniku bota, przy kroku workflow i w historii
+Auto (maksymalnie 100 wpisów). Nie zapisujemy pełnych poleceń w tej historii.
+Podsumowania przekazywane w workflow zachowują dotychczasowy ograniczony
+rozmiar. Nie dodano cache odpowiedzi modelu: wcześniejsza odpowiedź nie
+zastępuje nowej decyzji człowieka ani aktualnego stanu projektu.
+
+## Integracja launchera
+
+`routing_resolve` przyjmuje `agent`, `model`, `effort`, `accountId`, `prompt`,
+opcjonalnie `profile` i `excluded`. Zwraca `agent`, `accountId`, `model`,
+`effort`, `reason`, `skipped`. Samo wywołanie nie uruchamia procesu i niczego
+nie zatwierdza. Wywołujący zachowuje własne bramki zgody i obsługę uruchomienia.
+
+Boty obsługują wszystkie cztery CLI. Obecny silnik czatu workflow obsługuje
+Claude i Codex, więc Auto w workflow wybiera tylko spośród nich. Obsługa
+pozostałych protokołów workflow zależy od osobnego zadania silnika czatu;
+nie udajemy działającego uruchomienia dla nieobsługiwanego protokołu.
+
+## Dostawca agy
+
+- Wykrywanie przez PATH, zwykła sesja `agy`, logowanie `agy login`.
+- Jedno wbudowane konto zarządzane przez CLI. Desk nie zgaduje zmiennej
+  katalogu konfiguracji dla dodatkowych kont agy.
+- Bot: `--print --mode plan --sandbox --disable-slash-commands`, dane
+  polecenia przez stdin, wynik `stream-json`. Tryb bez ograniczeń nie jest
+  obsługiwany. Nie dokładamy automatycznego zatwierdzania narzędzi.
+- Wersja co najmniej 1.5.22: `agy usage --output-format json`, odczyt grup
+  limitów 5h/7d, najwyżej raz na minutę. Starsza wersja lub błąd daje brak
+  segmentu limitu, nigdy zastępcze płatne polecenie `/usage` do modelu.
+- Odczyt wersji ma limit 5 s, użycia 30 s i ograniczony rozmiar odpowiedzi.
+  Odczyty CLI mają `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+- Model Gemini i pozostałe modele agy korzystają z właściwej grupy limitu.
+  Przy pustym modelu i wyczerpanej grupie agy jest pomijany zachowawczo.
+
+## Budżety i oszczędności
+
+- Bot: dzienny budżet według lokalnej daty, utrwalony między restartami.
+- Workflow: wspólny budżet przebiegu oraz opcjonalny budżet pojedynczego
+  kroku. Wznowienie tury i fallback nie zerują wydanych tokenów.
+- `0` oznacza brak limitu. Ostrzeżenie pojawia się po osiągnięciu 80%.
+- Bot czyta rekordy użycia CLI w trakcie pracy. Po odczycie osiągniętego
+  limitu zatrzymuje wyłącznie swój proces i jego potomków. Bez licznika CLI
+  używa jawnie oznaczonego szacunku długości tekstu (4 znaki na token).
+- **To nie jest twardy limit rozliczenia dostawcy.** Dostawca może zgłosić
+  użycie dopiero po wygenerowaniu odpowiedzi. Obecny silnik workflow podaje
+  je na końcu tury; wtedy zatrzymywane są dalsze kroki i bieżące procesy.
+  Nie przerabiamy silnika czatu w tym zadaniu. Dokładne zatrzymanie w środku
+  generowania wymaga liczników przyrostowych po stronie każdego protokołu.
+- Oszczędności są wyraźnie opisanym wskaźnikiem szacunkowym w tokenach
+  ekwiwalentnych, **nie kwotą pieniędzy ani rzeczywistą ceną abonamentu**.
+  Wagi porównawcze: opus 15, pro 12, sonnet 5, fast 2, haiku/flash/mini/lite 1.
+  Nieznany lub domyślny model ma wagę 15 i nie zgłasza oszczędności. Wskaźnik
+  to `tokeny * (15 - waga) / 15`. Nie pobierano aktualnych cenników.
+
+## Pasek stanu
+
+Jest na dole okna, niezależnie od aktualnej strony. Opcje > Ogólne > Pasek
+stanu go ukrywa. Podczas blokady aplikacji odczyty są wyłączone.
+
+- limity: istniejący odczyt użycia, w tym bezpieczny odczyt agy;
+- kawa: rzeczywisty stan utrzymania aktywności z głównego okna;
+- aktywni agenci: pracujące sesje, boty i kroki workflow;
+- porty: lokalne porty TCP w stanie LISTEN, bez uruchamiania serwera;
+- serwery: liczba zapisanych hostów; Docker: liczba działających kontenerów;
+- aktualizacja: tylko pobrana paczka, nie samo ogłoszenie nowej wersji.
+
+Puste segmenty znikają. Błąd odczytu nie tworzy danych demonstracyjnych.
+Porty i stan przebiegów odświeżają się co 30 s, pozostałe odczyty co 60 s.
+Zablokowany lub ukryty pasek nie uruchamia kolejnych odczytów.
+
+## Weryfikacja
+
+Testy używają atrap CLI, profili, odczytów limitów i hosta workflow. Nie
+uruchamiają modeli, aktualizacji ani aplikacji Desk. Sprawdzają fallback,
+niezmienione uprawnienia, brak reakcji na stare zdarzenia, wspólny budżet,
+stop własnego procesu, zachowanie starego modelu danych i puste segmenty.
+Do odbioru ręcznego pozostają rzeczywiste protokoły zalogowanych CLI, natywne
+okno i Windows. Podłączenie okna nowej sesji oraz czatu to osobny zakres.

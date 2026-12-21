@@ -322,6 +322,7 @@ pub const EVENTS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
     "PostToolUse",
+    "PostToolUseFailure",
     "PermissionRequest",
     "Notification",
     "Stop",
@@ -340,7 +341,7 @@ pub enum State {
 
 pub fn state_for(event: &str, notification_type: Option<&str>) -> Option<State> {
     Some(match event {
-        "UserPromptSubmit" | "PostToolUse" => State::Working,
+        "UserPromptSubmit" | "PostToolUse" | "PostToolUseFailure" => State::Working,
         "PermissionRequest" => State::Waiting,
         "Notification" if notification_type == Some("idle_prompt") => State::Idle,
         "Notification" => State::Waiting,
@@ -406,7 +407,7 @@ fn hides_text(c: char) -> bool {
 /// One argument stays on one line and reads as written: a value with any
 /// character from [`hides_text`] is shown quoted, with those characters
 /// escaped as `\u{..}`, so it can never pose as a separate argument.
-fn one_line(text: String) -> String {
+pub(crate) fn one_line(text: String) -> String {
     if !text.chars().any(hides_text) {
         return text;
     }
@@ -744,6 +745,17 @@ pub fn settings_json_exe(exe: &Path, git_bash: bool) -> serde_json::Value {
 /// Whether Claude Code will find Git Bash (it then runs status lines with it).
 pub fn git_bash() -> bool {
     crate::usage::git_bash_exe().is_some()
+}
+
+/// Terminal turn notification. Retain the thread id only, never the messages.
+pub fn record_thread(payload: &str) {
+    if let (Ok(slug), Ok(dir)) = (std::env::var("DESK_SLUG"), std::env::var("DESK_STATE_DIR"))
+        && let Ok(event) = serde_json::from_str::<serde_json::Value>(payload)
+        && event["type"] == "agent-turn-complete"
+        && let Some(id) = event["thread-id"].as_str()
+    {
+        let _ = crate::tiles::remember(Path::new(&dir), &slug, Some(id));
+    }
 }
 
 /// `desk --desk-hook <event>`: what desk-hook.sh does, for Windows. Reads the

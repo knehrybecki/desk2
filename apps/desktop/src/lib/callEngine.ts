@@ -48,6 +48,10 @@ export interface CallBackend {
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
   callPendingDismiss?(id: string): Promise<boolean>;
+  agentCallAnswer?(id: string): Promise<string>;
+  agentCallSay?(id: string, text: string): Promise<string>;
+  agentCallEnd?(id: string): Promise<void>;
+  agentCallFinish?(id: string, status: "declined" | "later" | "ended"): Promise<void>;
   onError?: (message: string) => void;
 }
 
@@ -109,6 +113,7 @@ export class CallEngine {
   }
 
   private reportError(e: unknown): void {
+    this.dispatch({ type: "error", message: String(e) });
     this.backend.onError?.(String(e));
   }
 
@@ -150,6 +155,13 @@ export class CallEngine {
     this.dispatch({ type: "incoming", call, at: this.now() });
   };
 
+  /** Another device answered, declined, or the backend expired this ring. Never echo a decline. */
+  remoteHandled(id: string): void {
+    if (this.state.phase === "ringing" && this.state.call?.id === id) {
+      this.dispatch({type:"decline",at:this.now()});
+    }
+  }
+
   private async resolveCwd(call: IncomingCallEvent): Promise<{
     cwd: string;
     projectPath: string | null;
@@ -179,9 +191,31 @@ export class CallEngine {
     return this.state.phase === phase;
   }
 
-  async answer(): Promise<void> {
+  async answer(reply?: string): Promise<void> {
     const call = this.state.call;
     if (this.locked || !this.isPhase("ringing") || !call) return;
+    const writtenReply = reply?.trim();
+    if (reply !== undefined && (!writtenReply || !call.sessionSlug)) return;
+    if (call.sessionSlug) {
+      this.dispatch({ type: "error", message: null });
+      if (!this.backend.agentCallAnswer) { this.reportError("Brak obsługi połączenia z sesją."); return; }
+      try {
+        const chatId = await this.backend.agentCallAnswer(call.id);
+        if (this.locked || !this.isPhase("ringing") || this.state.call !== call) {
+          void this.backend.agentCallEnd?.(call.id); return;
+        }
+        if (writtenReply) this.dispatch({ type: "set_muted", muted: true });
+        this.dispatch({type:"answer",chatId,at:this.now()});
+        this.dispatch({type:"append_line",role:"a",text:call.reason,at:this.now()});
+        if (writtenReply) {
+          await this.sendUserMessage(writtenReply, false);
+        } else {
+          if (!this.state.muted) this.micStart({language:"pl-PL"});
+          this.speakSentences(call.reason);
+        }
+      } catch (e) { this.reportError(e); }
+      return;
+    }
     const resolved = await this.resolveCwd(call);
     if (!resolved || this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
     // One atomic claim decides who has the call: a phone that picked up first wins, and then
@@ -247,14 +281,24 @@ export class CallEngine {
 
   decline(): void {
     const ringing = this.state.phase === "ringing" ? this.state.call : null;
-    if (ringing) void this.backend.callPendingDismiss?.(ringing.id)?.catch(() => {});
+    if (ringing?.sessionSlug) void this.backend.agentCallFinish?.(ringing.id, "declined").catch(e=>this.reportError(e));
+    else if (ringing) void this.backend.callPendingDismiss?.(ringing.id)?.catch(() => {});
     this.stopTurn();
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "decline", at: this.now() });
   }
 
+  later(): void {
+    const call=this.state.call;
+    if (this.state.phase!=="ringing" || !call) return;
+    if (call.sessionSlug) void this.backend.agentCallFinish?.(call.id,"later").catch(e=>this.reportError(e));
+    else void this.backend.callPendingDismiss?.(call.id)?.catch(()=>{});
+    this.dispatch({type:"decline",at:this.now()});
+  }
+
   end(): void {
+    if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
     this.stopTurn();
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
@@ -273,13 +317,34 @@ export class CallEngine {
     else this.micStart({ language: "pl-PL" });
   }
 
-  async sendUserMessage(rawText: string): Promise<void> {
+  async sendUserMessage(rawText: string, speakReply = true): Promise<void> {
     const text = rawText.trim();
     const chatId = this.state.chatId;
     if (!text || this.state.phase !== "active" || !chatId) return;
+    this.dispatch({ type: "error", message: null });
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+    if (this.state.call?.sessionSlug) {
+      try {
+        if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
+        let reply = "";
+        let words = text;
+        for (let wait = 0; ; wait++) {
+          try { reply = await this.backend.agentCallSay(chatId, words); break; }
+          catch (e) {
+            if (String(e) !== "timeout" || wait >= 5 ||
+                this.state.phase !== "active" || this.state.chatId !== chatId) throw e;
+            words = ""; // collect the same running turn, never resend the user's words
+          }
+        }
+        if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
+          this.dispatch({type:"append_line",role:"a",text:reply,at:this.now()});
+          if (speakReply) this.speakSentences(reply);
+        }
+      } catch (e) { this.reportError(e); }
+      return;
+    }
     this.chat.flush();
     if (this.chat.isBusy(chatId)) {
       await this.chat.interrupt(chatId).catch(() => {});

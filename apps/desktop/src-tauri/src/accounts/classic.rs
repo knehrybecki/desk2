@@ -52,7 +52,7 @@ pub fn import_classic(support: &Path, home: &Path, layout: &mut layout::Layout) 
                     while store.accounts.iter().any(|a| a.id == id) || AGENTS.iter().any(|a| builtin_id(a) == id) {
                         id = format!("{base}-{n}"); n += 1;
                     }
-                    store.accounts.push(Stored { id: id.clone(), agent: "claude".into(), name, dir: Some(dir) });
+                    store.accounts.push(Stored { id: id.clone(), agent: "claude".into(), name, dir: Some(dir), api_provider: None, api_model: None });
                     id
                 }
             };
@@ -132,8 +132,8 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let store = Store {
             accounts: vec![
-                Stored { id: "external".into(), name: "Imported test".into(), agent: "claude".into(), dir: Some("/nonexistent/fixture".into()) },
-                Stored { id: "managed".into(), name: "Managed test".into(), agent: "claude".into(), dir: None },
+                Stored { id: "external".into(), name: "Imported test".into(), agent: "claude".into(), dir: Some("/nonexistent/fixture".into()), api_provider: None, api_model: None },
+                Stored { id: "managed".into(), name: "Managed test".into(), agent: "claude".into(), dir: None, api_provider: None, api_model: None },
             ],
             ..Store::default()
         };

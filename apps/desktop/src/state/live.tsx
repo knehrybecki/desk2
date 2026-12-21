@@ -1,8 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { computerPolicy, syncComputerPolicy } from "@/lib/computerPolicy";
 import { useNavigate } from "@tanstack/react-router";
 import type { ScreenCapture } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { CHAT_MODELS, DEFAULT_CHAT } from "@/lib/chatCatalog";
+import { computer, ComputerVoice } from "@/lib/computer";
 import { FnQuestion } from "@/lib/fnQuestion";
 import { micLease } from "@/lib/micLease";
 import { LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
@@ -12,10 +15,11 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
+import { useDesk } from "./deskContext";
 import { CLICK_MODELS } from "@/routes/glosModel";
 
-/** Which chat model drives each CLICK_MODELS entry (null: no agent CLI for it yet). */
-export const CLICK_CHAT_MODEL: readonly (number | null)[] = [0, 2, null];
+/** Which chat model drives each CLICK_MODELS entry. */
+export const CLICK_CHAT_MODEL: readonly number[] = [0, 2];
 
 const FN_KEY = "desk2.live.fnOn";
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
@@ -52,7 +56,9 @@ const Ctx = createContext<ScreenLiveValue | null>(null);
 /** Ekran na żywo and the hold-Fn question, app-wide: they must keep running when the person leaves Głos. */
 export function LiveProvider({ children }: { children: React.ReactNode }) {
   const { store: chats } = useChats();
+  const { layout } = useDesk();
   const toast = useToast();
+  const computerVoice = useMemo(() => new ComputerVoice(computer.request), []);
   const navigate = useNavigate();
   const locked = useDeskLocked();
   const lockedRef = useRef(locked);
@@ -64,7 +70,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const mutedRef = useRef(false);
   const [muted, setMutedState] = React.useState(false);
   const fixture = !isTauriRuntime();
-  const [fnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
+  const qc = useQueryClient();
+  const shortcut = useQuery({ queryKey: ["voice-shortcut"], queryFn: api.voiceShortcut, retry: false, enabled: !fixture });
+  const [previewFnOn, setFnOnState] = React.useState(() => store()?.getItem(FN_KEY) !== "0");
+  const fnOn = fixture ? previewFnOn : shortcut.data?.active === "Fn";
   const [fnHold, setFnHold] = React.useState(false);
   const [history, setHistory] = React.useState<LiveHistoryEntry[]>(() => loadHistory(store()));
   const fnOnRef = useRef(fnOn);
@@ -74,6 +83,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void api.chatDir().then((d) => (chatDir.current = d)).catch(() => {});
   }, []);
+  useEffect(() => {
+    if (!fnOn) {
+      fnQuestion.current?.drop();
+      setFnHold(false);
+    }
+  }, [fnOn]);
 
   const session = useMemo(() => {
     const ask = async (prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string> => {
@@ -295,6 +310,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     track(
       api.onVoiceFinal((ev) => {
         if (!alive || lockedRef.current) return;
+        if (ev.owner === "chat") return;
+        if (!session.active && ev.owner !== "call" && ev.owner !== "hold" && computerVoice.accepts(ev.text)) {
+          void computerVoice.run(ev.text).catch(e => toast(String(e)));
+          return;
+        }
         const holdKey = ev.holdId ?? undefined;
         if (ev.owner === "hold" || holdKey !== undefined) {
           if (!fnOnRef.current || session.active) return;
@@ -320,21 +340,27 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fnQuestion.current = null;
       offs.forEach((o) => o());
     };
-  }, [chats, navigate, session, toast]);
+  }, [chats, navigate, session, toast, computerVoice]);
 
   const start = useCallback(
     (o: LiveStartOptions) => {
       if (session.active || lockedRef.current) return;
+      if (!fixture && !computerPolicy(layout).enabled) {
+        toast("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
+        return;
+      }
       // Mode change: discard any pending held-Fn question so it cannot leak into Live.
       fnQuestion.current?.drop();
       setFnHold(false);
       sessionGenRef.current++;
-      let modelIdx = CLICK_CHAT_MODEL[o.clickModel] ?? null;
-      if (modelIdx === null) {
-        toast(`${CLICK_MODELS[o.clickModel]} nie ma jeszcze agenta w Desk. Używam ${CLICK_MODELS[0]}.`);
-        modelIdx = 0;
-        o = { ...o, clickModel: 0 };
-      }
+      const safeIdx = CLICK_CHAT_MODEL[o.clickModel] !== undefined ? o.clickModel : 0;
+      const modelIdx = CLICK_CHAT_MODEL[safeIdx];
+      o = {
+        ...o,
+        clickModel: safeIdx,
+        ask: !fixture ? computerPolicy(layout).ask : o.ask,
+        takeover: !fixture ? computerPolicy(layout).takeover : o.takeover,
+      };
       if (!fixture) {
         threadRef.current = chats.create(liveThreadOptions(chatDir.current, CHAT_MODELS[modelIdx] ? modelIdx : 0));
         const grant = micLease.acquire("live");
@@ -349,8 +375,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
     },
-    [chats, fixture, session, toast],
+    [chats, fixture, layout, session, toast],
   );
+
+  useEffect(() => {
+    if (!fixture) syncComputerPolicy(session, layout, () => finish("user"));
+  }, [fixture, session, layout?.computerUse, layout?.computerAsk, layout?.computerPause, finish]);
 
   const value = useMemo<ScreenLiveValue>(
     () => ({
@@ -361,6 +391,22 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fnHold,
       muted,
       setFnOn: (on) => {
+        if (!fixture) {
+          void api
+            .voiceSetShortcut(on ? "Fn" : "off")
+            .then((res) => {
+              qc.setQueryData(["voice-shortcut"], res);
+              const active = res.active === "Fn";
+              fnOnRef.current = active;
+              if (!active) {
+                fnQuestion.current?.drop();
+                setFnHold(false);
+              }
+              setFnOnState(active);
+            })
+            .catch((e) => toast(String(e)));
+          return;
+        }
         fnOnRef.current = on;
         if (!on) {
           fnQuestion.current?.drop();
@@ -386,7 +432,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       deny: (frame) => session.deny(frame),
       holdFn: (down) => api.fixtureHoldFn(down),
     }),
-    [state, history, fixture, fnOn, fnHold, muted, start, finish, session],
+    [state, history, fixture, fnOn, fnHold, muted, start, finish, session, qc, toast],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

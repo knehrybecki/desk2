@@ -1,25 +1,69 @@
 package expo.modules.deskiroh
 
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
-/**
- * Android stub. The same Rust library (native/desk-iroh) can be built for
- * aarch64-linux-android with the NDK and called through JNI; that is not done yet
- * (no Android SDK/NDK on the build machine), so every call fails with a clear message.
- */
+/** The same Rust desk/1 client as iOS, with bounded concurrent background requests. */
 class DeskIrohModule : Module() {
+  private val registry = ClientRegistry { NativeBridge.close(it) }
+  private val executor = ThreadPoolExecutor(6, 6, 30, TimeUnit.SECONDS, LinkedBlockingQueue(128))
+  @Volatile private var destroyed = false
+
   override fun definition() = ModuleDefinition {
     Name("DeskIroh")
-
-    Function("generateSecretKey") { throw unavailable() }
-    AsyncFunction("publicId") { _: String -> throw unavailable() }
-    AsyncFunction("connect") { _: String, _: String, _: String?, _: List<String> -> throw unavailable() }
-    AsyncFunction("request") { _: Int, _: String -> throw unavailable() }
-    AsyncFunction("close") { _: Int -> }
+    Function("generateSecretKey") {
+      try { NativeBridge.generateSecretKey().toString(Charsets.UTF_8) }
+      catch (_: LinkageError) { throw CodedException("ERR_IROH_NATIVE", "Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk.", null) }
+    }
+    AsyncFunction("publicId") { secret: String, promise: Promise ->
+      io(promise) { NativeBridge.publicId(secret.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8) }
+    }
+    AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, promise: Promise ->
+      io(promise) {
+        registry.register(NativeBridge.connect(
+          secret.toByteArray(Charsets.UTF_8), node.toByteArray(Charsets.UTF_8),
+          relay?.toByteArray(Charsets.UTF_8), addrs.joinToString(",").toByteArray(Charsets.UTF_8)
+        ))
+      }
+    }
+    AsyncFunction("request") { handle: Int, json: String, promise: Promise ->
+      io(promise) {
+        registry.use(handle) { pointer ->
+          NativeBridge.request(pointer, json.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)
+        }
+      }
+    }
+    AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { registry.close(handle); null } }
+    OnDestroy {
+      destroyed = true
+      val idle = registry.destroy()
+      // Cleanup must not wait for a network timeout on the UI thread.
+      Thread({ idle.forEach(NativeBridge::close) }, "desk-iroh-close").start()
+      executor.shutdown()
+    }
   }
 
-  private fun unavailable() =
-    CodedException("ERR_IROH_ANDROID", "Połączenie iroh na Androidzie wkrótce", null)
+  private fun io(promise: Promise, block: () -> Any?) {
+    if (destroyed) { promise.reject("ERR_IROH_CLOSED", "closed", null); return }
+    try {
+      executor.execute {
+        try {
+          if (destroyed) throw IllegalStateException("closed")
+          promise.resolve(block())
+        } catch (e: Exception) {
+          promise.reject("ERR_IROH", e.message ?: "connection failed", e)
+        } catch (e: LinkageError) {
+          promise.reject("ERR_IROH_NATIVE", "Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk.", null)
+        }
+      }
+    } catch (e: RejectedExecutionException) {
+      promise.reject("ERR_IROH_BUSY", "Połączenie jest zajęte. Spróbuj ponownie.", e)
+    }
+  }
 }

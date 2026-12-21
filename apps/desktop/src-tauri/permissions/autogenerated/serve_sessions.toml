@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-serve-sessions"
+description = "Enables the serve_sessions command without any pre-configured scope."
+commands.allow = ["serve_sessions"]
+
+[[permission]]
+identifier = "deny-serve-sessions"
+description = "Denies the serve_sessions command without any pre-configured scope."
+commands.deny = ["serve_sessions"]

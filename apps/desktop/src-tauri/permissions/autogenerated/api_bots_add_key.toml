@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-bots-add-key"
+description = "Enables the api_bots_add_key command without any pre-configured scope."
+commands.allow = ["api_bots_add_key"]
+
+[[permission]]
+identifier = "deny-api-bots-add-key"
+description = "Denies the api_bots_add_key command without any pre-configured scope."
+commands.deny = ["api_bots_add_key"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-panel-external"
+description = "Enables the file_panel_external command without any pre-configured scope."
+commands.allow = ["file_panel_external"]
+
+[[permission]]
+identifier = "deny-file-panel-external"
+description = "Denies the file_panel_external command without any pre-configured scope."
+commands.deny = ["file_panel_external"]

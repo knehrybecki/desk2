@@ -1,0 +1,30 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+const root = resolve(import.meta.dirname, '../../..');
+const read = (file: string) => readFileSync(resolve(root, file), 'utf8');
+describe('mobile distribution contracts', () => {
+  it('ships both native Android ABIs and a release bundle', () => {
+    const script = read('apps/mobile/native/build-android.sh');
+    expect(script).toContain('arm64-v8a'); expect(script).toContain('x86_64'); expect(script).toContain('--locked');
+    const gradle = read('apps/mobile/modules/desk-iroh/android/build.gradle');
+    expect(gradle).toContain('externalNativeBuild'); expect(gradle).toContain('buildRustIroh');
+    const release = read('.github/workflows/release.yml');
+    for (const text of ['android-apk:', 'sdkmanager --licenses', 'assembleRelease', 'verify-android-apk.mjs', 'gh release upload']) expect(release).toContain(text);
+    const androidJob = release.split('  android-apk:')[1];
+    expect(androidJob).toContain('environment: release');
+    expect(androidJob).toContain('--json isDraft --jq');
+    expect(androidJob).toContain('Refusing to change an already published release');
+  });
+  it('keeps secure storage out of Android backups and supports explicit desk pairing links', () => {
+    const config = JSON.parse(read('apps/mobile/app.json')).expo;
+    expect(config.android.package).toBe('app.desk2.mobile');
+    expect(config.android.allowBackup).toBe(false); expect(config.scheme).toBe('desk');
+    expect(config.version).toBe(JSON.parse(read('package.json')).version);
+  });
+  it('documents free Personal Team builds and the seven-day renewal limitation', () => {
+    const doc = read('docs/IPHONE.md');
+    for (const text of ['Personal Team', '7 dni', 'SideStore', 'LocalDevVPN', 'build-ios.sh', 'Release', 'ntfy']) expect(doc).toContain(text);
+    expect(doc).toContain('usunięty z App Store'); expect(doc).toContain('nie jest wymagany');
+  });
+});

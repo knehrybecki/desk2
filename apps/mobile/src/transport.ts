@@ -3,6 +3,7 @@ import type {
   RemoteDeskInfo,
   RemoteDeskStats,
   RemoteBotReply,
+  RemotePushSubscription,
   RemoteDevice,
   RemotePairing,
   RemotePendingCall,
@@ -103,11 +104,13 @@ export interface DeskDemoMetadata {
  */
 export interface DeskTransport {
   readonly kind: 'mock' | 'iroh';
+  readonly pushHostId?: string;
 
   listSessions(): Promise<RemoteSession[]>;
   getDeskInfo(): Promise<DeskInfoResult>;
   readLines(slug: string, lines: number): Promise<string>;
   sendText(slug: string, text: string): Promise<void>;
+  pushSubscription?(): Promise<RemotePushSubscription | null>;
   botReplies?(ack: string | null): Promise<RemoteBotReply[]>;
   listPermissions(): Promise<RemotePermissionRequest[]>;
   answerPermission(id: string, allow: boolean): Promise<void>;

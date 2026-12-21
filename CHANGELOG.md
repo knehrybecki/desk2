@@ -3,6 +3,30 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-alpha.2] - 2026-12-21
+
+### Added
+- First-run setup: owner name, agents and accounts, first project, macOS permissions, voice and gestures, appearance, phone pairing and import from the previous Desk.
+- Start, Accounts, Servers and Skills show real data: projects, sessions, tasks, limits, saved usage history and backend server events.
+- Model picker with an **Auto** entry that picks the agent and model from installed CLIs and account limits; MCP toggles in ACP chats and the Claude terminal chat.
+- Agent catalog with detection of 30+ coding CLIs, permission mapping, custom agents and generic ACP chats.
+- Routing to Antigravity and OpenCode, mid-turn limit handover and API bots (`api:<id>`) with keys kept in the system keychain.
+- Manager mode: planner, stall and limit handover, reassignment and cross-provider review.
+- Persistent mode with a local worker and an enforced verification gate that asks the owner when checked files changed.
+- Subagent and attention cards, inline question answers (Claude), tab status and early keystrokes.
+- Command lenses: command output as a table, tree or badges.
+- Git review: commit graph, per-line staging, line comments sent to the session's agent, ⌘Z undo journal.
+- File panel previews: images, PDF, Markdown with Mermaid, JSON/YAML outlines; a Markdown note pinned to each session.
+- Automation channels: SMTP e-mail replies, optional Grok review, read-only SSH repository report.
+- Animated agent avatars with shared states; the mouth follows the real output level of the played voice.
+- Live cloud voice, call transcription with summaries, agent calls to the phone, session restore after reboot.
+- `desk-serve`: Desk sessions on a remote machine over SSH with host-key pinning.
+
+### Fixed
+- Release builds: JavaScript Tauri packages now match the Rust crates (the alpha.1 release run failed on every platform).
+- Windows: extended-length (`\\?\`) paths.
+- Background terminals no longer render while hidden.
+
 ## [2.0.0-alpha.1] - 2026-12-20
 
 ### Added

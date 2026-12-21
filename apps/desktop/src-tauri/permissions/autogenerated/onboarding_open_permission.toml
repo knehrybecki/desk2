@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-onboarding-open-permission"
+description = "Enables the onboarding_open_permission command without any pre-configured scope."
+commands.allow = ["onboarding_open_permission"]
+
+[[permission]]
+identifier = "deny-onboarding-open-permission"
+description = "Denies the onboarding_open_permission command without any pre-configured scope."
+commands.deny = ["onboarding_open_permission"]

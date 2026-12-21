@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-temp-chat-close"
+description = "Enables the temp_chat_close command without any pre-configured scope."
+commands.allow = ["temp_chat_close"]
+
+[[permission]]
+identifier = "deny-temp-chat-close"
+description = "Denies the temp_chat_close command without any pre-configured scope."
+commands.deny = ["temp_chat_close"]

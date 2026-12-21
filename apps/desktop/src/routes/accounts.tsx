@@ -1,7 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { ApiBotsPanel } from "./ApiBotsPanel";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api } from "@/lib/api";
+import { accountDataApi, type ApiProvider } from "@/lib/accountDataApi";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
@@ -15,6 +17,7 @@ import template from "./dc/accounts.tpl.html?raw";
 /** Konta i limity (Konta.dc.html) on accounts_list / accounts_usage / account_*. */
 export function AccountsView() {
   const qc = useQueryClient();
+  const [apiTab, setApiTab] = useState(false);
   const toast = useToast();
   const tr = useTr();
   const navigate = useNavigate();
@@ -26,11 +29,18 @@ export function AccountsView() {
     queryFn: () => api.accountsUsage(["claude", "codex", "gemini"]),
     refetchInterval: 60_000,
   });
+  const { data: history = [], error: historyError } = useQuery({
+    queryKey: ["account-usage-history"], queryFn: accountDataApi.history, refetchInterval: 60_000,
+  });
   const rows = useMemo(() => buildAccountRows(accounts, usage), [accounts, usage]);
 
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["accounts"] }), qc.invalidateQueries({ queryKey: ["accounts-usage"] })]);
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ["accounts"] }), qc.invalidateQueries({ queryKey: ["accounts-usage"] }), qc.invalidateQueries({ queryKey: ["account-usage-history"] })]);
 
   const actions = {
+    addApi: async (provider: ApiProvider, name: string, secret: string, model: string | null) => {
+      await accountDataApi.addApi(provider, name, secret, model);
+      await refresh();
+    },
     setDefault: async (id: string) => {
       await api.accountSetDefault(id);
       await refresh();
@@ -50,5 +60,11 @@ export function AccountsView() {
     },
   };
 
-  return <DcView template={template} logic={Component} props={{ rows, actions, toast, tr }} tr={tr} />;
+  return <div className="accounts-with-api">
+    <nav className="accounts-api-tabs" aria-label="Rodzaj kont">
+      <button aria-pressed={!apiTab} onClick={() => setApiTab(false)}>Konta CLI</button>
+      <button aria-pressed={apiTab} onClick={() => setApiTab(true)}>Boty API i czaty</button>
+    </nav>
+    {apiTab ? <div className="accounts-api-content"><ApiBotsPanel /></div> : <DcView template={template} logic={Component} props={{ rows, history, historyError: !!historyError, actions, toast, tr }} tr={tr} />}
+  </div>;
 }

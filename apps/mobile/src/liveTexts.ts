@@ -1,5 +1,6 @@
 const pl = {
   otherDays: 'Pozostałe dni',
+  callDelivery: 'iPhone: lokalne powiadomienie pilne, bez PushKit/CallKit. Android: pełny ekran zależy od zgody systemu. Zamknięta aplikacja wymaga usługi push; samo iroh jej nie obudzi.',
   callText: 'Odpowiedź tekstowa do agenta',
   callTextReady: 'Rozmowa tekstowa, bez mikrofonu i głośnika.',
   dictate: 'Dyktuj',
@@ -37,6 +38,7 @@ const pl = {
 };
 const en: typeof pl = {
   otherDays: 'Other days',
+  callDelivery: 'iPhone: time-sensitive local notification, no PushKit/CallKit. Android: full-screen alerts require system permission. A closed app needs a push service; iroh alone cannot wake it.',
   callText: 'Text reply to the agent',
   callTextReady: 'Text conversation, without microphone or speaker.',
   dictate: 'Dictate',

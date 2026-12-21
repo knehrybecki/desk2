@@ -10,3 +10,8 @@ apps/desktop/src-tauri/gen/schemas/
 .target/
 apps/desktop/public/mediapipe/
 apps/desktop/public/models/
+.voice-work/
+apps/desktop/src-tauri/binaries/
+
+.dot-tmp/
+.qa/

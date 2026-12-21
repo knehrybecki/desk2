@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, deferred, flush, type Runtime } from './testing/hookRuntime';
 
+const alerts=vi.hoisted(()=>({start:vi.fn(),stop:vi.fn()}));
+vi.mock('./callAlerts',()=>({startCallAlert:()=>{alerts.start();return alerts.stop;}}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' }, Settings: { get: () => undefined } }));
 vi.mock('./callNotifications', () => ({
@@ -287,4 +289,14 @@ describe('text-only reply to an incoming call', () => {
     expect(voice.speak).not.toHaveBeenCalled();
     expect(voice.listens).toBe(0);
   });
+});
+
+it('an authenticated incoming call rings only in foreground and stops on decline',async()=>{
+ const {view,opts}=mount(client({pendingCalls:async()=>[{id:'native-ring',title:'Desk',reason:'test',ts:20,project:null,initialPrompt:null}]}));
+ alerts.start.mockClear();alerts.stop.mockClear();
+ view();await flush();view();
+ expect(view().state.phase).toBe('ringing');expect(alerts.start).toHaveBeenCalledOnce();
+ opts.appActive=false;view();expect(alerts.stop).toHaveBeenCalledOnce();
+ opts.appActive=true;view();expect(alerts.start).toHaveBeenCalledTimes(2);
+ view().decline();view();expect(alerts.stop).toHaveBeenCalledTimes(2);
 });

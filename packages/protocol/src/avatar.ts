@@ -1,0 +1,475 @@
+/**
+ * Shared avatar types, visual specifications, and state mapping for Desk.
+ * Pure TypeScript with zero runtime dependencies so both desktop and mobile
+ * share silhouette families, palettes, and state rules.
+ */
+
+export const AVATAR_STATES = [
+  "idle",
+  "thinking",
+  "speaking",
+  "error",
+  "waiting-for-approval",
+] as const;
+
+export type AvatarState = (typeof AVATAR_STATES)[number];
+
+export const AVATAR_SHAPES = [
+  "clover",
+  "drop",
+  "cloud",
+  "pebble",
+  "star",
+  "bloom",
+  "squircle",
+  "pill",
+  "shield",
+  "sprout",
+] as const;
+
+export type AvatarShape = (typeof AVATAR_SHAPES)[number];
+
+export interface AvatarEyeLayout {
+  /** Left eye horizontal centre (0..100%). */
+  e1x: number;
+  /** Right eye horizontal centre (0..100%). */
+  e2x: number;
+  /** Vertical centre of both eyes (0..100%). */
+  ey: number;
+  /** Eye width (0..100%). */
+  ew: number;
+  /** Eye height (0..100%). */
+  eh: number;
+}
+
+export interface AvatarVisualSpec {
+  id: string;
+  shape: AvatarShape;
+  /** Optional CSS custom property name used as the primary tint on desktop. */
+  colorVar?: string;
+  /** Matte body base colour. */
+  baseColor: string;
+  /** Warm upper sheen colour for the shimmering surface flow. */
+  highlightColor: string;
+  /** Soft lower shade colour for matte depth. */
+  shadowColor: string;
+  /** Calm tinted tile background used on mobile and fallbacks. */
+  bgColor: string;
+  /** High-contrast eye colour. */
+  eyeColor: string;
+  eyeLayout: AvatarEyeLayout;
+  blinkDelayMs: number;
+  wanderDelayMs: number;
+  shimmerDurationMs: number;
+  breatheDurationMs: number;
+  isRound?: boolean;
+}
+
+export interface AvatarStateInput {
+  /** Explicit target state; takes precedence when provided. */
+  state?: AvatarState | string | null;
+  /** Error flag or non-empty error message. */
+  error?: boolean | string | null;
+  /** True while the agent or voice engine is actively speaking. */
+  speaking?: boolean | null;
+  /** True when waiting for user approval or answering an incoming call. */
+  waitingForApproval?: boolean | null;
+  /** Alias for waitingForApproval used by permission cards. */
+  pendingApproval?: boolean | null;
+  /** Free-form status string from sessions, workflows, bots, or calls. */
+  status?: string | null;
+  /** Generic active/running indicators. */
+  busy?: boolean | null;
+  working?: boolean | null;
+  live?: boolean | null;
+}
+
+const DEFAULT_EYE_LAYOUT: AvatarEyeLayout = {
+  e1x: 39,
+  e2x: 61,
+  ey: 47,
+  ew: 8.5,
+  eh: 12.5,
+};
+
+const DARK_EYE = "#1E1B18";
+
+const VALID_STATE_SET = new Set<string>(AVATAR_STATES);
+
+const STATUS_TO_STATE: Record<string, AvatarState> = {
+  // Error / stopped states
+  error: "error",
+  failed: "error",
+  fail: "error",
+  exited: "error",
+  crashed: "error",
+  stopped: "error",
+  rejected: "error",
+  denied: "error",
+  timeout: "error",
+  offline: "error",
+
+  // Speaking states
+  speaking: "speaking",
+  talking: "speaking",
+  voice: "speaking",
+
+  // Waiting-for-approval / ringing states
+  waiting: "waiting-for-approval",
+  "waiting-for-approval": "waiting-for-approval",
+  wait: "waiting-for-approval",
+  approval: "waiting-for-approval",
+  pending: "waiting-for-approval",
+  ringing: "waiting-for-approval",
+  consent: "waiting-for-approval",
+
+  // Thinking / working states
+  thinking: "thinking",
+  working: "thinking",
+  running: "thinking",
+  starting: "thinking",
+  connecting: "thinking",
+  busy: "thinking",
+  streaming: "thinking",
+  listening: "thinking",
+  looking: "thinking",
+  acting: "thinking",
+  active: "thinking",
+  live: "thinking",
+
+  // Idle / completed states
+  idle: "idle",
+  paused: "idle",
+  ready: "idle",
+  completed: "idle",
+  done: "idle",
+  ok: "idle",
+  skipped: "idle",
+  queued: "idle",
+  ended: "idle",
+  declined: "idle",
+};
+
+/**
+ * Normalises heterogeneous desktop and mobile flags/statuses into one of the
+ * five canonical avatar animation states.
+ *
+ * Precedence:
+ * 1. Explicit valid `state`
+ * 2. `error` (boolean true or non-empty string)
+ * 3. `speaking`
+ * 4. `waitingForApproval` / `pendingApproval`
+ * 5. Mapped `status` string
+ * 6. `busy` / `working` / `live`
+ * 7. `"idle"`
+ */
+export function mapAvatarState(input: AvatarStateInput | null | undefined): AvatarState {
+  if (!input) return "idle";
+
+  if (typeof input.state === "string") {
+    const explicit = input.state.trim().toLowerCase();
+    if (VALID_STATE_SET.has(explicit)) return explicit as AvatarState;
+  }
+
+  if (input.error === true || (typeof input.error === "string" && input.error.trim().length > 0)) {
+    return "error";
+  }
+
+  if (input.speaking === true) {
+    return "speaking";
+  }
+
+  if (input.waitingForApproval === true || input.pendingApproval === true) {
+    return "waiting-for-approval";
+  }
+
+  if (typeof input.status === "string") {
+    const key = input.status.trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(STATUS_TO_STATE, key)) {
+      return STATUS_TO_STATE[key];
+    }
+  }
+
+  if (input.busy === true || input.working === true || input.live === true) {
+    return "thinking";
+  }
+
+  return "idle";
+}
+
+/** Clamps an optional audio level into `[0, 1]`, returning `0` for invalid values. */
+export function clampAudioLevel(level: number | null | undefined): number {
+  if (typeof level !== "number" || !Number.isFinite(level)) return 0;
+  if (level <= 0) return 0;
+  if (level >= 1) return 1;
+  return level;
+}
+
+/**
+ * Computes a gentle speaking scale factor (`1..1.16`) driven by a normalised
+ * audio level (`0..1`). Non-speaking states always return `1`.
+ */
+export function computeSpeakingScale(
+  level: number | null | undefined,
+  state: AvatarState,
+): number {
+  if (state !== "speaking") return 1;
+  const clamped = clampAudioLevel(level);
+  return Number((1 + clamped * 0.16).toFixed(4));
+}
+
+function makeSpec(
+  id: string,
+  shape: AvatarShape,
+  baseColor: string,
+  highlightColor: string,
+  shadowColor: string,
+  bgColor: string,
+  opts: Partial<Omit<AvatarVisualSpec, "id" | "shape" | "baseColor" | "highlightColor" | "shadowColor" | "bgColor">> = {},
+): AvatarVisualSpec {
+  return {
+    id,
+    shape,
+    baseColor,
+    highlightColor,
+    shadowColor,
+    bgColor,
+    eyeColor: opts.eyeColor ?? DARK_EYE,
+    eyeLayout: opts.eyeLayout ?? DEFAULT_EYE_LAYOUT,
+    blinkDelayMs: opts.blinkDelayMs ?? 900,
+    wanderDelayMs: opts.wanderDelayMs ?? 1200,
+    shimmerDurationMs: opts.shimmerDurationMs ?? 7600,
+    breatheDurationMs: opts.breatheDurationMs ?? 5200,
+    colorVar: opts.colorVar,
+    isRound: opts.isRound,
+  };
+}
+
+const CORE_SPECS: Record<string, AvatarVisualSpec> = {
+  claude: makeSpec("claude", "clover", "#D97757", "#F2AE93", "#9F4B2F", "#2D211C", {
+    colorVar: "--agent-claude",
+    eyeLayout: { e1x: 40, e2x: 60, ey: 47, ew: 8.5, eh: 12.5 },
+    blinkDelayMs: 600,
+    wanderDelayMs: 0,
+    shimmerDurationMs: 7400,
+    breatheDurationMs: 5200,
+  }),
+  codex: makeSpec("codex", "squircle", "#22D3EE", "#A6DFE9", "#306D7C", "#1B282C", {
+    colorVar: "--agent-codex",
+    eyeLayout: { e1x: 38, e2x: 62, ey: 46, ew: 8.5, eh: 12 },
+    blinkDelayMs: 1700,
+    wanderDelayMs: 1400,
+    shimmerDurationMs: 8000,
+    breatheDurationMs: 5600,
+  }),
+  gemini: makeSpec("gemini", "star", "#60A5FA", "#B8D7FE", "#3667B8", "#1B2533", {
+    eyeLayout: { e1x: 40.5, e2x: 59.5, ey: 48, ew: 8, eh: 12 },
+    blinkDelayMs: 2500,
+    wanderDelayMs: 2600,
+    shimmerDurationMs: 7000,
+    breatheDurationMs: 4900,
+  }),
+  grok: makeSpec("grok", "shield", "#818CF8", "#C4C9FD", "#4C56B3", "#202234", {
+    colorVar: "--agent-grok",
+    eyeLayout: { e1x: 39, e2x: 61, ey: 45, ew: 8.5, eh: 12 },
+    blinkDelayMs: 3400,
+    wanderDelayMs: 3100,
+    shimmerDurationMs: 8200,
+    breatheDurationMs: 5400,
+  }),
+  aider: makeSpec("aider", "sprout", "#E6B44C", "#F6D992", "#A97D21", "#2B261A", {
+    colorVar: "--amber",
+    eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 50, ew: 8.5, eh: 12 },
+    blinkDelayMs: 1200,
+    wanderDelayMs: 900,
+    shimmerDurationMs: 7800,
+    breatheDurationMs: 5300,
+  }),
+  opencode: makeSpec("opencode", "bloom", "#E07AA8", "#F4B8D3", "#A44671", "#2C1E25", {
+    colorVar: "--rose",
+    eyeLayout: { e1x: 40, e2x: 60, ey: 48, ew: 8.5, eh: 12 },
+    blinkDelayMs: 2100,
+    wanderDelayMs: 2000,
+    shimmerDurationMs: 7500,
+    breatheDurationMs: 5100,
+  }),
+  shell: makeSpec("shell", "pill", "#949AA6", "#CDD2DA", "#5D636E", "#212328", {
+    colorVar: "--fg-muted",
+    eyeLayout: { e1x: 37, e2x: 63, ey: 48, ew: 8, eh: 11.5 },
+    blinkDelayMs: 2900,
+    wanderDelayMs: 1700,
+    shimmerDurationMs: 8800,
+    breatheDurationMs: 6000,
+  }),
+  adam: makeSpec("adam", "pebble", "#B8C0CE", "#E4E8EF", "#768092", "#22252C", {
+    colorVar: "--accent",
+    eyeLayout: { e1x: 40, e2x: 60, ey: 47, ew: 8.5, eh: 12 },
+    blinkDelayMs: 1500,
+    wanderDelayMs: 600,
+    shimmerDurationMs: 8400,
+    breatheDurationMs: 5800,
+    isRound: true,
+  }),
+
+  // Calm bot palette
+  "bot-blob-orange": makeSpec("bot-blob-orange", "drop", "#E3794A", "#F5B596", "#A64920", "#FAF0E7", {
+    eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 52, ew: 8.5, eh: 12.5 },
+    blinkDelayMs: 700,
+    wanderDelayMs: 500,
+  }),
+  "bot-blob-blue": makeSpec("bot-blob-blue", "cloud", "#5A8BB3", "#9DC2E0", "#355C7C", "#EDF0F5", {
+    eyeLayout: { e1x: 39, e2x: 61, ey: 49, ew: 8.5, eh: 12.5 },
+    blinkDelayMs: 1800,
+    wanderDelayMs: 1800,
+  }),
+  "bot-blob-green": makeSpec("bot-blob-green", "sprout", "#699B74", "#A8CCB0", "#3E6B48", "#EEF3ED", {
+    eyeLayout: { e1x: 39.5, e2x: 60.5, ey: 50, ew: 8.5, eh: 12.5 },
+    blinkDelayMs: 2600,
+    wanderDelayMs: 2400,
+  }),
+  "bot-blob-pink": makeSpec("bot-blob-pink", "bloom", "#DC768C", "#F2B6C3", "#9C4256", "#F9EDF1", {
+    eyeLayout: { e1x: 40, e2x: 60, ey: 48, ew: 8.5, eh: 12 },
+    blinkDelayMs: 500,
+    wanderDelayMs: 1000,
+  }),
+  "bot-blob-violet": makeSpec("bot-blob-violet", "pebble", "#8878A5", "#C2B7D6", "#564772", "#EFECF5", {
+    eyeLayout: { e1x: 40, e2x: 60, ey: 47, ew: 8.5, eh: 12.5 },
+    blinkDelayMs: 3600,
+    wanderDelayMs: 3000,
+  }),
+  "bot-blob-teal": makeSpec("bot-blob-teal", "squircle", "#4E9C96", "#95CEC9", "#2C6B66", "#EAF4F2", {
+    eyeLayout: { e1x: 39, e2x: 61, ey: 46, ew: 8.5, eh: 12 },
+    blinkDelayMs: 0,
+    wanderDelayMs: 1500,
+  }),
+  "bot-blob-yellow": makeSpec("bot-blob-yellow", "star", "#D9A93F", "#F1D48A", "#9E741B", "#FAF4E4", {
+    eyeLayout: { e1x: 40.5, e2x: 59.5, ey: 48, ew: 8, eh: 12 },
+    blinkDelayMs: 2300,
+    wanderDelayMs: 2200,
+  }),
+  "bot-blob-grey": makeSpec("bot-blob-grey", "pill", "#8C8F96", "#C4C7CD", "#585B62", "#F0F1F2", {
+    eyeLayout: { e1x: 38, e2x: 62, ey: 48, ew: 8.5, eh: 12 },
+    blinkDelayMs: 1100,
+    wanderDelayMs: 800,
+  }),
+};
+
+const ALIAS_MAP: Record<string, string> = {
+  lider: "claude",
+  lead: "claude",
+  "claude-code": "claude",
+  worker: "codex",
+  antigravity: "gemini",
+  agy: "gemini",
+  krytyk: "grok",
+  critic: "grok",
+  "bot-crm": "bot-blob-orange",
+  "bot-pr": "bot-blob-blue",
+  "bot-fix": "bot-blob-green",
+  "bot-morning": "bot-blob-pink",
+  "bot-sec": "bot-blob-violet",
+  "bot-pet-cat": "bot-blob-orange",
+  "bot-pet-dog": "bot-blob-yellow",
+  "bot-pet-fox": "bot-blob-orange",
+  "bot-pet-owl": "bot-blob-violet",
+  "bot-pet-panda": "bot-blob-grey",
+  "bot-pet-frog": "bot-blob-green",
+  "bot-pet-bear": "bot-blob-blue",
+  "bot-pet-bunny": "bot-blob-pink",
+  "bot-pet-penguin": "bot-blob-teal",
+};
+
+const BOT_FALLBACK_KEYS = [
+  "bot-blob-orange",
+  "bot-blob-blue",
+  "bot-blob-green",
+  "bot-blob-pink",
+  "bot-blob-violet",
+  "bot-blob-teal",
+  "bot-blob-yellow",
+  "bot-blob-grey",
+] as const;
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const raw = m[1].length === 3 ? m[1].split("").map((c) => c + c).join("") : m[1];
+  return [
+    parseInt(raw.slice(0, 2), 16),
+    parseInt(raw.slice(2, 4), 16),
+    parseInt(raw.slice(4, 6), 16),
+  ];
+}
+
+function toHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+function mixHex(rgb: [number, number, number], target: [number, number, number], amount: number): string {
+  return toHex(
+    rgb[0] + (target[0] - rgb[0]) * amount,
+    rgb[1] + (target[1] - rgb[1]) * amount,
+    rgb[2] + (target[2] - rgb[2]) * amount,
+  );
+}
+
+function hashId(value: string): number {
+  let h = 0;
+  for (let i = 0; i < value.length; i++) {
+    h = (h * 31 + value.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+/**
+ * Resolves any Desk agent id, bot id, `av--*` class token, hex colour, or
+ * unknown string into a deterministic visual avatar specification.
+ */
+export function resolveAvatarSpec(rawId: string | null | undefined): AvatarVisualSpec {
+  const trimmed = (rawId ?? "").trim();
+  const normalized = trimmed.toLowerCase().replace(/^av--/, "");
+
+  if (!normalized) return CORE_SPECS.claude;
+
+  if (Object.prototype.hasOwnProperty.call(CORE_SPECS, normalized)) return CORE_SPECS[normalized];
+
+  if (Object.prototype.hasOwnProperty.call(ALIAS_MAP, normalized)) {
+    const target = ALIAS_MAP[normalized];
+    const base = CORE_SPECS[target];
+    return { ...base, id: normalized };
+  }
+
+  const rgb = parseHexRgb(normalized);
+  if (rgb) {
+    const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+    return makeSpec(
+      normalized,
+      AVATAR_SHAPES[hashId(normalized) % AVATAR_SHAPES.length],
+      toHex(rgb[0], rgb[1], rgb[2]),
+      mixHex(rgb, [255, 255, 255], 0.42),
+      mixHex(rgb, [20, 18, 16], 0.34),
+      mixHex(rgb, [245, 245, 244], 0.86),
+      { eyeColor: lum < 0.28 ? "#F4F5F7" : DARK_EYE },
+    );
+  }
+
+  if (normalized.startsWith("bot-")) {
+    const picked = BOT_FALLBACK_KEYS[hashId(normalized) % BOT_FALLBACK_KEYS.length];
+    return { ...CORE_SPECS[picked], id: normalized };
+  }
+
+  // Soft substring checks for names like "claude-opus", "codex-cli", etc.
+  if (normalized.includes("claude")) return { ...CORE_SPECS.claude, id: normalized };
+  if (normalized.includes("codex")) return { ...CORE_SPECS.codex, id: normalized };
+  if (normalized.includes("gemini")) return { ...CORE_SPECS.gemini, id: normalized };
+  if (normalized.includes("grok")) return { ...CORE_SPECS.grok, id: normalized };
+  if (normalized.includes("aider")) return { ...CORE_SPECS.aider, id: normalized };
+  if (normalized.includes("opencode")) return { ...CORE_SPECS.opencode, id: normalized };
+  if (normalized.includes("shell") || normalized.includes("term") || normalized === "run") {
+    return { ...CORE_SPECS.shell, id: normalized };
+  }
+
+  const fallback = BOT_FALLBACK_KEYS[hashId(normalized) % BOT_FALLBACK_KEYS.length];
+  return { ...CORE_SPECS[fallback], id: normalized };
+}

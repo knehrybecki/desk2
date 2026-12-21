@@ -1,0 +1,7 @@
+{
+  "name": "desk-calls",
+  "version": "0.1.0",
+  "description": "Local incoming call alerts for paired Desk sessions",
+  "license": "MIT",
+  "private": true
+}

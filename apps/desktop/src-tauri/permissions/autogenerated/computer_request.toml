@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-request"
+description = "Enables the computer_request command without any pre-configured scope."
+commands.allow = ["computer_request"]
+
+[[permission]]
+identifier = "deny-computer-request"
+description = "Denies the computer_request command without any pre-configured scope."
+commands.deny = ["computer_request"]

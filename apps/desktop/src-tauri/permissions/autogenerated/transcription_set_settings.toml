@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcription-set-settings"
+description = "Enables the transcription_set_settings command without any pre-configured scope."
+commands.allow = ["transcription_set_settings"]
+
+[[permission]]
+identifier = "deny-transcription-set-settings"
+description = "Denies the transcription_set_settings command without any pre-configured scope."
+commands.deny = ["transcription_set_settings"]

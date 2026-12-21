@@ -1,0 +1,22 @@
+.api-bots { padding: 24px; max-width: 1040px; margin: auto; line-height: 1.5; color: var(--fg); }
+.api-bots h2 { font-size: 20px; margin: 20px 0 12px; }
+.api-bots p { margin: 8px 0; overflow-wrap: anywhere; }
+.api-bots fieldset, .api-bots-card { border: 1px solid var(--hairline-strong); border-radius: 12px; padding: 16px; margin: 12px 0; min-width: 0; }
+.api-bots-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.api-bots label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.api-bots input:not([type=checkbox]), .api-bots select, .api-bots textarea { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--hairline-strong); border-radius: 6px; background: var(--canvas); color: inherit; font: inherit; }
+.api-bots textarea { min-height: 80px; resize: vertical; }
+.api-bots button { margin: 4px 8px 4px 0; padding: 8px 12px; border: 1px solid var(--hairline-strong); border-radius: 8px; background: var(--elevated); color: inherit; cursor: pointer; }
+.api-bots button:disabled { opacity: .5; cursor: not-allowed; }
+.api-bots .api-bots-check { flex-direction: row; align-items: flex-start; }
+.api-bots details { margin: 14px 0; }
+.api-bots summary { cursor: pointer; }
+.api-bots pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 600px) { .api-bots { padding: 12px; } .api-bots input, .api-bots select, .api-bots textarea { font-size: 16px; } }
+
+.accounts-with-api { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+.accounts-api-content { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); }
+.accounts-api-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; background: var(--canvas); color: var(--fg); border-bottom: 1px solid var(--hairline); }
+.accounts-api-tabs button { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--hairline); }
+.accounts-api-tabs button[aria-pressed=true] { color: var(--accent); background: var(--elevated); }
+.accounts-with-api > .scr { height: auto; }

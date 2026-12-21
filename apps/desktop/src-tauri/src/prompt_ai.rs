@@ -600,3 +600,17 @@ mod tests {
         assert!(parse_reply("<html>").is_err());
     }
 }
+
+
+// Called only by an explicit composer action, never on a keystroke or background load.
+#[tauri::command(async)]
+pub(crate) fn chat_rewrite(app: tauri::State<crate::App>, lock: tauri::State<crate::lock::Lock>, text: String) -> Result<String, String> {
+    crate::chat::unlocked(&lock)?;
+    if text.trim().is_empty() || text.len() > 64 * 1024 { return Err("Wpisz polecenie (maks. 64 KiB).".into()); }
+    let cfg = crate::layout::load(&app.layout_path).prompt_ai;
+    if !cfg.enabled || cfg.url.trim().is_empty() || model(&cfg).is_empty() {
+        return Err("Włącz poprawianie promptu i ustaw serwer oraz model w Opcjach.".into());
+    }
+    let route = route(&cfg, &app.layout_path)?;
+    improve(&cfg, &text, &app.layout_path.with_file_name("prompt-ai-last.log"), route.as_deref())
+}

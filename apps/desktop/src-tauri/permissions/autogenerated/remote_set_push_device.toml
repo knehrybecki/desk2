@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-set-push-device"
+description = "Enables the remote_set_push_device command without any pre-configured scope."
+commands.allow = ["remote_set_push_device"]
+
+[[permission]]
+identifier = "deny-remote-set-push-device"
+description = "Denies the remote_set_push_device command without any pre-configured scope."
+commands.deny = ["remote_set_push_device"]

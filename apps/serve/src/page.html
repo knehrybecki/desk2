@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desk</title>
+<style>
+body{margin:0;background:#101114;color:#e6e6e6;font:14px system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#17181c;border-bottom:1px solid #2a2c33;flex-wrap:wrap}
+button{background:#2a2c33;color:inherit;border:0;border-radius:6px;padding:6px 10px;cursor:pointer}
+button.on{background:#3a6df0}
+#screen{flex:1;margin:0;padding:10px;overflow:auto;white-space:pre;font:13px ui-monospace,Menlo,monospace;outline:none}
+#status{margin-left:auto;opacity:.7}
+</style></head><body>
+<header><strong>Desk</strong><span id="list"></span><button id="new">Nowa sesja</button><span id="status">łączenie…</span></header>
+<pre id="screen" tabindex="0"></pre>
+<script>
+(function(){
+var token=decodeURIComponent((location.hash||"").replace(/^#token=/,""));
+history.replaceState(null,"",location.pathname);
+var st=document.getElementById("status"),scr=document.getElementById("screen"),list=document.getElementById("list");
+var ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws"),cur=null;
+function send(o){if(ws.readyState===1)ws.send(JSON.stringify(o))}
+function strip(s){return s.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g,"")}
+ws.onopen=function(){send({t:"auth",token:token});token=""};
+ws.onclose=function(){st.textContent="rozłączono"};
+ws.onmessage=function(e){var m=JSON.parse(e.data);
+ if(m.t==="ready"){st.textContent="połączono";send({t:"list"})}
+ else if(m.t==="sessions"){list.textContent="";m.sessions.forEach(function(s){var b=document.createElement("button");b.textContent=s.id;if(s.id===cur)b.className="on";b.onclick=function(){attach(s.id)};list.appendChild(b)})}
+ else if(m.t==="screen"&&m.id===cur){scr.textContent=strip(m.text)}
+ else if(m.t==="created"){send({t:"list"});attach(m.id)}
+ else if(m.t==="closed"&&m.id===cur){cur=null;scr.textContent="Sesja zakończona.";send({t:"list"})}
+ else if(m.t==="error"){st.textContent=m.message}};
+function attach(id){if(cur)send({t:"detach",id:cur});cur=id;send({t:"attach",id:id});send({t:"list"});scr.focus()}
+document.getElementById("new").onclick=function(){var n=prompt("Nazwa sesji (litery, cyfry, - _)");if(n)send({t:"new",name:n})};
+var keys={Enter:"Enter",Tab:"Tab",Backspace:"BSpace",Escape:"Escape",ArrowUp:"Up",ArrowDown:"Down",ArrowLeft:"Left",ArrowRight:"Right",Home:"Home",End:"End",PageUp:"PageUp",PageDown:"PageDown"};
+scr.addEventListener("keydown",function(e){if(!cur)return;
+ if(e.ctrlKey&&!e.metaKey&&!e.altKey&&/^[cdzlaer]$/i.test(e.key)){send({t:"key",id:cur,key:"C-"+e.key.toLowerCase()});e.preventDefault();return}
+ if(keys[e.key]){send({t:"key",id:cur,key:keys[e.key]});e.preventDefault();return}
+ if(e.key.length===1&&!e.ctrlKey&&!e.metaKey){send({t:"in",id:cur,data:e.key});e.preventDefault()}});
+scr.addEventListener("paste",function(e){if(!cur)return;send({t:"in",id:cur,data:e.clipboardData.getData("text")});e.preventDefault()});
+})();
+</script></body></html>

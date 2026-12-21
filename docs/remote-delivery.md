@@ -1,0 +1,57 @@
+# Zdalnie i powiadomienia ntfy
+
+## Co jest rzeczywiste
+
+W Tauri ekran Zdalnie korzysta z osobnego widoku `NativeRemoteView`, a nie ze skryptu makiety. Parowanie jest jednorazowe i wygasa. Uprawnienie do terminala nadal włącza się oddzielnie przy konkretnym urządzeniu. Puste dane nie są zastępowane przykładami.
+
+- ntfy: własny serwer HTTPS, opcjonalny token publikowania, osobna zgoda dla każdego sparowanego telefonu, rodzaje zdarzeń i cisza nocna.
+- Bramka e-mail: oddzielna konfiguracja i zgoda. Wymaga własnej bramki HTTPS przyjmującej `{text}`; Desk nie udaje skonfigurowanego konta SMTP. Starsze pliki z kanałami Slack i Telegram nadal się wczytują, ale te kanały nie są pokazywane ani używane.
+- SSH: dodanie i usunięcie zapisuje wspólne `servers.json`. Zdalnie i Serwery korzystają z tych samych danych. Otwarcie sesji bierze host, port, użytkownika, ścieżkę klucza i ProxyJump z tej listy. Test uruchamia ograniczone czasowo `ssh ... true`, bez interaktywnego pytania o hasło i z kontrolą znanego klucza hosta. Nie odczytuje ani nie kopiuje klucza.
+- Tailscale: lokalny `status --json`, wykrycie braku programu, stanu zalogowania i adresów. Nie jest to dowód osiągalności telefonu z internetu.
+- Cloudflare i iroh korzystają z istniejących komend. Wyświetlenie widoku samo nie generuje kodu parowania, nie testuje SSH i nie wysyła próbnego powiadomienia.
+
+## Zgody, dane i przechowywanie
+
+Domyślnie nie ma serwera, zgód urządzeń ani zaznaczonych zdarzeń. Zapis serwera oraz kanału wymaga jawnego potwierdzenia w UI. Zmiana serwera unieważnia tematy i zgody telefonów; token starego serwera nie przechodzi do nowego.
+
+Każde urządzenie dostaje losowy, niezgadywalny temat ntfy związany także z czasem parowania. RPC `pushSubscription` oddaje wyłącznie temat wywołującego, sparowanego urządzenia; zablokowany Desk go nie ujawnia. Token publikowania nigdy nie trafia do telefonu. Cofnięcie parowania usuwa przyszłe cele wysyłki. Cofnięcie uprawnienia terminala uniemożliwia nowe alerty o zgodach i rozmowach na tym urządzeniu.
+
+Powiadomienia mają wyłącznie stałe, ogólne teksty. Nie zawierają nazwy projektu, zadania, ścieżki, promptu, transkryptu ani parametrów prośby. Kliknięcie otwiera skrzynkę powiadomień. Nie ma przycisku pozwalającego zatwierdzić polecenie przez ntfy ani bramkę e-mail. Istniejące zgody w telefonie nadal wymagają sprawdzenia aktualnej prośby i uwierzytelnienia.
+
+Desktop zapisuje konfigurację, sekrety i kolejkę w `remote-push.json` w swoim katalogu danych, atomowo, z uprawnieniami 0600 na systemach Unix. Widok ustawień nie zwraca tokenów, adresów webhooków ani tajnych tematów. Telefon przechowuje zgodę, kursor i ograniczoną historię generycznych zdarzeń w SecureStore, osobno dla sparowanego komputera, bez kopii na inne urządzenie.
+
+Sekretny temat jest uprawnieniem do odczytu. Własny serwer musi pozwalać telefonowi czytać ten temat bez desktopowego tokenu publikowania. Nie należy upubliczniać tematów ani włączać listy tematów. Publikowanie powinno wymagać tokenu po stronie serwera. Konto tokenu powinno móc wyłącznie publikować; odczyt i konfiguracja nie są potrzebne. Cofnięcie w Desk nie usuwa już opublikowanych komunikatów z pamięci serwera lub osobnej aplikacji ntfy. Retencję ustala operator serwera.
+
+## Dostarczanie i wspólny interfejs Rust
+
+`remote_delivery::PushStore::send(id: &str, kind: EventKind, now: u64) -> Result<(), String>` zapisuje do kolejki, nie wykonuje HTTP. Dostęp przez `RemoteState::push()`. `EventKind` ma `Approval`, `Finished`, `BotReply`, `Call`.
+
+To wspólny interfejs do późniejszego podłączenia innych zdarzeń, również istniejących połączeń od agenta. Nie przyjmuje dowolnego tytułu, treści lub `data`: dzięki temu przyszły wywołujący nie może przypadkiem wysłać sekretu na zewnętrzny relay. `id` służy wyłącznie lokalnej deduplikacji, nie jest publikowany. Ten zakres nie dodaje nowego silnika połączeń agentów.
+
+Obserwator pliku stanu od razu kolejkuje przejścia sesji, bez wykonywania HTTP. Pracownik tła dodatkowo co 5 s odczytuje bieżące sesje, prośby i istniejące połączenia. Zakończenie oznacza przejście working -> idle/exited, a nie pierwszą migawkę bezczynnej sesji. Odpowiedzi botów korzystają z tej samej kolejki. Wyłączenie dostępu zdalnego zatrzymuje dostarczanie.
+
+Kolejka ma najwyżej 512 zdarzeń, maksymalnie 8 prób HTTP w jednym przebiegu, czas pojedynczego żądania 5 s, ponawianie od 60 s do 15 min i ważność 24 h. Brak przekierowań HTTP. Przed wysyłką ponownie sprawdzane są parowanie, zgoda, uprawnienie do terminala i filtr zdarzeń. Cisza używa lokalnego czasu komputera, obejmuje zakres przez północ. Połączenia omijają ciszę tylko wtedy, gdy ich rodzaj jest włączony. Wyłączony rodzaj nigdy niczego nie wysyła. Status zapisuje jedynie kod i liczbę odpowiedzi serwera; przyjęcie przez serwer nie jest potwierdzeniem odbioru telefonu.
+
+## Telefon i ograniczenia iOS
+
+Włącz odbiór ntfy w Ustawieniach telefonu po skonfigurowaniu tego urządzenia na komputerze. Aktywny Desk odczytuje wiadomości z ntfy co 15 s, przez HTTPS, bez tokenu publikowania. W tle przerywa odczyt. Odbiornik akceptuje jedynie znane, ogólne rodzaje zdarzeń; ignoruje polecenia, przyciski i adresy z odpowiedzi relaya. Deduplikuje wiadomości i sprawdza aktualny przydział tematu.
+
+**Natywny background push iOS pozostaje niezaimplementowany.** Aplikacja podpisana bez uprawnień APNs nie uzyskuje takich uprawnień przez zmianę flagi w Expo. `enableRemoteNotifications: false` pozostaje zgodne z rzeczywistością. Bez własnego płatnego konta Developer można używać osobnej aplikacji ntfy, a jej subskrypcję wpisać danymi pokazanymi po świadomym kliknięciu w Desk. Na Androidzie dostępne jest także jawne otwarcie `ntfy://`. Na iOS nie zakładamy obsługi tego linku.
+
+Dla natychmiastowych komunikatów iOS na własnym serwerze ntfy trzeba skonfigurować jego upstream zgodnie z dokumentacją operatora. To osobna usługa z własnymi zasadami prywatności; w tym zadaniu niczego nie konfigurowano ani nie wysyłano. Wyłączenie odbioru w Desk nie usuwa subskrypcji z aplikacji ntfy; wyłącz urządzenie na komputerze, by zatrzymać nowe publikacje.
+
+Ta gałąź nie dodaje natywnego transportu iroh na Androidzie. W tej bazie moduł natywny jest dostępny na iOS; wspólny odbiornik wymaga rzeczywistego sparowanego transportu i nie zastępuje jego brakującej implementacji. Działania na fizycznym Androidzie pozostają do sprawdzenia po dodaniu tego transportu.
+
+Zegar symulujący zestawianie tunelu jest ograniczony do transportu mock. Prawdziwy telefon pokazuje wynik i opóźnienie rzeczywistego odczytu iroh, bez udawanych etapów. Wersja Expo jest sprawdzana razem z manifestami desktopu.
+
+Źródła techniczne sprawdzone 20.12.2026:
+- [ntfy: aplikacje i linki do tematów](https://docs.ntfy.sh/subscribe/phone/)
+- [ntfy: publikowanie](https://docs.ntfy.sh/publish/)
+- [ntfy: iOS na własnym serwerze](https://docs.ntfy.sh/config/#ios-instant-notifications)
+- [Expo SDK 58: powiadomienia](https://docs.expo.dev/versions/v58.0.0/sdk/notifications/)
+
+## Sprawdzenia bez usług
+
+Testy używają atrap HTTP, prywatnego katalogu ustawień, atrap procesów SSH oraz sztucznego czasu. Obejmują zakres tematów, cofnięcie zgody, brak tokenu na telefonie, ciszę, ponowienie, deduplikację, ograniczenie retencji, zapis i odczyt hostów, błędy procesu, lifecycle aplikacji mobilnej i zgodność manifestów.
+
+Nie uruchamiano Desk, fizycznego telefonu, prawdziwego ntfy, SSH, Tailscale, webhooków ani APNs. Przed użyciem potrzebny jest test na kontrolowanym serwerze i sparowanym urządzeniu, po konfiguracji oraz wyraźnej zgodzie właściciela.

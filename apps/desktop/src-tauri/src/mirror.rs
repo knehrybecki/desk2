@@ -1,9 +1,15 @@
 //! Chat view of a terminal session. The chat shows the tile's own agent
-//! conversation, read live from the transcript Claude Code writes, and what the
+//! conversation, read live from the agent transcript, and what the
 //! owner types goes into the same tmux pane. Switching between Czat and Terminal
 //! never starts another agent: both views are one conversation.
 
+mod dialog;
+mod files;
+pub(crate) mod launch;
+mod stream;
+
 use crate::chat::ChatEvent;
+use crate::tmux::ChatPane;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -43,6 +49,10 @@ pub struct HookState {
     pub session_id: Option<String>,
     pub transcript: Option<PathBuf>,
     pub ts: u64,
+    /// Precise time of the same atomically written hook file, when reading from disk.
+    pub written_at: Option<i64>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     /// The tool a permission prompt asks about (PermissionRequest hook payload).
     pub tool_name: Option<String>,
     pub tool_input: Option<Value>,
@@ -55,9 +65,34 @@ impl HookState {
     }
 }
 
+/// Claude's own quota notifications for this very session and a fresh timestamp; message prose is never parsed.
+fn quota_notice(st: &HookState, session: Option<&str>) -> Option<crate::chat::ClaudeQuotaStatus> {
+    use crate::chat::ClaudeQuotaStatus as Q;
+    if st.event != "Notification" || session.is_none() || st.session_id.as_deref() != session {
+        return None;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    if st.ts.abs_diff(now) > 300 {
+        return None;
+    }
+    match st.notification_type.as_deref()? {
+        "quota_auto_resume_disabled" => Some(Q::WaitEnded),
+        "quota_auto_resume_fired" => Some(Q::CliResumed),
+        "quota_auto_resume_stale" => Some(Q::ResetAwaitingUser),
+        _ => None,
+    }
+}
+
 pub fn read_hook_state(state_dir: &Path, slug: &str) -> Option<HookState> {
-    let text = std::fs::read_to_string(state_dir.join(format!("{slug}.json"))).ok()?;
-    parse_hook_state(&text)
+    let mut file = std::fs::File::open(state_dir.join(format!("{slug}.json"))).ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    let mut state = parse_hook_state(&text)?;
+    // Metadata from this open file, not a possibly newer path after atomic rename.
+    state.written_at = file.metadata().ok()?.modified().ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|t| t.as_millis().min(i64::MAX as u128) as i64);
+    Some(state)
 }
 
 pub fn parse_hook_state(text: &str) -> Option<HookState> {
@@ -71,6 +106,9 @@ pub fn parse_hook_state(text: &str) -> Option<HookState> {
         session_id: s("session_id").filter(|id| crate::conversations::is_session_id(id)),
         transcript: s("transcript_path").map(PathBuf::from),
         ts: v["ts"].as_u64().unwrap_or_default(),
+        written_at: None,
+        model: s("model").filter(|s| setting_token(s)),
+        effort: p["effort"]["level"].as_str().or_else(|| p["effort"].as_str()).filter(|s| effort_value(s)).map(str::to_string),
         tool_name: s("tool_name"),
         tool_input: p.get("tool_input").filter(|x| !x.is_null()).cloned(),
         tool_use_id: s("tool_use_id"),
@@ -122,6 +160,33 @@ fn slash_command(text: &str) -> Option<String> {
     Some(if args.is_empty() { name } else { format!("{name} {args}") })
 }
 
+/// Configuration is a single local command, never a compound prompt or tool input.
+fn setting_token(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 200
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:/[]".contains(c))
+}
+
+fn effort_value(value: &str) -> bool {
+    matches!(value, "low" | "medium" | "high" | "xhigh" | "max" | "auto")
+}
+
+fn configuration_command(text: &str) -> Option<(Option<String>, Option<String>)> {
+    let mut parts = text.split_whitespace();
+    let command = parts.next()?;
+    let value = parts.next()?;
+    if parts.next().is_some() { return None; }
+    match command {
+        "/model" if setting_token(value) => Some((Some(value.to_string()), None)),
+        "/effort" if effort_value(value) => Some((None, Some(value.to_string()))),
+        _ => None,
+    }
+}
+
+fn entry_time(v: &Value) -> i64 {
+    v["timestamp"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|t| t.timestamp_millis()).unwrap_or_default()
+}
+
 /// Collapse whitespace so a pasted message matches the transcript's copy of it.
 fn normalized(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -139,11 +204,27 @@ pub struct Replay {
     /// The permission request shown in the chat (its tool id).
     asked: Option<String>,
     seen: HashSet<String>,
+    model: Option<(String, i64)>,
+    effort: Option<(String, i64)>,
+    transcript_at: i64,
 }
 
 impl Replay {
     pub fn new(session_id: Option<String>) -> Self {
         Self { session_id, ..Self::default() }
+    }
+
+    fn configuration(&mut self, model: Option<String>, effort: Option<String>, at: i64, out: &mut Vec<ChatEvent>) {
+        fn update(current: &mut Option<(String, i64)>, next: Option<String>, at: i64) -> Option<String> {
+            let next = next?;
+            if current.as_ref().is_some_and(|(_, seen)| *seen > at) { return None; }
+            let changed = current.as_ref().is_none_or(|(value, _)| value != &next);
+            *current = Some((next.clone(), at));
+            changed.then_some(next)
+        }
+        let model = update(&mut self.model, model, at);
+        let effort = update(&mut self.effort, effort, at);
+        if model.is_some() || effort.is_some() { out.push(ChatEvent::Configuration { model, effort }); }
     }
 
     fn end_turn(&mut self, interrupted: bool, out: &mut Vec<ChatEvent>) {
@@ -167,6 +248,7 @@ impl Replay {
         {
             return;
         }
+        self.transcript_at = self.transcript_at.max(entry_time(&v));
         if let Some(id) = v["sessionId"].as_str() {
             self.session_id = Some(id.to_string());
         }
@@ -193,6 +275,7 @@ impl Replay {
                     id: id.clone(),
                     ok: b["is_error"] != true,
                     output: clip(&content_text(&b["content"]), OUTPUT_CHARS),
+                    file_paths: Vec::new(),
                 });
                 if let Some(agent) = self.agents.remove(&id) {
                     out.push(ChatEvent::SubagentEnd { parent_tool_id: id, agent });
@@ -219,6 +302,16 @@ impl Replay {
             _ => None, // task notifications, local command output, system reminders
         };
         let Some(text) = shown.filter(|t| !t.is_empty()) else { return };
+        if text.starts_with("/mcp enable ") || text.starts_with("/mcp disable ") {
+            return;
+        }
+        if let Some((model, effort)) = configuration_command(&text) {
+            // Local commands do not call the model and need no later Stop hook.
+            if !self.running && !echo(&text) { out.push(ChatEvent::UserMessage { text }); }
+            self.configuration(model, effort, entry_time(v), out);
+            if !self.running { self.end_turn(false, out); }
+            return;
+        }
         if self.running {
             // A new prompt while a turn ran (queued message): close the old one.
             self.end_turn(false, out);
@@ -232,6 +325,8 @@ impl Replay {
 
     fn assistant(&mut self, v: &Value, out: &mut Vec<ChatEvent>) {
         let message = &v["message"];
+        let model = message["model"].as_str().filter(|s| setting_token(s)).map(str::to_string);
+        self.configuration(model, None, entry_time(v), out);
         if !self.running {
             self.running = true;
             out.push(ChatEvent::TurnStart);
@@ -255,7 +350,19 @@ impl Replay {
                     let name = b["name"].as_str().unwrap_or_default().to_string();
                     let input = tool_input(&b["input"]);
                     self.open_tools.push((id.clone(), name.clone(), input.clone()));
-                    out.push(ChatEvent::ToolCall { id: id.clone(), name: name.clone(), input });
+                    let file_paths = crate::file_panel::tool_paths(&name, &b["input"]);
+                    let recorded_at = if file_paths.is_empty() { None } else {
+                        v["timestamp"].as_str()
+                            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                            .and_then(|at| at.timestamp_millis().try_into().ok())
+                    };
+                    out.push(ChatEvent::ToolCall {
+                        id: id.clone(),
+                        name: name.clone(),
+                        input,
+                        file_paths,
+                        recorded_at,
+                    });
                     if matches!(name.as_str(), "Task" | "Agent") {
                         let agent = b["input"]["subagent_type"]
                             .as_str()
@@ -278,6 +385,7 @@ impl Replay {
                 output_tokens: n("output_tokens"),
                 context_used: Some(input + n("output_tokens")),
                 context_limit: None,
+                cost_usd: None,
             });
         }
         if matches!(message["stop_reason"].as_str(), Some("end_turn" | "stop_sequence")) {
@@ -289,6 +397,15 @@ impl Replay {
     /// The request shown in the chat is the one the hook reports (its tool and
     /// input), so an answer from the chat can only ever be about that dialog.
     pub fn hook(&mut self, st: &HookState, out: &mut Vec<ChatEvent>) {
+        if let Some(status) = quota_notice(st, self.session_id.as_deref()) {
+            out.push(ChatEvent::ClaudeQuota { status, resets_at: None });
+            return;
+        }
+        let at = st.written_at.unwrap_or_else(|| st.ts.saturating_mul(1000).min(i64::MAX as u64) as i64);
+        self.configuration(st.model.clone(), st.effort.clone(), at, out);
+        if st.event == "UserPromptSubmit" && at >= self.transcript_at && !self.running {
+            self.running = true;
+        }
         if st.is_permission() {
             let open = self.open_tools.last().cloned();
             let (key, tool, summary) = match (&st.tool_name, &st.tool_use_id) {
@@ -320,7 +437,7 @@ impl Replay {
             // Answered in the terminal (or the dialog went away).
             out.push(ChatEvent::PermissionCancelled { id: perm_id(&old) });
         }
-        if matches!(st.event.as_str(), "Stop" | "SessionEnd") && self.running {
+        if matches!(st.event.as_str(), "Stop" | "SessionEnd") && self.running && at >= self.transcript_at {
             self.end_turn(false, out);
         }
     }
@@ -350,7 +467,15 @@ pub fn replay_history(replay: &mut Replay, text: &str) -> Vec<ChatEvent> {
         .map(|(i, _)| i)
         .collect();
     if starts.len() > HISTORY_PROMPTS {
-        out.drain(..starts[starts.len() - HISTORY_PROMPTS]);
+        let mut model = None;
+        let mut effort = None;
+        for event in out.drain(..starts[starts.len() - HISTORY_PROMPTS]) {
+            if let ChatEvent::Configuration { model: m, effort: e } = event {
+                if m.is_some() { model = m; }
+                if e.is_some() { effort = e; }
+            }
+        }
+        if model.is_some() || effort.is_some() { out.insert(0, ChatEvent::Configuration { model, effort }); }
     }
     out
 }
@@ -376,13 +501,28 @@ impl DisplayedPermission {
 }
 
 struct Mirror {
+    /// The tmux pane of this launch; every key and paste goes only there.
+    pane: ChatPane,
+    /// Approval prompt of Codex, Gemini or Antigravity the chat shows now.
+    dialog: Mutex<dialog::Pending>,
     stop: AtomicBool,
     echoes: Mutex<VecDeque<Echo>>,
     /// The permission request the chat shows now (kept by the follower thread).
     asked: Mutex<Option<DisplayedPermission>>,
+    busy: AtomicBool,
+    observed_hook: Mutex<Option<HookState>>,
 }
 
 impl Mirror {
+    fn can_configure(&self, current: Option<&HookState>) -> bool {
+        if self.stop.load(Ordering::Relaxed) || self.busy.load(Ordering::Relaxed) { return false; }
+        // Catch a new prompt/permission hook even before the next follower poll.
+        let observed = self.observed_hook.lock().unwrap_or_else(|e| e.into_inner());
+        !current.is_some_and(|st| Some(st) != observed.as_ref() && (
+            st.is_permission() || matches!(st.event.as_str(), "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+        ))
+    }
+
     fn record_permissions(&self, events: &[ChatEvent], state: Option<&HookState>) {
         let mut shown = self.asked.lock().unwrap_or_else(|e| e.into_inner());
         for event in events {
@@ -508,15 +648,17 @@ fn follow(app: AppHandle, chat_id: String, slug: String, state_dir: PathBuf, m: 
                 emit(&app, &chat_id, out);
             }
         }
-        if let Some(st) = st
-            && last_hook.as_ref() != Some(&st)
+        if let Some(st) = st.as_ref()
+            && last_hook.as_ref() != Some(st)
         {
             let mut out = Vec::new();
-            replay.hook(&st, &mut out);
-            m.record_permissions(&out, Some(&st));
+            replay.hook(st, &mut out);
+            m.record_permissions(&out, Some(st));
             emit(&app, &chat_id, out);
-            last_hook = Some(st);
+            last_hook = Some(st.clone());
         }
+        m.busy.store(replay.running || replay.asked.is_some(), Ordering::Relaxed);
+        *m.observed_hook.lock().unwrap_or_else(|e| e.into_inner()) = st;
         std::thread::sleep(POLL);
     }
 }
@@ -536,15 +678,127 @@ pub fn mirror_open(
     crate::unlocked(&lock)?;
     let slug = slug_of(&chat_id)?.to_string();
     let state_dir = app_state(&app).hooks.state_dir.clone();
-    let m = Arc::new(Mirror { stop: AtomicBool::new(false), echoes: Mutex::new(VecDeque::new()), asked: Mutex::new(None) });
+    // "mirror-unavailable" (native backend, unknown agent): the tile stays a terminal.
+    let pane = app_state(&app).sessions.chat_tmux()?.chat_pane(&slug, &crate::env::home())?;
+    let claude = pane.agent == "claude";
+    let m = Arc::new(Mirror {
+        pane,
+        dialog: Mutex::new(dialog::Pending::default()),
+        stop: AtomicBool::new(false),
+        echoes: Mutex::new(VecDeque::new()),
+        asked: Mutex::new(None),
+        busy: AtomicBool::new(true),
+        observed_hook: Mutex::new(None),
+    });
     if let Some(old) = mirrors.0.lock().unwrap_or_else(|e| e.into_inner()).insert(slug.clone(), m.clone()) {
         old.stop.store(true, Ordering::Relaxed);
     }
     std::thread::Builder::new()
         .name(format!("mirror-{slug}"))
-        .spawn(move || follow(app, chat_id, slug, state_dir, m))
+        .spawn(move || {
+            if claude { follow(app, chat_id, slug, state_dir, m) } else { follow_agent(app, chat_id, slug, state_dir, m) }
+        })
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// The open mirror's pinned pane, else the pane running in the tile now.
+fn pane_of(app: &AppHandle, mirrors: &Mirrors, slug: &str) -> Result<(Option<Arc<Mirror>>, ChatPane), String> {
+    let m = mirrors.0.lock().unwrap_or_else(|e| e.into_inner()).get(slug).cloned();
+    let pane = match &m {
+        Some(m) => m.pane.clone(),
+        None => app_state(app).sessions.chat_tmux()?.chat_pane(slug, &crate::env::home())?,
+    };
+    Ok((m, pane))
+}
+
+/// Codex, Gemini and Antigravity: the transcript file of exactly this launch
+/// (files.rs never guesses), and approval prompts read from the visible pane.
+fn follow_agent(app: AppHandle, chat_id: String, slug: String, state_dir: PathBuf, m: Arc<Mirror>) {
+    let pane = m.pane.clone();
+    let agent = pane.agent.clone();
+    let mut current: Option<files::Transcript> = None;
+    let mut last_selector: Option<files::Selector> = None;
+    let mut stream = stream::Stream::default();
+    let (mut pos, mut partial) = (0u64, String::new());
+    let mut document: Option<(u64, Option<std::time::SystemTime>)> = None;
+    let mut told = "";
+    let tell = |app: &AppHandle, key: &'static str, message: String, told: &mut &'static str| {
+        if *told != key {
+            *told = key;
+            emit(app, &chat_id, vec![ChatEvent::Reset, ChatEvent::Error { message }]);
+        }
+    };
+    let mut searched = Instant::now() - Duration::from_secs(10);
+    while !m.stop.load(Ordering::Relaxed) {
+        let state = app_state(&app);
+        let Ok(tmux) = state.sessions.chat_tmux() else { break };
+        let Ok((title, screen)) = tmux.chat_screen(&pane) else {
+            tell(&app, "gone", tr!(
+                "Agent w tym kafelku zakończył pracę. Przejdź do Terminala.",
+                "The agent in this tile has finished. Switch to Terminal."
+            ).into(), &mut told);
+            std::thread::sleep(POLL * 4);
+            continue;
+        };
+        let selector = files::Selector::for_pane(&pane, &title, read_hook_state(&state_dir, &slug).as_ref());
+        // /new or /resume changes the id in the title: look again. Otherwise
+        // search at most every 2 s while nothing is found yet.
+        if last_selector.as_ref() != Some(&selector) || (current.is_none() && searched.elapsed() > Duration::from_secs(2)) {
+            searched = Instant::now();
+            last_selector = Some(selector.clone());
+            match files::find(&pane, &selector) {
+                Ok(Some(t)) if current.as_ref() != Some(&t) => {
+                    stream = stream::Stream::new(t.id.clone());
+                    (pos, partial, document) = (0, String::new(), None);
+                    *m.dialog.lock().unwrap_or_else(|e| e.into_inner()) = dialog::Pending::default();
+                    emit(&app, &chat_id, vec![ChatEvent::Reset]);
+                    current = Some(t);
+                    told = "";
+                }
+                Ok(Some(_)) => {}
+                Ok(None) if current.is_none() => tell(&app, "waiting", tr!(
+                    "Czat pokaże rozmowę, gdy agent w tym kafelku zacznie pracę. Napisz pierwszą wiadomość tutaj albo w terminalu.",
+                    "The chat shows the conversation once the agent in this tile starts. Write the first message here or in the terminal."
+                ).into(), &mut told),
+                Ok(None) => {}
+                Err(()) => {
+                    current = None;
+                    tell(&app, "unavailable", tr!(
+                        "Czat niedostępny dla tego agenta: nie da się jednoznacznie wskazać zapisu tej rozmowy. Użyj Terminala.",
+                        "Chat unavailable for this agent: this conversation's transcript cannot be identified for certain. Use Terminal."
+                    ).into(), &mut told);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        if let Some(t) = &current {
+            let mut echo = |text: &str| {
+                let mut q = m.echoes.lock().unwrap_or_else(|e| e.into_inner());
+                q.retain(|e| e.at.elapsed() < ECHO_TTL);
+                let n = normalized(text);
+                q.iter().position(|e| e.text == n).map(|i| q.remove(i)).is_some()
+            };
+            if t.path.extension().is_some_and(|e| e == "json") {
+                let meta = std::fs::metadata(&t.path).ok();
+                let stamp = meta.map(|m| (m.len(), m.modified().ok()));
+                if stamp.is_some() && stamp != document {
+                    document = stamp;
+                    let text = std::fs::read_to_string(&t.path).unwrap_or_default();
+                    stream.document(&agent, &text, &mut echo, &mut out);
+                }
+            } else {
+                for line in read_new(&t.path, &mut pos, &mut partial) {
+                    stream.line(&agent, &line, &mut echo, &mut out);
+                }
+            }
+        }
+        let shown = dialog::Dialog::read(&agent, &title, &screen);
+        m.dialog.lock().unwrap_or_else(|e| e.into_inner()).update(&pane, shown, &mut out);
+        emit(&app, &chat_id, out);
+        drop(state);
+        std::thread::sleep(POLL);
+    }
 }
 
 #[tauri::command]
@@ -583,6 +837,16 @@ pub fn compose(text: &str, attachments: &[String]) -> String {
     out
 }
 
+fn review_prompt_available(agent: &str, title: &str, screen: &str, hook: Option<&HookState>) -> bool {
+    if hook.is_some_and(|state| matches!(
+        crate::hooks::state_for(&state.event, state.notification_type.as_deref()),
+        Some(crate::hooks::State::Waiting | crate::hooks::State::Working | crate::hooks::State::Exited)
+    )) {
+        return false;
+    }
+    !shows_permission_dialog(screen) && dialog::Dialog::read(agent, title, screen).is_none()
+}
+
 /// Types the message into the tile's pane, exactly as if written in the terminal.
 #[tauri::command]
 pub fn mirror_send(
@@ -592,6 +856,7 @@ pub fn mirror_send(
     chat_id: String,
     text: String,
     attachments: Vec<String>,
+    review_path: Option<String>,
 ) -> Result<(), String> {
     crate::unlocked(&lock)?;
     let slug = slug_of(&chat_id)?;
@@ -599,14 +864,44 @@ pub fn mirror_send(
     if message.is_empty() {
         return Ok(());
     }
-    let m = mirrors.0.lock().unwrap_or_else(|e| e.into_inner()).get(slug).cloned();
+    let (m, pane) = pane_of(&app, &mirrors, slug)?;
+    if let Some(path) = review_path.as_deref() {
+        let expected = crate::file_panel::root(Path::new(path))?;
+        if pane.cwd.canonicalize().ok().as_ref() != Some(&expected) {
+            return Err(tr!("Sesja zmieniła katalog.", "The session changed folders.").into());
+        }
+    }
     if let Some(m) = &m {
         m.echoes
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push_back(Echo { text: normalized(&message), at: Instant::now() });
     }
-    let sent = app_state(&app).sessions.paste_text(slug, &message);
+    let state = app_state(&app);
+    let tmux = state.sessions.chat_tmux()?;
+    let configuration = matches!(message.split_whitespace().next(), Some("/model" | "/effort"));
+    let sent = if review_path.is_some() {
+        tmux.paste_text_checked(&pane, &message, || {
+            crate::unlocked(&lock)?;
+            let hook = read_hook_state(&state.hooks.state_dir, slug);
+            let (title, screen) = tmux.chat_screen(&pane)?;
+            if !review_prompt_available(&pane.agent, &title, &screen, hook.as_ref()) {
+                return Err("mirror_busy".into());
+            }
+            Ok(())
+        })
+    } else if configuration {
+        tmux.paste_text_checked(&pane, &message, || {
+            let current = read_hook_state(&state.hooks.state_dir, slug);
+            if m.as_ref().is_none_or(|m| !m.can_configure(current.as_ref())) {
+                return Err(tr!(
+                    "mirror_busy: Poczekaj, aż agent skończy odpowiedź",
+                    "mirror_busy: Wait until the agent finishes its response"
+                ).into());
+            }
+            Ok(())
+        })
+    } else { tmux.paste_text(&pane, &message) };
     if sent.is_err()
         && let Some(m) = &m
     {
@@ -619,12 +914,76 @@ pub fn mirror_send(
     sent
 }
 
-/// Esc in the pane: Claude stops the running turn.
-#[tauri::command]
-pub fn mirror_interrupt(app: AppHandle, lock: State<crate::lock::Lock>, chat_id: String) -> Result<(), String> {
+fn mcp_command(name: &str, enabled: bool) -> Result<String, String> {
+    if !crate::chat::connectors::valid_name(name) || name.eq_ignore_ascii_case("all") {
+        return Err("Nieprawidłowa nazwa pojedynczego serwera MCP.".into());
+    }
+    let action = if enabled { "enable" } else { "disable" };
+    Ok(format!("/mcp {action} {name}"))
+}
+
+fn mcp_confirmed(line: &str, name: &str, enabled: bool) -> bool {
+    let status = if enabled { "enabled" } else { "disabled" };
+    let power = if enabled { "on" } else { "off" };
+    let line = line.trim().trim_start_matches(['⎿', '✓']).trim().trim_end_matches('.');
+    let name_matches = |candidate: &str| candidate.trim().trim_matches(['"', '\'', '`']) == name;
+    if line.strip_prefix(&format!("Turned {power} MCP server ")).is_some_and(name_matches) {
+        return true;
+    }
+    if line.strip_prefix("MCP server ").and_then(|line| line.strip_suffix(&format!(" is already {power}")))
+        .is_some_and(name_matches)
+    {
+        return true;
+    }
+    let (state, target) = line.split_once(' ').unwrap_or_default();
+    let target = target.strip_prefix("MCP server ").unwrap_or(target);
+    if state.eq_ignore_ascii_case(status) && name_matches(target) {
+        return true;
+    }
+    let line = line.strip_prefix("MCP server ").unwrap_or(line);
+    [" is ", " is now ", " was "].iter().any(|link| {
+        line.split_once(link).is_some_and(|(target, state)| name_matches(target) && state == status)
+    })
+}
+
+#[tauri::command(async)]
+pub fn mirror_set_mcp(
+    app: AppHandle,
+    mirrors: State<Mirrors>,
+    lock: State<crate::lock::Lock>,
+    chat_id: String,
+    name: String,
+    enabled: bool,
+) -> Result<(), String> {
     crate::unlocked(&lock)?;
     let slug = slug_of(&chat_id)?;
-    app_state(&app).sessions.send_key(slug, "Escape")
+    let command = mcp_command(&name, enabled)?;
+    let app = app_state(&app);
+    let mirror = mirrors.0.lock().unwrap_or_else(|e| e.into_inner()).get(slug).cloned()
+        .filter(|mirror| mirror.pane.agent == "claude")
+        .ok_or("Czat terminala Claude nie jest otwarty.")?;
+    let idle = || {
+        let hook = read_hook_state(&app.hooks.state_dir, slug);
+        if mirror.can_configure(hook.as_ref())
+            && hook.is_some_and(|state| matches!(state.event.as_str(), "SessionStart" | "Stop"))
+        {
+            Ok(())
+        } else {
+            Err("Poczekaj, aż agent skończy odpowiedź.".into())
+        }
+    };
+    app.sessions.chat_tmux()?.submit_chat_command(&mirror.pane, &command, idle, |line| {
+        mcp_confirmed(line, &name, enabled)
+    })
+}
+
+/// Esc in the pane: Claude stops the running turn.
+#[tauri::command]
+pub fn mirror_interrupt(app: AppHandle, mirrors: State<Mirrors>, lock: State<crate::lock::Lock>, chat_id: String) -> Result<(), String> {
+    crate::unlocked(&lock)?;
+    let slug = slug_of(&chat_id)?;
+    let (_, pane) = pane_of(&app, &mirrors, slug)?;
+    app_state(&app).sessions.chat_tmux()?.interrupt_chat(&pane)
 }
 
 /// The terminal shows Claude's permission dialog.
@@ -664,14 +1023,30 @@ pub fn mirror_answer(
         .into()
     };
     let m = mirrors.0.lock().unwrap_or_else(|e| e.into_inner()).get(slug).cloned().ok_or_else(expired)?;
+    let state = app_state(&app);
+    let tmux = state.sessions.chat_tmux()?;
+    if m.pane.agent != "claude" {
+        // Codex, Gemini, Antigravity: the same visible prompt, once, and only
+        // the one-time choice; a persistent choice stays in the terminal.
+        let shown = m.dialog.lock().unwrap_or_else(|e| e.into_inner()).consume(&request_id).cloned().ok_or_else(expired)?;
+        let key = shown.key(&m.pane.agent, allow).ok_or_else(|| -> String {
+            tr!(
+                "Ten wybór nie jest jednorazowy. Odpowiedz w Terminalu.",
+                "This choice is not a one-time approval. Answer in Terminal."
+            ).into()
+        })?;
+        return tmux.answer_chat_permission(&m.pane, key, |title, screen| {
+            if dialog::Dialog::read(&m.pane.agent, title, screen).as_ref() == Some(&shown) { Ok(()) } else { Err(expired()) }
+        });
+    }
     // Consume this displayed consent once, also when a late answer is refused.
     let mut pending = m.asked.lock().unwrap_or_else(|e| e.into_inner());
     let shown = pending.take().ok_or_else(expired)?;
-    let state = &app_state(&app).hooks.state_dir;
+    let state = &state.hooks.state_dir;
     if !shown.matches(&request_id, read_hook_state(state, slug).as_ref()) {
         return Err(expired());
     }
-    app_state(&app).sessions.answer_chat_permission(slug, if allow { "Enter" } else { "Escape" }, |screen| {
+    tmux.answer_chat_permission(&m.pane, if allow { "Enter" } else { "Escape" }, |_title, screen| {
         if !shown.matches(&request_id, read_hook_state(state, slug).as_ref())
             || !shows_permission_dialog(screen)
             || (allow && !selected_permission_is_once(screen))
@@ -686,6 +1061,21 @@ pub fn mirror_answer(
 mod tests {
     use super::*;
 
+    #[test]
+    fn mcp_switch_targets_one_server_and_requires_a_result_for_that_server() {
+        assert_eq!(mcp_command("docs-1", false).unwrap(), "/mcp disable docs-1");
+        assert_eq!(mcp_command("docs-1", true).unwrap(), "/mcp enable docs-1");
+        assert!(mcp_command("all", false).is_err());
+        assert!(mcp_command("docs\n/exit", true).is_err());
+        assert!(mcp_confirmed("⎿  Disabled MCP server \"docs-1\".", "docs-1", false));
+        assert!(mcp_confirmed("MCP server docs-1 is now enabled.", "docs-1", true));
+        assert!(mcp_confirmed("⎿  Turned off MCP server \"docs-1\"", "docs-1", false));
+        assert!(mcp_confirmed("⎿  MCP server \"docs-1\" is already on", "docs-1", true));
+        assert!(!mcp_confirmed("❯ /mcp disable docs-1", "docs-1", false));
+        assert!(!mcp_confirmed("Disabled MCP server docs-12.", "docs-1", false));
+        assert!(!mcp_confirmed("Failed to enable docs-1", "docs-1", true));
+    }
+
     fn run(lines: &[Value]) -> Vec<ChatEvent> {
         let mut r = Replay::new(None);
         let text = lines.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
@@ -697,6 +1087,132 @@ mod tests {
     }
 
     #[test]
+    fn line_review_waits_for_an_agent_prompt() {
+        let working = HookState { event: "UserPromptSubmit".into(), ..HookState::default() };
+        assert!(!review_prompt_available("claude", "", "", Some(&working)));
+        assert!(!review_prompt_available("claude", "", "Do you want to proceed?\n❯ 1. Yes", None));
+        let idle = HookState { event: "Stop".into(), ..HookState::default() };
+        assert!(review_prompt_available("claude", "", "❯", Some(&idle)));
+    }
+
+    #[test]
+    fn fresh_prompt_hook_blocks_configuration_before_transcript_arrives() {
+        let mut replay = Replay::default();
+        let mut out = Vec::new();
+        replay.hook(&HookState { event: "UserPromptSubmit".into(), ts: 10, ..HookState::default() }, &mut out);
+        assert!(replay.running);
+        assert!(!out.iter().any(|e| matches!(e, ChatEvent::TurnStart)), "a hook must not invent an empty assistant turn");
+        replay.hook(&HookState { event: "Stop".into(), ts: 11, ..HookState::default() }, &mut out);
+        assert!(!replay.running);
+        let assistant = serde_json::json!({"type":"assistant","timestamp":"2026-12-20T12:00:02.500Z","message":{"content":[],"stop_reason":"end_turn"}});
+        replay.line(&assistant.to_string(), &mut |_| false, &mut out);
+        replay.hook(&HookState { event: "UserPromptSubmit".into(), ts: 10, ..HookState::default() }, &mut out);
+        assert!(!replay.running, "an old hook must not reopen an already finished transcript turn");
+    }
+
+    #[test]
+    fn stale_stop_does_not_make_an_active_transcript_configurable() {
+        let mut replay = Replay::default();
+        let mut out = Vec::new();
+        let line = serde_json::json!({"type":"user","timestamp":"2026-12-20T12:00:02.500Z","message":{"content":"work"}});
+        replay.line(&line.to_string(), &mut |_| false, &mut out);
+        replay.hook(&HookState { event: "Stop".into(), ts: 1, ..HookState::default() }, &mut out);
+        assert!(replay.running);
+    }
+
+    #[test]
+    fn configuration_guard_blocks_active_turns_and_fresh_hooks() {
+        let m = Mirror { pane: ChatPane::default(), dialog: Mutex::default(), stop: AtomicBool::new(false), echoes: Mutex::default(), asked: Mutex::new(None), busy: AtomicBool::new(false), observed_hook: Mutex::new(None) };
+        assert!(m.can_configure(None));
+        m.busy.store(true, Ordering::Relaxed);
+        assert!(!m.can_configure(None));
+        m.busy.store(false, Ordering::Relaxed);
+        let prompt = HookState { event: "UserPromptSubmit".into(), ts: 1, ..HookState::default() };
+        assert!(!m.can_configure(Some(&prompt)));
+        // An old prompt hook is not still busy after the transcript has ended.
+        *m.observed_hook.lock().unwrap() = Some(prompt.clone());
+        assert!(m.can_configure(Some(&prompt)));
+        let permission = HookState { event: "PermissionRequest".into(), ts: 2, ..HookState::default() };
+        assert!(!m.can_configure(Some(&permission)));
+        m.stop.store(true, Ordering::Relaxed);
+        assert!(!m.can_configure(None));
+    }
+
+    #[test]
+    fn configuration_commands_report_terminal_values_without_a_model_turn() {
+        let ev = run(&[
+            human("/model sonnet", "model"),
+            serde_json::json!({"type":"user","uuid":"effort","message":{"content":"<command-name>/effort</command-name><command-args>xhigh</command-args>"}}),
+        ]);
+        let settings: Vec<Value> = ev.iter().map(|e| serde_json::to_value(e).unwrap()).filter(|e| e["type"] == "configuration").collect();
+        assert_eq!(settings.len(), 2);
+        assert_eq!(settings[0]["model"], "sonnet");
+        assert_eq!(settings[1]["effort"], "xhigh");
+        assert!(!ev.iter().any(|e| matches!(e, ChatEvent::TurnStart)));
+        assert!(matches!(ev.last(), Some(ChatEvent::TurnEnd { .. })));
+    }
+
+    #[test]
+    fn assistant_model_and_hook_effort_are_observed_not_guessed() {
+        let ev = run(&[serde_json::json!({"type":"assistant","message":{"model":"claude-opus-5-5","content":[],"stop_reason":"end_turn"}})]);
+        assert!(ev.iter().any(|e| serde_json::to_value(e).unwrap()["model"] == "claude-opus-5-5"));
+        let mut replay = Replay::default();
+        let st = parse_hook_state(r#"{"ts":5,"payload":{"hook_event_name":"Stop","model":"claude-sonnet-5-5","effort":{"level":"max"}}}"#).unwrap();
+        let mut out = Vec::new();
+        replay.hook(&st, &mut out);
+        assert!(out.iter().any(|e| { let e = serde_json::to_value(e).unwrap(); e["model"] == "claude-sonnet-5-5" && e["effort"] == "max" }));
+    }
+
+    #[test]
+    fn old_hook_does_not_replace_a_newer_terminal_selection() {
+        let mut replay = Replay::default();
+        let mut out = Vec::new();
+        let mut no = |_: &str| false;
+        let line = serde_json::json!({"type":"user","timestamp":"2026-12-20T12:00:02.500Z","message":{"content":"<command-name>/effort</command-name><command-args>low</command-args>"}});
+        replay.line(&line.to_string(), &mut no, &mut out);
+        out.clear();
+        let st = parse_hook_state(r#"{"ts":1797768001,"payload":{"hook_event_name":"Stop","effort":{"level":"max"}}}"#).unwrap();
+        replay.hook(&st, &mut out);
+        assert!(!out.iter().any(|e| serde_json::to_value(e).unwrap()["effort"] == "max"));
+    }
+
+    #[test]
+    fn terminal_configuration_survives_history_trimming() {
+        let mut lines = vec![human("/model sonnet", "model")];
+        lines.extend((0..HISTORY_PROMPTS + 5).map(|i| human(&format!("p{i}"), &format!("u{i}"))));
+        let ev = run(&lines);
+        assert!(ev.iter().any(|e| serde_json::to_value(e).unwrap()["model"] == "sonnet"));
+    }
+
+    #[test]
+    fn quota_tile_reports_documented_notice_but_not_prose_or_stale_session() {
+        const SESSION: &str = "11111111-2222-4333-8444-555555555555";
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let notice = |kind: &str, session: &str, ts: u64| parse_hook_state(&serde_json::json!({
+            "event": "Notification", "ts": ts, "payload": {
+                "hook_event_name":"Notification", "notification_type":kind,
+                "session_id":session, "message":"quota_auto_resume_stale / HTTP 429"
+            }
+        }).to_string()).unwrap();
+        let mut replay = Replay::new(Some(SESSION.into()));
+        let mut out = Vec::new();
+        replay.hook(&notice("plugin_notification", SESSION, now), &mut out);
+        replay.hook(&notice("quota_auto_resume_stale", "22222222-3333-4444-8555-666666666666", now), &mut out);
+        replay.hook(&notice("quota_auto_resume_stale", SESSION, now.saturating_sub(600)), &mut out);
+        replay.hook(&notice("quota_auto_resume_stale", SESSION, now.saturating_add(600)), &mut out);
+        assert!(out.is_empty());
+        for (kind, status) in [
+            ("quota_auto_resume_disabled", "wait_ended"),
+            ("quota_auto_resume_fired", "cli_resumed"),
+            ("quota_auto_resume_stale", "reset_awaiting_user"),
+        ] {
+            replay.hook(&notice(kind, SESSION, now), &mut out);
+            assert_eq!(out.drain(..).map(|event| serde_json::to_value(event).unwrap()).collect::<Vec<_>>(),
+                [serde_json::json!({"type":"claude_quota","status":status})]);
+        }
+    }
+
+    #[test]
     fn permission_approval_requires_the_one_time_choice_to_be_selected() {
         assert!(selected_permission_is_once("Do you want to proceed?\n❯ 1. Yes\n  2. Yes, always"));
         assert!(!selected_permission_is_once("Do you want to proceed?\n  1. Yes\n❯ 2. Yes, always"));
@@ -705,7 +1221,7 @@ mod tests {
 
     #[test]
     fn permission_snapshot_tracks_only_detailed_displayed_requests() {
-        let mirror = Mirror { stop: AtomicBool::new(false), echoes: Mutex::default(), asked: Mutex::new(None) };
+        let mirror = Mirror { pane: ChatPane::default(), dialog: Mutex::default(), stop: AtomicBool::new(false), echoes: Mutex::default(), asked: Mutex::new(None), busy: AtomicBool::new(false), observed_hook: Mutex::new(None) };
         let request = || ChatEvent::PermissionRequest {
             id: "perm:read-1".into(), tool: "Read".into(), summary: "notes.txt".into(), cwd: None, always_rule: None,
         };

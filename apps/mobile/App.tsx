@@ -1,3 +1,5 @@
+import { useNtfy } from './src/useNtfy';
+import { genericMessage } from './src/ntfy';
 import type { RemoteBotReply } from '@desk2/protocol';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -5,6 +7,7 @@ import {
   ActivityIndicator,
   AppState,
   BackHandler,
+  Linking,
   Platform,
   StyleSheet,
   View,
@@ -186,6 +189,7 @@ export function DeskMobileShell({
   const { t, locale } = useI18n();
   const isEn = locale === 'en';
   const realText = liveTexts(locale);
+  const ntfy = useNtfy(transport);
 
   const [meta, setMeta] = useState<DeskDemoMetadata | null>(null);
   const [devices, setDevices] = useState<RemoteDevice[]>([]);
@@ -981,6 +985,13 @@ export function DeskMobileShell({
   }, [notify, onPairLink, pairCode, platformStyle, realText.pairUnsupported, t.pairManualNeed6, t.pairToastCode, transport]);
 
   const handleToggleTunnel = useCallback(() => {
+    if (transport.kind === 'iroh') {
+      void transport.getDeskInfo().then(result => {
+        setDeskConnected(true); setTunnelOn(true); setTunnelStep(0);
+        notify("iroh: " + result.latencyMs + " ms");
+      }).catch(() => { setDeskConnected(false); setTunnelOn(false); setTunnelStep(0); notify("Brak połączenia z komputerem."); });
+      return;
+    }
     if (tunnelOn) {
       setTunnelOn(false);
       setTunnelStep(0);
@@ -1002,7 +1013,7 @@ export function DeskMobileShell({
       setTunnelStep(3);
       notify(t.pairTunnelReady);
     }, 1300);
-  }, [notify, reducedMotion, scheduleTimeout, t.pairTunnelOff, t.pairTunnelReady, tunnelOn]);
+  }, [notify, reducedMotion, scheduleTimeout, t.pairTunnelOff, t.pairTunnelReady, tunnelOn, transport]);
 
   const handleSendMsg = useCallback(() => {
     const isCodex = sesjaTab === 1;
@@ -1375,6 +1386,16 @@ export function DeskMobileShell({
     transport,
   ]);
 
+  const noticeNavigation = useRef(navigate);
+  noticeNavigation.current = navigate;
+  useEffect(() => {
+    // A notice only opens the inbox; it never answers or picks an approval.
+    const open = (url: string | null | undefined) => { if (url === 'desk://notifications') noticeNavigation.current('powiadomienia'); };
+    void Linking.getInitialURL().then(open).catch(() => {});
+    const listener = Linking.addEventListener('url', ({url})=>open(url));
+    return () => listener.remove();
+  }, []);
+
   const handleOpenNotification = useCallback(
     (item: NotificationItem) => {
       setReadIds((prev) => ({ ...prev, [item.id]: true }));
@@ -1433,7 +1454,10 @@ export function DeskMobileShell({
     );
   }
 
-  const notifications = transport.kind === 'iroh' ? botReplies.map((reply): NotificationItem => {
+  const notifications = transport.kind === 'iroh' ? [...ntfy.items.map((item): NotificationItem => {
+    const when=new Date(item.time*1000), text=genericMessage(item.kind);
+    return {id:'ntfy:'+item.id,av:'bot-fix',tone:'muted',target:'start',group:notificationDay(when),titlePl:'Desk',titleEn:'Desk',descPl:text,descEn:text,timePl:when.toLocaleTimeString(),timeEn:when.toLocaleTimeString()};
+  }), ...botReplies.map((reply): NotificationItem => {
     const when = new Date(reply.ts * 1000);
     const group = notificationDay(when);
     const time = (group === 'other' ? when.toLocaleDateString(isEn ? 'en-GB' : 'pl-PL') + ' ' : '') + String(when.getHours()).padStart(2, '0') + ':' + String(when.getMinutes()).padStart(2, '0');
@@ -1445,7 +1469,7 @@ export function DeskMobileShell({
       titlePl: title, titleEn: title, timePl: time, timeEn: time,
       descPl: reply.summary, descEn: reply.summary,
     };
-  }) : meta.notifications;
+  })] : meta.notifications;
   const unreadCount = notifications.filter((n) => !readIds[n.id]).length;
   const activeModel = meta.models[modelIdx] ?? meta.models[0];
   const activeBot: BotCard | null =
@@ -1710,6 +1734,8 @@ export function DeskMobileShell({
                           .join('\n')
                       : t.callRealSub,
                     liveTitle: live.state.ring?.title ?? t.callLiveAgent,
+                    phase: livePhase,
+                    error: live.state.error,
                     status:
                       live.state.error && livePhase !== 'ended'
                         ? live.state.error
@@ -1795,6 +1821,7 @@ export function DeskMobileShell({
 
         {screen === 'ustawienia' && (
           <SettingsScreen
+            ntfy={ntfy}
             real={isReal}
             activeHost={activeHost}
             route={activeRoute}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workflow-node-output"
+description = "Enables the workflow_node_output command without any pre-configured scope."
+commands.allow = ["workflow_node_output"]
+
+[[permission]]
+identifier = "deny-workflow-node-output"
+description = "Denies the workflow_node_output command without any pre-configured scope."
+commands.deny = ["workflow_node_output"]

@@ -758,11 +758,11 @@ Aplikacja mobilna używa już realnego transportu iroh na iOS; `apps/mobile/App.
   Eksportuje C ABI: `desk_iroh_generate_key`, `desk_iroh_public_id`, `desk_iroh_connect`, `desk_iroh_request`, `desk_iroh_close`, `desk_iroh_free_string`.
 - **`apps/mobile/modules/desk-iroh`** — Moduł Expo `DeskIroh` (`expo-module.config.json`, `src/index.ts`).
   `ios/DeskIrohModule.swift` wywołuje C ABI na kolejce w tle (`DispatchQueue`).
-  `android/src/main/java/expo/modules/deskiroh/DeskIrohModule.kt` jest na razie stubem zwracającym `ERR_IROH_ANDROID` (`loadDeskIroh()` zwraca `null` poza iOS).
-- **`apps/mobile/src/irohTransport.ts`** — `IrohTransport` wysyła JSON `RemoteRequest` przez moduł natywny i mapuje błędy na `DeskRemoteError`; metadane widoków demo nadal biorą się z `MockTransport`.
+  `android/src/main/java/expo/modules/deskiroh/DeskIrohModule.kt` wywołuje tę samą bibliotekę przez JNI, a Gradle buduje ją przez NDK dla arm64-v8a i x86_64. Opis budowania: `docs/ANDROID.md`.
+- **`apps/mobile/src/irohTransport.ts`** — `IrohTransport` wysyła JSON `RemoteRequest` przez moduł natywny i mapuje błędy na `DeskRemoteError`; brakujące metadane pozostają puste, bez przejścia na atrapę.
 - **`apps/mobile/src/pairingPayload.ts`** — Parsuje kod QR `desk://pair/<base64url>` (`v: 1`, `node`, `relay`, `token`, opcjonalnie `addrs`).
 - **`apps/mobile/src/pairingStore.ts`** — Zapisuje klucz prywatny (`desk2.iroh.secretKey`) i hosta (`desk2.iroh.pairedHost`) przez `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, Keychain / Keystore).
-- **`apps/mobile/src/useDeskTransport.ts`** — Wznawia zapisane parowanie (test przez `listSessions`), obsługuje linki `desk://pair/...` przez `Linking` i zachowuje `MockTransport` do czasu sparowania.
+- **`apps/mobile/src/useDeskTransport.ts`** — Wznawia zapisane parowanie (test przez `listSessions`), obsługuje linki `desk://pair/...` przez `Linking` i odmawia RPC przed sparowaniem, bez danych demonstracyjnych.
 
 Rozmowy głosowe z telefonu działają tekstowo nad `desk/1` (wymagają `terminal_access` na desktopie):
 

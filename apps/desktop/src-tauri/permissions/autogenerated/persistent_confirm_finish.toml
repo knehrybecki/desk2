@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-persistent-confirm-finish"
+description = "Enables the persistent_confirm_finish command without any pre-configured scope."
+commands.allow = ["persistent_confirm_finish"]
+
+[[permission]]
+identifier = "deny-persistent-confirm-finish"
+description = "Denies the persistent_confirm_finish command without any pre-configured scope."
+commands.deny = ["persistent_confirm_finish"]

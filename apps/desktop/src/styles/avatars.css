@@ -1,0 +1,381 @@
+/*
+ * Desk animated agent and bot avatars.
+ * Uses GPU-friendly transform/opacity animations, respects prefers-reduced-motion,
+ * pauses when the window is hidden ([data-paused="true"]), and harmonises with
+ * all 12 window themes via Desk's existing tokens.
+ */
+
+@property --desk-av-ix {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --desk-av-iy {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.desk-av {
+  --av: 32px;
+  --av-base: #8878A5;
+  --av-hi: #C2B7D6;
+  --av-lo: #564772;
+  --av-eye: #1E1B18;
+  --av-blink-delay: 0.9s;
+  --av-wander-delay: 1.2s;
+  --av-shimmer-dur: 7.6s;
+  --av-breathe-dur: 5.2s;
+  --av-level: 0;
+  --lx: 0;
+  --ly: 0;
+  --desk-av-ix: 0;
+  --desk-av-iy: 0;
+
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--av);
+  height: var(--av);
+  flex: 0 0 var(--av);
+  border-radius: 30%;
+  background: color-mix(in srgb, var(--av-base) 14%, var(--elevated-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--av-base) 26%, var(--hairline));
+  overflow: visible;
+  vertical-align: middle;
+  transition: opacity 0.24s ease, filter 0.24s ease, box-shadow 0.24s ease;
+}
+
+/* Override legacy static .av chrome when rendered by AgentAvatar. */
+.av.desk-av {
+  background: color-mix(in srgb, var(--av-base) 14%, var(--elevated-2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--av-base) 26%, var(--hairline));
+  overflow: visible;
+}
+
+.av.desk-av::after {
+  display: none;
+  content: none;
+}
+
+.av.desk-av[data-live="true"] {
+  outline: none;
+  animation: none;
+}
+
+.av-stack .desk-av {
+  margin-left: -8px;
+  box-shadow: 0 0 0 2px var(--canvas), inset 0 0 0 1px color-mix(in srgb, var(--av-base) 28%, var(--hairline));
+}
+
+.av-stack .desk-av:first-child {
+  margin-left: 0;
+}
+
+.desk-av--xs { --av: 20px; }
+.desk-av--sm { --av: 24px; }
+.desk-av--md { --av: 40px; }
+.desk-av--lg { --av: 56px; }
+.desk-av--xl { --av: 88px; }
+
+.desk-av--round {
+  border-radius: 9999px;
+}
+
+/* Soft outer state ring */
+.desk-av__ring {
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+/* Inner clip stage keeps shimmering light confined inside the tile */
+.desk-av__stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.desk-av__body {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 56%;
+  animation: deskAvBreathe var(--av-breathe-dur) ease-in-out infinite;
+  animation-delay: calc(var(--av-wander-delay) * -0.5);
+}
+
+.desk-av__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Shimmering surface flow masked to the character silhouette */
+.desk-av__sheen {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: deskAvShimmer var(--av-shimmer-dur) ease-in-out infinite;
+  animation-delay: calc(var(--av-blink-delay) * -0.7);
+}
+
+.desk-av__sheen--alt {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: deskAvShimmerAlt calc(var(--av-shimmer-dur) * 1.18) ease-in-out infinite;
+  animation-delay: calc(var(--av-wander-delay) * -0.8);
+}
+
+/* Simple matte eyes driven by pointer tracking (--lx/--ly) and idle wander */
+.desk-av__eyes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform: translate(
+    calc((var(--lx, 0) + var(--desk-av-ix, 0)) * 5.2%),
+    calc((var(--ly, 0) + var(--desk-av-iy, 0)) * 4.4%)
+  );
+  animation: deskAvWander 7.8s ease-in-out infinite;
+  animation-delay: calc(var(--av-wander-delay) * -1);
+  transition: transform 0.14s ease-out;
+}
+
+.desk-av[data-tracking] .desk-av__eyes {
+  animation-name: none;
+}
+
+.desk-av__eye {
+  position: absolute;
+  border-radius: 9999px;
+  background: var(--av-eye);
+  transform: translate(-50%, -50%) scaleY(1);
+  transform-origin: 50% 50%;
+  animation: deskAvBlink 6.4s ease-in-out infinite;
+  animation-delay: var(--av-blink-delay);
+}
+
+/* ── States ─────────────────────────────────────────────────────────────── */
+
+.desk-av[data-state="idle"] .desk-av__ring {
+  opacity: 0;
+}
+
+.desk-av[data-state="thinking"] {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--hairline-strong)),
+    0 0 0 0 transparent;
+}
+
+.desk-av[data-state="thinking"] .desk-av__ring {
+  border-color: color-mix(in srgb, var(--accent) 72%, transparent);
+  opacity: 0.72;
+  animation: deskAvRingPulse 1.8s ease-in-out infinite;
+}
+
+.desk-av[data-state="thinking"] .desk-av__body {
+  animation-name: deskAvThinkBreathe;
+  animation-duration: 1.65s;
+}
+
+.desk-av[data-state="thinking"] .desk-av__sheen {
+  animation-duration: 2.1s;
+}
+
+.desk-av[data-state="thinking"] .desk-av__sheen--alt {
+  animation-duration: 2.5s;
+}
+
+.desk-av[data-state="thinking"] .desk-av__eyes {
+  animation-name: deskAvThinkWander;
+  animation-duration: 2.8s;
+}
+
+.desk-av[data-state="thinking"][data-tracking] .desk-av__eyes {
+  animation-name: none;
+}
+
+.desk-av[data-state="speaking"] .desk-av__ring {
+  border-color: color-mix(in srgb, var(--av-base) 82%, var(--fg));
+  opacity: 0.65;
+  box-shadow: 0 0 14px -2px color-mix(in srgb, var(--av-base) 55%, transparent);
+}
+
+.desk-av__mouth {
+  display: none;
+  position: absolute;
+  inset: 61% 45% auto;
+  height: 9%;
+  border-radius: 50%;
+  background: var(--av-eye);
+  transform: scaleY(calc(0.13 + var(--av-mouth-level) * 0.87));
+  transition: transform 0.04s ease-out;
+}
+
+.desk-av[data-state="speaking"] {
+  --av-mouth-level: min(1, calc(var(--av-level) * 3));
+}
+
+.desk-av[data-state="speaking"] .desk-av__body {
+  animation-name: none;
+  transform: scale(calc(1 + var(--av-mouth-level) * 0.14)) translateY(calc(var(--av-mouth-level) * -2.2%));
+  transition: transform 0.04s ease-out;
+}
+
+.desk-av[data-state="speaking"][data-has-level="true"] .desk-av__mouth {
+  display: block;
+}
+
+.desk-av[data-state="speaking"][data-has-level="true"] .desk-av__ring {
+  opacity: calc(0.45 + var(--av-mouth-level) * 0.55);
+  transform: scale(calc(1 + var(--av-mouth-level) * 0.12));
+  transition: transform 0.04s ease-out, opacity 0.04s ease-out;
+}
+
+.call-av[data-speaking="true"] > .ring {
+  animation: none;
+}
+
+.desk-av[data-state="waiting-for-approval"] .desk-av__ring {
+  border-color: var(--amber);
+  opacity: 0.88;
+  box-shadow: 0 0 12px -2px color-mix(in srgb, var(--amber) 50%, transparent);
+  animation: deskAvAmberPulse 2.1s ease-in-out infinite;
+}
+
+.desk-av[data-state="waiting-for-approval"] .desk-av__sheen {
+  animation-duration: 3.1s;
+}
+
+.desk-av[data-state="waiting-for-approval"] .desk-av__eye {
+  animation-duration: 4.8s;
+}
+
+.desk-av[data-state="error"] {
+  opacity: 0.72;
+  filter: saturate(0.4);
+}
+
+.desk-av[data-state="error"] .desk-av__ring {
+  border-color: color-mix(in srgb, var(--rose) 78%, transparent);
+  opacity: 0.78;
+}
+
+.desk-av[data-state="error"] .desk-av__body,
+.desk-av[data-state="error"] .desk-av__sheen,
+.desk-av[data-state="error"] .desk-av__sheen--alt,
+.desk-av[data-state="error"] .desk-av__eyes {
+  animation-play-state: paused;
+}
+
+.desk-av[data-state="error"] .desk-av__eye {
+  animation: none;
+  transform: translate(-50%, -32%) scaleY(0.54);
+}
+
+/* Battery saving: pause animations while the window/document is hidden */
+.desk-av[data-paused="true"] .desk-av__body,
+.desk-av[data-paused="true"] .desk-av__ring,
+.desk-av[data-paused="true"] .desk-av__sheen,
+.desk-av[data-paused="true"] .desk-av__sheen--alt,
+.desk-av[data-paused="true"] .desk-av__eyes,
+.desk-av[data-paused="true"] .desk-av__eye {
+  animation-play-state: paused !important;
+}
+
+/* Keep icons readable inside tiny tiles */
+.desk-av--xs .desk-av__ring {
+  inset: -2px;
+  border-width: 1px;
+}
+
+/* ── Keyframes ──────────────────────────────────────────────────────────── */
+
+@keyframes deskAvBreathe {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.038, 0.985) translateY(-1.2%); }
+}
+
+@keyframes deskAvThinkBreathe {
+  0%, 100% { transform: scale(0.985) translateY(0); }
+  50% { transform: scale(1.055, 1.03) translateY(-2.4%); }
+}
+
+@keyframes deskAvShimmer {
+  0%, 100% { transform: translate(-18%, -14%) scale(1.05); opacity: 0.62; }
+  50% { transform: translate(20%, 16%) scale(1.14); opacity: 0.88; }
+}
+
+@keyframes deskAvShimmerAlt {
+  0%, 100% { transform: translate(18%, 18%) scale(1.02); opacity: 0.36; }
+  50% { transform: translate(-16%, -12%) scale(1.15); opacity: 0.64; }
+}
+
+@keyframes deskAvBlink {
+  0%, 44%, 49%, 100% { transform: translate(-50%, -50%) scaleY(1); }
+  46.5% { transform: translate(-50%, -50%) scaleY(0.14); }
+}
+
+@keyframes deskAvWander {
+  0%, 26%, 100% { --desk-av-ix: 0; --desk-av-iy: 0; }
+  36%, 48% { --desk-av-ix: 0.45; --desk-av-iy: -0.15; }
+  62%, 74% { --desk-av-ix: -0.4; --desk-av-iy: 0.1; }
+  86% { --desk-av-ix: 0.15; --desk-av-iy: -0.25; }
+}
+
+@keyframes deskAvThinkWander {
+  0%, 100% { --desk-av-ix: 0; --desk-av-iy: -0.35; }
+  33% { --desk-av-ix: 0.55; --desk-av-iy: -0.3; }
+  66% { --desk-av-ix: -0.55; --desk-av-iy: -0.25; }
+}
+
+@keyframes deskAvRingPulse {
+  0%, 100% { opacity: 0.38; transform: scale(0.98); }
+  50% { opacity: 0.9; transform: scale(1.08); }
+}
+
+@keyframes deskAvAmberPulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-av[data-state="speaking"][data-has-level="true"] .desk-av__mouth {
+    display: none;
+  }
+
+  .desk-av,
+  .desk-av__ring,
+  .desk-av__body,
+  .desk-av__sheen,
+  .desk-av__sheen--alt,
+  .desk-av__eyes,
+  .desk-av__eye {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .desk-av__body,
+  .desk-av__ring,
+  .desk-av__eyes {
+    transform: none !important;
+  }
+
+  .desk-av[data-state="speaking"][data-has-level="true"] .desk-av__ring {
+    opacity: 0.65;
+  }
+}
+
+/* Live audio must not keep transforming a hidden document. */
+.desk-av[data-paused="true"] .desk-av__body,
+.desk-av[data-paused="true"] .desk-av__ring {
+  transform: none;
+}

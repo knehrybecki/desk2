@@ -1,4 +1,6 @@
-import { createElement, Fragment, type ReactNode } from "react";
+import { createElement, Fragment, isValidElement, type CSSProperties, type ReactNode } from "react";
+import { AgentAvatar, type AgentAvatarProps, type AgentAvatarSize } from "@/components/AgentAvatar";
+import { VoiceAvatar } from "@/components/VoiceAvatar";
 import { decodeEntities, type DcNode } from "./parse";
 
 export type Vals = Record<string, unknown>;
@@ -79,6 +81,73 @@ export function parseStyle(css: string): Record<string, string> {
 
 const FORM_VALUE_TAGS = new Set(["input", "textarea", "select"]);
 
+function toOptionalBool(v: unknown): boolean | undefined {
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") {
+    const s = v.trim().toLowerCase();
+    if (s === "true") return true;
+    if (s === "false") return false;
+  }
+  return undefined;
+}
+
+function toAvatarSize(v: unknown): AgentAvatarSize | undefined {
+  if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+  if (typeof v !== "string") return undefined;
+  const s = v.trim();
+  if (s === "xs" || s === "sm" || s === "md" || s === "lg" || s === "xl") return s;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function renderDeskAvatar(n: Extract<DcNode, { t: "el" }>, key: number, vals: Vals, scope: Scope, tr: Tr): ReactNode {
+  const raw: Record<string, unknown> = {};
+  for (const [name, attr] of Object.entries(n.attrs)) {
+    const whole = WHOLE.exec(attr);
+    if (whole) raw[name] = lookup(vals, scope, whole[1]);
+    else {
+      const decoded = decodeEntities(attr);
+      raw[name] = attr.includes("{{")
+        ? interpolate(TRANSLATED_ATTRS.has(name) ? tr(decoded) : decoded, vals, scope)
+        : TRANSLATED_ATTRS.has(name) ? tr(decoded) : decoded;
+    }
+  }
+  const style = typeof raw.style === "string"
+    ? (parseStyle(raw.style) as CSSProperties)
+    : typeof raw.style === "object" && raw.style !== null
+      ? (raw.style as CSSProperties)
+      : undefined;
+  const audioRaw = raw["audio-level"] ?? raw.audioLevel;
+  const audioLevel = typeof audioRaw === "number"
+    ? audioRaw
+    : typeof audioRaw === "string" && audioRaw.trim() !== "" && Number.isFinite(Number(audioRaw))
+      ? Number(audioRaw)
+      : undefined;
+  const idVal = raw.id ?? raw.agent ?? raw.av;
+  const errorVal = typeof raw.error === "boolean" || typeof raw.error === "string" ? raw.error : undefined;
+  const props: AgentAvatarProps = {
+    id: typeof idVal === "string" ? idVal : "",
+    size: toAvatarSize(raw.size),
+    state: typeof raw.state === "string" ? raw.state : undefined,
+    status: typeof raw.status === "string" ? raw.status : undefined,
+    busy: toOptionalBool(raw.busy),
+    working: toOptionalBool(raw.working),
+    live: toOptionalBool(raw.live),
+    error: errorVal,
+    waitingForApproval: toOptionalBool(raw.waiting ?? raw.waitingForApproval),
+    speaking: toOptionalBool(raw.speaking),
+    audioLevel,
+    round: toOptionalBool(raw.round),
+    label: typeof raw["aria-label"] === "string" ? raw["aria-label"] : typeof raw.label === "string" ? raw.label : undefined,
+    className: typeof raw.class === "string" ? raw.class : typeof raw.className === "string" ? raw.className : undefined,
+    style,
+  };
+  const source = raw["output-source"];
+  return source === "tts" || source === "live"
+    ? createElement(VoiceAvatar, { ...props, key, source })
+    : createElement(AgentAvatar, { ...props, key });
+}
+
 function renderNodes(nodes: DcNode[], vals: Vals, scope: Scope, tr: Tr, parentTag: string, inSvg: boolean): ReactNode[] {
   const out: ReactNode[] = [];
   nodes.forEach((n, idx) => {
@@ -111,6 +180,12 @@ function renderNodes(nodes: DcNode[], vals: Vals, scope: Scope, tr: Tr, parentTa
 
 function renderElement(n: Extract<DcNode, { t: "el" }>, key: number, vals: Vals, scope: Scope, tr: Tr, inSvg: boolean): ReactNode {
   const tag = n.tag;
+  if (tag === "sc-slot") {
+    const path = WHOLE.exec(n.attrs.value ?? "")?.[1];
+    const value = path ? lookup(vals, scope, path) : null;
+    return isValidElement(value) ? createElement(Fragment, {key}, value) : null;
+  }
+  if (tag === "desk-avatar") return renderDeskAvatar(n, key, vals, scope, tr);
   const svg = inSvg || tag === "svg";
   const props: Record<string, unknown> = { key };
   for (const [name, raw] of Object.entries(n.attrs)) {

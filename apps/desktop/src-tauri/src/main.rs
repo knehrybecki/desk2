@@ -7,7 +7,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--desk-hook") => desk_lib::hooks::run_hook(args.get(1).map_or("", String::as_str)),
+        Some("--desk-thread") => desk_lib::hooks::record_thread(args.get(1).map_or("", String::as_str)),
         Some("--desk-statusline") => desk_lib::usage::run_statusline(),
+        Some("--desk-api-session") => {
+            match desk_lib::accounts::api_keys::run_session(&args[1..]) {
+                Ok(code) => std::process::exit(code),
+                Err(message) => { eprintln!("{message}"); std::process::exit(1); }
+            }
+        }
         // Claude Code's Ctrl+G editor: rewrite the prompt (prompt_ai.rs).
         Some("--desk-prompt-editor") => desk_lib::prompt_ai::run(
             args.get(1).map_or("", String::as_str),

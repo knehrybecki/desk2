@@ -24,6 +24,7 @@
 @import "./styles/servers.css";
 @import "./styles/rozmowa.css";
 @import "./styles/glos.css";
+@import "./styles/avatars.css";
 
 /*
  * Tailwind v4 theme = the mockup tokens. Values live in desk-proto.css (:root and

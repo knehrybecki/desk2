@@ -1,0 +1,27 @@
+commit cb006e19dcb37770c247c95116c0c8b5aeaff984
+Author: Desk Tester <tester@example.invalid>
+Date:   Sun Dec 20 16:41:33 2026 +0100
+
+    Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
+    
+    Na macOS w CI nie ma tmux, więc test zgodności ze starym Deskiem kończył się
+    błędem zamiast się pominąć jak pozostałe testy tmux. Na Windows testy
+    przełączania kont zmieniały datę pliku otwartego tylko do odczytu, czego
+    system odmawia (Access is denied).
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 61a106eb208956f6ff052bc3dac35b0789aadf92
+Merge: 524c73a 7070cf3
+Author: Desk Tester <tester@example.invalid>
+Date:   Sun Dec 20 15:58:15 2026 +0100
+
+    Merge fix/desk2-accounts (poprawka wznawiania) do testowej integracji
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+commit 7070cf3a21432efa9132e8d433ab56f5879d98c7
+Author: Desk Tester <tester@example.invalid>
+Date:   Sun Dec 20 15:56:48 2026 +0100
+
+    fix(konta): wznawiaj wyłącznie właściwą rozmowę

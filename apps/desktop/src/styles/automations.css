@@ -91,3 +91,9 @@
 .desk-auto .outcome .muted,.desk-auto .bot .detail .row:last-child>span:nth-child(2),.desk-auto .feed-row p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .desk-auto .progress i{width:100%;animation:desk-auto-running 1.4s ease-in-out infinite alternate}
 @keyframes desk-auto-running{from{opacity:.25}to{opacity:1}}
+
+.automation-page { min-width:0; }
+.automation-channels-box { margin:16px; padding:16px; }
+.automation-channels { padding-top:16px; max-width:640px; }
+.automation-channels fieldset { border:0; padding:0; margin:0; min-width:0; }
+.automation-channels .field { font-size:16px; }

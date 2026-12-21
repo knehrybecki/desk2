@@ -43,6 +43,7 @@
       <div class="tabs">
         <button type="button" aria-pressed="{{changes}}" onClick="{{showChanges}}">Zmiany</button>
         <button type="button" aria-pressed="{{history}}" onClick="{{showHistory}}">Historia</button>
+        <button type="button" disabled="{{undoDisabled}}" onClick="{{undo}}" title="Cofnij operację Git (⌘Z / Ctrl+Z)">Cofnij operację Git</button>
       </div>
     </div>
   </header>
@@ -158,9 +159,9 @@
                     <button type="button" class="btn-ghost btn-sm" onClick="{{h.stage}}" disabled="{{busy}}">Stage hunk</button>
                   </sc-if>
                 </div>
-                <div style="padding:5px 0">
+                <div style="padding:5px 0" data-sel-path="{{selPath}}">
                   <sc-for list="{{h.lines}}" as="line" hint-placeholder-count="12">
-                    <pre><span class="rv-code {{line.kind}}"><button type="button" class="ln" aria-label="{{line.label}}" title="{{line.label}}" aria-pressed="{{line.editing}}" onClick="{{line.edit}}"><span>{{line.old}}</span><span>{{line.new}}</span></button><span style="flex:none;width:2ch;user-select:none">{{line.sign}}</span><span class="rv-source">{{line.code}}</span></span></pre>
+                    <pre><span class="rv-code {{line.kind}}" data-sel-line="{{line.sel}}" data-sel-sign="{{line.sign}}"><button type="button" class="ln" aria-label="{{line.label}}" title="{{line.label}}" aria-pressed="{{line.editing}}" onClick="{{line.edit}}"><span>{{line.old}}</span><span>{{line.new}}</span></button><span style="flex:none;width:2ch;user-select:none">{{line.sign}}</span><span class="rv-source">{{line.code}}</span><sc-if value="{{line.canStageLine}}"><button type="button" class="rv-stage-line" aria-label="Dodaj linię do stage" title="Dodaj linię do stage" onClick="{{line.stageLine}}" disabled="{{busy}}">+</button></sc-if></span></pre>
                     <sc-if value="{{line.noNewline}}" hint-placeholder-val="{{false}}">
                       <div class="muted caption mono" style="padding-left:9ch">Brak znaku nowej linii na końcu pliku</div>
                     </sc-if>
@@ -190,6 +191,7 @@
           </article>
           <div class="between wrap">
             <span class="muted caption">Kliknij numer linii, aby dodać uwagę.</span>
+            <sc-if value="{{noReviewAgent}}"><span class="muted caption">Brak aktywnego agenta w tej sesji.</span></sc-if>
             <button type="button" class="btn-primary" onClick="{{sendNotes}}" disabled="{{noPending}}">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 7 11l-5 1 7 3 3 7 3-8zM9 15 22 2"/></svg>{{notesLabel}}
             </button>
@@ -269,17 +271,22 @@
             <span class="mono muted">{{branch}}</span>
           </div>
           <div class="surface card" style="padding:12px 20px">
-            <sc-if value="{{commitsEmpty}}" hint-placeholder-val="{{false}}">
-              <div class="rv-empty-box">Brak commitów na tej gałęzi.</div>
-            </sc-if>
-            <div class="timeline stagger">
-              <sc-for list="{{commits}}" as="entry" hint-placeholder-count="6">
-                <div>
-                  <i class="tl-dot" style="background:{{entry.color}}"></i>
-                  <span class="badge mono badge--accent badge--square">{{entry.shortHash}}</span>
-                  <span class="grow" style="line-height:19px;overflow-wrap:anywhere">{{entry.subject}}</span>
-                  <span class="muted" style="width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right">{{entry.authorName}}</span>
-                  <time class="mono caption muted" style="width:95px;text-align:right">{{entry.time}}</time>
+            <sc-if value="{{graphError}}"><div class="rv-err-box" role="alert">{{graphError}}</div></sc-if>
+            <sc-if value="{{graphLoading}}"><div class="rv-empty-box">Wczytuję historię Git…</div></sc-if>
+            <sc-if value="{{commitsEmpty}}"><div class="rv-empty-box">Brak commitów.</div></sc-if>
+            <div class="rv-graph">
+              <sc-for list="{{commits}}" as="entry">
+                <div class="rv-graph-row">
+                  <code class="rv-lanes">{{entry.lanes}}</code>
+                  <sc-if value="{{entry.hasCommit}}">
+                    <span class="badge mono badge--accent badge--square">{{entry.shortHash}}</span>
+                    <div class="rv-commit-info">
+                      <span>{{entry.subject}}</span>
+                      <span class="rv-refs mono">{{entry.refs}}</span>
+                    </div>
+                    <span class="rv-commit-author muted">{{entry.authorName}}</span>
+                    <time class="mono caption muted">{{entry.time}}</time>
+                  </sc-if>
                 </div>
               </sc-for>
             </div>

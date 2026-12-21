@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-computer-answer"
+description = "Enables the computer_answer command without any pre-configured scope."
+commands.allow = ["computer_answer"]
+
+[[permission]]
+identifier = "deny-computer-answer"
+description = "Denies the computer_answer command without any pre-configured scope."
+commands.deny = ["computer_answer"]

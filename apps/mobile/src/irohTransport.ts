@@ -1,5 +1,6 @@
 import type {
   RemoteBotReply,
+  RemotePushSubscription,
   RemoteDevice,
   RemotePairing,
   RemotePendingCall,
@@ -85,6 +86,8 @@ export class IrohTransport implements DeskTransport {
     private hostInfo: PairedHost | null
   ) {}
 
+  get pushHostId(): string { return this.hostInfo?.node ?? ''; }
+
   get host(): PairedHost | null {
     return this.hostInfo;
   }
@@ -155,6 +158,11 @@ export class IrohTransport implements DeskTransport {
 
   private unexpected(res: RemoteResponse): never {
     throw new DeskRemoteError('protocol', `Unexpected response: ${res.type}`);
+  }
+
+  async pushSubscription(): Promise<RemotePushSubscription | null> {
+    const res = await this.send({ type: "pushSubscription" });
+    return res.type === "pushSubscription" ? res.subscription : this.unexpected(res);
   }
 
   async listSessions(): Promise<RemoteSession[]> {

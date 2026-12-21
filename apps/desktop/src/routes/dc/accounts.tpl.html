@@ -3,7 +3,7 @@
   <header class="page-head">
     <div class="stack" style="gap:6px">
       <h1 class="hero-title">Konta i limity</h1>
-      <p class="muted body">Limity czytane lokalnie, bez tokenów: Claude co 5 min z konta i ze status line, Codex z <span class="mono">~/.codex/sessions</span>.</p>
+      <p class="muted body">Limity od dostawców i lokalnych sesji. Historia zapisuje zaobserwowane odczyty przez 90 dni, nie jest rachunkiem za API.</p>
     </div>
     <button class="btn-primary" onClick="{{openDialog}}">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Dodaj konto
@@ -14,7 +14,7 @@
     <section class="surface card stack" style="justify-content:space-between">
       <div class="between wrap">
         <h2 class="subheading">Zużycie w tym tygodniu</h2>
-        <span class="row"><span class="av av--xs av--{{chartAvatar}}" aria-hidden="true"></span>{{chartName}}</span>
+        <span class="row"><desk-avatar id="{{chartAvatar}}" size="xs"></desk-avatar>{{chartName}}</span>
       </div>
       <sc-if value="{{usageUnavailable}}"><p class="muted">{{usageNote}}</p></sc-if>
       <div class="usage">
@@ -42,7 +42,7 @@
       </div>
       <sc-if value="{{showAdvice}}" hint-placeholder-val="{{true}}">
         <div class="row" style="gap:14px">
-          <span class="av-stack" aria-hidden="true"><span class="av av--claude"></span><span class="av av--claude"></span></span>
+          <span class="av-stack" aria-hidden="true"><desk-avatar id="claude" size="32"></desk-avatar><desk-avatar id="claude" size="32"></desk-avatar></span>
           <p class="body">{{adviceText}}</p>
         </div>
         <div class="row wrap">
@@ -72,7 +72,7 @@
       <sc-for list="{{accounts}}" as="acct" hint-placeholder-count="5">
         <article class="account surface card {{acct.classes}}" data-open="{{acct.menu}}">
           <div class="row" style="gap:12px">
-            <span class="av av--md av--{{acct.avatar}}" data-live="{{acct.active}}" aria-hidden="true"></span>
+            <desk-avatar id="{{acct.avatar}}" size="md"></desk-avatar>
             <div class="grow">
               <div class="row avatar-name">
                 <h3 class="section">{{acct.name}}</h3>
@@ -86,9 +86,9 @@
           </div>
           <sc-if value="{{acct.menu}}" hint-placeholder-val="{{false}}">
             <div class="menu glass">
-              <button onClick="{{acct.folder}}">
+              <sc-if value="{{acct.hasFolder}}"><button onClick="{{acct.folder}}">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Folder konfiguracji
-              </button>
+              </button></sc-if>
               <div class="sep"></div>
               <button class="danger" onClick="{{acct.logout}}">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-13 5 5-5 5M8 12h12"/></svg>Wyloguj
@@ -144,27 +144,28 @@
       <label class="lbl">Nazwa konta<input class="field" autoFocus="{{true}}" value="{{name}}" onChange="{{typeName}}" placeholder="{{exampleName}}" maxlength="50"></label>
       <sc-if value="{{browserLogin}}" hint-placeholder-val="{{true}}">
         <div class="row wrap">
-          <span class="av av--sm av--{{providerAvatar}}" aria-hidden="true"></span>
+          <desk-avatar id="{{providerAvatar}}" size="sm"></desk-avatar>
           <span class="grow">{{providerName}}</span>
-          <button class="btn-ghost" onClick="{{login}}">Zaloguj w przeglądarce
+          <button class="btn-ghost" onClick="{{login}}" disabled="{{busy}}">Zaloguj w przeglądarce
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg>
           </button>
         </div>
       </sc-if>
       <sc-if value="{{connected}}" hint-placeholder-val="{{false}}">
-        <div class="row t-emerald" role="status"><span class="av av--sm av--{{providerAvatar}}" aria-hidden="true"></span>{{providerName}} · Zalogowano w przeglądarce</div>
+        <div class="row t-emerald" role="status"><desk-avatar id="{{providerAvatar}}" size="sm"></desk-avatar>{{providerName}} · Zalogowano w przeglądarce</div>
       </sc-if>
       <sc-if value="{{apiLogin}}" hint-placeholder-val="{{false}}">
         <div class="stack" style="gap:6px">
-          <label class="lbl">Klucz API<input class="field mono" type="password" autoComplete="off" value="{{secret}}" onChange="{{typeKey}}" placeholder="Wpisz przykładowy klucz"></label>
-          <span class="caption muted">W prototypie użyj fikcyjnego klucza. Desk go nie zapisze.</span>
+          <label class="lbl">Klucz API<input class="field mono" type="password" autoComplete="off" value="{{secret}}" onChange="{{typeKey}}" placeholder="Wpisz klucz API"></label>
+          <span class="caption muted">Klucz zostanie zapisany wyłącznie w pęku kluczy macOS i przekazany wybranej sesji.</span>
         </div>
       </sc-if>
+      <sc-if value="{{needsModel}}"><label class="lbl">Model Grok<input class="field mono" value="{{model}}" onChange="{{typeModel}}" placeholder="xai/nazwa-modelu" autoComplete="off"></label></sc-if>
       <sc-if value="{{hasError}}" hint-placeholder-val="{{false}}"><span role="alert" class="t-rose">{{error}}</span></sc-if>
       <div class="hr"></div>
       <div class="row" style="justify-content:flex-end">
         <button class="btn-ghost" onClick="{{closeDialog}}">Anuluj</button>
-        <button class="btn-primary" onClick="{{addAccount}}">Dodaj</button>
+        <button class="btn-primary" onClick="{{addAccount}}" disabled="{{busy}}">Dodaj</button>
       </div>
     </div>
   </div>

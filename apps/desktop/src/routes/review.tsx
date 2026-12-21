@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
+import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
-import type { AgentInfo, DiffHunk } from "@desk2/protocol";
-import { findAgentSessionForProject, parseGhError, wrapBracketedPaste } from "./reviewModel";
+import type { DiffHunk } from "@desk2/protocol";
+import { findAgentSessionForProject, parseGhError, repoUndoShortcut } from "./reviewModel";
 import { Component } from "./dc/review.logic";
 import template from "./dc/review.tpl.html?raw";
 
@@ -18,11 +19,18 @@ for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
 }
 
 /** Przegląd zmian i git (Przeglad.dc.html) backed by review.rs and git_* Tauri commands. */
-export function ReviewView() {
+export function ReviewView({ tile, thread }: { tile?: string; thread?: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { lang } = usePrefs();
-  const { projects, sessions, agents, layout, activeSlug } = useDesk();
+  const { projects, sessions, hiddenSessions, agents, layout, activeSlug, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
+  const { store, threads } = useChats();
+  const explicit = Boolean(tile || thread);
+  const targetSession = [...sessions, ...hiddenSessions].find((s) => s.slug === (tile ?? activeSlug));
+  const targetThread = threads.find((t) => thread
+    ? t.meta.id === thread && !t.meta.tile
+    : t.meta.tile === targetSession?.slug && Boolean(targetSession));
+  const targetPath = thread ? targetThread?.meta.cwd : targetSession?.path;
 
   const tr = useCallback(
     (text: string): string => {
@@ -33,22 +41,20 @@ export function ReviewView() {
     [lang],
   );
 
-  const gitProjects = useMemo(() => projects.filter((p) => p.isGit), [projects]);
-  const [pickedPath, setPickedPath] = useState<string>("");
+  const gitProjects = projects.filter((p) => p.isGit);
+  const scopedProjects = explicit && targetPath
+    ? [{ path: targetPath, name: projects.find((p) => p.path === targetPath)?.name ?? targetPath.split(/[\\/]/).pop() ?? targetPath }]
+    : explicit ? [] : gitProjects;
+  const [pickedPath, setPickedPath] = useState("");
+  const [selectedFile, setSelectedFile] = useState("");
   const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(null);
-
-  const activeSessionProject = useMemo(() => {
-    const active = sessions.find((s) => s.slug === activeSlug);
-    return active && gitProjects.some((p) => p.path === active.path) ? active.path : "";
-  }, [sessions, activeSlug, gitProjects]);
-
-  const projectPath = useMemo(() => {
-    if (pickedPath && gitProjects.some((p) => p.path === pickedPath)) return pickedPath;
-    if (activeSessionProject) return activeSessionProject;
-    return gitProjects[0]?.path ?? "";
-  }, [pickedPath, gitProjects, activeSessionProject]);
+  const projectPath = explicit ? targetPath ?? ""
+    : gitProjects.find((p) => p.path === pickedPath)?.path
+      ?? gitProjects.find((p) => p.path === targetPath)?.path
+      ?? gitProjects[0]?.path ?? "";
 
   useEffect(() => {
+    setSelectedFile("");
     setSelectedPrNumber(null);
   }, [projectPath]);
 
@@ -78,10 +84,26 @@ export function ReviewView() {
     retry: false,
   });
 
+  const activeFile = statusQuery.data?.files.find((f) => f.path === selectedFile) ?? statusQuery.data?.files[0];
+  const newFileDiff = useQuery({
+    queryKey: ["review-diff", projectPath, "untracked", activeFile?.path],
+    queryFn: () => api.reviewUntrackedDiff(projectPath, activeFile!.path),
+    enabled: enabled && Boolean(activeFile?.untracked),
+    refetchInterval: 5_000,
+    retry: false,
+  });
+  const undoQuery = useQuery({
+    queryKey: ["review-undo", projectPath],
+    queryFn: () => api.reviewUndo(projectPath, false),
+    enabled: enabled && !locked,
+    refetchInterval: 5_000,
+    retry: false,
+  });
+
   const commitsQuery = useQuery({
     queryKey: ["review-commits", projectPath],
-    queryFn: () => api.reviewListCommits(projectPath, 40),
-    enabled,
+    queryFn: () => api.reviewGraph(projectPath),
+    enabled, refetchInterval: 5_000,
     retry: false,
   });
 
@@ -115,14 +137,12 @@ export function ReviewView() {
     retry: false,
   });
 
-  const knownAgents = useMemo<Pick<AgentInfo, "id" | "command">[]>(
-    () => [...agents, ...(layout?.agents ?? [])],
-    [agents, layout?.agents],
+  const reviewAgent = findAgentSessionForProject(
+    targetSession ? [targetSession] : [], projectPath, targetSession?.slug ?? null, [...agents, ...(layout?.agents ?? [])],
   );
-
-  const hasProjectSession = useMemo(
-    () => Boolean(projectPath) && sessions.some((s) => s.path === projectPath),
-    [projectPath, sessions],
+  const canSend = !locked && targetPath === projectPath && Boolean(
+    thread ? targetThread?.meta.started
+      : reviewAgent,
   );
 
   const refreshGit = useCallback(
@@ -132,6 +152,7 @@ export function ReviewView() {
         qc.invalidateQueries({ queryKey: ["review-diff", projectPath] }),
         qc.invalidateQueries({ queryKey: ["review-commits", projectPath] }),
         qc.invalidateQueries({ queryKey: ["review-branches", projectPath] }),
+        qc.invalidateQueries({ queryKey: ["review-undo", projectPath] }),
       ]),
     [qc, projectPath],
   );
@@ -145,9 +166,30 @@ export function ReviewView() {
     [qc, projectPath],
   );
 
+  const undo = useCallback(async () => {
+    if (await api.reviewUndo(projectPath, true)) {
+      await refreshGit();
+      toast(tr("Cofnięto operację Git."));
+    }
+  }, [projectPath, refreshGit, toast, tr]);
+
+  useEffect(() => {
+    if (!undoQuery.data || locked || paletteOpen || runOpen || newProjectOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!repoUndoShortcut(event) || document.querySelector('[aria-modal="true"]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void undo().catch((error) => toast(String(error)));
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [locked, newProjectOpen, paletteOpen, runOpen, toast, undo, undoQuery.data]);
+
   const actions = useMemo(
     () => ({
-      pickProject: (path: string) => setPickedPath(path),
+      pickProject: setPickedPath,
+      pickFile: setSelectedFile,
+      undo,
       switchBranch: async (branch: string) => {
         await api.gitSwitch(projectPath, branch);
         await refreshGit();
@@ -161,8 +203,8 @@ export function ReviewView() {
         await api.reviewUnstagePath(projectPath, file);
         await refreshGit();
       },
-      stageHunk: async (file: string, hunk: DiffHunk) => {
-        await api.reviewStageHunk(projectPath, file, hunk);
+      stageHunk: async (file: string, hunk: DiffHunk, line?: number) => {
+        await api.reviewStageHunk(projectPath, file, hunk, line);
         await refreshGit();
       },
       discardPath: async (file: string) => {
@@ -181,17 +223,24 @@ export function ReviewView() {
       },
       selectPr: (prNumber: number) => setSelectedPrNumber(prNumber),
       openExternal: (url: string) => api.openExternal(url).catch(() => {}),
-      sendNotesToAgent: async (text: string): Promise<boolean> => {
-        const target = findAgentSessionForProject(sessions, projectPath, activeSlug, knownAgents);
-        if (!target) {
-          if (hasProjectSession) toast(tr("Brak sesji agenta w tym projekcie"));
-          return false;
+      sendNotesToAgent: async (text: string) => {
+        if (!canSend || !isTauriRuntime()) throw new Error(tr("Brak aktywnego agenta w tej sesji."));
+        const prompt = tr("Popraw poniższe uwagi z przeglądu zmian.") + "\n\n" + text;
+        try {
+          if (targetThread && !targetThread.meta.mirror) {
+            await store.send(targetThread.meta.id, prompt, [], true);
+          } else if (reviewAgent) {
+            await api.mirrorSend(`tile:${reviewAgent.slug}`, prompt, [], projectPath);
+          }
+        } catch (error) {
+          if (["review_chat_unavailable", "mirror_busy", "mirror-unavailable"].some((code) => String(error).includes(code))) {
+            throw new Error(tr("Agent jest niedostępny lub jeszcze odpowiada."));
+          }
+          throw error;
         }
-        await api.typeIntoSession(target.slug, wrapBracketedPaste(text));
-        return true;
       },
     }),
-    [activeSlug, hasProjectSession, knownAgents, projectPath, refreshGit, refreshPrs, sessions, toast, tr],
+    [canSend, projectPath, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
   );
 
   const prsError = useMemo(() => (prsQuery.isError ? parseGhError(prsQuery.error) : null), [prsQuery.isError, prsQuery.error]);
@@ -202,15 +251,18 @@ export function ReviewView() {
 
   return (
     <DcView
+      key={JSON.stringify([projectPath, thread ?? targetSession?.slug])}
       template={template}
       logic={Component}
       props={{
-        projects: gitProjects,
+        projects: scopedProjects,
         projectPath,
         status: statusQuery.data ?? null,
         statusError: statusQuery.isError ? String(statusQuery.error) : "",
         isLoading: statusQuery.isLoading,
-        unstagedDiffs: unstagedDiffQuery.data ?? [],
+        unstagedDiffs: [...(unstagedDiffQuery.data ?? []), ...(activeFile?.untracked && newFileDiff.data ? [newFileDiff.data] : [])],
+        activeDiffError: activeFile?.untracked && newFileDiff.isError ? String(newFileDiff.error) : "",
+        activeDiffLoading: activeFile?.untracked && newFileDiff.isFetching && !newFileDiff.data,
         stagedDiffs: stagedDiffQuery.data ?? [],
         commits: commitsQuery.data ?? [],
         branches: branchesQuery.data ?? [],
@@ -219,7 +271,10 @@ export function ReviewView() {
         checks: checksQuery.data ?? [],
         checksError,
         selectedPrNumber: activePrNumber,
-        hasProjectSession,
+        canSend,
+        canUndo: undoQuery.data ?? false,
+        graphError: commitsQuery.isError ? String(commitsQuery.error) : "",
+        graphLoading: commitsQuery.isPending,
         actions,
         toast,
         tr,

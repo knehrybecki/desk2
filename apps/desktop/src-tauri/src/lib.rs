@@ -2,26 +2,39 @@
 #[macro_use]
 pub mod i18n;
 pub mod accounts;
+pub mod api_bots;
 pub mod agent_browser;
+pub mod agent_catalog;
 pub mod docker;
 pub mod review;
 pub mod agents;
+pub mod agent_calls;
 pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+#[cfg(desk_computer)]
+pub mod computer;
+pub mod chat_mcp;
+mod local_worker;
+mod persistent;
+mod persistent_tools;
 pub mod claude_import;
 pub mod claude_projects;
 pub mod coffee;
+pub mod context_open;
 pub mod conversations;
 pub mod discovery;
 pub mod drag;
 pub mod dropdown;
 pub mod env;
 pub mod git;
+mod gesture_environment;
 pub mod github;
+pub mod guardian;
 pub mod hooks;
 pub mod layout;
+pub mod lenses;
 pub mod lock;
 pub mod mirror;
 #[cfg(target_os = "macos")]
@@ -29,16 +42,31 @@ mod mac_keys;
 pub mod mcp;
 pub mod native;
 pub mod new_project;
+pub mod onboarding;
 #[cfg(target_os = "linux")]
 mod pam;
 pub mod preview;
+pub mod process_guard;
+pub mod file_panel;
+pub mod file_panel_preview;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
 pub mod remote;
+pub mod remote_delivery;
+pub mod remote_hosts;
+pub mod restore;
+pub mod serve;
+pub mod router;
+pub mod routing_runtime;
+mod run_meter;
 mod screen;
 pub mod servers;
+pub mod server_activity;
+mod skills_probe;
 pub mod state_watch;
+mod tiles;
+pub mod temp_chat;
 pub mod tmux;
 pub mod wg_tunnel;
 mod window_place;
@@ -46,7 +74,9 @@ pub mod update;
 pub mod usage;
 #[cfg(feature = "voice")]
 mod voice;
+pub mod manager;
 pub mod orchestrator;
+mod owner;
 pub mod workflow;
 
 use std::path::{Path, PathBuf};
@@ -63,10 +93,10 @@ pub struct AppCoffee(pub coffee::Coffee);
 #[derive(Default)]
 struct DockerLogs(Mutex<(u32, std::collections::HashMap<u32, docker::LogStream>)>);
 
-struct App {
-    sessions: backend::Backend,
+pub(crate) struct App {
+    pub(crate) sessions: backend::Backend,
     hooks: hooks::HookFiles,
-    layout_path: PathBuf,
+    pub(crate) layout_path: PathBuf,
     /// Claude's `$VISUAL` wrapper for Ctrl+G (prompt_ai.rs); None if not written.
     prompt_editor: Option<PathBuf>,
     /// tmux's right-click menu is on (Options); see `Tmux::reload_config`.
@@ -74,7 +104,7 @@ struct App {
     /// Remember main window monitor, position and size (Options).
     win_place: AtomicBool,
     /// Serializes open_session checks and spawns so concurrent Run launches get distinct instances.
-    open_lock: Mutex<()>,
+    open_lock: Mutex<tiles::Tiles>,
     /// Live keyboard bindings used by the macOS Cmd+Q / Cmd+Shift+Q event monitor.
     #[cfg(target_os = "macos")]
     mac_keys_map: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
@@ -85,9 +115,11 @@ struct App {
 #[serde(rename_all = "camelCase")]
 struct Bootstrap {
     layout: layout::Layout,
-    sessions: Vec<tmux::SessionInfo>,
+    sessions: Vec<tiles::Tile>,
     states: Vec<hooks::SessionState>,
     home: String,
+    /// First word of the local macOS account's full name, never an agent identity.
+    owner_first_name: Option<String>,
     /// Where "new project" suggests creating folders until one is chosen.
     projects_dir: String,
     /// Sessions outlive desk (tmux); false on Windows, where they end with it.
@@ -109,19 +141,26 @@ struct Bootstrap {
 struct TileInfo {
     path: String,
     branch: Option<String>,
+    dirty_count: Option<u32>,
 }
 
 #[tauri::command]
-fn bootstrap(app: State<App>) -> Bootstrap {
+fn changelog_text() -> &'static str {
+    include_str!("../../../../CHANGELOG.md")
+}
+
+#[tauri::command]
+fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
     let layout = layout::load(&app.layout_path);
     i18n::set(&layout.language);
     Bootstrap {
         layout,
-        sessions: accounts::session_accounts(&env::support_dir(), app.sessions.list()),
+        sessions: app.tiles(&chats),
         persistent: app.sessions.persistent(),
         tmux_missing: app.sessions.tmux_missing(),
         states: state_watch::read_all(&app.hooks.state_dir),
         home: env::home().display().to_string(),
+        owner_first_name: owner::first_name(),
         projects_dir: new_project::default_parent(&env::home())
             .display()
             .to_string(),
@@ -130,6 +169,37 @@ fn bootstrap(app: State<App>) -> Bootstrap {
         support_dir: env::support_dir().display().to_string(),
         tmux_socket: env::tmux_socket().to_string(),
     }
+}
+
+#[tauri::command]
+fn onboarding_status(app: State<App>, remote: State<remote::RemoteState>, lock: State<lock::Lock>) -> Result<onboarding::Snapshot, String> {
+    if lock.is_locked() { return Err("Desk is locked".into()); }
+    onboarding::snapshot(&env::support_dir(), &env::home(), &onboarding::read_layout(&app.layout_path)?, !remote.devices().is_empty())
+}
+
+#[tauri::command]
+fn onboarding_mark_shown(lock: State<lock::Lock>) -> Result<onboarding::Settings, String> {
+    if lock.is_locked() { return Err("Desk is locked".into()); }
+    onboarding::mark_shown(&env::support_dir())
+}
+
+#[tauri::command]
+fn onboarding_save(app: State<App>, lock: State<lock::Lock>, remote: State<remote::RemoteState>, patch: onboarding::Patch) -> Result<onboarding::Settings, String> {
+    if lock.is_locked() { return Err("Desk is locked".into()); }
+    let agents = agents::list(&onboarding::read_layout(&app.layout_path)?.agents);
+    onboarding::save(&env::support_dir(), &app.layout_path, patch, &agents, !remote.devices().is_empty())
+}
+
+#[tauri::command]
+fn onboarding_import_legacy(app: State<App>, lock: State<lock::Lock>) -> Result<onboarding::Settings, String> {
+    if lock.is_locked() { return Err("Desk is locked".into()); }
+    onboarding::import_legacy(&env::support_dir(), &app.layout_path)
+}
+
+#[tauri::command]
+fn onboarding_open_permission(lock: State<lock::Lock>, permission: onboarding::permissions::Permission) -> Result<(), String> {
+    if lock.is_locked() { return Err("Desk is locked".into()); }
+    onboarding::permissions::open(permission)
 }
 
 /// Phone approvals for tmux Claude sessions. The PermissionRequest hook (see
@@ -333,6 +403,7 @@ impl remote::Bridge for AppBridge {
         incoming_id: Option<&str>,
     ) -> Result<remote::StartedCall, String> {
         use chat::{Agent, ChatEvent, Chats, Config, Permission};
+        if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) { return agent_calls::answer(&self.app, id); }
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
@@ -368,6 +439,7 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read)?,
                 agent: Agent::Claude,
                 program,
                 cwd: cwd.clone(),
@@ -375,6 +447,7 @@ impl remote::Bridge for AppBridge {
                 effort: None,
                 permission,
                 env: env_vars,
+                disabled_mcp:vec![], mcp: Default::default(), acp: None,
             },
             move |event| match event {
                 ChatEvent::TextDelta { text } => sink.push(&text),
@@ -416,6 +489,7 @@ impl remote::Bridge for AppBridge {
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
+        if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text); }
         let waiter = self.call_waiter(call_id)?;
         let chats = self.app.state::<chat::Chats>();
         let turn = if text.trim().is_empty() {
@@ -448,6 +522,7 @@ impl remote::Bridge for AppBridge {
     }
 
     fn call_end(&self, call_id: &str) {
+        if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
         self.app.state::<chat::Chats>().close(call_id);
     }
@@ -457,6 +532,7 @@ impl remote::Bridge for AppBridge {
     }
 
     fn decline_pending_call(&self, id: &str) -> bool {
+        if agent_calls::is_call(&self.app, id) { return agent_calls::finish(&self.app, id, "declined").is_ok(); }
         let taken = self
             .app
             .state::<remote::PendingCalls>()
@@ -529,6 +605,145 @@ async fn set_remote_settings(
     r.set_settings(settings).await
 }
 
+
+#[tauri::command(async)]
+fn remote_push_settings(r: State<remote::RemoteState>, lock: State<lock::Lock>) -> Result<remote_delivery::View, String> {
+    unlocked(&lock)?; Ok(r.push().view())
+}
+#[tauri::command(async)]
+fn remote_set_push_settings(r: State<remote::RemoteState>, lock: State<lock::Lock>, settings: remote_delivery::SettingsInput) -> Result<(), String> {
+    unlocked(&lock)?; r.push().settings(settings)
+}
+#[tauri::command(async)]
+fn remote_set_push_device(r: State<remote::RemoteState>, lock: State<lock::Lock>, node_id: String, enabled: bool) -> Result<(), String> {
+    unlocked(&lock)?; r.set_push_device(&node_id, enabled)
+}
+#[tauri::command(async)]
+fn remote_set_push_channel(r: State<remote::RemoteState>, lock: State<lock::Lock>, channel: remote_delivery::ChannelInput) -> Result<(), String> {
+    unlocked(&lock)?; r.push().channel(channel)
+}
+#[tauri::command(async)]
+fn remote_test_push(r: State<remote::RemoteState>, lock: State<lock::Lock>) -> Result<remote_delivery::Delivery, String> {
+    unlocked(&lock)?;
+    r.push().send(&format!("test:{:032x}",rand::random::<u128>()),remote_delivery::EventKind::Finished,remote::now())?;
+    r.poll_push(&remote_delivery::HttpSender)
+}
+#[tauri::command(async)]
+fn remote_tailscale_status(lock: State<lock::Lock>) -> Result<remote_hosts::Tailscale, String> {
+    unlocked(&lock)?; remote_hosts::tailscale_status()
+}
+#[tauri::command(async)]
+fn remote_add_host(lock: State<lock::Lock>, host: servers::ServerHost) -> Result<servers::ServerInventory, String> {
+    unlocked(&lock)?;
+    let inv=remote_hosts::upsert(load_servers_inventory()?,host)?;
+    servers::save_inventory(&servers_inventory_path(),&inv)?;
+    Ok(inv)
+}
+#[tauri::command(async)]
+fn remote_remove_host(lock: State<lock::Lock>, alias: String) -> Result<servers::ServerInventory, String> {
+    unlocked(&lock)?; let mut inv=load_servers_inventory()?;
+    inv.hosts.retain(|h|h.alias!=alias);
+    servers::save_inventory(&servers_inventory_path(),&inv)?;
+    Ok(inv)
+}
+#[tauri::command(async)]
+fn remote_test_host(lock: State<lock::Lock>, alias: String) -> Result<remote_hosts::Check, String> {
+    unlocked(&lock)?; let inv=load_servers_inventory()?;
+    let host=inv.hosts.iter().find(|h|h.alias==alias).ok_or("Nie znaleziono hosta.")?;
+    remote_hosts::check(host)
+}
+#[tauri::command(async)]
+fn remote_ssh_command(lock: State<lock::Lock>, alias: String) -> Result<String, String> {
+    unlocked(&lock)?; let inv=load_servers_inventory()?;
+    let host=inv.hosts.iter().find(|h|h.alias==alias).ok_or("Nie znaleziono hosta.")?;
+    remote_hosts::terminal_command(host)
+}
+
+// ---- "Dodaj serwer": Desk session server over the owner's own SSH ----
+#[derive(Default)]
+struct ServeTunnels(std::sync::Mutex<std::collections::HashMap<String, serve::Tunnel>>);
+fn serve_store() -> serve::Store {
+    serve::Store::new(&env::support_dir())
+}
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServeProbe { user: String, host: String, port: u16, key_type: String, fingerprint: String }
+#[tauri::command(async)]
+fn serve_hosts(lock: State<lock::Lock>) -> Result<Vec<serve::HostView>, String> {
+    unlocked(&lock)?; Ok(serve_store().view())
+}
+/// Step 1: read the host key so the owner can compare the fingerprint. Nothing is saved.
+#[tauri::command(async)]
+fn serve_probe(lock: State<lock::Lock>, target: String) -> Result<ServeProbe, String> {
+    unlocked(&lock)?;
+    let (user, host, port) = serve::parse_target(&target)?;
+    let key = serve::probe(&user, &host, port)?;
+    Ok(ServeProbe { user, host, port, key_type: key.key_type, fingerprint: key.fingerprint })
+}
+/// Step 2: pin the confirmed key, install, start. A key that changed between
+/// the two steps, or any failed step, leaves nothing behind.
+#[tauri::command(async)]
+fn serve_add(lock: State<lock::Lock>, target: String, fingerprint: String) -> Result<Vec<serve::HostView>, String> {
+    unlocked(&lock)?;
+    let (user, host, port) = serve::parse_target(&target)?;
+    let key = serve::probe(&user, &host, port)?;
+    if key.fingerprint != fingerprint {
+        return Err("HOST_KEY_CHANGED: UWAGA: klucz serwera zmienił się między podglądem a dodaniem. Nic nie zapisano.".into());
+    }
+    let store = serve_store();
+    let alias = format!("{user}@{host}{}", if port == 22 { String::new() } else { format!(":{port}") });
+    let entry = serve::ServeHost { alias: alias.clone(), user, host, port, dir: serve::DEFAULT_DIR.into(), key, version: None };
+    store.add(&entry)?;
+    let done = serve::install(&serve::ssh_transport(&store), &entry, &serve::artifact_dirs());
+    match done {
+        Ok(i) => { store.set_token(&alias, &i.token, &i.version)?; Ok(store.view()) }
+        Err(e) => { let _ = store.forget(&alias); Err(e) }
+    }
+}
+#[tauri::command(async)]
+fn serve_update(lock: State<lock::Lock>, alias: String) -> Result<Vec<serve::HostView>, String> {
+    unlocked(&lock)?;
+    let store = serve_store(); let host = store.host(&alias)?;
+    let i = serve::install(&serve::ssh_transport(&store), &host, &serve::artifact_dirs())?;
+    store.set_token(&alias, &i.token, &i.version)?;
+    Ok(store.view())
+}
+#[tauri::command(async)]
+fn serve_remove(lock: State<lock::Lock>, tunnels: State<ServeTunnels>, alias: String, kill_sessions: bool) -> Result<Vec<serve::HostView>, String> {
+    unlocked(&lock)?;
+    let store = serve_store(); let host = store.host(&alias)?;
+    tunnels.0.lock().map_err(|_| "lock")?.remove(&alias);
+    serve::remove(&serve::ssh_transport(&store), &host, kill_sessions)?;
+    store.forget(&alias)?;
+    Ok(store.view())
+}
+#[tauri::command(async)]
+fn serve_sessions(lock: State<lock::Lock>, alias: String) -> Result<Vec<serve::RemoteSession>, String> {
+    unlocked(&lock)?;
+    let store = serve_store(); serve::sessions(&serve::ssh_transport(&store), &store.host(&alias)?)
+}
+#[tauri::command(async)]
+fn serve_new_session(lock: State<lock::Lock>, alias: String, name: String, cwd: Option<String>) -> Result<(), String> {
+    unlocked(&lock)?;
+    let store = serve_store(); serve::new_session(&serve::ssh_transport(&store), &store.host(&alias)?, &name, cwd.as_deref())
+}
+#[tauri::command(async)]
+fn serve_attach_command(lock: State<lock::Lock>, alias: String, session: String) -> Result<String, String> {
+    unlocked(&lock)?;
+    let store = serve_store(); serve::attach_command(&store.host(&alias)?, &store.known_hosts(), &session)
+}
+/// Opens a pinned SSH tunnel to the server and the browser page on it.
+#[tauri::command(async)]
+fn serve_open_web(lock: State<lock::Lock>, tunnels: State<ServeTunnels>, alias: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    let store = serve_store(); let host = store.host(&alias)?;
+    let token = store.token(&alias).ok_or("Brak tokenu serwera. Zaktualizuj serwer.")?;
+    let tunnel = serve::open_tunnel(&serve::ssh_transport(&store), &store, &host)?;
+    let url = serve::web_url(tunnel.local_port, &token);
+    tunnels.0.lock().map_err(|_| "lock")?.insert(alias, tunnel);
+    preview::open_external(&url, "auto")
+}
+
 #[tauri::command]
 fn cloudflared_status(r: State<remote::RemoteState>) -> remote::TunnelStatus {
     r.tunnel_status()
@@ -544,9 +759,23 @@ fn cloudflared_stop(r: State<remote::RemoteState>) -> remote::TunnelStatus {
     r.tunnel_stop()
 }
 
-#[tauri::command]
-fn list_sessions(app: State<App>) -> Vec<tmux::SessionInfo> {
-    accounts::session_accounts(&env::support_dir(), app.sessions.list())
+impl App {
+    fn owners(&self) -> std::sync::MutexGuard<'_, tiles::Tiles> {
+        self.open_lock.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn terminals(&self) -> Vec<tmux::SessionInfo> {
+        accounts::session_accounts(&env::support_dir(), self.sessions.list())
+    }
+
+    fn tiles(&self, chats: &chat::Chats) -> Vec<tiles::Tile> {
+        self.owners().list(self.terminals(), &self.hooks.state_dir, chats)
+    }
+}
+
+#[tauri::command(async)]
+fn list_sessions(app: State<App>, chats: State<chat::Chats>) -> Vec<tiles::Tile> {
+    app.tiles(&chats)
 }
 
 /// The ⏻ button or its shortcut (Options), after the page asked: ⌘Q closes a
@@ -569,7 +798,7 @@ fn recent_conversations(path: String, saved: Vec<String>) -> Vec<conversations::
 
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
 #[allow(clippy::too_many_arguments)]
-fn open_session_inner(
+pub(crate) fn open_session_inner(
     handle: &AppHandle,
     path: String,
     agent: String,
@@ -578,6 +807,24 @@ fn open_session_inner(
     resume: Option<String>,
     restore: bool,
     account: Option<String>,
+    nesting_depth: u32,
+    view: tiles::View,
+) -> Result<String, String> {
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn open_session_selected(
+    handle: &AppHandle,
+    path: String,
+    agent: String,
+    instance: u32,
+    command: Option<String>,
+    resume: Option<String>,
+    restore: bool,
+    account: Option<String>,
+    nesting_depth: u32,
+    _view: tiles::View,
+    model:Option<String>,effort:Option<String>,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
     unlocked(&lock)?;
@@ -586,13 +833,14 @@ fn open_session_inner(
     if !dir.is_dir() {
         return Err(format!("folder does not exist: {path}"));
     }
+    let saved_layout = layout::load(&app.layout_path);
     // Resolve the effective account (rejecting unknown explicit IDs) before
     // matching existing sessions so account B never reuses account A's login.
-    let account = accounts::session_choice(&layout::load(&app.layout_path), &path, &agent, instance, account);
+    let account = accounts::session_choice(&saved_layout, &path, &agent, instance, account);
     let (effective_account, acct_env) =
         accounts::resolve_env(&env::support_dir(), &env::home(), &agent, account.as_deref())?;
     let account_tag = effective_account.as_deref().unwrap_or_default();
-    let _open_guard = app.open_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut owners = app.owners();
     let (instance, slug) = if agent == RUN_AGENT {
         // Validate the command first so invalid targets always fail even if an instance exists.
         let command_str = command.as_deref().unwrap_or_default();
@@ -615,7 +863,8 @@ fn open_session_inner(
         (chosen, slug)
     } else {
         let slug = tmux::session_slug_for_account(dir, &agent, instance, effective_account.as_deref());
-        let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+        let mut live = app.terminals();
+        live.extend(owners.chats.values().map(|t| t.info.clone()));
         if let Some(s) = tmux::existing_session(&live, &path, &agent, instance, &slug, account_tag) {
             return Ok(s.slug.clone());
         }
@@ -644,14 +893,63 @@ fn open_session_inner(
     } else if let Some(command) = agents::restore_command(&agent, resume.as_deref())? {
         command
     } else {
-        let custom = layout::load(&app.layout_path).agents;
-        agents::command_for(&agent, &custom).ok_or_else(|| format!("unknown agent: {agent}"))?
+        agents::command_for(&agent, &saved_layout.agents)
+            .ok_or_else(|| format!("unknown agent: {agent}"))?
     };
-    if app.sessions.has(&slug) {
+    let command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    if owners.chats.contains_key(&slug) || app.sessions.has(&slug) {
         return Err(format!(
             "tmux session {slug} already belongs to another folder"
         ));
     }
+    let info = tmux::SessionInfo {
+        slug: slug.clone(), path, agent, instance, account: account_tag.to_string(),
+    };
+    if let Some(id) = &resume {
+        let chats = handle.state::<chat::Chats>();
+        if chats.owns_session(id) || owners.list(app.terminals(), &app.hooks.state_dir, &chats)
+            .iter().any(|tile| tile.session_id.as_ref() == Some(id))
+        {
+            return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
+        }
+    }
+    unlocked(&lock)?;
+    owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
+        if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
+            tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
+        }
+        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, &saved_layout.perm_default)
+    })?;
+    Ok(slug)
+}
+
+fn start_terminal(
+    handle: &AppHandle,
+    app: &App,
+    info: &tmux::SessionInfo,
+    mut command: String,
+    acct_env: &[(String, String)],
+    nesting_depth: u32,
+    perm_default: &str,
+) -> Result<(), String> {
+    let tmux::SessionInfo { slug, path, agent, instance, account } = info;
+    let account_tag = account.as_str();
+    let dir = Path::new(path);
+    if agent == "codex" {
+        // Fresh interactive threads choose their own ids. Record the id
+        // reported by this terminal, even after the user runs /new.
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let notify = format!("notify={}", serde_json::json!([exe, "--desk-thread"]));
+        let arg = if cfg!(windows) { agents::ps_quote(&notify) } else { tmux::shell_quote(&notify) };
+        command.push_str(&format!(" -c {arg}"));
+    } else if agent == "gemini" && command == "gemini" {
+        let id = tiles::new_session_id();
+        tiles::remember(&app.hooks.state_dir, slug, Some(&id))?;
+        command.push_str(&format!(" --session-id {id}"));
+    }
+    // Desk's default permission mode (Options), as each agent's own flags and environment (agent catalog).
+    let (with_flags, permission_env) = agents::with_permission(agent, &command, perm_default);
+    command = with_flags;
     let env = [
         ("DESK_SLUG", slug.clone()),
         ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
@@ -668,7 +966,8 @@ fn open_session_inner(
     ];
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    unlocked(&lock)?;
+    env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    unlocked(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
         let support = env::support_dir();
@@ -677,13 +976,13 @@ fn open_session_inner(
         // chosen default account, not every additional account on this machine.
         let browser_servers = if mcp::REGISTERED_AGENTS.contains(&agent.as_str())
             && (account_tag == format!("{agent}-default") || accounts::list(&support, &home).iter()
-                .any(|a| a.agent == agent && a.id == account_tag && a.is_default))
+                .any(|a| a.agent == *agent && a.id == account_tag && a.is_default))
         {
             agent_browser::tile_mcp_specs(&support)
         } else {
             Vec::new()
         };
-        match mcp.0.register_tile_session(&slug, &agent, &path, &home, &acct_env, &browser_servers) {
+        match mcp.0.register_tile_session_at_depth(&slug, &agent, &path, &home, &acct_env, &browser_servers, nesting_depth) {
             Ok(reg) => reg,
             Err(e) => {
                 eprintln!("mcp: failed to register session {slug} ({agent}): {e}");
@@ -702,26 +1001,58 @@ fn open_session_inner(
     }
 
     if let Err(e) = app.sessions.start(
-        &slug,
+        slug,
         dir,
-        &agent,
+        agent,
         &command,
         &app.hooks.settings,
         claude_mcp_cfg,
         &env,
-        instance,
+        *instance,
         account_tag,
     ) {
         if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
-            mcp.0.unregister_session(&slug);
+            mcp.0.unregister_session(slug);
         }
         return Err(e);
     }
-    Ok(slug)
+    Ok(())
 }
 
-/// Ensure the tmux session for project + agent + sub-session exists; returns its slug.
-#[tauri::command]
+#[tauri::command(async)]
+fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(), String> {
+    let lock = handle.state::<lock::Lock>();
+    let app = handle.state::<App>();
+    let mut owners = app.owners();
+    unlocked(&lock)?;
+    let state = &app.hooks.state_dir;
+    if owners.chats.contains_key(&slug) {
+        if view == tiles::View::Chat { return Ok(()); }
+        if app.sessions.has(&slug) { return Err("Terminal already running".into()); }
+        let chats = handle.state::<chat::Chats>();
+        owners.to_terminal(&slug, &chats, state, |info, command| {
+            let account = (!info.account.is_empty()).then_some(info.account.as_str());
+            let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
+            start_terminal(&handle, &app, info, command.into(), &env, 0, &layout::load(&app.layout_path).perm_default)
+        })
+    } else {
+        let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
+        // For mirrors the PTY stays live and the frontend chooses the view.
+        if view == tiles::View::Term || matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "agy" | "antigravity") {
+            return Ok(());
+        }
+        owners.to_chat(info, state, || {
+            app.sessions.stop_for_chat(&slug)?;
+            if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
+                mcp.0.unregister_session(&slug);
+            }
+            Ok(())
+        })
+    }
+}
+
+/// Launch the terminal shared by both tile views.
+#[tauri::command(async)]
 fn open_session(
     handle: AppHandle,
     lock: State<lock::Lock>,
@@ -732,9 +1063,11 @@ fn open_session(
     resume: Option<String>,
     restore: bool,
     account: Option<String>,
+    view: Option<tiles::View>,
+    model:Option<String>,effort:Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
-    open_session_inner(&handle, path, agent, instance, command, resume, restore, account)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort)
 }
 
 /// The server of the VPN config saved for prompt rewriting (never the key).
@@ -802,12 +1135,75 @@ fn kill_session(
     slug: String,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    app.sessions.kill(&slug)?;
+    let mut owners = app.owners();
+    if owners.chats.remove(&slug).is_some() {
+        handle.state::<chat::Chats>().close(&format!("tile:{slug}"));
+    } else {
+        app.sessions.kill(&slug)?;
+    }
+    let _ = tiles::remember(&app.hooks.state_dir, &slug, None);
+    // Closed by the human: never restored after a restart.
+    if let Some(saver) = handle.try_state::<restore::Saver>() {
+        saver.forget(&slug);
+    }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.unregister_session(&slug);
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     Ok(())
+}
+
+/// Save the screen and exact conversation of every live tmux session.
+fn save_restore_snapshots(handle: &AppHandle, prune: bool) {
+    let (Some(app), Some(saver)) = (handle.try_state::<App>(), handle.try_state::<restore::Saver>()) else {
+        return;
+    };
+    let backend::Backend::Tmux { tmux, .. } = &app.sessions else {
+        return;
+    };
+    let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+    saver.tick(
+        &live,
+        restore::now(),
+        prune,
+        |s| tmux.capture(&s.slug, restore::SCREEN_LINES).ok(),
+        |s| match s.agent.as_str() {
+            "claude" => hooks::last_conversation(&app.hooks.state_dir, &s.slug),
+            "codex" => restore::codex_thread(&restore::open_files(tmux.pane_pid(&s.slug)?)),
+            _ => None,
+        },
+    );
+}
+
+/// Saved sessions a restart took, waiting paused until the human resumes them.
+#[tauri::command(async)]
+fn restore_pending(app: State<App>, saver: State<restore::Saver>) -> Vec<restore::Pending> {
+    let live = accounts::session_accounts(&env::support_dir(), app.sessions.list());
+    restore::pending(&saver.store().load_all(), &live)
+}
+
+/// The saved screen and scrollback of one paused session.
+#[tauri::command(async)]
+fn restore_screen(saver: State<restore::Saver>, slug: String) -> Option<String> {
+    saver.store().load(&slug).map(|s| s.screen)
+}
+
+/// "Wznów": start the saved agent again in its folder, on its exact saved
+/// conversation. A session already live for it is reattached, not duplicated.
+#[tauri::command(async)]
+fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
+    let saver = handle.state::<restore::Saver>();
+    let snap = saver.store().load(&slug).ok_or_else(|| format!("no saved session {slug}"))?;
+    let account = (!snap.account.is_empty()).then(|| snap.account.clone());
+    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, false, account, 0, tiles::View::Term)?;
+    saver.forget(&slug);
+    Ok(opened)
+}
+
+/// Drop a paused session the human does not want back.
+#[tauri::command]
+fn restore_discard(saver: State<restore::Saver>, slug: String) {
+    saver.forget(&slug);
 }
 
 #[tauri::command]
@@ -820,6 +1216,11 @@ fn pty_attach(
     on_data: Channel<Response>,
 ) -> Result<u32, String> {
     app.sessions.attach(handle, &slug, cols, rows, on_data)
+}
+
+#[tauri::command(async)]
+fn pty_capture_restore(app: State<App>, slug: String) -> Result<tmux::PaneRestore, String> {
+    app.sessions.capture_restore(&slug)
 }
 
 #[tauri::command(async)]
@@ -838,6 +1239,9 @@ fn pty_write(
 #[tauri::command]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     lock.lock(&handle)?;
+    if handle.try_state::<computer::Controller>().is_some_and(|c| c.status().enabled) {
+        computer::computer_pause(handle.clone());
+    }
     #[cfg(feature = "voice")]
     voice::cancel(&handle);
     Ok(())
@@ -901,6 +1305,71 @@ async fn usage(app: State<'_, App>, agents: Vec<String>) -> Result<Vec<usage::Us
 }
 
 #[tauri::command]
+fn routing_get(lock: State<lock::Lock>) -> Result<router::Store, String> {
+    unlocked(&lock)?; router::load(&env::support_dir())
+}
+#[tauri::command]
+fn routing_save(lock: State<lock::Lock>, rules: Vec<router::Rule>) -> Result<(), String> {
+    unlocked(&lock)?; router::set_rules(&env::support_dir(), rules)
+}
+/// Resolve only: the launcher/chat still owns human launch and permission gates.
+#[tauri::command(async)]
+async fn routing_resolve(
+    lock: State<'_, lock::Lock>,
+    agent: String,
+    model: String,
+    effort: String,
+    account_id: String,
+    prompt: String,
+    profile: Option<router::Profile>,
+    excluded: Option<Vec<String>>,
+    candidates: Option<Vec<String>>,
+    permission: Option<chat::Permission>,
+    unscoped: Option<bool>,
+    has_images: Option<bool>,
+) -> Result<router::Decision, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let av = if agent != router::AUTO {
+            router::Availability::default()
+        } else if permission.is_none() && unscoped.is_none() && candidates.is_none() {
+            routing_runtime::current_availability(&[])
+        } else {
+            let mut allowed = if unscoped == Some(true) {
+                vec!["claude"]
+            } else if permission.is_some_and(|p| p != chat::Permission::Ask) {
+                vec!["claude", "codex"]
+            } else {
+                vec!["claude", "codex", "gemini", "agy", "opencode"]
+            };
+            if let Some(candidates) = &candidates {
+                allowed.retain(|id| candidates.iter().any(|candidate| candidate == id));
+            }
+            if allowed.contains(&"opencode") {
+                let supported = agents::which("opencode")
+                    .and_then(|path| routing_runtime::capture(&path, &["--version"], std::time::Duration::from_secs(3)))
+                    .is_some_and(|version| chat::opencode_version_supported(&version));
+                if !supported { allowed.retain(|id| *id != "opencode"); }
+            }
+            if allowed.is_empty() { router::Availability::default() }
+            else { routing_runtime::current_availability(&allowed) }
+        };
+        let mut profile = profile.unwrap_or_else(|| router::profile_from_prompt(&prompt));
+        profile.needs_vision |= has_images.unwrap_or(false);
+        routing_runtime::choose(&env::support_dir(), "session", &agent, &model, &effort, &account_id, &profile, &av, &excluded.unwrap_or_default())
+    }).await.map_err(|e| e.to_string())?
+}
+#[tauri::command(async)]
+async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::AppAutomations>, o: State<'_, orchestrator::AppOrchestrator>) -> Result<routing_runtime::RuntimeStatus, String> {
+    unlocked(&lock)?;
+    let bots = a.0.list().iter().filter(|b| a.0.runs(&b.id).iter().any(|r| r.status == automations::RunStatus::Running)).count();
+    let workflows = o.0.list()?.iter().flat_map(|w| &w.workflow.nodes).filter(|n| n.status == workflow::NodeStatus::Running).count();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut status = routing_runtime::status(); status.active_background = bots + workflows; status
+    }).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn accounts_list() -> Vec<accounts::Account> {
     accounts::list(&env::support_dir(), &env::home())
 }
@@ -918,7 +1387,9 @@ async fn prepare_account_switch(
 ) -> Result<Option<String>, String> {
     unlocked(&lock)?;
     let support = env::support_dir();
-    if !accounts::session_accounts(&support, app.sessions.list()).iter().any(|s| {
+    let mut live = app.terminals();
+    live.extend(app.owners().chats.values().map(|tile| tile.info.clone()));
+    if !live.iter().any(|s| {
         s.agent == "claude" && s.path == path
             && (s.account == from_account || (s.account.is_empty() && from_account == "claude-default"))
     }) {
@@ -965,6 +1436,46 @@ fn skills_mcp_sync(extra_projects: Vec<String>) -> Result<accounts::SyncReport, 
     accounts::sync_shared(&env::support_dir(), &env::home(), &extra_projects)
 }
 
+#[tauri::command(async)]
+async fn account_api_add(lock: State<'_, lock::Lock>, provider: String, name: String, secret: String, model: Option<String>) -> Result<accounts::Account, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::api_keys::add(
+        &env::support_dir(), &env::home(), &provider, &name, &secret, model.as_deref()
+    )).await.map_err(|_| "Nie udało się dodać konta API.".to_string())?
+}
+#[tauri::command]
+fn account_usage_history(lock: State<'_, lock::Lock>) -> Result<Vec<usage::history::Sample>, String> {
+    unlocked(&lock)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    usage::history::read(&env::support_dir(), now)
+}
+#[tauri::command(async)]
+async fn skills_hub_load(lock: State<'_, lock::Lock>, extra_projects: Vec<String>) -> Result<accounts::skills_hub::Inventory, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::load(&env::support_dir(), &env::home(), &extra_projects))
+        .await.map_err(|_| "Nie udało się odczytać skilli.".to_string())?
+}
+#[tauri::command(async)]
+async fn skills_hub_toggle(lock: State<'_, lock::Lock>, extra_projects: Vec<String>, kind: String, id: String, agent: String, enabled: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::toggle(&env::support_dir(), &env::home(), &extra_projects, &kind, &id, &agent, enabled))
+        .await.map_err(|_| "Nie udało się zapisać ustawienia.".to_string())?
+}
+#[tauri::command(async)]
+async fn skills_hub_add(lock: State<'_, lock::Lock>, extra_projects: Vec<String>, input: accounts::skills_hub::AddInput) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::add(&env::support_dir(), &env::home(), &extra_projects, input))
+        .await.map_err(|_| "Nie udało się dodać serwera MCP.".to_string())?
+}
+#[tauri::command(async)]
+async fn skills_hub_test(lock: State<'_, lock::Lock>, extra_projects: Vec<String>, id: String) -> Result<skills_probe::ResultInfo, String> {
+    unlocked(&lock)?;
+    let config = tauri::async_runtime::spawn_blocking(move || accounts::skills_hub::test_config(&env::support_dir(), &env::home(), &extra_projects, &id))
+        .await.map_err(|_| "Nie udało się odczytać serwera MCP.".to_string())??;
+    unlocked(&lock)?;
+    skills_probe::probe(config).await
+}
+
 /// Folder for plain conversations (⌘R) that belong to no project.
 #[tauri::command]
 fn chat_dir() -> Result<String, String> {
@@ -972,17 +1483,25 @@ fn chat_dir() -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     // Claude reads this as the folder's instructions; yours to edit, never overwritten.
     let md = dir.join("CLAUDE.md");
-    if !md.exists() {
+    let existing = std::fs::read_to_string(&md).unwrap_or_default();
+    const OLD_CHAT_MD: &str = "# Rozmowa\n\nTo nie jest projekt, tylko zwykła rozmowa, jak w czacie. Rozmawiamy o czymkolwiek.\nOdpowiadaj wprost i zwięźle. Nie przeglądaj tego folderu, nie twórz plików i nie\nuruchamiaj poleceń, chyba że wyraźnie o to poproszę.\n";
+    if !md.exists() || existing == OLD_CHAT_MD {
         std::fs::write(&md, CHAT_MD).map_err(|e| e.to_string())?;
     }
     Ok(dir.display().to_string())
 }
 
-const CHAT_MD: &str = "# Rozmowa
+pub(crate) const CHAT_MD: &str = "# Rozmowa
 
 To nie jest projekt, tylko zwykła rozmowa, jak w czacie. Rozmawiamy o czymkolwiek.
 Odpowiadaj wprost i zwięźle. Nie przeglądaj tego folderu, nie twórz plików i nie
 uruchamiaj poleceń, chyba że wyraźnie o to poproszę.
+
+Masz serwer MCP „desk”: widzisz projekty, sesje, czekające zgody i limity
+(`desk_state`, `list_projects`, `list_sessions`). Gdy właściciel mówi, żeby
+założyć projekt i przejść z rozmową, wywołaj `create_project`, potem
+`handoff_conversation` ze streszczeniem i ostatnimi wiadomościami. Desk sam
+przełączy widok. `focus_session` przełącza na istniejącą sesję.
 ";
 
 #[tauri::command]
@@ -1023,14 +1542,17 @@ struct BotListItem {
 }
 
 #[tauri::command]
-fn automations_list(a: State<automations::AppAutomations>) -> Vec<BotListItem> {
-    a.0.list()
+fn automations_list(a: State<automations::AppAutomations>) -> Result<Vec<BotListItem>, String> {
+    if let Some(error) = a.0.init_error() {
+        return Err(format!("Nie można odczytać zapisanych botów: {error}"));
+    }
+    Ok(a.0.list()
         .into_iter()
         .map(|bot| {
             let webhook_url = a.0.webhook_url(&bot.id);
             BotListItem { bot, webhook_url }
         })
-        .collect()
+        .collect())
 }
 
 #[tauri::command]
@@ -1133,6 +1655,34 @@ fn automations_webhook(
 }
 
 #[tauri::command]
+fn automations_channels(lock: State<lock::Lock>) -> Result<automations::channels::Status, String> {
+    lock.require_unlocked()?;
+    automations::channels::status(&env::support_dir())
+}
+
+#[tauri::command]
+async fn automations_channels_save(
+    lock: State<'_, lock::Lock>, input: automations::channels::Input,
+) -> Result<automations::channels::Status, String> {
+    lock.require_unlocked()?;
+    let support = env::support_dir();
+    tauri::async_runtime::spawn_blocking(move || automations::channels::save(
+        &support, &automations::channels::SystemVault, input,
+    )).await.map_err(|_| "Nie można zapisać ustawień kanałów.".to_string())?
+}
+
+#[tauri::command]
+async fn automations_test_email(lock: State<'_, lock::Lock>, to: String) -> Result<(), String> {
+    lock.require_unlocked()?;
+    automations::channels::email(&to)?;
+    let support = env::support_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (smtp, password) = automations::channels::smtp_secret(&support, &automations::channels::SystemVault)?;
+        automations::smtp::send(&support, &smtp, &password, &to, "Desk - test e-maila", "To jest wiadomość testowa wysłana na Twoje żądanie z Desku.")
+    }).await.map_err(|_| "Nie można wysłać wiadomości testowej.".to_string())?
+}
+
+#[tauri::command]
 fn automations_templates() -> Vec<automations::Template> {
     automations::templates()
 }
@@ -1168,7 +1718,25 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
+        mcp.0.set_orchestration_policy(orchestrator::OrchPolicy {
+            leader_agent: normalized.leader_agent.clone(),
+            nest_limit: normalized.nest_limit,
+            auto_close_workers: normalized.auto_close_workers,
+            coord_approve: false,
+        });
     }
+    if let Some(orch) = handle.try_state::<orchestrator::AppOrchestrator>() {
+        orch.0.set_policy(orchestrator::OrchPolicy {
+            leader_agent: normalized.leader_agent.clone(),
+            nest_limit: normalized.nest_limit,
+            auto_close_workers: normalized.auto_close_workers,
+            coord_approve: normalized.coord_approve,
+        });
+    }
+    if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
+        guardian.0.apply_settings(normalized.guardian.clone());
+    }
+    computer::layout_changed(&handle, &normalized);
     Ok(())
 }
 
@@ -1201,6 +1769,56 @@ pub(crate) fn next_free_run_instance(
     )
     .into())
 }
+
+
+#[tauri::command]
+async fn file_panel_snapshot(app: AppHandle, lock: State<'_, lock::Lock>, path: String, scope: file_panel::Scope) -> Result<file_panel::Snapshot, String> {
+    unlocked(&lock)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let base = scope.base(&app.state::<App>().sessions);
+        file_panel::snapshot(Path::new(&path), base.as_deref(), &scope.edits)
+    }).await.map_err(|e| e.to_string())?;
+    unlocked(&lock)?; result
+}
+#[tauri::command]
+async fn file_panel_read(lock: State<'_, lock::Lock>, path: String, file: String) -> Result<file_panel::Content, String> {
+    unlocked(&lock)?;
+    let result = tauri::async_runtime::spawn_blocking(move || file_panel::read(Path::new(&path), &file)).await.map_err(|e| e.to_string())?;
+    unlocked(&lock)?; result
+}
+#[tauri::command]
+async fn file_panel_diff(app: AppHandle, lock: State<'_, lock::Lock>, path: String, file: String, scope: file_panel::Scope) -> Result<String, String> {
+    unlocked(&lock)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let base = scope.base(&app.state::<App>().sessions);
+        file_panel::diff(Path::new(&path), &file, base.as_deref(), &scope.edits)
+    }).await.map_err(|e| e.to_string())?;
+    unlocked(&lock)?; result
+}
+#[tauri::command]
+fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, action: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    let root = file_panel::root(Path::new(&path))?;
+    let full = file_panel::checked(&root, &file, false)?;
+    // Reject links/hardlinks using the same handle-based policy as the preview.
+    file_panel::bytes(&root, &file)?;
+    match action.as_str() {
+        "editor" => project::open_path_in_editor(&full),
+        "reveal" => project::reveal(&full),
+        _ => Err("Invalid file action".into()),
+    }
+}
+#[tauri::command]
+fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String, bounds: preview::Bounds) -> Result<(), String> {
+    unlocked(&lock)?;
+    file_panel_preview::open(&window, Path::new(&path), &file, bounds)
+}
+#[tauri::command]
+fn file_panel_bounds(window: tauri::Window, lock: State<'_, lock::Lock>, bounds: preview::Bounds) -> Result<(), String> {
+    unlocked(&lock)?; file_panel_preview::place(&window, bounds); Ok(())
+}
+#[tauri::command]
+fn file_panel_close(window: tauri::Window) { file_panel_preview::close(&window); }
 
 #[tauri::command]
 async fn project_files(path: String) -> Vec<String> {
@@ -1258,6 +1876,21 @@ fn reveal_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_in_terminal(path: String) -> Result<(), String> {
+    context_open::open_in_terminal(Path::new(&path))
+}
+
+#[tauri::command]
+fn open_folder_in_editor(path: String) -> Result<(), String> {
+    context_open::open_folder_in_editor(Path::new(&path))
+}
+
+#[tauri::command]
+fn open_session_window(handle: AppHandle, kind: String, id: String) -> Result<(), String> {
+    context_open::open_session_window(&handle, &kind, &id)
+}
+
+#[tauri::command]
 fn open_file(path: String, file: String) -> Result<(), String> {
     project::open_in_editor(Path::new(&path), &file)
 }
@@ -1268,8 +1901,12 @@ fn preview_file(
     path: String,
     file: String,
     bounds: preview::Bounds,
+    source: Option<bool>,
 ) -> Result<String, String> {
     let full = project::inside(Path::new(&path), &file)?;
+    if source == Some(true) {
+        return preview::edit_html_source(&full);
+    }
     preview::open(&handle, &full.display().to_string(), bounds)
 }
 
@@ -1284,19 +1921,30 @@ fn git_branches(path: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-fn git_switch(path: String, branch: String) -> Result<(), String> {
-    git::switch(Path::new(&path), &branch)
+fn lens_try(command: String, output: String) -> Option<lenses::LensView> {
+    lenses::try_lens(&command, &output)
 }
 
 #[tauri::command]
-fn tile_info(paths: Vec<String>) -> Vec<TileInfo> {
-    paths
-        .into_iter()
-        .map(|path| TileInfo {
-            branch: git::branch(Path::new(&path)),
-            path,
-        })
-        .collect()
+async fn git_switch(lock: State<'_, lock::Lock>, path: String, branch: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::switch(Path::new(&path), &branch))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn tile_info(paths: Vec<String>) -> Result<Vec<TileInfo>, String> {
+    // git status may walk a large worktree; never run it on the window thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.into_iter().map(|path| {
+            let dir = Path::new(&path);
+            TileInfo {
+                branch: git::branch(dir),
+                dirty_count: git::dirty_count(dir),
+                path,
+            }
+        }).collect()
+    }).await.map_err(|e| e.to_string())
 }
 
 fn unlocked(lock: &lock::Lock) -> Result<(), String> {
@@ -1446,6 +2094,19 @@ fn docker_set_agent_access(
 
 // --- Servers (servers.rs) ---
 
+fn server_activity_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+fn record_server_activity(handle: &AppHandle, kind: server_activity::Kind, host: &str, count: usize) -> Result<(), String> {
+    let event = server_activity::append(&env::support_dir(), kind, host, count, server_activity_now())?;
+    let _ = handle.emit("servers://activity", event);
+    Ok(())
+}
+#[tauri::command]
+fn servers_activity() -> Result<Vec<server_activity::Event>, String> {
+    server_activity::read(&env::support_dir(), server_activity_now())
+}
+
 fn servers_inventory_path() -> PathBuf {
     env::support_dir().join("servers.json")
 }
@@ -1485,17 +2146,24 @@ fn servers_load() -> Result<servers::ServerInventory, String> {
 }
 
 #[tauri::command]
-fn servers_scan_ssh() -> servers::ServerInventory {
-    read_ssh_inventory()
+fn servers_scan_ssh(handle: AppHandle) -> Result<servers::ServerInventory, String> {
+    let inventory = read_ssh_inventory();
+    record_server_activity(&handle, server_activity::Kind::Scanned, "", inventory.hosts.len())?;
+    Ok(inventory)
 }
 
 #[tauri::command]
-fn servers_save(inventory: servers::ServerInventory) -> Result<(), String> {
-    servers::save_inventory(&servers_inventory_path(), &inventory)
+fn servers_save(handle: AppHandle, inventory: servers::ServerInventory) -> Result<(), String> {
+    let before = load_servers_inventory()?;
+    servers::save_inventory(&servers_inventory_path(), &inventory)?;
+    for (kind, host, count) in server_activity::inventory_changes(&before, &inventory) {
+        record_server_activity(&handle, kind, &host, count)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn servers_map_prompt(alias: String) -> Result<MapPrompt, String> {
+fn servers_map_prompt(handle: AppHandle, alias: String) -> Result<MapPrompt, String> {
     let inv = load_servers_inventory()?;
     let host = inv
         .hosts
@@ -1507,6 +2175,7 @@ fn servers_map_prompt(alias: String) -> Result<MapPrompt, String> {
     let result_path = path.display().to_string();
     let prompt = servers::discovery_prompt(host, &result_path)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("servers: {e}"))?;
+    record_server_activity(&handle, server_activity::Kind::Prepared, &alias, 0)?;
     Ok(MapPrompt {
         prompt,
         result_path,
@@ -1515,7 +2184,7 @@ fn servers_map_prompt(alias: String) -> Result<MapPrompt, String> {
 }
 
 #[tauri::command]
-fn servers_map_result(alias: String) -> Result<Option<servers::ServerInventory>, String> {
+fn servers_map_result(handle: AppHandle, alias: String) -> Result<Option<servers::ServerInventory>, String> {
     let (_, path) = servers::map_paths(&servers_maps_dir(), &alias)?;
     let Some(text) = servers::read_discovery_file(&path)? else {
         return Ok(None);
@@ -1529,6 +2198,7 @@ fn servers_map_result(alias: String) -> Result<Option<servers::ServerInventory>,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(format!("servers: {e}")),
     }
+    record_server_activity(&handle, server_activity::Kind::Mapped, &alias, found.len())?;
     Ok(Some(merged))
 }
 
@@ -1555,40 +2225,68 @@ async fn review_diff(
 }
 
 #[tauri::command]
-async fn review_stage_path(path: String, file: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || review::stage_path(Path::new(&path), &file))
+async fn review_stage_path(lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::stage(Path::new(&path), &file))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn review_unstage_path(path: String, file: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || review::unstage_path(Path::new(&path), &file))
+async fn review_unstage_path(lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::unstage(Path::new(&path), &file))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 async fn review_stage_hunk(
+    lock: State<'_, lock::Lock>,
     path: String,
     file: String,
     hunk: review::DiffHunk,
+    line: Option<usize>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || review::stage_hunk(Path::new(&path), &file, &hunk))
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::stage_selection(Path::new(&path), &file, &hunk, line))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn review_discard_path(path: String, file: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || review::discard_path(Path::new(&path), &file))
+async fn review_untracked_diff(path: String, file: String) -> Result<Option<review::DiffFile>, String> {
+    tauri::async_runtime::spawn_blocking(move || review::untracked_diff(Path::new(&path), &file))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_graph(path: String, limit: u32) -> Result<Vec<review::GraphRow>, String> {
+    tauri::async_runtime::spawn_blocking(move || review::graph(Path::new(&path), limit))
+        .await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_undo(lock: State<'_, lock::Lock>, path: String, perform: bool) -> Result<bool, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path);
+        if perform { review::journal::undo(path) } else { review::journal::available(path) }
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn review_discard_path(lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::discard(Path::new(&path), &file))
         .await
         .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn review_commit(path: String, message: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || review::commit(Path::new(&path), &message))
+async fn review_commit(lock: State<'_, lock::Lock>, path: String, message: String) -> Result<String, String> {
+    unlocked(&lock)?;
+    tauri::async_runtime::spawn_blocking(move || review::journal::commit(Path::new(&path), &message))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1658,9 +2356,22 @@ fn workflow_run_state_str(state: orchestrator::RunState) -> &'static str {
 }
 
 impl mcp::McpHost for DesktopMcpHost {
+    fn computer_control(&self, actor: &str, action: computer::Action, alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
+        computer::run(&self.app, actor, action, alive)
+    }
+    fn api_bot_profiles(&self) -> Result<serde_json::Value, String> { api_bots::profiles_for_mcp() }
+    fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<serde_json::Value, String> {
+        serde_json::to_value(api_bots::enqueue_web(requester, provider, prompt)?).map_err(|e| e.to_string())
+    }
+    fn web_chat_result(&self, requester: &str, id: &str) -> Result<serde_json::Value, String> {
+        serde_json::to_value(api_bots::web_result(requester, id)?).map_err(|e| e.to_string())
+    }
+
     fn list_projects(&self) -> Vec<discovery::Project> {
         let layout_path = self.app.state::<App>().layout_path.clone();
-        let extra = layout::load(&layout_path).extra_folders;
+        let layout = layout::load(&layout_path);
+        let extra = layout.extra_folders;
+        let hidden = layout.hidden_projects;
         let home = env::home();
         discovery::discover(&discovery::DiscoverOptions {
             claude_projects_dir: home.join(".claude/projects"),
@@ -1668,6 +2379,11 @@ impl mcp::McpHost for DesktopMcpHost {
             max_depth: 3,
             extra: extra.into_iter().map(PathBuf::from).collect(),
         })
+        .into_iter()
+        .filter(|project| {
+            !hidden.iter().any(|path| path == &project.path || project.worktree_of.as_ref() == Some(path))
+        })
+        .collect()
     }
 
     fn list_sessions(&self) -> Vec<remote::RemoteSession> {
@@ -1751,6 +2467,7 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn is_agent_installed(&self, agent: &str) -> bool {
+        if agent.starts_with("api:") { return api_bots::configured(agent); }
         let layout_path = self.app.state::<App>().layout_path.clone();
         let custom = layout::load(&layout_path).agents;
         agents::list(&custom)
@@ -1792,6 +2509,8 @@ impl mcp::McpHost for DesktopMcpHost {
             req.resume,
             false,
             req.account,
+            req.nesting_depth,
+            tiles::View::Term,
         )
     }
 
@@ -1804,6 +2523,22 @@ impl mcp::McpHost for DesktopMcpHost {
         orchestrator::create_worktree(Path::new(project_path), group, name)
     }
 
+    fn projects_parent(&self) -> PathBuf {
+        chat_mcp::projects_parent(&self.app)
+    }
+
+    fn create_project(&self, name: &str) -> Result<discovery::Project, String> {
+        chat_mcp::create_project(&self.app, name)
+    }
+
+    fn handoff_conversation(&self, req: mcp::HandoffRequest) -> Result<mcp::HandoffResult, String> {
+        chat_mcp::handoff_conversation(&self.app, req)
+    }
+
+    fn focus_session(&self, slug: &str) -> Result<(), String> {
+        chat_mcp::focus_session(&self.app, slug, "", "", "")
+    }
+
     fn notify_owner(
         &self,
         agent: &str,
@@ -1812,7 +2547,18 @@ impl mcp::McpHost for DesktopMcpHost {
         body: &str,
     ) -> Result<(), String> {
         use tauri_plugin_notification::NotificationExt;
-        let _ = self.app.notification().builder().title(title).body(body).show();
+        let layout = layout::load(&self.app.state::<App>().layout_path);
+        let path = self
+            .app
+            .state::<App>()
+            .sessions
+            .list()
+            .into_iter()
+            .find(|item| item.slug == session)
+            .map(|item| item.path);
+        if layout::notifications_allowed(&layout, session, path.as_deref()) {
+            let _ = self.app.notification().builder().title(title).body(body).show();
+        }
         let _ = self.app.emit_to(
             "main",
             mcp::NOTIFICATION_EVENT,
@@ -1824,6 +2570,10 @@ impl mcp::McpHost for DesktopMcpHost {
             },
         );
         Ok(())
+    }
+
+    fn chat_tool(&self, chat_id: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
@@ -1866,12 +2616,82 @@ fn mcp_plan(mcp: State<mcp::AppMcp>, project_path: Option<String>) -> Vec<mcp::P
     mcp.0.plan_items(project_path.as_deref())
 }
 
+// --- Local 24/7 guardian (guardian/) ---
+
+struct DesktopGuardianHost {
+    app: AppHandle,
+}
+
+impl DesktopGuardianHost {
+    fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+}
+
+impl guardian::GuardianHost for DesktopGuardianHost {
+    fn is_locked(&self) -> bool {
+        self.app.state::<lock::Lock>().is_locked()
+    }
+
+    fn account_limits(&self) -> Vec<accounts::AccountUsage> {
+        let state_dir = self.app.state::<App>().hooks.state_dir.clone();
+        let agents = ["claude".to_string(), "codex".to_string(), "gemini".to_string()];
+        accounts::usage(&env::support_dir(), &env::home(), &state_dir, &agents)
+    }
+
+    fn capture_session_tail(&self, slug: &str, lines: u32) -> Option<String> {
+        self.app.state::<App>().sessions.capture(slug, lines).ok()
+    }
+
+    fn default_project_path(&self) -> String {
+        self.app
+            .state::<App>()
+            .sessions
+            .list()
+            .into_iter()
+            .next()
+            .map(|s| s.path)
+            .unwrap_or_default()
+    }
+
+    fn mcp_engine(&self) -> Option<Arc<mcp::McpEngine>> {
+        self.app.try_state::<mcp::AppMcp>().map(|m| m.0.clone())
+    }
+
+    fn on_alert(&self, alert: guardian::GuardianAlert) {
+        let _ = self.app.emit_to("main", guardian::ALERT_EVENT, &alert);
+        let notify_enabled = self
+            .app
+            .try_state::<App>()
+            .is_some_and(|a| layout::load(&a.layout_path).notifications);
+        if notify_enabled {
+            use tauri_plugin_notification::NotificationExt;
+            let _ = self
+                .app
+                .notification()
+                .builder()
+                .title(tr!("Strażnik Desku", "Desk Guardian"))
+                .body(&alert.reason_pl)
+                .show();
+        }
+    }
+
+    fn on_status_changed(&self, status: guardian::GuardianStatus) {
+        let _ = self.app.emit_to("main", guardian::STATUS_EVENT, &status);
+    }
+
+    fn on_download(&self, event: guardian::model::DownloadEvent) {
+        let _ = self.app.emit_to("main", guardian::DOWNLOAD_EVENT, &event);
+    }
+}
+
 /// Git repos under ~ (3 levels) plus projects from ~/.claude/projects and
 /// hand-added folders. Read-only and local; runs off the main thread.
 #[tauri::command]
-async fn list_projects(extra: Vec<String>) -> Vec<discovery::Project> {
+async fn list_projects(app: State<'_, App>, extra: Vec<String>) -> Result<Vec<discovery::Project>, String> {
+    let hidden = layout::load(&app.layout_path).hidden_projects;
     let home = env::home();
-    tauri::async_runtime::spawn_blocking(move || {
+    let projects = tauri::async_runtime::spawn_blocking(move || {
         discovery::discover(&discovery::DiscoverOptions {
             claude_projects_dir: home.join(".claude/projects"),
             home,
@@ -1880,7 +2700,11 @@ async fn list_projects(extra: Vec<String>) -> Vec<discovery::Project> {
         })
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_default();
+    Ok(projects
+        .into_iter()
+        .filter(|project| !hidden.iter().any(|path| path == &project.path || project.worktree_of.as_ref() == Some(path)))
+        .collect())
 }
 
 pub(crate) fn call_project_sources(app: &AppHandle) -> (PathBuf, PathBuf, Vec<String>) {
@@ -1988,6 +2812,13 @@ pub fn run() {
     env::configure_from_identifier(&ctx.config().identifier);
     env::init();
     let builder = tauri::Builder::default()
+        .on_permission_request(|webview, kind| {
+            if matches!(kind, tauri::webview::PermissionKind::Camera) {
+                gesture_environment::camera_permission(webview.label(), webview.url().ok().as_ref())
+            } else {
+                tauri::webview::PermissionResponse::Default
+            }
+        })
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         // The system clipboard for the terminals: the webview refuses script
@@ -2008,6 +2839,7 @@ pub fn run() {
     };
     builder
         .setup(|app| {
+            gesture_environment::install(app.handle());
             let support = env::support_dir();
             let sessions = backend::Backend::new(app.handle(), &support)?;
             let layout_path = layout::desk2_path(&support);
@@ -2034,12 +2866,39 @@ pub fn run() {
             });
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::default());
+            app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::default());
+            {
+                let handle = app.handle().clone();
+                app.manage(persistent::Persistent::new(
+                    persistent_tools::dir(),
+                    Box::new(move |chat_id, status| {
+                        let _ = handle.emit_to("main", "chat://event", serde_json::json!({"chatId": chat_id, "type": "persistent", "status": status}));
+                    }),
+                ));
+                app.manage(local_worker::LocalWorker::load(&env::support_dir()));
+            }
             app.manage(mirror::Mirrors::default());
-            app.manage(orchestrator::AppOrchestrator(orchestrator::Orchestrator::new(
+            let orch = orchestrator::Orchestrator::new(
                 std::sync::Arc::new(orchestrator::TauriHost::new(app.handle().clone())),
                 support.join("workflows.json"),
-            )));
+            );
+            orch.set_policy(orchestrator::OrchPolicy {
+                leader_agent: saved.leader_agent.clone(),
+                nest_limit: saved.nest_limit,
+                auto_close_workers: saved.auto_close_workers,
+                coord_approve: saved.coord_approve,
+            });
+            app.manage(orchestrator::AppOrchestrator(orch));
+            app.manage(manager::Gates::default());
+            {
+                // Watchdog: a step that shows no sign of life is handed to another agent.
+                let watched = app.state::<orchestrator::AppOrchestrator>().0.clone();
+                let _ = std::thread::Builder::new().name("manager-watchdog".into()).spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    watched.tick(std::time::Instant::now(), orchestrator::STALL_AFTER);
+                });
+            }
             app.manage(DockerLogs::default());
             let browser = agent_browser::AgentBrowser::default();
             browser.restore(support.clone(), saved.browser.clone());
@@ -2083,13 +2942,22 @@ pub fn run() {
                 prompt_editor: prompt_ai::install(&support).ok(),
                 tmux_menu: AtomicBool::new(saved.tmux_menu),
                 win_place: AtomicBool::new(saved.win_place),
-                open_lock: Mutex::new(()),
+                open_lock: Mutex::default(),
                 #[cfg(target_os = "macos")]
                 mac_keys_map,
                 _watcher: Mutex::new(watcher),
             });
+            // Snapshots of every live session, for a restart that takes tmux.
+            let snapshotter = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    save_restore_snapshots(&snapshotter, true);
+                }
+            });
             let remote_handle = app.handle().clone();
             app.manage(remote::PendingCalls::default());
+            app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(
                 &support,
                 Arc::new(AppBridge::new(app.handle().clone())),
@@ -2097,6 +2965,16 @@ pub fn run() {
                     let _ = remote_handle.emit("remote://status", devices);
                 }),
             ));
+            let push_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    if let Some(remote) = push_handle.try_state::<remote::RemoteState>() {
+                        let _ = remote.poll_push(&remote_delivery::HttpSender);
+                    }
+                }
+            });
+            agent_calls::setup(app.handle(), &support);
             app.manage(automations::AppAutomations(automations::start(app.handle(), &support)));
             let mcp_engine = mcp::McpEngine::new(
                 support.clone(),
@@ -2104,7 +2982,22 @@ pub fn run() {
                 saved.mcp_enabled,
                 saved.mcp_daily_limit,
             );
+            mcp_engine.set_orchestration_policy(orchestrator::OrchPolicy {
+                leader_agent: saved.leader_agent.clone(),
+                nest_limit: saved.nest_limit,
+                auto_close_workers: saved.auto_close_workers,
+                coord_approve: false,
+            });
             mcp_engine.cleanup_stale_files();
+            let _ = temp_chat::sweep_expired(
+                &support,
+                &env::home(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0),
+                temp_chat::DEFAULT_TTL_MS,
+            );
             match mcp_engine.bind_loopback() {
                 Ok((listener, _port)) => {
                     let srv = mcp_engine.clone();
@@ -2135,6 +3028,13 @@ pub fn run() {
                 }
             });
             app.manage(mcp::AppMcp(mcp_engine));
+            app.manage(guardian::AppGuardian(guardian::Guardian::new(
+                support.clone(),
+                saved.guardian.clone(),
+                Arc::new(DesktopGuardianHost::new(app.handle().clone())),
+            )));
+            app.manage(computer::Controller::default());
+            computer::layout_changed(app.handle(), &saved);
             app.manage(dropdown::Dropdown::new(layout_path));
             // Taken by another app: desk still starts, Options shows why.
             if let Err(e) = dropdown::apply(app.handle()) {
@@ -2145,7 +3045,21 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            api_bots::api_bots_snapshot,
+            api_bots::api_bots_save,
+            api_bots::api_bots_add_key,
+            api_bots::api_bots_web_settings,
+            api_bots::api_bots_web_complete,
+            api_bots::api_bots_web_open,
+            api_bots::api_bots_fallback,
+
             bootstrap,
+            changelog_text,
+            onboarding_status,
+            onboarding_mark_shown,
+            onboarding_save,
+            onboarding_import_legacy,
+            onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,
             #[cfg(feature = "voice")]
@@ -2161,13 +3075,78 @@ pub fn run() {
             #[cfg(feature = "voice")]
             voice::tts::voice_speak_stop,
             #[cfg(feature = "voice")]
+            voice::tts::voice_tts_retry,
+            #[cfg(feature = "voice")]
             voice::tts::voice_call_start,
             #[cfg(feature = "voice")]
             voice::shortcuts::voice_shortcut,
             #[cfg(feature = "voice")]
             voice::shortcuts::voice_set_shortcut,
+            #[cfg(feature = "voice")]
+            voice::live::voice_engine_status,
+            #[cfg(feature = "voice")]
+            voice::live::voice_engine_set,
+            #[cfg(feature = "voice")]
+            voice::live::voice_engine_set_key,
+            #[cfg(feature = "voice")]
+            voice::live::voice_engine_clear_key,
+            #[cfg(feature = "voice")]
+            voice::live::voice_live_start,
+            #[cfg(feature = "voice")]
+            voice::live::voice_live_stop,
+            #[cfg(feature = "voice")]
+            voice::live::voice_live_text,
+            computer::computer_status,
+            computer::computer_permissions,
+            computer::computer_answer,
+            computer::computer_pause,
+            computer::computer_resume,
+            computer::computer_request,
+            computer::computer_permission_settings,
+            voice::transcription::transcription_status,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_settings,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_set_settings,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_accept_privacy,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_start,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_pause,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_resume,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_stop,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_list,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_get,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_rename_speaker,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_update_title,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_set_task_status,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_summarize,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_ask,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_save_to_project,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_append_note,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_create_plan_task,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_send_phone,
+            #[cfg(feature = "voice")]
+            voice::transcription::transcription_delete,
             screen::screen_ax,
+            gesture_environment::gesture_environment,
+            gesture_environment::open_camera_settings,
             screen::screen_ocr,
+            screen::screen_permissions,
             screen::screen_move,
             screen::screen_click,
             screen::screen_capture,
@@ -2176,6 +3155,13 @@ pub fn run() {
             screen::screen_activity,
             screen::guard::live_guard,
             call_pending_dismiss,
+            agent_calls::agent_calls_status,
+            agent_calls::agent_calls_save,
+            agent_calls::agent_calls_test,
+            agent_calls::agent_call_finish,
+            agent_calls::agent_call_answer,
+            agent_calls::agent_call_say,
+            agent_calls::agent_call_end,
             remote_start,
             remote_stop,
             remote_status,
@@ -2183,6 +3169,25 @@ pub fn run() {
             remote_devices,
             remote_revoke,
             remote_set_terminal_access,
+            remote_push_settings,
+            remote_set_push_settings,
+            remote_set_push_device,
+            remote_set_push_channel,
+            remote_test_push,
+            remote_tailscale_status,
+            remote_add_host,
+            remote_remove_host,
+            remote_test_host,
+            remote_ssh_command,
+            serve_hosts,
+            serve_probe,
+            serve_add,
+            serve_update,
+            serve_remove,
+            serve_sessions,
+            serve_new_session,
+            serve_attach_command,
+            serve_open_web,
             remote_settings,
             set_remote_settings,
             cloudflared_status,
@@ -2191,18 +3196,35 @@ pub fn run() {
             prompt_ai_vpn,
             set_prompt_ai_vpn,
             open_session,
+            set_tile_view,
             kill_session,
+            restore_pending,
+            restore_screen,
+            restore_resume,
+            restore_discard,
             pty_attach,
             pty_write,
             pty_resize,
             pty_close,
+            pty_capture_restore,
             save_layout,
             tile_info,
             git_branches,
+            lens_try,
+            file_panel_snapshot,
+            file_panel_read,
+            file_panel_diff,
+            file_panel_external,
+            file_panel_preview,
+            file_panel_bounds,
+            file_panel_close,
             project_files,
             project_dir,
             search_files,
             reveal_path,
+            open_in_terminal,
+            open_folder_in_editor,
+            open_session_window,
             browser_name,
             agent_browser::agent_browser_status,
             agent_browser::agent_browser_apply,
@@ -2237,21 +3259,43 @@ pub fn run() {
             write_text,
             open_external,
             chat_dir,
+            prompt_ai::chat_rewrite,
+            chat::catalog::chat_catalog,
+            chat::connectors::chat_shared_mcp,
+            agents::agent_cli_command,
             chat::chat_start,
             chat::chat_send,
             chat::chat_pick_attachments,
             chat::chat_interrupt,
             chat::chat_answer_permission,
+            chat::chat_answer_question,
             chat::chat_close,
+            persistent_tools::persistent_get,
+            persistent_tools::persistent_start,
+            persistent_tools::persistent_resume,
+            persistent_tools::persistent_pause,
+            persistent_tools::persistent_confirm_finish,
+            persistent_tools::persistent_stop,
+            persistent_tools::persistent_reset,
+            persistent_tools::local_worker_get,
+            persistent_tools::local_worker_set,
+            persistent_tools::local_worker_test,
             mirror::mirror_open,
             mirror::mirror_close,
             mirror::mirror_send,
+            mirror::mirror_set_mcp,
             mirror::mirror_interrupt,
             mirror::mirror_answer,
             orchestrator::workflow_list,
             orchestrator::workflow_save,
             orchestrator::workflow_delete,
             orchestrator::workflow_run,
+            orchestrator::workflow_reassign,
+            orchestrator::workflow_node_output,
+            orchestrator::manager_gate_start,
+            orchestrator::manager_gate_preview,
+            orchestrator::manager_gate_status,
+            orchestrator::manager_gate_reset,
             orchestrator::workflow_pause,
             orchestrator::workflow_stop,
             orchestrator::workflow_approve,
@@ -2261,6 +3305,7 @@ pub fn run() {
             usage,
             list_agents,
             claude_discover_all,
+            routing_get, routing_save, routing_resolve, routing_status,
             accounts_list,
             prepare_account_switch,
             account_add,
@@ -2269,6 +3314,12 @@ pub fn run() {
             account_set_default,
             accounts_usage,
             skills_mcp_sync,
+            skills_hub_load,
+            skills_hub_toggle,
+            skills_hub_add,
+            skills_hub_test,
+            account_api_add,
+            account_usage_history,
             create_project,
             github_repos,
             clone_project,
@@ -2283,6 +3334,9 @@ pub fn run() {
             automations_run_now,
             automations_runs,
             automations_templates,
+            automations_channels,
+            automations_channels_save,
+            automations_test_email,
             automations_memory,
             automations_save_memory,
             automations_webhook,
@@ -2297,6 +3351,7 @@ pub fn run() {
             docker_logs_follow,
             docker_logs_stop,
             docker_set_agent_access,
+            servers_activity,
             servers_load,
             servers_scan_ssh,
             servers_save,
@@ -2307,6 +3362,9 @@ pub fn run() {
             review_stage_path,
             review_unstage_path,
             review_stage_hunk,
+            review_untracked_diff,
+            review_graph,
+            review_undo,
             review_discard_path,
             review_commit,
             review_list_commits,
@@ -2318,10 +3376,29 @@ pub fn run() {
             mcp_answer_approval,
             mcp_action_log,
             mcp_plan,
+            guardian::guardian_status,
+            guardian::guardian_set_enabled,
+            guardian::guardian_model_download,
+            guardian::guardian_model_cancel,
+            guardian::guardian_model_remove,
+            guardian::guardian_events,
+            guardian::guardian_classify_now,
+            guardian::guardian_run_selftest,
+            chat_mcp::temp_chat_create,
+            chat_mcp::temp_chat_keep,
+            chat_mcp::temp_chat_close,
+            chat_mcp::temp_chat_list,
+            chat_mcp::handoff_for_session_cmd,
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                file_panel_preview::forget(window);
+            }
             if window.label() != "main" {
                 return;
+            }
+            if matches!(event, tauri::WindowEvent::Focused(false)) {
+                computer::clear_local_gesture(window.app_handle());
             }
             if matches!(event, tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)) {
                 window_place::save_soon(window.app_handle(), window_place::file(&env::support_dir()));
@@ -2369,6 +3446,9 @@ pub fn run() {
                 if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
                     mcp.0.shutdown();
                 }
+                if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
+                    guardian.0.shutdown();
+                }
                 handle
                     .state::<DockerLogs>()
                     .0
@@ -2377,7 +3457,9 @@ pub fn run() {
                     .1
                     .clear();
                 handle.state::<chat::Chats>().shutdown();
-                // Detach every tile; tmux sessions keep running, native ones end.
+                // One last snapshot while tmux still answers, then detach every
+                // tile; tmux sessions keep running, native ones end.
+                save_restore_snapshots(handle, false);
                 handle.state::<App>().sessions.shutdown();
                 // Sleep goes back to normal (the lid watchdog also notices desk is gone).
                 handle.state::<AppCoffee>().0.shutdown(None);
@@ -2489,6 +3571,7 @@ mod remote_bridge_tests {
             .open(
                 "call-1".into(),
                 Config {
+                    computer: None,
                     agent: Agent::Claude,
                     program: PathBuf::from("nonexistent-desk-watchdog-test"),
                     cwd: PathBuf::new(),
@@ -2496,6 +3579,7 @@ mod remote_bridge_tests {
                     effort: None,
                     permission: Permission::Read,
                     env: Vec::new(),
+                disabled_mcp:vec![], mcp: Default::default(), acp: None,
                 },
                 move |event| {
                     if let ChatEvent::TurnEnd { interrupted, .. } = &event {
@@ -2564,6 +3648,7 @@ mod remote_bridge_tests {
             .open(
                 "call-early".into(),
                 Config {
+                    computer: None,
                     agent: Agent::Claude,
                     program: PathBuf::from("nonexistent-desk-watchdog-test"),
                     cwd: PathBuf::new(),
@@ -2571,6 +3656,7 @@ mod remote_bridge_tests {
                     effort: None,
                     permission: Permission::Read,
                     env: Vec::new(),
+                disabled_mcp:vec![], mcp: Default::default(), acp: None,
                 },
                 move |event| {
                     let _ = tx.send(event);
@@ -2717,11 +3803,42 @@ mod acl_tests {
             "voice_stop",
             "voice_speak",
             "voice_speak_stop",
+            "voice_tts_retry",
             "voice_call_start",
             "voice_shortcut",
             "voice_set_shortcut",
+            "voice_engine_status",
+            "voice_engine_set",
+            "voice_engine_set_key",
+            "voice_engine_clear_key",
+            "voice_live_start",
+            "voice_live_stop",
+            "voice_live_text",
+            "transcription_status",
+            "transcription_settings",
+            "transcription_set_settings",
+            "transcription_accept_privacy",
+            "transcription_start",
+            "transcription_pause",
+            "transcription_resume",
+            "transcription_stop",
+            "transcription_list",
+            "transcription_get",
+            "transcription_rename_speaker",
+            "transcription_update_title",
+            "transcription_set_task_status",
+            "transcription_summarize",
+            "transcription_ask",
+            "transcription_save_to_project",
+            "transcription_append_note",
+            "transcription_create_plan_task",
+            "transcription_send_phone",
+            "transcription_delete",
             "screen_ax",
+            "gesture_environment",
+            "open_camera_settings",
             "screen_ocr",
+            "screen_permissions",
             "screen_move",
             "screen_click",
             "screen_capture",
@@ -2743,10 +3860,14 @@ mod acl_tests {
             "chat_pick_attachments",
             "chat_interrupt",
             "chat_answer_permission",
+            "chat_answer_question",
             "chat_close",
+            "chat_shared_mcp",
+            "routing_resolve",
             "mirror_open",
             "mirror_close",
             "mirror_send",
+            "mirror_set_mcp",
             "mirror_interrupt",
             "mirror_answer",
             "mcp_status",
@@ -2754,6 +3875,22 @@ mod acl_tests {
             "mcp_answer_approval",
             "mcp_action_log",
             "mcp_plan",
+            "guardian_status",
+            "guardian_set_enabled",
+            "guardian_model_download",
+            "guardian_model_cancel",
+            "guardian_model_remove",
+            "guardian_events",
+            "guardian_classify_now",
+            "guardian_run_selftest",
+            "temp_chat_create",
+            "temp_chat_keep",
+            "temp_chat_close",
+            "temp_chat_list",
+            "handoff_for_session_cmd",
+            "review_graph",
+            "review_undo",
+            "review_untracked_diff",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);
@@ -2851,7 +3988,7 @@ mod session_lock_tests {
             prompt_editor: None,
             tmux_menu: AtomicBool::new(false),
             win_place: AtomicBool::new(true),
-            open_lock: Mutex::new(()),
+            open_lock: Mutex::default(),
             #[cfg(target_os = "macos")]
             mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             _watcher: Mutex::new(None),
@@ -2896,6 +4033,55 @@ mod automations_lock_tests {
 
     fn locked_err(err: String) -> bool {
         err.contains("locked") || err.contains("zablokowany")
+    }
+
+    #[test]
+    fn bot_commands_persist_a_manual_bot_and_reload_its_memory_and_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Arc::new(super::automations::Automations::new(
+            tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}),
+        ));
+        let app = mock_builder()
+            .manage(super::lock::Lock::default())
+            .manage(super::automations::AppAutomations(engine.clone()))
+            .build(super::context()).unwrap();
+        // Same camelCase payload as the native form. No runner or real account is used.
+        let spec = serde_json::from_value(serde_json::json!({
+            "name": "Notes", "avatar": "bot-fix", "prompt": "Read local notes",
+            "host": "local", "agent": "claude", "projectPath": tmp.path(),
+            "triggers": [{ "kind": "manual" }],
+            "permissions": { "mode": "ask", "allowedTools": [] },
+            "replies": ["inApp"], "dailyLimit": null, "paused": false
+        })).unwrap();
+        let bot = super::automations_create(app.state(), app.state(), spec).unwrap();
+        super::automations_save_memory(app.state(), app.state(), bot.id.clone(), "Remember this".into()).unwrap();
+        assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.id, bot.id);
+        let run = engine.run_blocking(&bot.id, "manual", false).unwrap();
+        assert_eq!(run.summary, "ok");
+        let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
+        assert_eq!(reloaded.list()[0], bot);
+        assert_eq!(reloaded.memory(&bot.id).unwrap(), "Remember this");
+        assert_eq!(reloaded.runs(&bot.id), vec![run]);
+        super::automations_pause(app.state(), app.state(), bot.id.clone(), true).unwrap();
+        assert!(super::automations_list(app.state()).unwrap()[0].bot.spec.paused);
+        let mut edited = bot.spec;
+        edited.name = "Updated notes".into();
+        super::automations_update(app.state(), app.state(), bot.id.clone(), edited).unwrap();
+        assert_eq!(super::automations_list(app.state()).unwrap()[0].bot.spec.name, "Updated notes");
+        super::automations_delete(app.state(), app.state(), bot.id).unwrap();
+        assert!(super::automations_list(app.state()).unwrap().is_empty());
+        let reloaded = super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {}));
+        assert!(reloaded.list().is_empty());
+    }
+
+    #[test]
+    fn corrupt_bot_store_is_an_error_not_an_empty_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("automations.json"), "not-json").unwrap();
+        let engine = Arc::new(super::automations::Automations::new(tmp.path(), Arc::new(NoopRunner), Arc::new(|_, _| {})));
+        let app = mock_builder().manage(super::automations::AppAutomations(engine)).build(super::context()).unwrap();
+        assert!(super::automations_list(app.state()).is_err());
+        assert_eq!(std::fs::read_to_string(tmp.path().join("automations.json")).unwrap(), "not-json");
     }
 
     #[test]

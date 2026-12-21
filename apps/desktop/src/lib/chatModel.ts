@@ -1,4 +1,4 @@
-import type { ChatEvent } from "@desk2/protocol";
+import type { ChatEvent, ClaudeQuotaStatus, PersistentStatus } from "@desk2/protocol";
 
 /** Pure model of a chat thread: user messages and agent turns folded from the `chat://event` stream. */
 
@@ -7,7 +7,10 @@ export type PermissionState = "pending" | "allowed" | "denied" | "cancelled";
 
 export interface TextBlock { kind: "text"; text: string }
 export interface ThinkingBlock { kind: "thinking"; text: string }
-export interface ToolBlock { kind: "tool"; id: string; name: string; input: string; status: ToolStatus; output?: string }
+export interface ToolBlock {
+  kind: "tool"; id: string; name: string; input: string; status: ToolStatus; output?: string;
+  filePaths?: string[]; recordedAt?: number;
+}
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
@@ -18,6 +21,7 @@ export interface AgentTurn {
   id: string;
   role: "agent";
   blocks: Block[];
+  usage?: ChatUsage;
   running: boolean;
   interrupted: boolean;
   at: number;
@@ -26,21 +30,28 @@ export interface AgentTurn {
 }
 export type Turn = UserTurn | AgentTurn;
 
-export interface ChatUsage { inputTokens: number; outputTokens: number; contextUsed: number | null; contextLimit: number | null }
+export interface ChatUsage { inputTokens: number; outputTokens: number; contextUsed: number | null; contextLimit: number | null; costUsd?: string }
 
 export interface ChatState {
   turns: Turn[];
+  /** Live ACP catalog from session/new or session/load, never a guessed model list. */
+  models: { id: string; name: string }[];
+  currentModel: string | null;
   busy: boolean;
   usage: ChatUsage | null;
   /** Claude / Codex session id of the last finished turn (to resume or save the conversation). */
   sessionId: string | null;
   /** First permission request that was not answered yet. */
   pending: PermissionDetails | null;
+  /** Display only. It cannot change the active account, prompt queue or budget. */
+  claudeQuota: ClaudeQuotaStatus | null;
   /** Error that is not tied to a turn (e.g. the process could not start). */
   error: string | null;
+  /** Persistent mode of this chat (null: not asked yet). */
+  persistent: PersistentStatus | null;
 }
 
-export const emptyChat = (): ChatState => ({ turns: [], busy: false, usage: null, sessionId: null, pending: null, error: null });
+export const emptyChat = (): ChatState => ({ turns: [], models: [], currentModel: null, busy: false, usage: null, sessionId: null, pending: null, error: null, persistent: null, claudeQuota: null });
 
 export type ChatAction =
   | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
@@ -124,17 +135,24 @@ function ensureTurn(state: ChatState, at: number): ChatState {
 
 export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatState {
   switch (ev.type) {
+    case "configuration":
+      return state; // Metadata is applied to the mirror thread by ChatStore.
+    case "models":
+      return { ...state, models: ev.models, currentModel: ev.current };
+    case "persistent":
+      return { ...state, persistent: ev.status };
     case "turn_start":
       return ensureTurn({ ...state, error: null }, at);
     case "user_message":
       return {
         ...state,
         error: null,
+        claudeQuota: null,
         busy: true,
         turns: [...state.turns, { id: nextId("u"), role: "user", text: ev.text, attachments: [], at }],
       };
     case "reset":
-      return emptyChat();
+      return { ...emptyChat(), persistent: state.persistent };
     case "text_delta":
     case "thinking_delta": {
       const kind = ev.type === "text_delta" ? "text" : "thinking";
@@ -143,12 +161,19 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "tool_call":
       return withAgent(ensureTurn(state, at), (t) => ({
         ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running" }]),
+        blocks: mapTarget(t.blocks, (l) => [...l, {
+          kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running",
+          ...(ev.filePaths && { filePaths: ev.filePaths }),
+          ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
+        }]),
       }));
     case "tool_result":
       return withAgent(state, (t) => ({
         ...t,
-        blocks: mapDeep(t.blocks, (b) => (b.kind === "tool" && b.id === ev.id ? { ...b, status: ev.ok ? "ok" : "error", output: ev.output } : b)),
+        blocks: mapDeep(t.blocks, (b) => (b.kind === "tool" && b.id === ev.id ? {
+          ...b, status: ev.ok ? "ok" : "error", output: ev.output,
+          ...(ev.filePaths && { filePaths: ev.filePaths }),
+        } : b)),
       }));
     case "subagent_start":
       return withAgent(ensureTurn(state, at), (t) => ({
@@ -169,12 +194,16 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     }
     case "permission_cancelled":
       return resolvePermission(state, ev.id, "cancelled");
-    case "usage":
-      return { ...state, usage: { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, contextUsed: ev.contextUsed, contextLimit: ev.contextLimit } };
+    case "usage": {
+      const usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, contextUsed: ev.contextUsed, contextLimit: ev.contextLimit, costUsd: ev.costUsd };
+      return withAgent({ ...state, usage }, (t) => ({ ...t, usage }));
+    }
     case "turn_end": {
       const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settle(t.blocks) }));
       return { ...next, busy: false, pending: null, sessionId: ev.sessionId ?? state.sessionId };
     }
+    case "claude_quota":
+      return ev.status === state.claudeQuota ? state : { ...state, claudeQuota: ev.status };
     case "error": {
       const hit = lastAgent(state);
       if (hit && hit[1].running) {
@@ -192,6 +221,7 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
       return {
         ...state,
         error: null,
+        claudeQuota: null,
         busy: true,
         turns: [...state.turns, { id: a.id, role: "user", text: a.text, attachments: a.attachments, at: a.at }],
       };
@@ -247,30 +277,86 @@ const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 /** Classifies a tool call for the "Przeczytał / Zmienił" rows. */
 export function describeTool(name: string, input: string): ToolInfo {
   const i = parseInput(input);
-  const file = str(i.file_path) || str(i.path) || str(i.notebook_path);
-  if (/^(Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) return { kind: "read", label: name, target: file ? baseName(file) : str(i.pattern) || str(i.url) || str(i.query) };
-  if (/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) return { kind: "edit", label: name, target: file ? baseName(file) : str(i.file) };
+  const file = str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
+  if (/^(Read|read_file|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) return { kind: "read", label: name, target: file ? baseName(file) : str(i.pattern) || str(i.url) || str(i.query) };
+  if (/^(Edit|Write|edit_file|write_file|replace|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) return { kind: "edit", label: name, target: file ? baseName(file) : str(i.file) || baseName(patchText(input).match(/^\*\*\* (?:Add|Delete|Update) File: (.+)$/m)?.[1] ?? "") };
   if (/^Skill$/i.test(name)) return { kind: "skill", label: name, target: str(i.skill) || str(i.command) };
   if (/^mcp__/.test(name)) {
     const [, server = "", tool = ""] = name.split("__");
     return { kind: "mcp", label: name, target: `${server} · ${tool}` };
   }
-  if (/^(Bash|shell|command_execution|exec)$/i.test(name)) return { kind: "shell", label: name, target: str(i.command) };
+  if (/^(Bash|shell|command_execution|exec_command|run_shell_command|run_command|exec)$/i.test(name)) return { kind: "shell", label: name, target: str(i.command) || str(i.cmd) || str(i.CommandLine) };
   if (/^(Task|Agent|spawn_agent)$/i.test(name)) return { kind: "task", label: name, target: str(i.description) || str(i.subagent_type) };
   return { kind: "other", label: name, target: file || "" };
+}
+
+export interface SubagentCard {
+  id: string;
+  agent: string;
+  /** What the parent asked it to do (the Task call's description). */
+  task: string;
+  status: "running" | "done" | "failed";
+  /** What it is doing right now: the target of its running tool call. Empty when idle or done. */
+  step: string;
+  /** The text it handed back to the parent. */
+  result: string;
+}
+
+/** One card per subagent in a turn, nested ones included, in start order. */
+export function subagentCards(blocks: Block[]): SubagentCard[] {
+  const out: SubagentCard[] = [];
+  const tools = new Map<string, ToolBlock>();
+  const walk = (list: Block[]) => {
+    for (const b of list) {
+      if (b.kind === "tool") tools.set(b.id, b);
+      if (b.kind !== "subagent") continue;
+      const call = tools.get(b.id);
+      const running = [...b.children].reverse().find((c): c is ToolBlock => c.kind === "tool" && c.status === "running");
+      const info = call ? describeTool(call.name, call.input) : null;
+      const step = b.status === "running" && running ? describeTool(running.name, running.input).target || running.name : "";
+      out.push({
+        id: b.id,
+        agent: b.agent,
+        task: info?.target ?? "",
+        status: b.status === "running" ? "running" : call?.status === "error" ? "failed" : "done",
+        step,
+        result: b.status === "running" ? "" : call?.output ?? "",
+      });
+      walk(b.children);
+    }
+  };
+  walk(blocks);
+  return out;
+}
+
+/** The shell command of the last turn that failed and was not followed by one that worked. */
+export function lastFailedCommand(state: ChatState): { id: string; command: string; output: string } | null {
+  const turn = state.turns[state.turns.length - 1];
+  if (!turn || turn.role !== "agent" || turn.interrupted) return null;
+  const shells: ToolBlock[] = [];
+  const walk = (list: Block[]) => {
+    for (const b of list) {
+      if (b.kind === "tool" && describeTool(b.name, b.input).kind === "shell" && b.status !== "running") shells.push(b);
+      if (b.kind === "subagent") walk(b.children);
+    }
+  };
+  walk(turn.blocks);
+  const last = shells[shells.length - 1];
+  if (!last || last.status !== "error") return null;
+  return { id: last.id, command: describeTool(last.name, last.input).target || last.name, output: last.output ?? "" };
 }
 
 /** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */
 export function approvalSummary(name: string, input: string): string {
   const i = parseInput(input);
   const file = str(i.file_path) || str(i.path) || str(i.notebook_path) || str(i.file);
-  if (/^(Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) {
+  if (/^(Read|read_file|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) {
     return file || str(i.pattern) || str(i.url) || str(i.query) || input;
   }
-  if (/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) {
+  if (/^(Edit|Write|edit_file|write_file|replace|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) {
     return file || input;
   }
-  if (/^(Bash|shell|command_execution|exec)$/i.test(name)) {
+  if (/^(Bash|shell|command_execution|exec_command|run_shell_command|run_command|exec)$/i.test(name)) {
     return str(i.command) || input;
   }
   return input;
@@ -324,11 +410,12 @@ const clip = (text: string, max: number) => text.split("\n").slice(0, max);
 export function editDiff(name: string, input: string): EditDiff | null {
   if (describeTool(name, input).kind !== "edit") return null;
   const i = parseInput(input);
-  const path = str(i.file_path) || str(i.path) || str(i.file) || "";
+  const path = str(i.file_path) || str(i.path) || str(i.Path) || str(i.file) || "";
   const pairs: [string, string][] = [];
   if (Array.isArray(i.edits)) for (const e of i.edits as Record<string, unknown>[]) pairs.push([str(e.old_string), str(e.new_string)]);
   else if (typeof i.old_string === "string" || typeof i.new_string === "string") pairs.push([str(i.old_string), str(i.new_string)]);
-  else if (typeof i.content === "string") pairs.push(["", i.content]);
+  else if (typeof i.Target === "string" || typeof i.Replacement === "string") pairs.push([str(i.Target), str(i.Replacement)]);
+  else if (typeof i.content === "string" || typeof i.Content === "string") pairs.push(["", str(i.content) || str(i.Content)]);
   else return null;
   const lines: DiffLine[] = [];
   let add = 0;
@@ -348,6 +435,29 @@ export function editDiff(name: string, input: string): EditDiff | null {
   return add + del ? { path, add, del, lines } : null;
 }
 
+function patchText(input: string): string {
+  const args = parseInput(input);
+  return str(args.patch) || str(args.input) || input;
+}
+
+/** One apply_patch call can touch several files. Keep the order of its hunks. */
+function patchDiffs(input: string): EditDiff[] {
+  const files: EditDiff[] = [];
+  let file: EditDiff | undefined;
+  for (const line of patchText(input).split(/\r?\n/)) {
+    const header = /^\*\*\* (?:Add|Delete|Update) File: (.+)$/.exec(line) ?? /^diff --git a\/.+ b\/(.+)$/.exec(line);
+    if (header) {
+      file = { path: header[1], add: 0, del: 0, lines: [] };
+      files.push(file);
+    } else if (file && (line[0] === "+" || line[0] === "-") && !/^(?:--- a\/|\+\+\+ b\/|[+-]{3} \/dev\/null)/.test(line)) {
+      const cls = line[0] === "+" ? "add" : "del";
+      const n = ++file[cls];
+      if (n <= 12) file.lines.push({ n, sign: line[0], text: line.slice(1), cls });
+    }
+  }
+  return files.filter((f) => f.add + f.del > 0);
+}
+
 /** Every edit diff of a turn, sub-agents included. */
 export function turnDiffs(blocks: Block[]): EditDiff[] {
   const out: EditDiff[] = [];
@@ -357,6 +467,7 @@ export function turnDiffs(blocks: Block[]): EditDiff[] {
       else if (b.kind === "tool" && b.status !== "error") {
         const d = editDiff(b.name, b.input);
         if (d) out.push(d);
+        else if (b.name === "apply_patch") out.push(...patchDiffs(b.input));
       }
     }
   };

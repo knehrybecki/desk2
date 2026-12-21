@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-channels-save"
+description = "Enables the automations_channels_save command without any pre-configured scope."
+commands.allow = ["automations_channels_save"]
+
+[[permission]]
+identifier = "deny-automations-channels-save"
+description = "Denies the automations_channels_save command without any pre-configured scope."
+commands.deny = ["automations_channels_save"]

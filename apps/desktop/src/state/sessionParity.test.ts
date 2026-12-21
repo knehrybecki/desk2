@@ -12,6 +12,12 @@ describe("startup and the old layout", () => {
     expect(startupSessionExists("shell#1:/p/project", layout, [old])).toBe(false);
     expect(startupSessionExists("/p/other", layout, [{ ...old, path: "/p/other", agent: "codex", instance: 2 }])).toBe(true);
     expect(parseStoredSession("shell#1:C:\\test")).toEqual({ agent: "shell", instance: 1, path: "C:\\test" });
+    expect(startupKeys({
+      lanes: [["/p/project"]],
+      autostart: ["/p/project", "/p/other"],
+      slept: [{ slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 }],
+      hiddenProjects: ["/p/other"],
+    })).toEqual([]);
   });
 
   it("preserves explicit accounts and remembers that a tile was detached, not killed", () => {

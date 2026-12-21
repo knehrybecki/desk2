@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcription-update-title"
+description = "Enables the transcription_update_title command without any pre-configured scope."
+commands.allow = ["transcription_update_title"]
+
+[[permission]]
+identifier = "deny-transcription-update-title"
+description = "Denies the transcription_update_title command without any pre-configured scope."
+commands.deny = ["transcription_update_title"]

@@ -4,3 +4,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# Tauri checks that JS and Rust packages share major.minor; keep one api copy.
+overrides:
+  "@tauri-apps/api": "2.12.5"

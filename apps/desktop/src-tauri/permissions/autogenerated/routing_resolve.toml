@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-routing-resolve"
+description = "Enables the routing_resolve command without any pre-configured scope."
+commands.allow = ["routing_resolve"]
+
+[[permission]]
+identifier = "deny-routing-resolve"
+description = "Denies the routing_resolve command without any pre-configured scope."
+commands.deny = ["routing_resolve"]

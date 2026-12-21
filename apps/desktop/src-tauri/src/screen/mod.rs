@@ -12,6 +12,8 @@ pub mod guard;
 mod keys;
 #[cfg(target_os = "macos")]
 mod input;
+#[cfg(any(target_os = "macos", test))]
+mod input_target;
 #[cfg(target_os = "macos")]
 mod ocr;
 
@@ -55,6 +57,79 @@ pub enum Button {
     #[default]
     Left,
     Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Permissions {
+    pub supported: bool,
+    pub accessibility: bool,
+    pub screen_recording: bool,
+    pub reason: Option<String>,
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+
+#[cfg(target_os = "macos")]
+fn permissions_status() -> Permissions {
+    // SAFETY: preflight calls take no arguments and do not prompt.
+    let accessibility = unsafe { AXIsProcessTrusted() };
+    let screen_recording = unsafe { CGPreflightScreenCaptureAccess() };
+    let reason = match (screen_recording, accessibility) {
+        (true, true) => None,
+        (false, false) => Some(
+            tr!(
+                "Włącz Nagrywanie ekranu i Dostępność dla Desk w ustawieniach prywatności macOS.",
+                "Enable Screen Recording and Accessibility for Desk in macOS Privacy & Security."
+            )
+            .into(),
+        ),
+        (false, true) => Some(
+            tr!(
+                "Włącz Nagrywanie ekranu dla Desk w ustawieniach prywatności macOS.",
+                "Enable Screen Recording for Desk in macOS Privacy & Security."
+            )
+            .into(),
+        ),
+        (true, false) => Some(
+            tr!(
+                "Włącz Dostępność dla Desk w ustawieniach prywatności macOS.",
+                "Enable Accessibility for Desk in macOS Privacy & Security."
+            )
+            .into(),
+        ),
+    };
+    Permissions {
+        supported: true,
+        accessibility,
+        screen_recording,
+        reason,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn permissions_status() -> Permissions {
+    Permissions {
+        supported: false,
+        accessibility: false,
+        screen_recording: false,
+        reason: Some(UNSUPPORTED.into()),
+    }
+}
+
+#[tauri::command]
+pub fn screen_permissions() -> Permissions {
+    permissions_status()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -146,6 +221,7 @@ pub async fn screen_ocr(app: AppHandle, png_base64: Option<String>) -> Result<Oc
 #[tauri::command]
 pub fn screen_move(app: AppHandle, x: f64, y: f64) -> Result<(), String> {
     unlocked(&app)?;
+    crate::computer::require_enabled(&app)?;
     #[cfg(target_os = "macos")]
     return input::move_to(x, y);
     #[cfg(not(target_os = "macos"))]
@@ -164,6 +240,7 @@ pub fn screen_click(
     double: Option<bool>,
 ) -> Result<(), String> {
     unlocked(&app)?;
+    crate::computer::require_enabled(&app)?;
     #[cfg(target_os = "macos")]
     return input::click(x, y, button.unwrap_or_default(), double.unwrap_or(false));
     #[cfg(not(target_os = "macos"))]
@@ -196,6 +273,7 @@ pub async fn screen_capture(app: AppHandle) -> Result<capture::Capture, String> 
 #[tauri::command]
 pub fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
     unlocked(&app)?;
+    crate::computer::require_enabled(&app)?;
     #[cfg(target_os = "macos")]
     return input::type_text(&text);
     #[cfg(not(target_os = "macos"))]
@@ -208,6 +286,7 @@ pub fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
 #[tauri::command]
 pub fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
     unlocked(&app)?;
+    crate::computer::require_enabled(&app)?;
     #[cfg(target_os = "macos")]
     return input::press_key(&combo);
     #[cfg(not(target_os = "macos"))]
@@ -220,6 +299,7 @@ pub fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
 #[tauri::command]
 pub fn screen_activity(app: AppHandle) -> Result<Activity, String> {
     unlocked(&app)?;
+    crate::computer::require_enabled(&app)?;
     #[cfg(target_os = "macos")]
     return input::activity();
     #[cfg(not(target_os = "macos"))]
@@ -277,5 +357,25 @@ mod tests {
         // Non-zero origin captured display:
         assert_eq!(point_in_bounds(100.4, 50.2, 100.0, 50.0, 800.0, 600.0), Ok((100.0, 50.0)));
         assert!(point_in_bounds(899.6, 50.0, 100.0, 50.0, 800.0, 600.0).is_err());
+    }
+
+    #[test]
+    fn permissions_payload() {
+        let val = serde_json::to_value(Permissions {
+            supported: true,
+            accessibility: false,
+            screen_recording: true,
+            reason: Some("missing accessibility".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            val,
+            serde_json::json!({
+                "supported": true,
+                "accessibility": false,
+                "screenRecording": true,
+                "reason": "missing accessibility"
+            })
+        );
     }
 }

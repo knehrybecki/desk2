@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import { requireNativeModule } from 'expo';
 
-/** What the native module (Swift/Rust on iOS) offers. Strings are JSON on the wire. */
+/** What the native module (Swift or Kotlin/JNI over the same Rust client) offers. Strings are JSON on the wire. */
 export interface DeskIrohNative {
   /** New iroh secret key, 64 hex chars. The caller keeps it in the Keychain. */
   generateSecretKey(): string;
@@ -15,14 +15,13 @@ export interface DeskIrohNative {
   close(handle: number): Promise<void>;
 }
 
-export const ANDROID_SOON_MESSAGE = 'Połączenie iroh na Androidzie wkrótce';
+export const NATIVE_UNAVAILABLE_MESSAGE = 'Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk zamiast Expo Go.';
 
 /**
- * The native module on iOS; null on Android (the Kotlin side is a stub for now,
- * see android/) and on web, so callers can show `ANDROID_SOON_MESSAGE`.
+ * Real native transport on iOS and Android; web and incomplete builds stay unavailable.
  */
 export function loadDeskIroh(): DeskIrohNative | null {
-  if (Platform.OS !== 'ios') return null;
+  if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
   try {
     return requireNativeModule<DeskIrohNative>('DeskIroh');
   } catch {

@@ -1,23 +1,47 @@
+import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { PreviewBounds } from "@desk2/protocol";
+import type { Bootstrap, PreviewBounds } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { usePrefs } from "@/state/prefs";
+import { usePrefs, useT } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
+import { SessionContextDialogs, SessionContextMenu, type SessionMenuState } from "@/components/SessionContextMenu";
+import {
+  applyCopyValue,
+  applyEditDetails,
+  applyGroup,
+  applyHandToBot,
+  applyMute,
+  applyPin,
+  applyRemoveProject,
+  applySleep,
+  applyStatus,
+  applyUnread,
+  applyWake,
+  CONTEXT_STATUSES,
+  isDestructiveAction,
+  targetFromDataset,
+  type ContextTarget,
+} from "@/lib/contextMenu";
+import type { Bot } from "@desk2/protocol";
 import { TerminalTile } from "@/components/TerminalTile";
+import { disposeAllLiveTerminals, retainLiveTerminals, setLiveTerminalsDocumentVisible } from "@/lib/liveTerminal";
+import {ChatLauncher,type LaunchChoice} from "@/components/chat/ChatLauncher";
 import { ChatPane } from "@/components/chat/ChatPane";
+import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { approvalSummary } from "@/lib/chatModel";
 import { joinProjectPath } from "./filesModel";
 import { buildSesModel, rootPathOf, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
+import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import template from "./dc/sessions.tpl.html?raw";
 
@@ -38,13 +62,14 @@ function slotBounds(): PreviewBounds {
 /** Sesje (Sesje.dc.html): tiles of live agent terminals on the real tmux/pty sessions. */
 export function SessionsView() {
   const tr = useTr();
+  const t = useT();
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { term } = usePrefs();
   const {
-    home, layout, projects, sessions, hiddenSessions, states, branches, activeSlug, setActiveSlug,
-    accounts, accountSwitchSlug, setAccountSwitchSlug,
+    home, layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, activeSlug, setActiveSlug,
+    accounts, agents, accountSwitchSlug, setAccountSwitchSlug, accountAsk,
     openProjectSession, closeSessionTile, restoreSessionTiles, restoreLatestSessionTile, killSession, updateLayout,
     paletteOpen, setPaletteOpen, runOpen, setRunOpen,
     newProjectOpen, setNewProjectOpen, setNewProjectName, setWorkflowFocus, locked,
@@ -52,10 +77,17 @@ export function SessionsView() {
   } = useDesk();
   const tauri = isTauriRuntime();
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
+  const [launcher,setLauncher]=useState<{path:string;agent:string}|null>(null);
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
   const { store, threads } = useChats();
   const [now, setNow] = useState(() => Date.now());
+  const [menu, setMenu] = useState<SessionMenuState | null>(null);
+  const [dialog, setDialog] = useState<"remove" | "edit" | "group" | null>(null);
+  const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
+  const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
+  const bots: Bot[] = botsQuery.data ?? [];
+  const [fromChat, setFromChat] = useState<{ title: string; fromChat: string } | null>(null);
   const workflowsQuery = useQuery({
     queryKey: ["workflows"],
     queryFn: () => api.workflowList(),
@@ -83,6 +115,17 @@ export function SessionsView() {
     const id = window.setInterval(() => setNow(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
+  useEffect(() => {
+    let slug = "";
+    try { slug = sessionStorage.getItem("desk.focusSlug") ?? ""; } catch { slug = ""; }
+    if (!slug) return;
+    if (!sessions.some((s) => s.slug === slug)) return;
+    setActiveSlug(slug);
+    try { sessionStorage.removeItem("desk.focusSlug"); } catch { /* ignore */ }
+    void api.handoffForSession(slug).then((rec) => {
+      if (rec) setFromChat({ title: rec.title, fromChat: rec.fromChat });
+    }).catch(() => {});
+  }, [sessions, setActiveSlug]);
 
   useEffect(() => {
     if (!tauri) return;
@@ -95,9 +138,10 @@ export function SessionsView() {
     return () => window.removeEventListener("resize", onResize);
   }, [tauri]);
 
+  const programs = useProgramStatuses();
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, layout, now, accounts }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, now, accounts],
+    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs }) : null),
+    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -128,33 +172,151 @@ export function SessionsView() {
     return () => mo.disconnect();
   }, [model]);
 
-  // A Claude tile in chat view shows the terminal's own conversation (mirror.rs): one conversation,
-  // two views. Other agents still get a headless chat in the session's folder.
+  // Portals can disappear when changing tabs or routes. Only an explicit
+  // handoff or a killed session ends the agent owned by the tile.
+  // A tile only attaches to the running terminal. Standalone chats own their own processes.
+  const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
   useEffect(() => {
-    for (const slug of Object.keys(chatHosts)) {
+    const followed = new Set(Object.keys(chatHosts));
+    if (tauri && sessions.some(s => s.slug === activeSlug && s.agent === "claude") && activeSlug) {
+      followed.add(activeSlug);
+    }
+    for (const slug of followed) {
       const sess = sessions.find((x) => x.slug === slug);
       const id = `tile:${slug}`;
       if (!sess || store.get(id)) continue;
       const modelIdx = Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === sess.agent));
-      const mirror = sess.agent === "claude" && isTauriRuntime();
-      store.create({ id, cwd: sess.path, projectPath: sess.path, projectName: sess.path.split(/[\\/]/).filter(Boolean).pop() ?? sess.path, modelIdx, tile: slug, mirror });
-      if (mirror) void store.attach(id);
+      store.create({ id, cwd: sess.path, projectPath: sess.path, projectName: sess.path.split(/[\\/]/).filter(Boolean).pop() ?? sess.path, modelIdx, tile: slug, tileAgent: sess.agent });
+      void store.attach(id).then(() => {
+        if (store.get(id)?.chat.error === "mirror-unavailable") {
+          setUnavailable((previous) => new Set(previous).add(slug));
+        }
+      });
     }
-    // Back to Terminal (or tile gone): stop following; switching to Czat again reloads the conversation.
+    // Keep the focused terminal's edit history available to the file panel.
     for (const t of store.getSnapshot()) {
-      if (t.meta.mirror && t.meta.tile && !chatHosts[t.meta.tile]) void store.close(t.meta.id);
+      if (t.meta.mirror && t.meta.tile && !followed.has(t.meta.tile)) void store.close(t.meta.id);
     }
-  }, [chatHosts, sessions, store]);
+  }, [activeSlug, chatHosts, layout?.permDefault, sessions, store, tauri]);
+
+  useEffect(() => {
+    setUnavailable((prev) => {
+      const live = [...prev].filter((slug) => sessions.some((s) => s.slug === slug));
+      return live.length === prev.size ? prev : new Set(live);
+    });
+  }, [sessions]);
 
   useEffect(() => {
     if (model && sessionPreviewRequested) setSessionPreviewRequested(false);
   }, [model, sessionPreviewRequested, setSessionPreviewRequested]);
 
+  useEffect(() => {
+    retainLiveTerminals(sessions.map((s) => s.slug));
+  }, [sessions]);
+
+  useEffect(() => {
+    const onVisibility = () => setLiveTerminalsDocumentVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      disposeAllLiveTerminals();
+    };
+  }, []);
+
+  useEffect(() => {
+    const hash = window.location.hash;
+    const query = hash.includes("?") ? hash.slice(hash.indexOf("?") + 1) : "";
+    const params = new URLSearchParams(query);
+    const focus = params.get("focus");
+    const kind = params.get("kind");
+    if (!focus || !model) return;
+    if (kind === "session") setActiveSlug(focus);
+    else {
+      const hit = model.sessions.find((session) => session.projId === focus || session.slug === focus);
+      if (hit) setActiveSlug(hit.slug);
+    }
+  }, [model, setActiveSlug]);
+
+  const readSlug = useRef<string | null>(null);
+  useEffect(() => {
+    if (!layout || !activeSlug) return;
+    // Opening a session marks it read. Staying on it must not undo "mark unread".
+    if (sessions.length === 0) return;
+    if (readSlug.current === activeSlug) return;
+    readSlug.current = activeSlug;
+    const unread = layout.unread ?? [];
+    if (!unread.includes(activeSlug) && !unread.some((key) => sessions.find((session) => session.slug === activeSlug)?.path === key)) return;
+    const session = sessions.find((item) => item.slug === activeSlug);
+    void updateLayout(applyUnread(layout, {
+      kind: "session",
+      id: activeSlug,
+      path: session?.path ?? activeSlug,
+      projectPath: session?.path ?? activeSlug,
+      name: activeSlug,
+      slug: activeSlug,
+      live: true,
+      slept: false,
+    }, false));
+  }, [activeSlug, layout, sessions, updateLayout]);
+
+  useEffect(() => {
+    const extras = () => ({
+      sessions: [...sessions, ...hiddenSessions],
+      branches,
+      states: states.map((state) => ({ slug: state.slug, sessionId: state.sessionId })),
+      slept: layout?.slept ?? [],
+      liveSlugs: new Set(sessions.map((session) => session.slug)),
+    });
+    const hostOf = (node: EventTarget | null) => {
+      const el = node instanceof HTMLElement ? node : null;
+      if (!el || el.closest(".se-xterm, .xterm")) return null;
+      return el.closest<HTMLElement>("[data-ctx-kind]");
+    };
+    const openAt = (host: HTMLElement, x: number, y: number, fromKeyboard: boolean, restore: HTMLElement | null) => {
+      if (!layout) return;
+      const target = targetFromDataset(host, extras());
+      if (!target) return;
+      setMenu({ target, x, y, fromKeyboard, restore });
+    };
+    const onContext = (event: MouseEvent) => {
+      const host = hostOf(event.target);
+      if (!host) return;
+      event.preventDefault();
+      openAt(host, event.clientX, event.clientY, false, host);
+    };
+    const onClick = (event: MouseEvent) => {
+      const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-ctx-more]") : null;
+      if (!button) return;
+      const host = hostOf(button);
+      if (!host) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = button.getBoundingClientRect();
+      openAt(host, rect.left, rect.bottom + 4, true, button);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
+      const host = hostOf(document.activeElement);
+      if (!host) return;
+      event.preventDefault();
+      const rect = host.getBoundingClientRect();
+      openAt(host, rect.left + 12, rect.bottom, true, document.activeElement instanceof HTMLElement ? document.activeElement : host);
+    };
+    window.addEventListener("contextmenu", onContext);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("contextmenu", onContext);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [layout, sessions, hiddenSessions, branches, states]);
+
   if (!layout || !model) return null;
 
   const chatPending: Record<string, ChatPendingEntry> = {};
   for (const t of threads) {
-    const p = t.meta.tile && t.chat.pending;
+    const p = t.meta.tile && chatHosts[t.meta.tile] && t.chat.pending;
     if (p && t.meta.tile) {
       chatPending[t.meta.tile] = {
         id: p.id,
@@ -167,6 +329,7 @@ export function SessionsView() {
   }
   const pathOf = (slug: string) => sessions.find((s) => s.slug === slug)?.path;
   const actions = {
+    launch:(path:string,agent:string)=>setLauncher({path,agent}),
     open: async (path: string, agent: string) => {
       await openProjectSession(path, agent);
     },
@@ -258,18 +421,136 @@ export function SessionsView() {
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
   const fontSize = layout.fontSize || 12;
 
+  const copyText = async (text: string) => {
+    if (tauri) {
+      const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+      await writeText(text);
+      return;
+    }
+    if (!navigator.clipboard?.writeText) throw new Error("clipboard");
+    await navigator.clipboard.writeText(text);
+  };
+
+  const fail = (error: unknown) => toast(t("ctx.failed", { e: String(error) }));
+
+  const runCtxAction = async (id: string, target: ContextTarget) => {
+    setMenu(null);
+    try {
+      if (isDestructiveAction(id)) {
+        setDialogTarget(target);
+        setDialog("remove");
+        return;
+      }
+      if (id === "edit") {
+        setDialogTarget(target);
+        setDialog("edit");
+        return;
+      }
+      if (id === "groupNew") {
+        setDialogTarget(target);
+        setDialog("group");
+        return;
+      }
+      if (id === "sleep") {
+        const next = applySleep(layout, target, [...sessions, ...hiddenSessions]);
+        await updateLayout({ slept: next.layout.slept });
+        for (const slug of next.kill) await killSession(slug);
+        toast(t("ctx.slept"));
+        return;
+      }
+      if (id === "wake") {
+        const next = applyWake(layout, target);
+        await updateLayout({ slept: next.slept });
+        for (const item of next.wake) await openProjectSession(item.path, item.agent, { account: item.account ?? undefined });
+        toast(t("ctx.woke"));
+        return;
+      }
+      if (id === "unread" || id === "read") {
+        await updateLayout(applyUnread(layout, target, id === "unread"));
+        return;
+      }
+      if (id === "mute" || id === "unmute") {
+        await updateLayout(applyMute(layout, target, id === "mute"));
+        return;
+      }
+      if (id === "pin" || id === "unpin") {
+        await updateLayout(applyPin(layout, target.id, id === "pin"));
+        return;
+      }
+      if ((CONTEXT_STATUSES as readonly string[]).includes(id) || id === "clearStatus") {
+        await updateLayout(applyStatus(layout, target.id, id === "clearStatus" ? null : id));
+        return;
+      }
+      if (bots.some((bot) => bot.id === id)) {
+        applyHandToBot(bots, target.projectPath, id);
+        await api.automationsRunNow(id);
+        toast(t("ctx.handed"));
+        return;
+      }
+      if (id === "newWindow") {
+        if (!tauri) { toast(t("ctx.desktopOnly")); return; }
+        await api.openSessionWindow(target.kind, target.id);
+        return;
+      }
+      if (id === "openFinder" || id === "openEditor" || id === "openTerminal") {
+        if (!tauri) { toast(t("ctx.desktopOnly")); return; }
+        if (id === "openFinder") await api.revealPath(target.path);
+        if (id === "openEditor") await api.openFolderInEditor(target.path);
+        if (id === "openTerminal") await api.openInTerminal(target.path);
+        return;
+      }
+      if (id === "copyPath" || id === "copyBranch" || id === "copySessionId") {
+        const value = applyCopyValue(target, id === "copyPath" ? "path" : id === "copyBranch" ? "branch" : "sessionId");
+        if (!value) return;
+        await copyText(value);
+        toast(t("ctx.copied"));
+        return;
+      }
+      if (id === "groupRemove") {
+        await updateLayout(applyGroup(layout, target.projectPath, { type: "remove" }));
+        return;
+      }
+      if ((layout.projectGroups ?? []).some((group) => group.id === id)) {
+        await updateLayout(applyGroup(layout, target.projectPath, { type: "move", groupId: id }));
+      }
+    } catch (error) {
+      fail(error);
+    }
+  };
+
+  const activeThread = threads.find(t => t.meta.tile === activeSlug);
+  const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
   return (
+    <FilePanelLayout sessionKey={activeSlug ?? ""} root={pathOf(activeSlug ?? "") ?? ""}
+      tile={headless ? undefined : activeSlug ?? undefined} base={headless ? activeThread.meta.fileBase : undefined}
+      conversation={activeThread?.chat.sessionId ?? sessions.find(s => s.slug === activeSlug)?.sessionId}
+      review={activeSlug ? { tile: activeSlug } : undefined}
+      turns={headless || activeThread?.meta.mirror ? activeThread?.chat.turns : undefined}>
     <>
+      {fromChat && (
+        <div className="muted" style={{ padding: "8px 16px" }}>
+          Z rozmowy{fromChat.title ? ` · ${fromChat.title}` : ""}
+          <button className="btn-ghost" onClick={() => { setFromChat(null); void navigate({ to: SCREEN_ROUTE.rozmowa }); }}>Rozmowa</button>
+        </div>
+      )}
+      {launcher&&<ChatLauncher path={launcher.path} initial={launcher.agent} agents={agents} accounts={accounts} onClose={()=>setLauncher(null)}
+       onSettings={()=>{setLauncher(null);go("opcje");}} onWorkflow={()=>{setLauncher(null);go("workflow");}}
+       onTerminal={()=>{void openProjectSession(launcher.path,"shell",{view:"term"}).then(()=>setLauncher(null)).catch(e=>toast(String(e)));}}
+       onLaunch={async(choice:LaunchChoice)=>{
+        // The terminal always starts; the chosen model goes to it. Czat shows that same conversation (mirror).
+        const slug=await openProjectSession(launcher.path,choice.agent,{view:choice.view,account:choice.account||undefined,model:choice.model?.id,effort:choice.model?.effort??undefined});
+        if(slug&&choice.view==="chat")sessionTileViews.set(slug,"chat");
+       }}/>}
       <DcView
         template={template}
         logic={Component}
         props={{
-          model, actions, go, toast, tr, activeSlug, fontSize, home,
+          model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
           req: sessionPreviewRequested ? { mode: "preview", n: 1 } : undefined,
           keys: layout.keys,
           isTauri: tauri,
-          overlayOpen: paletteOpen || runOpen || newProjectOpen || locked || Boolean(accountSwitchSlug),
-          chatPending,
+          overlayOpen: paletteOpen || runOpen || newProjectOpen || locked || Boolean(accountSwitchSlug || accountAsk) || !!launcher,
+          chatPending, unavailable, persistent: qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent,
           workflows,
           workflowStatus,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcutHandlerRef.current = fn; },
@@ -298,7 +579,7 @@ export function SessionsView() {
       )}
       {sessions.map((s) => {
         const host = hosts[s.slug];
-        if (!host) return null;
+        if (!host || s.view === "chat") return null;
         return createPortal(
           <TerminalTile
             key={s.slug}
@@ -307,16 +588,63 @@ export function SessionsView() {
             themeId={term}
             fontSize={fontSize}
             active={activeSlug === s.slug}
-            focusInput={!accountSwitchSlug && !paletteOpen && !runOpen && !newProjectOpen && !locked}
+            focusInput={!accountSwitchSlug && !accountAsk && !paletteOpen && !runOpen && !newProjectOpen && !locked}
             keys={layout.keys}
             dropPathEnabled={isDropPathSupported() && (layout.dropPath ?? true)}
+            lensesEnabled={(layout.lenses ?? true) && !(layout.lensesOff ?? []).includes(s.slug)}
             onFocus={() => setActiveSlug(s.slug)}
           />,
           host,
           s.slug,
         );
       })}
+      <SessionContextMenu
+        menu={menu}
+        layout={layout}
+        bots={bots}
+        t={t}
+        onClose={() => setMenu(null)}
+        onAction={(id, target) => void runCtxAction(id, target)}
+      />
+      <SessionContextDialogs
+        kind={dialog}
+        target={dialogTarget}
+        t={t}
+        onCancel={() => { setDialog(null); setDialogTarget(null); }}
+        onConfirmRemove={() => {
+          const target = dialogTarget;
+          setDialog(null);
+          setDialogTarget(null);
+          if (!target) return;
+          void (async () => {
+            try {
+              const next = applyRemoveProject(layout, target.projectPath, [...sessions, ...hiddenSessions]);
+              await updateLayout(next.layout);
+              for (const slug of next.kill) await killSession(slug);
+              await qc.invalidateQueries({ queryKey: ["projects"] });
+              toast(t("ctx.removed"));
+            } catch (error) {
+              fail(error);
+            }
+          })();
+        }}
+        onSaveEdit={(name, color) => {
+          const target = dialogTarget;
+          setDialog(null);
+          setDialogTarget(null);
+          if (!target) return;
+          void updateLayout(applyEditDetails(layout, target.id, name, color)).then(() => toast(t("ctx.saved"))).catch(fail);
+        }}
+        onSaveGroup={(name) => {
+          const target = dialogTarget;
+          setDialog(null);
+          setDialogTarget(null);
+          if (!target || !name.trim()) return;
+          void updateLayout(applyGroup(layout, target.projectPath, { type: "new", name })).then(() => toast(t("ctx.saved"))).catch(fail);
+        }}
+      />
     </>
+    </FilePanelLayout>
   );
 }
 

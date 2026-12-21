@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import type { AgentInfo, Project, RunTarget } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { api } from "@/lib/api";
+import { latestChangelogVersion, parseChangelog, releasesNewerThan, saveSeenRelease } from "@/lib/changelog";
 import { agentName } from "@/lib/projectView";
 import type { Screen } from "@/lib/nav";
 import type { MessageKey } from "@/i18n";
+import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
 import { Dialog } from "@/components/ui/dialog";
 import { Chip } from "@/components/ui/chip";
@@ -92,32 +94,100 @@ const NEWS: { n: number; screen: Screen; tag: "tagNew" | "tagChange" }[] = [
   { n: 6, screen: "start", tag: "tagChange" },
 ];
 
-/** "Co nowego" dialog (mockup dlg.isNews). */
+/** "Co nowego" dialog: bundled CHANGELOG entries newer than `layout.lastSeenVersion` in Tauri. */
 export function NewsDialog({ onClose, onShow }: { onClose: () => void; onShow: (s: Screen) => void }) {
   const t = useT();
+  const preview = isBrowserPreview();
+  const { layout, updateLayout } = useDesk();
+  const [showAll, setShowAll] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const { data: raw = "", isLoading, error } = useQuery({
+    queryKey: ["changelog-text"],
+    queryFn: () => api.changelogText(),
+    enabled: !preview,
+    staleTime: Infinity,
+  });
+  const releases = useMemo(() => parseChangelog(raw), [raw]);
+  const lastSeen = layout?.lastSeenVersion ?? "";
+  const latest = useMemo(() => latestChangelogVersion(releases), [releases]);
+  const visible = useMemo(
+    () => (showAll ? releases : releasesNewerThan(releases, lastSeen)),
+    [releases, lastSeen, showAll],
+  );
+  const handleClose = async () => {
+    try {
+      if (!preview) await saveSeenRelease(latest, lastSeen, (version) => updateLayout({ lastSeenVersion: version }));
+      onClose();
+    } catch (e) { setSaveError(String(e)); }
+  };
+
   return (
-    <Dialog onClose={onClose} className="news-dlg" label={t("news.title")}>
+    <Dialog onClose={handleClose} className="news-dlg" label={t("news.title")}>
       <div className="between">
         <div>
           <div className="subheading">{t("news.title")}</div>
-          <div className="muted" style={{ fontSize: 12 }}>{isBrowserPreview() ? t("news.sub") : t("native.news")}</div>
-        </div>
-        <button type="button" className="btn-ghost btn-sm" onClick={onClose}>{t("common.close")}</button>
-      </div>
-      <div className="stack news-list">
-        {(isBrowserPreview() ? NEWS : []).map((n) => (
-          <div key={n.n} className="news-item">
-            <div className="stack" style={{ gap: 3, minWidth: 0 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <b>{t(`news.${n.n}.title` as MessageKey)}</b>
-                <span className={`badge ${n.tag === "tagNew" ? "badge--accent" : ""}`}>{t(`news.${n.tag}` as MessageKey)}</span>
-              </div>
-              <span className="muted" style={{ fontSize: 12.5 }}>{t(`news.${n.n}.text` as MessageKey)}</span>
-            </div>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onShow(n.screen)}>{t("common.show")}</button>
+          <div className="muted" style={{ fontSize: 12 }}>
+            {preview
+              ? t("news.sub")
+              : lastSeen
+                ? t("news.lastSeen", { version: lastSeen })
+                : t("news.bundled")}
           </div>
-        ))}
+        </div>
+        <button type="button" className="btn-ghost btn-sm" onClick={handleClose}>{t("common.close")}</button>
       </div>
+      {preview ? (
+        <div className="stack news-list">
+          {NEWS.map((n) => (
+            <div key={n.n} className="news-item">
+              <div className="stack" style={{ gap: 3, minWidth: 0 }}>
+                <div className="row" style={{ gap: 8 }}>
+                  <b>{t(`news.${n.n}.title` as MessageKey)}</b>
+                  <span className={`badge ${n.tag === "tagNew" ? "badge--accent" : ""}`}>{t(`news.${n.tag}` as MessageKey)}</span>
+                </div>
+                <span className="muted" style={{ fontSize: 12.5 }}>{t(`news.${n.n}.text` as MessageKey)}</span>
+              </div>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => onShow(n.screen)}>{t("common.show")}</button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="stack news-list">
+          {saveError && <div role="alert" className="t-rose">{t("news.saveError", { error: saveError })}</div>}
+          {isLoading && <div className="muted" style={{ fontSize: 12.5 }}>{t("news.loading")}</div>}
+          {error && <div role="alert" className="t-rose" style={{ fontSize: 12.5 }}>{t("news.error", { error: String(error) })}</div>}
+          {!isLoading && !error && visible.length === 0 && (
+            <div className="between wrap" style={{ gap: 8 }}>
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                {latest
+                  ? t("news.caughtUp", { version: lastSeen || latest })
+                  : t("news.empty")}
+              </span>
+              {releases.length > 0 && !showAll && (
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setShowAll(true)}>{t("news.history")}</button>
+              )}
+            </div>
+          )}
+          {!isLoading && !error && visible.map((rel) => (
+            <div key={rel.version} className="stack" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <span className="mono ui-strong">{rel.version}</span>
+                {rel.date && <span className="mono muted" style={{ fontSize: 11.5 }}>{rel.date}</span>}
+              </div>
+              {rel.sections.map((sec) => (
+                <div key={sec.title} className="news-item" style={{ alignItems: "flex-start" }}>
+                  <div className="stack" style={{ gap: 4, minWidth: 0 }}>
+                    <span className={`badge ${sec.title.toLowerCase() === "added" ? "badge--accent" : ""}`}>{sec.title}</span>
+                    <ul className="muted" style={{ margin: 0, paddingLeft: 16, fontSize: 12.5, lineHeight: 1.55 }}>
+                      {sec.items.map((item, idx) => <li key={idx}>{item}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </Dialog>
   );
 }

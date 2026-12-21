@@ -5,6 +5,8 @@ import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import type { Screen } from "@/lib/nav";
 import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
+import { onboardingProgress, type OnboardingSnapshot } from "@/lib/onboarding";
+import { AgentAvatar } from "./AgentAvatar";
 import * as I from "./icons";
 
 type Menu = "more" | "inbox" | "onb" | "themes" | null;
@@ -26,14 +28,16 @@ interface RailProps {
   /** Quit Desk entry, shown while the dropdown window is on (mockup `drop`). */
   canQuit?: boolean;
   onQuit?: () => void;
+  onboarding?: OnboardingSnapshot;
+  onOnboarding?: () => void;
 }
 
-const INBOX: { av: string; go: Screen }[] = [
-  { av: "av av--sm av--claude", go: "start" },
-  { av: "av av--sm av--codex", go: "przeglad" },
-  { av: "av av--sm av--bot-fix", go: "przeglad" },
-  { av: "av av--sm av--grok", go: "workflow" },
-  { av: "av av--sm av--shell", go: "serwery" },
+const INBOX: { id: string; go: Screen }[] = [
+  { id: "claude", go: "start" },
+  { id: "codex", go: "przeglad" },
+  { id: "bot-fix", go: "przeglad" },
+  { id: "grok", go: "workflow" },
+  { id: "shell", go: "serwery" },
 ];
 
 const ONB: { done: boolean; go: Screen; where: MessageKey }[] = [
@@ -48,11 +52,11 @@ const ONB: { done: boolean; go: Screen; where: MessageKey }[] = [
 ];
 
 const USAGE = [
-  { av: "av av--xs av--claude", pct: 74 },
-  { av: "av av--xs av--claude", pct: 12 },
-  { av: "av av--xs av--codex", pct: 31 },
-  { av: "av av--xs av--gemini", pct: 8 },
-  { av: "av av--xs av--grok", pct: 9 },
+  { id: "claude", pct: 74 },
+  { id: "claude", pct: 12 },
+  { id: "codex", pct: 31 },
+  { id: "gemini", pct: 8 },
+  { id: "grok", pct: 9 },
 ];
 
 const NAV_MAIN: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[][] = [
@@ -66,6 +70,7 @@ const NAV_MAIN: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: strin
     { id: "przeglad", icon: I.IconGit },
     { id: "workflow", icon: I.IconWorkflow, pip: "var(--accent)" },
     { id: "automaty", icon: I.IconBolt },
+    { id: "boty", icon: I.IconBot, tip: "⌘⌥B" },
   ],
 ];
 
@@ -115,10 +120,12 @@ export function Rail(p: RailProps) {
   const preview = !isTauriRuntime();
   const inbox = preview ? INBOX : [];
   const onboarding = preview ? ONB : [];
+  const realProgress = p.onboarding ? onboardingProgress(p.onboarding) : null;
   const usage = preview ? USAGE : [];
-  const onbDone = onboarding.filter((o) => o.done).length;
+  const onbDone = preview ? onboarding.filter((o) => o.done).length : realProgress?.done ?? 0;
+  const onbTotal = preview ? onboarding.length : realProgress?.steps.length ?? 0;
   const inboxLabel = t("nav.inbox") + (read || !inbox.length ? "" : ` · ${inbox.length}`);
-  const onbLabel = t("nav.onb") + (preview ? ` · ${onbDone}/${onboarding.length}` : "");
+  const onbLabel = t("nav.onb") + (onbTotal ? ` · ${onbDone}/${onbTotal}` : "");
   const kawaLabel = [t("more.kawa0"), t("more.kawa1"), t("more.kawa2")][p.kawaLevel];
 
   const navBtn = (id: Screen, Icon: typeof I.IconHome, tip?: string, pip?: string) => (
@@ -190,7 +197,7 @@ export function Rail(p: RailProps) {
               const n = i + 1;
               return (
                 <div key={n} className="row" style={{ gap: 10, alignItems: "flex-start", padding: "8px 6px", borderRadius: 12, opacity: read ? 0.7 : 1 }}>
-                  <span className={m.av} aria-hidden="true" />
+                  <AgentAvatar id={m.id} size="sm" />
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div style={{ fontWeight: 500 }}>{t(`inbox.${n}.title` as MessageKey)}</div>
                     <div className="muted" style={{ marginTop: 2 }}>{t(`inbox.${n}.sub` as MessageKey)}</div>
@@ -309,7 +316,7 @@ export function Rail(p: RailProps) {
                 {!usage.length && <span className="muted">{t("native.quotas")}</span>}
                 {usage.map((u, i) => (
                   <span key={i} className="row" style={{ gap: 4 }}>
-                    <span className={u.av} aria-hidden="true" />
+                    <AgentAvatar id={u.id} size="xs" />
                     <span className="mono" style={{ fontSize: 11, color: u.pct >= 90 ? "var(--rose)" : u.pct >= 70 ? "var(--amber)" : "var(--fg-muted)" }}>
                       {u.pct}%
                     </span>
@@ -321,11 +328,11 @@ export function Rail(p: RailProps) {
         )}
       </div>
 
-      <div style={{ position: "relative" }} data-menu-root>
+      {(preview || !realProgress?.complete) && <div style={{ position: "relative" }} data-menu-root>
         <button type="button" className="dk" onClick={() => toggle("onb")} aria-label={onbLabel} aria-expanded={menu === "onb"}>
           <svg className="ring-mini" viewBox="0 0 20 20" aria-hidden="true" style={{ width: 22, height: 22 }}>
             <circle className="track" cx="10" cy="10" r="8" />
-            <circle className="value" cx="10" cy="10" r="8" style={{ stroke: "var(--accent)", strokeDashoffset: (50.3 * (1 - onbDone / Math.max(1, onboarding.length))).toFixed(1) }} />
+            <circle className="value" cx="10" cy="10" r="8" style={{ stroke: "var(--accent)", strokeDashoffset: (50.3 * (1 - onbDone / Math.max(1, onbTotal))).toFixed(1) }} />
           </svg>
           <span className="tip">{onbLabel}</span>
         </button>
@@ -333,12 +340,17 @@ export function Rail(p: RailProps) {
           <div className="menu" role="dialog" aria-label={t("nav.onb")} style={{ position: "absolute", left: 56, bottom: 0, width: 330, zIndex: 50, padding: 10 }}>
             <div className="between" style={{ padding: "2px 4px 8px" }}>
               <span className="subheading">{t("nav.onb")}</span>
-              <span className="mono muted">{preview ? `${onbDone}/${onboarding.length}` : ""}</span>
+              <span className="mono muted">{onbTotal ? `${onbDone}/${onbTotal}` : ""}</span>
             </div>
             <div className="bar" style={{ margin: "0 4px 8px" }}>
-              <i style={{ width: `${Math.round((100 * onbDone) / Math.max(1, onboarding.length))}%`, background: "var(--accent)" }} />
+              <i style={{ width: `${Math.round((100 * onbDone) / Math.max(1, onbTotal))}%`, background: "var(--accent)" }} />
             </div>
-            {!onboarding.length && <p className="muted">{t("native.onboarding")}</p>}
+            {!preview && <>
+              {realProgress?.steps.map(item => <button key={item.id} type="button" className="more-item" onClick={() => { setMenu(null); p.onOnboarding?.(); }}>
+                <span aria-hidden="true">{item.done ? "✓" : "○"}</span><span>{t(`onboard.${item.id}`)}</span>
+              </button>)}
+              <button type="button" className="btn" onClick={() => { setMenu(null); p.onOnboarding?.(); }}>{t("onboard.reopen")}</button>
+            </>}
             {onboarding.map((o, i) => (
               <button key={i} type="button" onClick={() => go(o.go)} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left" }}>
                 <span style={{ width: 18, height: 18, borderRadius: 9999, display: "grid", placeItems: "center", border: `1.5px solid ${o.done ? "var(--emerald)" : "var(--hairline-strong)"}`, color: "var(--emerald)", fontSize: 11 }}>
@@ -352,7 +364,7 @@ export function Rail(p: RailProps) {
             ))}
           </div>
         )}
-      </div>
+      </div>}
 
       <button type="button" className="dk" data-active={p.active === "opcje"} onClick={() => go("opcje")} aria-label={t("nav.opcje")}>
         <I.IconSliders />

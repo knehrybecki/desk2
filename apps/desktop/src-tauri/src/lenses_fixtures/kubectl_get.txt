@@ -1,0 +1,8 @@
+NAMESPACE     NAME                                      READY   STATUS      RESTARTS   AGE
+kube-system   coredns-ccb96694c-dg4qg                   1/1     Running     0          38s
+kube-system   helm-install-traefik-crd-h4lxw            0/1     Completed   0          38s
+kube-system   helm-install-traefik-s9lhs                0/1     Completed   1          38s
+kube-system   local-path-provisioner-5cf85fd84d-9frll   1/1     Running     0          38s
+kube-system   metrics-server-5985cbc9d7-mbmcm           1/1     Running     0          38s
+kube-system   svclb-traefik-db66db0d-qbb2d              2/2     Running     0          30s
+kube-system   traefik-5d45fc8cc9-2tfxr                  1/1     Running     0          31s

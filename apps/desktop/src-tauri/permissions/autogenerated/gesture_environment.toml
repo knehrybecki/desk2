@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-gesture-environment"
+description = "Enables the gesture_environment command without any pre-configured scope."
+commands.allow = ["gesture_environment"]
+
+[[permission]]
+identifier = "deny-gesture-environment"
+description = "Denies the gesture_environment command without any pre-configured scope."
+commands.deny = ["gesture_environment"]

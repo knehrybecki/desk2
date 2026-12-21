@@ -113,6 +113,7 @@ export class Component extends DCLogic {
         editing: {},
         fileLoading: false,
         fileError: "",
+        saving: false,
         menu: "",
         focusLine: 0,
         pendingSearchTerm: "",
@@ -149,7 +150,7 @@ export class Component extends DCLogic {
     const s = this.state;
     const cur = s.current;
     const isWeb = cur === HOME_URL;
-    const isNativeFile = !!cur && !isWeb && isNativePreviewKind(classifyFile(cur));
+    const isNativeFile = !!cur && !isWeb && !s.editing[cur] && isNativePreviewKind(classifyFile(cur));
     const shouldShow = !s.menu && !s.fileLoading && (isWeb || isNativeFile);
 
     if (!shouldShow) {
@@ -254,6 +255,7 @@ export class Component extends DCLogic {
   }
 
   async openFile(path, edit, line = 0, searchTerm = "", event = null) {
+    const seq = ++this.fileSeq;
     const root = event && event.currentTarget && event.currentTarget.closest(".dc-files");
     if (root) this.scrollRoot = root;
 
@@ -274,6 +276,7 @@ export class Component extends DCLogic {
     this.props.actions?.recordRecent?.(path);
     const kind = classifyFile(path);
     const isNative = isNativePreviewKind(kind);
+    const editSource = kind === "html" && (edit ?? this.state.editing[path]);
 
     this.setState((s) => {
       const nextExpanded = { ...s.expanded };
@@ -291,15 +294,13 @@ export class Component extends DCLogic {
         focusLine: line,
         pendingSearchTerm: searchTerm,
         fileError: "",
+        fileLoading: false,
         password: false,
         inspected: "",
       };
     });
 
-    if (isNative) {
-      this.setState({ fileLoading: false });
-      return;
-    }
+    if (isNative && !editSource) return;
 
     if (this.state.buffers[path]) {
       if (!line && searchTerm) {
@@ -309,10 +310,9 @@ export class Component extends DCLogic {
       return;
     }
 
-    const seq = ++this.fileSeq;
     this.setState({ fileLoading: true });
     try {
-      const result = await this.props.actions.readProjectFile(path);
+      const result = await this.props.actions.readProjectFile(path, kind === "html");
       if (!this.alive || seq !== this.fileSeq) return;
       const hitLine = !line && searchTerm ? findFirstMatchLine(result.text, searchTerm) : line;
       this.setState((s) => ({
@@ -328,11 +328,16 @@ export class Component extends DCLogic {
       }));
     } catch (e) {
       if (!this.alive || seq !== this.fileSeq) return;
-      this.setState({ fileLoading: false, fileError: String(e) });
+      this.setState((s) => ({
+        fileLoading: false,
+        fileError: String(e),
+        editing: kind === "html" ? { ...s.editing, [path]: false } : s.editing,
+      }));
     }
   }
 
   closeTab(path) {
+    if (path === this.state.current) this.fileSeq += 1;
     if (path === HOME_URL) {
       clearTimeout(this.loadTimer);
       this.lastNativeKey = "";
@@ -348,6 +353,7 @@ export class Component extends DCLogic {
         menu: "",
         focusLine: 0,
         fileError: "",
+        fileLoading: path === s.current ? false : s.fileLoading,
         ...(path === HOME_URL
           ? { history: [HOME_URL], address: HOME_URL, design: false, inspected: "", password: false, loading: false, webError: "" }
           : {}),
@@ -382,13 +388,14 @@ export class Component extends DCLogic {
 
   async saveCurrent() {
     const path = this.state.current;
+    const projectPath = this.props.projectPath;
     const buf = this.state.buffers[path];
     if (!path || path === HOME_URL || !buf || this.state.saving) return;
     this.setState({ saving: true });
     try {
       const absPath = this.state.absPaths[path];
       await this.props.actions.saveProjectFile(path, absPath, buf.source);
-      if (!this.alive) return;
+      if (!this.alive || this.props.projectPath !== projectPath) return;
       this.setState((s) => ({
         saving: false,
         buffers: {
@@ -398,7 +405,7 @@ export class Component extends DCLogic {
       }));
       this.notify(this.tr("Zapisano {name}", { name: fileName(path) }));
     } catch (e) {
-      if (!this.alive) return;
+      if (!this.alive || this.props.projectPath !== projectPath) return;
       this.setState({ saving: false });
       this.notify(this.tr("Nie udało się zapisać: {e}", { e: String(e) }));
     }
@@ -677,13 +684,14 @@ export class Component extends DCLogic {
       hasFileError: fileOpen && !!s.fileError,
       fileError: s.fileError,
       saving: s.saving,
-      editable: editable && !!buf,
+      editable: editable && (!!buf || (kind === "html" && isTauri)),
       editing,
       previewing: !editing,
       editTitle: editing ? this.tr("Pokaż podgląd") : this.tr("Edytuj plik"),
       editLabel: editing ? this.tr("Podgląd") : this.tr("Edytuj"),
       editAria: this.tr("Edytuj {path}", { path: cur }),
       toggleEdit: () => {
+        if (kind === "html") return this.openFile(cur, !editing);
         this.setState((st) => ({ editing: { ...st.editing, [cur]: !st.editing[cur] } }));
       },
       undo: () => {
@@ -715,13 +723,14 @@ export class Component extends DCLogic {
       blocks,
       code: fileOpen && !editing && !s.fileLoading && (kind === "code" || kind === "text"),
       lines,
+      selPath: fileOpen ? cur : "",
       fileLabel: fileExt(cur).toUpperCase() || this.tr("Plik tekstowy"),
       csv: fileOpen && !editing && !s.fileLoading && (kind === "csv" || kind === "tsv"),
       csvTitle: fileName(cur),
       csvHeaders,
       csvRows,
       csvCount: this.tr("Wiersze · {n}", { n: csvRows.length }),
-      nativeFile: fileOpen && !s.fileLoading && isNativeFile,
+      nativeFile: fileOpen && !editing && !s.fileLoading && isNativeFile,
       showNativePlaceholder: !isTauri || !!s.fileError,
       activeIcon: activeIconInfo.icon,
       nativeFallbackHint: isTauri

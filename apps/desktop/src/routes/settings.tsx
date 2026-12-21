@@ -1,3 +1,4 @@
+import { ComputerPermissionsPanel } from "@/components/ComputerControl";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -12,17 +13,21 @@ import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import { Seg } from "@/components/ui/seg";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
+import { RoutingSettings } from "@/components/RoutingSettings";
 import { IconCheck } from "@/components/icons";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useToast } from "@/components/ui/toast";
+import { useGestures } from "@/state/gestures";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useNavigate } from "@tanstack/react-router";
 import { Component as OptionsLogic } from "./dc/options.logic";
 import { browserReport, browserSection, type BrowserRequest } from "./agentBrowser";
 import optionsTemplate from "./dc/options.tpl.html?raw";
+import { ONBOARDING_ROUTE } from "@/lib/onboarding";
+import { LocalWorkerSection } from "./LocalWorkerSection";
 
-type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
+type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
 
 const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
   { name: "opt.g.interface", items: [
@@ -32,6 +37,7 @@ const GROUPS: { name: MessageKey; items: [Tab, string][] }[] = [
   ] },
   { name: "opt.g.work", items: [
     ["agents", "M12 7V3H9M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM1 13h2m18 0h2M8 12v2m8-2v2"],
+    ["chat", "M21 11a8 8 0 0 1-8 8H5l-3 3V11a8 8 0 0 1 8-8h3a8 8 0 0 1 8 8M7 9h10M7 13h6"],
     ["browser", "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"],
     ["orchestration", "M9 3h6v5H9zM3 16h6v5H3zm12 0h6v5h-6zM12 8v4M6 16v-2h12v2"],
     ["projects", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
@@ -110,12 +116,14 @@ export function SettingsView() {
         </nav>
         <div className="row muted" style={{ marginTop: "auto", padding: "28px 10px 0" }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></svg>
-          {isDev ? "Desk Dev" : "Desk"} <span className="mono">{version || "2.0.0-alpha.1"}</span>
+          {isDev ? "Desk Dev" : "Desk"}{version ? <> <span className="mono">{version}</span></> : null}
         </div>
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <section className="opt-panel" aria-label={t(`opt.t.${tab}` as MessageKey)}>
           <OtherSections tab={tab} />
+          {tab === "browser" && <ComputerPermissionsPanel />}
+          {tab === "agents" && <LocalWorkerSection />}
         </section>
       )}
     </div>
@@ -124,7 +132,10 @@ export function SettingsView() {
 
 function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
   const t = useT();
-  const { layout, updateLayout } = useDesk();
+  const navigate = useNavigate();
+  const gestures = useGestures();
+  const tr = useTr();
+  const { layout, updateLayout, sessions } = useDesk();
   const qc = useQueryClient();
   const terminal = themeById(term);
 
@@ -137,11 +148,12 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
     void updateLayout({ theme: id });
   };
 
-  // Local-only toggle of the mockup that has no backend yet.
-  const [columns, setColumns] = useState(3);
+  const columns = layout?.columns ?? 3;
   const winPlace = layout?.winPlace ?? true;
   const dropPathSupported = isDropPathSupported();
   const dropPath = layout?.dropPath ?? true;
+  const lensesOn = layout?.lenses ?? true;
+  const lensesOff = layout?.lensesOff ?? [];
 
   const promptAi = layout?.promptAi ?? { enabled: false, url: "", model: "" };
   const patchPrompt = (patch: Partial<typeof promptAi>) => void updateLayout({ promptAi: { ...promptAi, ...patch } });
@@ -169,6 +181,11 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
     <section className="opt-panel" aria-label={t("opt.t.general")}>
       <div className="page view-fade">
         <h1 className="hero-title">{t("opt.t.general")}</h1>
+        <div className="between">
+          <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
+          <Switch checked={gestures.enabled} onChange={gestures.setEnabled} label={t("gestures.option")} />
+        </div>
+        <button type="button" className="btn-ghost" onClick={() => void navigate({ to: ONBOARDING_ROUTE })}>{t("onboard.reopen")}</button>
         <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 18 }}>
           <div><h2 className="section">{t("opt.language")}</h2><span className="opt-hint">{t("opt.languageHint")}</span></div>
           <Seg label={t("opt.language")} value={lang} onChange={pickLang} options={LANGS.map((l) => ({ id: l.id, label: l.label }))} />
@@ -225,6 +242,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           </div>
         </div>
 
+        <RoutingSettings />
         <div className="surface card stack">
           <div className="between">
             <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
@@ -241,9 +259,10 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           <div className="surface list opt-list">
             {row(t("opt.autoPlace"), <Switch label={t("opt.autoPlace")} checked={autoPlace} onChange={(v) => void updateLayout({ autoLayout: v })} />)}
             <div className="between">
-              <div>{t("opt.columns")}<span className="opt-hint">{isTauriRuntime() ? t("native.unavailable") : fmtHint(t("opt.columnsHint"))}</span></div>
-              <Stepper value={columns} min={1} max={8} disabled={autoPlace || isTauriRuntime()} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={setColumns} />
+              <div>{t("opt.columns")}<span className="opt-hint">{fmtHint(t("opt.columnsHint"))}</span></div>
+              <Stepper value={columns} min={1} max={8} disabled={autoPlace} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={(n) => void updateLayout({ columns: n })} />
             </div>
+            {row(tr("Pasek stanu"), <Switch label={tr("Pasek stanu")} checked={layout?.statusBar !== false} onChange={(v) => void updateLayout({ statusBar: v })} />)}
             {row(t("opt.notify"), <Switch label={t("opt.notify")} checked={layout?.notifications ?? true} onChange={(v) => void updateLayout({ notifications: v })} />)}
             {row(t("opt.winPlace"), <Switch label={t("opt.winPlaceAria")} checked={winPlace} onChange={(v) => void updateLayout({ winPlace: v })} />)}
             <div className="between">
@@ -263,6 +282,43 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
             <div className="between">
               <div>{t("opt.tmux")}<span className="opt-hint">{t("opt.tmuxHint")}</span></div>
               <Switch label={t("opt.tmux")} checked={layout?.tmuxMenu ?? false} onChange={(v) => void updateLayout({ tmuxMenu: v })} />
+            </div>
+            <div className="between">
+              <div>
+                {t("opt.lenses")}
+                <span className="opt-hint">{t("opt.lensesHint")}</span>
+              </div>
+              <Switch
+                label={t("opt.lensesAria")}
+                checked={lensesOn}
+                onChange={(v) => void updateLayout({ lenses: v })}
+              />
+            </div>
+            <div className="stack" style={{ gap: 8, paddingBlock: 8 }}>
+              <span className="opt-hint">{t("opt.lensesSessions")}</span>
+              {sessions.length === 0 ? (
+                <span className="muted">{t("opt.lensesNoSessions")}</span>
+              ) : (
+                sessions.map((s) => {
+                  const on = lensesOn && !lensesOff.includes(s.slug);
+                  return (
+                    <div className="between" key={s.slug}>
+                      <span className="mono">{s.agent} · {s.path.split(/[\\/]/).filter(Boolean).pop() ?? s.slug}</span>
+                      <Switch
+                        label={t("opt.lensesSession", { s: s.slug })}
+                        checked={on}
+                        disabled={!lensesOn}
+                        onChange={(v) => {
+                          const next = new Set(lensesOff);
+                          if (v) next.delete(s.slug);
+                          else next.add(s.slug);
+                          void updateLayout({ lensesOff: [...next] });
+                        }}
+                      />
+                    </div>
+                  );
+                })
+              )}
             </div>
             <div className="between wrap">
               <span>{t("opt.external")}</span>
@@ -358,7 +414,51 @@ function OtherSections({ tab }: { tab: Tab }) {
     toggle: toggleSource,
   });
   const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
-  const version = deskVersion || "2.0.0-alpha.1";
+  const voiceShortcutQuery = useQuery({
+    queryKey: ["voice-shortcut"],
+    queryFn: () => api.voiceShortcut(),
+    retry: false,
+    enabled: tab === "browser",
+  });
+  const screenPermsQuery = useQuery({
+    queryKey: ["screen-permissions"],
+    queryFn: () => api.screenPermissions(),
+    retry: false,
+    enabled: tab === "browser",
+  });
+  const version = deskVersion;
+  const { data: guardianStatus } = useQuery({
+    queryKey: ["guardian-status"],
+    queryFn: () => api.guardianStatus(),
+    enabled: tab === "orchestration",
+    refetchInterval: tab === "orchestration" ? 5_000 : false,
+  });
+  const [guardianDownload, setGuardianDownload] = useState<{ modelId: string; percent: number; part: "model" | "runtime" } | null>(null);
+  useEffect(() => {
+    if (tab !== "orchestration") return;
+    let disposed = false;
+    let offDl: (() => void) | undefined;
+    let offSt: (() => void) | undefined;
+    void api.onGuardianDownload((ev) => {
+      if (disposed) return;
+      if (ev.done) {
+        setGuardianDownload(null);
+        if (ev.error) toast(ev.error);
+        void qc.invalidateQueries({ queryKey: ["guardian-status"] });
+      } else {
+        setGuardianDownload({ modelId: ev.modelId, part: ev.part, percent: ev.percent });
+      }
+    }).then((fn) => { if (disposed) fn(); else offDl = fn; }).catch((e) => { if (!disposed) toast(String(e)); });
+    void api.onGuardianStatus((st) => {
+      if (disposed) return;
+      qc.setQueryData(["guardian-status"], st);
+    }).then((fn) => { if (disposed) fn(); else offSt = fn; }).catch((e) => { if (!disposed) toast(String(e)); });
+    return () => {
+      disposed = true;
+      offDl?.();
+      offSt?.();
+    };
+  }, [tab, qc, toast]);
   if (!layout) return null;
 
   const actions = {
@@ -367,7 +467,40 @@ function OtherSections({ tab }: { tab: Tab }) {
       if ("mcpEnabled" in patch || "mcpDailyLimit" in patch) {
         await qc.invalidateQueries({ queryKey: ["mcp-status"] });
       }
+      if ("guardian" in patch) {
+        await qc.invalidateQueries({ queryKey: ["guardian-status"] });
+      }
     },
+    setFnTalk: async (on: boolean) => {
+      const res = await api.voiceSetShortcut(on ? "Fn" : "off");
+      qc.setQueryData(["voice-shortcut"], res);
+      return res;
+    },
+    guardianSetEnabled: async (enabled: boolean) => {
+      const st = await api.guardianSetEnabled(enabled);
+      qc.setQueryData(["guardian-status"], st);
+      await qc.invalidateQueries({ queryKey: ["bootstrap"] });
+    },
+    guardianDownload: async (modelId: string) => {
+      setGuardianDownload({ modelId, part: "runtime", percent: 0 });
+      try {
+        await api.guardianModelDownload(modelId);
+      } catch (error) {
+        setGuardianDownload(null);
+        throw error;
+      }
+      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
+    },
+    guardianCancel: async (modelId: string) => {
+      await api.guardianModelCancel(modelId);
+      setGuardianDownload(null);
+      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
+    },
+    guardianRemove: async (modelId: string) => {
+      await api.guardianModelRemove(modelId);
+      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
+    },
+    guardianSelftest: () => api.guardianRunSelftest(),
     toggleDropdown: async (on: boolean) => {
       await updateLayout({ dropdown: on });
       await api.dropdownApply();
@@ -395,8 +528,8 @@ function OtherSections({ tab }: { tab: Tab }) {
         throw err;
       }
     },
-    addAgent: async (id: string, command: string) => {
-      await updateLayout({ agents: [...layout.agents, { id, command }] });
+    addAgent: async (id: string, command: string, acp = false) => {
+      await updateLayout({ agents: [...layout.agents, { id, command, acp }] });
       await qc.invalidateQueries({ queryKey: ["agents"] });
     },
     // The first tile of a missing agent runs its installer, so the user sees the progress.
@@ -411,7 +544,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       updateLayout({ autostart: on ? [...new Set([...layout.autostart, path])] : layout.autostart.filter((p) => p !== path) }),
     addFolder: async () => {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const picked = await open({ directory: true, multiple: false }).catch(() => null);
+      const picked = await open({ directory: true, multiple: false });
       if (typeof picked === "string" && !layout.extraFolders.includes(picked)) {
         await updateLayout({ extraFolders: [...layout.extraFolders, picked] });
       }
@@ -449,7 +582,14 @@ function OtherSections({ tab }: { tab: Tab }) {
     <DcView
       template={optionsTemplate}
       logic={OptionsLogic}
-      props={{ tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus, version, isDev, supportDir, tmuxSocket, actions, go, toast, tr, agentBrowser }}
+      props={{
+        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus, guardianStatus, guardianDownload,
+        voiceShortcut: voiceShortcutQuery.data ?? null,
+        voiceShortcutError: voiceShortcutQuery.error ? String(voiceShortcutQuery.error) : "",
+        screenPerms: screenPermsQuery.data ?? null,
+        screenPermsError: screenPermsQuery.error ? String(screenPermsQuery.error) : "",
+        version, isDev, supportDir, tmuxSocket, actions, go, toast, tr, agentBrowser,
+      }}
       tr={tr}
     />
   );

@@ -69,6 +69,15 @@ pub struct ServerHost {
     pub services: Vec<ServerService>,
 }
 
+/// One local change entry recorded for a host and persisted in `servers.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerChange {
+    pub author_id: String,
+    pub text: String,
+    pub time: String,
+}
+
 /// The whole inventory: SSH hosts plus how many `known_hosts` entries there
 /// are. The keys themselves are not kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +87,8 @@ pub struct ServerInventory {
     pub hosts: Vec<ServerHost>,
     #[serde(default)]
     pub known_hosts_count: usize,
+    #[serde(default)]
+    pub changes: std::collections::BTreeMap<String, Vec<ServerChange>>,
 }
 
 /// Result of parsing an OpenSSH client config: the concrete hosts, plus
@@ -303,6 +314,7 @@ pub fn inventory_from_ssh_config(config: &str, known_hosts: &str) -> ServerInven
     ServerInventory {
         hosts: parse_ssh_config(config).hosts,
         known_hosts_count: count_known_hosts(known_hosts),
+        changes: Default::default(),
     }
 }
 
@@ -762,6 +774,7 @@ two fields
                 }],
             }],
             known_hosts_count: 0,
+            changes: Default::default(),
         };
         let json = serde_json::to_string(&inv).unwrap();
         assert!(json.contains("\"hostName\":\"dev.internal\""), "{json}");
@@ -951,7 +964,7 @@ two fields
     fn save_inventory_uses_unique_private_temp_files() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("servers.json");
-        let inv = ServerInventory { hosts: vec![], known_hosts_count: 0 };
+        let inv = ServerInventory { hosts: vec![], known_hosts_count: 0, changes: Default::default() };
         save_inventory(&path, &inv).unwrap();
         save_inventory(&path, &inv).unwrap();
         #[cfg(unix)]
@@ -1045,6 +1058,7 @@ two fields
         let mut inv = ServerInventory {
             hosts: vec![host_with("web1"), host_with("db1")],
             known_hosts_count: 2,
+            changes: Default::default(),
         };
         inv.hosts[0].services = vec![svc("old", 80, ServiceKind::Web)];
         inv.hosts[1].services = vec![svc("postgres", 5432, ServiceKind::Db)];
@@ -1066,8 +1080,37 @@ two fields
         let inv = ServerInventory {
             hosts: vec![host_with("web1")],
             known_hosts_count: 0,
+            changes: Default::default(),
         };
         assert!(merge_discovery(&inv, "nope", &[]).is_err());
         assert!(merge_discovery(&ServerInventory::default(), "web1", &[]).is_err());
+    }
+
+    #[test]
+    fn persists_host_change_history_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("servers.json");
+        let mut changes = std::collections::BTreeMap::new();
+        changes.insert(
+            "web1".into(),
+            vec![ServerChange {
+                author_id: "adam".into(),
+                text: "Added service nginx".into(),
+                time: "14:22".into(),
+            }],
+        );
+        let inv = ServerInventory {
+            hosts: vec![host_with("web1")],
+            known_hosts_count: 1,
+            changes,
+        };
+        save_inventory(&path, &inv).unwrap();
+        let loaded = load_inventory(&path).unwrap();
+        assert_eq!(loaded.changes, inv.changes);
+
+        let legacy = r#"{"hosts":[],"knownHostsCount":3}"#;
+        let legacy_path = tmp.path().join("legacy.json");
+        std::fs::write(&legacy_path, legacy).unwrap();
+        assert!(load_inventory(&legacy_path).unwrap().changes.is_empty());
     }
 }

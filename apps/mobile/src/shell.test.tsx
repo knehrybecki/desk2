@@ -4,6 +4,7 @@ import { createRuntime, findProps, flush, type Runtime } from './testing/hookRun
 const appState = vi.hoisted(() => ({ currentState: 'active', addEventListener: () => ({ remove: () => {} }) }));
 const secureStore = vi.hoisted(() => ({ data: new Map<string, string>(), failSubstr: null as string | null }));
 const botNotifs = vi.hoisted(() => [] as Array<[string, string]>);
+vi.mock('./callAlerts',()=>({startCallAlert:()=>()=>{}}));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
@@ -13,6 +14,7 @@ vi.mock('react-native', () => ({
   ActivityIndicator: 'LOAD',
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
   AppState: appState,
+  Linking: {getInitialURL:async()=>null,addEventListener:()=>({remove:()=>{}})},
 }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',

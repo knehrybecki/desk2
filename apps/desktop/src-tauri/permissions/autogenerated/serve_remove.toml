@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-serve-remove"
+description = "Enables the serve_remove command without any pre-configured scope."
+commands.allow = ["serve_remove"]
+
+[[permission]]
+identifier = "deny-serve-remove"
+description = "Denies the serve_remove command without any pre-configured scope."
+commands.deny = ["serve_remove"]

@@ -1,8 +1,12 @@
 import type { AgentBusMessage, Workflow, WorkflowEdge, WorkflowNode, WorkflowNodeStatus, WorkflowRunState } from "@desk2/protocol";
+import { CHAT_MODELS } from "@/lib/chatCatalog";
+import type { Block, SubagentBlock } from "@/lib/chatModel";
+import type { Thread } from "@/lib/chatStore";
 
 /** Pure model of the Workflow screen (Workflow.dc.html): graph layout, statuses, templates, step editing, bus view. */
 
 export const AGENTS = [
+  { id: "auto", name: "Auto" },
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "Codex" },
 ];
@@ -157,8 +161,12 @@ export function pathHash(path: string): string {
 }
 
 /** A saved workflow of `projectPath` from a template (ids are safe for branch and folder names, unique per project path). */
-export function fromTemplate(t: Template, projectPath: string, projectName: string): Workflow {
-  return { id: `${t.id}-${slug(projectName)}-${pathHash(projectPath)}`, name: t.name, nodes: structuredClone(t.nodes), edges: structuredClone(t.edges), projectPath };
+export function fromTemplate(t: Template, projectPath: string, projectName: string, leaderAgent?: string): Workflow {
+  const nodes = structuredClone(t.nodes);
+  // Only a new template gets the preference; a saved workflow keeps its explicit assignments.
+  const leader = nodes.find((n) => !t.edges.some((e) => e.to === n.id));
+  if (leader && AGENTS.some((agent) => agent.id === leaderAgent)) leader.agent = leaderAgent!;
+  return { id: `${t.id}-${slug(projectName)}-${pathHash(projectPath)}`, name: t.name, nodes, edges: structuredClone(t.edges), projectPath };
 }
 
 // ---- step editing -----------------------------------------------------------
@@ -277,4 +285,261 @@ export function mergeList<T extends { id: string; runState: string; nodes: Workf
     } else seen.set(w.id, w.seq);
     return w;
   });
+}
+
+// ---- real sub-agents view (from chat events & workflow state) ----------------
+
+export interface SubagentNodeView {
+  id: string;
+  parentId: string;
+  depth: 1 | 2;
+  type: string;
+  task: string;
+  model: string;
+  status: "done" | "running" | "waiting" | "failed" | "stopped" | "queued";
+  elapsed: number | null;
+  tokensK: number | null;
+  readOnly: boolean;
+  worktree: string;
+  currentTool: string;
+  parentLabel: string;
+  brief: string;
+  tools: { name: string; count: number }[];
+  lines: string[];
+  result: string;
+}
+
+export interface SubagentBusView {
+  fromName: string;
+  toName: string;
+  fromAv: string;
+  fromType: string;
+  text: string;
+  kind: "handoff" | "result";
+  time: string;
+}
+
+export interface SubagentSetView {
+  source: "empty" | "chat" | "workflow";
+  selected: string;
+  root: {
+    id: string;
+    av: string;
+    title: string;
+    project: string;
+    model: string;
+    baseTokensK: number | null;
+    baseElapsed: number | null;
+    saved: string;
+    brief: string;
+    tools: { name: string; count: number }[];
+    lines: string[];
+    result: string;
+  };
+  subs: SubagentNodeView[];
+  bus: SubagentBusView[];
+}
+
+function summarizeBlocks(blocks: readonly Block[]): {
+  tools: { name: string; count: number }[];
+  lines: string[];
+  currentTool: string;
+  result: string;
+} {
+  const counts = new Map<string, number>();
+  const lines: string[] = [];
+  let currentTool = "";
+  let result = "";
+  for (const b of blocks) {
+    if (b.kind === "tool") {
+      counts.set(b.name, (counts.get(b.name) ?? 0) + 1);
+      if (b.status === "running") currentTool = b.input ? `${b.name} ${b.input}` : b.name;
+      lines.push(`> ${b.name}${b.input ? ` ${b.input.slice(0, 120)}` : ""}`);
+    } else if (b.kind === "text" && b.text.trim()) {
+      const trimmed = b.text.trim();
+      result = trimmed;
+      lines.push(trimmed.split(/\r?\n/)[0].slice(0, 140));
+    }
+  }
+  return {
+    tools: [...counts.entries()].map(([name, count]) => ({ name, count })),
+    lines,
+    currentTool,
+    result,
+  };
+}
+
+function normalizeSubType(raw: string): "Explore" | "reviewer" | "tests" | "general-purpose" {
+  const l = raw.toLowerCase();
+  if (l.includes("explore") || l.includes("search") || l.includes("research")) return "Explore";
+  if (l.includes("review") || l.includes("audit") || l.includes("krytyk")) return "reviewer";
+  if (l.includes("test")) return "tests";
+  return "general-purpose";
+}
+
+function emptySubSet(agentId: string, projectName: string): SubagentSetView {
+  return {
+    source: "empty",
+    selected: "root",
+    root: {
+      id: "root",
+      av: agentId,
+      title: agentName(agentId),
+      project: projectName,
+      model: agentName(agentId),
+      baseTokensK: null,
+      baseElapsed: null,
+      saved: "",
+      brief: "",
+      tools: [],
+      lines: [],
+      result: "",
+    },
+    subs: [],
+    bus: [],
+  };
+}
+
+/** Builds real sub-agent trees from live chat subagent blocks and (as fallback) workflow worker nodes. */
+export function buildRealSubagentSets(
+  threads: readonly Thread[],
+  workflow: Workflow | null | undefined,
+  bus: readonly AgentBusMessage[],
+  projectName: string,
+  projectPath?: string,
+): Record<string, SubagentSetView> {
+  const out: Record<string, SubagentSetView> = {
+    claude: emptySubSet("claude", projectName),
+    codex: emptySubSet("codex", projectName),
+    gemini: emptySubSet("gemini", projectName),
+  };
+
+  const normalizedPath = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  // Each panel is one recorded parent conversation, never a sum of unrelated projects.
+  const candidates = [...threads].filter((thread) =>
+    (!projectPath || normalizedPath(thread.meta.projectPath || thread.meta.cwd) === normalizedPath(projectPath))
+    && thread.chat.turns.some((turn) => turn.role === "agent" && turn.blocks.some((b) => b.kind === "subagent"))
+  ).sort((a, b) => b.meta.createdAt - a.meta.createdAt);
+  for (const thread of candidates) {
+    const parentAgent = CHAT_MODELS[thread.meta.modelIdx]?.agent ?? "claude";
+    const set = out[parentAgent] ?? out.claude;
+    if (set.source === "chat") continue;
+    set.source = "chat";
+    set.root.title = thread.meta.title || agentName(parentAgent);
+    set.root.model = CHAT_MODELS[thread.meta.modelIdx]?.name || agentName(parentAgent);
+    set.root.baseElapsed = thread.chat.busy ? null : 0;
+    const usage = thread.chat.usage;
+    if (usage) {
+      set.root.baseTokensK = (usage.inputTokens + usage.outputTokens) / 1000;
+    }
+    const pushSub = (block: SubagentBlock, parentId: string, parentLabel: string, depth: 1 | 2, turnAt: number, turnEnd: number | null) => {
+      const info = summarizeBlocks(block.children);
+      const type = normalizeSubType(block.agent);
+      const status = block.status === "running" ? "running" : "done";
+      set.subs.push({
+        id: `${thread.meta.id}:${block.id}`,
+        parentId,
+        depth,
+        type,
+        task: block.agent,
+        model: "",
+        status,
+        elapsed: null,
+        tokensK: null,
+        // A role label does not prove which permissions the CLI gave this worker.
+        readOnly: false,
+        worktree: "",
+        currentTool: info.currentTool,
+        parentLabel,
+        brief: thread.meta.title || block.agent,
+        tools: info.tools,
+        lines: info.lines,
+        result: info.result,
+      });
+      if (depth === 1) {
+        for (const child of block.children) {
+          if (child.kind === "subagent") {
+            pushSub(child, `${thread.meta.id}:${block.id}`, block.agent, 2, turnAt, turnEnd);
+          }
+        }
+      }
+    };
+
+    for (const turn of thread.chat.turns) {
+      if (turn.role !== "agent") continue;
+      if (turn.endedAt && set.root.baseElapsed !== null) {
+        set.root.baseElapsed += Math.max(0, Math.round((turn.endedAt - turn.at) / 1000));
+      }
+      for (const block of turn.blocks) {
+        if (block.kind === "subagent") {
+          pushSub(block, "root", agentName(parentAgent), 1, turn.at, turn.endedAt);
+        }
+      }
+    }
+    // Streaming snapshots can repeat a sub-agent block in subsequent turns.
+    set.subs = [...new Map(set.subs.map((sub) => [sub.id, sub])).values()];
+  }
+
+  if (workflow && workflow.nodes.length > 1) {
+    const lead = workflow.nodes[0];
+    const targetKey = lead.agent in out ? lead.agent : "claude";
+    const set = out[targetKey];
+    if (set.subs.length === 0 && workflow.nodes.some((n) => n.status !== "pending")) {
+      set.source = "workflow";
+      set.root.title = workflow.name;
+      set.root.project = projectName || workflow.projectPath;
+      set.root.av = lead.agent;
+      set.root.model = agentName(lead.agent);
+      set.root.brief = lead.task;
+      set.root.result = lead.summary;
+      for (const node of workflow.nodes.slice(1)) {
+        const status: SubagentNodeView["status"] =
+          node.status === "completed"
+            ? "done"
+            : node.status === "running"
+              ? "running"
+              : node.status === "waiting"
+                ? "waiting"
+                : node.status === "failed"
+                  ? "failed"
+                  : node.status === "stopped" || node.status === "rejected"
+                    ? "stopped"
+                    : "queued";
+        set.subs.push({
+          id: node.id,
+          parentId: "root",
+          depth: 1,
+          type: normalizeSubType(node.role),
+          task: node.role,
+          model: agentName(node.agent),
+          status,
+          elapsed: null,
+          tokensK: null,
+          readOnly: node.mode === "read-only",
+          worktree: node.mode === "worktree" ? node.id : "",
+          currentTool: status === "running" ? node.role : "",
+          parentLabel: lead.role,
+          brief: node.task,
+          tools: [],
+          lines: node.summary ? [node.summary] : [],
+          result: node.summary,
+        });
+      }
+      for (const m of bus) {
+        const fromParty = party(m.from, workflow.nodes);
+        const toParty = party(m.to, workflow.nodes);
+        set.bus.push({
+          fromName: fromParty.name,
+          toName: toParty.name,
+          fromAv: fromParty.avatar,
+          fromType: "",
+          text: m.content,
+          kind: m.kind === "handoff" ? "handoff" : "result",
+          time: clock(m.ts),
+        });
+      }
+    }
+  }
+
+  return out;
 }

@@ -1,26 +1,41 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
+import { sessionTileViews } from "@/lib/chatUi";
+import { type TileView } from "@/lib/tileChat";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
 import { createAutostartScheduler } from "@/state/autostart";
+import { autostartKeys, resumeAll } from "@/state/restore";
 import {
-  legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey,
+  legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupSessionExists, storedSessionKey,
 } from "@/state/sessionParity";
 import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
 import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
-import type { Account, AgentInfo, Bootstrap, Layout, Project, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
+import { chooseNewSessionAccount, currentClaudeAccount, pickedAccountLayout } from "@/state/accountPick";
+import type { Account, AgentInfo, Bootstrap, Layout, Project, RestoredSession, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
 
 export interface OpenOptions {
+  model?:string;
+  effort?:string;
+  view?: TileView;
   /** Account id (accounts.rs) the session runs under. */
   account?: string;
   /** A line typed into the new terminal once it exists (e.g. an account login command). */
   input?: string;
   /** Project command for `agent === "run"` (validated by project::run_targets). */
   command?: string;
+}
+
+export interface AccountAsk {
+  /** Project folder name shown in the question. */
+  project: string;
+  accounts: Account[];
+  current: string;
+  answer: (id: string | null) => void;
 }
 
 export type WorkflowRoleFocus = "lead" | "worker" | null;
@@ -32,6 +47,7 @@ export type AutostartNotice =
 
 interface DeskContextValue {
   home: string;
+  ownerFirstName: string;
   version: string;
   isDev: boolean;
   supportDir: string;
@@ -47,7 +63,10 @@ interface DeskContextValue {
   accountSwitchSlug: string | null;
   setAccountSwitchSlug: (slug: string | null) => void;
   switchAccount: (session: SessionInfo, account: string) => Promise<void>;
+  /** Open while a new Claude session waits for the owner to pick its account. */
+  accountAsk: AccountAsk | null;
   branches: Map<string, string | null>;
+  dirtyCounts: Map<string, number | null>;
   activeSlug: string | null;
   setActiveSlug: (slug: string | null) => void;
   paletteOpen: boolean;
@@ -64,6 +83,10 @@ interface DeskContextValue {
   setWorkflowFocus: (role: WorkflowRoleFocus) => void;
   autostartNotice: AutostartNotice;
   clearAutostartNotice: () => void;
+  /** Sessions a restart took: saved and paused until the human resumes them. */
+  restored: RestoredSession[];
+  resumeRestored: (slugs: string[]) => Promise<void>;
+  discardRestored: (slug: string) => Promise<void>;
   locked: boolean;
   setLocked: (locked: boolean) => void;
   openProjectSession: (path: string, agent?: string, opts?: OpenOptions) => Promise<string>;
@@ -89,6 +112,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
   const [accountSwitchSlug, setAccountSwitchSlug] = useState<string | null>(null);
   const accountSwitchBusy = useRef(false);
+  const [accountAsk, setAccountAsk] = useState<AccountAsk | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [runOpen, setRunOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -97,6 +121,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const [workflowFocus, setWorkflowFocus] = useState<WorkflowRoleFocus>(null);
   const [autostartNotice, setAutostartNotice] = useState<AutostartNotice>(null);
   const clearAutostartNotice = useCallback(() => setAutostartNotice(null), []);
+  const [restored, setRestored] = useState<RestoredSession[]>([]);
+  const restoredLoadedRef = useRef<RestoredSession[] | null>(null);
   const [hiddenSlugs, setHiddenSlugs] = useState<Set<string>>(new Set());
   const closedSessionsRef = useRef(new Map<string, { session: SessionInfo; resume?: string }>());
   const pendingLayoutSave = useRef(Promise.resolve());
@@ -113,6 +139,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     setLockedState(next);
     if (next) {
       setAccountSwitchSlug(null);
+      // Locking cancels a pending account question: no session starts behind the lock.
+      setAccountAsk((prev) => { if (prev) queueMicrotask(() => prev.answer(null)); return null; });
       setPaletteOpen(false);
       setRunOpen(false);
       setNewProjectOpen(false);
@@ -128,12 +156,18 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
 
   const extraFolders = bootstrap?.layout.extraFolders ?? [];
 
-  const { data: projects = [] } = useQuery({
+  const { data: discoveredProjects = [] } = useQuery({
     queryKey: ["projects", extraFolders],
     queryFn: () => api.listProjects(extraFolders),
     enabled: Boolean(bootstrap),
     refetchInterval: 30_000,
   });
+  const hiddenProjects = bootstrap?.layout.hiddenProjects;
+  const projects = useMemo(() => {
+    const hidden = new Set(hiddenProjects ?? []);
+    if (!hidden.size) return discoveredProjects;
+    return discoveredProjects.filter((project) => !hidden.has(project.path) && !(project.worktreeOf && hidden.has(project.worktreeOf)));
+  }, [discoveredProjects, hiddenProjects]);
 
   const { data: liveSessions } = useQuery({
     queryKey: ["sessions"],
@@ -162,11 +196,17 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   rawSessionsRef.current = rawSessions;
   const archived = new Set(bootstrap?.layout.hiddenSessionSlugs ?? []);
   const autostart = new Set(bootstrap?.layout.autostart ?? []);
+  const sleptSlugs = new Set((bootstrap?.layout.slept ?? []).map((item) => item.slug));
+  const hiddenProjectPaths = bootstrap?.layout.hiddenProjects ?? [];
+  const inHiddenProject = (path: string) =>
+    hiddenProjectPaths.some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
   const isHidden = (s: SessionInfo) => hiddenSlugs.has(s.slug) || (
     archived.has(s.slug) && !autostart.has(s.path) && !autostart.has(legacySessionKey(s))
   );
-  const sessions = rawSessions.filter((s) => !isHidden(s));
-  const hiddenSessions = rawSessions.filter(isHidden);
+  const sessions = rawSessions.filter((s) => !isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path));
+  const hiddenSessions = rawSessions.filter((s) => isHidden(s) && !sleptSlugs.has(s.slug) && !inHiddenProject(s.path));
+  // Forget per-tile choices on close even when the Sessions route is not mounted.
+  useEffect(() => { sessionTileViews.retain(sessions.map((s) => s.slug)); }, [sessions]);
 
   const sessionPaths = Array.from(new Set(sessions.map((s) => s.path)));
   const { data: tileInfos = [] } = useQuery<TileInfo[]>({
@@ -177,6 +217,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   });
 
   const branches = new Map(tileInfos.map((t) => [t.path, t.branch]));
+  const dirtyCounts = new Map(tileInfos.map((t) => [t.path, t.dirtyCount ?? null]));
 
   // First launch: adopt what the backend remembers when this webview has no stored choice yet.
   useEffect(() => {
@@ -192,6 +233,16 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   // unlocked while the previous batch is still awaiting session query invalidation).
   useEffect(() => {
     if (!isTauriRuntime() || !bootstrap) return;
+    let alive = true;
+    void (async () => {
+    // Sessions a restart took wait paused (their saved screen is shown); only
+    // the rest autostarts, so nothing runs by itself after a reboot.
+    if (!restoredLoadedRef.current) {
+      const pending = await api.restorePending().catch(() => [] as RestoredSession[]);
+      if (!alive) return;
+      restoredLoadedRef.current = pending;
+      setRestored(pending);
+    }
     if (!autostartSchedulerRef.current) {
       autostartSchedulerRef.current = createAutostartScheduler({
         listSessions: () => api.listSessions(),
@@ -202,7 +253,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           const account = bootstrap.layout.lanes.some((lane) => lane.includes(key)) || key !== session.path
             ? restoreAccount(session, bootstrap.layout)
             : session.account;
-          return api.openSession(session.path, session.agent, session.instance, bootstrap.layout.runs[key], undefined, true, account);
+          return api.openSession(session.path, session.agent, session.instance, bootstrap.layout.runs[key], undefined, true, account, "term");
         },
         isLocked: () => lockedRef.current,
         onPausedByLock: (remaining) => {
@@ -217,10 +268,14 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         },
       });
     }
-    autostartSchedulerRef.current.init(startupKeys(bootstrap.layout));
+    autostartSchedulerRef.current.init(autostartKeys(bootstrap.layout, restoredLoadedRef.current));
     if (!locked) {
       void autostartSchedulerRef.current.kick();
     }
+    })();
+    return () => {
+      alive = false;
+    };
   }, [bootstrap, locked, qc]);
 
   // Select another tab if the active session closed or ended.
@@ -266,7 +321,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const keys = bootstrap?.layout.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (lockedRef.current || accountSwitchSlug || e.defaultPrevented || e.isComposing) return;
+      if (lockedRef.current || accountSwitchSlug || accountAsk || e.defaultPrevented || e.isComposing) return;
       if (matchesKeyEvent(e, "palette", keys)) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
@@ -283,7 +338,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [accountSwitchSlug, keys, newProjectOpen, paletteOpen, runOpen, sessions, setLocked]);
+  }, [accountAsk, accountSwitchSlug, keys, newProjectOpen, paletteOpen, runOpen, sessions, setLocked]);
 
   const persistLayout = useCallback(
     async (patch: Partial<Layout> | ((layout: Layout) => Partial<Layout>)) => {
@@ -307,6 +362,27 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const openProjectSession = useCallback(
     async (path: string, agent = "claude", opts: OpenOptions = {}) => {
       if (lockedRef.current) throw new Error("Desk jest zablokowany");
+      // A Claude session opened by hand asks which account (two or more), the project's one first.
+      let account = opts.account;
+      let keepAccount: Partial<Layout> | null = null;
+      if (agent === "claude" && account === undefined) {
+        const available = await api.accountsList().catch(() => [] as Account[]);
+        const layout = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
+        const current = currentClaudeAccount(layout ?? {}, path, available);
+        const picked = await chooseNewSessionAccount(agent, undefined, available, current, (list, cur) => new Promise((resolve) => {
+          setAccountAsk({
+            project: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+            accounts: list, current: cur,
+            answer: (id) => { setAccountAsk(null); resolve(id); },
+          });
+        }));
+        if (picked === null) return "";
+        if (picked !== undefined) {
+          account = picked;
+          keepAccount = pickedAccountLayout(layout ?? {}, path, picked, current);
+        }
+        if (lockedRef.current) throw new Error("Desk jest zablokowany");
+      }
       const nextInstance = reserveNextInstance(
         inFlightInstancesRef.current,
         qc.getQueryData<SessionInfo[]>(["sessions"]) ?? rawSessionsRef.current,
@@ -321,8 +397,11 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           opts.command,
           undefined,
           false,
-          opts.account,
+          account,
+          "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
+          opts.model, opts.effort,
         );
+        if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
         if (opts.input) await api.typeIntoSession(slug, opts.input);
         setHiddenSlugs((prev) => {
           const next = new Set(prev);
@@ -347,7 +426,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     accountSwitchBusy.current = true;
     try {
       const available = await api.accountsList();
-      const resume = states.find((s) => s.slug === session.slug)?.sessionId || undefined;
+      const resume = session.view === "chat" ? session.sessionId ?? undefined : states.find((s) => s.slug === session.slug)?.sessionId || session.sessionId || undefined;
       const slug = await switchClaudeAccount(session, account, available, true, resume, {
         list: () => api.listSessions(),
         kill: async (old) => {
@@ -357,7 +436,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         prepare: api.prepareAccountSwitch,
         // Never consult saved hook state for the destination account:
         // a missing prepared id means an ordinary new Claude session.
-        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account),
+        open: (next, id) => api.openSession(next.path, next.agent, next.instance, undefined, id, false, next.account, session.view),
         save: (previous, next) => persistLayout((layout) => switchedTileLayout(layout, previous, next)),
       });
       await qc.refetchQueries({ queryKey: ["sessions"] });
@@ -375,7 +454,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   const closeSessionTile = useCallback((slug: string) => {
     const session = rawSessionsRef.current.find((s) => s.slug === slug);
     if (session) {
-      const resume = states.find((s) => s.slug === slug)?.sessionId || undefined;
+      const resume = session.view === "chat" ? session.sessionId ?? undefined : states.find((s) => s.slug === slug)?.sessionId || undefined;
       closedSessionsRef.current.delete(slug);
       closedSessionsRef.current.set(slug, { session, resume });
       void persistLayout((layout) => rememberTile(layout, session, false)).catch(console.warn);
@@ -392,7 +471,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       const saved = closedSessionsRef.current.get(slug);
       const restoredSlug = await reopenTile(slug, saved?.session, live, (session) => api.openSession(
         session.path, session.agent, session.instance, bootstrap?.layout.runs[storedSessionKey(session)],
-        session.agent === "claude" ? saved?.resume : undefined, true, restoreAccount(session, bootstrap?.layout),
+        session.agent === "claude" ? saved?.resume : undefined, true, restoreAccount(session, bootstrap?.layout), session.view,
       ));
       const restoredSession = live.find((s) => s.slug === restoredSlug) ?? saved?.session;
       if (restoredSession) await persistLayout((layout) => rememberTile(layout, { ...restoredSession, slug: restoredSlug }, true, undefined, slug)).catch(console.warn);
@@ -408,6 +487,26 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     await qc.refetchQueries({ queryKey: ["sessions"] });
     if (restored[0]) setActiveSlug(restored[0]);
   }, [bootstrap?.layout, persistLayout, qc]);
+
+  const resumeRestored = useCallback(async (slugs: string[]) => {
+    if (lockedRef.current) throw new Error("Desk jest zablokowany");
+    const opened: string[] = [];
+    const done = await resumeAll(slugs, async (slug) => {
+      opened.push(await api.restoreResume(slug));
+    }, (slug, err) => {
+      const entry = restoredLoadedRef.current?.find((r) => r.slug === slug);
+      console.warn("restore failed:", slug, err);
+      setAutostartNotice({ kind: "failed", path: entry?.path ?? slug, error: String(err) });
+    });
+    setRestored((prev) => prev.filter((r) => !done.includes(r.slug)));
+    await qc.refetchQueries({ queryKey: ["sessions"] });
+    if (opened[0]) setActiveSlug(opened[0]);
+  }, [qc]);
+
+  const discardRestored = useCallback(async (slug: string) => {
+    await api.restoreDiscard(slug);
+    setRestored((prev) => prev.filter((r) => r.slug !== slug));
+  }, []);
 
   const restoreLatestSessionTile = useCallback(async () => {
     const slug = [...closedSessionsRef.current.keys()].at(-1);
@@ -435,6 +534,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     <DeskContext.Provider
       value={{
         home: bootstrap?.home ?? "",
+        ownerFirstName: bootstrap?.ownerFirstName?.trim() ?? "",
         version: bootstrap?.version ?? "",
         isDev: bootstrap?.isDev ?? false,
         supportDir: bootstrap?.supportDir ?? "",
@@ -450,6 +550,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         setAccountSwitchSlug,
         switchAccount,
         branches,
+        dirtyCounts,
         activeSlug,
         setActiveSlug,
         paletteOpen,
@@ -466,9 +567,13 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         setWorkflowFocus,
         autostartNotice,
         clearAutostartNotice,
+        restored,
+        resumeRestored,
+        discardRestored,
         locked,
         setLocked,
         openProjectSession,
+        accountAsk,
         closeSessionTile,
         restoreSessionTiles,
         restoreLatestSessionTile,

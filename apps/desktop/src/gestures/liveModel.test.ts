@@ -18,12 +18,12 @@ import {
 } from "./liveModel";
 
 describe("live gestures on the Głos screen", () => {
-  it("runs the camera only in Nasłuch and Tryb desk, never in Zwykły Mac or with a hidden window", () => {
+  it("keeps enabled gestures running when the main window is hidden", () => {
     expect(cameraWanted(UI_MODE.mac, false)).toBe(false);
     expect(cameraWanted(UI_MODE.listen, false)).toBe(true);
     expect(cameraWanted(UI_MODE.desk, false)).toBe(true);
-    expect(cameraWanted(UI_MODE.listen, true)).toBe(false);
-    expect(cameraWanted(UI_MODE.desk, true)).toBe(false);
+    expect(cameraWanted(UI_MODE.listen, true)).toBe(true);
+    expect(cameraWanted(UI_MODE.desk, true)).toBe(true);
   });
 
   it("stops the gesture camera while Desk is locked and wants it back after unlock (the locked screen's face watch is separate, see faceUnlockModel)", () => {

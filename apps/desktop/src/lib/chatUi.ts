@@ -1,0 +1,65 @@
+import type { Layout } from "@desk2/protocol";
+import type { CSSProperties } from "react";
+
+export type TileView = "chat" | "term";
+type ChatLayout = Partial<Pick<Layout, "chatUi" | "launchModes" | "chatMatchTerminal" | "chatContrast">>;
+
+/** Only this agent currently mirrors the existing terminal conversation in a tile. */
+export const hasTileChat = (agent: string): boolean => agent === "claude";
+
+export function chatSettings(layout: ChatLayout = {}) {
+  return {
+    on: layout.chatUi !== false,
+    matchTerminal: layout.chatMatchTerminal === true,
+    contrast: normalizeChatContrast(layout.chatContrast),
+  };
+}
+
+export function normalizeChatContrast(value: number | undefined): number {
+  return Number.isFinite(value) ? Math.min(100, Math.max(50, Math.round(value!))) : 100;
+}
+
+export function launchMode(agent: string, layout: ChatLayout = {}): "chat" | "cli" {
+  if (!hasTileChat(agent)) return "cli";
+  return layout.launchModes?.[agent] === "cli" ? "cli" : "chat";
+}
+
+export function initialTileView(agent: string, layout: ChatLayout = {}, hash = ""): TileView {
+  if (!chatSettings(layout).on || !hasTileChat(agent)) return "term";
+  const requested = new URLSearchParams(hash.split("?")[1] ?? "").get("view");
+  if (requested === "chat") return "chat";
+  if (requested === "term") return "term";
+  return launchMode(agent, layout) === "chat" ? "chat" : "term";
+}
+
+/** Scoped to this app runtime, not persisted: a reopened tile follows the current defaults. */
+export class TileViewChoices {
+  private readonly views = new Map<string, TileView>();
+
+  get(id: string, agent: string, layout: ChatLayout = {}, hash = ""): TileView {
+    const view = this.views.get(id) ?? initialTileView(agent, layout, hash);
+    this.views.set(id, view);
+    return view;
+  }
+
+  set(id: string, view: TileView): void { this.views.set(id, view); }
+
+  retain(ids: string[]): void {
+    const live = new Set(ids);
+    for (const id of this.views.keys()) if (!live.has(id)) this.views.delete(id);
+  }
+}
+
+export const sessionTileViews = new TileViewChoices();
+
+export function chatAppearance(layout: ChatLayout = {}): CSSProperties {
+  const { matchTerminal, contrast } = chatSettings(layout);
+  const background = matchTerminal ? "var(--terminal-bg)" : "var(--canvas)";
+  const foreground = matchTerminal ? "var(--terminal-fg)" : "var(--fg)";
+  return {
+    "--chat-font": matchTerminal ? "var(--font-mono)" : "var(--font-sans)",
+    "--chat-bg": background,
+    "--chat-fg": `color-mix(in srgb, ${foreground} ${contrast}%, ${background})`,
+    "--chat-muted": `color-mix(in srgb, var(--chat-fg) 66%, ${background})`,
+  } as CSSProperties;
+}

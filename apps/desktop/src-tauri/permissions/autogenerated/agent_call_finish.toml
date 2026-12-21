@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-call-finish"
+description = "Enables the agent_call_finish command without any pre-configured scope."
+commands.allow = ["agent_call_finish"]
+
+[[permission]]
+identifier = "deny-agent-call-finish"
+description = "Denies the agent_call_finish command without any pre-configured scope."
+commands.deny = ["agent_call_finish"]

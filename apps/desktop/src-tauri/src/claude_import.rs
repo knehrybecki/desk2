@@ -197,61 +197,19 @@ fn extract_mcp_map(
         if !seen.insert(dedup_key.clone()) {
             continue;
         }
-        let Some(cfg) = spec.as_object() else {
-            continue;
-        };
-        let url = cfg
-            .get("url")
-            .and_then(|v| v.as_str())
-            .map(|u| sanitize_url_str(u).0);
-        let command = cfg
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(|c| sanitize_command_str(c).0);
-        let raw_args: Vec<String> = cfg
-            .get("args")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|x| x.as_str().map(str::to_string))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let args = sanitize_args_list(&raw_args).0;
-        let explicit_type = cfg.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let transport = match explicit_type.to_ascii_lowercase().as_str() {
-            "sse" => McpTransport::Sse,
-            "http" | "streamable-http" | "streamablehttp" => McpTransport::Http,
-            _ if url.is_some() => McpTransport::Http,
-            _ => McpTransport::Stdio,
-        };
-        let mut env_keys: Vec<String> = cfg
-            .get("env")
-            .and_then(|v| v.as_object())
-            .map(|m| m.keys().cloned().collect())
-            .unwrap_or_default();
-        env_keys.sort();
-
-        out.push(DiscoveredMcpServer {
-            id: dedup_key,
-            name: name.clone(),
-            transport,
-            command,
-            args,
-            url,
-            env_keys,
-            source: source.to_string(),
-            scope: scope.to_string(),
-            project_path: project_path.clone(),
-            enabled: true,
-            synced_agents: default_synced_agents(),
-            approval_policy: "ask".into(),
-            use_wire_guard: false,
-        });
+        if spec.is_object() {
+            out.push(McpSpec {
+                name: name.clone(),
+                config: spec.clone(),
+                source: source.to_string(),
+                scope: if scope == "project" { McpScope::Project } else { McpScope::Global },
+                project_path: project_path.clone(),
+            }.discovered());
+        }
     }
 }
 
-fn scan_skills_dir(
+pub(crate) fn scan_skills_dir(
     dir: &Path,
     source: &str,
     project_path: Option<String>,
@@ -290,7 +248,11 @@ fn scan_skills_dir(
         let has_scripts = has_scripts_dir(&path);
 
         out.push(DiscoveredSkill {
-            id: format!("{source}::{name}"),
+            id: if project_path.is_some() || source.starts_with("grok-") {
+                format!("{source}::{}", skill_md.display())
+            } else {
+                format!("{source}::{name}")
+            },
             name,
             description,
             path: skill_md.to_string_lossy().to_string(),
@@ -354,13 +316,67 @@ pub struct McpSpec {
 }
 
 impl McpSpec {
-    /// Stable identifier matching `DiscoveredMcpServer::id`.
+    /// Stable identifier matching the public row, including the native source
+    /// when a server of the same name can also be defined by Claude.
     pub fn id(&self) -> String {
-        format!(
-            "{}::{}",
-            self.name,
-            self.project_path.as_deref().unwrap_or("global")
-        )
+        let scope = self.project_path.as_deref().unwrap_or("global");
+        if self.source == "grok" {
+            format!("grok::{scope}::{}", self.name)
+        } else {
+            format!("{}::{scope}", self.name)
+        }
+    }
+
+    pub(crate) fn discovered(&self) -> DiscoveredMcpServer {
+        let config = &self.config;
+        let url = config
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(|u| sanitize_url_str(u).0);
+        let command = config
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(|c| sanitize_command_str(c).0);
+        let raw_args: Vec<String> = config
+            .get("args")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let args = sanitize_args_list(&raw_args).0;
+        let explicit_type = config.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let transport = match explicit_type.to_ascii_lowercase().as_str() {
+            "sse" => McpTransport::Sse,
+            "http" | "streamable-http" | "streamablehttp" => McpTransport::Http,
+            _ if url.is_some() => McpTransport::Http,
+            _ => McpTransport::Stdio,
+        };
+        let mut env_keys: Vec<String> = config
+            .get("env")
+            .and_then(|v| v.as_object())
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default();
+        env_keys.sort();
+
+        DiscoveredMcpServer {
+            id: self.id(),
+            name: self.name.clone(),
+            transport,
+            command,
+            args,
+            url,
+            env_keys,
+            source: self.source.clone(),
+            scope: if self.is_global() { "global" } else { "project" }.into(),
+            project_path: self.project_path.clone(),
+            enabled: true,
+            synced_agents: default_synced_agents(),
+            approval_policy: "ask".into(),
+            use_wire_guard: false,
+        }
     }
 
     pub fn is_global(&self) -> bool {

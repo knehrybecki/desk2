@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-test-email"
+description = "Enables the automations_test_email command without any pre-configured scope."
+commands.allow = ["automations_test_email"]
+
+[[permission]]
+identifier = "deny-automations-test-email"
+description = "Denies the automations_test_email command without any pre-configured scope."
+commands.deny = ["automations_test_email"]

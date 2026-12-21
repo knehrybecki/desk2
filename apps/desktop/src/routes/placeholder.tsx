@@ -9,7 +9,7 @@ export function PlaceholderView({ screen }: { screen: Screen }) {
     <div className="scr stage-bg">
       <div className="page view-fade">
         <h1 className="hero-title">{t(`nav.${screen}` as MessageKey)}</h1>
-        <p className="muted">{t("ph.soon")}</p>
+        <p className="muted">{t("native.unavailable")}</p>
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentBusMessage, Workflow } from "@desk2/protocol";
-import { addStep, applyStatus, mergeList, columns, fromTemplate, graphLayout, inFilter, nodePath, nodeState, overallState, party, patchNode, removeStep, TEMPLATES } from "./workflowModel";
+import { emptyChat } from "@/lib/chatModel";
+import type { Thread } from "@/lib/chatStore";
+import { addStep, applyStatus, buildRealSubagentSets, mergeList, columns, fromTemplate, graphLayout, inFilter, nodePath, nodeState, overallState, party, patchNode, removeStep, TEMPLATES } from "./workflowModel";
 
 const wf = () => fromTemplate(TEMPLATES[0], "/work/acme-crm", "acme-crm");
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -22,6 +24,14 @@ describe("workflow templates", () => {
       expect(Math.max(...columns(w.nodes, w.edges))).toBeGreaterThan(1);
       expect(w.nodes.filter((n) => n.requireApproval)).toHaveLength(1);
     }
+  });
+  it("uses the saved leader for new templates without rewriting workers or saved nodes", () => {
+    const original = wf();
+    const next = fromTemplate(TEMPLATES[0], "/work/project", "project", "codex");
+    expect(next.nodes[0].agent).toBe("codex");
+    expect(next.nodes.slice(1)).toEqual(original.nodes.slice(1));
+    expect(original.nodes[0].agent).toBe("claude");
+    expect(TEMPLATES[0].nodes[0].agent).toBe("claude");
   });
   it("copy their nodes, so editing a workflow never edits the template", () => {
     const a = wf();
@@ -186,5 +196,101 @@ describe("mergeList", () => {
     expect(seen.has("w1")).toBe(false);
     const fresh = [{ id: "w1", runState: "idle", nodes: [node("pending")], seq: 1 }];
     expect(mergeList(fresh, [{ id: "w1", runState: "done", nodes: [node("completed")], seq: 9 }], seen)[0].runState).toBe("idle");
+  });
+});
+
+describe("buildRealSubagentSets", () => {
+  it("returns empty sub-agent lists when neither chat sub-agents nor active workflow nodes exist", () => {
+    const idleWf = fromTemplate(TEMPLATES[0], "/p/app", "app");
+    const sets = buildRealSubagentSets([], idleWf, [], "app");
+    expect(sets.claude.subs).toEqual([]);
+    expect(sets.codex.subs).toEqual([]);
+    expect(sets.gemini.subs).toEqual([]);
+  });
+
+  it("extracts nested real sub-agents from chat threads", () => {
+    const thread: Thread = {
+      meta: {
+        id: "t1",
+        title: "Audit auth",
+        modelIdx: 0,
+        effort: 0,
+        perm: "ask",
+        cwd: "/p/app",
+        projectPath: "/p/app",
+        projectName: "app",
+        started: true,
+        createdAt: 1000,
+        tile: null,
+        mirror: false,
+      },
+      chat: {
+        ...emptyChat(),
+        usage: { inputTokens: 1500, outputTokens: 500, contextUsed: null, contextLimit: null },
+        turns: [
+          {
+            id: "a1",
+            role: "agent",
+            running: false,
+            interrupted: false,
+            at: 1000,
+            endedAt: 11_000,
+            error: null,
+            blocks: [
+              {
+                kind: "subagent",
+                id: "sa1",
+                agent: "reviewer",
+                status: "done",
+                children: [
+                  { kind: "tool", id: "tool1", name: "Read", input: "src/auth.ts", status: "ok" },
+                  {
+                    kind: "subagent",
+                    id: "sa2",
+                    agent: "Explore",
+                    status: "running",
+                    children: [],
+                  },
+                  { kind: "text", text: "No blocking issues found." },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const sets = buildRealSubagentSets([thread], null, [], "app");
+    expect(sets.claude.root.baseTokensK).toBe(2);
+    expect(sets.claude.root.baseElapsed).toBe(10);
+    expect(sets.claude.subs.map((s) => [s.type, s.depth, s.status])).toEqual([
+      ["reviewer", 1, "done"],
+      ["Explore", 2, "running"],
+    ]);
+    expect(sets.claude.subs[0].tools).toEqual([{ name: "Read", count: 1 }]);
+    expect(sets.claude.bus).toEqual([]);
+    expect(sets.claude.subs[0]).toMatchObject({ readOnly: false, elapsed: null, tokensK: null, model: "" });
+    const another = { ...thread, meta: { ...thread.meta, id: "other", projectPath: "/p/other", createdAt: 9000 } };
+    const filtered = buildRealSubagentSets([thread, another], null, [], "app", "/p/app");
+    expect(filtered.claude.subs.every((s) => s.id.startsWith("t1:"))).toBe(true);
+    expect(filtered.claude.root.baseTokensK).toBe(2);
+    const latest = { ...thread, meta: { ...thread.meta, id: "new", createdAt: 8000 } };
+    const latestSets = buildRealSubagentSets([thread, latest], null, [], "app", "/p/app");
+    expect(latestSets.claude.root.baseTokensK).toBe(2);
+    expect(latestSets.claude.subs.every((s) => s.id.startsWith("new:"))).toBe(true);
+  });
+
+  it("falls back to active workflow worker nodes when chat has no sub-agents", () => {
+    const activeWf = wf();
+    activeWf.nodes[1].status = "running";
+    const bus: AgentBusMessage[] = [
+      { id: "m1", from: "lead", to: "tests", ts: "2026-12-20T12:00:00Z", kind: "handoff", content: "Run tests" },
+    ];
+    const sets = buildRealSubagentSets([], activeWf, bus, "acme-crm");
+    expect(sets.claude.subs.map((s) => [s.id, s.status])).toEqual([
+      ["tests", "running"],
+      ["audit", "queued"],
+      ["gate", "queued"],
+    ]);
+    expect(sets.claude.bus[0].text).toBe("Run tests");
   });
 });

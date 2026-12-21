@@ -36,9 +36,47 @@ describe("native screen data sources", () => {
     native.invoke.mockResolvedValue(projects);
     expect(await api.listProjects()).toBe(projects);
   });
+  it("routes bot creation, editing and controls to native commands without browser fallback", async () => {
+    const spec = {
+      name: "Notes", avatar: "bot-fix", prompt: "Read local notes", host: "local" as const,
+      agent: "claude", projectPath: "/fixture/project", triggers: [{ kind: "manual" as const }],
+      permissions: { mode: "ask" as const, allowedTools: [] }, replies: ["inApp" as const],
+      dailyLimit: null, paused: false,
+    };
+    const bot = { ...spec, id: "bot-test", createdMs: 1 };
+    native.invoke.mockResolvedValueOnce(bot).mockResolvedValueOnce([bot]);
+    expect(await api.automationsCreate(spec)).toEqual(bot);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_create", { spec });
+    expect(await api.automationsList()).toEqual([bot]);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_list");
+    native.invoke.mockResolvedValue(undefined);
+    await api.automationsUpdate(bot.id, { ...spec, name: "Updated notes" });
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_update", { id: bot.id, spec: { ...spec, name: "Updated notes" } });
+    await api.automationsPause(bot.id, true);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_pause", { id: bot.id, paused: true });
+    await api.automationsRunNow(bot.id);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_run_now", { id: bot.id });
+    await api.automationsMemory(bot.id);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_memory", { id: bot.id });
+    await api.automationsSaveMemory(bot.id, "Remember this");
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_save_memory", { id: bot.id, memory: "Remember this" });
+    await api.automationsDelete(bot.id);
+    expect(native.invoke).toHaveBeenLastCalledWith("automations_delete", { id: bot.id });
+    native.invoke.mockRejectedValueOnce(new Error("Disk unavailable"));
+    await expect(api.automationsCreate(spec)).rejects.toThrow("Disk unavailable");
+  });
   it("retains sample data in the explicit browser preview", async () => {
     vi.stubGlobal("window", {});
     expect((await api.listProjects()).some(project => project.name === "acme-crm")).toBe(true);
+    expect(native.invoke).not.toHaveBeenCalled();
+  });
+  it("lensTry asks the backend and stays empty in the browser preview", async () => {
+    native.invoke.mockResolvedValue(null);
+    expect(await api.lensTry("git status", "On branch main")).toBeNull();
+    expect(native.invoke).toHaveBeenCalledWith("lens_try", { command: "git status", output: "On branch main" });
+    vi.stubGlobal("window", {});
+    native.invoke.mockClear();
+    expect(await api.lensTry("git status", "On branch main")).toBeNull();
     expect(native.invoke).not.toHaveBeenCalled();
   });
 });

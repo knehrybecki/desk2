@@ -322,12 +322,14 @@ pub enum Request {
     CallEnd { call_id: String },
     /// Calls the desktop is ringing the phone with.
     PendingCalls,
+    PushSubscription,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Response {
     Paired,
+    PushSubscription { subscription: Option<crate::remote_delivery::Subscription> },
     Sessions { sessions: Vec<RemoteSession> },
     DeskInfo { info: DeskInfo },
     Lines { slug: String, text: String },
@@ -1031,6 +1033,7 @@ fn save_bot_replies(path: &Path, queues: &HashMap<String, Vec<BotReply>>) -> Res
 
 pub struct Core {
     store: Mutex<DeviceStore>,
+    pub push: crate::remote_delivery::PushStore,
     tokens: Mutex<PairingTokens>,
     bridge: Arc<dyn Bridge>,
     routes: Mutex<HashMap<String, RouteInfo>>,
@@ -1058,7 +1061,9 @@ impl Core {
             store.path.with_file_name("remote-bot-replies.json")
         };
         let bot_replies = load_bot_replies(&replies_path, store.list(), now());
+        let push_path = if store.path.as_os_str().is_empty() { PathBuf::new() } else { store.path.with_file_name("remote-push.json") };
         Arc::new(Self {
+            push: crate::remote_delivery::PushStore::new(push_path),
             store: Mutex::new(store),
             tokens: Mutex::new(PairingTokens::default()),
             bridge,
@@ -1217,6 +1222,7 @@ impl Core {
     pub fn revoke(&self, node_id: &str) -> Result<bool, String> {
         let removed = self.store.lock().unwrap().revoke(node_id)?;
         if removed {
+            let _ = self.push.revoke(node_id);
             self.invalidate(node_id);
             self.routes.lock().unwrap().remove(node_id);
             self.publish();
@@ -1265,6 +1271,7 @@ impl Core {
             if let Err(e) = self.store.lock().unwrap().add(&name, peer, now) {
                 return error("internal", format!("could not save paired device: {e}"));
             }
+            let _ = self.push.revoke(peer);
             // Pairing again resets the device (terminal access off): calls it held and
             // work started under the old grant end here.
             self.invalidate(peer);
@@ -1280,6 +1287,13 @@ impl Core {
         };
         match req {
             Request::Pair { .. } => unreachable!(),
+            Request::PushSubscription => {
+                if self.bridge.locked() { return locked_error(); }
+                let store = self.store.lock().unwrap();
+                let subscription = store.list().iter().find(|d| d.node_id == peer)
+                    .and_then(|d| self.push.subscription(peer, d.paired_at));
+                Response::PushSubscription { subscription }
+            }
             Request::ListSessions => Response::Sessions {
                 sessions: self.bridge.sessions(),
             },
@@ -2056,8 +2070,31 @@ impl RemoteState {
     /// Queues a bot reply for every paired phone. Never starts remote access: only
     /// the owner does that, so a reply waits until remote access is on.
     pub async fn push_bot_reply(&self, reply: BotReply) -> Result<(), String> {
+        let _ = self.core.push.send(&format!("bot:{}", reply.id), crate::remote_delivery::EventKind::BotReply, now());
         self.core.queue_bot_reply(reply);
         Ok(())
+    }
+
+    pub fn push(&self) -> &crate::remote_delivery::PushStore { &self.core.push }
+
+    pub fn set_push_device(&self, node_id: &str, enabled: bool) -> Result<(), String> {
+        let store = self.core.store.lock().unwrap();
+        let d = store.list().iter().find(|d| d.node_id == node_id).ok_or("Urządzenie nie jest sparowane.")?;
+        self.core.push.device(node_id, d.paired_at, enabled)
+    }
+
+    pub fn poll_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
+        let now = now();
+        if self.core.stopped.load(Ordering::SeqCst) || !self.running.try_lock().is_ok_and(|r| r.is_some()) {
+            return Ok(crate::remote_delivery::Delivery { at: now, accepted: 0, failed: 0, code: None });
+        }
+        let sessions = self.core.bridge.sessions().into_iter().map(|s|
+            (s.slug, s.state.unwrap_or_default(), s.last_active_ts.unwrap_or(0))).collect::<Vec<_>>();
+        let permissions = self.core.bridge.permissions().into_iter().map(|p| (p.id,p.slug,p.ts)).collect::<Vec<_>>();
+        let calls = self.core.bridge.pending_calls().into_iter().map(|p| (p.id,p.ts)).collect::<Vec<_>>();
+        self.core.push.observe(&sessions,&permissions,&calls,now);
+        let devices = self.devices().into_iter().map(|d| (d.device.node_id,d.device.paired_at,d.device.terminal_access)).collect::<Vec<_>>();
+        self.core.push.dispatch(&devices,now,crate::remote_delivery::PushStore::minute_now(),sender)
     }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
@@ -2203,6 +2240,37 @@ mod tests {
         let fake = Arc::new(Fake::default());
         let core = Core::new(DeviceStore::load(&dir.join("d.json")), fake.clone(), Box::new(|_| {}));
         (core, fake)
+    }
+
+
+    #[test]
+    fn push_subscription_is_only_for_this_pair_and_never_grants_terminal_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, fake) = core_in(dir.path());
+        assert!(matches!(core.handle("unknown", Request::PushSubscription, 100),
+            Response::Error { code, .. } if code == "unauthorized"));
+        for phone in ["a", "b"] {
+            let (token, _) = core.issue_token(100);
+            assert_eq!(core.handle(phone, Request::Pair { token, name: "Phone".into() }, 101), Response::Paired);
+        }
+        core.push.settings(crate::remote_delivery::SettingsInput {
+            server:"https://notify.example.test".into(),token:Some("publisher".into()),
+            preferences:Default::default()
+        }).unwrap();
+        core.push.device("a",101,true).unwrap();
+        assert!(matches!(core.handle("b", Request::PushSubscription, 102),
+            Response::PushSubscription { subscription:None }));
+        let response=core.handle("a", Request::PushSubscription, 102);
+        assert!(matches!(&response, Response::PushSubscription { subscription:Some(_) }));
+        assert!(!serde_json::to_string(&response).unwrap().contains("publisher"));
+        assert!(!core.store.lock().unwrap().has_terminal_access("a"));
+        fake.locked.store(true, Ordering::SeqCst);
+        assert!(matches!(core.handle("a", Request::PushSubscription, 103),
+            Response::Error { code, .. } if code == "locked"));
+        fake.locked.store(false, Ordering::SeqCst);
+        core.revoke("a").unwrap();
+        assert!(matches!(core.handle("a", Request::PushSubscription, 104),
+            Response::Error { code, .. } if code == "unauthorized"));
     }
 
     #[test]

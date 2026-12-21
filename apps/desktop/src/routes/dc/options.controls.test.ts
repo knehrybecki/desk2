@@ -1,0 +1,65 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Component as Options } from "./options.logic";
+
+beforeEach(() => vi.stubGlobal("window", { __TAURI_INTERNALS__: {} }));
+afterEach(() => vi.unstubAllGlobals());
+function options(layout: Record<string, unknown> = {}) {
+  const patchLayout = vi.fn(async (patch) => { inst.props.layout = { ...inst.props.layout, ...patch }; });
+  const setFnTalk = vi.fn(async (on) => { inst.props.voiceShortcut = { active: on ? "Fn" : null }; });
+  const addFolder = vi.fn(async () => {});
+  const toast = vi.fn();
+  const inst = new Options({ layout, agents: [{ id: "codex", installed: true }], actions: { patchLayout, setFnTalk, addFolder }, voiceShortcut: { active: null }, screenPerms: { supported: true }, toast, tr: (s: string) => s });
+  return { inst, patchLayout, setFnTalk, addFolder, toast };
+}
+describe("native Options controls", () => {
+  it("defaults to asking and persists each permission choice instead of reporting local success", async () => {
+    const { inst, patchLayout } = options();
+    expect(inst.renderVals().permDefaults.find((p: any) => p.selected)!.id).toBe("ask");
+    await inst.renderVals().permDefaults.find((p: any) => p.id === "edits")!.pick();
+    expect(patchLayout).toHaveBeenCalledWith({ permDefault: "edits" });
+    expect(inst.renderVals().permDefaults.find((p: any) => p.selected)!.id).toBe("edits");
+  });
+  it("persists computer policy and the leader, depth and worker-close options", async () => {
+    const { inst, patchLayout } = options({ computerAsk: true, computerPause: true });
+    await inst.renderVals().toggleComputerUse();
+    await inst.renderVals().toggleComputerAsk();
+    await inst.renderVals().toggleComputerPause();
+    await inst.renderVals().agents[0].pick();
+    await inst.renderVals().nest.up();
+    await inst.renderVals().toggleAutoClose();
+    expect(patchLayout.mock.calls.map(([p]) => p)).toEqual([
+      { computerUse: true }, { computerAsk: false }, { computerPause: false },
+      { leaderAgent: "codex" }, { nestLimit: 5 }, { autoCloseWorkers: true },
+    ]);
+    expect(options(inst.props.layout).inst.renderVals().s).toMatchObject({ computerUse: true, computerAsk: false, computerPause: false, autoClose: true });
+  });
+  it("does not offer an agent a way to replace owner consent", async () => {
+    const { inst, patchLayout, toast } = options({ coordApprove: true });
+    expect(inst.renderVals().coordApproveDisabled).toBe(true);
+    expect(inst.renderVals().s.coordApprove).toBe(false);
+    await inst.renderVals().toggleCoordApprove();
+    expect(patchLayout).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalled();
+  });
+  it("uses the real Fn command and exposes the new backend state", async () => {
+    const { inst, setFnTalk } = options();
+    await inst.renderVals().toggleFnTalk();
+    expect(setFnTalk).toHaveBeenCalledWith(true);
+    expect(inst.renderVals().s.fnTalk).toBe(true);
+  });
+  it("guards folder selection while pending and permits another attempt after failure", async () => {
+    const { inst, addFolder, toast } = options();
+    let reject!: (e: Error) => void;
+    addFolder.mockImplementationOnce(() => new Promise((_resolve, no) => { reject = no; }));
+    const first = inst.renderVals().addFolder();
+    expect(inst.renderVals().hasExtra).toBe(true);
+    await inst.renderVals().addFolder();
+    expect(addFolder).toHaveBeenCalledTimes(1);
+    reject(new Error("cancelled by fixture"));
+    await first;
+    expect(inst.renderVals().hasExtra).toBe(false);
+    expect(toast).toHaveBeenCalledWith("Error: cancelled by fixture");
+    await inst.renderVals().addFolder();
+    expect(addFolder).toHaveBeenCalledTimes(2);
+  });
+});

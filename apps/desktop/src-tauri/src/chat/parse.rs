@@ -20,6 +20,10 @@ pub(super) struct Turn {
     sent_text: bool,
     context_used: Option<u64>,
     context_limit: Option<u64>,
+    /// Session the CLI announced in its `init` frame; the only one quota frames may belong to.
+    quota_session: Option<String>,
+    quota_conflict: bool,
+    quota_sent: bool,
 }
 
 impl Turn {
@@ -69,6 +73,7 @@ impl Turn {
             output_tokens,
             context_used: self.context_used,
             context_limit: self.context_limit,
+            cost_usd: None,
         });
     }
 }
@@ -83,6 +88,7 @@ pub(super) fn line(agent: Agent, mut turn: Turn, line: &str) -> (Turn, Vec<ChatE
         match agent {
             Agent::Claude => claude(&mut turn, &v, &mut out),
             Agent::Codex => codex(&mut turn, &v, &mut out),
+            Agent::Gemini | Agent::Opencode | Agent::Acp => unreachable!("ACP uses RPC"),
         }
     }
     (turn, out)
@@ -107,7 +113,7 @@ fn short(text: &str) -> String {
     }
 }
 
-fn summary(value: &Value) -> String {
+pub(super) fn summary(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => short(s),
@@ -169,6 +175,20 @@ fn rule_label(rules: &[Value]) -> Option<String> {
 }
 
 impl Request {
+    /// Answer of an AskUserQuestion request: allow it with `answers` (question text -> chosen
+    /// label or typed text) added to the tool input, which is how the CLI takes the reply.
+    pub fn answered(self, id: &str, answers: &serde_json::Map<String, Value>) -> String {
+        let mut input = self.input;
+        if let Some(obj) = input.as_object_mut() {
+            obj.insert("answers".into(), Value::Object(answers.clone()));
+        }
+        json!({"type":"control_response","response":{
+            "subtype":"success", "request_id":id,
+            "response":{"behavior":"allow", "updatedInput":input}
+        }})
+        .to_string()
+    }
+
     pub fn response(self, id: &str, allow: bool, always: bool) -> String {
         let mut reply = if allow {
             json!({"behavior":"allow", "updatedInput":self.input})
@@ -192,13 +212,50 @@ impl Request {
     }
 }
 
+/// Documented rejection frame of the subscription limit. Prose, HTTP 429 and sub-agent frames never count.
+fn claude_quota(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    let session = v["session_id"].as_str();
+    if field(v, "type") == "system" && field(v, "subtype") == "init" && v["parent_tool_use_id"].is_null() {
+        match (&turn.quota_session, session) {
+            (None, Some(id)) if crate::conversations::is_session_id(id) => turn.quota_session = Some(id.into()),
+            (Some(known), Some(id)) if known == id => {}
+            _ => turn.quota_conflict = true,
+        }
+        return;
+    }
+    if field(v, "type") != "rate_limit_event"
+        || !v["parent_tool_use_id"].is_null()
+        || turn.quota_conflict
+        || turn.quota_sent
+        || turn.quota_session.is_none()
+        || turn.quota_session.as_deref() != session
+        || !v["uuid"].as_str().is_some_and(crate::conversations::is_session_id)
+    {
+        return;
+    }
+    let info = &v["rate_limit_info"];
+    if info["status"] == "rejected" && info["errorCode"] == "credits_required" {
+        turn.quota_sent = true;
+        out.push(ClaudeQuota {
+            status: super::ClaudeQuotaStatus::CreditsRequired,
+            resets_at: info["resetsAt"].as_u64().filter(|t| *t > 0),
+        });
+    }
+}
+
 fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    claude_quota(turn, v, out);
     if v["parent_tool_use_id"].is_null()
         && let Some(id) = v["session_id"].as_str()
     {
         turn.session_id = Some(id.to_string());
     }
     match field(v, "type") {
+        "system" if v["subtype"] == "init" => {
+            if let Some(model) = v["model"].as_str().filter(|m| super::valid_model(m)) {
+                out.push(Models { models: vec![], current: Some(model.into()) });
+            }
+        }
         "stream_event" => claude_stream(turn, &v["event"], out),
         "assistant" | "user" => claude_message(turn, v, out),
         "control_request" if v["request"]["subtype"] == "can_use_tool" => {
@@ -344,10 +401,13 @@ fn claude_block(turn: &mut Turn, b: &Value, assistant: bool, out: &mut Vec<ChatE
             let id = field(b, "id");
             let name = field(b, "name");
             let input = &b["input"];
+            let file_paths = crate::file_panel::tool_paths(name, input);
             out.push(ToolCall {
                 id: id.into(),
                 name: name.into(),
                 input: summary(input),
+                recorded_at: (!file_paths.is_empty()).then(crate::file_panel::now_ms).flatten(),
+                file_paths,
             });
             if matches!(name, "Task" | "Agent") {
                 let agent = input["name"]
@@ -363,6 +423,7 @@ fn claude_block(turn: &mut Turn, b: &Value, assistant: bool, out: &mut Vec<ChatE
                 id: id.into(),
                 ok: b["is_error"] != true,
                 output: summary(&b["content"]),
+                file_paths: Vec::new(),
             });
             turn.end_agent(id, out);
         }
@@ -441,6 +502,8 @@ fn codex_item(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent
             id: id.into(),
             name: name.into(),
             input: summary(input),
+            file_paths: crate::file_panel::tool_paths(kind, input),
+            recorded_at: (kind == "file_change").then(crate::file_panel::now_ms).flatten(),
         });
     }
     let ok = !matches!(field(item, "status"), "failed" | "declined" | "cancelled")
@@ -451,6 +514,7 @@ fn codex_item(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent
             id: id.into(),
             ok,
             output: summary(codex_output(item)),
+            file_paths: if ok { crate::file_panel::tool_paths(kind, &item["changes"]) } else { Vec::new() },
         });
     }
     if kind == "collab_tool_call" {
@@ -540,6 +604,84 @@ mod tests {
         }
         assert!(turn.done);
         events
+    }
+
+    const QUOTA_SESSION: &str = "11111111-2222-4333-8444-555555555555";
+    const QUOTA_EVENT: &str = "11111111-2222-4333-8444-666666666666";
+
+    fn quota_init() -> Value {
+        json!({"type":"system","subtype":"init","session_id":QUOTA_SESSION,"uuid":"11111111-2222-4333-8444-777777777777"})
+    }
+
+    fn quota_rejected() -> Value {
+        json!({"type":"rate_limit_event","session_id":QUOTA_SESSION,"uuid":QUOTA_EVENT,
+            "rate_limit_info":{"status":"rejected","errorCode":"credits_required","resetsAt":1760000000}})
+    }
+
+    fn quota_events(rows: Vec<Value>) -> Vec<Value> {
+        let jsonl = rows.into_iter().map(|row| row.to_string()).collect::<Vec<_>>().join("\n");
+        replay(Agent::Claude, &jsonl).into_iter().filter(|e| e["type"] == "claude_quota").collect()
+    }
+
+    #[test]
+    fn quota_diagnoses_only_documented_root_subscription_rejection() {
+        let mut unrelated = quota_rejected();
+        unrelated["session_id"] = json!("22222222-3333-4444-8555-666666666666");
+        let mut worker = quota_rejected();
+        worker["parent_tool_use_id"] = json!("subagent");
+        let mut untyped = quota_rejected();
+        untyped["rate_limit_info"].as_object_mut().unwrap().remove("errorCode");
+        let mut malformed = quota_rejected();
+        malformed["uuid"] = json!("not-a-uuid");
+        let notices = quota_events(vec![
+            quota_rejected(), // cannot bind itself before init
+            quota_init(), unrelated, worker, untyped, malformed, quota_rejected(), quota_rejected(),
+            json!({"type":"result","subtype":"error_during_execution","is_error":true}),
+        ]);
+        assert_eq!(notices, vec![json!({"type":"claude_quota","status":"credits_required","resetsAt":1760000000})]);
+    }
+
+    #[test]
+    fn quota_ignores_generic_429_and_does_not_infer_reset_from_time_or_allowed_frame() {
+        let mut allowed = quota_rejected();
+        allowed["rate_limit_info"] = json!({"status":"allowed","resetsAt":1});
+        let late = quota_rejected();
+        assert!(quota_events(vec![
+            quota_init(),
+            json!({"type":"error","error":{"code":429,"message":"You've hit your usage limit, try again later"}}),
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":quota_rejected().to_string()}]}}),
+            allowed,
+            json!({"type":"result","subtype":"error_during_execution","is_error":true}),
+            late, // no active turn
+        ]).is_empty());
+    }
+
+    #[test]
+    fn quota_conflicting_cli_initialization_cannot_rebind_the_observer() {
+        let mut other = quota_init();
+        other["session_id"] = json!("22222222-3333-4444-8555-666666666666");
+        assert!(quota_events(vec![
+            quota_init(), other, quota_rejected(),
+            json!({"type":"result","subtype":"error_during_execution","is_error":true}),
+        ]).is_empty());
+    }
+
+    #[test]
+    fn write_evidence_keeps_paths_outside_the_display_summary() {
+        let payload = json!({"type":"assistant","message":{"content":[{
+            "type":"tool_use","id":"write1","name":"Write",
+            "input":{"content":"x".repeat(1000),"file_path":"note.txt"}
+        }]}});
+        let (_, events) = line(Agent::Claude, Turn::default(), &payload.to_string());
+        assert!(events.iter().any(|event| matches!(event, ToolCall { input, file_paths, recorded_at: Some(_), .. }
+            if !input.contains("note.txt") && file_paths == &["note.txt"])));
+        let payload = json!({"type":"item.completed","item":{
+            "type":"file_change","id":"change1","status":"completed",
+            "changes":[{"path":"first.txt","kind":"add"},{"path":"second.txt","kind":"update"}]
+        }});
+        let (_, events) = line(Agent::Codex, Turn::default(), &payload.to_string());
+        assert!(events.iter().any(|event| matches!(event, ToolResult { ok: true, file_paths, .. }
+            if file_paths == &["first.txt", "second.txt"])));
     }
 
     #[test]
@@ -773,5 +915,22 @@ mod tests {
         for row in ["not JSON", r#"{"type":"unknown"}"#, ""] {
             assert!(line(Agent::Codex, Turn::default(), row).1.is_empty());
         }
+    }
+
+    #[test]
+    fn a_question_answer_is_sent_as_answers_in_the_updated_input() {
+        let request = Request {
+            input: json!({"questions":[{"question":"Which db?","options":[{"label":"pg"},{"label":"sqlite"}]}]}),
+            tool: "AskUserQuestion".into(),
+            suggestions: vec![],
+        };
+        let mut answers = serde_json::Map::new();
+        answers.insert("Which db?".into(), json!("sqlite"));
+        let reply: Value = serde_json::from_str(&request.answered("r1", &answers)).unwrap();
+        assert_eq!(reply["response"]["request_id"], "r1");
+        assert_eq!(reply["response"]["response"]["behavior"], "allow");
+        let input = &reply["response"]["response"]["updatedInput"];
+        assert_eq!(input["answers"]["Which db?"], "sqlite");
+        assert_eq!(input["questions"][0]["question"], "Which db?");
     }
 }

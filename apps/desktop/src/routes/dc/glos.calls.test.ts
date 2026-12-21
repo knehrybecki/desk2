@@ -1,0 +1,25 @@
+import {describe,expect,it,vi} from "vitest";
+import {Component} from "./glos.logic";
+import {defaultCallRules} from "@/lib/agentCalls";
+
+describe("native Agent dzwoni settings",()=>{
+  function make() {
+    const save=vi.fn(),call=vi.fn();
+    const c=new Component({
+      callStatus:{rules:{...defaultCallRules(),quiet:false},agents:["custom-agent"],sessions:[{slug:"s",agent:"custom-agent",path:"/projects/example"}],history:[],phoneReady:false},
+      saveCallRules:save,call,tr:(s:string)=>s,
+    });
+    return {c,save,call,vals:()=>c.renderVals() as Record<string,any>};
+  }
+  it("writes every rule and per-agent choice rather than a local-only switch",()=>{
+    const a=make();const v=a.vals();
+    v.conditions.forEach((c:any)=>c.toggle());v.agents[0].toggle();v.devices[2].pick();v.toggleQuiet();
+    v.editMinutes({target:{value:"7"}});v.editQuietStart({target:{value:"21:30"}});v.editQuietEnd({target:{value:"08:15"}});
+    expect(a.save.mock.calls.map(c=>c[0])).toEqual([{approval:true},{tests:true},{deploy:true},{limit:true},{agents:["custom-agent"]},{destination:"both"},{quiet:true},{approvalMinutes:7},{quietStart:1290},{quietEnd:495}]);
+    expect(v.agents.map((a:any)=>a.id)).toEqual(["custom-agent"]);
+    expect(v.noCallHistory).toBe(true);
+  });
+  it("test call targets the selected actual session",()=>{
+    const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
+  });
+});

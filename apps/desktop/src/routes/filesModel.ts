@@ -149,7 +149,7 @@ export function classifyFile(path: string): FileKind {
 }
 
 export function isEditableKind(kind: FileKind): boolean {
-  return kind === "markdown" || kind === "code" || kind === "csv" || kind === "tsv" || kind === "text";
+  return kind === "markdown" || kind === "code" || kind === "csv" || kind === "tsv" || kind === "text" || kind === "html";
 }
 
 export function isNativePreviewKind(kind: FileKind): boolean {

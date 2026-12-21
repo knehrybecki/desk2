@@ -260,7 +260,7 @@ export function StartScreen({
                   style={styles.waitHead}
                 >
                   <View style={{ marginTop: 2 }}>
-                    <Avatar id={av} size="xs" />
+                    <Avatar id={av} size="xs" waitingForApproval />
                   </View>
                   <View style={styles.waitCopy}>
                     <Text style={[styles.waitTitle, { color: theme.fg, fontFamily: FONTS.sans }]}>

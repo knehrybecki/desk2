@@ -8,7 +8,8 @@
 //!
 //! Security: text is always passed via stdin, never interpolated into a shell
 //! command or PowerShell script.
-use super::model::{DownloadEvent, ModelInfo, Progress, cancellable_read, percent};
+use super::model::{DownloadEvent, ModelInfo, Progress, percent};
+use super::reverb_download::{self, Range, Response};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,19 +23,18 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager};
-use tempfile::NamedTempFile;
 
 pub const MODEL_ID: &str = "reverb";
 pub const MODEL_NAME: &str = "Reverb-TTS";
 pub const MODEL_KIND: &str = "głos agentów";
-pub const REVERB_HF_REPO: &str = "software-mansion/Reverb-TTS";
+pub const REVERB_HF_REPO: &str = "ggml-org/Reverb-TTS-GGUF";
 pub const REVERB_LICENSE: &str = "CC BY-NC 4.0";
 pub const POLISH_VOICE_PRESET: &str = "pl_male_standard";
-/// Fallback size shown before the pinned file list is read (sum of REVERB_FILES, ~234 MB).
-const REVERB_ESTIMATED_BYTES: u64 = 234_022_365;
+/// Sum of the complete backbone and audio decoder, not only the language model.
+const REVERB_ESTIMATED_BYTES: u64 = 1_001_636_896;
 const CANCELLED: &str = "Pobieranie przerwano";
 
 pub const SPEAKING_EVENT: &str = "voice://speaking";
@@ -48,44 +48,40 @@ pub struct ReverbPart {
 }
 
 // Weights are NOT bundled and NEVER committed (CC BY-NC 4.0, non-commercial).
-// Pinned to a Hugging Face commit of software-mansion/Reverb-TTS; sizes and
-// SHA-256 from https://huggingface.co/api/models/software-mansion/Reverb-TTS?blobs=true
-// (LFS files) and hashed at this revision (small Git files). int4 MLX build:
-// 232 MB instead of 352 MB for int8, no measurable quality loss per the authors.
-pub const REVERB_REV: Option<&'static str> = Some("9e9eb5673cded5a27d7731cbe52c7c9ff568e2b2");
+// The previous MLX .pte manifest omitted the audio decoder. The source-built
+// helper uses the complete upstream GGUF backbone + codec with Metal on Mac.
+// Existing .pte files are left untouched. Model license is NOT the code license.
+pub const REVERB_REV: Option<&'static str> = Some("706226c697997cf13153342a684eb642b7700a37");
 
-pub const REVERB_FILES: [ReverbPart; 5] = [
+pub const REVERB_FILES: [ReverbPart; 2] = [
     ReverbPart {
-        name: "reverb_mlx_int4.pte",
-        repo_path: "model/executorch/mlx/int4/reverb_mlx_int4.pte",
-        bytes: 231_837_188,
-        sha256: Some("f52e54e53949be024b52ad9588c4ec09c2f94084466daa249d314112572902cc"),
+        name: "Reverb-TTS-Q8_0.gguf",
+        repo_path: "Reverb-TTS-Q8_0.gguf",
+        bytes: 350_674_176,
+        sha256: Some("c0b7f76360050d9c1fec0f33ffa9f4adad958919c93ea499e65e20a6d9af4e1b"),
     },
     ReverbPart {
-        name: "tokenizer.json",
-        repo_path: "model/tokenizer.json",
-        bytes: 2_170_389,
-        sha256: Some("11a8be5d2c46fe27ff15450e91c3cfdfc7b9949f2de8612ae2991d865c51b5fc"),
-    },
-    ReverbPart {
-        name: "tokenizer_config.json",
-        repo_path: "model/tokenizer_config.json",
-        bytes: 533,
-        sha256: Some("49f78845596a82bf15c83673794bdf9f76f812b11f60ab6a2239d9be65b00676"),
-    },
-    ReverbPart {
-        name: "config.json",
-        repo_path: "config.json",
-        bytes: 5_388,
-        sha256: Some("8218d107ed7c44e82b4571973ea9143e1ecc224c7cd6aac9472619d561abe6b6"),
-    },
-    ReverbPart {
-        name: "pl_male_standard.json",
-        repo_path: "voices/pl_male_standard.json",
-        bytes: 8_867,
-        sha256: Some("5b0b1a001a756a76e8335f2fa8284c65f64325a2639722659e1501192d931309"),
+        name: "mmproj-Reverb-TTS-F16.gguf",
+        repo_path: "mmproj-Reverb-TTS-F16.gguf",
+        bytes: 650_962_720,
+        sha256: Some("eb744678b1ebb052d85c12286146f29a9a118122191031ecf2295dde54beb2c5"),
     },
 ];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EngineStatus {
+    pub engine: &'static str,
+    pub reason: Option<&'static str>,
+}
+
+fn engine_status(supported: bool, helper: bool, weights: bool, failed: bool, system: bool) -> EngineStatus {
+    let reason = if !supported { Some("unsupported_platform") }
+        else if !helper { Some("helper_missing") }
+        else if !weights { Some("weights_missing") }
+        else if failed { Some("start_failed") }
+        else { None };
+    EngineStatus { engine: if reason.is_none() { "reverb" } else if system { "system" } else { "unavailable" }, reason }
+}
 
 /// Payload emitted on `voice://speaking`.
 #[derive(Clone, Serialize, Debug, PartialEq, Eq)]
@@ -417,7 +413,7 @@ impl TtsEngine for ReverbEngine {
     }
 
     fn available(&self) -> bool {
-        self.model.ready() && find_reverb_helper().is_some()
+        cfg!(target_os = "macos") && self.model.ready() && find_reverb_helper().is_some()
     }
 
     fn build_command(&self, text: &str) -> Result<SpeakCommand, String> {
@@ -477,7 +473,7 @@ pub struct ReverbModel {
 impl ReverbModel {
     pub fn new(support: &Path) -> Self {
         Self {
-            dir: support.join("voice").join("reverb-tts-mlx-int4"),
+            dir: support.join("voice").join("reverb-tts-gguf-v1"),
             download: Mutex::new(()),
             downloading: AtomicBool::new(false),
             verified: Mutex::default(),
@@ -496,7 +492,7 @@ impl ReverbModel {
         rev.is_some_and(|r| !r.is_empty())
             && !files.is_empty()
             && files.iter().all(|p| p.bytes > 0)
-            && files.iter().any(|p| p.sha256.is_some())
+            && files.iter().all(|p| p.sha256.is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())))
     }
 
     pub fn url_for(rev: &str, repo_path: &str) -> String {
@@ -599,21 +595,16 @@ impl ReverbModel {
     fn status(&self, rev: Option<&str>, files: &[ReverbPart]) -> Snapshot {
         let epoch = self.begin_ready_check();
         let pinned = Self::is_pinned(rev, files);
-        let downloaded_bytes = if pinned {
-            files
-                .iter()
-                .filter(|p| self.valid(p))
-                .map(|p| p.bytes)
-                .sum()
-        } else {
-            0
-        };
+        let verified_bytes: u64 = if pinned { files.iter().filter(|p| self.valid(p)).map(|p| p.bytes).sum() } else { 0 };
+        let downloaded_bytes = verified_bytes + if pinned {
+            files.iter().filter(|p| !self.valid(p)).map(|p| reverb_download::partial_bytes(p, &Self::url_for(rev.unwrap(), p.repo_path), &self.dir)).sum()
+        } else { 0 };
         let total_bytes = if pinned {
             files.iter().map(|p| p.bytes).sum()
         } else {
             REVERB_ESTIMATED_BYTES
         };
-        let ready = pinned && downloaded_bytes == total_bytes;
+        let ready = pinned && verified_bytes == total_bytes;
         self.finish_ready_check(epoch, ready);
         Snapshot {
             ready,
@@ -668,11 +659,22 @@ impl ReverbModel {
         self.cancel.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(crate) fn install<R: Read>(
         &self,
         rev: Option<&str>,
         files: &[ReverbPart],
         mut fetch: impl FnMut(&str) -> Result<R, String>,
+        emit: impl FnMut(Progress),
+    ) -> Result<(), String> {
+        self.install_resuming(rev, files, |url, _| fetch(url).map(|body| Response { status: 200, etag: None, content_range: None, body }), emit)
+    }
+
+    fn install_resuming<R: Read>(
+        &self,
+        rev: Option<&str>,
+        files: &[ReverbPart],
+        mut fetch: impl FnMut(&str, Option<&Range>) -> Result<Response<R>, String>,
         mut emit: impl FnMut(Progress),
     ) -> Result<(), String> {
         let _guard = self
@@ -712,7 +714,7 @@ impl ReverbModel {
         &self,
         rev: &str,
         files: &[ReverbPart],
-        fetch: &mut impl FnMut(&str) -> Result<R, String>,
+        fetch: &mut impl FnMut(&str, Option<&Range>) -> Result<Response<R>, String>,
         emit: &mut impl FnMut(Progress),
     ) -> Result<(), String> {
         if self.cancel.load(Ordering::Acquire) {
@@ -737,20 +739,10 @@ impl ReverbModel {
                 if self.cancel.load(Ordering::Acquire) {
                     return Err(CANCELLED.into());
                 }
-                progress(0);
                 let url = Self::url_for(rev, part.repo_path);
-                let mut tmp = NamedTempFile::new_in(&self.dir).map_err(|e| e.to_string())?;
-                let body = fetch(&url)?;
-                part.copy_verified(
-                    cancellable_read(body, &self.cancel),
-                    &mut tmp,
-                    &mut progress,
-                )
-                .map_err(|e| format!("{file}: {e}"))?;
-                let saved = tmp
-                    .persist(self.dir.join(file))
-                    .map_err(|e| e.to_string())?;
-                if let Ok(time) = saved.metadata().and_then(|m| m.modified()) {
+                reverb_download::transfer(part, &url, &self.dir, &self.cancel, fetch, &mut progress)
+                    .map_err(|e| format!("{file}: {e}"))?;
+                if let Ok(time) = fs::metadata(self.dir.join(file)).and_then(|m| m.modified()) {
                     self.verified.lock().unwrap().insert(file, time);
                 }
             }
@@ -762,7 +754,7 @@ impl ReverbModel {
 }
 
 impl ReverbPart {
-    fn copy_verified(
+    pub(super) fn copy_verified(
         &self,
         mut src: impl Read,
         mut dst: impl Write,
@@ -844,15 +836,20 @@ pub(crate) fn start_reverb_download(app: &AppHandle) -> Result<(), String> {
                         .timeout_connect(Duration::from_secs(20))
                         .timeout_read(Duration::from_secs(60))
                         .build();
-                    let result = worker_model.install(
+                    let result = worker_model.install_resuming(
                         REVERB_REV,
                         &REVERB_FILES,
-                        |url| {
-                            client
-                                .get(url)
-                                .call()
-                                .map(|r| r.into_reader())
-                                .map_err(|e| format!("{url}: {e}"))
+                        |url, range| {
+                            let mut request = client.get(url);
+                            if let Some(range) = range {
+                                request = request.set("Range", &format!("bytes={}-", range.start)).set("If-Range", &range.etag);
+                            }
+                            let response = match request.call() {
+                                Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+                                Err(e) => return Err(format!("Pobieranie Reverb: {e}")),
+                            };
+                            Ok(Response { status: response.status(), etag: response.header("ETag").map(str::to_string),
+                                content_range: response.header("Content-Range").map(str::to_string), body: response.into_reader() })
                         },
                         |p| {
                             super::model::emit_download(
@@ -905,6 +902,11 @@ struct Inner {
     active_child: Mutex<Option<Child>>,
     reverb: ReverbEngine,
     system: SystemEngine,
+    reverb_failed: AtomicBool,
+    speaking: AtomicBool,
+    playback_tail: Mutex<Option<Instant>>,
+    helper_control: Arc<super::reverb_session::Control>,
+    shutdown: AtomicBool,
 }
 
 impl Inner {
@@ -913,8 +915,22 @@ impl Inner {
     }
 
     fn select(&self) -> Result<&dyn TtsEngine, String> {
+        if self.reverb_failed.load(Ordering::Acquire) {
+            return self.system.available().then_some(&self.system as &dyn TtsEngine)
+                .ok_or_else(|| missing_engine_error(Os::current()));
+        }
         let engines: [&dyn TtsEngine; 2] = [&self.reverb, &self.system];
         select_engine(&engines)
+    }
+
+    fn status(&self) -> EngineStatus {
+        engine_status(cfg!(target_os = "macos"), find_reverb_helper().is_some(),
+            self.reverb.model.ready(), self.reverb_failed.load(Ordering::Acquire), self.system.available())
+    }
+
+    fn playback(&self, active: bool) {
+        self.speaking.store(active, Ordering::Release);
+        *self.playback_tail.lock().unwrap() = (!active).then(|| Instant::now() + Duration::from_millis(800));
     }
 
     fn stop(&self) {
@@ -927,6 +943,9 @@ impl Inner {
         if let Some(child) = child {
             kill_process_tree(child);
         }
+        // Cancel only the active generation and buffered audio, not the warm helper.
+        self.helper_control.cancel();
+        self.playback(false);
     }
 }
 
@@ -948,6 +967,11 @@ impl Tts {
                 active_child: Mutex::new(None),
                 reverb: ReverbEngine::new(reverb_model),
                 system: SystemEngine::default(),
+                reverb_failed: AtomicBool::new(false),
+                speaking: AtomicBool::new(false),
+                playback_tail: Mutex::new(None),
+                helper_control: Arc::default(),
+                shutdown: AtomicBool::new(false),
             }),
         }
     }
@@ -958,8 +982,10 @@ impl Tts {
         if text.is_empty() {
             return Ok(());
         }
+        if text.len() > 8000 { return Err("Tekst do przeczytania jest za długi (maksymalnie 8000 bajtów)".into()); }
         let _ = self.inner.select()?;
         let mut st = self.inner.state.lock().unwrap();
+        if st.queue.len() >= 32 { return Err("Kolejka głosu jest pełna".into()); }
         if !st.worker_started {
             let inner = Arc::clone(&self.inner);
             let handle = app.clone();
@@ -978,11 +1004,31 @@ impl Tts {
     pub fn stop(&self) {
         self.inner.stop();
     }
+
+    pub fn status(&self) -> EngineStatus { self.inner.status() }
+
+    /// Also suppress recognition of the audio tail after playback stops.
+    pub fn is_speaking(&self) -> bool {
+        self.inner.speaking.load(Ordering::Acquire)
+            || self.inner.playback_tail.lock().unwrap().is_some_and(|until| Instant::now() < until)
+    }
+}
+
+#[tauri::command]
+pub fn voice_tts_retry(app: AppHandle) -> Result<EngineStatus, String> {
+    if app.state::<crate::lock::Lock>().is_locked() {
+        return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
+    }
+    let tts = app.state::<Tts>();
+    tts.inner.reverb_failed.store(false, Ordering::Release);
+    Ok(tts.status())
 }
 
 impl Drop for Tts {
     fn drop(&mut self) {
         self.inner.stop();
+        self.inner.shutdown.store(true, Ordering::Release);
+        self.inner.cv.notify_one();
     }
 }
 
@@ -1023,29 +1069,50 @@ fn process_utterance(
 }
 
 fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
+    let mut helper = super::reverb_session::Session::new(inner.helper_control.clone());
     loop {
         let (text, my_gen) = {
             let mut st = inner.state.lock().unwrap();
             loop {
+                if inner.shutdown.load(Ordering::Acquire) { return; }
                 if let Some(text) = st.queue.pop_front() {
                     break (text, st.generation);
                 }
-                st = inner.cv.wait(st).unwrap();
+                st = inner.cv.wait_timeout(st, Duration::from_secs(1)).unwrap().0;
+                helper.idle();
             }
         };
+        let engine = inner.status();
+        let _ = app.emit_to("main", "voice://engine", engine.clone());
         process_utterance(
             &inner,
             my_gen,
             &text,
             || inner.select().and_then(|e| e.build_command(&text)),
-            run_speak_command,
-            |state, t| emit_speaking(&app, state, t),
-            |e| super::error(&app, e),
+            |inner, generation, spec| {
+                if engine.engine == "reverb" {
+                    helper.speak(&spec, || inner.is_current(generation), |file| {
+                        super::playback::play_wav(&app, file, || inner.is_current(generation))
+                    })
+                } else { run_speak_command(inner, generation, spec) }
+            },
+            |state, t| {
+                inner.playback(state == "start");
+                emit_speaking(&app, state, t);
+            },
+            |e| {
+                if engine.engine == "reverb" {
+                    inner.reverb_failed.store(true, Ordering::Release);
+                    let _ = app.emit_to("main", "voice://engine", inner.status());
+                }
+                super::error(&app, e);
+            },
         );
     }
 }
 
 fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(), String> {
+    let started = Instant::now();
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
         .stdin(if spec.stdin.is_some() {
@@ -1092,6 +1159,10 @@ fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(
     }
 
     loop {
+        if started.elapsed() > Duration::from_secs(120) {
+            if let Some(child) = inner.active_child.lock().unwrap().take() { kill_process_tree(child); }
+            return Err("Przekroczono limit czasu silnika głosu. Spróbuj krótszej wypowiedzi.".into());
+        }
         let done = {
             let mut active = inner.active_child.lock().unwrap();
             let Some(child) = active.as_mut() else {
@@ -1125,7 +1196,7 @@ fn run_speak_command(inner: &Inner, my_gen: u64, spec: SpeakCommand) -> Result<(
     }
 }
 
-fn kill_process_tree(mut child: Child) {
+pub(super) fn kill_process_tree(mut child: Child) {
     if let Ok(Some(_)) = child.try_wait() {
         return;
     }
@@ -1289,6 +1360,44 @@ pub async fn voice_call_start(app: AppHandle, call: IncomingCall) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_contains_every_real_helper_artifact_with_a_pinned_hash() {
+        assert_eq!(REVERB_FILES.iter().map(|p| p.name).collect::<Vec<_>>(), vec!["Reverb-TTS-Q8_0.gguf", "mmproj-Reverb-TTS-F16.gguf"]);
+        assert_eq!(REVERB_FILES.iter().map(|p| p.bytes).sum::<u64>(), 1_001_636_896);
+        assert!(ReverbModel::is_pinned(REVERB_REV, &REVERB_FILES));
+        let incomplete = [ReverbPart { name: "decoder.gguf", repo_path: "decoder.gguf", bytes: 42, sha256: None }];
+        assert!(!ReverbModel::is_pinned(REVERB_REV, &incomplete));
+    }
+
+    #[test]
+    fn ready_weights_without_a_helper_do_not_claim_reverb() {
+        assert_eq!(engine_status(true, false, true, false, true), EngineStatus {
+            engine: "system", reason: Some("helper_missing"),
+        });
+    }
+
+    #[test]
+    fn fallback_status_distinguishes_missing_weights_failed_start_and_platform() {
+        assert_eq!(engine_status(true, true, false, false, true).reason, Some("weights_missing"));
+        assert_eq!(engine_status(true, true, true, true, true).reason, Some("start_failed"));
+        assert_eq!(engine_status(false, true, true, false, true).reason, Some("unsupported_platform"));
+        assert_eq!(engine_status(true, false, false, false, false).engine, "unavailable");
+        assert_eq!(engine_status(true, true, true, false, true), EngineStatus { engine: "reverb", reason: None });
+    }
+
+    #[test]
+    fn wake_recognition_stays_muted_during_playback_and_its_audio_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tts = Tts { inner: Arc::new(test_inner(tmp.path())) };
+        assert!(!tts.is_speaking());
+        tts.inner.playback(true);
+        assert!(tts.is_speaking());
+        tts.inner.playback(false);
+        assert!(tts.is_speaking());
+        *tts.inner.playback_tail.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1));
+        assert!(!tts.is_speaking());
+    }
 
     struct StubEngine {
         id: &'static str,
@@ -1661,7 +1770,7 @@ mod tests {
             name: "tokenizer.json",
             repo_path: "tokenizer.json",
             bytes: 2,
-            sha256: None,
+            sha256: Some("769a4e6d0003189c7e96c5d9b7e810a0d11c3a12832527ec94b0f86d277f51ca"),
         },
     ];
 
@@ -1707,7 +1816,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert!(seen_urls[0].starts_with("https://huggingface.co/software-mansion/Reverb-TTS/resolve/"));
+        assert!(seen_urls[0].starts_with(&format!("https://huggingface.co/{REVERB_HF_REPO}/resolve/")));
 
         let mut events = Vec::new();
         model
@@ -1722,7 +1831,7 @@ mod tests {
                 |p| events.push(p.downloaded_bytes),
             )
             .unwrap();
-        assert_eq!(events, vec![3, 3, 5]);
+        assert_eq!(events, vec![3, 3, 5, 5]);
         assert!(ReverbModel::new(tmp.path()).status(rev, &SMALL).ready);
     }
 
@@ -1783,6 +1892,11 @@ mod tests {
             active_child: Mutex::new(None),
             reverb: ReverbEngine::new(Arc::new(ReverbModel::new(tmp))),
             system: SystemEngine::default(),
+            reverb_failed: AtomicBool::new(false),
+            speaking: AtomicBool::new(false),
+            playback_tail: Mutex::new(None),
+            helper_control: Arc::default(),
+            shutdown: AtomicBool::new(false),
         }
     }
 

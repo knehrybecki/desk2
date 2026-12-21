@@ -1,3 +1,4 @@
+import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { agentName, projectColor } from "@/lib/projectView";
 import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
@@ -6,12 +7,15 @@ import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/
 export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
 export interface SesProject {
   id: string; name: string; hostId: "local"; color: string; path: string; branch: string; branches: string[];
-  dirty: boolean; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
+  dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
   approvalPending: boolean; weight: number; worktrees: SesWorktree[];
+  pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
 }
 export interface SesSession {
+  view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: "working" | "waiting" | "idle"; age: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; age: string; elapsed: number; slug: string; accountName: string | null;
+  pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
 }
 export interface SesModel { projects: SesProject[]; sessions: SesSession[] }
 
@@ -23,9 +27,19 @@ export interface SesInput {
   hidden: SessionInfo[];
   states: SessionState[];
   branches: Map<string, string | null>;
+  dirtyCounts?: Map<string, number | null>;
   layout: Layout;
   now: number;
   accounts?: Account[];
+  /** What programs in the panes report about themselves (OSC 7501), by session slug. */
+  programs?: Record<string, ProgramStatus>;
+}
+
+/** A hook that works or waits wins (it is live); otherwise a program's own report, then the hook's idle or exit. */
+export function tabStatus(hook: SessionState | undefined, program: ProgramStatus | undefined): TabStatus {
+  if (hook?.state === "working" || hook?.state === "waiting") return hook.state;
+  if (program && program.status !== "idle") return program.status;
+  return hook?.state === "exited" ? "finished" : "idle";
 }
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -53,15 +67,33 @@ export function rootPathOf(path: string, projects: Project[]): string {
 }
 
 export function buildSesModel(i: SesInput): SesModel {
-  const all = [...i.sessions, ...i.hidden];
-  const visible = new Set(i.sessions.map((s) => s.slug));
+  const hiddenProjects = new Set(i.layout.hiddenProjects ?? []);
+  const inHiddenProject = (path: string) =>
+    [...hiddenProjects].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
+  const slept = i.layout.slept ?? [];
+  const sleptSlugs = new Set(slept.map((item) => item.slug));
+  const liveSessions = i.sessions.filter((session) => !sleptSlugs.has(session.slug) && !inHiddenProject(session.path));
+  const hiddenLive = i.hidden.filter((session) => !sleptSlugs.has(session.slug) && !inHiddenProject(session.path));
+  const sleptSessions: SessionInfo[] = slept
+    .filter((item) => !inHiddenProject(item.path))
+    .map((item) => ({ slug: item.slug, path: item.path, agent: item.agent, instance: item.instance, account: item.account ?? undefined }));
+  const all = [...liveSessions, ...hiddenLive, ...sleptSessions];
+  const visible = new Set(liveSessions.map((s) => s.slug));
   const roots = new Map<string, Project>();
-  for (const p of i.projects) if (!p.worktreeOf) roots.set(p.path, p);
+  for (const p of i.projects) if (!p.worktreeOf && !hiddenProjects.has(p.path)) roots.set(p.path, p);
   const wanted = new Set(i.layout.autostart.flatMap((key) => {
     const parsed = parseStoredSession(key);
     return parsed ? [rootPathOf(parsed.path, i.projects)] : [];
   }));
   for (const s of all) wanted.add(rootPathOf(s.path, i.projects));
+  for (const path of [...wanted]) if (hiddenProjects.has(path)) wanted.delete(path);
+  const pinned = new Set(i.layout.pinned ?? []);
+  const unread = new Set(i.layout.unread ?? []);
+  const muted = new Set(i.layout.muted ?? []);
+  const groupName = (path: string) => {
+    const id = i.layout.projectGroupOf?.[path];
+    return { id: id ?? null, name: i.layout.projectGroups?.find((g) => g.id === id)?.name ?? null };
+  };
 
   const projects: SesProject[] = [];
   [...wanted].forEach((path, idx) => {
@@ -70,45 +102,64 @@ export function buildSesModel(i: SesInput): SesModel {
     const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
-      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "main", path: wp, main: wp === path, open: true }));
+      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path, open: true }));
     const live = mine.filter((s) => visible.has(s.slug));
+    const laneCount = i.layout.autoLayout === false ? Math.max(1, Math.min(8, i.layout.columns ?? 2)) : 2;
     const lane = i.layout.lanes.findIndex((l) => l.some((key) => {
       const session = parseStoredSession(key);
       return Boolean(session && rootPathOf(session.path, i.projects) === path);
     }));
+    const rawDirty = i.dirtyCounts?.get(path);
+    const dirtyCount = typeof rawDirty === "number" ? rawDirty : null;
+    const group = groupName(path);
     projects.push({
       id: path,
       name: i.layout.titles[path] ?? root.name,
       hostId: "local",
       color: projectColor(root, i.layout.colors),
       path,
-      branch: i.branches.get(path) ?? "main",
+      branch: i.branches.get(path) ?? "",
       branches: [],
-      dirty: false,
+      dirty: dirtyCount !== null && dirtyCount > 0,
+      dirtyCount,
       auto: i.layout.autostart.includes(path),
-      lane: lane >= 0 ? Math.min(lane, 1) : idx % 2,
+      lane: lane >= 0 ? Math.min(lane, laneCount - 1) : idx % laneCount,
       inGrid: live.length > 0,
       empty: live.length === 0,
       collapsed: false,
       approvalPending: false,
       weight: 1,
       worktrees,
+      pinned: pinned.has(path),
+      unread: unread.has(path) || mine.some((s) => unread.has(s.slug)),
+      muted: muted.has(path),
+      status: i.layout.statuses?.[path] ?? null,
+      groupId: group.id,
+      groupName: group.name,
     });
   });
+  projects.sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
 
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
-  const sessions: SesSession[] = [...i.sessions].sort((a, b) => rank(a) - rank(b)).map((s) => {
+  const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
     const st = i.states.find((x) => x.slug === s.slug);
-    const status = st?.state === "working" ? "working" : st?.state === "waiting" ? "waiting" : "idle";
+    const asleep = sleptSessions.some((item) => item.slug === s.slug);
+    const status = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
     const name = agentName(s.agent);
     const title = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)] ?? (s.instance > 0 ? `${name} #${s.instance + 1}` : name);
     return {
+      ...(s.view ? { view: s.view } : {}),
       id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: s.agent, name, model: name, shortModel: name,
       accountName: s.agent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (s.account || "claude-default"))?.name ?? null
         : null,
-      title, status, age: st ? ageText(i.now - st.ts) : "", elapsed: st && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      title, status, age: asleep ? "uśpiona" : st ? ageText(i.now - st.ts) : "", elapsed: st && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
+      unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
+      muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
+      slept: asleep,
+      sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });
   return { projects, sessions };

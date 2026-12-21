@@ -14,6 +14,8 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+pub mod journal;
+
 const LOG_FORMAT: &str = "%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b";
 const PR_LIST_FIELDS: &str =
     "number,title,headRefName,author,isDraft,reviewDecision,statusCheckRollup,url";
@@ -129,6 +131,14 @@ pub struct CommitInfo {
     pub date: String,
     pub subject: String,
     pub body: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphRow {
+    pub lanes: String,
+    pub commit: Option<CommitInfo>,
+    pub refs: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -252,7 +262,11 @@ pub fn status(work_tree: &Path) -> Result<RepoStatus, String> {
 /// Unified diff for `work_tree` (`--cached` when `staged` is true), optionally
 /// restricted to a single repository-relative `path`.
 pub fn diff(work_tree: &Path, staged: bool, path: Option<&str>) -> Result<Vec<DiffFile>, String> {
-    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "-U3"];
+    diff_with(git_cmd(work_tree), work_tree, staged, path)
+}
+
+fn diff_with(cmd: Command, work_tree: &Path, staged: bool, path: Option<&str>) -> Result<Vec<DiffFile>, String> {
+    let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3"];
     if staged {
         args.push("--cached");
     }
@@ -262,60 +276,54 @@ pub fn diff(work_tree: &Path, staged: bool, path: Option<&str>) -> Result<Vec<Di
         args.push("--");
         args.push(p);
     }
-    let out = git(work_tree, &args)?;
+    let out = run_git(cmd, &args, None)?;
     Ok(parse_diff(&out))
 }
 
-/// Stage a single repository-relative path (including additions, modifications, deletions).
-pub fn stage_path(work_tree: &Path, path: &str) -> Result<(), String> {
-    validate_rel_path(path)?;
-    ensure_not_dir(work_tree, path, false)?;
-    git(work_tree, &["add", "--", path]).map(|_| ())
-}
-
-/// Unstage a single repository-relative path without discarding working tree changes.
-pub fn unstage_path(work_tree: &Path, path: &str) -> Result<(), String> {
-    validate_rel_path(path)?;
-    let has_head = git(work_tree, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
-    ensure_not_dir(work_tree, path, has_head)?;
-    if has_head {
-        git(work_tree, &["reset", "-q", "HEAD", "--", path]).map(|_| ())
+/// A new file has no index entry yet. Use the same line numbering as a Git
+/// addition, without changing the index merely to display the file.
+pub fn untracked_diff(root: &Path, path: &str) -> Result<Option<DiffFile>, String> {
+    if !status(root)?.files.iter().any(|file| file.path == path && file.untracked) {
+        return Ok(None);
+    }
+    let data = crate::file_panel::bytes(root, path)?;
+    let text = if data.len() > 2 * 1024 * 1024 || data.contains(&0) {
+        None
     } else {
-        // On an unborn branch HEAD does not exist; --cached keeps the worktree file intact.
-        git(work_tree, &["rm", "--cached", "-f", "--", path]).map(|_| ())
+        std::str::from_utf8(&data).ok()
+    };
+    let mut file = DiffFile {
+        path: path.into(), old_path: None, status: DiffFileStatus::Added,
+        is_binary: text.is_none(), added: 0, removed: 0, hunks: vec![],
+    };
+    if let Some(text) = text.filter(|text| !text.is_empty()) {
+        let lines: Vec<_> = text.split_inclusive('\n').enumerate().map(|(i, line)| DiffLine {
+            kind: LineKind::Add, old_line: None, new_line: Some(i as u32 + 1),
+            content: line.strip_suffix('\n').unwrap_or(line).into(), no_newline: !line.ends_with('\n'),
+        }).collect();
+        file.added = lines.len();
+        file.hunks.push(DiffHunk {
+            header: format!("@@ -0,0 +1,{} @@", lines.len()),
+            old_start: 0, old_lines: 0, new_start: 1, new_lines: lines.len() as u32, lines,
+        });
     }
+    Ok(Some(file))
 }
 
-/// Stage a single parsed hunk via `git apply --cached`.
-pub fn stage_hunk(work_tree: &Path, path: &str, hunk: &DiffHunk) -> Result<(), String> {
-    let patch = build_hunk_patch(path, hunk)?;
-    ensure_not_dir(work_tree, path, false)?;
-    git_with_stdin(work_tree, &["apply", "--cached"], patch.as_bytes()).map(|_| ())
-}
-
-/// Discard unstaged changes on a tracked file. Untracked paths and directories are refused.
-pub fn discard_path(work_tree: &Path, path: &str) -> Result<(), String> {
-    validate_rel_path(path)?;
-    if std::fs::symlink_metadata(work_tree.join(path)).is_ok_and(|m| m.is_dir()) {
-        return Err(dir_path_err(path));
-    }
-    let listed = git(work_tree, &["ls-files", "-z", "--error-unmatch", "--", path]).map_err(
-        |_| {
-            tr!(
-                format!("nie można odrzucić nieśledzonego pliku: {path}"),
-                format!("cannot discard untracked file: {path}")
-            )
-        },
-    )?;
-    let entries: Vec<&str> = listed.split('\0').filter(|s| !s.is_empty()).collect();
-    if entries.is_empty() || entries.iter().any(|e| *e != path) {
-        return Err(tr!(
-            format!("nie można odrzucić nieśledzonego pliku: {path}"),
-            format!("cannot discard untracked file: {path}")
-        ));
-    }
-    // `git checkout -- <path>` also refuses conflicted entries instead of dropping markers.
-    git(work_tree, &["checkout", "--", path]).map(|_| ())
+/// Keep Git's topological layout and the connector-only rows between commits.
+pub fn graph(root: &Path, limit: u32) -> Result<Vec<GraphRow>, String> {
+    let limit = limit.min(200).to_string();
+    let fmt = "--format=%x00%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%x00%D";
+    let out = git(root, &["log", "--all", "--graph", "--topo-order", "--decorate=short",
+        "--no-color", "--single-worktree", "-n", &limit, fmt])?;
+    Ok(out.lines().filter_map(|row| {
+        let (lanes, data) = row.split_once('\0').unwrap_or((row, ""));
+        if !lanes.chars().all(|c| "*|/\\_-. ".contains(c)) {
+            return None;
+        }
+        let (commit, refs) = data.rsplit_once('\0').unwrap_or(("", ""));
+        Some(GraphRow { lanes: lanes.into(), commit: parse_commits(commit).pop(), refs: refs.into() })
+    }).collect())
 }
 
 /// Create a commit with `message` and return the short commit hash.
@@ -1247,40 +1255,32 @@ fn git_cmd(work_tree: &Path) -> Command {
 }
 
 fn git(work_tree: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_cmd(work_tree)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    run_git(git_cmd(work_tree), args, None)
 }
 
 fn git_with_stdin(work_tree: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
-    let mut child = git_cmd(work_tree)
-        .args(args)
-        .stdin(Stdio::piped())
+    run_git(git_cmd(work_tree), args, Some(input))
+}
+
+fn run_git(mut cmd: Command, args: &[&str], input: Option<&[u8]>) -> Result<String, String> {
+    let mut child = cmd.args(args)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("git: {e}"))?;
-    let write_err = if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(input)
-            .err()
-            .filter(|e| e.kind() != std::io::ErrorKind::BrokenPipe)
-    } else {
-        None
-    };
-    if let Some(e) = write_err {
-        let _ = child.wait();
-        return Err(format!("git stdin: {e}"));
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("git: {e}"))?;
+    let stdin = child.stdin.take();
+    let out = std::thread::scope(|scope| {
+        let write = stdin.zip(input).map(|(mut pipe, bytes)| scope.spawn(move || pipe.write_all(bytes)));
+        let out = child.wait_with_output().map_err(|e| format!("git: {e}"))?;
+        if let Some(write) = write
+            && let Err(e) = write.join().map_err(|_| "git stdin".to_string())?
+            && (out.status.success() || e.kind() != std::io::ErrorKind::BrokenPipe)
+        {
+            return Err(format!("git stdin: {e}"));
+        }
+        Ok::<_, String>(out)
+    })?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -1832,27 +1832,27 @@ index 1111111..2222222 100644
         assert!(diff(d, false, Some("ch[ae]t.rs")).unwrap().is_empty());
         assert_eq!(diff(d, false, Some("chat.rs")).unwrap().len(), 1);
 
-        assert!(stage_path(d, "ch[ae]t.rs").is_err());
+        assert!(journal::stage(d, "ch[ae]t.rs").is_err());
         let st = status(d).unwrap();
         let chat = st.files.iter().find(|f| f.path == "chat.rs").unwrap();
         assert!(!chat.staged && chat.unstaged);
 
-        stage_path(d, "chat.rs").unwrap();
+        journal::stage(d, "chat.rs").unwrap();
         assert!(diff(d, true, Some("ch[ae]t.rs")).unwrap().is_empty());
-        let _ = unstage_path(d, "ch[ae]t.rs");
+        let _ = journal::unstage(d, "ch[ae]t.rs");
         let st = status(d).unwrap();
         let chat = st.files.iter().find(|f| f.path == "chat.rs").unwrap();
         assert!(chat.staged);
-        unstage_path(d, "chat.rs").unwrap();
+        journal::unstage(d, "chat.rs").unwrap();
 
-        assert!(discard_path(d, "ch[ae]t.rs").is_err());
+        assert!(journal::discard(d, "ch[ae]t.rs").is_err());
         assert_eq!(
             std::fs::read_to_string(d.join("chat.rs")).unwrap(),
             "fn a() { 1; }\n"
         );
 
         std::fs::write(d.join("ch[ae]t.rs"), "fn lit() {}\n").unwrap();
-        stage_path(d, "ch[ae]t.rs").unwrap();
+        journal::stage(d, "ch[ae]t.rs").unwrap();
         let st = status(d).unwrap();
         assert!(st.files.iter().any(|f| f.path == "ch[ae]t.rs" && f.staged));
         assert!(
@@ -1890,10 +1890,10 @@ index 1111111..2222222 100644
                 diff(d, true, Some(dir_arg)).is_err(),
                 "diff --cached {dir_arg}"
             );
-            assert!(stage_path(d, dir_arg).is_err(), "stage_path {dir_arg}");
-            assert!(unstage_path(d, dir_arg).is_err(), "unstage_path {dir_arg}");
-            assert!(discard_path(d, dir_arg).is_err(), "discard_path {dir_arg}");
-            assert!(stage_hunk(d, dir_arg, &hunk).is_err(), "stage_hunk {dir_arg}");
+            assert!(journal::stage(d, dir_arg).is_err(), "stage_path {dir_arg}");
+            assert!(journal::unstage(d, dir_arg).is_err(), "unstage_path {dir_arg}");
+            assert!(journal::discard(d, dir_arg).is_err(), "discard_path {dir_arg}");
+            assert!(journal::stage_selection(d, dir_arg, &hunk, None).is_err(), "stage_hunk {dir_arg}");
         }
 
         #[cfg(windows)]
@@ -1904,13 +1904,13 @@ index 1111111..2222222 100644
 
         std::fs::remove_dir_all(d.join("sub")).unwrap();
         assert!(diff(d, false, Some("sub")).is_err());
-        assert!(stage_path(d, "sub").is_err());
-        assert!(unstage_path(d, "sub").is_err());
-        assert!(discard_path(d, "sub").is_err());
+        assert!(journal::stage(d, "sub").is_err());
+        assert!(journal::unstage(d, "sub").is_err());
+        assert!(journal::discard(d, "sub").is_err());
 
         git(d, &["rm", "--cached", "-q", "--", "sub/item.rs"]).unwrap();
         assert!(diff(d, true, Some("sub")).is_err());
-        assert!(unstage_path(d, "sub").is_err());
+        assert!(journal::unstage(d, "sub").is_err());
         let st = status(d).unwrap();
         assert!(
             st.files
@@ -1992,7 +1992,7 @@ index 1111111..2222222 100644
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].hunks.len(), 2);
 
-        stage_hunk(d, "win.txt", &files[0].hunks[0]).unwrap();
+        journal::stage_selection(d, "win.txt", &files[0].hunks[0], None).unwrap();
         let expected_index =
             "ONE\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven\r\neight\r\nnine\r\nten\r\n";
         assert_eq!(git(d, &["show", ":win.txt"]).unwrap(), expected_index);

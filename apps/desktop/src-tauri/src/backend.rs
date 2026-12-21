@@ -66,6 +66,13 @@ impl Backend {
         }
     }
 
+    pub fn file_panel_base(&self, slug: &str) -> Option<String> {
+        match self {
+            Self::Tmux { tmux, .. } => tmux.file_panel_base(slug),
+            Self::Native(native) => native.file_panel_base(slug),
+        }
+    }
+
     /// Start agent `id` (command `command`) in `dir` as session `slug`.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -80,10 +87,28 @@ impl Backend {
         instance: u32,
         account: &str,
     ) -> Result<(), String> {
+        if let Some((_, api_account)) = env.iter().find(|(k, _)| *k == "DESK_API_ACCOUNT") {
+            let argv = crate::accounts::api_keys::launcher_argv(&crate::env::support_dir(), api_account, id, command, hooks_settings, mcp_config)?;
+            return match self {
+                Self::Tmux { tmux, .. } => {
+                    let script = format!("{}; exec {} -l", argv.iter().map(|v| crate::tmux::shell_quote(v)).collect::<Vec<_>>().join(" "), crate::tmux::shell_quote(&crate::env::user_shell()));
+                    tmux.new_session(slug, dir, &script, env, id, instance, account)
+                },
+                Self::Native(n) => n.start(slug, dir, &argv, env, id, instance, account),
+            };
+        }
         match self {
             Self::Tmux { tmux, .. } => {
+                let mut env = env.to_vec();
+                let options = crate::mirror::launch::options(id, command);
+                let command = if let Some((cmd, selector)) = &options {
+                    env.push(("DESK_MIRROR_ID", selector.clone()));
+                    cmd.as_str()
+                } else {
+                    command
+                };
                 let script = crate::agents::launch_script_with_mcp(id, command, hooks_settings, mcp_config);
-                tmux.new_session(slug, dir, &script, env, id, instance, account)
+                tmux.new_session(slug, dir, &script, &env, id, instance, account)
             }
             Self::Native(n) => {
                 let argv = crate::agents::launch_argv_with_mcp(id, command, hooks_settings, mcp_config);
@@ -99,12 +124,36 @@ impl Backend {
         }
     }
 
+    /// Do not publish a headless owner while the previous CLI is still exiting.
+    pub fn stop_for_chat(&self, slug: &str) -> Result<(), String> {
+        match self {
+            Self::Tmux { tmux, .. } => tmux.stop_for_chat(slug),
+            Self::Native(n) => {
+                n.kill(slug)?;
+                let start = std::time::Instant::now();
+                while n.has(slug) {
+                    if start.elapsed().as_secs() >= 5 { return Err("Terminal did not exit".into()); }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// Remote access works on tmux sessions only; native ones have no
     /// scrollback or key injection by slug.
     pub fn capture(&self, slug: &str, lines: u32) -> Result<String, String> {
         match self {
             Self::Tmux { tmux, .. } => tmux.capture(slug, lines),
             Self::Native(_) => Err("remote access needs tmux sessions".into()),
+        }
+    }
+
+    /// History and cursor for a tile that is becoming visible again.
+    pub fn capture_restore(&self, slug: &str) -> Result<crate::tmux::PaneRestore, String> {
+        match self {
+            Self::Tmux { tmux, .. } => tmux.capture_restore(slug),
+            Self::Native(n) => n.capture_restore(slug),
         }
     }
 
@@ -115,29 +164,24 @@ impl Backend {
         }
     }
 
+    pub(crate) fn chat_tmux(&self) -> Result<&Tmux, String> {
+        match self {
+            Self::Tmux { tmux, .. } => Ok(tmux),
+            Self::Native(_) => Err("mirror-unavailable".into()),
+        }
+    }
+
+    /// Paste into a session's agent pane by slug (conversation handoff).
     pub fn paste_text(&self, slug: &str, text: &str) -> Result<(), String> {
-        match self {
-            Self::Tmux { tmux, .. } => tmux.paste_text(slug, text),
-            Self::Native(_) => Err("chat view needs tmux sessions".into()),
-        }
+        let tmux = self.chat_tmux()?;
+        let pane = tmux.chat_pane(slug, &crate::env::home())?;
+        tmux.paste_text(&pane, text)
     }
 
-    pub fn answer_chat_permission(
-        &self,
-        slug: &str,
-        key: &str,
-        verify: impl FnOnce(&str) -> Result<(), String>,
-    ) -> Result<(), String> {
+    pub(crate) fn call_tmux(&self) -> Result<&Tmux, String> {
         match self {
-            Self::Tmux { tmux, .. } => tmux.answer_chat_permission(slug, key, verify),
-            Self::Native(_) => Err("chat view needs tmux sessions".into()),
-        }
-    }
-
-    pub fn send_key(&self, slug: &str, key: &str) -> Result<(), String> {
-        match self {
-            Self::Tmux { tmux, .. } => tmux.send_key(slug, key),
-            Self::Native(_) => Err("remote access needs tmux sessions".into()),
+            Self::Tmux { tmux, .. } => Ok(tmux),
+            Self::Native(_) => Err("Połączenia z działającą sesją wymagają tmux.".into()),
         }
     }
 

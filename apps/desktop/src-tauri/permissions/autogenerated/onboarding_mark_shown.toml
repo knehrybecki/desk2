@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-onboarding-mark-shown"
+description = "Enables the onboarding_mark_shown command without any pre-configured scope."
+commands.allow = ["onboarding_mark_shown"]
+
+[[permission]]
+identifier = "deny-onboarding-mark-shown"
+description = "Denies the onboarding_mark_shown command without any pre-configured scope."
+commands.deny = ["onboarding_mark_shown"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-set-push-channel"
+description = "Enables the remote_set_push_channel command without any pre-configured scope."
+commands.allow = ["remote_set_push_channel"]
+
+[[permission]]
+identifier = "deny-remote-set-push-channel"
+description = "Denies the remote_set_push_channel command without any pre-configured scope."
+commands.deny = ["remote_set_push_channel"]

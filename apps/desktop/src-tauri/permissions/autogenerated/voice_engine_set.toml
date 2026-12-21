@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-engine-set"
+description = "Enables the voice_engine_set command without any pre-configured scope."
+commands.allow = ["voice_engine_set"]
+
+[[permission]]
+identifier = "deny-voice-engine-set"
+description = "Denies the voice_engine_set command without any pre-configured scope."
+commands.deny = ["voice_engine_set"]

@@ -1,4 +1,4 @@
-import type { BotPermissionMode, BotReply, BotSpec, BotTemplate, McpActionLogEntry, Project } from "@desk2/protocol";
+import { mapAvatarState, type BotPermissionMode, type BotReply, type BotSpec, type BotTemplate, type McpActionLogEntry, type Project } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import {
   AGENTS, EVENTS, REPLIES, SCHEDULES, draftFromSpec, isJob, specFromDraft, triggerLabel, trimMemory, validLimit,
@@ -7,12 +7,20 @@ import {
 import { mcpLogRows } from "../mcpModel";
 
 interface Props {
+  page?: "jobs" | "bots";
+  loading?: boolean;
+  loadError?: string;
+  runErrors?: Record<string, string>;
+  apiAgents?: { id: string; name: string }[];
   projects: Project[];
   jobs: JobView[];
   bots: BotView[];
   templates: BotTemplate[];
   templateError: boolean;
   paired: boolean;
+  smtpReady?: boolean;
+  grokReady?: boolean;
+  hosts?: string[];
   running: Set<string>;
   mcpLog?: McpActionLogEntry[];
   mcpReadTotal?: number;
@@ -24,6 +32,9 @@ interface Props {
     setPrompt(id: string, prompt: string): Promise<void>;
     copyWebhook(id: string): Promise<void>;
     save(spec: BotSpec, id?: string): Promise<void>;
+    remove(id: string): Promise<void>;
+    chooseProject(): Promise<string | null>;
+    retry(): void;
   };
   toast(text: string): void;
   tr(s: string): string;
@@ -47,6 +58,7 @@ interface State {
   expanded: Record<string, boolean>;
   docs: Record<string, Editor | undefined>;
   log?: JobView["history"][number];
+  deleting?: { id: string; name: string };
 }
 
 type Input = { target: { value: string } };
@@ -84,6 +96,11 @@ export class Component extends DCLogic<Props, State> {
       disabled: !item.supported,
       cannotRun: running.has(id) || !item.supported,
       editDisabled: !item.supported || dirty || doc?.busy,
+      removeDisabled: running.has(id) || !!dirty || !!doc?.busy,
+      remove: () => {
+        if (running.has(id) || dirty || doc?.busy) return;
+        this.setState({ deleting: { id, name }, error: "" });
+      },
       edit: () => {
         setDoc();
         this.setState({ dialog: true, draft: draftFromSpec(item.projectHint, item.spec), editing: id, error: "" });
@@ -136,21 +153,23 @@ export class Component extends DCLogic<Props, State> {
   renderVals() {
     const { actions, projects, toast, paired } = this.props;
     const templates = this.props.templates || [];
-    const { draft, editing, tab, expanded, error, dialog, saving, log } = this.state;
-    const showJobs = tab === "jobs";
+    const { draft, editing, tab, expanded, error, dialog, saving, log, deleting } = this.state;
+    const showJobs = (this.props.page ?? tab) === "jobs";
     const statusOf = (record: JobView["history"][number]) =>
       this.tr(record.skipped ? "Pominięto" : record.failed ? "Błąd" : "Gotowe");
     const jobs = (this.props.jobs || []).map((job) => {
       const controls = this.controls(job);
       const live = controls.running;
       const last = job.history[0];
+      const historyError = this.props.runErrors?.[job.id] || "";
       const status = !job.supported ? this.tr("Nieobsługiwane") : live ? this.tr("W toku")
         : last ? statusOf(last) : this.tr(job.enabled ? "W kolejce" : "Wstrzymano");
       return {
         ...job, ...controls, live, ready: !live, status,
+        avatarState: mapAvatarState({ error: !live && !!last?.failed, working: live }),
         lastTime: live ? this.tr("Teraz") : last?.time ?? this.tr("Pierwszy start"),
         agentName: AGENTS[job.agent as keyof typeof AGENTS] ?? job.agent,
-        triggerInfo: job.cron, expanded: !!expanded[job.id], noRuns: !last,
+        triggerInfo: job.cron, expanded: !!expanded[job.id], noRuns: !last && !historyError, historyError,
         classes: live ? "live-border sweep" : "",
         statusClass: live ? "badge--accent" : !last || last.skipped ? "" : last.failed ? "t-rose" : "badge--emerald",
         dot: live ? "dot--accent live-dot" : !last || last.skipped ? "" : last.failed ? "dot--rose" : "dot--emerald",
@@ -163,9 +182,15 @@ export class Component extends DCLogic<Props, State> {
     });
     const bots = (this.props.bots || []).map((bot) => {
       const controls = this.controls(bot);
+      const last = bot.history[0];
+      const historyError = this.props.runErrors?.[bot.id] || "";
+      const idle = !isJob(bot.spec) ? "Nasłuchuje"
+        : bot.spec.triggers.some((trigger) => trigger.kind === "schedule") ? "W kolejce" : "Gotowy";
       return {
         ...bot, ...controls,
-        status: this.tr(!bot.supported ? "Nieobsługiwane" : controls.running ? "W toku" : bot.enabled ? "Nasłuchuje" : "Wstrzymano"),
+        avatarState: mapAvatarState({ error: !controls.running && !!last?.failed, working: controls.running }),
+        historyError, last: historyError ? this.tr("Nie udało się odczytać historii.") : bot.last,
+        status: this.tr(!bot.supported ? "Nieobsługiwane" : controls.running ? "W toku" : bot.enabled ? idle : "Wstrzymano"),
         classes: bot.enabled ? "live-border" : "",
         dot: bot.enabled ? "dot--emerald live-dot" : "",
         channels: bot.channels.map((name) => ({ name })),
@@ -176,6 +201,13 @@ export class Component extends DCLogic<Props, State> {
           } catch (e) { toast(String(e)); }
         },
         openLog: () => this.setState({ log: bot.history[0] }),
+        expanded: !!expanded[bot.id], noRuns: !bot.history.length && !historyError,
+        history: bot.history.map((record) => ({
+          ...record, status: statusOf(record),
+          tone: record.skipped ? "muted" : record.failed ? "t-rose" : "t-emerald",
+          openLog: () => this.setState({ log: record }),
+        })),
+        toggleHistory: () => this.setState((s) => ({ expanded: { ...s.expanded, [bot.id]: !s.expanded[bot.id] } })),
       };
     });
     const visible = showJobs ? jobs : bots;
@@ -189,7 +221,7 @@ export class Component extends DCLogic<Props, State> {
     }
     const change = (patch: Partial<JobDraft>) => this.setState((s) => ({ draft: { ...s.draft, ...patch }, error: "" }));
     const closeDialog = () => {
-      if (!this.state.saving) this.setState({ dialog: false, editing: undefined, log: undefined, error: "" });
+      if (!this.state.saving) this.setState({ dialog: false, editing: undefined, log: undefined, deleting: undefined, error: "" });
     };
     const preset = SCHEDULES[draft.preset];
     const timed = draft.kind === "schedule";
@@ -212,6 +244,13 @@ export class Component extends DCLogic<Props, State> {
     const mcpReadTotal = Number(this.props.mcpReadTotal || 0);
     return {
       jobs, bots, showJobs, showBots: !showJobs, jobCount: jobs.length, botCount: bots.length,
+      pageTitle: this.tr(this.props.page ? (showJobs ? "Automatyzacje" : "Boty") : "Automatyzacje i boty"),
+      addLabel: this.tr(showJobs ? "Nowa automatyzacja" : "Nowy bot"),
+      legacyTabs: !this.props.page,
+      loading: !!this.props.loading, loadError: this.props.loadError || "",
+      empty: !this.props.loading && !this.props.loadError && !visible.length,
+      emptyText: this.tr(showJobs ? "Nie masz jeszcze automatyzacji." : "Nie masz jeszcze botów."),
+      retry: () => actions.retry(),
       additionalTriggers, hasAdditional: additionalTriggers.length > 0,
       mcpRows, mcpLogCount: mcpRows.length, hasMcpLog: mcpRows.length > 0, noMcpLog: mcpRows.length === 0,
       mcpReadTotal, hasMcpReads: mcpReadTotal > 0,
@@ -221,11 +260,21 @@ export class Component extends DCLogic<Props, State> {
       projectOptions, channels, noPhone: !paired, paired, templateError: this.props.templateError,
       newJob: () => {
         const next = draftFromSpec(projectList[0]?.path ?? "");
-        if (!showJobs) next.kind = "gitPr";
+        if (!showJobs) next.kind = "manual";
         this.setState({ draft: next, dialog: true, editing: undefined, error: "" });
       },
-      dialog, draft, saving, log, modal: dialog || !!log, error, hasError: !!error, closeDialog,
-      title: this.tr(editing ? "Edytuj automatyzację" : "Nowa automatyzacja"),
+      dialog, draft, saving, log, deleting, modal: dialog || !!log || !!deleting, error, hasError: !!error, closeDialog,
+      title: this.tr(showJobs ? (editing ? "Edytuj automatyzację" : "Nowa automatyzacja") : (editing ? "Edytuj bota" : "Nowy bot")),
+      confirmRemove: async () => {
+        if (!deleting || this.state.saving) return;
+        this.setState({ saving: true, error: "" });
+        try {
+          await actions.remove(deleting.id);
+          this.setState({ deleting: undefined });
+          toast(this.tr("Usunięto bota · {name}", { name: deleting.name }));
+        } catch (e) { this.setState({ error: String(e) }); }
+        finally { this.setState({ saving: false }); }
+      },
       stop: (e: Event) => e.stopPropagation(),
       dialogKey: (e: KeyboardEvent) => { if (e.key === "Escape") closeDialog(); },
       templates: templates.filter((t) => t.spec.host === "local").map((t) => ({ id: t.id, name: this.tr(t.spec.name) })),
@@ -234,9 +283,30 @@ export class Component extends DCLogic<Props, State> {
         const next = draftFromSpec(draft.project, template?.spec, template?.id);
         change({ ...next, paused: draft.paused });
       },
-      agents: Object.entries(AGENTS).map(([id, name]) => ({ id, name })),
+      agents: [...Object.entries(AGENTS).map(([id, name]) => ({ id, name })), ...(this.props.apiAgents ?? [])],
       pickProject: (e: Input) => change({ project: e.target.value }),
-      pickAgent: (e: Input) => change({ agent: e.target.value }),
+      chooseProject: async () => {
+        try {
+          const path = await actions.chooseProject();
+          if (path) change({ project: path });
+        } catch (e) { this.setState({ error: String(e) }); }
+      },
+      typeModel: (e: Input) => change({ model: e.target.value }),
+      typeEffort: (e: Input) => change({ effort: e.target.value }),
+      typeBudget: (e: Input) => change({ tokenBudget: e.target.value }),
+      pickAgent: (e: Input) => change({ agent: e.target.value, accountId: "", reviewWithGrok: e.target.value === "claude" && draft.reviewWithGrok }),
+      toggleReview: () => change({ reviewWithGrok: !draft.reviewWithGrok }),
+      reviewDisabled: draft.agent !== "claude",
+      typeEmail: (e: Input) => change({ emailTo: e.target.value }),
+      emailSelected: draft.replies.includes("email"),
+      emailNotReady: !this.props.smtpReady,
+      remoteHosts: this.props.hosts || [],
+      remoteSelected: draft.host !== "local", localSelected: draft.host === "local",
+      pickHost: (e: Input) => change({
+        host: e.target.value, remoteReport: false,
+        ...(e.target.value !== "local" ? { agent: "claude", permissions: { mode: "read", allowedTools: [] } as const, kind: "manual", additional: [] } : {}),
+      }),
+      toggleRemote: () => change({ remoteReport: !draft.remoteReport }),
       pickMode: (e: Input) => change({ permissions: { ...draft.permissions, mode: e.target.value as BotPermissionMode } }),
       typeName: (e: Input) => change({ name: e.target.value }),
       typePrompt: (e: Input) => change({ prompt: e.target.value }),
@@ -263,19 +333,22 @@ export class Component extends DCLogic<Props, State> {
         if (this.state.saving) return;
         const fail = (message: string) => this.setState({ error: this.tr(message) });
         if (!draft.name.trim() || !draft.prompt.trim()) return fail("Wpisz nazwę i polecenie dla agenta.");
-        if (!draft.project) return fail("Wybierz projekt.");
+        if (!draft.project) return fail("Wybierz folder projektu.");
         if (custom && !validCron(draft.cron.trim())) return fail("Sprawdź pięć pól cron, np. 0 9 * * 1-5.");
         if (!validLimit(draft.dailyLimit)) return fail("Wpisz dodatnią liczbę całkowitą lub zostaw puste pole.");
         if (draft.kind === "fileChange" && !draft.glob.trim()) return fail("Podaj wzorzec względem folderu projektu.");
         if (draft.kind === "webhook" && !draft.path.trim()) return fail("Podaj ścieżkę webhooka.");
         const replies = channels.filter((c) => c.checked).map((c) => c.id);
         if (!replies.length) return fail("Wybierz co najmniej jeden kanał odpowiedzi.");
+        if (replies.includes("email") && (!this.props.smtpReady || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(draft.emailTo))) return fail("Skonfiguruj SMTP i wpisz adres odbiorcy.");
+        if (draft.reviewWithGrok && (!this.props.grokReady || draft.agent !== "claude")) return fail("Skonfiguruj klucz xAI i model Grok.");
+        if (draft.host !== "local" && (!draft.remoteReport || draft.permissions.mode !== "read" || draft.agent !== "claude" || !this.props.hosts?.includes(draft.host) || !draft.project.startsWith("/") || (draft.kind !== "manual" && draft.kind !== "schedule"))) return fail("Potwierdź odczytowy raport SSH i wybierz Tylko odczyt.");
         const spec = specFromDraft({ ...draft, replies });
         this.setState({ saving: true });
         try {
           await actions.save(spec, editing);
           this.setState({ dialog: false, editing: undefined, error: "", tab: isJob(spec) ? "jobs" : "bots" });
-          toast(this.tr("Zapisano automatyzację · {name}", { name: spec.name }));
+          toast(this.tr(showJobs ? "Zapisano automatyzację · {name}" : "Zapisano bota · {name}", { name: spec.name }));
         } catch (e) { this.setState({ error: String(e) }); }
         finally { this.setState({ saving: false }); }
       },

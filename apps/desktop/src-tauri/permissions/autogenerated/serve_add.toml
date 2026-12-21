@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-serve-add"
+description = "Enables the serve_add command without any pre-configured scope."
+commands.allow = ["serve_add"]
+
+[[permission]]
+identifier = "deny-serve-add"
+description = "Denies the serve_add command without any pre-configured scope."
+commands.deny = ["serve_add"]

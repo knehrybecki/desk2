@@ -1,48 +1,21 @@
 //! Coding agents a tile can run: Claude Code (with desk's state hooks), other
 //! CLIs such as Codex or opencode, a plain shell, or a command added by hand.
 
+use crate::agent_catalog::{self as catalog, Permission};
 use crate::tmux::shell_quote;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// (id, command). `shell` has no command: the pane is just a login shell.
-pub const BUILTIN: &[(&str, &str)] = &[
-    ("claude", "claude"),
-    ("codex", "codex"),
-    ("opencode", "opencode"),
-    ("gemini", "gemini"),
-    ("aider", "aider"),
-    ("cursor", "cursor-agent"),
-    ("shell", ""),
-];
+/// The plain shell tile: no command, the pane is just a login shell.
+const SHELL: &str = "shell";
 
-/// Official install commands of the built-in agents, (POSIX sh, PowerShell).
+/// Official install commands of a catalog agent, (POSIX sh, PowerShell).
 /// A tile that opens an agent which is not installed runs it first, in view.
+/// None when this platform has no command (the UI shows where to read how).
 fn installer(id: &str) -> Option<(&'static str, &'static str)> {
-    Some(match id {
-        "claude" => (
-            "curl -fsSL https://claude.ai/install.sh | bash",
-            "irm https://claude.ai/install.ps1 | iex",
-        ),
-        "codex" => ("npm install -g @openai/codex", "npm install -g @openai/codex"),
-        "opencode" => (
-            "curl -fsSL https://opencode.ai/install | bash",
-            "npm install -g opencode-ai",
-        ),
-        "gemini" => (
-            "npm install -g @google/gemini-cli",
-            "npm install -g @google/gemini-cli",
-        ),
-        "aider" => (
-            "curl -LsSf https://aider.chat/install.sh | sh",
-            "irm https://aider.chat/install.ps1 | iex",
-        ),
-        "cursor" => (
-            "curl -fsSL https://cursor.com/install | bash",
-            "irm 'https://cursor.com/install?win32=true' | iex",
-        ),
-        _ => return None,
-    })
+    let entry = catalog::get(id)?;
+    entry.installer(cfg!(windows))?;
+    Some((entry.install_sh, entry.install_ps))
 }
 
 /// Where the installers above put programs that may not be in PATH yet
@@ -54,67 +27,161 @@ const INSTALL_DIRS: &str = "$HOME/.local/bin:$HOME/.opencode/bin";
 pub struct CustomAgent {
     pub id: String,
     pub command: String,
+    /// The command speaks ACP over stdio when given `--acp`-style arguments
+    /// itself, so its chat can open in desk (see `AgentInfo::acp`).
+    #[serde(default)]
+    pub acp: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInfo {
     pub id: String,
+    /// Name to show; the id for a custom agent.
+    pub name: String,
     pub command: String,
     pub installed: bool,
     /// Not installed, but desk installs it when a tile opens it.
     pub installable: bool,
     pub builtin: bool,
+    /// Speaks ACP: its chat can open in desk instead of the terminal.
+    pub acp: bool,
+    /// How to install a missing agent: the command, or the page to read.
+    pub install_hint: String,
+}
+
+/// Catalog agents in order, with the plain shell after the six long-standing ones.
+fn catalog_ids() -> impl Iterator<Item = &'static str> {
+    let (head, tail) = catalog::CATALOG.split_at(6);
+    head.iter().map(|e| e.id).chain([SHELL]).chain(tail.iter().map(|e| e.id))
 }
 
 /// Built-ins first, then custom ones (a custom id never shadows a built-in).
 pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
-    let builtin = BUILTIN.iter().map(|(id, cmd)| {
-        let installed = is_installed(id, cmd);
+    let builtin = catalog_ids().map(|id| {
+        let entry = catalog::get(id);
+        let command = command_for(id, &[]).unwrap_or_default();
+        let installed = is_installed(id, &command);
         AgentInfo {
             id: id.to_string(),
-            command: cmd.to_string(),
-            installed,
+            name: entry.map_or(id, |e| e.name).to_string(),
             installable: !installed && installer(id).is_some(),
+            install_hint: if installed { String::new() } else { install_hint(entry) },
+            acp: entry.is_some_and(|e| e.acp.is_some()),
+            command,
+            installed,
             builtin: true,
         }
     });
     let custom = custom
         .iter()
-        .filter(|c| !BUILTIN.iter().any(|(id, _)| *id == c.id))
+        .filter(|c| id_is_free(&c.id))
         .map(|c| AgentInfo {
             id: c.id.clone(),
+            name: c.id.clone(),
             command: c.command.clone(),
             installed: is_installed(&c.id, &c.command),
             installable: false,
             builtin: false,
+            acp: c.acp,
+            install_hint: String::new(),
         });
     builtin.chain(custom).collect()
 }
 
-/// Resume only a known Claude conversation. Otherwise use the ordinary agent command.
+/// Whether `id` is an agent outside the four chat backends whose chat runs over
+/// ACP: a catalog agent that speaks it, or a custom agent marked ACP.
+pub fn speaks_acp(id: &str) -> bool {
+    if ["claude", "codex", "gemini", "opencode"].contains(&id) {
+        return false;
+    }
+    match catalog::get(id) {
+        Some(entry) => entry.acp.is_some(),
+        None => {
+            let layout = crate::layout::desk2_path(&crate::env::support_dir());
+            crate::layout::load(&layout).agents.iter().any(|c| c.id == id && c.acp)
+        }
+    }
+}
+
+/// A custom agent may not take the id of a catalog agent or the shell.
+fn id_is_free(id: &str) -> bool {
+    id != SHELL && catalog::get(id).is_none()
+}
+
+fn install_hint(entry: Option<&catalog::Entry>) -> String {
+    let Some(entry) = entry else { return String::new() };
+    entry
+        .installer(cfg!(windows))
+        .map_or_else(|| format!("https://{}", entry.home), str::to_string)
+}
+
+/// Resume only a known conversation by its exact id: Claude by `--resume`,
+/// Codex by `resume <thread>`. Otherwise use the ordinary agent command.
 pub fn restore_command(agent: &str, resume: Option<&str>) -> Result<Option<String>, String> {
     if let Some(id) = resume {
-        if agent != "claude" || !crate::conversations::is_session_id(id) {
+        if !crate::conversations::is_session_id(id) {
             return Err(format!("cannot resume {agent} {id}"));
         }
-        return Ok(Some(format!("claude --resume {id}")));
+        return match agent {
+            "claude" => Ok(Some(format!("claude --resume {id}"))),
+            "codex" => Ok(Some(format!("codex resume {id}"))),
+            _ => Err(format!("cannot resume {agent} {id}")),
+        };
     }
     Ok(None)
 }
 
-/// Command line for an agent id, from the built-ins or the custom list.
+/// Command line for an agent id, from the catalog or the custom list.
 pub fn command_for(id: &str, custom: &[CustomAgent]) -> Option<String> {
-    BUILTIN
-        .iter()
-        .find(|(b, _)| *b == id)
-        .map(|(_, c)| c.to_string())
-        .or_else(|| {
-            custom
-                .iter()
-                .find(|c| c.id == id)
-                .map(|c| c.command.clone())
-        })
+    if id == SHELL {
+        return Some(String::new());
+    }
+    if let Some(entry) = catalog::get(id) {
+        return Some(catalog_command(entry));
+    }
+    custom.iter().find(|c| c.id == id).map(|c| c.command.clone())
+}
+
+/// What a terminal runs for a catalog agent: Gemini prefers Antigravity when it
+/// is installed, and an agent installed only under an alias runs that alias.
+fn catalog_command(entry: &catalog::Entry) -> String {
+    catalog_command_with(entry, which)
+}
+
+fn catalog_command_with(entry: &catalog::Entry, which: impl Fn(&str) -> Option<PathBuf>) -> String {
+    if entry.id == "gemini" {
+        return crate::chat::pick_program(crate::chat::Agent::Gemini, which("agy").is_some()).to_string();
+    }
+    let launch = entry.launch_command();
+    if which(entry.cmd).is_none()
+        && let Some(alias) = entry.aliases.iter().find(|a| which(a).is_some())
+    {
+        return launch.replacen(entry.cmd, alias, 1);
+    }
+    launch.to_string()
+}
+
+/// Add Desk's permission setting (`ask`, `edits`, `auto`, `yolo`; anything else
+/// adds nothing) to an agent's command. Returns the command and the environment
+/// to start it with. Agents outside the catalog, and a command that already
+/// sets the flag itself, are left alone.
+pub fn with_permission(id: &str, command: &str, setting: &str) -> (String, Vec<(String, String)>) {
+    // Gemini runs as Antigravity when that is what is installed: its flags apply.
+    let id = if id == "gemini" && first_word(command) == Some("agy") { "antigravity" } else { id };
+    let Some(entry) = catalog::get(id) else { return (command.to_string(), vec![]) };
+    let (flags, env) = entry.permission(Permission::parse(setting));
+    // A permission flag the owner already wrote (also `--flag=value` or quoted) wins over Desk's setting.
+    let names = |flag: &str| command.split_whitespace().any(|tok| tok.trim_matches(['\'', '"']).split('=').next() == Some(flag));
+    let own = flags.split_whitespace().next().is_some_and(names)
+        || [
+            "--permission-mode", "--dangerously-skip-permissions", "--ask-for-approval", "--full-auto",
+            "--dangerously-bypass-approvals-and-sandbox", "--approval-mode", "--yolo", "--sandbox", "-a", "-s", "-y",
+        ]
+        .into_iter()
+        .any(names);
+    let command = if flags.is_empty() || own { command.to_string() } else { format!("{command} {flags}") };
+    (command, env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
 fn is_installed(id: &str, command: &str) -> bool {
@@ -167,6 +234,14 @@ pub fn launch_script_with_mcp(
         mcp_config,
         pending_install(id, command),
     )
+}
+
+/// API accounts run an already-installed CLI without inheriting the key into
+/// the fallback shell or an installer. The caller sets env on this child only.
+pub fn launch_api_script(id: &str, command: &str, hooks_settings: &Path, mcp_config: Option<&Path>) -> String {
+    let script = script(id, command, hooks_settings, mcp_config, None);
+    let suffix = format!("; exec {} -l", shell_quote(&crate::env::user_shell()));
+    script.strip_suffix(&suffix).unwrap_or(&script).to_owned()
 }
 
 /// An install step: `installer`'s (POSIX sh, PowerShell) commands, or None.
@@ -402,7 +477,9 @@ mod tests {
         assert_eq!(restore_command("codex", None).unwrap().or_else(|| command_for("codex", &[])), command_for("codex", &[]));
         assert_eq!(restore_command("claude", None).unwrap(), None);
         assert!(restore_command("claude", Some("not-an-id")).is_err());
-        assert!(restore_command("codex", Some(id)).is_err());
+        assert_eq!(restore_command("codex", Some(id)).unwrap(), Some(format!("codex resume {id}")));
+        assert!(restore_command("codex", Some("--last")).is_err());
+        assert!(restore_command("gemini", Some(id)).is_err());
     }
 
     #[test]
@@ -598,20 +675,66 @@ printf 'started\n'
             CustomAgent {
                 id: "codex".into(),
                 command: "evil".into(),
+                acp: false,
             },
             CustomAgent {
-                id: "amp".into(),
-                command: "amp --x".into(),
+                id: "mine".into(),
+                command: "mine --x".into(),
+                acp: true,
             },
         ];
         let l = list(&custom);
         assert_eq!(l[0].id, "claude");
         assert_eq!(l.iter().filter(|a| a.id == "codex").count(), 1);
-        assert_eq!(l.last().unwrap().id, "amp");
+        assert_eq!(l.last().unwrap().id, "mine");
+        assert!(l.last().unwrap().acp && !l.last().unwrap().builtin);
         assert!(l.iter().find(|a| a.id == "shell").unwrap().installed);
         assert_eq!(command_for("codex", &custom).as_deref(), Some("codex"));
-        assert_eq!(command_for("amp", &custom).as_deref(), Some("amp --x"));
+        assert_eq!(command_for("mine", &custom).as_deref(), Some("mine --x"));
         assert_eq!(command_for("nope", &custom), None);
+    }
+
+    #[test]
+    fn the_whole_catalog_is_listed_with_name_acp_and_how_to_install() {
+        let l = list(&[]);
+        assert!(l.len() > 45);
+        assert_eq!(&l.iter().take(7).map(|a| a.id.as_str()).collect::<Vec<_>>()[..],
+            ["claude", "codex", "opencode", "gemini", "aider", "cursor", "shell"]);
+        let find = |id: &str| l.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(find("goose").name, "Goose");
+        assert!(find("goose").acp && !find("aider").acp);
+        // A missing agent says how to install it: a command, or the page to read.
+        let hint = &list(&[]).into_iter().find(|a| a.id == "grok").unwrap();
+        assert!(hint.installed || hint.install_hint == "https://x.ai", "{hint:?}");
+        let custom = [CustomAgent { id: "shell".into(), command: "x".into(), acp: false }];
+        assert_eq!(list(&custom).iter().filter(|a| a.id == "shell").count(), 1);
+    }
+
+    #[test]
+    fn permission_setting_is_added_to_the_command_once() {
+        assert_eq!(with_permission("claude", "claude", "ask").0, "claude --permission-mode default");
+        assert_eq!(with_permission("claude", "claude --permission-mode default", "ask").0, "claude --permission-mode default");
+        assert_eq!(with_permission("codex", "codex", "auto").0, "codex --approve-for-me");
+        assert_eq!(with_permission("claude", "claude", "").0, "claude");
+        // Unknown agent or unknown setting: nothing added.
+        assert_eq!(with_permission("mine", "mine --x", "yolo"), ("mine --x".to_string(), vec![]));
+        assert_eq!(with_permission("claude", "claude", "root").0, "claude");
+        let (command, env) = with_permission("goose", "goose", "yolo");
+        assert_eq!((command.as_str(), env), ("goose", vec![("GOOSE_MODE".to_string(), "auto".to_string())]));
+        assert_eq!(with_permission("grok", "grok", "yolo").0, "grok --permission-mode bypassPermissions");
+        assert_eq!(with_permission("gemini", "gemini", "yolo").0, "gemini --yolo");
+        assert_eq!(with_permission("gemini", "agy", "yolo").0, "agy --dangerously-skip-permissions");
+    }
+
+    #[test]
+    fn an_agent_installed_under_an_alias_runs_the_alias() {
+        let kimi = catalog::get("kimi").unwrap();
+        let only = |name: &'static str| move |p: &str| (p == name).then(|| PathBuf::from(p));
+        assert_eq!(catalog_command_with(kimi, only("kimi-code")), "kimi-code");
+        assert_eq!(catalog_command_with(kimi, only("kimi")), "kimi");
+        assert_eq!(catalog_command_with(kimi, |_| None), "kimi");
+        let kiro = catalog::get("kiro").unwrap();
+        assert_eq!(catalog_command_with(kiro, |_| None), "kiro-cli chat --tui");
     }
 
     #[test]
@@ -625,4 +748,64 @@ printf 'started\n'
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(which(exe.to_str().unwrap()), Some(exe));
     }
+    #[test]
+    fn permission_defaults_preserve_explicit_modes_and_bound_codex() {
+        for command in [
+            "claude --permission-mode=plan",
+            "claude '--permission-mode' plan",
+            "codex -a on-request -s read-only",
+            "codex --sandbox=read-only",
+            "gemini --approval-mode=default",
+        ] {
+            let agent = command.split_whitespace().next().unwrap();
+            assert_eq!(with_permission(agent, command, "edits").0, command);
+        }
+    }
+
+}
+
+/// Only builtin install/update commands are offered to the human, never executed by this query.
+#[tauri::command]
+pub fn agent_cli_command(lock:tauri::State<crate::lock::Lock>,agent:String)->Result<String,String>{
+ crate::chat::unlocked(&lock)?;
+ if agent=="gemini" {
+  if which("agy").is_some(){return Ok("agy update".into());}
+  if which("gemini").is_none(){return Ok(if cfg!(windows){"irm https://antigravity.google/cli/install.ps1 | iex"}else{"curl -fsSL https://antigravity.google/cli/install.sh | bash"}.into());}
+ }
+ let Some((sh,ps))=installer(&agent) else{
+  let home=catalog::get(&agent).map(|e|e.home).ok_or("Ten agent nie ma oficjalnego instalatora.")?;
+  return Err(format!("Brak gotowego polecenia instalacji. Instrukcja: https://{home}"));
+ };
+ Ok(if cfg!(windows){ps}else{sh}.to_string())
+}
+
+/// Chosen catalog values are option values, not an arbitrary command supplied by the UI.
+pub(crate) fn selected_command(agent:&str,command:&str,model:Option<&str>,effort:Option<&str>)->Result<String,String>{
+ if model.is_none()&&effort.is_none(){return Ok(command.into());}
+ if !["claude","codex","gemini"].contains(&agent){return Err("W tym terminalu wybierz model przez polecenie agenta.".into());}
+ if model.is_some_and(|m|!crate::chat::valid_model(m)){return Err("Nieprawidłowy model.".into());}
+ if effort.is_some_and(|e|!["minimal","low","medium","high","xhigh","max"].contains(&e)){return Err("Nieprawidłowy wysiłek.".into());}
+ if agent=="gemini"&&effort.is_some(){return Err("Wybierz wariant wysiłku z katalogu Antigravity.".into());}
+ let mut out=command.to_string();
+ if let Some(model)=model{let option=format!("--model={model}");let q=if cfg!(windows){ps_quote(&option)}else{shell_quote(&option)};out.push_str(&format!(" {q}"));}
+ if let Some(effort)=effort{
+  if agent=="claude"{out.push_str(&format!(" --effort={effort}"));}
+  else{let option=format!("model_reasoning_effort={}",serde_json::json!(effort));let q=if cfg!(windows){ps_quote(&option)}else{shell_quote(&option)};out.push_str(&format!(" -c {q}"));}
+ }
+ Ok(out)
+}
+
+#[cfg(test)]
+mod selected_tests{
+ use super::*;
+ #[test]fn selected_model_is_a_value_and_cannot_replace_the_command(){
+  assert_eq!(selected_command("claude","claude",Some("sonnet"),Some("high")).unwrap(),"claude '--model=sonnet' --effort=high");
+  assert!(selected_command("codex","codex",Some("--unsafe"),None).is_err());
+  assert!(selected_command("codex","codex",Some("model; touch x"),None).is_err());
+  assert_eq!(selected_command("gemini","gemini",None,None).unwrap(),"gemini");
+  assert!(selected_command("shell","",Some("model"),None).is_err());
+  assert_eq!(selected_command("gemini","agy",Some("pool/high"),None).unwrap(),"agy '--model=pool/high'");
+  assert!(selected_command("gemini","agy",Some("pool"),Some("high")).is_err());
+  assert!(selected_command("claude","claude",Some("model[1]"),None).unwrap().contains("'--model=model[1]'"));
+ }
 }

@@ -9,6 +9,8 @@ export interface Prefs {
   term: string;
   /** Face looking at the locked screen opens the system unlock prompt (Touch ID / Windows Hello). Off by default. */
   faceUnlock: boolean;
+  /** Explicit opt-in; route changes never own the camera. */
+  gesturesEnabled: boolean;
 }
 
 const KEY = "desk2.prefs";
@@ -28,6 +30,7 @@ function load(): Prefs {
     windowTheme: DEFAULT_WINDOW_THEME,
     term: DEFAULT_THEME,
     faceUnlock: false,
+    gesturesEnabled: false,
   };
   try {
     const raw = JSON.parse(storage()?.getItem(KEY) ?? "null") as Partial<Prefs> | null;
@@ -37,6 +40,7 @@ function load(): Prefs {
       windowTheme: windowThemeById(raw.windowTheme).id,
       term: themeById(raw.term).id,
       faceUnlock: raw.faceUnlock === true,
+      gesturesEnabled: raw.gesturesEnabled === true,
     };
   } catch {
     return fresh;

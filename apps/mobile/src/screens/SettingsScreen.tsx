@@ -1,3 +1,5 @@
+import type { useNtfy } from '../useNtfy';
+import { NtfySettings } from '../components/NtfySettings';
 import type { RemoteDevice, RemoteSettings } from '@desk2/protocol';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -13,6 +15,7 @@ import type { HostDescriptor, HostRouteDisplay, NetMode } from '../types';
 
 interface SettingsScreenProps {
   real?: boolean;
+  ntfy?: ReturnType<typeof useNtfy>;
   activeHost: HostDescriptor;
   route: HostRouteDisplay;
   netMode: NetMode;
@@ -33,6 +36,7 @@ interface SettingsScreenProps {
 
 export function SettingsScreen({
   real = false,
+  ntfy,
   activeHost,
   route,
   netMode,
@@ -91,6 +95,7 @@ export function SettingsScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
+        {real && ntfy && <NtfySettings {...ntfy} onToggle={()=>void ntfy.toggle()} onRefresh={ntfy.refresh}/>}
         {/* General */}
         <View style={styles.group}>
           <Text style={[styles.secLbl, { color: theme.fgSubtle, fontFamily: FONTS.sans }]}>

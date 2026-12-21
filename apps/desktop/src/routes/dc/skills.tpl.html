@@ -4,13 +4,13 @@
   <header class="page-head" style="align-items:center">
     <div class="stack" style="gap:6px">
       <div class="hero-title">Skille i MCP</div>
-      <div class="row muted" style="gap:6px"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude Code<span class="subtle">·</span><span class="mono caption">~/.claude</span></div>
+      <div class="row muted" style="gap:6px"><desk-avatar id="claude" size="xs"></desk-avatar>Claude Code<span class="subtle">·</span><span class="mono caption">~/.claude</span></div>
     </div>
     <div class="stack" style="gap:6px;align-items:flex-end">
       <button class="btn-primary" onClick="{{sync}}" disabled="{{syncing}}">
         <svg class="{{spin}}" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-6v6h-6m6 5a9 9 0 0 1-15 6l-3-3m0 6v-6h6"/></svg>{{syncLabel}}
       </button>
-      <span class="caption muted" role="status">Ostatnia synchronizacja: {{lastSync}}</span>
+      <span class="caption muted" role="status">{{lastSyncLabel}} {{lastSync}}</span>
     </div>
   </header>
   <div class="kpis stagger" aria-label="Podsumowanie integracji">
@@ -22,7 +22,7 @@
     </sc-for>
     <div class="sk-metric">
       <div class="sk-icon" style="color:var(--emerald);background:var(--diff-add-bg)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg></div>
-      <div><b class="sk-lock">Sekrety w pęku kluczy</b><span class="row" style="gap:5px"><i class="dot dot--emerald"></i>Na tym urządzeniu</span></div>
+      <div><b class="sk-lock">Bez wartości sekretów</b><span class="row" style="gap:5px"><i class="dot dot--emerald"></i>Konfiguracja na tym urządzeniu</span></div>
     </div>
   </div>
   <div class="between wrap sk-bar">
@@ -41,7 +41,7 @@
   <sc-if value="{{showSkills}}" hint-placeholder-val="{{true}}">
     <div class="row muted" style="line-height:18px">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
-      <span>Skille czytane natywnie z <span class="mono">SKILL.md</span> tam, gdzie agent to umie; Grok i API dostają je przez wstrzyknięcie.</span>
+      <span>Skille są czytane z <span class="mono">SKILL.md</span>. Przełącznik dotyczy kont danego agenta. Wyszarzone integracje nie mają obsługiwanej ścieżki zapisu.</span>
     </div>
     <div class="surface sk-table">
       <table class="matrix" aria-label="Skille udostępnione agentom">
@@ -49,8 +49,8 @@
           <tr>
             <th style="width:19%">Skill</th>
             <th style="width:21%">Źródło</th>
-            <th style="width:9%"><span class="row"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude</span></th>
-            <sc-for list="{{agents}}" as="a" hint-placeholder-count="4"><th style="width:{{a.width}}%"><span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span></th></sc-for>
+            <th style="width:9%"><span class="row"><desk-avatar id="claude" size="xs"></desk-avatar>Claude</span></th>
+            <sc-for list="{{agents}}" as="a" hint-placeholder-count="4"><th style="width:{{a.width}}%"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></th></sc-for>
             <th style="width:18%">Tryb przekazania</th>
           </tr>
         </thead>
@@ -59,10 +59,10 @@
             <tr>
               <td><div class="row" style="gap:6px"><button class="sk-name" onClick="{{row.open}}" aria-label="{{row.preview}}">{{row.name}}</button><sc-if value="{{row.scripts}}" hint-placeholder-val="{{false}}"><span class="badge badge--square">skrypty</span></sc-if></div></td>
               <td class="mono muted sk-path" title="{{row.path}}">{{row.source}}</td>
-              <td class="sk-access"><span class="t-emerald row" style="justify-content:center;gap:6px"><i class="dot dot--emerald"></i>Natywnie</span></td>
-              <sc-for list="{{row.access}}" as="a" hint-placeholder-count="4"><td class="sk-access"><button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.label}}" onClick="{{a.toggle}}"></button></td></sc-for>
+              <td class="sk-access"><sc-if value="{{previewOnly}}"><span class="t-emerald row" style="justify-content:center;gap:6px"><i class="dot dot--emerald"></i>Natywnie</span></sc-if><sc-if value="{{!previewOnly}}"><button class="switch" role="switch" data-color="{{row.claude.color}}" aria-checked="{{row.claude.on}}" aria-label="{{row.claude.label}}" title="{{row.claude.hint}}" disabled="{{row.claude.disabled}}" onClick="{{row.claude.toggle}}"></button></sc-if></td>
+              <sc-for list="{{row.access}}" as="a" hint-placeholder-count="4"><td class="sk-access"><button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.hint}}" disabled="{{a.disabled}}" onClick="{{a.toggle}}"></button></td></sc-for>
               <td>
-                <select class="field" aria-label="{{row.modeLabel}}" title="{{row.mode}}" value="{{row.mode}}" onChange="{{row.changeMode}}">
+                <select class="field" aria-label="{{row.modeLabel}}" title="{{row.mode}}" value="{{row.mode}}" disabled="{{!previewOnly}}" onChange="{{row.changeMode}}">
                   <sc-for list="{{modes}}" as="mode" hint-placeholder-count="3"><option value="{{mode}}">{{mode}}</option></sc-for>
                 </select>
               </td>
@@ -88,19 +88,21 @@
           <div class="sk-agents" role="group" aria-label="{{server.accessLabel}}">
             <sc-for list="{{server.access}}" as="a" hint-placeholder-count="5">
               <div class="between">
-                <span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span>
-                <button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" onClick="{{a.toggle}}"></button>
+                <span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span>
+                <button class="switch" role="switch" data-color="{{a.color}}" aria-checked="{{a.on}}" aria-label="{{a.label}}" title="{{a.hint}}" disabled="{{a.disabled}}" onClick="{{a.toggle}}"></button>
               </div>
             </sc-for>
           </div>
           <div class="between" style="margin-top:auto">
             <button class="btn-ghost btn-sm" disabled="{{server.testing}}" onClick="{{server.test}}">Testuj połączenie</button>
+            <sc-if value="{{server.canEditSource}}"><button class="btn-ghost btn-sm" onClick="{{server.editSource}}">Edytuj źródło ↗</button></sc-if>
             <div class="row" role="status">
               <sc-if value="{{server.testing}}" hint-placeholder-val="{{false}}"><span class="thinking caption">Sprawdzam</span><span class="typing"><i></i><i></i><i></i></span></sc-if>
-              <sc-if value="{{server.tested}}" hint-placeholder-val="{{false}}"><span class="mono caption t-emerald">✓ {{server.latency}} ms</span></sc-if>
+              <sc-if value="{{server.testOk}}" hint-placeholder-val="{{false}}"><span class="mono caption t-emerald">✓ {{server.latency}} ms</span></sc-if>
               <sc-if value="{{server.idle}}" hint-placeholder-val="{{true}}"><span class="mono caption muted">{{server.transport}}</span></sc-if>
             </div>
           </div>
+          <sc-if value="{{server.testError}}"><div class="caption t-rose" role="alert">{{server.testError}}</div></sc-if>
         </article>
       </sc-for>
     </div>
@@ -116,7 +118,7 @@
             <div><div class="section">{{p.name}}</div><span class="caption muted">{{p.kind}}</span></div>
           </div>
           <div class="muted" style="font-size:13px;line-height:20px">{{p.summary}}</div>
-          <div class="row" style="margin-top:auto"><button class="btn-ghost btn-sm" aria-pressed="{{p.on}}" title="{{p.action}}" onClick="{{p.toggle}}"><sc-if value="{{p.on}}" hint-placeholder-val="{{false}}">✓ </sc-if>{{p.label}}</button></div>
+          <div class="row" style="margin-top:auto"><sc-if value="{{p.readonly}}"><span class="caption muted">{{p.label}}</span></sc-if><sc-if value="{{!p.readonly}}"><button class="btn-ghost btn-sm" aria-pressed="{{p.on}}" title="{{p.action}}" onClick="{{p.toggle}}"><sc-if value="{{p.on}}" hint-placeholder-val="{{false}}">✓ </sc-if>{{p.label}}</button></sc-if></div>
         </article>
       </sc-for>
     </div>
@@ -141,7 +143,7 @@
           <ul><sc-if value="{{active.first}}"><li>{{active.first}}</li></sc-if><sc-if value="{{active.second}}"><li>{{active.second}}</li></sc-if></ul>
           <sc-if value="{{active.scripts}}" hint-placeholder-val="{{false}}"><h2>Skrypt</h2><code>{{active.scripts}}</code></sc-if>
           <h2>Udostępniono</h2>
-          <div class="row wrap"><span class="row"><span class="av av--xs av--claude" aria-hidden="true"></span>Claude</span><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><span class="av av--xs av--{{a.id}}" aria-hidden="true"></span>{{a.name}}</span></sc-for></div>
+          <div class="row wrap"><sc-for list="{{active.enabled}}" as="a" hint-placeholder-count="3"><span class="row"><desk-avatar id="{{a.id}}" size="xs"></desk-avatar>{{a.name}}</span></sc-for></div>
           <h2>Tryb przekazania</h2><p>{{active.mode}}</p>
           <sc-if value="{{sourceVisible}}" hint-placeholder-val="{{false}}"><pre class="code" style="white-space:pre-wrap;border-radius:10px">{{active.markdown}}</pre></sc-if>
         </article>
@@ -158,19 +160,19 @@
       <div class="between"><div class="heading">Dodaj serwer MCP</div><button class="icon-btn" aria-label="Zamknij" onClick="{{close}}">✕</button></div>
       <label class="lbl">Nazwa<input class="field" autoFocus="{{true}}" placeholder="CRM lokalny" value="{{form.name}}" onChange="{{typeName}}"></label>
       <label class="lbl">Polecenie lub URL<input class="field mono" placeholder="npx serwer-mcp" value="{{form.command}}" onChange="{{typeCommand}}"></label>
+      <label class="lbl">Agent<select class="field" value="{{form.agent}}" onChange="{{typeAgent}}"><sc-for list="{{targetAgents}}" as="a"><option value="{{a.id}}">{{a.name}}</option></sc-for></select></label>
       <div class="between"><span class="ui-strong">Zmienne środowiskowe</span><button class="btn-ghost btn-sm" onClick="{{addKey}}">+ Dodaj klucz</button></div>
       <div class="stack" style="gap:8px">
         <sc-for list="{{keys}}" as="k" hint-placeholder-count="1">
           <div class="sk-env" key="{{k.id}}">
             <input class="field mono" aria-label="{{k.label}}" placeholder="API_KEY" value="{{k.name}}" onChange="{{k.change}}" autoComplete="off">
-            <input class="field mono" type="password" aria-label="{{k.secret}}" placeholder="Wartość" autoComplete="new-password">
             <button class="icon-btn" aria-label="{{k.removeLabel}}" onClick="{{k.remove}}">✕</button>
           </div>
         </sc-for>
-        <span class="caption muted">W tym prototypie użyj przykładowych wartości. Sekrety nie zostaną zapisane.</span>
+        <span class="caption muted">Podaj tylko nazwy zmiennych. Wartości są pobierane ze środowiska procesu, nie zapisujemy ich w konfiguracji Desk.</span>
       </div>
       <sc-if value="{{error}}" hint-placeholder-val="{{false}}"><div class="t-rose" role="alert">{{error}}</div></sc-if>
-      <div class="row" style="justify-content:flex-end"><button class="btn-ghost" onClick="{{close}}">Anuluj</button><button class="btn-primary" onClick="{{addServer}}">Dodaj</button></div>
+      <div class="row" style="justify-content:flex-end"><button class="btn-ghost" onClick="{{close}}">Anuluj</button><button class="btn-primary" disabled="{{saving}}" onClick="{{addServer}}">Dodaj</button></div>
     </section>
   </div>
 </sc-if>

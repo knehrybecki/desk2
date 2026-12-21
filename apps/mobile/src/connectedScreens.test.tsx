@@ -158,3 +158,16 @@ it('offers a 16px text reply in the real call and disables microphone and speake
   expect(submit.disabled).toBe(false); submit.onPress(); expect(send).toHaveBeenCalledOnce();
   expect(buttons.filter(b=>b.accessibilityState?.selected===false).every(b=>b.disabled)).toBe(true);
 });
+
+it("uses the call machine state, not translated display text, for the avatar", () => {
+  const tree = view(() => CallScreen({
+    callState: "live", callSec: 1, callLines: [], scriptLength: 0,
+    callMuted: false, callSpeaker: true, callApproved: false, route,
+    real: { title: "Agent", subtitle: "", liveTitle: "Agent", phase: "speaking", error: null,
+      status: "Tap to interrupt", onBargeIn: vi.fn() },
+    onDecline: vi.fn(), onReplyText: vi.fn(), onAnswer: vi.fn(), onToggleMute: vi.fn(),
+    onToggleSpeaker: vi.fn(), onApproveVoice: vi.fn(), onEnd: vi.fn(),
+  }));
+  expect(nodes(tree, "Avatar").every((a) => a.state === "speaking")).toBe(true);
+  expect(nodes(tree, "Avatar").length).toBeGreaterThan(0);
+});

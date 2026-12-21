@@ -1,6 +1,9 @@
 // @ts-nocheck -- logic ported from Glos.dc.html (mockup runtime contract); backend actions and voice events come from props (routes/glos.tsx).
+import { callTime, callMinutes, defaultCallRules } from "@/lib/agentCalls";
+import { mapAvatarState } from "@desk2/protocol";
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
+import { WAKE_TEXT } from "@/lib/wakeText";
 import { DCLogic } from "@/dc/logic";
 import { pl } from "@/i18n/pl";
 import { cameraPill, isStopPhrase, loadGlosMode, saveGlosMode } from "@/gestures/liveModel";
@@ -19,6 +22,7 @@ import {
   LIVE_HISTORY_SEED,
   LOOP,
   matchVoiceReaction,
+  ENGINE_CHOICES,
   MODELS,
   RIPPLES,
   skeleton,
@@ -39,11 +43,19 @@ export class Component extends DCLogic {
     this.keepPreview = false;
     this.utterance = null;
     this.pushedMode = null;
-    const startMode = loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
+    this.lastTrHost = null;
+    let initialTab = 0;
+    try {
+      if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openTranscriptionTab") === "1") {
+        window.sessionStorage.removeItem("desk.openTranscriptionTab");
+        initialTab = 5;
+      }
+    } catch {}
+    const startMode = props.gestureMode?.mode ?? loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
     this.savedMode = startMode;
     this.state = {
       mode: startMode,
-      tab: 0,
+      tab: initialTab,
       group: 0,
       muted: false,
       wake: "desk",
@@ -59,11 +71,6 @@ export class Component extends DCLogic {
       listening: false,
       command: -1,
       notice: "",
-      calls: isBrowserPreview() ? [true, true, false, true] : [false, false, false, false],
-      agents: isBrowserPreview() ? [true, true, false, false] : [false, false, false, false],
-      minutes: "2",
-      device: 2,
-      quiet: isBrowserPreview(),
       model: 0,
       voice: "regular",
       speaking: false,
@@ -79,6 +86,21 @@ export class Component extends DCLogic {
 
   componentDidMount() {
     this.syncLive();
+    this.syncTranscriptionHost();
+    this.onOpenTr = () => {
+      try { window.sessionStorage?.removeItem("desk.openTranscriptionTab"); } catch {}
+      this.setState({ tab: 5 });
+    };
+    if (typeof window !== "undefined") window.addEventListener("desk-open-transcription", this.onOpenTr);
+  }
+
+  syncTranscriptionHost() {
+    if (!this.props.onTranscriptionHost) return;
+    const host = this.state.tab === 5 ? document.querySelector("[data-transcription-host]") : null;
+    if (host !== this.lastTrHost) {
+      this.lastTrHost = host;
+      this.props.onTranscriptionHost(host);
+    }
   }
 
   /** Pushes the selected mode to the live engine and puts the picture into the preview panel (or hides it). */
@@ -95,8 +117,10 @@ export class Component extends DCLogic {
 
   componentDidUpdate(prevProps) {
     const gm = this.props.gestureMode;
-    if (gm && gm.seq !== (prevProps && prevProps.gestureMode && prevProps.gestureMode.seq) && gm.mode !== this.state.mode) {
+    if (gm && (gm.seq !== prevProps?.gestureMode?.seq || gm.mode !== prevProps?.gestureMode?.mode) && gm.mode !== this.state.mode) {
       this.setState({ mode: gm.mode });
+      // Do not write the previous screen mode back over an app-wide stop.
+      return;
     }
     if (typeof this.props.voiceSpeaking === "boolean" && this.props.voiceSpeaking !== (prevProps && prevProps.voiceSpeaking) && this.props.voiceSpeaking !== this.state.speaking) {
       this.setState({ speaking: this.props.voiceSpeaking });
@@ -109,25 +133,34 @@ export class Component extends DCLogic {
       saveGlosMode(typeof localStorage === "undefined" ? null : localStorage, this.state.mode);
     }
     this.syncLive();
+    this.syncTranscriptionHost();
     const partial = this.props.voicePartial;
     if (partial && partial.seq !== (prevProps && prevProps.voicePartial && prevProps.voicePartial.seq)) {
-      if (this.state.listening) this.setState({ heard: partial.text });
+      if (!isBrowserPreview() || this.state.listening) this.setState({ heard: partial.text });
     }
     const finalEv = this.props.voiceFinal;
     if (finalEv && finalEv.seq !== (prevProps && prevProps.voiceFinal && prevProps.voiceFinal.seq)) {
       const wake = this.state.wake.trim() || "desk";
-      if (isStopPhrase(finalEv.text) && this.state.mode !== 0) this.setState({ mode: 0 });
+      if (isBrowserPreview() && isStopPhrase(finalEv.text) && this.state.mode !== 0) this.setState({ mode: 0 });
       this.setState({
         listening: false,
         heard: finalEv.text,
-        reaction: this.tr(matchVoiceReaction(finalEv.text, wake)),
+        reaction: isBrowserPreview() ? this.tr(matchVoiceReaction(finalEv.text, wake)) : "",
       });
     }
   }
 
   componentWillUnmount() {
+    this.props.live?.mountPreview(null);
     Object.keys(this.timers).forEach((k) => this.clear(k));
     this.stopSample();
+    if (this.onOpenTr && typeof window !== "undefined") {
+      window.removeEventListener("desk-open-transcription", this.onOpenTr);
+    }
+    if (this.props.onTranscriptionHost && this.lastTrHost) {
+      this.lastTrHost = null;
+      this.props.onTranscriptionHost(null);
+    }
     if (this.state.listening && this.props.actions && this.props.actions.stopVoice) {
       this.props.actions.stopVoice();
     }
@@ -200,7 +233,10 @@ export class Component extends DCLogic {
   }
 
   calibrate(kind) {
-    if (!isBrowserPreview()) { this.notify(this.tr(nativePl["native.unavailable"])); return; }
+    if (!isBrowserPreview()) {
+      if (kind === "hand" && this.props.live?.startTuning()) return;
+      this.notify(this.tr(nativePl["native.camera"])); return;
+    }
     this.preview(false);
     this.clear("cal");
     const finish = () => {
@@ -301,11 +337,21 @@ export class Component extends DCLogic {
   renderVals() {
     const s = this.state;
     const actions = this.props.actions || {};
-    const wake = s.wake.trim() || "desk";
+    const callRules = this.props.callStatus?.rules || defaultCallRules();
+    const saveRules = (patch) => this.props.saveCallRules?.(patch);
+    const cloudOutput = this.props.cloudEngine === "openai" || this.props.cloudEngine === "gemini";
+    const preview = isBrowserPreview();
+    const wakeCopy = this.props.wakeCopy ?? WAKE_TEXT.pl;
+    const wakeState = this.props.wakeState;
+    const wake = preview ? s.wake.trim() || "desk" : wakeState?.phrase ?? "hej desk";
+    const voiceTrialPhase = this.props.voiceTrialPhase ?? "idle";
+    const trialActive = !preview && voiceTrialPhase !== "idle";
+    const listening = preview ? s.listening : voiceTrialPhase === "listening";
+    const nativeMicActive = listening || wakeState?.phase === "listening";
     const cal = s.calibration;
     const eyeCal = cal === "eyes";
     const unavailable = () => this.notify(this.tr(nativePl["native.unavailable"]));
-    const choose = (names, key) => names.map((name, i) => ({ name: this.tr(name), active: s[key] === i, pick: () => !isBrowserPreview() && key === "device" ? unavailable() : this.setState({ [key]: i }) }));
+    const choose = (names, key) => names.map((name, i) => ({ name: this.tr(name), active: s[key] === i, pick: () => this.setState({ [key]: i }) }));
     const toggle = (key) => () => this.setState((prev) => ({ [key]: !prev[key] }));
     const flip = (key, i) => () => !isBrowserPreview() ? unavailable() : this.setState((prev) => ({ [key]: prev[key].map((v, n) => (n === i ? !v : v)) }));
     const tk = (key) => (this.props.t ? this.props.t(key) : pl[key]);
@@ -313,7 +359,10 @@ export class Component extends DCLogic {
     const camPill = cameraPill(camStatus, s.preview);
     const liveShown = s.preview && !s.demo && camStatus === "running";
     const togglePreview = () => this.preview(!s.preview);
-    const toggleMic = toggle("muted");
+    const toggleMic = preview ? toggle("muted") : () => {
+      if (trialActive) void actions.stopVoice?.();
+      else if (wakeState?.enabled) this.props.stopWake?.();
+    };
     const orbClick = () => this.setState({ mode: s.mode === 2 ? 0 : 2 });
     const orbAction = s.mode === 2 ? this.tr("Wyłącz sterowanie") : this.tr("Włącz tryb desk");
 
@@ -323,12 +372,13 @@ export class Component extends DCLogic {
       "Agent dzwoni do Ciebie",
       "Rozmowa na żywo",
       "Ekran na żywo",
+      "Transkrypcja",
     ].map((name, i) => ({
       name: this.tr(name),
       active: s.tab === i,
       pick: () => {
         this.clear("listen");
-        if (s.listening && actions.stopVoice) actions.stopVoice();
+        if ((s.listening || trialActive) && actions.stopVoice) actions.stopVoice();
         this.stopSample();
         this.preview(false);
         this.setState({ tab: i, speaking: false, listening: false, heard: "", reaction: "", command: -1 });
@@ -363,7 +413,7 @@ export class Component extends DCLogic {
     const idx = Math.floor(s.ticks / 10);
     const progress = (s.ticks + 1) * 2;
 
-    const rawCommands = voiceCommands(wake).map(([label, reaction, example]) => {
+    const rawCommands = (preview ? voiceCommands(wake) : []).map(([label, reaction, example]) => {
       const translatedLabel =
         label === wake
           ? wake
@@ -373,8 +423,8 @@ export class Component extends DCLogic {
               ? this.tr("{wake}, …", { wake })
               : this.tr(label);
       const translatedExample =
-        example === `${wake}, napisz nowego maila do Ani`
-          ? this.tr("{wake}, napisz nowego maila do Ani", { wake })
+        example === `${wake}, podsumuj ostatnie zmiany`
+          ? this.tr("{wake}, podsumuj ostatnie zmiany", { wake })
           : example
             ? this.tr(example)
             : undefined;
@@ -386,16 +436,18 @@ export class Component extends DCLogic {
       play: () => this.playCommandPreview(i, cmd),
     }));
 
-    const { stages: rawPipeline, latency } = buildPipeline(s.model);
+    const { stages: rawPipeline, latency } = buildPipeline(s.model === 1 || s.model === 0 ? 0 : 2);
     const pipeline = rawPipeline.map((p) => ({
       ...p,
       ms:isBrowserPreview() ? p.ms : "—",
-      label: this.tr(p.label),
+      label: !preview && p.label === "Reverb-TTS" ? this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…") : this.tr(p.label),
       detail: this.tr(p.detail),
     }));
 
     const speechModels = speechModelRows(this.props.voiceStatus).map((sm) => ({
       ...sm,
+      idle: sm.idle && (preview || Boolean(this.props.voiceStatus?.models.some((model) => model.id === sm.id))),
+      unavailable: !preview && !this.props.voiceStatus?.models.some((model) => model.id === sm.id),
       name: this.tr(sm.name),
       kind: this.tr(sm.kind),
       note: this.tr(sm.note),
@@ -404,20 +456,21 @@ export class Component extends DCLogic {
       },
     }));
 
-    const micStatus = s.muted ? this.tr("wyciszony") : "pl-PL";
+    const micStatus = preview ? s.muted ? this.tr("wyciszony") : "pl-PL"
+      : listening ? wakeCopy.voiceTestListening : wakeCopy[wakeState?.phase ?? "off"];
     const modeTitle =
       s.mode === 0
         ? this.tr("Śpię")
         : s.mode === 1
-          ? s.muted
+          ? !preview || s.muted
             ? this.tr("Czekam na gest")
             : this.tr("Słucham słowa »{wake}«", { wake })
-          : this.tr("Tryb desk: sterujesz rękami i głosem");
+          : preview ? this.tr("Tryb desk: sterujesz rękami i głosem") : wakeCopy.gestureMode;
     const modeHint =
       s.mode === 0
         ? this.tr("Sterowanie kursorem jest wyłączone.")
         : s.mode === 1
-          ? s.muted
+          ? !preview ? wakeCopy.gestureHint : s.muted
             ? this.tr("Włącz mikrofon lub pokaż otwartą dłoń.")
             : this.tr("Powiedz „hej {wake}” lub pokaż otwartą dłoń.", { wake })
           : this.tr("Wzrok wybiera cel, a palec prowadzi kursor.");
@@ -429,8 +482,8 @@ export class Component extends DCLogic {
     const liveAsk = sl ? (liveOpts.ask && !live.trusted) : s.liveAsk;
     const liveTakeover = sl ? liveOpts.takeover : s.liveTakeover;
     const liveDraw = sl ? liveOpts.draw : s.liveDraw;
-    const activeModelName = live.phase !== "idle" && liveOpts.model ? liveOpts.model : CLICK_MODELS[s.clickModel];
-    const agentName = CHAT_MODELS[[0, 2, 0][s.clickModel]].short;
+    const activeModelName = live.phase !== "idle" && liveOpts.model ? liveOpts.model : (CLICK_MODELS[s.clickModel] ?? CLICK_MODELS[0]);
+    const agentName = CHAT_MODELS[[0, 2][s.clickModel] ?? 0].short;
     const toast = (text) => this.notify(text);
     const realHistory = sl ? sl.history : [];
     const liveHistory = realHistory.length
@@ -454,7 +507,7 @@ export class Component extends DCLogic {
           this.cancelCal();
           this.preview(false);
           this.clear("listen");
-          if (s.listening && actions.stopVoice) actions.stopVoice();
+          if ((s.listening || trialActive) && actions.stopVoice) actions.stopVoice();
           this.stopSample();
           this.setState({
             faceDlg: false,
@@ -482,12 +535,14 @@ export class Component extends DCLogic {
       modes: choose(["Zwykły Mac", "Nasłuch", "Tryb desk"], "mode"),
       modeTitle,
       modeHint,
-      muted: s.muted,
-      micAction: s.muted ? this.tr("Włącz mikrofon") : this.tr("Wycisz mikrofon"),
+      muted: preview ? s.muted : !nativeMicActive,
+      showMicControl: preview || trialActive || Boolean(wakeState?.enabled),
+      micAction: preview ? s.muted ? this.tr("Włącz mikrofon") : this.tr("Wycisz mikrofon")
+        : trialActive ? wakeCopy.voiceTestStop : wakeCopy.stop,
       micChipText: this.tr("Mikrofon: {status}", { status: micStatus }),
-      micDot: s.muted ? "" : "dot--emerald",
+      micDot: (preview ? !s.muted : nativeMicActive) ? "dot--emerald" : "",
       toggleMic,
-      wakeShortcutText: this.tr("Otwarta dłoń 0,6 s · „hej {wake}” ·", { wake }),
+      wakeShortcutText: preview ? this.tr("Otwarta dłoń 0,6 s · „hej {wake}” ·", { wake }) : wakeCopy.gestureShortcut,
       voiceAgentHint: this.tr("Do agenta trafiają tylko zdania zaczynające się od „{wake}”. Do Claude Code zwróć się po imieniu.", { wake }),
       preview: s.preview,
       previewAction: s.preview ? this.tr("Ukryj podgląd") : this.tr("Pokaż podgląd"),
@@ -517,6 +572,18 @@ export class Component extends DCLogic {
       liveTakeover,
       liveDraw,
       liveTalking: live.phase === "running" && !liveMuted,
+      callPreviewState: mapAvatarState({ speaking: s.speaking, waitingForApproval: !!this.props.callActive }),
+      callPreviewSpeaking: s.speaking,
+      cloudAvatarId: this.props.cloudEngine || "claude",
+      showVoiceAvatar: !!this.props.cloudLive || s.speaking,
+      voiceAvatarSource: cloudOutput ? "live" : "tts",
+      outputAvatarState: mapAvatarState({ speaking: !cloudOutput && s.speaking }),
+      liveAvatarState: mapAvatarState({
+        error: live.error,
+        speaking: s.speaking,
+        waitingForApproval: !!live.consent,
+        status: live.phase === "paused" ? "idle" : live.status,
+      }),
       liveStatus:
         live.phase === "paused"
           ? this.tr("Wstrzymane — przejąłeś sterowanie")
@@ -542,7 +609,7 @@ export class Component extends DCLogic {
       consentMeta: live.consent ? [live.consent.target, live.consent.display ? this.tr("zrzut") + " " + live.consent.display : ""].filter(Boolean).join(" · ") : "",
       alwaysLabel: this.tr("Zawsze w tej sesji"),
       liveImage: live.shot && live.shot.pngBase64 ? `data:image/png;base64,${live.shot.pngBase64}` : "",
-      liveSample: isBrowserPreview() && !(live.shot && live.shot.pngBase64),
+      liveSample: false,
       liveLabels: live.labels.map((l) => ({ left: `${l.x}%`, top: `${l.y}%`, text: l.text })),
       liveCursor: !!live.cursor,
       liveCursorLeft: live.cursor ? `${live.cursor.x}%` : "0",
@@ -612,6 +679,7 @@ export class Component extends DCLogic {
       showCalls: s.tab === 2,
       showLive: s.tab === 3,
       showScreen: s.tab === 4,
+      showTranscription: s.tab === 5,
       groups: choose(GROUPS, "group"),
       gestures,
       total: GESTURES.length,
@@ -658,21 +726,38 @@ export class Component extends DCLogic {
       cancelCal: () => this.cancelCal(),
       wake,
       wakeField: s.wake,
+      showVoiceDemo: preview,
+      showVoiceTrial: !preview,
+      wakeReadOnly: wakeCopy.wakeReadOnly,
       editWake: (e) => this.setState({ wake: e.target.value }),
       commitWake: () => this.setState({ wake: s.wake }),
       commands,
       heard: s.heard,
       reaction: s.reaction,
-      listening: s.listening,
+      listening,
       hasTranscript: !!s.heard,
-      voiceIdle: !s.listening && !s.heard,
-      voiceStatus: s.listening
+      voiceIdle: !listening && !s.heard,
+      voiceIdleHint: preview
+        ? this.tr("Wybierz polecenie lub wypróbuj przykładową wypowiedź. Mikrofon pozostanie wyłączony podczas próby.")
+        : this.props.voiceTrialDisabled && !trialActive ? wakeCopy.voiceTestBusy : wakeCopy.voiceTestHint,
+      voiceStatus: preview ? s.listening
         ? this.tr("Słucham…")
         : s.reaction
           ? this.tr("Tak zareaguje desk")
-          : this.tr("Próba głosu"),
-      listenLabel: s.listening ? this.tr("Przerwij") : this.tr("Powiedz coś"),
+          : this.tr("Próba głosu")
+        : trialActive ? wakeCopy[voiceTrialPhase] : s.heard ? wakeCopy.voiceTestDone : wakeCopy.voiceTest,
+      listenLabel: preview ? s.listening ? this.tr("Przerwij") : this.tr("Powiedz coś")
+        : trialActive ? wakeCopy.voiceTestStop : wakeCopy.voiceTestStart,
+      listenDisabled: !preview && !trialActive && Boolean(this.props.voiceTrialDisabled),
       listen: () => {
+        if (!preview) {
+          if (trialActive) void actions.stopVoice?.();
+          else if (!this.props.voiceTrialDisabled) {
+            this.setState({ heard: "", command: -1, reaction: "" });
+            void actions.startVoice?.({ language: "pl-PL" });
+          }
+          return;
+        }
         if (!s.listening) {
           this.clear("listen");
           this.setState({ listening: true, heard: "", command: -1, reaction: "" });
@@ -688,54 +773,72 @@ export class Component extends DCLogic {
         this.setState({ listening: false, heard: "", command: -1, reaction: "" });
       },
       conditions: [
-        "Czeka na zgodę dłużej niż",
-        "Testy nie przeszły po 3 próbach",
-        "Deploy skończony",
-        "Limit konta prawie wyczerpany",
-      ].map((text, i) => ({
-        text: this.tr(text),
-        delay: i === 0,
-        on: s.calls[i],
-        toggle: flip("calls", i),
+        ["approval", "Czeka na zgodę dłużej niż"],
+        ["tests", "Testy nie przeszły po 3 próbach"],
+        ["deploy", "Deploy skończony"],
+        ["limit", "Limit konta prawie wyczerpany"],
+      ].map(([key,text], i) => ({text:this.tr(text),delay:i===0,on:callRules[key],toggle:()=>saveRules({[key]:!callRules[key]})})),
+      minutes: String(callRules.approvalMinutes),
+      editMinutes: (e) => { const n=Number(e.target.value); if(n>=1&&n<=60) saveRules({approvalMinutes:n}); },
+      commitMinutes: () => {},
+      agents: (this.props.callStatus?.agents || []).map(id=>({
+        id,name:id,aria:this.tr("Połączenia od {name}",{name:id}),on:callRules.agents.includes(id),
+        toggle:()=>saveRules({agents:callRules.agents.includes(id)?callRules.agents.filter(a=>a!==id):[...callRules.agents,id]}),
       })),
-      minutes: s.minutes,
-      editMinutes: (e) => this.setState({ minutes: e.target.value }),
-      commitMinutes: () =>
-        this.setState({ minutes: String(Math.max(1, Math.min(60, parseInt(s.minutes, 10) || 2))) }),
-      agents: [
-        ["claude", "Claude Code"],
-        ["codex", "Codex"],
-        ["gemini", "Gemini"],
-        ["grok", "Grok 4"],
-      ].map(([id, name], i) => ({
-        id,
-        name,
-        aria: this.tr("Połączenia od {name}", { name }),
-        on: s.agents[i],
-        toggle: flip("agents", i),
-      })),
-      devices: choose(["Mac", "iPhone", "Oba"], "device"),
-      quiet: s.quiet,
-      toggleQuiet: isBrowserPreview() ? toggle("quiet") : unavailable,
-      callNow: () => {
-        if (!isBrowserPreview()) { unavailable(); return; }
-        if (typeof this.props.call === "function") this.props.call();
-        else this.notify(this.tr("Claude Code dzwoni do Ciebie. Odbieranie połączeń jest dostępne w aplikacji desk."));
-      },
-      models: MODELS.map((m, i) => ({
-        ...m,
-        ms:isBrowserPreview() ? m.ms : "—",
-        place: this.tr(m.place),
-        name: this.tr(m.name),
-        note: this.tr(m.note),
-        active: s.model === i,
-        check: s.model === i ? "✓" : "",
-        tone: m.cloud ? "t-amber" : "muted",
-        pick: () => isBrowserPreview() ? this.setState({ model: i }) : unavailable(),
+      devices: [["mac","Mac"],["phone","Telefon"],["both","Oba"]].map(([id,name])=>({name:this.tr(name),active:callRules.destination===id,pick:()=>saveRules({destination:id})})),
+      quiet:callRules.quiet, toggleQuiet:()=>saveRules({quiet:!callRules.quiet}),
+      quietStart:callTime(callRules.quietStart), quietEnd:callTime(callRules.quietEnd),
+      editQuietStart:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietStart:n});},
+      editQuietEnd:(e)=>{const n=callMinutes(e.target.value);if(n!==null)saveRules({quietEnd:n});},
+      callSessions:(this.props.callStatus?.sessions || []).map(s=>({id:s.slug,name:s.agent+" · "+s.path.split("/").pop()})),
+      callSession:s.callSession || this.props.callStatus?.sessions?.[0]?.slug || "",
+      chooseCallSession:(e)=>this.setState({callSession:e.target.value}),
+      callHistory:(this.props.callStatus?.history || []).map(h=>({id:h.id,title:h.session.agent+" · "+h.session.path.split("/").pop(),
+        when:new Date(h.at*1000).toLocaleString(),status:tk("agentCalls."+h.status),reason:tk("agentCalls.reason."+h.reason)})),
+      phoneReady:!!this.props.callStatus?.phoneReady,
+      noCallSessions:!this.props.callStatus?.sessions?.length,
+      noCallHistory:!this.props.callStatus?.history?.length,
+      noCallAgents:!this.props.callStatus?.agents?.length,
+      callNow:()=>this.props.call?.(s.callSession || this.props.callStatus?.sessions?.[0]?.slug || ""),
+      models: ENGINE_CHOICES.map((m, i) => {
+        const choice = this.props.engineStatus?.choice;
+        const active = choice ? m.id === choice : s.model === i;
+        return {
+          ...m,
+          ms: m.ms,
+          place: this.tr(m.place),
+          name: this.tr(m.name),
+          note: this.tr(m.note),
+          active,
+          check: active ? "✓" : "",
+          tone: m.cloud ? "t-amber" : "muted",
+          pick: () => {
+            this.setState({ model: i });
+            if (actions.setEngine) void actions.setEngine(m.id);
+          },
+        };
+      }),
+      engineCost: this.tr("Koszt płatnych API: {usd} USD", { usd: (this.props.engineStatus?.costUsd ?? 0).toFixed(4) }),
+      engineKeys: [
+        { id: "openai", label: this.tr("Klucz OpenAI"), present: !!this.props.engineStatus?.openaiKey },
+        { id: "gemini", label: this.tr("Klucz Gemini"), present: !!this.props.engineStatus?.geminiKey },
+        { id: "claude", label: this.tr("Klucz Claude"), present: !!this.props.engineStatus?.claudeKey },
+      ].map((row) => ({
+        ...row,
+        status: row.present ? this.tr("Klucz zapisany w pęku") : this.tr("Brak klucza"),
+        saveLabel: this.tr("Zapisz w pęku kluczy"),
+        draft: s["key_" + row.id] || "",
+        change: (e) => this.setState({ ["key_" + row.id]: e.target.value }),
+        save: () => {
+          const value = String(s["key_" + row.id] || "");
+          if (actions.setEngineKey) void actions.setEngineKey(row.id, value);
+          this.setState({ ["key_" + row.id]: "" });
+        },
       })),
       pipeline,
       latencyLabel: isBrowserPreview() ? this.tr("Łącznie ~{ms} ms", { ms: latency }) : this.tr(nativePl["native.latency"]),
       voice: s.voice,
+      engineLabel: this.props.engineLabel || this.tr("Sprawdzanie silnika głosu…"),
       voiceChange: (e) => this.setState({ voice: e.target.value }),
       sample: () => this.sample(),
       sampleLabel: s.speaking ? this.tr("Zatrzymaj") : this.tr("Odsłuchaj"),
@@ -750,7 +853,7 @@ export class Component extends DCLogic {
         if (this.props.callActive) {
           if (actions.endCall) actions.endCall();
         } else if (actions.startLiveCall) {
-          actions.startLiveCall(wake);
+          actions.startLiveCall(preview ? wake : undefined);
         } else if (typeof this.props.call === "function") {
           this.props.call();
         }

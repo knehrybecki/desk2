@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcription-list"
+description = "Enables the transcription_list command without any pre-configured scope."
+commands.allow = ["transcription_list"]
+
+[[permission]]
+identifier = "deny-transcription-list"
+description = "Denies the transcription_list command without any pre-configured scope."
+commands.deny = ["transcription_list"]

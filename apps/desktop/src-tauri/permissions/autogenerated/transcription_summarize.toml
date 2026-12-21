@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-transcription-summarize"
+description = "Enables the transcription_summarize command without any pre-configured scope."
+commands.allow = ["transcription_summarize"]
+
+[[permission]]
+identifier = "deny-transcription-summarize"
+description = "Denies the transcription_summarize command without any pre-configured scope."
+commands.deny = ["transcription_summarize"]

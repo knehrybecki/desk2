@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-guardian-classify-now"
+description = "Enables the guardian_classify_now command without any pre-configured scope."
+commands.allow = ["guardian_classify_now"]
+
+[[permission]]
+identifier = "deny-guardian-classify-now"
+description = "Denies the guardian_classify_now command without any pre-configured scope."
+commands.deny = ["guardian_classify_now"]

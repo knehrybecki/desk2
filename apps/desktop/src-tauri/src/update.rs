@@ -813,7 +813,7 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         ));
     }
     update
-        .download_and_install(|_, _| {}, || {})
+        .download_and_install(|_, _| {}, || crate::routing_runtime::downloaded(Some(version.to_string())))
         .await
         .map_err(|e| format_updater_error(&e.to_string()))?;
     let handle = app.clone();

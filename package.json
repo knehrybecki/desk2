@@ -1,7 +1,7 @@
 {
   "name": "desk-2",
   "private": true,
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "packageManager": "pnpm@11.8.0",
   "scripts": {
     "dev": "pnpm --filter @desk2/desktop tauri dev --config src-tauri/tauri.dev.conf.json",

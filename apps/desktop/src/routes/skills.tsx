@@ -9,27 +9,43 @@ import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { Component } from "./dc/skills.logic";
 import template from "./dc/skills.tpl.html?raw";
-import { buildServerRows, buildSkillRows } from "./skillsModel";
+import { buildServerRows, buildSkillRows, type ProjectSource } from "./skillsModel";
+import { isBrowserPreview } from "@/lib/runtime";
+import { skillsDataApi, type AddMcpInput } from "@/lib/skillsDataApi";
 
-/** Skille i MCP (Skille.dc.html) on claude_discover_all + skills_mcp_sync. */
+/** Native configuration is read on entry and refreshed after explicit actions. */
 export function SkillsHubView() {
   const qc = useQueryClient();
   const toast = useToast();
   const tr = useTr();
   const navigate = useNavigate();
-  const { layout } = useDesk();
-  const extra = layout?.extraFolders ?? [];
+  const { layout, projects } = useDesk();
+  const extra = useMemo(() => [...new Set([...(layout?.extraFolders ?? []), ...projects.map(project => project.path)])],
+    [layout?.extraFolders, projects]);
 
-  const { data } = useQuery({ queryKey: ["claude-discover", extra], queryFn: () => api.claudeDiscoverAll(extra) });
-  const skills = useMemo(() => buildSkillRows(data?.skills ?? []), [data]);
-  const servers = useMemo(() => buildServerRows(data?.mcpServers ?? []), [data]);
+  const read = async () => isBrowserPreview()
+    ? { summary: await api.claudeDiscoverAll(extra), plugins: [] }
+    : skillsDataApi.load(extra);
+  const { data, error } = useQuery({ queryKey: ["skills-hub", extra], queryFn: read });
+  const skills = useMemo(() => buildSkillRows(data?.summary.skills ?? []), [data]);
+  const servers = useMemo(() => buildServerRows(data?.summary.mcpServers ?? []), [data]);
+  const reload = () => qc.invalidateQueries({ queryKey: ["skills-hub"] });
+  const onToggle = async (kind: "skill" | "mcp", id: string, agent: string, enabled: boolean) => {
+    await skillsDataApi.toggle(kind, id, agent, enabled, extra);
+    await reload();
+  };
+  const onAdd = async (input: AddMcpInput) => { await skillsDataApi.add(input, extra); await reload(); };
+  const onTest = (id: string) => skillsDataApi.test(id, extra);
+  const onEditSource = ({ projectPath, file }: ProjectSource) => api.openFile(projectPath, file);
 
   const onSync = async () => {
+    if (!isBrowserPreview()) throw new Error("Synchronizacja podglądu nie jest dostępna w aplikacji.");
     const report = await api.skillsMcpSync(extra);
-    await qc.invalidateQueries({ queryKey: ["claude-discover"] });
+    await reload();
     return report;
   };
+  const onRefresh = async () => { await qc.fetchQuery({ queryKey: ["skills-hub", extra], queryFn: read, staleTime: 0 }); };
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
 
-  return <DcView template={template} logic={Component} props={{ skills, servers, onSync, go, toast, tr }} tr={tr} />;
+  return <DcView template={template} logic={Component} props={{ skills, servers, plugins: data?.plugins ?? [], error: error ? String(error) : "", onSync, onRefresh, onToggle, onAdd, onTest, onEditSource, go, toast, tr }} tr={tr} />;
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-manager-gate-start"
+description = "Enables the manager_gate_start command without any pre-configured scope."
+commands.allow = ["manager_gate_start"]
+
+[[permission]]
+identifier = "deny-manager-gate-start"
+description = "Denies the manager_gate_start command without any pre-configured scope."
+commands.deny = ["manager_gate_start"]

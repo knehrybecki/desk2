@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { McpPendingApproval } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { useT } from "@/state/prefs";
@@ -9,7 +9,22 @@ import { useToast } from "./ui/toast";
  * the local `desk` MCP server. Paired phones receive the exact same pending
  * request via `remote.rs` (`ListPermissions` / `AnswerPermission`).
  */
-export function McpApprovalBanner({ locked }: { locked: boolean }) {
+/** Banner box style: standalone it floats top right; `stacked` leaves placement to the column that holds it. */
+export function bannerStyle(stacked: boolean): CSSProperties {
+  return {
+    ...(stacked ? { pointerEvents: "auto" as const } : { position: "fixed" as const, top: 16, right: 16, zIndex: 80, width: "min(460px, calc(100vw - 32px))" }),
+    padding: "14px 16px",
+    borderRadius: 14,
+    background: "var(--elevated)",
+    border: "1px solid var(--amber)",
+    boxShadow: "var(--shadow-2xl)",
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+  };
+}
+
+export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean; stacked?: boolean }) {
   const t = useT();
   const toast = useToast();
   const [pending, setPending] = useState<McpPendingApproval[]>([]);
@@ -57,21 +72,7 @@ export function McpApprovalBanner({ locked }: { locked: boolean }) {
       className="approve-bar amber-glow live-border is-amber surface"
       role="alertdialog"
       aria-label={t("mcp.approvalAria")}
-      style={{
-        position: "fixed",
-        top: 16,
-        right: 16,
-        zIndex: 80,
-        width: "min(460px, calc(100vw - 32px))",
-        padding: "14px 16px",
-        borderRadius: 14,
-        background: "var(--elevated)",
-        border: "1px solid var(--amber)",
-        boxShadow: "var(--shadow-2xl)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-      }}
+      style={bannerStyle(stacked)}
     >
       <div className="between" style={{ gap: 8 }}>
         <span className="row section" style={{ gap: 8, minWidth: 0 }}>

@@ -1,9 +1,9 @@
-// @ts-nocheck -- logic ported from Workflow.dc.html (mockup runtime contract). The team view runs on real data from props
+// @ts-nocheck -- logic ported from Workflow.dc.html (mockup runtime contract). Both team and sub-agents views run on real data from props (routes/workflow.tsx, workflowModel.ts); preview fixtures remain restricted to browser preview.
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
-// (routes/workflow.tsx, workflowModel.ts); the sub-agents view is the mockup's own demo state: TODO(backend), no data source yet.
+import { mapAvatarState } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
-import { AGENTS, BUS_FILTERS, MODES, STATUS, STEP_KINDS, agentName, clock, graphLayout, inFilter, nodePath, nodeState, overallState, party } from "../workflowModel";
+import { AGENTS, BUS_FILTERS, MODES, STATUS, STEP_KINDS, agentName, buildRealSubagentSets, clock, graphLayout, inFilter, nodePath, nodeState, overallState, party } from "../workflowModel";
 
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SA_STATUS = {
@@ -459,12 +459,35 @@ class Component extends DCLogic {
   renderVals() {
     const go = this.props.go || (() => {});
     const s = this.state;
-    // Sub-agents mode view model
+    const preview = isBrowserPreview();
+    const layoutCfg = this.props.layout || {};
+    const act = this.props.actions || {};
+    const wf = this.props.workflow;
+    const saveOrchestration = async (patch, previewPatch, message) => {
+      try {
+        if (preview) this.setState(previewPatch);
+        else if (act.patchLayout) await act.patchLayout(patch);
+        else throw new Error(this.tr(nativePl["native.unavailable"]));
+        this.inform(message);
+      } catch (e) { this.inform(String(e)); }
+    };
+    // Sub-agents mode view model (real chat sub-agents / workflow nodes in Tauri)
     const isTeam = s.viewMode === 'team';
-    const isSub = isBrowserPreview() && s.viewMode === 'sub';
+    const realSets = preview ? null : buildRealSubagentSets(this.props.threads || [], wf, this.props.bus || [], this.props.projectName || '', this.props.projectPath);
+    const activeSets = preview ? s.saData : realSets;
     const saMeta = SA_AGENTS.find(a => a.id === s.saAgent) || SA_AGENTS[0];
-    const saSet = s.saData[s.saAgent];
+    const baseSaSet = activeSets[s.saAgent] || activeSets.claude;
+    const saSelected = (s.saData[s.saAgent] && s.saData[s.saAgent].selected) || baseSaSet.selected || 'root';
+    const saSet = preview ? baseSaSet : { ...baseSaSet, selected: saSelected };
+    const hasRealSubs = preview || saSet.subs.length > 0;
+    const isSub = s.viewMode === 'sub' && hasRealSubs;
+    const saAutoClose = preview ? s.saAutoClose : !!layoutCfg.autoCloseWorkers;
+    const saMaxPar = preview ? s.saMaxPar : (layoutCfg.nestLimit || 4);
+    const saAskApprove = false;
     const saLayout = subTreeLayout(saSet.root, saSet.subs);
+    const saDepthNote = saLayout.depthNote
+      ? { ...saLayout.depthNote, level: '2 / ' + saMaxPar, text: this.tr('Limit zagnieżdżenia: {n}', { n: saMaxPar }) }
+      : null;
     const topSubs = saSet.subs.filter(n => n.depth === 1);
     const nestedCount = saSet.subs.filter(n => n.depth > 1).length;
     const countSt = st => topSubs.filter(n => n.status === st).length;
@@ -475,26 +498,27 @@ class Component extends DCLogic {
     if (saStopped) saSummaryText += ' · ' + saStopped + ' zatrzymano';
     const saNestedNote = nestedCount ? '(+' + nestedCount + ' zagnieżdżony)' : '';
     const subTokSum = saSet.subs.reduce((acc, n) => acc + (n.tokensK || 0), 0);
-    const totalTokK = saSet.root.baseTokensK + subTokSum;
+    const totalTokK = saSet.root.baseTokensK === null ? null : saSet.root.baseTokensK + subTokSum;
+    const unknownMetrics = this.tr("Brak danych o czasie i tokenach");
     const saRootState = saRun ? 'running' : saFailed ? 'failed' : saStopped ? 'stopped' : saDone === topSubs.length ? 'done' : 'queued';
     const saOverall = SA_STATUS[saRootState];
     const saRoot = {
       ...saSet.root, ...saLayout.rootBox,
-      meta:saSet.root.model + ' · ' + fmtTokShort(totalTokK) + ' · ' + fmtSec(saSet.root.baseElapsed),
+      meta:saSet.root.model + ' · ' + (totalTokK === null ? unknownMetrics : fmtTokShort(totalTokK) + (saSet.root.baseElapsed === null ? '' : ' · ' + fmtSec(saSet.root.baseElapsed))),
       selected:saSet.selected === 'root',
       pick:() => this.setState(prev => ({saExpanded:false, saData:{...prev.saData, [prev.saAgent]:{...prev.saData[prev.saAgent], selected:'root'}}}))
     };
     const saNodes = saLayout.nodes.map(n => {
       const st = SA_STATUS[n.status] || SA_STATUS.queued;
       const isRunning = n.status === 'running';
-      const autoClosedBadge = n.depth === 1 && n.status === 'done' && s.saAutoClose && !n.worktree;
+      const autoClosedBadge = preview && n.depth === 1 && n.status === 'done' && saAutoClose && !n.worktree;
       return {
         ...n, ...saTypeFlags(n.type, 'is'),
         parentAv:saSet.root.av,
         statusColor:st.color, statusText:st.text, dotCls:st.pulse ? 'live-dot' : '',
         isRunning, autoClosedBadge,
         hasBadges:!!(n.readOnly || n.worktree || autoClosedBadge),
-        metricsLabel:n.status === 'queued' ? '— · 0 tok.' : fmtSec(n.elapsed) + ' · ' + fmtTokShort(n.tokensK),
+        metricsLabel:n.elapsed === null || n.tokensK === null ? unknownMetrics : n.status === 'queued' ? '— · 0 tok.' : fmtSec(n.elapsed) + ' · ' + fmtTokShort(n.tokensK),
         tileCls:n.depth === 2 ? 'sa-tile--sm' : '',
         tightCls:n.depth === 2 ? 'sa-pick--tight' : '',
         selected:saSet.selected === n.id,
@@ -516,8 +540,8 @@ class Component extends DCLogic {
       model:rawSel.model,
       statusColor:selSt.color, statusText:selSt.text, dotCls:selSt.pulse ? 'live-dot' : '',
       detailMetrics:pickedSub
-        ? (pickedSub.status === 'queued' ? '0 tok.' : fmtSec(pickedSub.elapsed) + ' · ' + fmtTokFull(pickedSub.tokensK))
-        : fmtSec(saSet.root.baseElapsed) + ' · ' + fmtTokFull(totalTokK),
+        ? (pickedSub.elapsed === null || pickedSub.tokensK === null ? unknownMetrics : pickedSub.status === 'queued' ? '0 tok.' : fmtSec(pickedSub.elapsed) + ' · ' + fmtTokFull(pickedSub.tokensK))
+        : totalTokK === null ? unknownMetrics : (saSet.root.baseElapsed === null ? '' : fmtSec(saSet.root.baseElapsed) + ' · ') + fmtTokFull(totalTokK),
       readOnly:pickedSub ? !!pickedSub.readOnly : false,
       worktree:pickedSub ? pickedSub.worktree : '',
       brief:rawSel.brief,
@@ -535,16 +559,20 @@ class Component extends DCLogic {
       termCls:s.saExpanded ? 'sa-term--full' : '',
       lines:shownLines
     };
-    const saCannotStop = pickedSub ? pickedSub.status !== 'running' : saRun === 0;
+    const saCannotStop = !preview ? saSet.source !== 'workflow' || !!pickedSub || saRun === 0 : pickedSub ? pickedSub.status !== 'running' : saRun === 0;
     const saStop = () => {
       if (saCannotStop) return;
+      if (!preview) {
+        if (wf && act.stop) act.stop();
+        return;
+      }
       const agentKey = s.saAgent;
       const targetIds = pickedSub ? [pickedSub.id] : saSet.subs.filter(n => n.status === 'running').map(n => n.id);
       const label = pickedSub ? pickedSub.type + ' · ' + pickedSub.task : saSet.root.title;
       this.setState(prev => {
         const cur = prev.saData[agentKey];
         const subs = cur.subs.map(n => targetIds.includes(n.id)
-          ? {...n, status:'stopped', currentTool:'', lines:n.lines.concat('[zatrzymano] Przerwano przez Adama. Zmiany w worktree zachowane.')}
+          ? {...n, status:'stopped', currentTool:'', lines:n.lines.concat('[zatrzymano] Przerwano na żądanie. Zmiany w worktree zachowane.')}
           : n);
         const targetLabel = pickedSub ? pickedSub.type : 'aktywnych sub-agentów';
         const bus = cur.bus.concat(makeSaMsg('Ty', targetLabel, 'adam', '', 'Zatrzymano przed zakończeniem.', 'handoff', 0));
@@ -567,9 +595,17 @@ class Component extends DCLogic {
         fromIsAv:!!m.fromAv, fromIsSub:!m.fromAv
       }));
     const saSend = () => {
-      if (!isBrowserPreview()) { this.inform(this.tr(nativePl["native.subagents"])); return; }
       const text = s.saDraft.trim();
       if (!text) return;
+      if (!isBrowserPreview()) {
+        if (saSet.source === 'workflow' && wf && act.busSend) {
+          this.setState({ saDraft:'', saBusFilter:0 });
+          act.busSend(text);
+        } else {
+          this.inform(this.tr('Brak aktywnego workflow do wysłania wiadomości.'));
+        }
+        return;
+      }
       const agentKey = s.saAgent, short = saMeta.short, av = saSet.root.av;
       this.setState(prev => {
         const cur = prev.saData[agentKey];
@@ -603,9 +639,7 @@ class Component extends DCLogic {
 
 
     // Team view: real workflow, bus and actions from props
-    const act = this.props.actions || {};
     const tr = (t, v) => this.tr(t, v);
-    const wf = this.props.workflow;
     const runState = this.props.runState || 'idle';
     const steps = wf ? wf.nodes : [];
     const edgesIn = wf ? wf.edges : [];
@@ -623,6 +657,7 @@ class Component extends DCLogic {
       const st = nodeState(n.status), status = look(st), decision = n.decisionId;
       return {
         ...n, ...layout.boxes[i], live:st === 'live', status, selected:i === selIdx,
+        avatarState:mapAvatarState({ status:st === 'live' ? 'running' : st === 'wait' ? 'waiting' : st === 'failed' || st === 'stopped' || st === 'rejected' ? 'error' : 'idle' }),
         index:String(i + 1).padStart(2, '0'), delay:i * 55, avatar:n.agent, name:agentName(n.agent),
         approval:st === 'wait' && !!decision, track:st === 'queued' ? 'var(--hairline-strong)' : status.color,
         className:st === 'live' ? 'cyan-glow live-border' : st === 'wait' ? 'amber-glow live-border is-amber' : st === 'done' ? 'node--done' : '',
@@ -644,7 +679,7 @@ class Component extends DCLogic {
       output:stateOf === 'done' || stateOf === 'failed' ? (current.summary || look(stateOf).text) :
         stateOf === 'live' ? tr('{task} w toku', { task:current.role }) : stateOf === 'wait' ? tr('Czekam na Twoją zgodę.') : look(stateOf).text,
       tone:stateOf === 'done' ? 't-emerald' : stateOf === 'live' ? 't-accent' : stateOf === 'wait' ? 't-amber' : stateOf === 'failed' || stateOf === 'stopped' || stateOf === 'rejected' ? 't-rose' : 'muted'
-    } : { agent:'claude', agentName:'', account:'', where:'', path:'', tags:[], command:'', output:'', tone:'muted', live:false, index:'', role:'', task:'', accountId:'', requireApproval:false };
+    } : { agent:'claude', agentName:'', account:'', where:'', path:'', tags:[], command:'', output:'', tone:'muted', live:false, avatarState:'idle', index:'', role:'', task:'', accountId:'', requireApproval:false };
     const terminal = () => { go('sesje'); if (!this.props.go) this.inform(tr('Terminal · {path}', { path:sel.path })); };
     const patch = p => current && act.patch && act.patch(current.id, p);
     const trees = nodes.filter(n => n.mode === 'worktree').map(n => ({
@@ -670,39 +705,44 @@ class Component extends DCLogic {
     const accountsOf = current ? [{ id:'', name:tr('Konto domyślne') }].concat((this.props.accounts || []).filter(a => a.agent === current.agent).map(a => ({ id:a.id, name:a.name }))) : [];
 
     return {
-      subUnavailable:!isBrowserPreview() && s.viewMode === 'sub', subEmpty:this.tr(nativePl["native.subagents"]), isTeam, isSub, modePickTeam, modePickSub,
-      saAgents:SA_AGENTS.map(a => ({id:a.id, label:a.label, active:s.saAgent === a.id, pick:() => this.setState({saAgent:a.id, saExpanded:false, saBusFilter:0})})),
+      subUnavailable:!preview && s.viewMode === 'sub' && !hasRealSubs,
+      subEmpty:this.tr(nativePl["native.subagents"]),
+      isTeam, isSub, modePickTeam, modePickSub,
+      saAgents:SA_AGENTS.map(a => ({id:a.id, label:preview ? a.label : a.full, active:s.saAgent === a.id, pick:() => this.setState({saAgent:a.id, saExpanded:false, saBusFilter:0})})),
       saRoot, saOverall, saSummaryText, saNestedNote,
-      saTokensTotal:fmtTokFull(totalTokK), saSavedTime:saSet.root.saved,
+      saTokensTotal:totalTokK === null ? unknownMetrics : fmtTokFull(totalTokK), saSavedTime:saSet.root.saved,
       saHeight:saLayout.height, saViewBox:'0 0 796 ' + saLayout.height,
-      saEdges:saLayout.edges, saNodes, saDepthNote:saLayout.depthNote,
+      saEdges:saLayout.edges, saNodes, saDepthNote,
       saSel, saExpandLabel:s.saExpanded ? 'Zwiń transkrypt' : 'Pokaż transkrypt',
       saToggleExpand:() => this.setState({saExpanded:!s.saExpanded}),
       saOpenSessions, saStop, saCannotStop,
-      saAutoClose:s.saAutoClose,
+      saAutoClose,
       saToggleAutoClose:() => {
-        const next = !s.saAutoClose;
-        this.setState({saAutoClose:next});
-        this.inform('Automatyczne zamykanie skończonych: ' + (next ? 'włączone' : 'wyłączone'));
+        const next = !saAutoClose;
+        return saveOrchestration({autoCloseWorkers:next}, {saAutoClose:next}, 'Automatyczne zamykanie skończonych: ' + (next ? 'włączone' : 'wyłączone'));
       },
-      saMaxPar:s.saMaxPar, saMinMax:s.saMaxPar <= 1, saMaxMax:s.saMaxPar >= 8,
-      saDecMax:() => { const v = Math.max(1, s.saMaxPar - 1); this.setState({saMaxPar:v}); this.inform('Maks. równolegle: ' + v); },
-      saIncMax:() => { const v = Math.min(8, s.saMaxPar + 1); this.setState({saMaxPar:v}); this.inform('Maks. równolegle: ' + v); },
-      saAskApprove:s.saAskApprove,
-      saToggleAskApprove:() => {
-        const next = !s.saAskApprove;
-        this.setState({saAskApprove:next});
-        this.inform('Pytanie koordynatora o zgodę: ' + (next ? 'włączone' : 'wyłączone'));
+      saMaxPar, saMinMax:saMaxPar <= 1, saMaxMax:saMaxPar >= 8,
+      saDecMax:() => {
+        const v = Math.max(1, saMaxPar - 1);
+        return saveOrchestration({nestLimit:v}, {saMaxPar:v}, 'Limit zagnieżdżenia Desk MCP: ' + v);
       },
+      saIncMax:() => {
+        const v = Math.min(8, saMaxPar + 1);
+        return saveOrchestration({nestLimit:v}, {saMaxPar:v}, 'Limit zagnieżdżenia Desk MCP: ' + v);
+      },
+      saAskApprove, saAskApproveDisabled:true,
+      saToggleAskApprove:() => this.inform(this.tr('Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.')),
       saBusTitle:'Przekazania · ' + saMeta.full,
       saBusStatus,
       saBusFilters:['Wszystko','Zlecenia','Wyniki'].map((name,i) => ({name, active:s.saBusFilter === i, pick:() => this.setState({saBusFilter:i})})),
       saBusMessages, saBusEmpty:!saBusMessages.length,
-      saDraft:s.saDraft, saNoDraft:!s.saDraft.trim(),
+      saDraft:s.saDraft, saNoDraft:!s.saDraft.trim() || (!preview && saSet.source !== 'workflow'),
       saTypeDraft:e => this.setState({saDraft:e.target.value}),
       saSendKey:e => { if (e.key === 'Enter' && !e.isComposing) saSend(); },
       saSend, saPlaceholder:'Napisz do ' + saMeta.short + '…',
       plans:(this.props.plans || []).map(p => ({ id:p.id, name:p.name })), plan:wf ? wf.id : '',
+      workflowBudget:wf?.tokenBudget || '', workflowTokens:(wf?.nodes || []).reduce((n,x) => n + (x.usedTokens || 0), 0),
+      setWorkflowBudget:e => act.budget && act.budget(Math.max(0, Math.floor(Number(e.target.value) || 0))),
       projectName:this.props.projectName || '',
       overall:look(phase), running:live, editing:s.editing, viewing:!s.editing, menu:s.menu,
       pickPlan:e => { this.setState({ selected:'', editing:false, menu:false }); act.pick && act.pick(e.target.value); },
@@ -714,10 +754,13 @@ class Component extends DCLogic {
       toggleMenu:() => this.setState({ menu:!s.menu }),
       kinds:STEP_KINDS.map((name, i) => ({ name:tr(name), add:() => { this.setState({ menu:false }); act.addStep && act.addStep(i).then(id => id && this.setState({ selected:id })); } })),
       completed, total:steps.length, nodes, edges:layout.edges, planeHeight:layout.height, viewBox:'0 0 768 ' + layout.height,
-      sel, terminal, cannotStop:!live && !waitingNode,
+      sel: {...sel, model:current?.model || "", effort:current?.effort || "", tokenBudget:current?.tokenBudget || "", routeReason:current?.routeReason || ""}, terminal, cannotStop:!live && !waitingNode,
       stop:() => { act.stop && act.stop(); this.inform(tr('Zatrzymano workflow')); },
-      agents:AGENTS, accounts:accountsOf,
-      setAgent:e => patch({ agent:e.target.value, accountId:'' }),
+      agents:[...AGENTS, ...(this.props.apiAgents ?? [])], accounts:accountsOf,
+      setModel:e => patch({ model:e.target.value }),
+      setEffort:e => patch({ effort:e.target.value }),
+      setBudget:e => patch({ tokenBudget: Math.max(0, Math.floor(Number(e.target.value) || 0)) }),
+      setAgent:e => patch({ agent:e.target.value, accountId:'', ...(e.target.value.startsWith('api:') ? { mode:'read-only' } : {}) }),
       setAccount:e => patch({ accountId:e.target.value }), toggleApproval:() => current && patch({ requireApproval:!current.requireApproval }),
       setRole:e => patch({ role:e.target.value }), setTask:e => patch({ task:e.target.value }),
       targets:MODES.map(m => ({ name:tr(m.name), active:current && current.mode === m.id, pick:() => patch({ mode:m.id }) })),

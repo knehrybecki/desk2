@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate, type Lang, type MessageKey } from "@/i18n";
 import { makeTr } from "@/i18n/tpl";
@@ -19,6 +20,7 @@ import { NativeStartContent } from "@/routes/start";
 import { NewsDialog } from "@/components/dialogs";
 import { Rail } from "@/components/Rail";
 const state = vi.hoisted(() => ({ lang: "pl" as Lang }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout: {lastSeenVersion: ""}, updateLayout: vi.fn() }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/state/prefs", () => ({
   useT: () => (key: MessageKey, vars?: Record<string, string | number>) => translate(state.lang, key, vars),
@@ -40,11 +42,18 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|oauth-fix|21:38/);
     expect(html.match(/<section /g)).toHaveLength(7);
   });
+  it("greets the saved owner name and shows no name when none was saved", () => {
+    state.lang = lang;
+    expect(renderToStaticMarkup(<NativeStartContent ownerName="Zofia" onNewProject={vi.fn()} />)).toMatch(/<h1[^>]*>[^<]+, Zofia<\/h1>/);
+    expect(renderToStaticMarkup(<NativeStartContent onNewProject={vi.fn()} />)).not.toMatch(/<h1[^>]*>[^<]*,/);
+  });
   it("does not announce fictional news or unread events", () => {
     state.lang = lang;
-    const news = renderToStaticMarkup(<NewsDialog onClose={vi.fn()} onShow={vi.fn()} />);
-    expect(news).toContain(copy["native.news"]);
-    expect(news).not.toContain("news-item");
+    const qc = new QueryClient();
+    qc.setQueryData(["changelog-text"], "## [2.0.0] - 2026-12-20\n### Fixed\n- Fixture real release");
+    const news = renderToStaticMarkup(<QueryClientProvider client={qc}><NewsDialog onClose={vi.fn()} onShow={vi.fn()} /></QueryClientProvider>);
+    expect(news).toContain("Fixture real release");
+    expect(news).not.toContain(translate(lang, "news.1.title"));
     const rail = renderToStaticMarkup(<Rail active="start" go={vi.fn()} onSearch={vi.fn()} onNews={vi.fn()} onLock={vi.fn()} onDrop={vi.fn()} onKawa={vi.fn()} kawaLevel={0} listening={false} onToggleListen={vi.fn()} />);
     expect(rail).not.toMatch(/3 \/ 8|3\/8|74%|class="pip"/);
   });
@@ -53,7 +62,8 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
     const html = render(remoteTemplate, logic, lang);
     expect(logic.state.machines).toEqual([]);
     expect(html).toContain(copy["native.remote"]);
-    expect(html).not.toMatch(/acme-crm|iPhone 17|Pixel 10|gpu-box|desk.mm.local/);
+    expect(html).toContain("Nie ma zapisanych hostów.");
+    expect(html).not.toMatch(/acme-crm|iPhone 17|Pixel 10|gpu-box|desk.mm.local|Slack|Telegram/);
     logic.setState({host: "example.test", user: "test"});
     logic.addHost();
     expect(logic.state.machines).toEqual([]);

@@ -77,6 +77,23 @@ pub struct WorkflowNode {
     pub role: String,
     pub agent: String,
     pub account_id: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+    #[serde(default)]
+    pub token_budget: u64,
+    #[serde(default, skip_deserializing)]
+    pub used_tokens: u64,
+    #[serde(default, skip_deserializing)]
+    pub route_reason: String,
+    /// Desk may move this step to another agent on a usage limit or a stall.
+    #[serde(default)]
+    pub handover: bool,
+    /// Review step: id of the step it reviews. It runs on another provider than that step
+    /// and sends gaps back to it.
+    #[serde(default)]
+    pub reviews: String,
     pub mode: NodeMode,
     pub require_approval: bool,
     /// Issued by the engine only while waiting. Never accept a token from a saved graph.
@@ -107,6 +124,9 @@ pub struct Workflow {
     pub edges: Vec<Edge>,
     /// Project the workflow runs in; a path only, never read here.
     pub project_path: String,
+    /// Shared by all steps of one run, including fallback attempts.
+    #[serde(default)]
+    pub token_budget: u64,
 }
 
 /// What a bus message is about.
@@ -148,6 +168,9 @@ pub fn validate(workflow: &Workflow) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let mut ids = HashSet::new();
     for node in &workflow.nodes {
+        if let Err(e) = crate::router::validate_choice(&node.agent, &node.model, &node.effort) {
+            errors.push(format!("{}: {e}", node.id));
+        }
         if !ids.insert(node.id.as_str()) {
             errors.push(format!("duplicate node id: {}", node.id));
         }
@@ -474,6 +497,7 @@ mod tests {
 
     fn node(id: &str, status: NodeStatus) -> WorkflowNode {
         WorkflowNode {
+            model: String::new(), effort: String::new(), token_budget: 0, used_tokens: 0, route_reason: String::new(), handover: false, reviews: String::new(),
             id: id.to_string(),
             role: format!("role {id}"),
             agent: "claude".to_string(),
@@ -496,6 +520,7 @@ mod tests {
 
     fn workflow(nodes: Vec<WorkflowNode>, edges: Vec<Edge>) -> Workflow {
         Workflow {
+            token_budget: 0,
             id: "wf1".to_string(),
             name: "Test workflow".to_string(),
             nodes,

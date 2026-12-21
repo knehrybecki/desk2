@@ -45,6 +45,8 @@
 .se .se-state[data-status=working] svg{color:var(--amber);animation:se-spin 1.1s linear infinite}
 .se .se-state[data-status=idle] svg{color:var(--emerald)}
 .se .se-state[data-status=waiting] svg{color:var(--amber);fill:currentColor}
+.se .se-state[data-status=finished] svg{color:var(--emerald)}
+.se .se-state[data-status=error] svg{color:var(--rose);fill:currentColor}
 @keyframes se-spin{to{transform:rotate(360deg)}}
 .se .se-side-foot{flex:none;padding:10px 14px 13px;border-top:1px solid var(--hairline)}
 .se .se-side-foot button{width:100%;font-size:13px;font-weight:500;color:var(--fg);gap:8px}
@@ -190,6 +192,22 @@
 .se .menu button{padding:8px 9px;min-height:32px;gap:7px;flex:none;font-size:13px}
 .se .menu button:hover{background:var(--elevated-2)}
 .se .menu .danger{color:var(--rose)}
+.se-ctx-layer{position:fixed;z-index:90}
+.se-ctx-layer .menu,.se-ctx-menu{position:relative;width:248px;max-height:calc(100vh - 16px);overflow:auto}
+.se-ctx-sub{position:relative}
+.se-ctx-sub > .menu{position:absolute;left:calc(100% - 4px);top:0;z-index:91}
+.se-ctx-dialog{width:min(420px,92vw);display:flex;flex-direction:column;gap:14px;padding:20px;background:var(--elevated)}
+.se-ctx-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
+.se-ctx-swatch{width:22px;height:22px;border-radius:999px;border:2px solid transparent}
+.se-ctx-swatch[aria-pressed=true]{border-color:var(--fg);box-shadow:0 0 0 2px var(--elevated)}
+.se .se-more{flex:none;width:24px;height:24px;color:var(--fg);opacity:1}
+.se .se-more svg,.se .se-more svg:not(.chat-tile svg){width:16px;height:16px}
+.se .se-proj,.se .se-item-row,.se .se-mini-row,.se .se-work-row{display:flex;align-items:center;gap:2px;min-width:0}
+.se .se-proj .se-project,.se .se-item-row .se-item,.se .se-mini-row .mini,.se .se-work-row .se-work{width:auto;flex:1;min-width:0}
+.se .se-proj[data-unread=true] .se-project,.se .se-item[data-unread=true] .se-task{font-weight:700}
+.se .se-flag{font-size:10px;color:var(--fg-muted);flex:none}
+.se .se-item[data-slept=true]{opacity:.72}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .se .se-modal{align-items:center;padding:16px 0}
 .se .se-modal .dialog{max-height:100%;gap:17px;padding:22px;background:var(--elevated)}
 .se .se-modal .field{font-size:13px;background:var(--rail);height:38px}
@@ -204,6 +222,25 @@
 .se button.switch[aria-checked=true]::after{background:var(--accent);box-shadow:none}
 .se .se-confirm button.btn-primary{color:var(--rose);background:var(--diff-remove-bg);border:1px solid var(--rose)}
 .se .se-toast{position:absolute;z-index:75;right:16px;bottom:30px;max-width:90%;padding:9px 12px;overflow-wrap:anywhere;box-shadow:var(--shadow-window);display:flex}
+.lens-host{position:relative;height:100%;width:100%;min-height:0}
+.lens-panel{position:absolute;inset:0;z-index:4;display:flex;flex-direction:column;background:var(--terminal-bg,var(--background));color:var(--terminal-fg,var(--fg));overflow:hidden}
+.lens-bar{display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid var(--hairline);flex:none}
+.lens-bar strong{font-size:12px}
+.lens-badges{display:flex;flex-wrap:wrap;gap:4px;min-width:0;flex:1}
+.lens-badge{font:11px/16px var(--font-mono);padding:0 6px;border-radius:6px;border:1px solid var(--hairline);color:var(--fg-muted)}
+.lens-badge[data-tone=success]{color:var(--emerald)}
+.lens-badge[data-tone=warning]{color:var(--amber,var(--fg))}
+.lens-badge[data-tone=error]{color:var(--rose)}
+.lens-raw,.lens-close{border:1px solid var(--hairline-strong);background:transparent;color:var(--fg);border-radius:6px;padding:2px 8px;cursor:pointer;font-size:11px}
+.lens-table-wrap,.lens-raw-text,.lens-tree{flex:1;overflow:auto;margin:0;padding:8px}
+.lens-table{width:100%;border-collapse:collapse;font:12px/18px var(--font-mono)}
+.lens-table th,.lens-table td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--hairline);vertical-align:top}
+.lens-tree{list-style:none;font:12px/18px var(--font-mono)}
+.lens-tree ul{list-style:none;padding-left:14px;margin:0}
+.lens-tree-detail{margin-left:8px;color:var(--fg-muted)}
+.lens-tree li[data-tone=success] .lens-tree-label{color:var(--emerald)}
+.lens-tree li[data-tone=error] .lens-tree-label{color:var(--rose)}
+.lens-raw-text{white-space:pre-wrap;font:12px/18px var(--font-mono)}
 @container deskSessions (max-width:1110px){
   .se .se-tools{gap:4px}
   .se .se-tools .se-key{display:none}

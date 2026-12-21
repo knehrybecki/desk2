@@ -83,7 +83,7 @@ export function ApprovalBanner({
           },
         ]}
       >
-        <Avatar id="claude" size="xs" />
+        <Avatar id="claude" size="xs" waitingForApproval />
         <View style={styles.main}>
           <Text
             style={[styles.title, { color: theme.fg, fontFamily: FONTS.sans }]}

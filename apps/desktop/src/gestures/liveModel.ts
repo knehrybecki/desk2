@@ -1,4 +1,4 @@
-// Pure rules for running the gesture engine live on the Głos screen (no DOM, no MediaPipe).
+// Pure rules for the app-wide gesture engine (no DOM, no MediaPipe).
 import type { MessageKey } from "@/i18n";
 import { parseCommand } from "./commands";
 import type { Point } from "./shared";
@@ -17,9 +17,9 @@ export function classifyCameraError(error: unknown): CameraStatus {
   return "error";
 }
 
-/** The engine (camera + models) runs only in Nasłuch and Tryb desk, never while the window is hidden or Desk is locked. */
-export const cameraWanted = (uiMode: number, hidden: boolean, locked = false): boolean =>
-  uiMode !== UI_MODE.mac && !hidden && !locked;
+/** Hiding a window is not screen sleep. Native sleep/lock signals pause capture explicitly. */
+export const cameraWanted = (uiMode: number, _hidden: boolean, locked = false, sleeping = false): boolean =>
+  (uiMode === UI_MODE.listen || uiMode === UI_MODE.desk) && !locked && !sleeping;
 
 export const GLOS_MODE_KEY = "desk2.glos.mode";
 

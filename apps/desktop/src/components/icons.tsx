@@ -38,6 +38,7 @@ export const IconWorkflow = (p: P) => (
   <Svg {...p}><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="12" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="M8.5 6h3a3 3 0 0 1 3 3v.5M8.5 18h3a3 3 0 0 0 3-3v-.5" /></Svg>
 );
 export const IconBolt = (p: P) => <Svg {...p}><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" /></Svg>;
+export const IconBot = (p: P) => <Svg {...p}><rect x="4" y="7" width="16" height="14" rx="4" /><path d="M12 3v4M2 12v4M22 12v4M8 16h8" /><circle cx="8" cy="12" r=".5" /><circle cx="16" cy="12" r=".5" /></Svg>;
 export const IconBell = (p: P) => (
   <Svg {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></Svg>
 );

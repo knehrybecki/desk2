@@ -29,6 +29,7 @@ struct Shared {
 
 struct Session {
     info: SessionInfo,
+    file_panel_base: Option<String>,
     /// Taken (closing the pseudo console) when the process exits: on Windows
     /// the output pipe only ends then.
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
@@ -84,6 +85,10 @@ impl Native {
         self.sessions.lock().unwrap().contains_key(slug)
     }
 
+    pub fn file_panel_base(&self, slug: &str) -> Option<String> {
+        self.sessions.lock().unwrap().get(slug)?.file_panel_base.clone()
+    }
+
     /// Start `argv` in `cwd` as session `slug`.
     #[allow(clippy::too_many_arguments)]
     pub fn start(
@@ -112,11 +117,13 @@ impl Native {
         for (k, v) in env {
             cmd.env(k, v);
         }
+        let file_panel_base = crate::file_panel::Baseline::capture(cwd);
         let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave);
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let session = Arc::new(Session {
+            file_panel_base,
             info: SessionInfo {
                 slug: slug.to_string(),
                 path: cwd.display().to_string(),
@@ -235,6 +242,20 @@ impl Native {
         sh.sinks.insert(id, sink);
         self.viewers.lock().unwrap().insert(id, slug.to_string());
         Ok(id)
+    }
+
+    /// Recent output kept for a tile, used when a background tab is shown again.
+    pub fn capture_restore(&self, slug: &str) -> Result<crate::tmux::PaneRestore, String> {
+        let s = self.session(slug)?;
+        let sh = s.shared.lock().unwrap();
+        Ok(crate::tmux::PaneRestore {
+            ansi: String::from_utf8_lossy(&sh.scrollback).into_owned(),
+            cursor_x: 0,
+            cursor_y: 0,
+            cols: 80,
+            rows: 24,
+            alternate: false,
+        })
     }
 
     /// Close a tile; the session keeps running.

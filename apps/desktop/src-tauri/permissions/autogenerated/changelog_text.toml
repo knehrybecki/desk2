@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-changelog-text"
+description = "Enables the changelog_text command without any pre-configured scope."
+commands.allow = ["changelog_text"]
+
+[[permission]]
+identifier = "deny-changelog-text"
+description = "Denies the changelog_text command without any pre-configured scope."
+commands.deny = ["changelog_text"]

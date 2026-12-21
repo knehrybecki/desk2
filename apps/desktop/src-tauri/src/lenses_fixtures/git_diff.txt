@@ -1,0 +1,8 @@
+diff --git a/readme.txt b/readme.txt
+index fbbee86..7819bf7 100644
+--- a/readme.txt
++++ b/readme.txt
+@@ -1,2 +1,2 @@
+ alpha
+-beta
++gamma

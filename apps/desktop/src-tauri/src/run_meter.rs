@@ -1,0 +1,107 @@
+//! Bounded NDJSON accounting for headless CLI runs. Usage is reported, not inferred cost.
+use serde_json::Value;
+
+#[derive(Default)]
+pub struct Meter {
+    pub text: String, pub tokens: u64, pub reported: bool, pub error: Option<String>,
+    messages: std::collections::BTreeMap<String, u64>,
+    chars: u64,
+}
+impl Meter {
+    pub fn line(&mut self, line: &str) {
+        self.chars = self.chars.saturating_add(line.chars().count() as u64);
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            self.append(line); self.append("\n");
+            return;
+        };
+        let usage = v.get("usage").or_else(|| v.pointer("/message/usage")).or_else(|| v.get("stats")).or_else(|| v.pointer("/result/usage")).or_else(|| v.pointer("/part/tokens"));
+        if let Some(u) = usage {
+            let input = u.get("input_tokens").or_else(|| u.get("inputTokens")).and_then(Value::as_u64).unwrap_or(0);
+            let output = u.get("output_tokens").or_else(|| u.get("outputTokens")).and_then(Value::as_u64).unwrap_or(0);
+            let total = u.get("total_tokens").or_else(|| u.get("totalTokens")).and_then(Value::as_u64)
+                .unwrap_or(input.saturating_add(output));
+            if total > 0 {
+                if let Some(id) = v.pointer("/message/id").and_then(Value::as_str) {
+                    let value = self.messages.entry(id.into()).or_default();
+                    *value = (*value).max(total);
+                    let all = self.messages.values().fold(0u64, |sum, n| sum.saturating_add(*n));
+                    self.tokens = self.tokens.max(all);
+                } else { self.tokens = self.tokens.max(total); }
+                self.reported = true;
+            }
+        }
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(kind, "error" | "turn.failed") || v.get("is_error").and_then(Value::as_bool) == Some(true) {
+            self.error = Some(v.get("error").and_then(Value::as_str)
+                .or_else(|| v.pointer("/error/message").and_then(Value::as_str))
+                .or_else(|| v.pointer("/error/data/message").and_then(Value::as_str))
+                .or_else(|| v.get("message").and_then(Value::as_str))
+                .or_else(|| v.get("result").and_then(Value::as_str)).unwrap_or("Błąd agenta").into());
+        }
+        if kind == "assistant" {
+            if let Some(content) = v.pointer("/message/content").and_then(Value::as_array) {
+                for block in content { if let Some(t) = block.get("text").and_then(Value::as_str) { self.append(t); } }
+            }
+        } else if kind == "item.completed" && v.pointer("/item/type").and_then(Value::as_str) == Some("agent_message") {
+            if let Some(t) = v.pointer("/item/text").and_then(Value::as_str) { self.append(t); }
+        } else if matches!(kind, "message" | "text" | "text_delta") {
+            if let Some(t) = v.get("content").or_else(|| v.get("text")).or_else(|| v.pointer("/part/text")).and_then(Value::as_str) { self.append(t); }
+        } else if self.text.is_empty() {
+            if let Some(t) = v.get("result").or_else(|| v.get("response")).and_then(Value::as_str) { self.append(t); }
+        }
+    }
+    /// CLI usage wins; without it the explicitly labelled fallback is a text estimate.
+    pub fn accounted(&self, input: u64) -> u64 {
+        if self.reported { self.tokens } else { input.saturating_add(self.chars.div_ceil(4)) }
+    }
+    fn append(&mut self, text: &str) {
+        let remain = (64 * 1024usize).saturating_sub(self.text.len());
+        self.text.push_str(&text[..text.floor_char_boundary(text.len().min(remain))]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn usage_stops_at_reported_limit_and_text_is_not_an_error() {
+        let mut m = Meter::default();
+        m.line(r#"{"type":"assistant","message":{"content":[{"text":"HTTP 429 is an example"}],"usage":{"input_tokens":80,"output_tokens":20}}}"#);
+        assert_eq!(m.tokens, 100); assert_eq!(m.accounted(10), 100); assert!(m.error.is_none());
+        m.line(r#"{"type":"error","error":{"message":"quota exhausted"}}"#);
+        assert_eq!(m.error.as_deref(), Some("quota exhausted"));
+    }
+    #[test]
+    fn opencode_error_event_is_read_and_limits_are_recognised() {
+        // Shape captured from a real `opencode run --format json` (ids and URL removed).
+        let mut m = Meter::default();
+        m.line(r#"{"type":"error","timestamp":1,"sessionID":"ses_x","error":{"name":"APIError","data":{"message":"Cannot connect to API","isRetryable":true,"metadata":{"url":"http://host/v1"}}}}"#);
+        assert_eq!(m.error.as_deref(), Some("Cannot connect to API"));
+        let mut m = Meter::default();
+        m.line(r#"{"type":"error","sessionID":"ses_x","error":{"name":"APIError","data":{"message":"429 usage limit reached"}}}"#);
+        assert!(crate::router::is_limit_error(m.error.as_deref().unwrap()));
+    }
+    #[test]
+    fn codex_usage_and_final_text_are_read_once() {
+        let mut m = Meter::default();
+        m.line(r#"{"type":"item.completed","item":{"type":"agent_message","text":"done"}}"#);
+        m.line(r#"{"type":"turn.completed","usage":{"input_tokens":200,"output_tokens":40}}"#);
+        m.line(r#"{"type":"turn.completed","usage":{"input_tokens":200,"output_tokens":40}}"#);
+        assert_eq!(m.tokens, 240); assert_eq!(m.text, "done");
+    }
+    #[test]
+    fn model_calls_are_summed_but_repeated_messages_and_result_are_not_doubled() {
+        let mut m = Meter::default();
+        for id in ["a", "a", "b"] {
+            m.line(&serde_json::json!({"type":"assistant","message":{"id":id,"usage":{"input_tokens":80,"output_tokens":20}}}).to_string());
+        }
+        assert_eq!(m.tokens, 200);
+        m.line(r#"{"type":"result","usage":{"input_tokens":160,"output_tokens":40}}"#);
+        assert_eq!(m.accounted(10), 200);
+    }
+    #[test]
+    fn no_usage_is_labelled_estimate_and_text_storage_is_bounded() {
+        let mut m = Meter::default(); m.line(&"a".repeat(100_000));
+        assert!(!m.reported); assert_eq!(m.accounted(10), 25_010); assert_eq!(m.text.len(), 64 * 1024);
+    }
+}

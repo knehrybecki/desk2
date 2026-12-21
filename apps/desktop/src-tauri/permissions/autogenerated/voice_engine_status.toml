@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-engine-status"
+description = "Enables the voice_engine_status command without any pre-configured scope."
+commands.allow = ["voice_engine_status"]
+
+[[permission]]
+identifier = "deny-voice-engine-status"
+description = "Denies the voice_engine_status command without any pre-configured scope."
+commands.deny = ["voice_engine_status"]

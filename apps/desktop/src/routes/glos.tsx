@@ -1,26 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/api";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { usePrefs, useT } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
-import { useDeskLocked } from "@/components/lockContext";
 import { useCall } from "@/state/call";
-import { newSimulatedCall } from "@/lib/callModel";
+import { useDeskLocked } from "@/components/lockContext";
+import { agentCalls, defaultCallRules, type CallRules, type CallStatus } from "@/lib/agentCalls";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
 import { cycleCoffee, triggerDeskLock } from "@/gestures/deskActions";
-import { LiveGestures } from "@/gestures/live";
 import { useScreenLive } from "@/state/live";
-import type { CameraStatus } from "@/gestures/liveModel";
-import type { VoiceModelStatus, VoiceStartOptions } from "@desk2/protocol";
+import { useGestures } from "@/state/gestures";
+import type { VoiceEvents, VoiceLiveEngineStatus, VoiceModelStatus, VoiceStartOptions } from "@desk2/protocol";
+import { TranscriptionPanel } from "@/components/TranscriptionPanel";
 import { Component } from "./dc/glos.logic";
 import template from "./dc/glos.tpl.html?raw";
+import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
+import { useWake, WakeControls } from "@/state/wake";
+import { WAKE_TEXT } from "@/lib/wakeText";
+import { voiceEngineView } from "@/lib/voiceEngine";
 
 const GLOS_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
-  if (k.startsWith("glos.") || k.startsWith("common.")) GLOS_KEY_OF.set(v, k);
+  if (k.startsWith("glos.") || k.startsWith("common.") || k.startsWith("agentCalls.")) GLOS_KEY_OF.set(v, k);
 }
+
+type VoiceTrialPhase = "idle" | "starting" | "listening";
+interface VoiceTrial {
+  captureId?: number;
+  active: boolean;
+  cancel(): void;
+}
+// A permission prompt can outlive a route. Do not start a second trial until the first is released.
+let activeNativeTrial: VoiceTrial | null = null;
 
 /** Głos, gesty i połączenia (Glos.dc.html) wired to voice_*, voice://*, coffeeSet, and lockDesk. */
 export function GlosView() {
@@ -34,10 +50,42 @@ export function GlosView() {
   const [voiceFinal, setVoiceFinal] = useState<{ seq: number; text: string } | null>(null);
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
-  const [camera, setCamera] = useState<CameraStatus>("off");
-  const [liveHands, setLiveHands] = useState(0);
-  const [gestureMode, setGestureMode] = useState<{ seq: number; mode: number } | null>(null);
+  const { live, camera, hands: liveHands, mode: gestureMode } = useGestures();
+  const [transcriptionHost, setTranscriptionHost] = useState<Element | null>(null);
   const { engine: callEngine, state: callState } = useCall();
+  const [cloudLive, setCloudLive] = useState(false);
+  const cloudEngineRef = useRef<VoiceLiveEngineStatus["active"]>("local");
+  const locked = useDeskLocked();
+  const wake = useWake();
+  const native = isTauriRuntime();
+  const [voiceTrialPhase, setVoiceTrialPhase] = useState<VoiceTrialPhase>("idle");
+  const trial = useRef<VoiceTrial | null>(null);
+  const trialMounted = useRef(false);
+  const trialErrorId = useRef<number | null>(null);
+  const voiceTrialDisabled = Boolean(wake?.state.enabled) || locked || voiceSpeaking || callState.phase === "active"
+    || callState.phase === "ringing" || cloudLive || screenLive.state.phase !== "idle" || screenLive.fnHold;
+  useEffect(() => {
+    trialMounted.current = true;
+    return () => {
+      trialMounted.current = false;
+      trial.current?.cancel();
+    };
+  }, []);
+  useEffect(() => {
+    if (voiceTrialDisabled) trial.current?.cancel();
+  }, [voiceTrialDisabled]);
+  const { data: callStatus } = useQuery({ queryKey: ["agent-calls"], queryFn: agentCalls.status, refetchInterval: 5000 });
+  const callQueue = useRef(Promise.resolve());
+  const saveCallRules = useCallback((patch: Partial<CallRules>) => {
+    const current = qc.getQueryData<CallStatus>(["agent-calls"]);
+    const rules = { ...(current?.rules ?? defaultCallRules()), ...patch };
+    qc.setQueryData(["agent-calls"], { ...current, rules });
+    callQueue.current = callQueue.current.catch(() => {}).then(() => agentCalls.save(rules)).catch((e) => {
+      toast(t("toast.failed", {e: String(e)}));
+      void qc.invalidateQueries({queryKey:["agent-calls"]});
+    });
+  }, [qc,toast,t]);
+
 
   const tr = useCallback(
     (text: string): string => {
@@ -51,6 +99,11 @@ export function GlosView() {
   const { data: voiceStatus = null } = useQuery<VoiceModelStatus>({
     queryKey: ["voice-models"],
     queryFn: () => api.voiceModelStatus(),
+    refetchInterval: 2500,
+  });
+  const { data: engineStatus = null } = useQuery<VoiceLiveEngineStatus>({
+    queryKey: ["voice-engine"],
+    queryFn: () => api.voiceEngineStatus(),
   });
 
   useEffect(() => {
@@ -70,9 +123,11 @@ export function GlosView() {
         if (alive) setVoiceLevel(ev.level);
       }),
     );
+    const ownTranscript = (ev: { owner?: string | null; captureId?: number }) =>
+      !native || (ev.owner == null && ev.captureId !== undefined && trial.current?.active && trial.current.captureId === ev.captureId);
     track(
       api.onVoicePartial((ev) => {
-        if (!alive) return;
+        if (!alive || !ownTranscript(ev)) return;
         seqRef.current += 1;
         setVoicePartial({ seq: seqRef.current, text: ev.text });
       }),
@@ -80,8 +135,42 @@ export function GlosView() {
     track(
       api.onVoiceFinal((ev) => {
         if (!alive) return;
+        if (ev.owner === "call" && ev.holdId == null && cloudEngineRef.current === "claude" && ev.text.trim()) {
+          void api.voiceLiveText(ev.text).catch((e) => toast(t("toast.failed", { e: String(e) })));
+          return;
+        }
+        if (!ownTranscript(ev)) return;
         seqRef.current += 1;
         setVoiceFinal({ seq: seqRef.current, text: ev.text });
+        if (native) trial.current?.cancel();
+      }),
+    );
+    if (native) track(listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => {
+      if (!alive || payload.owner != null || payload.captureId === undefined
+        || payload.captureId !== trialErrorId.current) return;
+      trial.current?.cancel();
+      toast(t("toast.failed", { e: payload.message }));
+    }));
+    track(
+      api.onVoiceLive((ev) => {
+        if (!alive) return;
+        if (ev.kind === "fallback") {
+          cloudEngineRef.current = "local";
+          setCloudLive(false);
+          toast(t("glos.engineFallback"));
+          void callEngine.startLive({
+            id: `live-${Date.now()}`,
+            agent: "claude",
+            title: t("glos.tabLive"),
+            subtitle: t("call.sub"),
+            reason: "",
+          });
+        }
+        if (ev.kind === "stop") {
+          cloudEngineRef.current = "local";
+          setCloudLive(false);
+        }
+        void qc.invalidateQueries({ queryKey: ["voice-engine"] });
       }),
     );
     track(
@@ -126,18 +215,66 @@ export function GlosView() {
       alive = false;
       for (const off of unlisteners) off();
     };
-  }, [qc, t, toast, tr]);
+  }, [native, qc, t, toast, tr, callEngine]);
 
   const actions = useMemo(
     () => ({
       startVoice: async (opts?: VoiceStartOptions) => {
+        if (!native) {
+          try { await api.voiceStart(opts); }
+          catch (e) { toast(t("toast.failed", { e: String(e) })); }
+          return;
+        }
+        if (voiceTrialDisabled || activeNativeTrial) return;
+        let invoked = false;
+        let off: (() => void) | null = null;
+        const finish = () => {
+          off?.();
+          off = null;
+          if (activeNativeTrial === current) activeNativeTrial = null;
+          if (trial.current !== current) return;
+          trial.current = null;
+          if (trialMounted.current) setVoiceTrialPhase("idle");
+        };
+        const current: VoiceTrial = {
+          active: true,
+          cancel: () => {
+            current.active = false;
+            if (current.captureId !== undefined) {
+              // A newer call or wake stream can take over between a click and this command.
+              void invoke("voice_stop", { captureId: current.captureId })
+                .catch((e) => { if (trialMounted.current) toast(t("toast.failed", { e: String(e) })); });
+              finish();
+            } else if (!invoked) {
+              finish();
+            } else if (trialMounted.current) {
+              setVoiceTrialPhase("idle");
+            }
+          },
+        };
+        activeNativeTrial = trial.current = current;
+        trialErrorId.current = null;
+        setVoiceTrialPhase("starting");
         try {
-          await api.voiceStart(opts);
+          off = await api.onVoiceState((event) => {
+            if (!invoked || event.owner != null || event.captureId === undefined) return;
+            if (current.captureId !== undefined && current.captureId !== event.captureId) return;
+            trialErrorId.current = event.captureId;
+            if (!event.listening) { finish(); return; }
+            current.captureId = event.captureId;
+            if (!current.active) current.cancel();
+            else if (trialMounted.current) setVoiceTrialPhase("listening");
+          });
+          if (!current.active) { finish(); return; }
+          invoked = true;
+          await api.voiceStart({ language: "pl-PL" });
         } catch (e) {
-          toast(t("toast.failed", { e: String(e) }));
+          if (current.active && trialMounted.current) toast(t("toast.failed", { e: String(e) }));
+          finish();
         }
       },
       stopVoice: async () => {
+        if (native) { trial.current?.cancel(); return; }
         try {
           await api.voiceStop();
         } catch (e) {
@@ -162,19 +299,57 @@ export function GlosView() {
       setBargeIn: (enabled: boolean) => {
         callEngine.setBargeIn(enabled);
       },
+      setEngine: async (choice: string) => {
+        try {
+          await api.voiceEngineSet(choice);
+          await qc.invalidateQueries({ queryKey: ["voice-engine"] });
+        } catch (e) {
+          toast(t("toast.failed", { e: String(e) }));
+        }
+      },
+      setEngineKey: async (provider: string, key: string) => {
+        try {
+          if (key.trim()) await api.voiceEngineSetKey(provider, key);
+          else await api.voiceEngineClearKey(provider);
+          await qc.invalidateQueries({ queryKey: ["voice-engine"] });
+        } catch (e) {
+          toast(t("toast.failed", { e: String(e) }));
+        }
+      },
       startLiveCall: (wakeWord?: string) => {
-        void callEngine.startLive(
-          {
-            id: `live-${Date.now()}`,
-            agent: "claude",
-            title: t("glos.tabLive"),
-            subtitle: t("call.sub"),
-            reason: "",
-          },
-          wakeWord,
-        );
+        void (async () => {
+          try {
+            const st = await api.voiceLiveStart();
+            cloudEngineRef.current = st.active;
+            await qc.invalidateQueries({ queryKey: ["voice-engine"] });
+            if (st.active === "local") {
+              setCloudLive(false);
+              await callEngine.startLive(
+                {
+                  id: `live-${Date.now()}`,
+                  agent: "claude",
+                  title: t("glos.tabLive"),
+                  subtitle: t("call.sub"),
+                  reason: "",
+                },
+                wakeWord,
+              );
+              return;
+            }
+            setCloudLive(true);
+            if (st.active === "claude") {
+              await api.voiceStart({ language: "pl-PL", wakeWord, owner: "call" });
+            }
+          } catch (e) {
+            toast(t("toast.failed", { e: String(e) }));
+          }
+        })();
       },
       endCall: () => {
+        cloudEngineRef.current = "local";
+        setCloudLive(false);
+        void api.voiceLiveStop().catch(() => {});
+        void api.voiceStop().catch(() => {});
         callEngine.end();
       },
       downloadModel: async (modelId: string, modelName: string) => {
@@ -212,50 +387,44 @@ export function GlosView() {
         }
       },
     }),
-    [qc, t, toast, tr],
+    [native, qc, t, toast, tr, voiceTrialDisabled, callEngine],
   );
 
-  // Live gesture engine: starts in Nasłuch / Tryb desk only (the screen pushes its mode), see gestures/live.ts.
-  const hooksRef = useRef({ actions, toast, t });
-  hooksRef.current = { actions, toast, t };
-  const live = useMemo(
-    () =>
-      new LiveGestures({
-        status: setCamera,
-        mode: (mode) => {
-          seqRef.current += 1;
-          setGestureMode({ seq: seqRef.current, mode });
-        },
-        coffee: () => void hooksRef.current.actions.toggleCoffee(),
-        lock: () => void hooksRef.current.actions.lockDesk(),
-        hands: setLiveHands,
-        notice: (text) => hooksRef.current.toast(text),
-      }),
-    [],
-  );
+  // Locked Desk: transcript lists and settings leave the query cache at once.
   useEffect(() => {
-    live.attach();
-    return () => live.detach();
-  }, [live]);
-  // Locked Desk: camera and gestures stop at once (the lock screen only covers this view).
-  const locked = useDeskLocked();
-  useEffect(() => {
-    live.setLocked(locked);
-  }, [live, locked]);
+    if (locked) {
+      qc.removeQueries({ queryKey: ["transcription-list"] });
+      qc.removeQueries({ queryKey: ["transcription-settings"] });
+    }
+  }, [locked, qc]);
 
   return (
+    <>
+    <VoiceEnginePanel status={voiceStatus?.tts} model={voiceStatus?.models.find((m) => m.id === "reverb")} refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })} />
+    <WakeControls />
     <DcView
       template={template}
       logic={Component}
       props={{
         voiceStatus,
+        engineLabel: voiceEngineView(voiceStatus?.tts, lang).label,
         voiceLevel,
         voiceSpeaking,
+        cloudLive,
+        cloudEngine: cloudLive ? cloudEngineRef.current : null,
         voicePartial,
         voiceFinal,
-        callActive: callState.phase === "active",
+        wakeState: wake?.state,
+        wakeCopy: WAKE_TEXT[lang],
+        stopWake: () => { if (wake?.state.enabled) wake.configure({ enabled: false, phrase: wake.state.phrase }); },
+        voiceTrialPhase,
+        voiceTrialDisabled,
+        callActive: callState.phase === "active" || cloudLive,
+        engineStatus,
         callBargeIn: callState.bargeInEnabled,
-        call: () => void callEngine.triggerIncoming(newSimulatedCall()),
+        callStatus,
+        saveCallRules,
+        call: (slug: string) => { void agentCalls.test(slug).catch(e => toast(t("toast.failed", {e:String(e)}))); },
         actions,
         toast,
         tr,
@@ -265,8 +434,11 @@ export function GlosView() {
         liveHands,
         gestureMode,
         screenLive,
+        onTranscriptionHost: setTranscriptionHost,
       }}
       tr={tr}
     />
+    {!locked && transcriptionHost ? createPortal(<TranscriptionPanel />, transcriptionHost) : null}
+    </>
   );
 }

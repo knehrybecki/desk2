@@ -11,10 +11,16 @@ import { useToast } from "@/components/ui/toast";
 import type { RemoteDevice } from "@desk2/protocol";
 import { Component } from "./dc/remote.logic";
 import template from "./dc/remote.tpl.html?raw";
+import { NativeRemoteView } from "./remoteNative";
 import { deviceViews } from "./remoteModel";
 
 /** Zdalnie i telefon (Zdalnie.dc.html) on remote_* / cloudflared_* and the `remote://status` event. */
 export function RemoteView() {
+  if (isTauriRuntime()) return <NativeRemoteView />;
+  return <PreviewRemoteView />;
+}
+
+function PreviewRemoteView() {
   const qc = useQueryClient();
   const toast = useToast();
   const tr = useTr();

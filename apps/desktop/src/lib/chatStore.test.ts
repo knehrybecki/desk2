@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
 
-const backend = () => {
+const backend = (fileBases: string[] = []) => {
   const calls: string[] = [];
   const b: ChatBackend = {
-    start: vi.fn(async (id, agent, cwd, model, effort, perm, resume) => void calls.push(`start ${id} ${agent} ${model} ${effort} ${perm}${resume ? ` resume ${resume}` : ""}`)),
+    start: vi.fn(async (id, agent, cwd, model, effort, perm, resume) => {
+      calls.push(`start ${id} ${agent} ${model} ${effort} ${perm}${resume ? ` resume ${resume}` : ""}`);
+      return fileBases.shift();
+    }),
     send: vi.fn(async (id, text) => void calls.push(`send ${id} ${text}`)),
     interrupt: vi.fn(async (id) => void calls.push(`interrupt ${id}`)),
     answer: vi.fn(async (id, rid, allow) => void calls.push(`answer ${id} ${rid} ${allow}`)),
@@ -14,14 +17,92 @@ const backend = () => {
   return { b, calls };
 };
 const ev = (id: string, e: Record<string, unknown>) => ({ chatId: id, ...e }) as ChatEvent;
-const mk = () => {
-  const { b, calls } = backend();
+const mk = (fileBases?: string[]) => {
+  const { b, calls } = backend(fileBases);
   const s = new ChatStore(b, () => 1000);
   const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p" });
   return { s, id, calls, b };
 };
 
 describe("ChatStore", () => {
+  it("reports review delivery failures and never starts a replacement conversation", async () => {
+    const { s, id, b } = mk();
+    await expect(s.send(id, "review", [], true)).rejects.toThrow("review_chat_unavailable");
+    expect(b.start).not.toHaveBeenCalled();
+    await s.send(id, "first");
+    await expect(s.send(id, "review", [], true)).rejects.toThrow("review_chat_unavailable");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    vi.mocked(b.send).mockRejectedValueOnce(new Error("Agent exited"));
+    await expect(s.send(id, "review", [], true)).rejects.toThrow("Agent exited");
+    expect(b.send).toHaveBeenLastCalledWith(id, "review", []);
+    expect(b.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("switches a Claude chat to the configured API fallback on the CLI's limit and back after the reset", async () => {
+    const { b, calls } = backend();
+    let now = 1_000;
+    const resume = vi.fn(async (_t: unknown, project: string, session: string, prompt: string) => `api: ${prompt} (${project} ${session})`);
+    const target = vi.fn(async () => ({ profileId: "p1", name: "Zapas", sourceAccount: "claude-default" }));
+    const s = new ChatStore(b, () => now, null, { target, resume });
+    const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p" });
+    await s.send(id, "first");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    // The CLI confirms the subscription limit with its reset time (unix seconds).
+    s.handleEvent(ev(id, { type: "claude_quota", status: "credits_required", resetsAt: 7_200 }));
+    s.flush();
+    await vi.waitFor(() => expect(s.get(id)!.meta.apiFallback).toEqual({ profile: "Zapas", until: 7_200_000 }));
+    const before = [...calls];
+    await s.send(id, "second");
+    await vi.waitFor(() => expect(s.get(id)!.chat.busy).toBe(false));
+    expect(resume).toHaveBeenCalledWith({ profileId: "p1", name: "Zapas", sourceAccount: "claude-default" }, "/p", "sess-1", "second");
+    expect(calls).toEqual(before); // the subscription CLI got nothing
+    const last = s.get(id)!.chat.turns.at(-1)!;
+    expect(last.role).toBe("agent");
+    // After the reset time the next message goes back to the subscription.
+    now = 7_200_001;
+    await s.send(id, "third");
+    expect(s.get(id)!.meta.apiFallback).toBeNull();
+    expect(calls.at(-1)).toBe(`send ${id} third`);
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the subscription when no API fallback is configured", async () => {
+    const { b, calls } = backend();
+    const s = new ChatStore(b, () => 1_000, null, { target: async () => null, resume: vi.fn() });
+    const id = s.create({ id: "c1", cwd: "/p", projectPath: "/p", projectName: "p" });
+    s.handleEvent(ev(id, { type: "claude_quota", status: "credits_required", resetsAt: 7_200 }));
+    s.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.get(id)!.meta.apiFallback ?? null).toBeNull();
+    await s.send(id, "again");
+    expect(calls.some((c) => c.endsWith("again"))).toBe(true);
+  });
+
+  it("shows a Claude quota diagnosis without replay, switching, or automatic return", async () => {
+    const { s, id, calls } = mk();
+    const other = s.create({ id: "c2", cwd: "/p", projectPath: "/p", projectName: "p" });
+    await s.send(id, "mock question");
+    const startCalls = [...calls];
+    s.handleEvent(ev(id, { type: "error", message: "HTTP 429" }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ claudeQuota: null });
+    s.handleEvent(ev(id, { type: "claude_quota", status: "credits_required" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "fixture", interrupted: false }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ claudeQuota: "credits_required", busy: false });
+    expect(s.get(other)!.chat).toMatchObject({ claudeQuota: null });
+    s.handleEvent(ev(id, { type: "claude_quota", status: "reset_awaiting_user" }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ claudeQuota: "reset_awaiting_user", busy: false });
+    expect(calls).toEqual(startCalls);
+    s.handleEvent(ev(id, { type: "reset" }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ claudeQuota: null });
+    expect(calls).toEqual(startCalls);
+  });
+
   it("D11 an expired answer leaves the next permission available and the turn busy", async () => {
     const { s, id, b } = mk();
     vi.mocked(b.answer).mockRejectedValueOnce(new Error("expired"));
@@ -103,7 +184,7 @@ describe("ChatStore", () => {
   });
 
   it("resumes the same agent session after a model, effort or permission change", async () => {
-    const { s, id, calls } = mk();
+    const { s, id, calls } = mk(["original-base", "later-base"]);
     await answered(s, id);
     s.configure(id, { perm: "ask" });
     expect(calls).toContain("close c1");
@@ -112,6 +193,7 @@ describe("ChatStore", () => {
     expect("note" in s.get(id)!.meta).toBe(false);
     await s.send(id, "second");
     expect(calls).toContain("start c1 claude opus high ask resume sess-1");
+    expect(s.get(id)!.meta.fileBase).toBe("original-base");
     await answered(s, id, "sess-2");
     s.configure(id, { modelIdx: 1, effort: 0 }); // Opus -> Sonnet, still Claude
     await s.send(id, "third");
@@ -119,12 +201,13 @@ describe("ChatStore", () => {
   });
 
   it("starts a fresh session when the agent or the folder changes", async () => {
-    const { s, id, calls } = mk();
+    const { s, id, calls } = mk(["original-base", "fresh-base"]);
     await answered(s, id);
     s.configure(id, { modelIdx: 2 }); // Claude -> Codex: the session id does not carry over
     expect(s.get(id)!.chat.sessionId).toBeNull();
     await s.send(id, "next");
     expect(calls.at(-2)).toBe("start c1 codex gpt-6.3-astra high yolo");
+    expect(s.get(id)!.meta.fileBase).toBe("fresh-base");
     const other = mk();
     await answered(other.s, other.id);
     other.s.configure(other.id, { cwd: "/elsewhere", projectPath: "/elsewhere" });
@@ -314,6 +397,30 @@ describe("ChatStore", () => {
 });
 
 describe("ChatStore tile chat as the terminal's conversation", () => {
+  it("reopens a Codex tile without starting a process or creating a second session", async () => {
+    const { b, calls } = backend();
+    const mirrors = {
+      open: vi.fn(async () => {}), close: vi.fn(async () => {}),
+      send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}),
+    };
+    const store = new ChatStore(b, Date.now, mirrors);
+    for (let i = 0; i < 3; i++) {
+      const id = store.create({ id: "tile:unit", tile: "unit", tileAgent: "codex", cwd: "/p", projectPath: "/p", projectName: "p" });
+      await store.attach(id);
+      await store.send(id, "/status");
+      expect(store.get(id)?.chat.busy).toBe(false);
+      await store.send(id, "check", ["/p/my file"]);
+      await store.interrupt(id);
+      await store.close(id);
+    }
+    expect(mirrors.open).toHaveBeenCalledTimes(3);
+    expect(mirrors.send).toHaveBeenCalledWith("tile:unit", "/status", []);
+    expect(mirrors.send).toHaveBeenCalledWith("tile:unit", "check", ["/p/my file"]);
+    expect(mirrors.interrupt).toHaveBeenCalledTimes(3);
+    expect(mirrors.close).toHaveBeenCalledTimes(3);
+    expect(calls).toEqual([]);
+  });
+
   const mirrorStore = () => {
     const { b, calls } = backend();
     const m = {
@@ -322,11 +429,26 @@ describe("ChatStore tile chat as the terminal's conversation", () => {
       send: vi.fn(async (id: string, text: string, paths: string[]) => void calls.push(`msend ${id} ${text} [${paths.join(",")}]`)),
       interrupt: vi.fn(async (id: string) => void calls.push(`minterrupt ${id}`)),
       answer: vi.fn(async (id: string, rid: string, allow: boolean) => void calls.push(`manswer ${id} ${rid} ${allow}`)),
+      setMcp: vi.fn(async (_id: string, _name: string, _enabled: boolean) => {}),
     };
     const s = new ChatStore(b, () => 1000, m);
     const id = s.create({ id: "tile:p-claude-1", cwd: "/p", projectPath: "/p", projectName: "p", tile: "p-claude-1", mirror: true });
     return { s, id, calls, m };
   };
+
+  it("only updates a mirrored switch after the terminal confirms it", async () => {
+    const { s, id, m } = mirrorStore();
+    await s.attach(id);
+    m.setMcp.mockRejectedValueOnce(new Error("Terminal busy"));
+    await expect(s.setMcp(id, "docs", false)).rejects.toThrow("Terminal busy");
+    expect(s.get(id)?.meta.disabledMcp).toBeUndefined();
+    await s.setMcp(id, "docs", false);
+    expect(m.setMcp).toHaveBeenLastCalledWith(id, "docs", false);
+    expect(s.get(id)?.meta.disabledMcp).toEqual(["docs"]);
+    await s.setMcp(id, "docs", true);
+    expect(m.setMcp).toHaveBeenLastCalledWith(id, "docs", true);
+    expect(s.get(id)?.meta.disabledMcp).toEqual([]);
+  });
 
   it("never starts its own agent: messages, Esc and answers go to the terminal", async () => {
     const { s, id, calls } = mirrorStore();
@@ -359,12 +481,12 @@ describe("ChatStore tile chat as the terminal's conversation", () => {
     expect(s.get(id)!.chat.turns.map((t) => (t as { text?: string }).text)).toEqual(["nowa"]);
   });
 
-  it("changing model or permission does not restart anything, and closing only stops following", async () => {
+  it("changing model uses the same terminal, and closing only stops following", async () => {
     const { s, id, calls } = mirrorStore();
     await s.attach(id);
-    expect(s.configure(id, { modelIdx: 1 })).toBe(true);
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
     await s.close(id);
-    expect(calls).toEqual(["mopen tile:p-claude-1", "mclose tile:p-claude-1"]);
+    expect(calls).toEqual(["mopen tile:p-claude-1", "msend tile:p-claude-1 /model sonnet []", "mclose tile:p-claude-1"]);
   });
 
   it("an open that fails leaves the chat closed with the error shown", async () => {
@@ -373,5 +495,97 @@ describe("ChatStore tile chat as the terminal's conversation", () => {
     await s.attach(id);
     expect(s.get(id)!.meta.started).toBe(false);
     expect(s.get(id)!.chat.error).toContain("locked");
+  });
+});
+
+
+describe("mirror model and effort controls", () => {
+  function setup() {
+    const { b } = backend();
+    const m = { open: vi.fn(async () => {}), close: vi.fn(async () => {}), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}) };
+    const s = new ChatStore(b, () => 1, m);
+    const id = s.create({ id: "tile:p-claude-0", tile: "p-claude-0", mirror: true, cwd: "/p", projectPath: "/p", projectName: "p" });
+    return { s, id, m, b };
+  }
+  it("sends one Claude command per choice to the same pane, without restarting", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+    expect(m.send).toHaveBeenLastCalledWith(id, "/model sonnet", []);
+    for (const [effort, arg] of ["low", "medium", "high", "max"].entries()) {
+      expect(await s.configure(id, { effort })).toBe(true);
+      expect(m.send).toHaveBeenLastCalledWith(id, `/effort ${arg}`, []);
+    }
+    expect(m.send).toHaveBeenCalledTimes(5);
+    expect(m.close).not.toHaveBeenCalled();
+    expect(s.get(id)!.chat.busy).toBe(false);
+  });
+  it("refuses a change during a queued turn or permission prompt and sends nothing", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(false);
+    expect(await s.configure(id, { effort: 0 })).toBe(false);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+  it("does not offer Codex, permission or folder changes through a mirror", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    for (const patch of [{ modelIdx: 2 }, { perm: "read" as const }, { cwd: "/other" }]) {
+      expect(await s.configure(id, patch)).toBe(false);
+    }
+    expect(m.send).not.toHaveBeenCalled();
+  });
+  it("has no invented defaults and follows terminal settings over the last Desk choice", async () => {
+    const { s, id } = setup();
+    await s.attach(id);
+    expect(s.get(id)!.meta.mirrorModel).toBeUndefined();
+    expect(s.get(id)!.meta.mirrorEffort).toBeUndefined();
+    await s.configure(id, { modelIdx: 1 });
+    await s.configure(id, { effort: 0 });
+    expect(s.get(id)!.meta).toMatchObject({ mirrorModel: "sonnet", mirrorEffort: "low" });
+    s.handleEvent(ev(id, { type: "configuration", model: "claude-opus-5-5", effort: "xhigh" }));
+    s.flush();
+    expect(s.get(id)!.meta).toMatchObject({ mirrorModel: "claude-opus-5-5", mirrorEffort: "xhigh" });
+    s.handleEvent(ev(id, { type: "reset" }));
+    s.flush();
+    expect(s.get(id)!.meta.mirrorEffort).toBe("xhigh");
+  });
+  it("does not publish a selection on paste failure or overwrite newer terminal evidence", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    m.send.mockRejectedValueOnce(new Error("Claude exited"));
+    await s.configure(id, { modelIdx: 1 });
+    expect(s.get(id)!.meta.mirrorModel).toBeUndefined();
+    expect(s.get(id)!.chat.error).toContain("Claude exited");
+    let release!: () => void;
+    m.send.mockImplementationOnce(() => new Promise<void>((r) => { release = r; }));
+    const pending = s.configure(id, { modelIdx: 1 });
+    s.handleEvent(ev(id, { type: "configuration", model: "claude-sonnet-5-5" }));
+    s.flush();
+    release();
+    await pending;
+    expect(s.get(id)!.meta.mirrorModel).toBe("claude-sonnet-5-5");
+  });
+});
+
+describe("ChatStore answerQuestion", () => {
+  it("sends the answers for the pending question and clears it", async () => {
+    const { s, id, b } = mk();
+    const answerQuestion = vi.fn(async () => {});
+    (b as { answerQuestion?: unknown }).answerQuestion = answerQuestion;
+    await s.send(id, "go");
+    s.handleEvent(ev(id, { type: "permission_request", id: "q1", tool: "AskUserQuestion", summary: "{}" }));
+    s.flush();
+    expect(await s.answerQuestion(id, "q1", { "Which db?": "pg" })).toBe(true);
+    expect(answerQuestion).toHaveBeenCalledWith(id, "q1", { "Which db?": "pg" });
+    s.flush();
+    expect(s.getSnapshot()[0].chat.pending).toBeNull();
+  });
+  it("refuses a request that is no longer pending", async () => {
+    const { s, id, b } = mk();
+    (b as { answerQuestion?: unknown }).answerQuestion = vi.fn(async () => {});
+    await s.send(id, "go");
+    expect(await s.answerQuestion(id, "gone", { a: "b" })).toBe(false);
   });
 });

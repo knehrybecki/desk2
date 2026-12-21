@@ -63,5 +63,5 @@
 .skills .sk-plugin .btn-ghost[aria-pressed="true"]{color:var(--emerald)}
 .skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:6px;background:var(--hairline)}
 .skills .sk-add{margin-bottom:8px}
-.skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 28px;gap:8px;align-items:center}
+.skills .sk-env{display:grid;grid-template-columns:minmax(0,1fr) 28px;gap:8px;align-items:center}
 @media (prefers-reduced-motion:reduce){.skills .sk-spin,.skills .sk-drawer{animation:none}}

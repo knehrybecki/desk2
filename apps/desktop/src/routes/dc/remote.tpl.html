@@ -63,7 +63,7 @@
 <div class="remote-mobile view-fade">
 <sc-if value="{{ios.push}}" hint-placeholder-val="{{true}}">
 <div class="{{requestClass}}">
-<div class="row"><span class="av av--claude av--sm" aria-hidden="true"></span><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
+<div class="row"><desk-avatar id="claude" size="sm" waiting="{{waiting}}"></desk-avatar><div class="grow"><div class="ui-strong">Claude Code</div><div class="muted">acme-crm</div></div><span class="caption muted">teraz</span></div>
 <sc-if value="{{waiting}}" hint-placeholder-val="{{true}}">
 <div class="stack" style="gap: 4px"><span class="row t-amber" style="gap: 6px"><span class="dot dot--amber live-dot"></span>Czeka na Twoją zgodę</span>
 <strong class="ui-strong">Uruchomić testy logowania?</strong></div>
@@ -78,17 +78,17 @@
 <sc-if value="{{ios.muted}}" hint-placeholder-val="{{false}}">
 <div class="surface remote-box"><strong class="ui-strong">Powiadomienia o zgodach są wyłączone.</strong><button class="btn-ghost btn-sm" onClick="{{ios.allowPush}}">Włącz powiadomienia</button></div>
 </sc-if>
-<div class="row" style="padding: 3px 4px; gap: 10px"><span class="av av--codex av--xs" data-live="true" aria-hidden="true"></span><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="t-emerald">pracuje</span></div>
+<div class="row" style="padding: 3px 4px; gap: 10px"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><div class="grow"><div class="ui-strong">Codex</div><span class="mono muted">wt/oauth-fix</span></div><span class="t-emerald">pracuje</span></div>
 </div>
 </sc-if>
 <sc-if value="{{screen.chat}}" hint-placeholder-val="{{false}}">
 <div class="remote-mobile view-fade">
-<div class="row"><span class="av av--claude av--xs" aria-hidden="true"></span><span class="ui-strong">Claude Code</span><span class="muted">acme-crm</span></div>
+<div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><span class="ui-strong">Claude Code</span><span class="muted">acme-crm</span></div>
 <div class="bubble" style="margin-right: 12px">Sprawdzić też logowanie przez Google?</div>
 <sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}">
 <div class="stack view-fade" aria-live="polite">
 <div class="bubble remote-user">Tak, sprawdź Google.</div>
-<div class="row"><span class="av av--claude av--xs" aria-hidden="true"></span><span class="ui-strong">Claude Code</span></div>
+<div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><span class="ui-strong">Claude Code</span></div>
 <div class="bubble" style="margin-right: 12px">Sprawdzam obsługę powrotu z Google.</div>
 </div>
 </sc-if>
@@ -99,15 +99,15 @@
 </sc-if>
 <sc-if value="{{screen.bus}}" hint-placeholder-val="{{false}}">
 <div class="remote-mobile view-fade" style="gap: 0; padding-top: 0">
-<div class="bus-msg"><div class="row"><span class="av av--claude av--xs" aria-hidden="true"></span><strong>Claude Code</strong><span class="muted">acme-crm</span></div><p>{{desktopStatus}}</p></div>
-<div class="bus-msg"><div class="row"><span class="av av--codex av--xs" data-live="true" aria-hidden="true"></span><strong>Codex</strong><span class="mono muted">wt/oauth-fix</span></div><p>{{busMessage}}</p></div>
-<sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}"><div class="bus-msg"><div class="row"><span class="av av--adam av--xs" aria-hidden="true"></span><strong>Adam</strong><span class="muted">acme-crm</span></div><p>Tak, sprawdź Google.</p></div></sc-if>
+<div class="bus-msg"><div class="row"><desk-avatar id="claude" size="xs"></desk-avatar><strong>Claude Code</strong><span class="muted">acme-crm</span></div><p>{{desktopStatus}}</p></div>
+<div class="bus-msg"><div class="row"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><strong>Codex</strong><span class="mono muted">wt/oauth-fix</span></div><p>{{busMessage}}</p></div>
+<sc-if value="{{chatSent}}" hint-placeholder-val="{{false}}"><div class="bus-msg"><div class="row"><span class="av av--xs av--adam" aria-hidden="true"></span><strong>Adam</strong><span class="muted">acme-crm</span></div><p>Tak, sprawdź Google.</p></div></sc-if>
 </div>
 </sc-if>
 <sc-if value="{{screen.tui}}" hint-placeholder-val="{{false}}">
 <sc-if value="{{ios.terminal}}" hint-placeholder-val="{{true}}">
 <div class="remote-mobile view-fade">
-<div class="row"><span class="av av--shell av--xs" aria-hidden="true"></span><strong>shell</strong><span class="mono muted">acme-crm</span></div>
+<div class="row"><desk-avatar id="shell" size="xs"></desk-avatar><strong>shell</strong><span class="mono muted">acme-crm</span></div>
 <div class="mono" style="line-height: 20px; color: var(--terminal-fg)"><span class="t-accent">~/acme-crm</span> $ git branch<br><span class="t-emerald">* main</span><br>  wt/oauth-fix
 <sc-if value="{{gitStatus}}" hint-placeholder-val="{{false}}"><div class="flash"><span class="t-accent">~/acme-crm</span> $ git status -sb<br>## main...origin/main<br><span class="t-emerald"> M src/auth.ts</span></div></sc-if>
 <br><span class="t-accent">~/acme-crm</span> $ <i class="cursor"></i></div>
@@ -138,7 +138,7 @@
 </div>
 <sc-if value="{{android.terminal}}" hint-placeholder-val="{{true}}">
 <div class="remote-log">
-<div class="row" style="padding: 2px 0 12px; gap: 9px"><span class="av av--codex av--xs" data-live="true" aria-hidden="true"></span><span class="t-accent">codex · wt/oauth-fix</span></div>
+<div class="row" style="padding: 2px 0 12px; gap: 9px"><desk-avatar id="codex" size="xs" live="{{true}}"></desk-avatar><span class="t-accent">codex · wt/oauth-fix</span></div>
 <div class="muted">~/acme-crm</div>
 <div>$ pnpm test oauth</div>
 <div class="t-emerald">✓ oauth.callback.test.ts</div>
@@ -179,7 +179,7 @@
 <sc-for list="{{routes}}" as="r" hint-placeholder-count="3">
 <button class="net-opt" aria-pressed="{{r.on}}" onClick="{{r.pick}}"><span class="radio"></span><span class="grow stack" style="gap: 3px"><span class="row" style="gap: 8px"><span class="ui-strong">{{r.name}}</span><sc-if value="{{r.rec}}" hint-placeholder-val="{{false}}"><span class="badge">Zalecane</span></sc-if></span><span class="muted" style="font-size: 12px; line-height: 18px">{{r.note}}</span><sc-if value="{{r.on}}" hint-placeholder-val="{{false}}"><span class="mono subtle" style="font-size: 11px">{{r.addr}}</span></sc-if></span></button>
 </sc-for>
-<sc-if value="{{routeIroh}}" hint-placeholder-val="{{true}}"><div class="between"><span class="muted">Własny przekaźnik na vps-crm</span><button class="switch" role="switch" aria-label="Własny przekaźnik na vps-crm" aria-checked="{{ownRelay}}" onClick="{{toggleRelay}}"></button></div></sc-if>
+<sc-if value="{{routeIroh}}" hint-placeholder-val="{{true}}"><div class="between"><span class="muted">Własny przekaźnik iroh</span><button class="switch" role="switch" aria-label="Własny przekaźnik iroh" aria-checked="{{ownRelay}}" onClick="{{toggleRelay}}"></button></div></sc-if>
 <div class="between wrap" style="gap: 10px"><button class="btn-ghost btn-sm" onClick="{{testRoute}}" disabled="{{testing}}">Sprawdź połączenie z internetu</button><span class="mono muted">{{routeLatency}}</span></div>
 <sc-if value="{{showSteps}}" hint-placeholder-val="{{false}}"><div class="stack" style="gap: 6px">
 <sc-for list="{{steps}}" as="st" hint-placeholder-count="3"><div class="net-step" data-state="{{st.state}}"><span class="st"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></span>{{st.label}}</div></sc-for>
@@ -204,7 +204,8 @@
 <section class="surface card" style="padding-bottom: 6px">
 <div class="between wrap" style="padding-bottom: 6px"><h2 class="subheading">Maszyny</h2><button class="btn-ghost btn-sm" onClick="{{openSSH}}">+ Dodaj host SSH</button></div>
 <div class="list stagger">
-<sc-for list="{{machines}}" as="machine" hint-placeholder-count="4">
+<sc-if value="{{machinesEmpty}}" hint-placeholder-val="{{true}}"><div class="remote-idle muted">Nie ma zapisanych hostów.</div></sc-if>
+<sc-for list="{{machines}}" as="machine" hint-placeholder-count="0">
 <div class="row remote-row">
 <span class="remote-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{machine.icon}}"/></svg></span>
 <div class="grow"><div class="ui-strong">{{machine.name}}</div><span class="caption mono muted">{{machine.detail}}</span></div>
@@ -220,7 +221,7 @@
 <p class="muted">Wyślij wiadomość także tutaj, gdy agent czeka na Ciebie.</p>
 </div>
 <div class="list stagger">
-<sc-for list="{{channels}}" as="channel" hint-placeholder-count="3">
+<sc-for list="{{channels}}" as="channel" hint-placeholder-count="1">
 <div class="row remote-row">
 <span class="remote-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{channel.icon}}"/></svg></span>
 <span class="grow ui-strong">{{channel.name}} <span class="mono muted">{{channel.detail}}</span></span>
@@ -235,7 +236,7 @@
 
 <sc-if value="{{banner}}" hint-placeholder-val="{{false}}">
 <div class="push-banner" role="status" aria-live="polite">
-<div class="between"><span class="row" style="gap: 8px"><span class="av av--xs av--claude" aria-hidden="true"></span><span class="ui-strong">Desk</span><span class="subtle">teraz</span></span><button class="icon-btn" aria-label="Zamknij powiadomienie" onClick="{{closeBanner}}">✕</button></div>
+<div class="between"><span class="row" style="gap: 8px"><desk-avatar id="claude" size="xs"></desk-avatar><span class="ui-strong">Desk</span><span class="subtle">teraz</span></span><button class="icon-btn" aria-label="Zamknij powiadomienie" onClick="{{closeBanner}}">✕</button></div>
 <div><div class="ui-strong">Claude czeka na Ciebie · acme-crm</div><div class="muted" style="margin-top: 2px">Uruchomić migrację na stagingu?</div></div>
 <div class="row" style="gap: 8px"><button class="btn-primary btn-sm" onClick="{{bannerApprove}}">Zatwierdź</button><button class="btn-ghost btn-sm" onClick="{{bannerOpen}}">Otwórz sesję</button></div>
 </div>
@@ -249,8 +250,8 @@
 <div class="row" style="justify-content: flex-end"><button class="btn-ghost" autoFocus="{{true}}" onClick="{{cancel}}">Anuluj</button><button class="btn-primary remote-danger" onClick="{{disconnect}}">Odłącz</button></div>
 </sc-if>
 <sc-if value="{{addingSSH}}" hint-placeholder-val="{{false}}">
-<label class="lbl">Host<input class="field mono" autoFocus="{{true}}" value="{{host}}" onChange="{{typeHost}}" placeholder="np. render.mm.local" spellCheck="{{false}}"></label>
-<label class="lbl">Użytkownik<input class="field mono" value="{{user}}" onChange="{{typeUser}}" placeholder="np. adam" spellCheck="{{false}}"></label>
+<label class="lbl">Host<input class="field mono" autoFocus="{{true}}" value="{{host}}" onChange="{{typeHost}}" spellCheck="{{false}}"></label>
+<label class="lbl">Użytkownik<input class="field mono" value="{{user}}" onChange="{{typeUser}}" spellCheck="{{false}}"></label>
 <label class="lbl">Klucz z pęku kluczy<select class="field mono" value="{{identity}}" onChange="{{chooseIdentity}}">
 <sc-for list="{{identities}}" as="identityItem" hint-placeholder-count="2"><option value="{{identityItem}}">{{identityItem}}</option></sc-for>
 </select></label>

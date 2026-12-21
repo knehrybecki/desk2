@@ -237,3 +237,76 @@ jobs:
           } else {
             Write-Host "No imported Windows certificate thumbprint found; nothing to remove."
           }
+
+  android-apk:
+    name: Android APK (debug-signed release)
+    environment: release
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Accept Android SDK licences and install the pinned toolchain
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:versions
+      - run: pnpm typecheck
+      - run: pnpm --filter @desk2/mobile test
+      - name: Generate the Android project (no native sources edited by hand)
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Native unit tests and self-contained APK
+        working-directory: apps/mobile/android
+        # Release includes JS. Expo's generated debug signing key is deliberately public;
+        # this is not a Play release or a production signing certificate.
+        run: |
+          ./gradlew :desk-iroh:testReleaseUnitTest :desk-iroh:assembleDebugAndroidTest :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Verify native libraries, JS bundle and APK signature
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          node scripts/verify-android-apk.mjs "$APK"
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$APK"
+      - name: Attach APK and checksum to the existing draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then TAG="$GITHUB_REF_NAME"; else TAG="v$VERSION"; fi
+          mkdir -p android-artifacts
+          NAME="desk-$VERSION-android-debug-signed.apk"
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "android-artifacts/$NAME"
+          (cd android-artifacts && sha256sum "$NAME" > "$NAME.sha256")
+          DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
+          if [ "$DRAFT" != true ]; then
+            echo "Refusing to change an already published release" >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "android-artifacts/$NAME" "android-artifacts/$NAME.sha256" --clobber

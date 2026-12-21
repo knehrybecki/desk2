@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remote-tailscale-status"
+description = "Enables the remote_tailscale_status command without any pre-configured scope."
+commands.allow = ["remote_tailscale_status"]
+
+[[permission]]
+identifier = "deny-remote-tailscale-status"
+description = "Denies the remote_tailscale_status command without any pre-configured scope."
+commands.deny = ["remote_tailscale_status"]

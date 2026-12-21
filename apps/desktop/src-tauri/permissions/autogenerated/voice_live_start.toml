@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-live-start"
+description = "Enables the voice_live_start command without any pre-configured scope."
+commands.allow = ["voice_live_start"]
+
+[[permission]]
+identifier = "deny-voice-live-start"
+description = "Denies the voice_live_start command without any pre-configured scope."
+commands.deny = ["voice_live_start"]

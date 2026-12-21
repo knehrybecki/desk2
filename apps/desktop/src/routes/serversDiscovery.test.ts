@@ -14,40 +14,40 @@ const host = (alias: string): ServerHost => ({
 });
 
 const mapPrompt: MapPrompt = {
-  prompt: "Map services on vps-crm",
-  resultPath: "/tmp/desk/server-maps/vps-crm.json",
+  prompt: "Map services on vps-app",
+  resultPath: "/tmp/desk/server-maps/vps-app.json",
   cwd: "/tmp/desk/server-maps",
 };
 
 describe("servers discovery helpers", () => {
   it("builds Claude chat thread options with ask permission and prompt cwd", () => {
     const models: { agent: ChatAgent }[] = [{ agent: "codex" }, { agent: "claude" }];
-    expect(buildDiscoveryThreadOptions("vps-crm", mapPrompt, models)).toEqual({
+    expect(buildDiscoveryThreadOptions("vps-app", mapPrompt, models)).toEqual({
       cwd: "/tmp/desk/server-maps",
       projectPath: null,
       projectName: "",
       modelIdx: 1,
       perm: "ask",
-      title: "Mapowanie: vps-crm",
+      title: "Mapowanie: vps-app",
     });
-    expect(buildDiscoveryThreadOptions("vps-crm", mapPrompt, models, "Mapping: vps-crm").title).toBe(
-      "Mapping: vps-crm",
+    expect(buildDiscoveryThreadOptions("vps-app", mapPrompt, models, "Mapping: vps-app").title).toBe(
+      "Mapping: vps-app",
     );
   });
 
   it("rejects missing Claude model or blank cwd", () => {
-    expect(() => buildDiscoveryThreadOptions("vps-crm", mapPrompt, [{ agent: "codex" }])).toThrow(
+    expect(() => buildDiscoveryThreadOptions("vps-app", mapPrompt, [{ agent: "codex" }])).toThrow(
       "Claude model is not available.",
     );
     expect(() =>
-      buildDiscoveryThreadOptions("vps-crm", { ...mapPrompt, cwd: "   " }, [{ agent: "claude" }]),
+      buildDiscoveryThreadOptions("vps-app", { ...mapPrompt, cwd: "   " }, [{ agent: "claude" }]),
     ).toThrow("Discovery cwd is empty.");
   });
 
   it("filters unsafe aliases, dot segments, and duplicates before checking results", () => {
     const hosts = [
-      host("vps-crm"),
-      host("vps-crm"),
+      host("vps-app"),
+      host("vps-app"),
       host("staging_api.1"),
       host("-oProxyCommand=x"),
       host("../secret"),
@@ -57,6 +57,6 @@ describe("servers discovery helpers", () => {
       host(".."),
       host(""),
     ];
-    expect(safeAliasesForCheck(hosts)).toEqual(["vps-crm", "staging_api.1"]);
+    expect(safeAliasesForCheck(hosts)).toEqual(["vps-app", "staging_api.1"]);
   });
 });

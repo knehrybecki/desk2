@@ -2,14 +2,8 @@
 <div class="scr stage-bg dc-talk" style="flex-direction: row; overflow: hidden" tabIndex="0" onKeyDown="{{keys}}" onMouseDown="{{outside}}">
 <aside class="threads rail-bg" aria-label="Rozmowy">
   <button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Nowa rozmowa <span class="mono">{{chatKey}}</span></button>
+  <button class="btn-ghost new-chat" title="Rozmowa tymczasowa: znika po zamknięciu albo po 24 h" onClick="{{newTempChat}}">Tymczasowa</button>
   <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
-  <div class="between thread-group" style="margin-top:4px"><span class="overline">Boty</span><button class="icon-btn" style="width:24px; height:24px" aria-label="Nowy bot" title="Nowy bot" onClick="{{newBot}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-  <div class="stack" style="gap:2px">
-    <sc-for list="{{bots}}" as="b" hint-placeholder-count="4">
-      <button class="bot-item" aria-current="{{b.active}}" onClick="{{b.pick}}"><span class="av av--md av--{{b.av}}" data-live="{{b.live}}" aria-hidden="true"></span><span class="grow" style="min-width:0"><span class="between" style="gap:6px"><span class="ui-strong clip" style="font-size:14px">{{b.name}}</span><span class="mono muted" style="font-size:10px; white-space:nowrap">{{b.time}}</span></span><span class="muted clip" style="display:block; font-size:12px; margin-top:2px">{{b.last}}</span></span></button>
-    </sc-for>
-  </div>
-  <div class="hr" style="margin:14px 6px 0"></div>
   <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
   <div class="stagger">
     <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
@@ -31,7 +25,7 @@
   <sc-if value="{{hasLoose}}" hint-placeholder-val="{{false}}">
     <div class="overline thread-group">Bez projektu</div>
     <sc-for list="{{loose}}" as="temp" hint-placeholder-count="1">
-      <button class="recent" aria-current="{{temp.active}}" onClick="{{temp.pick}}"><span class="clip">{{temp.title}}</span></button>
+      <button class="recent" aria-current="{{temp.active}}" onClick="{{temp.pick}}"><span class="clip">{{temp.title}}</span><sc-if value="{{temp.temporary}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span></sc-if></button>
     </sc-for>
   </sc-if>
   <div class="hr" style="margin:18px 6px 0"></div>
@@ -53,7 +47,7 @@
   <header class="pane-bar row">
     <div class="ptabs row grow">
       <sc-for list="{{tabs}}" as="tb" hint-placeholder-count="2">
-        <div class="ptab" data-on="{{tb.on}}"><button class="ptab-main" onClick="{{tb.pick}}" title="{{tb.title}}"><span class="av av--xs av--{{tb.av}}" aria-hidden="true"></span><span class="clip">{{tb.title}}</span></button><sc-if value="{{tb.canClose}}" hint-placeholder-val="{{true}}"><button class="ptab-x" onClick="{{tb.close}}" aria-label="Zamknij kartę {{tb.title}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></sc-if></div>
+        <div class="ptab" data-on="{{tb.on}}"><button class="ptab-main" onClick="{{tb.pick}}" title="{{tb.title}}"><desk-avatar id="{{tb.av}}" size="xs" state="{{tb.state}}"></desk-avatar><span class="clip">{{tb.title}}</span></button><sc-if value="{{tb.canClose}}" hint-placeholder-val="{{true}}"><button class="ptab-x" onClick="{{tb.close}}" aria-label="Zamknij kartę {{tb.title}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></sc-if></div>
       </sc-for>
       <button class="icon-btn" onClick="{{newChat}}" aria-label="Nowa rozmowa ⌘R" title="Nowa rozmowa ⌘R"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </div>
@@ -75,9 +69,10 @@
       </sc-if>
     </div>
   </header>
-  <sc-if value="{{withoutProject}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Rozmowa bez projektu: własna ramka i czysty folder. Zachowanie ustawisz w <code>rozmowa/CLAUDE.md</code>.</div></sc-if>
+  <sc-if value="{{withoutProject}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Rozmowa bez projektu: własna ramka i czysty folder. Zachowanie ustawisz w <code>rozmowa/CLAUDE.md</code>. <sc-if value="{{isTemp}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span> <button class="btn-ghost" onClick="{{keepTemp}}">Zachowaj</button></sc-if></div></sc-if>
+  <sc-if value="{{hasHandoff}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Przeniesiono do projektu {{handoff.projectName}} <button class="btn-ghost" onClick="{{openHandoff}}">Przejdź</button></div></sc-if>
   <sc-if value="{{hasActive}}"><div class="chat-host" data-chat-host="main"></div></sc-if>
-  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack pop-in" style="align-items:center; text-align:center; gap:14px"><div class="hero-title">Od czego zaczynamy?</div><button class="btn-primary" onClick="{{newChat}}">Nowa rozmowa</button></div></div></sc-if>
+  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack pop-in" style="align-items:center; text-align:center; gap:14px"><div class="hero-title">Od czego zaczynamy?</div><button class="btn-primary" onClick="{{newChat}}">Nowa rozmowa</button><button class="btn-ghost" onClick="{{newTempChat}}">Tymczasowa</button></div></div></sc-if>
 </section>
 </div>
 </x-dc>

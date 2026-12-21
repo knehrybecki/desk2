@@ -1,4 +1,4 @@
-export const BOT_AVATAR_SELECTOR = '.av[class*="av--bot-"]';
+export const BOT_AVATAR_SELECTOR = '.av[class*="av--bot-"], .desk-av';
 export const BOT_EYE_RADIUS = 240;
 export const BOT_EYE_IDLE_MS = 4000;
 
@@ -53,6 +53,7 @@ function resetEyes(doc: Document): void {
     if (!(el instanceof HTMLElement)) continue;
     el.style.setProperty("--lx", "0");
     el.style.setProperty("--ly", "0");
+    el.removeAttribute("data-tracking");
   }
 }
 
@@ -77,6 +78,7 @@ function updateEyes(doc: Document, win: Window, pointerX: number, pointerY: numb
   for (const { el, lx, ly } of updates) {
     if (el.style.getPropertyValue("--lx") !== lx) el.style.setProperty("--lx", lx);
     if (el.style.getPropertyValue("--ly") !== ly) el.style.setProperty("--ly", ly);
+    if (!el.hasAttribute("data-tracking")) el.setAttribute("data-tracking", "");
   }
 }
 
@@ -119,6 +121,7 @@ export function startBotEyes(): () => void {
   };
 
   const onPointerMove = (event: PointerEvent): void => {
+    if (doc.hidden) return;
     pointerX = event.clientX;
     pointerY = event.clientY;
 
@@ -143,11 +146,16 @@ export function startBotEyes(): () => void {
     reset();
   };
 
+  const onVisibilityChange = (): void => {
+    if (doc.hidden) reset();
+  };
+
   const startTracking = (): void => {
     if (tracking) return;
     tracking = true;
     win.addEventListener("pointermove", onPointerMove, { passive: true });
     win.addEventListener("blur", onBlur);
+    doc.addEventListener("visibilitychange", onVisibilityChange);
   };
 
   const stopTracking = (): void => {
@@ -155,6 +163,7 @@ export function startBotEyes(): () => void {
     tracking = false;
     win.removeEventListener("pointermove", onPointerMove);
     win.removeEventListener("blur", onBlur);
+    doc.removeEventListener("visibilitychange", onVisibilityChange);
     reset();
   };
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pty-capture-restore"
+description = "Enables the pty_capture_restore command without any pre-configured scope."
+commands.allow = ["pty_capture_restore"]
+
+[[permission]]
+identifier = "deny-pty-capture-restore"
+description = "Denies the pty_capture_restore command without any pre-configured scope."
+commands.deny = ["pty_capture_restore"]

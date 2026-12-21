@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import rootPkgRaw from "../../../../package.json?raw";
 import desktopPkgRaw from "../../package.json?raw";
+import mobileAppRaw from "../../../mobile/app.json?raw";
 import mobilePkgRaw from "../../../mobile/package.json?raw";
 import protocolPkgRaw from "../../../../packages/protocol/package.json?raw";
 import tauriConfRaw from "../../src-tauri/tauri.conf.json?raw";
@@ -32,6 +33,7 @@ describe("version consistency and dev isolation", () => {
     const versions = [
       { file: "package.json", version: (JSON.parse(rootPkgRaw) as { version?: string }).version },
       { file: "apps/desktop/package.json", version: (JSON.parse(desktopPkgRaw) as { version?: string }).version },
+      { file: "apps/mobile/app.json", version: JSON.parse(mobileAppRaw).expo.version },
       { file: "apps/mobile/package.json", version: (JSON.parse(mobilePkgRaw) as { version?: string }).version },
       { file: "packages/protocol/package.json", version: (JSON.parse(protocolPkgRaw) as { version?: string }).version },
       { file: "apps/desktop/src-tauri/tauri.conf.json", version: (JSON.parse(tauriConfRaw) as { version?: string }).version },
@@ -40,7 +42,7 @@ describe("version consistency and dev isolation", () => {
 
     const unique = new Set(versions.map((v) => v.version));
     expect(unique.size, JSON.stringify(versions)).toBe(1);
-    expect(versions[0].version).toBe("2.0.0-alpha.1");
+    expect(versions[0].version).toBe("2.0.0-alpha.2");
   });
 
   it("keeps tauri.dev.conf.json isolated from stable Desk", () => {

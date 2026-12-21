@@ -1,6 +1,8 @@
 import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
+import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
+import { isAcp, threadModel } from "./tileChat";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
 export interface PickedAttachment { path: string; external: boolean; image: string | null }
@@ -19,11 +21,29 @@ export interface ThreadMeta {
   projectName: string;
   /** The agent process exists (chat_start succeeded). */
   started: boolean;
+  /** Git baseline captured at the first launch in this agent and folder. */
+  fileBase?: string | null;
   createdAt: number;
   /** Sesje tile (session slug) this chat belongs to. */
   tile: string | null;
+  tileAgent?: string;
+  /** Explicit choice from this ACP session's reported catalog. */
+  acpModel?: string;
+  selectedModel?: SelectedModel;
+  autoModel?: boolean;
+  autoDecision?: RouteDecision;
+  account?: string;
+  disabledMcp?: string[];
+  mcpChanging?: boolean;
   /** The chat is a view of the tile's terminal conversation (mirror.rs), not its own agent. */
   mirror: boolean;
+  /** Terminal evidence, or the last successfully sent choice for this tile. */
+  mirrorModel?: string;
+  mirrorEffort?: string;
+  /** Temporary loose chat: hidden from search, files deleted on close or TTL. */
+  temporary?: boolean;
+  /** Claude subscription limit hit: messages go through the owner's Claude API fallback until `until` (ms). */
+  apiFallback?: { profile: string; until: number } | null;
 }
 
 export interface Thread { meta: ThreadMeta; chat: ChatState }
@@ -31,10 +51,13 @@ export interface Thread { meta: ThreadMeta; chat: ChatState }
 /** Backend calls the store needs (chat_* commands); injected so tests need no Tauri. */
 export interface ChatBackend {
   /** `resume`: session id of the agent conversation to continue (same agent and folder). */
-  start(chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, perm: ChatPermission, resume: string | null): Promise<void>;
+  start(chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, perm: ChatPermission, resume: string | null, options?: {disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null | void>;
+  resolveAuto?: (prompt: string, options: ChatRouteOptions) => Promise<RouteDecision>;
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
+  /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
+  answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
   close(chatId: string): Promise<void>;
 }
 
@@ -46,7 +69,18 @@ export interface MirrorBackend {
   interrupt(chatId: string): Promise<void>;
   /** Only for the request the chat shows; refused once the terminal moved on. */
   answer(chatId: string, requestId: string, allow: boolean): Promise<void>;
+  setMcp?(chatId: string, name: string, enabled: boolean): Promise<void>;
 }
+
+/** The Claude API fallback the owner configured (Konta, Boty API). Resolving it needs no secret. */
+export interface ApiFallbackBackend {
+  target(): Promise<{ profileId: string; name: string; sourceAccount: string } | null>;
+  /** Paid, isolated resume of the exact session; returns the answer text. */
+  resume(target: { profileId: string; sourceAccount: string }, project: string, session: string, prompt: string): Promise<string>;
+}
+
+/** The CLI sometimes gives no reset time; a Claude subscription window is five hours. */
+export const DEFAULT_QUOTA_WAIT_MS = 5 * 60 * 60 * 1000;
 
 export interface CreateOptions {
   id?: string;
@@ -58,10 +92,16 @@ export interface CreateOptions {
   perm?: ChatPermission;
   title?: string;
   tile?: string | null;
+  tileAgent?: string;
   /** Agent session to continue with the first message (a recent or saved conversation). */
   sessionId?: string;
+  selectedModel?: SelectedModel;
+  autoModel?: boolean;
+  account?: string;
+  disabledMcp?: string[];
   /** Show the tile terminal's own conversation instead of starting an agent (call `attach`). */
   mirror?: boolean;
+  temporary?: boolean;
 }
 
 /** Next frame, or 50 ms at the latest (animation frames pause in hidden windows, events must not pile up). */
@@ -97,9 +137,11 @@ export class ChatStore {
   private sendSeq = 0;
   private activeSend = new Map<string, { seq: number; gen: number; interrupted: boolean }>();
   private starting = new Set<string>();
+  private configuring = new Set<string>();
+  private mirrorRevision = new Map<string, number>();
   private lateCloseResolve = new Map<string, { gen: number; resolve: () => void }>();
 
-  constructor(private backend: ChatBackend, private now: () => number = Date.now, private mirror: MirrorBackend | null = null) {}
+  constructor(private backend: ChatBackend, private now: () => number = Date.now, private mirror: MirrorBackend | null = null, private api: ApiFallbackBackend | null = null) {}
 
   private isMirror(id: string): boolean {
     return !!this.threads.get(id)?.meta.mirror;
@@ -109,10 +151,12 @@ export class ChatStore {
   async attach(id: string): Promise<void> {
     const t = this.threads.get(id);
     if (!t || !t.meta.mirror || t.meta.started || !this.mirror) return;
+    const generation = this.gen.get(id)!;
     this.patch(id, { started: true });
     try {
       await this.mirror.open(id);
     } catch (e) {
+      if (!this.isCurrent(id, generation)) return;
       this.patch(id, { started: false });
       this.enqueue(id, { type: "failed", message: String(e), at: this.now() });
       this.flush();
@@ -143,7 +187,15 @@ export class ChatStore {
     this.queue = [];
     for (const { id, action } of batch) {
       const t = this.threads.get(id);
-      if (t) this.threads.set(id, { ...t, chat: chatReducer(t.chat, action) });
+      if (t) {
+        if (t.meta.mirror && action.type === "event" && action.event.type === "configuration") {
+          const { model, effort } = action.event;
+          for (const [key, value] of [["mirrorModel", model], ["mirrorEffort", effort]]) {
+            if (value) this.mirrorRevision.set(`${id}:${key}`, (this.mirrorRevision.get(`${id}:${key}`) ?? 0) + 1);
+          }
+          this.threads.set(id, { ...t, meta: { ...t.meta, ...(model ? { mirrorModel: model } : {}), ...(effort ? { mirrorEffort: effort } : {}) } });
+        } else this.threads.set(id, { ...t, chat: chatReducer(t.chat, action) });
+      }
     }
     this.publish();
   };
@@ -161,7 +213,45 @@ export class ChatStore {
     // No process runs for a thread that is not started: the event is a late one of a closed process.
     if (this.threads.get(e.chatId)?.meta.started === false) return;
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
+    if (e.type === "claude_quota" && e.status === "credits_required") void this.activateFallback(e.chatId, e.resetsAt);
   };
+
+  /** Subscription limit confirmed by the CLI: later messages of this chat use the configured API fallback. */
+  private async activateFallback(id: string, resetsAt?: number) {
+    if (!this.api || this.isMirror(id)) return;
+    const target = await this.api.target().catch(() => null);
+    if (!target || !this.threads.has(id)) return;
+    const until = resetsAt ? resetsAt * 1000 : this.now() + DEFAULT_QUOTA_WAIT_MS;
+    if (until <= this.now()) return;
+    this.patch(id, { apiFallback: { profile: target.name, until } });
+  }
+
+  private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number) {
+    const t = this.threads.get(id)!;
+    const at = this.now();
+    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || text.slice(0, 52) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
+    this.publish();
+    const fail = (message: string) => {
+      if (!this.isCurrent(id, g)) return;
+      this.enqueue(id, { type: "failed", message, at: this.now() });
+      this.flush();
+    };
+    const sessionId = t.chat.sessionId;
+    if (attachments.length) return fail("Zapas API nie obsługuje załączników. Dołącz je po powrocie na subskrypcję.");
+    if (!sessionId || !t.meta.cwd) return fail("Brak rozmowy Claude do wznowienia przez API.");
+    try {
+      const target = await this.api!.target();
+      if (!target) return fail("Zapas Claude API nie jest już skonfigurowany.");
+      const answer = await this.api!.resume(target, t.meta.cwd, sessionId, text);
+      if (!this.isCurrent(id, g)) return;
+      for (const event of [{ type: "turn_start" }, { type: "text_delta", text: answer }, { type: "turn_end", sessionId, interrupted: false }] as const) {
+        this.enqueue(id, { type: "event", event: { chatId: id, ...event }, at: this.now() });
+      }
+      this.flush();
+    } catch (e) {
+      fail(String(e));
+    }
+  }
 
   create(o: CreateOptions): string {
     const id = o.id ?? `chat-${this.now().toString(36)}-${++this.n}`;
@@ -179,7 +269,10 @@ export class ChatStore {
       started: false,
       createdAt: this.now(),
       tile: o.tile ?? null,
-      mirror: !!o.mirror && !!this.mirror,
+      tileAgent: o.tileAgent,
+      selectedModel:o.selectedModel,autoModel:o.autoModel,account:o.account,disabledMcp:o.disabledMcp,
+      mirror: !!(o.tile || o.mirror) && !!this.mirror,
+      temporary: !!o.temporary,
     };
     this.gen.set(id, ++this.nextGen);
     this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null } });
@@ -187,6 +280,21 @@ export class ChatStore {
     this.publish();
     return id;
   }
+
+  /** A fork has its own process and permissions; it never reuses pending tool approvals. */
+  fork(source: string, turnId: string): string | null {
+    this.flush(); const from=this.get(source); if(!from || from.chat.busy)return null;
+    const at=from.chat.turns.findIndex(t=>t.id===turnId); if(at<0)return null;
+    const turns=from.chat.turns.slice(0,at+1);
+    const context=turns.map(t=>t.role==="user" ? "User: "+t.text : "Assistant: "+t.blocks.filter(b=>b.kind==="text").map(b=>b.kind==="text"?b.text:"").join("\n")).join("\n\n");
+    const m=threadModel(from.meta);
+    const selectedModel=from.meta.selectedModel??{agent:m.agent,id:from.chat.currentModel??m.id,name:m.name,efforts:[],effort:isAcp(m.agent)?null:effortArg(m.agent,from.meta.effort)};
+    const id=this.create({...from.meta,selectedModel,id:undefined,title:"↳ "+from.meta.title,tile:null,tileAgent:undefined,mirror:false,perm:"ask"});
+    const created=this.get(id)!;
+    this.threads.set(id,{...created,chat:{...created.chat,turns:structuredClone(turns)}});
+    this.forkContext.set(id,context);this.publish();return id;
+  }
+  private forkContext=new Map<string,string>();
 
   /** Inserts a ready thread (browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState) {
@@ -207,20 +315,31 @@ export class ChatStore {
     this.patch(id, { title });
   }
 
+  keep(id: string) {
+    this.patch(id, { temporary: false });
+  }
+
   /**
    * Changes model / effort / permission. A running agent process keeps its flags, so it is closed and the next
    * message starts a new process that resumes the same agent session (`send` waits for the close). A session
    * cannot move to another agent or folder: then the next message starts a fresh one. Not while a turn runs
    * (closing would kill it, and its late events would bring back the old session): returns false then.
+   * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
-  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "effort" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean {
+  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
+    if (t.meta.mirror) return this.configureMirror(id, p);
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
-    // The terminal agent keeps its own model and permissions (/model, Shift+Tab there).
-    if (t.meta.mirror) return true;
+    const acp = isAcp(t.meta.tileAgent);
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
+    if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
+    if(p.autoModel && t.meta.tile)return false;
+    if (t.meta.tileAgent && ((p.cwd !== undefined && p.cwd !== t.meta.cwd)
+      || (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent))) return false;
     if (t.chat.busy) return false;
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
@@ -232,17 +351,84 @@ export class ChatStore {
         });
       this.closing.set(id, closing);
     }
-    const sameAgent = CHAT_MODELS[p.modelIdx ?? t.meta.modelIdx].agent === CHAT_MODELS[t.meta.modelIdx].agent;
-    const sameFolder = (p.cwd ?? t.meta.cwd) === t.meta.cwd;
-    this.patch(id, { ...p, started: false });
-    if (!(sameAgent && sameFolder)) {
-      const now = this.threads.get(id)!;
-      this.threads.set(id, { ...now, chat: { ...now.chat, sessionId: null } });
+    const meta = { ...t.meta, ...p, started: false };
+    if (!meta.tile && p.selectedModel && (p.selectedModel.agent !== threadModel(t.meta).agent
+      || p.selectedModel.program !== t.meta.selectedModel?.program) && p.account === undefined) {
+      meta.account = undefined;
     }
+    if (p.autoModel !== undefined || p.perm !== undefined || p.cwd !== undefined || p.account !== undefined) meta.autoDecision = undefined;
+    const sameIdentity = threadModel(meta).agent === threadModel(t.meta).agent
+      && meta.selectedModel?.program === t.meta.selectedModel?.program
+      && meta.account === t.meta.account && meta.cwd === t.meta.cwd;
+    if (!sameIdentity) meta.fileBase = undefined;
+    const chat = { ...t.chat, sessionId: sameIdentity ? t.chat.sessionId : null };
+    if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
+      chat.currentModel = null;
+      if (!sameIdentity) chat.models = [];
+    }
+    this.threads.set(id, { meta, chat });
+    this.publish();
     return true;
   }
 
-  async send(id: string, text: string, attachments: ChatAttachment[] = []): Promise<void> {
+  /** A picker sends one local Claude command, never restarts the terminal. */
+  private configureMirror(id: string, p: Partial<ThreadMeta>): boolean | Promise<boolean> {
+    const t = this.threads.get(id)!;
+    if (!this.mirror || !t.meta.started || t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id)) return false;
+    const keys = Object.keys(p);
+    if (keys.length !== 1 || !["modelIdx", "effort"].includes(keys[0])) return false;
+    const selected = p.modelIdx === undefined ? undefined : CHAT_MODELS[p.modelIdx];
+    if (keys[0] === "modelIdx" && selected?.agent !== "claude") return false;
+    if (keys[0] === "effort" && (typeof p.effort !== "number" || !Number.isInteger(p.effort) || p.effort < 0 || p.effort > 3)) return false;
+    const value = selected?.id ?? effortArg("claude", p.effort!);
+    const key = selected ? "mirrorModel" : "mirrorEffort";
+    if (t.meta[key] === value) return true;
+    const g = this.gen.get(id) ?? 0;
+    const revision = this.mirrorRevision.get(`${id}:${key}`) ?? 0;
+    this.configuring.add(id);
+    return this.mirror.send(id, `/${selected ? "model" : "effort"} ${value}`, []).then(() => {
+      this.flush();
+      // A newer transcript/hook is stronger evidence than completion of paste.
+      if (this.isCurrent(id, g) && revision === (this.mirrorRevision.get(`${id}:${key}`) ?? 0)) this.patch(id, { [key]: value });
+      return true;
+    }).catch((e: unknown) => {
+      if (this.isCurrent(id, g)) {
+        if (String(e).includes("mirror_busy")) return false;
+        const current = this.threads.get(id)!;
+        this.threads.set(id, { ...current, chat: { ...current.chat, error: String(e) } });
+        this.publish();
+      }
+      return true; // Transport errors are shown in the chat, not as a false busy toast.
+    }).finally(() => { this.configuring.delete(id); });
+  }
+
+  async setMcp(id: string, name: string, enabled: boolean): Promise<void> {
+    this.flush();
+    const t = this.get(id);
+    if (!t || t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id) || this.suspended.has(id)) {
+      throw new Error("Poczekaj, aż agent skończy odpowiedź.");
+    }
+    const disabled = new Set(t.meta.disabledMcp);
+    if (enabled === !disabled.has(name)) return;
+    if (enabled) disabled.delete(name);
+    else disabled.add(name);
+    const disabledMcp = [...disabled];
+    if (!t.meta.mirror) {
+      if (!await this.configure(id, { disabledMcp })) throw new Error("Nie można zmienić ustawień MCP.");
+      return;
+    }
+    if (!t.meta.started || !this.mirror?.setMcp) throw new Error("Czat terminala nie jest otwarty.");
+    const generation = this.gen.get(id)!;
+    this.patch(id, { mcpChanging: true });
+    try {
+      await this.mirror.setMcp(id, name, enabled);
+      if (this.isCurrent(id, generation)) this.patch(id, { disabledMcp });
+    } finally {
+      if (this.isCurrent(id, generation)) this.patch(id, { mcpChanging: false });
+    }
+  }
+
+  async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
     this.flush();
     // Live and held-Fn screenshots both come from Desk's capture directory.
     // A changed model or permission must not expose a screenshot to tools.
@@ -250,22 +436,37 @@ export class ChatStore {
       this.configure(id, { perm: "read", cwd: "", projectPath: null, projectName: "" });
     }
     const t = this.threads.get(id);
+    if (requireDelivery && (!t?.meta.started || t.chat.busy || t.meta.mcpChanging || this.suspended.has(id) || t.meta.apiFallback)) {
+      throw new Error("review_chat_unavailable");
+    }
+    if (t?.meta.mcpChanging || this.suspended.has(id)) return;
     if (t?.meta.mirror && this.mirror) {
-      // Typed into the terminal: Claude queues it when a turn runs, like a message typed there.
+      // Local slash commands may never produce a transcript entry or turn_end.
       const at = this.now();
       const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
-      this.threads.set(id, { ...t, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: paths, at }) });
+      const chat = chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: paths, at });
+      if (text.trimStart().startsWith("/")) chat.busy = t.chat.busy;
+      this.threads.set(id, { ...t, chat });
       this.publish();
       try {
         await this.mirror.send(id, text, paths);
       } catch (e) {
         this.enqueue(id, { type: "failed", message: String(e), at: this.now() });
         this.flush();
+        if (requireDelivery) throw e;
       }
       return;
     }
-    if (!t || t.chat.busy) return;
+    if (!t || t.chat.busy || this.suspended.has(id)) return;
     const g = this.gen.get(id) ?? 0;
+    const fb = t.meta.apiFallback;
+    if (fb && this.api) {
+      if (this.now() < fb.until) return this.sendViaApi(id, text, attachments, g);
+      // Reset time passed: back to the subscription. Send again so the rest of this
+      // method works on the updated thread, not on the copy read above.
+      this.patch(id, { apiFallback: null });
+      return this.send(id, text, attachments);
+    }
     const mySend = { seq: ++this.sendSeq, gen: g, interrupted: false };
     this.activeSend.set(id, mySend);
     this.flush();
@@ -281,18 +482,50 @@ export class ChatStore {
     };
     try {
       await this.closing.get(id); // the previous process must be gone before the next one resumes its session
-      if (!this.isCurrent(id, g)) return;
-      if (mySend.interrupted) {
-        finishInterrupted();
+      if (!this.isCurrent(id, g)) {
+        if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
-      const cur = this.threads.get(id);
-      if (!cur) return;
-      const m = CHAT_MODELS[cur.meta.modelIdx];
+      if (mySend.interrupted) {
+        finishInterrupted();
+        if (requireDelivery) throw new Error("review_chat_unavailable");
+        return;
+      }
+      let cur = this.threads.get(id);
+      if (!cur) {
+        if (requireDelivery) throw new Error("review_chat_unavailable");
+        return;
+      }
+      let m = threadModel(cur.meta);
+      if(cur.meta.autoModel && !cur.meta.autoDecision){
+        if(!this.backend.resolveAuto)throw new Error("Auto jest niedostępne. Wybierz model ręcznie.");
+        const d=await this.backend.resolveAuto(text,{
+          permission:cur.meta.perm,
+          unscoped:cur.meta.perm==="read" && !cur.meta.projectPath,
+          hasImages:attachments.some(a=>typeof a!=="string" && !!a.image),
+        });
+        if(!this.isCurrent(id,g))return;
+        if(mySend.interrupted){finishInterrupted();return;}
+        const selected=routedModel(d);
+        if(isAcp(selected.agent)&&cur.meta.perm!=="ask")throw new Error("Wybrany przez Auto agent wymaga trybu Pytaj o zgodę. Zmień uprawnienia.");
+        const account=d.accountId||undefined;
+        const sameIdentity=selected.agent===m.agent && selected.program===cur.meta.selectedModel?.program && account===cur.meta.account;
+        cur={
+          meta:{...cur.meta,selectedModel:selected,account,autoDecision:d,fileBase:sameIdentity ? cur.meta.fileBase : undefined},
+          chat:sameIdentity ? cur.chat : {...cur.chat,sessionId:null,currentModel:null,models:[]},
+        };
+        this.threads.set(id,cur);
+        this.publish();
+        m=threadModel(cur.meta);
+      }
       if (!cur.meta.started) {
         this.starting.add(id);
+        let fileBase;
         try {
-          await this.backend.start(id, m.agent, cur.meta.cwd, m.id, effortArg(m.agent, cur.meta.effort), cur.meta.perm, cur.chat.sessionId);
+          const args:[string,ChatAgent,string,string|null,string|null,ChatPermission,string|null]=[id,m.agent,cur.meta.cwd,m.id||null,isAcp(m.agent)?null:cur.meta.selectedModel ? cur.meta.selectedModel.effort : effortArg(m.agent,cur.meta.effort),cur.meta.perm,cur.chat.sessionId];
+          const provider=m.agent==="gemini"?cur.meta.selectedModel?.program:undefined;
+          if(cur.meta.disabledMcp?.length||cur.meta.account||provider)fileBase = await this.backend.start(...args,{disabledMcp:cur.meta.disabledMcp,account:cur.meta.account,...(provider?{provider}:{})});
+          else fileBase = await this.backend.start(...args);
         } finally {
           this.starting.delete(id);
         }
@@ -301,23 +534,30 @@ export class ChatStore {
           await this.backend.close(id).catch(() => {});
           return;
         }
-        this.patch(id, { started: true });
+        this.patch(id, { started: true, fileBase: cur.meta.fileBase === undefined ? fileBase ?? null : cur.meta.fileBase });
         if (mySend.interrupted) {
           finishInterrupted();
           return;
         }
       }
-      if (!this.isCurrent(id, g)) return;
-      if (mySend.interrupted) {
-        finishInterrupted();
+      if (!this.isCurrent(id, g)) {
+        if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
-      await this.backend.send(id, text, attachments);
+      if (mySend.interrupted) {
+        finishInterrupted();
+        if (requireDelivery) throw new Error("review_chat_unavailable");
+        return;
+      }
+      const context=this.forkContext.get(id);
+      await this.backend.send(id, context ? "Context of the forked conversation:\n"+context+"\n\nNew user message:\n"+text : text, attachments);
+      this.forkContext.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {
         this.enqueue(id, { type: "failed", message: String(e), at: this.now() });
         this.flush();
       }
+      if (requireDelivery) throw e;
     } finally {
       if (this.activeSend.get(id) === mySend) this.activeSend.delete(id);
       const pending = this.lateCloseResolve.get(id);
@@ -380,15 +620,70 @@ export class ChatStore {
     }
   }
 
+  /** Answers the question the agent asks (pending AskUserQuestion request); the request must still be the pending one. */
+  async answerQuestion(id: string, requestId: string, answers: Record<string, string>): Promise<boolean> {
+    this.flush();
+    const key = JSON.stringify([id, requestId]);
+    const pending = this.threads.get(id)?.chat.pending;
+    if (!pending || pending.id !== requestId || this.answering.has(key) || this.isMirror(id) || !this.backend.answerQuestion) return false;
+    this.answering.add(key);
+    try {
+      await this.backend.answerQuestion(id, requestId, answers);
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true });
+      return true;
+    } catch (e) {
+      this.flush();
+      if (this.threads.get(id)?.chat.pending === pending) {
+        this.handleEvent(/expired|unknown permission request/i.test(String(e))
+          ? { chatId: id, type: "permission_cancelled", id: requestId }
+          : { chatId: id, type: "error", message: String(e) });
+      }
+      return false;
+    } finally {
+      this.answering.delete(key);
+      this.flush();
+    }
+  }
+
+  private suspended = new Set<string>();
+
+  /** A handoff keeps the transcript and composer settings. Wait for a late
+   * chat_start too, so no close from this generation can hit its successor. */
+  async suspendTile(id: string): Promise<void> {
+    this.flush();
+    if (!this.get(id)?.meta.tile) return;
+    this.suspended.add(id);
+    await this.stop(id, true);
+    await this.closing.get(id);
+  }
+
+  resumeTile(id: string, sessionId?: string | null) {
+    const t = this.get(id);
+    if (!t || !this.suspended.delete(id)) return;
+    if (sessionId && t.chat.sessionId !== sessionId) {
+      const chat = t.chat.sessionId ? emptyChat() : t.chat;
+      this.threads.set(id, { ...t, chat: { ...chat, sessionId } });
+      this.publish();
+    }
+  }
+
   async close(id: string): Promise<void> {
+    this.suspended.delete(id);
+    await this.stop(id, false);
+  }
+
+  private async stop(id: string, keep: boolean): Promise<void> {
     if (!this.threads.has(id)) return;
     const prevGen = this.gen.get(id) ?? 0;
     const started = this.threads.get(id)!.meta.started;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {
       this.gen.set(id, ++this.nextGen);
-      this.threads.delete(id);
-      this.order = this.order.filter((x) => x !== id);
-      this.publish();
+      if (keep) this.patch(id, { started: false, mcpChanging: false });
+      else {
+        this.threads.delete(id);
+        this.order = this.order.filter((x) => x !== id);
+        this.publish();
+      }
       if (started) await this.mirror.close(id).catch(() => {});
       return;
     }
@@ -396,8 +691,16 @@ export class ChatStore {
     this.gen.set(id, ++this.nextGen);
     const active = this.activeSend.get(id);
     if (active) active.interrupted = true;
-    this.threads.delete(id);
-    this.order = this.order.filter((x) => x !== id);
+    if (keep) {
+      const t = this.get(id)!;
+      const chat = t.chat.busy ? chatReducer(t.chat, {
+        type: "event", event: { type: "turn_end", chatId: id, sessionId: t.chat.sessionId, interrupted: true }, at: this.now(),
+      }) : t.chat;
+      this.threads.set(id, { chat, meta: { ...t.meta, started: false } });
+    } else {
+      this.threads.delete(id);
+      this.order = this.order.filter((x) => x !== id);
+    }
     this.publish();
     if (started) {
       const closing: Promise<void> = this.backend

@@ -1,6 +1,6 @@
 import { isTauriRuntime } from "@/lib/runtime";
 // Pure data helpers for the Serwery screen (zero React/Tauri dependencies).
-import type { ChatAgent, MapPrompt, ServerHost, ServerInventory, ServerService, ServerTag, ServiceKind } from "@desk2/protocol";
+import type { ChatAgent, MapPrompt, ServerChange, ServerHost, ServerInventory, ServerService, ServerTag, ServiceKind } from "@desk2/protocol";
 import type { CreateOptions } from "../lib/chatStore";
 
 export const ALL_TAGS: readonly ServerTag[] = ["prod", "staging", "dev"];
@@ -171,10 +171,35 @@ export function addHostToInventory(inv: ServerInventory, host: ServerHost): Serv
   };
 }
 
+function cloneChanges(changes: ServerInventory["changes"]): Record<string, ServerChange[]> {
+  const out: Record<string, ServerChange[]> = {};
+  if (!changes) return out;
+  for (const [alias, list] of Object.entries(changes)) {
+    out[alias] = list.map((c) => ({ ...c }));
+  }
+  return out;
+}
+
+/** Appends a persisted change entry for `alias` (capped to 4 newest entries). */
+export function recordHostChange(
+  inv: ServerInventory,
+  alias: string,
+  text: string,
+  time: string,
+  authorId = "owner",
+): ServerInventory {
+  const changes = cloneChanges(inv.changes);
+  changes[alias] = [{ authorId, text, time }, ...(changes[alias] ?? [])].slice(0, 4);
+  return { ...inv, changes };
+}
+
 export function removeHostFromInventory(inv: ServerInventory, alias: string): ServerInventory {
+  const changes = cloneChanges(inv.changes);
+  delete changes[alias];
   return {
     ...inv,
     hosts: inv.hosts.filter((h) => h.alias !== alias),
+    changes,
   };
 }
 
@@ -244,6 +269,7 @@ export function mergeSshScan(
     inventory: {
       hosts,
       knownHostsCount: scanned.knownHostsCount,
+      changes: cloneChanges(current.changes),
     },
     added,
     updated,
@@ -475,7 +501,7 @@ export function buildNextTouchEvent(
       text: `Jakie usługi działają na ${host.alias}?`,
       answer: host.services.length
         ? `Inwentarz: ${host.services.map((s) => (s.port ? `${s.name}:${s.port}` : s.name)).join(", ")}.`
-        : "Brak zapisanych usług — odkrycie z Claude wkrótce.",
+        : "Brak zapisanych usług. Uruchom mapowanie z Claude.",
       pending: false,
       diffLines: [],
     },

@@ -14,6 +14,7 @@ export interface McpLogRowView {
 }
 
 const DECISION_LABEL: Record<McpActionDecision, string> = {
+  automatic: "Bez pytania",
   approved: "Zatwierdzono",
   denied: "Odrzucono",
   timeout: "Upłynął czas",
@@ -36,7 +37,7 @@ export function formatMcpDecision(
   const base = tr(DECISION_LABEL[entry.decision] ?? entry.decision);
   const text = entry.decidedBy ? `${base} (${entry.decidedBy})` : base;
   const tone =
-    entry.decision === "approved"
+    entry.decision === "approved" || entry.decision === "automatic"
       ? "badge--emerald"
       : entry.decision === "denied" || entry.decision === "blocked" || entry.decision === "limitExceeded"
         ? "t-rose"

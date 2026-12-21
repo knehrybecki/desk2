@@ -203,6 +203,7 @@ body { margin: 0; font-family: var(--font-sans); background: var(--canvas); colo
 :where([data-theme="light"]) .badge { background: rgba(15,23,42,0.04); }
 .badge--square { border-radius: var(--radius-sm); padding: var(--space-0\.5) var(--space-1\.5); }
 .badge--emerald { color: var(--emerald); background: rgba(16,185,129,0.10); border-color: rgba(16,185,129,0.30); }
+.badge--rose { color: var(--rose); background: rgba(251,113,133,0.12); border-color: rgba(251,113,133,0.30); }
 .badge--amber { color: var(--amber); background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.30); }
 .badge--accent { color: var(--accent); background: rgba(56,189,248,0.10); border-color: rgba(56,189,248,0.30); }
 .badge--claude { color: var(--agent-claude); background: rgba(249,115,22,0.15); border-color: rgba(249,115,22,0.30); }

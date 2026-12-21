@@ -20,6 +20,7 @@ import {
   dismissIncomingCallNotification,
   presentIncomingCallNotification,
 } from './callNotifications';
+import { startCallAlert } from './callAlerts';
 import { DeskRemoteError } from './irohTransport';
 import type { DeskTransport } from './transport';
 
@@ -247,6 +248,10 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
 
   // Rings from the desktop: poll `pendingCalls` while idle or ringing.
   const phase = state.phase;
+  useEffect(()=>{
+    if (!real || phase !== 'ringing' || !state.ring || !appActive) return;
+    return startCallAlert();
+  },[real,phase,state.ring?.id,state.ring?.ts,appActive]);
   const polling = real && (phase === 'idle' || phase === 'ringing');
   useEffect(() => {
     if (!polling) return;

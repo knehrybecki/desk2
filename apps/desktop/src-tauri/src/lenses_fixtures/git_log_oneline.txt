@@ -1,0 +1,8 @@
+cb006e1 Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
+61a106e Merge fix/desk2-accounts (poprawka wznawiania) do testowej integracji
+7070cf3 fix(konta): wznawiaj wyłącznie właściwą rozmowę
+524c73a Merge fix/desk2-accounts do testowej integracji
+a140abb fix(konta): rozpoznaj nagłówek transkryptu Claude
+4f23ce1 fix(konta): przygotuj rozmowę przed zmianą konta
+3601330 feat(konta): importuj konta Claude i przełączaj konto kafelka
+7681741 Merge fix/desk2-windows-tests do testowej integracji

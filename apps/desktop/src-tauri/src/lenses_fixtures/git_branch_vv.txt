@@ -1,0 +1,118 @@
+  docs/desk2-architecture       ab93e7f Dokumentacja: architektura Desk 2.0 dla nowego dewelopera (Muse-Glimmer przez pi)
+  docs/desk2-architecture2      17372e5 Dokumentacja: architektura uzupełniona o Workflow, Serwery, Pliki, Głos i gesty (Gemini Helium przez Antigravity)
+  docs/desk2-architecture3      4459cbe Dokumentacja architektury: głos, rozmowy z agentem, Ekran na żywo i telefon przez iroh
+  feat/desk2-accounts           e7a6180 Konta i wspólne skille/MCP: kilka kont na agenta
++ feat/desk2-agent-browser      4563286 (/home/user/Documents/projects/desk_2.0-worktrees/agent-browser) Przeglądarka dla agentów: wyłączona znaczy wyłączona, każdy profil na własnym porcie, bezpieczny start MCP
++ feat/desk2-app                57bd53f (/home/user/Documents/projects/desk_2.0-worktrees/tauri-app) Merge feat/desk2-ui-v2: agent tylko na 'desk, ...'
++ feat/desk2-automations        6be4a90 (/home/user/Documents/projects/desk_2.0-worktrees/automations) Automatyzacje: poprawki po przeglądzie (webhook, blokada, zdarzenia plików, odpowiedzi na telefon)
+  feat/desk2-bots               6eece9e Boty: tryb „pytaj” bez zapisu bez zgody
+  feat/desk2-call               289e934 Głos agenta i „agent dzwoni”: TTS z Reverb-TTS i głosem systemowym
+  feat/desk2-chat-backend       74ba02c Rozmowy: backend czatu ze strumieniem zdarzeń (Codex gpt-6.3-astra)
++ feat/desk2-chat-mirror        bb44068 (/home/user/Documents/projects/desk_2.0-worktrees/chat-mirror) Czat w kafelku: bezpieczne wklejanie i zgoda tylko na pytanie z terminala
+  feat/desk2-discovery          a60b171 Serwery: logika mapowania hosta przez Claude (Muse-Glimmer przez pi)
+  feat/desk2-discovery-ui       1505068 Etap 6: „Zmapuj z Claude” na ekranie Serwery (Gemini Helium przez Antigravity)
+  feat/desk2-docker             7f1c77a Docker: backend ekranu Docker (Gemini Helium przez Antigravity)
+  feat/desk2-eyes               192fa42 Boty: oczy awatarów patrzą za kursorem (Gemini Helium przez Antigravity)
+  feat/desk2-face-unlock        4d294a0 Odblokowanie twarzą: spojrzenie uruchamia systemowe potwierdzenie
+  feat/desk2-gestures-live      5deb69a Etap 7: gesty na żywo z kamery na ekranie Głos
+  feat/desk2-glos               244059b Głos: ekran 1:1 z makiety i silnik gestów z prototypu 17.12 (Gemini Helium przez Antigravity)
+  feat/desk2-int                e00fa55 Merge branch 'fix/desk2-hookfix' into feat/desk2-int
+  feat/desk2-live               55f7acb Ekran na żywo: wątek z Fn pyta o zgodę, pełny wpisywany tekst w karcie zgody
++ feat/desk2-mcp                6898ffb (/home/user/Documents/projects/desk_2.0-worktrees/mcp) Serwer MCP „desk”: agenci odczytują stan Desku i za zgodą właściciela tworzą boty, workflow i sesje
+  feat/desk2-mobile             25508b5 Telefon: bezpieczne strefy ekranu na każdym widoku
+  feat/desk2-mobile-call        f395e06 Telefon: rozmowa głosowa z agentem przez iroh
+  feat/desk2-mobile-home-real   63d769a Telefon: prawdziwe dane na ekranie głównym po sparowaniu przez iroh
+  feat/desk2-mobile-iroh        f90980d Telefon: prawdziwe połączenie przez iroh (iOS)
+  feat/desk2-mobile-m2          cb36dde Telefon M2: lokalne powiadomienia o prośbach o zgodę (Gemini Helium przez Antigravity)
+  feat/desk2-ui-mock            2a701ec Etap 1: wygląd 1:1 z makiety (powłoka, paleta, motywy, PL/EN, Start)
+  feat/desk2-release            d51c414 Etap 8: wydania — paczki dla macOS, Linuksa i Windows (Gemini Helium przez Antigravity)
+  feat/desk2-remote             3a119e6 Zdalnie: iroh, parowanie kodem QR i RPC dla telefonu
+  feat/desk2-review             9aa0fc7 Przegląd i git: backend ekranu Przegląd (Gemini Helium przez Antigravity)
+  feat/desk2-rust               5c50c25 Backend desk 2 w Rust (Tauri 2, macOS): okno nakladki i tryby Maca, most do claude, OCR Vision, mikrofon i Parakeet
+  feat/desk2-rust-v2            e494788 Agent desk: znaki sterujace zablokowane, pisanie sprawdzane wobec aplikacji z fokusem, terminale i IDE po identyfikatorze
+  feat/desk2-screens-dp         c5464da Przegląd: uwagi trafiają tylko do sesji agenta, jako jedno wklejenie
+  feat/desk2-screens-ps         e1618f3 Ekrany Pliki i Serwery 1:1 z makiety (Gemini Helium przez Antigravity)
+  feat/desk2-servers            715b2bf Serwery: inwentarz z konfiguracji SSH (Muse-Glimmer przez pi)
++ feat/desk2-sessions           98b319d (/home/user/Documents/projects/desk_2.0-worktrees/sessions) Sesje: blokada przy otwieraniu sesji, bezpieczne cytowanie ścieżek, podgląd bez wycieku do sieci
++ feat/desk2-stable             15bda2b (/home/user/Documents/projects/desk_2.0-worktrees/stable) [origin/feat/desk2-stable: ahead 5] Sesje: ⌘Q i ⌘⇧Q działają na wybranej karcie, jak w starym Desku
+  feat/desk2-stage2             72b55fb Etap 2: rdzeń starego Desku 1:1 (Sesje, Opcje, Konta, Skille, Zdalnie, Automatyzacje, nakładki)
+  feat/desk2-stage3             22f6624 Etap 3: Rozmowy jak w makiecie, czat także w kafelkach Sesji
+  feat/desk2-stage4             83f0e56 Etap 4: Workflow i orkiestracja wielu agentów, wznawianie czatu
+  feat/desk2-ui                 7bbb57c Interfejs desk 2 w TypeScript (Vite): prototyp rozbity na moduly, most do Rust, MediaPipe offline, twarz i usta
+  feat/desk2-ui-v2              ed1704c Polecenia: do agenta tylko zdania zaczynajace sie od 'desk, ...'
++ feat/desk2-updater            c5ce13c (/home/user/Documents/projects/desk_2.0-worktrees/release) Wydanie 2.0.0-alpha.1: aktualizacje przez podpisany updater, wersja testowa oddzielona od stabilnej
+  feat/desk2-voice              983b44c Etap 5: backend głosu i czytania ekranu
+  feat/desk2-workflow           b81514f Workflow: model i planowanie przepływów wielu agentów (Muse-Glimmer przez pi)
++ fix/desk2-accounts            7070cf3 (/home/user/Documents/projects/desk_2.0-worktrees/accounts) fix(konta): wznawiaj wyłącznie właściwą rozmowę
++ fix/desk2-agent-calls         4ca1772 (/home/user/Documents/projects/desk_2.0-worktrees/agent-calls) Dodaj reguły połączeń z sesją i obsługę dzwonka
++ fix/desk2-android             d7c634f (/home/user/Documents/projects/desk_2.0-worktrees/android) Dodaj natywne połączenie Androida i przygotuj paczkę APK
++ fix/desk2-api-bots            f835cf8 (/home/user/Documents/projects/desk_2.0-worktrees/api-bots) Zapisz bramki i deklaracje komend botów API
++ fix/desk2-auto-routing        a0fe2fd (/home/user/Documents/projects/desk_2.0-worktrees/auto-routing) Dodaj tryb Auto, budżety agentów i rzeczywisty pasek stanu
++ fix/desk2-automations-real    19fdf9a (/home/user/Documents/projects/desk_2.0-worktrees/automations-real) Podłącz kanały automatyzacji bez rozszerzania uprawnień agentów
++ fix/desk2-avatars             2df17b9 (/home/user/Documents/projects/desk_2.0-worktrees/avatars) Sprawdzaj rzeczywisty CSS w teście ograniczenia ruchu
+  fix/desk2-bots                1c61802 Automatyzacje: poprawki z przeglądu bezpieczeństwa (Gemini Helium przez Antigravity)
++ fix/desk2-bots-tab            4d4be53 (/home/user/Documents/projects/desk_2.0-worktrees/bots-tab) Napraw dodawanie botów i przenieś je do osobnej zakładki
+  fix/desk2-call-sec            7b98c70 Rozmowy z agentem: bezpieczeństwo połączenia i programu głosu
+  fix/desk2-changelog           45bc2f7 README: poprawne polecenie trybu deweloperskiego (pnpm dev) i podgląd w przeglądarce
+  fix/desk2-chat                bbb418c Przegląd i git: ścieżki dosłownie i zachowane końce linii CRLF
++ fix/desk2-chat-codex          61a106e (/home/user/Documents/projects/desk_2.0-worktrees/chat-codex) Merge fix/desk2-accounts (poprawka wznawiania) do testowej integracji
++ fix/desk2-chat-default        506fd00 (/home/user/Documents/projects/desk_2.0-worktrees/chat-default) Dodaj ustawienia czatu i domyślny widok rozmowy w kafelku
++ fix/desk2-chat-headless       8ae7e83 (/home/user/Documents/projects/desk_2.0-worktrees/chat-headless) Popraw czat Gemini i odmawiaj startu bez potwierdzonych uprawnień
++ fix/desk2-chat-temp           5946277 (/home/user/Documents/projects/desk_2.0-worktrees/chat-temp) Rozmowa: agent zakłada projekt z czatu, a rozmowa tymczasowa znika po zamknięciu
++ fix/desk2-ci                  aea82bf (/home/user/Documents/projects/desk_2.0-worktrees/desk-ci) [origin/fix/desk2-ci] Test launch_key: porównanie ścieżki po komponentach (Windows używa \)
+  fix/desk2-claude-start        62e3af7 Napraw start Claude w kafelku i konfiguruj MCP tylko dla sesji
++ fix/desk2-cloud-voice         3fc36b3 (/home/user/Documents/projects/desk_2.0-worktrees/cloud-voice) Głos: silnik rozmowy Auto z lokalnym zapasem i narzędziami Desk
+  fix/desk2-cmdq                15bda2b Sesje: ⌘Q i ⌘⇧Q działają na wybranej karcie, jak w starym Desku
++ fix/desk2-computer-use        5a13d15 (/home/user/Documents/projects/desk_2.0-worktrees/computer-use) Popraw odczyt granic okna Core Foundation
+  fix/desk2-config              0172316 Konta, MCP i Docker: poprawki z przeglądu bezpieczeństwa (Gemini Helium przez Antigravity)
++ fix/desk2-context-menu        3d0f69c (/home/user/Documents/projects/desk_2.0-worktrees/context-menu) Sesje: menu pod prawym przyciskiem na projekcie i sesji, żeby sterować nimi z listy
++ fix/desk2-data-real           a5a31e3 (/home/user/Documents/projects/desk_2.0-worktrees/data-real) Serwery pokazują zapisane zdarzenia backendu zamiast symulacji
++ fix/desk2-file-panel          dda3bb7 (/home/user/Documents/projects/desk_2.0-worktrees/file-panel) Dodaj panel plików po prawej stronie sesji i rozmowy
++ fix/desk2-gestures-global     082f299 (/home/user/Documents/projects/desk_2.0-worktrees/gestures-global) Uruchom gesty w całym Desk z jawną zgodą i zatrzymaniem kamery
++ fix/desk2-guardian            40a3d1f (/home/user/Documents/projects/desk_2.0-worktrees/guardian) Dostarcz przypięty runtime lokalnego strażnika
+  fix/desk2-hookfix             ecb438d Zgody na telefonie: znaki pokazywane wprost z listy dozwolonych, reszta escapowana
+  fix/desk2-hookgate            9e71424 Merge branch 'feat/desk2-int' into fix/desk2-hookgate
+  fix/desk2-hookgate2           0e68c64 Zgody z telefonu: Desk sam odrzuca zezwolenie na prośbę bez pełnej treści
++ fix/desk2-icon                da71bd4 (/home/user/Documents/projects/desk_2.0-worktrees/icon) Ikona aplikacji: większy znak na szarym tle w siatce macOS
++ fix/desk2-int2                cb006e1 (/home/user/Documents/projects/desk_2.0-worktrees/int2) Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
+* fix/desk2-lenses              cb006e1 Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
++ fix/desk2-manager             e1ad40c (/home/user/Documents/projects/desk_2.0-worktrees/manager) Dodaj ręczny plan kierownika i audyt bez automatycznych wdrożeń
++ fix/desk2-mirror-model        091ff57 (/home/user/Documents/projects/desk_2.0-worktrees/mirror-model) Napraw wybór modelu i wysiłku w czacie sesji Claude
+  fix/desk2-mobapprove          37d3f98 Telefon: zgodę można zatwierdzić tylko po zobaczeniu całej treści
+  fix/desk2-mobile-audit        28855c1 Telefon: nazwij rzeczywistą rozmowę bez etykiety symulacji
++ fix/desk2-new-session-account bac1502 (/home/user/Documents/projects/desk_2.0-worktrees/new-session-account) feat(konta): pytaj o konto Claude przy nowej sesji
+  fix/desk2-no-demo             55d27fd Usuń przykładowe dane i pozorne akcje z aplikacji natywnej
++ fix/desk2-onboarding          0730f93 (/home/user/Documents/projects/desk_2.0-worktrees/onboarding) Dodaj kreator pierwszego uruchomienia z rzeczywistym zapisem ustawień
++ fix/desk2-options-real        e47f905 (/home/user/Documents/projects/desk_2.0-worktrees/options-real) Podłącz opcje do prawdziwego stanu i zachowaj zgody człowieka
+  fix/desk2-orchestrator        1e0f02c Workflow: trzecia runda — starty kroków wspólne dla przebiegów, panika tylko dla jednego kroku
++ fix/desk2-owner-greeting      2a95636 (/home/user/Documents/projects/desk_2.0-worktrees/owner-greeting) Popraw powitanie i podpisy imieniem lokalnego użytkownika
++ fix/desk2-owner-name          5d37959 (/home/user/Documents/projects/desk_2.0-worktrees/owner-name) Merge branch 'feat/desk2-updater' into feat/desk2-stable
+  fix/desk2-parity              95e9ad2 Skróty: przywracaj wybraną kartę i pamiętaj sesje po restarcie
++ fix/desk2-perf                cb006e1 (/home/user/Documents/projects/desk_2.0-worktrees/perf) Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
++ fix/desk2-persistent          3212b01 (/home/user/Documents/projects/desk_2.0-worktrees/persistent) Dodaj bogaty czat, wybór modeli i menu nowej karty
++ fix/desk2-publish             5aa1d20 (/home/user/Documents/projects/desk_2.0-worktrees/publish) docs: dodaj licencję MIT i bezpieczne zrzuty do publikacji
+  fix/desk2-r37                 68da13b Rozmowy: zapis do agenta z limitem czasu i przerwanie tylko bieżącej tury (#37)
+  fix/desk2-remote              4ccdbc8 Zdalnie: poprawki z przeglądu bezpieczeństwa (Gemini Helium przez Antigravity)
++ fix/desk2-remote-real         dbcb154 (/home/user/Documents/projects/desk_2.0-worktrees/remote-real) Usuń Slack i Telegram z ekranu Zdalnie i pokaż pustą listę hostów SSH
++ fix/desk2-remote-serve        dbcb154 (/home/user/Documents/projects/desk_2.0-worktrees/remote-serve) Usuń Slack i Telegram z ekranu Zdalnie i pokaż pustą listę hostów SSH
+  fix/desk2-remote2             06d0073 Zdalnie: lista zgód tylko z dostępem do terminala, odpowiedź związana z konkretną prośbą
+  fix/desk2-remote3             9c39d18 Zdalnie: prośba bez tool_use_id dostaje osobne id przy każdym zapisie
+  fix/desk2-remove-demo         15bda2b Sesje: ⌘Q i ⌘⇧Q działają na wybranej karcie, jak w starym Desku
++ fix/desk2-restore             cb006e1 (/home/user/Documents/projects/desk_2.0-worktrees/restore) Testy CI: pomijaj test tmux bez tmux, na Windows ustawiaj datę przez zapis
+  fix/desk2-review              0871d19 Powiąż zgody z aktywną sesją i zatrzymaj czat po wyjściu agenta
+  fix/desk2-review3-fixa        8b98c01 Ekran na żywo i rozmowy na komputerze: poprawki z przeglądu 3
+  fix/desk2-review3-fixb        f94be06 Telefon i rozmowy zdalne: poprawki z przeglądu 3
+  fix/desk2-review3-fixtts      4dccda9 Głos agenta: poprawki z przeglądu 3 (TTS i pobieranie Reverb)
+  fix/desk2-review5-r5a         983ba9a Merge feat/desk2-int do pakietu A + zgody na telefonie: ucięte i wieloliniowe argumenty
+  fix/desk2-review5-r5b         de3f0fb Dokumentacja: polityka zaufania przy uruchamianiu Claude (#01, #22)
+  fix/desk2-review5-r5c         53db788 Ekran na żywo, Fn, mikrofon i blokada: poprawki z przeglądu Codexa (#12, #13, #23–#30)
++ fix/desk2-rich-chat           3212b01 (/home/user/Documents/projects/desk_2.0-worktrees/rich-chat) Dodaj bogaty czat, wybór modeli i menu nowej karty
+  fix/desk2-sec2-ci             526fc83 Bezpieczeństwo (przegląd 2): release i modele MediaPipe
+  fix/desk2-sec2-desk           f707f29 Bezpieczeństwo (przegląd 2): Workflow, Serwery, blokada i kamera
+  fix/desk2-sec2-mobile         5d67237 Bezpieczeństwo (przegląd 2): zgody z powiadomień na telefonie
+  fix/desk2-stable-ci           ecccf4d [origin/fix/desk2-stable-ci] Testy Windows: porównuj ścieżki bez prefiksu \\?\
+  fix/desk2-stage4b             e094c5a Workflow: worktree bez YOLO, zgoda dla pokazanej bramki, błędne konto zatrzymuje węzeł
++ fix/desk2-transcription       954763a (/home/user/Documents/projects/desk_2.0-worktrees/transcription) Dodaj transkrypcję rozmów i lokalne archiwum
++ fix/desk2-voice-e             eff70a2 (/home/user/Documents/projects/desk_2.0-worktrees/voice-e) Wznawiaj pobieranie Reverb i utrzymuj pomocnika głosu
+  fix/desk2-windows-tests       a795301 Testy Windows: porównuj ścieżki bez prefiksu \\?\
++ spike/orbit-proto             bd04d69 (/home/user/Documents/projects/desk_2.0-worktrees/spike-orbit-proto) Spike: skrypty testow w headless Chrome (falszywa kamerka, podstawiony mikrofon, symulacja chwytu)

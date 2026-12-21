@@ -28,7 +28,7 @@ vi.mock('react-native', () => ({
     },
   },
 }));
-vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, ANDROID_SOON_MESSAGE: 'soon' }));
+vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NATIVE_UNAVAILABLE_MESSAGE: 'native unavailable' }));
 vi.mock('./pairingStore', () => ({
   loadPairedHost: async () => env.saved,
   getOrCreateSecretKey: async () => 'key',

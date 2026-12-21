@@ -62,3 +62,12 @@
 .review .rv-history .timeline{gap:0}
 .review .rv-history .timeline>div{padding:18px 12px 18px 6px;border-bottom:1px solid var(--hairline)}
 @container (max-width: 1030px){.review .rv-layout{grid-template-columns:205px minmax(0,1fr) 286px}.review .rv-diff{padding:10px}.review .rv-left section,.review .rv-right section{padding:12px}}
+.review .rv-stage-line{flex:none;margin-inline-start:auto;padding:0 6px;color:var(--accent);border:1px solid transparent;border-radius:4px;line-height:20px}
+.review .rv-stage-line:hover,.review .rv-stage-line:focus-visible{border-color:var(--accent)}
+.review .rv-graph{display:grid;grid-template-columns:max-content auto minmax(0,1fr) minmax(0,130px) auto;column-gap:12px;align-items:start}
+.review .rv-graph-row{display:grid;grid-template-columns:subgrid;grid-column:1/-1;align-items:start;min-height:24px;line-height:24px}
+.review .rv-lanes{white-space:pre;color:var(--accent);font:13px/24px var(--font-mono,monospace)}
+.review .rv-commit-info{min-width:0;overflow-wrap:anywhere;line-height:24px}
+.review .rv-refs{display:inline;margin-inline-start:8px;color:var(--accent);font-size:11px}
+.review .rv-commit-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@container(max-width:620px){.review .rv-graph{grid-template-columns:max-content auto minmax(0,1fr)}.review .rv-commit-author,.review .rv-graph time{display:none}}

@@ -33,7 +33,7 @@ export class Component extends DCLogic {
     super(props);
     this.state = {
       history: false,
-      diffMode: "unstaged",
+      diffMode: null,
       selectedFile: "",
       editId: "",
       noteText: "",
@@ -55,7 +55,7 @@ export class Component extends DCLogic {
     if (prev.projectPath !== this.props.projectPath) {
       this.setState({
         selectedFile: "",
-        diffMode: "unstaged",
+        diffMode: null,
         editId: "",
         noteText: "",
         notes: [],
@@ -68,6 +68,7 @@ export class Component extends DCLogic {
 
   async runAction(fn, doneMsg) {
     const toast = this.props.toast || (() => {});
+    if (this.state.busy) return;
     this.setState({ busy: true });
     try {
       await fn();
@@ -138,12 +139,13 @@ export class Component extends DCLogic {
         active: !!activeStatus && activeStatus.path === f.path,
         open: () => {
           const nextMode = !f.unstaged && f.staged ? "staged" : "unstaged";
+          actions.pickFile(f.path);
           this.setState({ selectedFile: f.path, diffMode: nextMode, editId: "", noteText: "" });
         },
       };
     });
 
-    const isStagedMode = s.diffMode === "staged";
+    const isStagedMode = s.diffMode === "staged" || (s.diffMode === null && activeStatus?.staged && !activeStatus.unstaged);
     const diffList = isStagedMode ? stagedDiffs : unstagedDiffs;
     const activeDiff = activeStatus ? diffList.find((d) => d.path === activeStatus.path) || null : null;
     const activePathLabel = activeStatus
@@ -154,24 +156,26 @@ export class Component extends DCLogic {
 
     const canStageActive = !!activeStatus && (activeStatus.unstaged || activeStatus.untracked);
     const canUnstageActive = !!activeStatus && activeStatus.staged;
-    const canDiscardActive = !!activeStatus && canDiscard(activeStatus) && (activeStatus.unstaged || activeStatus.staged);
+    const canDiscardActive = !!activeStatus && canDiscard(activeStatus) && activeStatus.unstaged;
 
     let diffNotice = "";
     if (!activeStatus) {
       diffNotice = statusFiles.length ? tr("Wybierz plik z listy po lewej.") : tr("Czyste drzewo robocze.");
     } else if (activeDiff && activeDiff.isBinary) {
       diffNotice = tr("Plik binarny — brak podglądu tekstowego.");
-    } else if (activeStatus.untracked && !isStagedMode && !activeDiff) {
-      diffNotice = tr("Plik nieśledzony. Kliknij Stage, aby zobaczyć zmiany w indeksie.");
+    } else if (!isStagedMode && this.props.activeDiffError) {
+      diffNotice = this.props.activeDiffError;
+    } else if (!isStagedMode && this.props.activeDiffLoading) {
+      diffNotice = tr("Wczytuję zmiany git…");
     } else if (!activeDiff || activeDiff.hunks.length === 0) {
       diffNotice = tr("Brak różnic w tym widoku.");
     }
 
     const hunks =
       activeStatus && activeDiff && !activeDiff.isBinary
-        ? activeDiff.hunks.map((hunk, hi) => ({
+        ? activeDiff.hunks.map((hunk) => ({
             header: hunk.header,
-            canStage: !isStagedMode && !activeStatus.untracked && !activeStatus.conflicted,
+            canStage: !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged",
             stage: () => {
               void this.runAction(
                 () => actions.stageHunk(activeStatus.path, hunk),
@@ -179,7 +183,7 @@ export class Component extends DCLogic {
               );
             },
             lines: hunk.lines.map((line, li) => {
-              const id = `${activeStatus.path}@${s.diffMode}@${hi}@${li}`;
+              const id = JSON.stringify([activeStatus.path, isStagedMode, line.oldLine, line.newLine, line.content]);
               const lineNum = line.newLine ?? line.oldLine ?? 0;
               const isDel = line.kind === "del";
               const label = isDel
@@ -191,10 +195,17 @@ export class Component extends DCLogic {
               return {
                 id,
                 number: lineNum,
+                removed: isDel,
+                noteFile: isDel ? activeDiff.oldPath || activeStatus.path : activeStatus.path,
+                canStageLine: !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged" && line.kind !== "context",
+                stageLine: () => void this.runAction(
+                  () => actions.stageHunk(activeStatus.path, hunk, li), tr("Dodano linię do stage."),
+                ),
                 kind: line.kind === "add" ? "add" : line.kind === "del" ? "del" : "",
                 sign: line.kind === "add" ? "+" : line.kind === "del" ? "-" : " ",
                 old: line.oldLine != null ? String(line.oldLine) : "",
                 new: line.newLine != null ? String(line.newLine) : "",
+                sel: line.newLine != null ? String(line.newLine) : "",
                 code: line.content,
                 noNewline: !!line.noNewline,
                 label,
@@ -215,28 +226,21 @@ export class Component extends DCLogic {
       this.setState((st) => ({
         notes: [
           ...st.notes,
-          { file: activeStatus.path, id: targetLine.id, line: targetLine.number, text, sent: false },
+          { file: targetLine.noteFile, id: targetLine.id, line: targetLine.number, text, removed: targetLine.removed, code: targetLine.code, sent: false },
         ],
         editId: "",
         noteText: "",
       }));
     };
 
-    const sendNotes = async () => {
+    const sendNotes = () => {
       if (!pendingNotes.length) return;
-      const body = formatNotesForAgent(pendingNotes);
-      const hasProjectSession = !!this.props.hasProjectSession;
-      const sent = await actions.sendNotesToAgent(body);
-      if (sent) {
-        this.setState((st) => ({ notes: st.notes.map((n) => ({ ...n, sent: true })) }));
-        toast(tr("Wysłano uwagi do sesji ({n}).", { n: pendingNotes.length }));
-      } else if (!hasProjectSession) {
-        this.setState((st) => ({ notes: st.notes.map((n) => ({ ...n, sent: true })) }));
-        if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(body).catch(() => {});
-        }
-        toast(tr("Brak aktywnej sesji dla tego projektu — skopiowano uwagi."));
-      }
+      void this.runAction(async () => {
+        await actions.sendNotesToAgent(formatNotesForAgent(pendingNotes));
+        this.setState((st) => ({
+          notes: st.notes.map((n) => pendingNotes.includes(n) ? { ...n, sent: true } : n),
+        }));
+      }, tr("Wysłano uwagi do sesji ({n}).", { n: pendingNotes.length }));
     };
 
     const stagedCount = statusFiles.filter((f) => f.staged).length;
@@ -286,12 +290,13 @@ export class Component extends DCLogic {
     const selectedPr = prs.find((p) => p.active) || prs[0] || null;
 
     const nowMs = Date.now();
-    const commits = commitsRaw.map((c, i) => ({
-      shortHash: c.shortHash,
-      subject: c.subject,
-      authorName: c.authorName,
-      time: formatRelativeDate(c.date, lang, nowMs),
-      color: i === 0 ? "var(--accent)" : "var(--fg-subtle)",
+    const commits = commitsRaw.map(({ lanes, commit, refs }) => ({
+      lanes, refs,
+      hasCommit: Boolean(commit),
+      shortHash: commit?.shortHash ?? "",
+      subject: commit?.subject ?? "",
+      authorName: commit?.authorName ?? "",
+      time: commit ? formatRelativeDate(commit.date, lang, nowMs) : "",
     }));
 
     const aheadBehindParts = [];
@@ -330,6 +335,10 @@ export class Component extends DCLogic {
       showChanges: () => this.setState({ history: false }),
       showHistory: () => this.setState({ history: true }),
       statusError,
+      graphError: this.props.graphError,
+      graphLoading: this.props.graphLoading,
+      undoDisabled: !this.props.canUndo || s.busy,
+      undo: () => void this.runAction(actions.undo),
       noFiles: !this.props.isLoading && !statusError && statusFiles.length === 0,
       emptyFilesText: this.props.isLoading ? tr("Wczytuję zmiany git…") : tr("Czyste drzewo robocze."),
       files,
@@ -373,6 +382,7 @@ export class Component extends DCLogic {
       },
       diffNotice,
       hunks,
+      selPath: activeStatus ? activeStatus.path : "",
       noteText: s.noteText,
       typeNote: (e) => this.setState({ noteText: e.target.value }),
       emptyNote: !s.noteText.trim(),
@@ -385,7 +395,8 @@ export class Component extends DCLogic {
         }
       },
       sendNotes,
-      noPending: pendingNotes.length === 0,
+      noPending: pendingNotes.length === 0 || !this.props.canSend || s.busy,
+      noReviewAgent: !this.props.canSend,
       notesLabel: pendingNotes.length
         ? tr("Wyślij uwagi do agenta ({n})", { n: pendingNotes.length })
         : s.notes.length
@@ -444,10 +455,10 @@ export class Component extends DCLogic {
         if (selectedPr && selectedPr.url) void actions.openExternal(selectedPr.url);
       },
       commits,
-      commitsEmpty: commits.length === 0,
+      commitsEmpty: commits.length === 0 && !this.props.graphLoading && !this.props.graphError,
       discardDialog: !!s.discardTarget,
       discardBody: s.discardTarget
-        ? tr("Zmiany w śledzonym pliku {path} zostaną trwale utracone (git checkout --).", {
+        ? tr("Przywrócisz plik {path} z indeksu. Możesz cofnąć tę operację.", {
             path: s.discardTarget,
           })
         : "",

@@ -1,0 +1,280 @@
+use super::*;
+use crate::screen::guard;
+use tauri::{AppHandle, Emitter, Manager, Webview, WebviewUrl, WebviewWindowBuilder};
+
+fn with_guard_error(mut status: Status) -> Status {
+    if status.enabled {
+        status.guard_error = guard::require_computer_guard().err();
+    }
+    status
+}
+
+fn publish(app: &AppHandle, status: Status) {
+    let _ = app.emit_to("main", "computer://status", with_guard_error(status));
+}
+
+fn apply_options(app: &AppHandle, layout: &crate::layout::Layout) -> Status {
+    let c = app.state::<Controller>();
+    c.configure(layout.computer_use, layout.computer_ask);
+    guard::configure_computer(app, layout.computer_use, layout.computer_pause);
+    c.status()
+}
+
+/// Called on the main thread at startup and after writing Layout.
+pub fn layout_changed(app: &AppHandle, layout: &crate::layout::Layout) {
+    publish(app, apply_options(app, layout));
+}
+
+pub(crate) fn clear_local_gesture(app: &AppHandle) {
+    if let Some(c) = app.try_state::<Controller>() {
+        c.local_gesture.clear();
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) enum GesturePhase {
+    Press,
+    Release,
+    Activate,
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn record_local_gesture(app: &AppHandle, kind: GestureKind, phase: GesturePhase) {
+    let c = app.state::<Controller>();
+    if guard::require_computer_guard().is_ok()
+        && !app.state::<crate::lock::Lock>().is_locked()
+        && let Some(intent) = c.local_intent()
+    {
+        let now = Instant::now();
+        match phase {
+            GesturePhase::Press => c.local_gesture.begin(intent, kind, now),
+            GesturePhase::Release => c.local_gesture.complete(intent, kind, now),
+            GesturePhase::Activate => c.local_gesture.record(intent, kind, now),
+        }
+    } else {
+        c.local_gesture.clear();
+    }
+}
+
+fn require_local_gesture(
+    view: &Webview,
+    c: &Controller,
+    intent: LocalIntent,
+    kind: GestureKind,
+) -> Result<(), String> {
+    if view.label() != "main"
+        || view.window().label() != "main"
+        || !view.window().is_focused().unwrap_or(false)
+        || !c.local_gesture.take(&intent, kind, Instant::now())
+    {
+        return Err("Potwierdź osobiście w aktywnym oknie Desk.".into());
+    }
+    Ok(())
+}
+
+struct Desktop {
+    app: AppHandle,
+}
+impl Backend for Desktop {
+    fn permissions(&self) -> Permissions {
+        native::permissions()
+    }
+    fn target(&self, app: &str) -> Result<Target, String> {
+        native::target(app)
+    }
+    fn observe(
+        &self,
+        t: &Target,
+        s: bool,
+        c: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(Vec<Element>, Option<String>), String> {
+        native::observe(t, s, c)
+    }
+    fn act(&self, p: &Plan, c: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+        native::act(p, c)
+    }
+    fn changed(&self, s: Status) {
+        publish(&self.app, s);
+    }
+    fn guide(&self, plan: Option<&Plan>) -> Result<(), String> {
+        let app = self.app.clone();
+        let element = plan.and_then(|p| p.element.clone());
+        let (tx, rx) = mpsc::channel();
+        self.app
+            .run_on_main_thread(move || {
+                let result = (|| -> Result<(), String> {
+                    if let Some(window) = app.get_webview_window("computer-guide") {
+                        window.close().map_err(|e| e.to_string())?;
+                    }
+                    if let Some(e) = element {
+                        // This local, inert document has no IPC capability. Text never becomes HTML.
+                        let url = format!(
+                            "guide.html?width={}&height={}",
+                            e.w.max(24.).round(),
+                            e.h.max(24.).round()
+                        );
+                        let window = WebviewWindowBuilder::new(
+                            &app,
+                            "computer-guide",
+                            WebviewUrl::App(url.into()),
+                        )
+                        .title("Desk - sterowanie")
+                        .position(e.x - 8., e.y - 8.)
+                        .inner_size(e.w.max(24.) + 16., e.h.max(24.) + 16.)
+                        .decorations(false)
+                        .transparent(true)
+                        .shadow(false)
+                        .always_on_top(true)
+                        .skip_taskbar(true)
+                        .focused(false)
+                        .focusable(false)
+                        .visible(false)
+                        .build()
+                        .map_err(|e| e.to_string())?;
+                        window
+                            .set_ignore_cursor_events(true)
+                            .map_err(|e| e.to_string())?;
+                        window.show().map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                })();
+                let _ = tx.send(result);
+            })
+            .map_err(|e| e.to_string())?;
+        rx.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "Nie udało się pokazać wskazania. Nic nie wykonano.")?
+    }
+}
+
+pub fn run(
+    app: &AppHandle,
+    actor: &str,
+    action: Action,
+    alive: &dyn Fn() -> bool,
+) -> Result<Value, String> {
+    let c = app.state::<Controller>();
+    let l = crate::layout::load(&app.state::<crate::App>().layout_path);
+    c.configure(l.computer_use, l.computer_ask);
+    let lock = app.state::<crate::lock::Lock>();
+    let epoch = lock.begin_unlocked()?;
+    require_status(&c.status())?;
+    guard::require_computer_guard()?;
+    c.call(actor, action, &Desktop { app: app.clone() }, &|| {
+        let current = crate::layout::load(&app.state::<crate::App>().layout_path);
+        current.computer_use
+            && current.computer_ask == l.computer_ask
+            && current.computer_pause == l.computer_pause
+            && guard::require_computer_guard().is_ok()
+            && lock.still_unlocked(epoch).is_ok()
+            && alive()
+    })
+}
+
+#[tauri::command]
+pub fn computer_status(app: AppHandle) -> Status {
+    let l = crate::layout::load(&app.state::<crate::App>().layout_path);
+    with_guard_error(apply_options(&app, &l))
+}
+#[tauri::command]
+pub fn computer_permissions() -> Permissions {
+    native::permissions()
+}
+#[tauri::command]
+pub fn computer_answer(
+    app: AppHandle,
+    webview: Webview,
+    id: String,
+    allow: bool,
+    remember: bool,
+    gesture: GestureKind,
+) -> Result<(), String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    require_enabled(&app)?;
+    let c = app.state::<Controller>();
+    require_local_gesture(&webview, &c, LocalIntent::Answer(id.clone()), gesture)?;
+    c.answer(&id, allow, remember)
+}
+pub fn pause(app: &AppHandle) {
+    if let Some(c) = app.try_state::<Controller>() {
+        c.pause();
+        publish(app, c.status());
+    }
+    if let Some(w) = app.get_webview_window("computer-guide") {
+        let _ = w.close();
+    }
+}
+/// Existing Live UI cannot bypass the master switch or a stop from MCP/voice.
+pub fn require_enabled(app: &AppHandle) -> Result<(), String> {
+    let l = crate::layout::load(&app.state::<crate::App>().layout_path);
+    let c = app.state::<Controller>();
+    c.configure(l.computer_use, l.computer_ask);
+    require_status(&c.status())?;
+    guard::require_computer_guard()
+}
+pub fn require_status(s: &Status) -> Result<(), String> {
+    if !s.enabled {
+        return Err("Włącz Sterowanie komputerem w Opcjach.".into());
+    }
+    if s.paused {
+        return Err("Sterowanie jest wstrzymane. Wznów je ręcznie w Desk.".into());
+    }
+    Ok(())
+}
+#[tauri::command]
+pub fn computer_pause(app: AppHandle) {
+    pause(&app);
+    let _ = app.emit_to("main", "live://stop", ());
+}
+#[tauri::command]
+pub fn computer_resume(
+    app: AppHandle,
+    webview: Webview,
+    gesture: GestureKind,
+) -> Result<(), String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    guard::require_computer_guard()?;
+    let c = app.state::<Controller>();
+    require_local_gesture(&webview, &c, LocalIntent::Resume, gesture)?;
+    c.resume();
+    publish(&app, c.status());
+    Ok(())
+}
+#[tauri::command(async)]
+pub fn computer_request(app: AppHandle, action: Action) -> Result<Value, String> {
+    run(&app, "Rozmowa lub głos", action, &|| true)
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PermissionPane {
+    Accessibility,
+    ScreenRecording,
+    InputMonitoring,
+}
+#[tauri::command]
+pub fn computer_permission_settings(app: AppHandle, pane: PermissionPane) -> Result<(), String> {
+    app.state::<crate::lock::Lock>().require_unlocked()?;
+    #[cfg(target_os = "macos")]
+    {
+        let id = match pane {
+            PermissionPane::Accessibility => "Privacy_Accessibility",
+            PermissionPane::ScreenRecording => "Privacy_ScreenCapture",
+            PermissionPane::InputMonitoring => "Privacy_ListenEvent",
+        };
+        let status = std::process::Command::new("/usr/bin/open")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{id}"
+            ))
+            .status()
+            .map_err(|e| e.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Nie można otworzyć ustawień prywatności.".into())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pane;
+        Err("Te ustawienia są dostępne tylko na macOS.".into())
+    }
+}

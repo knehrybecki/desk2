@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-shared-mcp"
+description = "Enables the chat_shared_mcp command without any pre-configured scope."
+commands.allow = ["chat_shared_mcp"]
+
+[[permission]]
+identifier = "deny-chat-shared-mcp"
+description = "Denies the chat_shared_mcp command without any pre-configured scope."
+commands.deny = ["chat_shared_mcp"]

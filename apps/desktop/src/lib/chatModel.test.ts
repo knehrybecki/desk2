@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { approvalSummary, chatReducer, contextPercent, describeTool, emptyChat, summarizeTools, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
+import { approvalSummary, chatReducer, contextPercent, describeTool, emptyChat, lastFailedCommand, subagentCards, summarizeTools, turnDiffs, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
 
 type Ev = ChatEvent extends infer E ? (E extends { chatId: string } ? Omit<E, "chatId"> : never) : never;
 const run = (events: Ev[], from: ChatState = emptyChat()) =>
@@ -9,6 +9,18 @@ const sent = (text = "hej", at = 900) => chatReducer(emptyChat(), { type: "user_
 const agent = (s: ChatState) => s.turns.find((t): t is AgentTurn => t.role === "agent")!;
 
 describe("chat reducer", () => {
+  it("shows all files of a rollout patch, command arguments and reported cost", () => {
+    const patch = "*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n*** Add File: b\n+hello\n*** End Patch";
+    const state = run([
+      { type: "turn_start" },
+      { type: "tool_call", id: "t", name: "apply_patch", input: patch },
+      { type: "tool_result", id: "t", ok: true, output: "" },
+      { type: "usage", inputTokens: 10, outputTokens: 3, contextUsed: 13, contextLimit: null, costUsd: "0.017" },
+    ]);
+    expect(turnDiffs(agent(state).blocks)).toMatchObject([{ path: "a", add: 1, del: 1 }, { path: "b", add: 1, del: 0 }]);
+    expect(describeTool("exec_command", '{"cmd":"pwd"}')).toMatchObject({ kind: "shell", target: "pwd" });
+    expect(state.usage?.costUsd).toBe("0.017");
+  });
   it("D09 approval displays multiline input accurately", () => {
     const entry = { command: "first line\nsecond line" };
     expect(describeTool("Bash", JSON.stringify(entry)).target).toBe(entry.command);
@@ -213,5 +225,71 @@ describe("edit diffs", () => {
     expect(d!.lines.map((l) => l.sign + l.text)).toEqual(["-a();", "+b(1,", "+  2);"]);
     expect(editDiff("Write", JSON.stringify({ file_path: "n.md", content: "x" }))).toMatchObject({ add: 1, del: 0 });
     expect(editDiff("Read", "{}")).toBeNull();
+  });
+});
+
+describe("subagent card", () => {
+  const events: Ev[] = [
+    { type: "turn_start" },
+    { type: "tool_call", id: "t1", name: "Task", input: JSON.stringify({ description: "Locate docs", prompt: "Find the guide", subagent_type: "Explore" }) },
+    { type: "subagent_start", parentToolId: "t1", agent: "Explore" },
+    { type: "tool_call", id: "t2", name: "Read", input: JSON.stringify({ file_path: "/a/b/guide.md" }) },
+  ];
+  const blocks = (s: ChatState) => agent(s).blocks;
+
+  it("follows a running subagent live: task, current step, no result yet", () => {
+    const cards = subagentCards(blocks(run(events)));
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ id: "t1", agent: "Explore", task: "Locate docs", status: "running", step: "guide.md", result: "" });
+  });
+
+  it("shows the result and done status once the task returns", () => {
+    const s = run([
+      ...events,
+      { type: "tool_result", id: "t2", ok: true, output: "ok" },
+      { type: "tool_result", id: "t1", ok: true, output: "Docs live in docs/guide.md" },
+      { type: "subagent_end", parentToolId: "t1", agent: "Explore" },
+    ]);
+    expect(subagentCards(blocks(s))[0]).toMatchObject({ status: "done", result: "Docs live in docs/guide.md", step: "" });
+  });
+
+  it("marks a failed task as failed", () => {
+    const s = run([...events, { type: "tool_result", id: "t1", ok: false, output: "boom" }, { type: "subagent_end", parentToolId: "t1", agent: "Explore" }]);
+    expect(subagentCards(blocks(s))[0]).toMatchObject({ status: "failed", result: "boom" });
+  });
+
+  it("lists nested subagents too", () => {
+    const s = run([
+      ...events,
+      { type: "tool_call", id: "t3", name: "Task", input: JSON.stringify({ description: "Deeper" }) },
+      { type: "subagent_start", parentToolId: "t3", agent: "Explore" },
+    ]);
+    expect(subagentCards(blocks(s)).map((c) => c.id)).toEqual(["t1", "t3"]);
+  });
+});
+
+describe("last failed command", () => {
+  const cmd = (id: string, ok: boolean): Ev[] => [
+    { type: "tool_call", id, name: "Bash", input: JSON.stringify({ command: `cmd-${id}` }) },
+    { type: "tool_result", id, ok, output: `out-${id}` },
+  ];
+  it("is the latest shell tool of the last turn that failed", () => {
+    const s = run([{ type: "turn_start" }, ...cmd("a", true), ...cmd("b", false)]);
+    expect(lastFailedCommand(s)).toEqual({ id: "b", command: "cmd-b", output: "out-b" });
+  });
+  it("ignores failures that were followed by a success, other tools and empty chats", () => {
+    expect(lastFailedCommand(run([{ type: "turn_start" }, ...cmd("a", false), ...cmd("b", true)]))).toBeNull();
+    expect(lastFailedCommand(run([{ type: "turn_start" }, { type: "tool_call", id: "r", name: "Read", input: "{}" }, { type: "tool_result", id: "r", ok: false, output: "x" }]))).toBeNull();
+    expect(lastFailedCommand(emptyChat())).toBeNull();
+  });
+});
+
+describe("persistent mode status", () => {
+  it("keeps the latest status of the run and survives a reset", () => {
+    const status = { status: "active", round: 2, maxRounds: 5, elapsedMinutes: 1, maxMinutes: 10 } as const;
+    const s = run([{ type: "persistent", status }]);
+    expect(s.persistent).toEqual(status);
+    expect(run([{ type: "reset" }], s).persistent).toEqual(status);
+    expect(emptyChat().persistent).toBeNull();
   });
 });

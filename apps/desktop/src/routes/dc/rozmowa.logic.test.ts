@@ -9,9 +9,11 @@ function makeProps(over: Partial<RozmowaProps> = {}): RozmowaProps {
     project: "",
     recent: [],
     saved: [],
-    bots: [],
     actions: {
       newChat: vi.fn(),
+      newTempChat: vi.fn(),
+      keepTemp: vi.fn(),
+      openHandoff: vi.fn(),
       pick: vi.fn(),
       closeTab: vi.fn(),
       chooseProject: vi.fn(),
@@ -23,8 +25,6 @@ function makeProps(over: Partial<RozmowaProps> = {}): RozmowaProps {
       isPinned: false,
       resumeInTile: vi.fn(),
       canResume: false,
-      openBot: vi.fn(),
-      newBot: vi.fn(),
     },
     tr: (t) => t,
     toast: vi.fn(),
@@ -85,5 +85,40 @@ describe("rozmowa.logic shortcut registry integration", () => {
     expect(vals.chatKey).toBe("⌘R");
     vals.keys(keyEv({ metaKey: true, key: "r" }));
     expect(newChat).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("temporary conversations", () => {
+  it("marks a temporary thread and keeps it out of search", () => {
+    const thread = {
+      meta: {
+        id: "t1",
+        title: "sekretny pomysł",
+        modelIdx: 0,
+        effort: 2,
+        perm: "yolo" as const,
+        cwd: "/tmp/desk-temp",
+        projectPath: null,
+        projectName: "",
+        started: false,
+        createdAt: 1,
+        tile: null,
+        mirror: false,
+        temporary: true,
+      },
+      chat: { items: [], busy: false, pending: null, sessionId: null, error: null },
+    };
+    const c = new Component(makeProps({ threads: [thread as never], activeId: "t1" }));
+    const vals = c.renderVals() as {
+      loose: { title: string; temporary?: boolean }[];
+      search: (e: { target: { value: string } }) => void;
+    };
+    expect(vals.loose).toHaveLength(1);
+    expect(vals.loose[0].temporary).toBe(true);
+    expect(vals.loose[0].title).toBe("sekretny pomysł");
+
+    vals.search({ target: { value: "sekretny" } });
+    const after = c.renderVals() as { loose: unknown[] };
+    expect(after.loose).toHaveLength(0);
   });
 });

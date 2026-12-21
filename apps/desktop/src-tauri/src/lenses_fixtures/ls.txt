@@ -1,0 +1,12 @@
+[34mcomponents[39;49m[0m
+[34mdc[39;49m[0m
+[34mgestures[39;49m[0m
+[34mi18n[39;49m[0m
+index.css
+[34mlib[39;49m[0m
+main.tsx
+router.tsx
+[34mroutes[39;49m[0m
+[34mstate[39;49m[0m
+[34mstyles[39;49m[0m
+vite-env.d.ts

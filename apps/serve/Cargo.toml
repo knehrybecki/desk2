@@ -1,0 +1,33 @@
+[package]
+name = "desk-serve"
+version = "0.1.0"
+description = "Small per-user Desk session server: tmux sessions that outlive the connection, live over WebSocket on loopback"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "desk_serve"
+path = "src/lib.rs"
+
+[[bin]]
+name = "desk-serve"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "signal"] }
+tokio-websockets = { version = "0.13", features = ["server", "client", "ring", "rand"] }
+futures-util = { version = "0.3", features = ["sink"] }
+rand = "0.9"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

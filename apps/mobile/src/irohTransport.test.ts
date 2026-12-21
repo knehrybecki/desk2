@@ -44,6 +44,28 @@ describe('IrohTransport', () => {
     expect(calls.requests).toEqual([{ type: 'listSessions' }]);
   });
 
+  it('reads only the paired host push subscription and propagates an opt-out', async () => {
+    const subscription = { server:'https://notify.example.test', topic:'desk-' + 'a'.repeat(64), mode:'ntfy' as const };
+    let enabled = true;
+    const { native, calls } = fakeNative(() => ({type:'pushSubscription',subscription:enabled ? subscription : null}));
+    const t = new IrohTransport(native,SECRET,host);
+    expect(t.pushHostId).toBe(NODE);
+    expect(await t.pushSubscription()).toEqual(subscription);
+    enabled = false;
+    expect(await t.pushSubscription()).toBeNull();
+    expect(calls.requests).toEqual([{type:'pushSubscription'},{type:'pushSubscription'}]);
+  });
+
+  it('never obtains a push topic without pairing or after a revoked pairing', async () => {
+    const { native, calls } = fakeNative(() => ({type:'error',code:'unauthorized',message:'revoked'}));
+    const unpaired = new IrohTransport(native,SECRET,null);
+    expect(unpaired.pushHostId).toBe('');
+    await expect(unpaired.pushSubscription()).rejects.toMatchObject({code:'not_paired'});
+    expect(calls.requests).toEqual([]);
+    const revoked = new IrohTransport(native,SECRET,host);
+    await expect(revoked.pushSubscription()).rejects.toMatchObject({code:'unauthorized'});
+  });
+
   it('connects once for several requests', async () => {
     const { native, calls } = fakeNative(() => ({ type: 'lines', slug: 's', text: 'hi' }));
     const t = new IrohTransport(native, SECRET, host);

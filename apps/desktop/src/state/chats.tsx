@@ -1,7 +1,13 @@
+import {invoke} from "@tauri-apps/api/core";
+import {chooseAuto} from "@/lib/chatChoices";
 import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
+import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type Thread } from "@/lib/chatStore";
+import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
+import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
 
 interface ChatsValue {
   store: ChatStore;
@@ -16,9 +22,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     () =>
       new ChatStore({
         start: api.chatStart,
+        resolveAuto:(prompt,options)=>chooseAuto(invoke,prompt,options),
         send: api.chatSend,
         interrupt: api.chatInterrupt,
         answer: api.chatAnswerPermission,
+        answerQuestion: api.chatAnswerQuestion,
         close: api.chatClose,
       }, Date.now, {
         open: api.mirrorOpen,
@@ -26,6 +34,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         send: api.mirrorSend,
         interrupt: api.mirrorInterrupt,
         answer: api.mirrorAnswer,
+        setMcp: api.mirrorSetMcp,
+      }, {
+        // The Claude API fallback the owner set up in Konta → Boty API ("Zapas dla konta Claude").
+        target: async () => {
+          if (!isTauriRuntime()) return null;
+          const p = (await apiBotsSnapshot()).profiles.find((p) => p.enabled && p.provider === "anthropic" && p.fallbackFrom);
+          return p?.fallbackFrom ? { profileId: p.id, name: p.name, sourceAccount: p.fallbackFrom } : null;
+        },
+        // The owner consented when saving the fallback profile; the backend caps each answer's cost.
+        resume: (t, project, session, prompt) =>
+          apiBotCommand<string>("api_bots_fallback", { profileId: t.profileId, sourceAccount: t.sourceAccount, project, resume: session, prompt, confirm: true }),
       }),
     [],
   );
@@ -39,7 +58,34 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
     };
   }, [store]);
+  const { sessions, hiddenSessions } = useDesk();
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const live = new Set([...sessions, ...hiddenSessions].map((s) => s.slug));
+    for (const { meta } of store.getSnapshot()) {
+      if (meta.tile && !live.has(meta.tile)) void store.close(meta.id);
+    }
+  }, [sessions, hiddenSessions, store]);
   const threads = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const qc = useQueryClient();
+  useEffect(() => {
+    let offFocus: (() => void) | undefined;
+    let offProjects: (() => void) | undefined;
+    void api.onFocusSession((ev) => {
+      try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+      window.location.hash = `#${SCREEN_ROUTE.sesje}?view=chat`;
+    }).then((fn) => { offFocus = fn; });
+    void api.onProjectsChanged(() => {
+      void qc.invalidateQueries({ queryKey: ["bootstrap"] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+    }).then((fn) => { offProjects = fn; });
+    return () => {
+      offFocus?.();
+      offProjects?.();
+    };
+  }, [qc]);
   const value = useMemo(() => ({ store, threads }), [store, threads]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }

@@ -1,25 +1,20 @@
 // @ts-nocheck -- logic ported from Konta.dc.html (mockup runtime contract); data and actions come from props (see routes/accounts.tsx).
-import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
-import { fmtReset, peak, quotaColor, switchAdvice } from "../accountsModel";
+import { accountWeek, fmtReset, quotaColor, switchAdvice } from "../accountsModel";
 
-// Providers of the "Dodaj konto" dialog. API-key providers have no backend yet.
+// API credentials are stored by the native backend, never by the view.
 const sources = [
   { name: 'Claude', avatar: 'claude', agent: 'claude', plan: 'Claude Code', path: 'CLAUDE_CONFIG_DIR', period: 'Okno 5 h' },
   { name: 'Codex', avatar: 'codex', agent: 'codex', plan: 'ChatGPT', path: 'CODEX_HOME', period: 'Okno 5 h' },
   { name: 'Gemini', avatar: 'gemini', agent: 'gemini', plan: 'Google', path: 'GEMINI_CLI_HOME', period: 'Dzisiaj' },
-  { name: 'Grok API', avatar: 'grok', plan: 'Klucz API', path: '~/.desk/grok', period: 'Miesięcznie', api: true },
-  { name: 'OpenAI API', avatar: 'codex', plan: 'Klucz API', path: '~/.desk/openai', period: 'Miesięcznie', api: true }
+  { name: 'Grok API', avatar: 'grok', agent: 'opencode', provider: 'grok', plan: 'API · OpenCode', period: 'Brak danych limitu API', api: true },
+  { name: 'OpenAI API', avatar: 'codex', agent: 'codex', provider: 'openai', plan: 'API · Codex', period: 'Brak danych limitu API', api: true },
+  { name: 'Anthropic API', avatar: 'claude', agent: 'claude', provider: 'anthropic', plan: 'API · Claude', period: 'Brak danych limitu API', api: true }
 ];
-// TODO(backend): daily usage history (the chart); only the current 5h/7d windows are readable today.
-const week = [
-  ['Pn','Poniedziałek',35], ['Wt','Wtorek',58], ['Śr','Środa',43], ['Cz','Czwartek',63],
-  ['Pt','Piątek',51], ['Sb','Sobota',74], ['Nd','Niedziela',null]
-];
-const sourceIndex = (agent) => Math.max(0, sources.findIndex((x) => x.agent === agent));
+const sourceIndex = (agent, provider) => Math.max(0, sources.findIndex((x) => provider ? x.provider === provider : x.agent === agent && !x.api));
 function blankLogin() {
-  return { source: 0, name: '', secret: '', connected: false, error: '', busy: false };
+  return { source: 0, name: '', secret: '', model: '', connected: false, error: '', busy: false };
 }
 export class Component extends DCLogic {
   constructor(props) {
@@ -42,7 +37,7 @@ export class Component extends DCLogic {
     };
     const wideCount = [0,4,2][rows.length % 3];
     const accounts = rows.map((a,i) => {
-      const source = sources[sourceIndex(a.agent)];
+      const source = sources[sourceIndex(a.agent, a.apiProvider)];
       const current = a.isDefault;
       const wide = i < wideCount;
       const resetAt = a.windows.length ? Math.min(...a.windows.map(w => w.resetsAt)) : 0;
@@ -52,7 +47,7 @@ export class Component extends DCLogic {
         percent: w.percent, width: w.percent + '%', color: quotaColor(w.percent)
       })) : [{ label: source.period, value: '—', percent: 0, width: '0%', color: quotaColor(0) }];
       return {
-        ...a, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
+        ...a, hasFolder: !a.apiProvider, active: current, inactive: !current, avatar: source.avatar, plan: source.plan, reset,
         classes: (wide ? 'double ' : '') + (current ? 'cyan-glow' : ''),
         menu: s.menu === a.id, menuLabel: this.tr('Opcje konta {name}', { name: a.name }),
         resetHint: this.tr('Reset · {period} · {reset}', { period: source.period, reset }),
@@ -74,17 +69,17 @@ export class Component extends DCLogic {
     while (inUse(source.name + ' #' + number)) number++;
     const exampleName = source.name + ' #' + number;
     const chartRow = active;
-    const chartPct = chartRow && chartRow.windows.length ? peak(chartRow) : 0;
-    const chartReset = chartRow && chartRow.windows.length ? fmtReset(Math.min(...chartRow.windows.map(w => w.resetsAt)), nowSec) : '';
+    const chartWindow = chartRow?.windows.find(w => w.label === '5h');
+    const chartReset = chartWindow ? fmtReset(chartWindow.resetsAt, nowSec) : '';
+    const week = accountWeek(this.props.history || [], active?.id, new Date());
     return {
-      usageUnavailable:!isBrowserPreview(), usageNote:this.tr(nativePl["native.usage"]), accounts, count: accounts.length, empty: !accounts.length,
-      chartPercent: chartRow && chartRow.windows.length ? chartPct + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent)].avatar : 'claude',
-      days: week.map(([label,day,previewValue],i) => {
-        const value = isBrowserPreview() ? previewValue : null;
+      usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), accounts, count: accounts.length, empty: !accounts.length,
+      chartPercent: chartWindow ? chartWindow.percent + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent, chartRow.apiProvider)].avatar : 'claude',
+      days: week.map(({label,day,value},i) => {
         const readout = value === null ? this.tr('brak') : value + '%';
         return { label, readout, hint: day + ' · ' + (value === null ? this.tr('Brak danych') : this.tr('{readout} limitu', { readout })),
-          labelClass: i === 5 ? 't-amber' : 'muted', height: (value || 0) + '%', delay: 50*i + 'ms',
-          color: i === 5 ? quotaColor(value) : 'color-mix(in oklab, var(--accent) 54%, var(--elevated-2))' };
+          labelClass: 'muted', height: (value || 0) + '%', delay: 50*i + 'ms',
+          color: value === null ? 'var(--fg-subtle)' : quotaColor(value) };
       }),
       chartLabel: chartRow ? this.tr('limitu w oknie 5 h') : this.tr('Ostatni odczyt'),
       chartNote: chartReset ? this.tr('Reset za {t}', { t: chartReset }) : this.tr('Brak odczytu limitów'),
@@ -107,13 +102,14 @@ export class Component extends DCLogic {
       },
       providers: sources.map((provider,i) => ({
         name: provider.name, selected: s.source === i,
-        pick: () => { if (i !== s.source) this.setState({ source: i, secret: '', connected: false, error: '' }); }
+        pick: () => { if (i !== s.source) this.setState({ source: i, secret: '', model: '', connected: false, error: '' }); }
       })),
       providerName: source.name, providerAvatar: source.avatar, exampleName,
-      name: s.name, secret: s.secret, error: s.error, hasError: !!s.error, connected: s.connected,
+      name: s.name, secret: s.secret, model: s.model, needsModel: source.provider === 'grok', busy:s.busy, error: s.error, hasError: !!s.error, connected: s.connected,
       browserLogin: !source.api && !s.connected, apiLogin: !!source.api,
       typeName: e => this.setState({ name: e.target.value, error: '' }),
       typeKey: e => this.setState({ secret: e.target.value, error: '' }),
+      typeModel: e => this.setState({ model: e.target.value, error: '' }),
       // Creates the account and opens a terminal tile running the returned login command.
       login: async () => {
         const name = s.name.trim() || exampleName;
@@ -124,10 +120,21 @@ export class Component extends DCLogic {
           this.setState({ connected: true, busy: false, name });
         } catch (e) { this.setState({ busy: false, error: String(e) }); }
       },
-      addAccount: () => {
+      addAccount: async () => {
+        if (s.busy) return;
         const name = s.name.trim() || exampleName;
-        // TODO(backend): API-key accounts (Grok API, OpenAI API) need the keychain store.
-        if (source.api) return this.setState({ error: this.tr('Konta z kluczem API będą dostępne po dodaniu pęku kluczy.') });
+        if (source.api) {
+          if (!s.secret.trim()) return this.setState({ error: this.tr('Wpisz klucz API.') });
+          if (source.provider === 'grok' && !/^xai\/[a-zA-Z0-9._:-]+$/.test(s.model.trim())) return this.setState({ error: this.tr('Wpisz model w formacie xai/nazwa-modelu.') });
+          const secret = s.secret;
+          this.setState({ secret: '', busy: true, error: '' });
+          try {
+            await actions.addApi(source.provider, name, secret, source.provider === 'grok' ? s.model.trim() : null);
+            closeDialog();
+            toast(this.tr('Dodano konto {name}', { name }));
+          } catch { this.setState({ busy: false, error: this.tr('Nie udało się zapisać konta w pęku kluczy. Sprawdź dostęp do pęku kluczy i spróbuj ponownie.') }); }
+          return;
+        }
         if (!s.connected) return this.setState({ error: this.tr('Najpierw zaloguj się w przeglądarce.') });
         closeDialog();
         toast(this.tr('Dodano konto {name}', { name }));

@@ -9,6 +9,8 @@
 //! Anthropic itself every 5 minutes (`account`): the same usage request
 //! `/usage` makes, with Claude Code's own login. No model, no tokens.
 
+pub mod history;
+
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -113,6 +115,7 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
             let windows = match a.as_str() {
                 "claude" => claude(state_dir, home, now),
                 "codex" => codex(&home.join(".codex/sessions"), now),
+                "agy" => agy_usage_json().and_then(|v| agy_windows(&v, now)),
                 _ => None,
             }?;
             Some(Usage {
@@ -123,6 +126,95 @@ pub fn usage(agents: &[String], state_dir: &Path, home: &Path) -> Vec<Usage> {
         .collect()
 }
 
+/// `agy usage --output-format json`: quota per model group. Each bucket reports what is
+/// left; the plan view shows the worst group per window.
+pub fn agy_usage_json() -> Option<Value> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    static CACHE: OnceLock<Mutex<Option<(Instant, Option<Value>)>>> = OnceLock::new();
+    let mut cached = CACHE.get_or_init(|| Mutex::new(None)).lock().ok()?;
+    if let Some((at, value)) = cached.as_ref() {
+        if at.elapsed() < Duration::from_secs(60) { return value.clone(); }
+    }
+    let value = read_agy_usage_json();
+    *cached = Some((Instant::now(), value.clone()));
+    value
+}
+
+fn read_agy_usage_json() -> Option<Value> {
+    // New usage subcommand is read-only and never opens a login browser. Never
+    // fall back to print /usage: older versions can bill it as a model prompt.
+    let exe = crate::agents::which("agy")?;
+    let v = crate::routing_runtime::capture(&exe, &["--version"], std::time::Duration::from_secs(5))?;
+    let version = v.split_whitespace().find_map(|s| crate::update::parse_version(s.trim_start_matches("v")))?;
+    if (version.major, version.minor, version.patch) < (1, 5, 22) { return None; }
+    let text = crate::routing_runtime::capture(&exe, &["usage", "--output-format", "json"], std::time::Duration::from_secs(30))?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Quota buckets of `agy usage --output-format json` as (group, windows), a group being a
+/// set of models that share a weekly and a 5-hour limit.
+pub fn agy_groups(v: &Value, now: u64) -> Vec<(String, Vec<Window>)> {
+    let groups = v.pointer("/command/data/groups").and_then(Value::as_array);
+    groups
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            let name = g.get("name")?.as_str()?.to_string();
+            let w: Vec<Window> = g
+                .get("buckets")?
+                .as_array()?
+                .iter()
+                .filter_map(|b| {
+                    let label = match b.get("window")?.as_str()? {
+                        "5h" => "5h",
+                        "weekly" => "7d",
+                        _ => return None,
+                    };
+                    if b.get("disabled").and_then(Value::as_bool) == Some(true) { return None; }
+                    let fraction = b.get("remaining_fraction")?.as_f64()?;
+                    if !fraction.is_finite() { return None; }
+                    let used = ((1.0 - fraction) * 100.0).clamp(0.0, 100.0);
+                    // A full 5h bucket has no reset time: nothing to wait for.
+                    let at = b.get("reset_time").and_then(Value::as_str).and_then(iso_seconds).unwrap_or(now + 1);
+                    if at <= now && used >= 99.5 { return None; }
+                    Some(Window { label: label.into(), used_percent: used, resets_at: at })
+                })
+                .collect();
+            Some((name, w))
+        })
+        .collect()
+}
+
+/// The worst group per window label.
+pub fn agy_windows(v: &Value, now: u64) -> Option<Vec<Window>> {
+    let mut worst: Vec<Window> = vec![];
+    for (_, ws) in agy_groups(v, now) {
+        for w in ws {
+            match worst.iter_mut().find(|x| x.label == w.label) {
+                Some(x) if x.used_percent >= w.used_percent => {}
+                Some(x) => *x = w,
+                None => worst.push(w),
+            }
+        }
+    }
+    worst.sort_by(|a, b| a.label.cmp(&b.label));
+    (!worst.is_empty()).then_some(worst)
+}
+
+/// Spent groups of Antigravity as router keys (`agy/gemini`, `agy/other`).
+pub fn agy_spent(v: &Value, now: u64) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for (name, ws) in agy_groups(v, now) {
+        if let Some(w) = ws.iter().find(|w| w.used_percent >= 99.5) {
+            let key = if name.to_ascii_lowercase().contains("gemini") { "agy/gemini" } else { "agy/other" };
+            out.insert(key.to_string(), format!("{} window full", w.label));
+        }
+    }
+    out
+}
+
+#[cfg(not(test))]
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const ACCOUNT_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
@@ -131,7 +223,7 @@ const ACCOUNT_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60
 fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<String> {
     // The keychain item belongs to the default login; a Desk-managed account
     // folder keeps its own `.credentials.json`.
-    let json = if cfg!(target_os = "macos") && config_dir.is_none() {
+    let json = if cfg!(target_os = "macos") && !cfg!(test) && config_dir.is_none() {
         let out = std::process::Command::new("/usr/bin/security")
             .args(["find-generic-password", "-s", "Claude Code-credentials", "-w"])
             .output()
@@ -142,7 +234,7 @@ fn claude_token(home: &Path, config_dir: Option<&Path>, now: u64) -> Option<Stri
     }
     .or_else(|| {
         let dir = config_dir.map(Path::to_path_buf).unwrap_or_else(|| {
-            std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from)
+            if cfg!(test) { home.join(".claude") } else { std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from) }
         });
         std::fs::read_to_string(dir.join(".credentials.json")).ok()
     })?;
@@ -158,6 +250,7 @@ pub fn token_from(creds: &Value, now: u64) -> Option<String> {
 
 /// GET the usage with `curl` (on every system desk supports); the token goes
 /// in on stdin, never on the command line where other programs could see it.
+#[cfg(not(test))]
 fn fetch_account(token: &str) -> Option<Value> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -177,6 +270,10 @@ fn fetch_account(token: &str) -> Option<Value> {
     let out = child.wait_with_output().ok()?;
     out.status.success().then(|| serde_json::from_slice(&out.stdout).ok())?
 }
+
+// Production polling must never run from the isolated test suite.
+#[cfg(test)]
+fn fetch_account(_token: &str) -> Option<Value> { None }
 
 /// `five_hour` / `seven_day` from the usage answer.
 pub fn account_windows(v: &Value, now: u64) -> Option<Vec<Window>> {
@@ -537,5 +634,24 @@ mod tests {
             user_statusline(&home).as_deref(),
             Some("~/.claude/statusline.sh")
         );
+    }
+
+    #[test]
+    fn agy_quota_groups_become_windows_and_spent_keys() {
+        let v = json!({"command": {"data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                {"window": "weekly", "remaining_fraction": 0.0, "reset_time": "2026-12-26T15:43:31Z"},
+                {"window": "5h", "remaining_fraction": 0.64, "reset_time": "2026-12-20T20:22:25Z"}]},
+            {"name": "Claude and GPT models", "buckets": [
+                {"window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-27T10:32:30Z"},
+                {"window": "5h", "remaining_fraction": 1}]}
+        ]}}});
+        let now = 1_700_000_000;
+        let w = agy_windows(&v, now).unwrap();
+        assert_eq!(w.len(), 2);
+        let weekly = w.iter().find(|x| x.label == "7d").unwrap();
+        assert_eq!(weekly.used_percent, 100.0);
+        let spent = agy_spent(&v, now);
+        assert!(spent.contains_key("agy/gemini") && !spent.contains_key("agy/other"));
     }
 }

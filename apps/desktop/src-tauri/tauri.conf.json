@@ -1,16 +1,17 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Desk 2",
-  "version": "2.0.0-alpha.1",
+  "version": "2.0.0-alpha.2",
   "identifier": "local.desk2.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "pnpm build",
+    "beforeBuildCommand": "node scripts/reverb-helper.mjs && pnpm build",
     "frontendDist": "../dist"
   },
   "app": {
     "withGlobalTauri": false,
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
@@ -22,7 +23,8 @@
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
         "backgroundColor": "#0b0d10",
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
@@ -55,7 +57,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_TAURI_SIGNER_PUBKEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVBMDhBMjJFN0FDRDk5NDgKUldSSW1jMTZMcUlJNm1naFVQT2U3QjBITDBmTEtGSi85QXNrY2QxaGM3czBXaFZBcFdBaitYY1oK",
       "endpoints": [
         "https://github.com/knehrybecki/desk2/releases/latest/download/latest.json"
       ],

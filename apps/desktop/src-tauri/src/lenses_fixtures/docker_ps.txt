@@ -1,0 +1,4 @@
+CONTAINER ID   IMAGE                      COMMAND                  CREATED                  STATUS                  PORTS                                         NAMES
+38a74625fa62   redis:alpine               "docker-entrypoint.s…"   Less than a second ago   Up Less than a second   6379/tcp                                      desk-lens-redis
+681538bd0962   rancher/k3s:v1.31.5-k3s1   "/bin/k3s server --t…"   20 seconds ago           Up 20 seconds           0.0.0.0:6443->6443/tcp, [::]:6443->6443/tcp   desk-lens-k3s
+fceb0baa0515   nginx:alpine               "/docker-entrypoint.…"   21 seconds ago           Up 21 seconds           80/tcp                                        desk-lens-nginx

@@ -86,3 +86,17 @@ describe("automations model", () => {
     expect(trimmed.text.endsWith("NEW")).toBe(true);
   });
 });
+
+describe("real automation channels and review", () => {
+  it("round trips email recipient and text-only Grok review", () => {
+    const original = bot({ replies: ["inApp", "email"] as Bot["replies"], ...{ emailTo: "owner@example.test", reviewWithGrok: true } });
+    expect(specFromDraft(draftFromSpec("work/project", original))).toMatchObject({
+      replies: ["inApp", "email"], emailTo: "owner@example.test", reviewWithGrok: true,
+    });
+  });
+  it("round trips the opted-in remote report without changing its host", () => {
+    const original = bot({ host: "reports", projectPath: "/srv/project", permissions: { mode: "read", allowedTools: [] }, remoteReport: true });
+    expect(specFromDraft(draftFromSpec("", original))).toMatchObject({ host: "reports", remoteReport: true });
+    expect(jobView(original, [], 0).supported).toBe(true);
+  });
+});

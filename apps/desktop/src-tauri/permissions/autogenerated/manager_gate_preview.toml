@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-manager-gate-preview"
+description = "Enables the manager_gate_preview command without any pre-configured scope."
+commands.allow = ["manager_gate_preview"]
+
+[[permission]]
+identifier = "deny-manager-gate-preview"
+description = "Denies the manager_gate_preview command without any pre-configured scope."
+commands.deny = ["manager_gate_preview"]

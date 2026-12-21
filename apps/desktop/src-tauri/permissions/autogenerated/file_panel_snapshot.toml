@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-file-panel-snapshot"
+description = "Enables the file_panel_snapshot command without any pre-configured scope."
+commands.allow = ["file_panel_snapshot"]
+
+[[permission]]
+identifier = "deny-file-panel-snapshot"
+description = "Denies the file_panel_snapshot command without any pre-configured scope."
+commands.deny = ["file_panel_snapshot"]

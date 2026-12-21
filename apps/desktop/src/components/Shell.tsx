@@ -16,11 +16,23 @@ import type { CoffeeLevel, Project, RunTarget, SessionInfo, Update } from "@desk
 import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
+import { GestureProvider } from "@/state/gestures";
+import { WakeProvider } from "@/state/wake";
 import { CallOverlay, KillSessionDialog, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
+import { ComputerControl } from "./ComputerControl";
 import { McpApprovalBanner } from "./McpApprovalBanner";
+import { RestoredSessions } from "./RestoredSessions";
+import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
+import { SendSelection } from "./SendSelection";
+import { TranscriptionIndicator } from "./TranscriptionIndicator";
 import { Palette, type PaletteAction } from "./Palette";
+import { StatusBar } from "./StatusBar";
 import { Rail } from "./Rail";
 import { AccountSwitchDialog } from "./AccountSwitchDialog";
+import { AccountPickDialog } from "./AccountPickDialog";
+import { useFirstRun } from "@/state/onboarding";
+import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
+import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
@@ -32,6 +44,7 @@ export function AppShell() {
   return (
     <div className="app2">
       <ToastProvider>
+        <VoiceEngineNotice />
         <ShellInner />
       </ToastProvider>
     </div>
@@ -56,6 +69,8 @@ function ShellInner() {
     newProjectOpen, setNewProjectOpen, newProjectName, setNewProjectName,
     autostartNotice, clearAutostartNotice, locked, setLocked,
   } = desk;
+
+  const onboarding = useFirstRun(locked, message => toast(message));
 
   // Keep the confirmed tile snapshot while kill/restart briefly removes it from live sessions.
   const accountSessionRef = useRef<SessionInfo | null>(null);
@@ -109,6 +124,24 @@ function ShellInner() {
     },
     [navigate, setNewProjectOpen, setPaletteOpen],
   );
+
+  // Voice start only opens a per-recording consent prompt. Never start the
+  // microphone automatically because a previous reminder was acknowledged.
+  useEffect(() => {
+    if (locked || !isTauriRuntime()) return;
+    const errors = listenEvent<string>("transcription://error", ({ payload }) => toast(payload));
+    const pending = listenEvent("transcription://start-request", () => {
+      window.sessionStorage.setItem("desk.openTranscriptionTab", "1");
+      window.sessionStorage.setItem("desk.transcriptionConsentRequested", "1");
+      go("glos");
+      window.dispatchEvent(new CustomEvent("desk-open-transcription"));
+      window.dispatchEvent(new CustomEvent("desk-transcription-consent"));
+    });
+    return () => {
+      void pending.then((off) => off()).catch(() => {});
+      void errors.then((off) => off()).catch(() => {});
+    };
+  }, [locked, go, toast]);
 
   // Reply delivery must work even when the Automations screen is closed.
   useEffect(() => {
@@ -299,6 +332,12 @@ function ShellInner() {
     [desk, go, locked, setRunOpen, t, toast],
   );
 
+  const attention = useAttention();
+  const openAttention = useCallback((card: { slug: string | null }) => {
+    if (!card.slug) return;
+    desk.setActiveSlug(card.slug);
+    go("sesje");
+  }, [desk.setActiveSlug, go]);
   const { activeSlug, home, sessions, openProjectSession, restoreLatestSessionTile, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
     const session = sessions.find((s) => s.slug === activeSlug);
@@ -332,16 +371,22 @@ function ShellInner() {
   const keys = layout?.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (locked || desk.accountSwitchSlug || e.defaultPrevented || e.isComposing) return;
-      if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
+      if (locked || desk.accountSwitchSlug || desk.accountAsk || e.defaultPrevented || e.isComposing) return;
+      if (matchesKeyEvent(e, "peekWaiting", keys)) {
+        e.preventDefault();
+        const card = attention.peek();
+        if (card) openAttention(card); else toast(t("attn.none"));
+      }
+      else if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
       else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
       else if (matchesKeyEvent(e, "newProject", keys)) { e.preventDefault(); openNew(); }
       else if (matchesKeyEvent(e, "run", keys)) { e.preventDefault(); openRun(); }
       else if (matchesKeyEvent(e, "files", keys)) { e.preventDefault(); go("pliki"); }
       else if (matchesKeyEvent(e, "chat", keys)) { e.preventDefault(); go("rozmowa"); }
       else if (matchesKeyEvent(e, "recent", keys)) { e.preventDefault(); go("rozmowa"); }
+      else if (matchesKeyEvent(e, "bots", keys)) { e.preventDefault(); go("boty"); }
       else if (matchesKeyEvent(e, "close", keys) && paletteOpen) { e.preventDefault(); setPaletteOpen(false); }
-      else if (active !== "sesje" && !desk.accountSwitchSlug && !paletteOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
+      else if (active !== "sesje" && !desk.accountSwitchSlug && !desk.accountAsk && !paletteOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
         if (matchesKeyEvent(e, "account", keys)) { e.preventDefault(); requestAccountSwitch(); }
         else if (matchesKeyEvent(e, "terminal", keys)) { e.preventDefault(); openTerminal(); }
         else if (matchesKeyEvent(e, "preview", keys)) { e.preventDefault(); openPreview(); }
@@ -353,14 +398,14 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, callOpen, cycleKawa, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, attention, callOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
     locked,
     paletteOpen,
     active,
-    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug),
+    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -385,7 +430,7 @@ function ShellInner() {
     locked,
     paletteOpen,
     active,
-    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug),
+    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -433,6 +478,7 @@ function ShellInner() {
       else if (id === "run") ctx.openRun();
       else if (id === "files") ctx.go("pliki");
       else if (id === "chat" || id === "recent") ctx.go("rozmowa");
+      else if (id === "bots") ctx.go("boty");
       else if (id === "lock") ctx.lock();
       else if (id === "dropdown") ctx.toggleDrop();
       else if (id === "terminal") ctx.openTerminal();
@@ -477,6 +523,7 @@ function ShellInner() {
       ["second", displayCombo("second", keys), () => go("sesje")],
       ["term", displayCombo("terminal", keys), openTerminal],
       ["wf", "G W", () => go("workflow")],
+      ["bots", displayCombo("bots", keys), () => go("boty")],
       ["review", "G R", () => go("przeglad")],
       ["voice", "⌥⌘Space", () => go("glos")],
       ["sync", "", () => go("skille")],
@@ -508,9 +555,11 @@ function ShellInner() {
 
   return (
     <>
-      <div className="body2" inert={locked || Boolean(desk.accountSwitchSlug)} aria-hidden={locked || undefined}>
+      <div className="body2" inert={locked || Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
         <Rail
           active={active}
+          onboarding={onboarding.data}
+          onOnboarding={() => { closeAll(); void navigate({ to: ONBOARDING_ROUTE }); }}
           go={go}
           onSearch={() => { setDlg(null); setPaletteOpen(true); }}
           onNews={() => setDlg({ kind: "news" })}
@@ -528,11 +577,14 @@ function ShellInner() {
         <div className="panel">
           <div className="main">
             <DeskLockedContext.Provider value={locked}>
-              <LiveProvider>
-                <Outlet />
-              </LiveProvider>
+              <GestureProvider>
+                <LiveProvider>
+                  <WakeProvider><Outlet /></WakeProvider>
+                </LiveProvider>
+              </GestureProvider>
             </DeskLockedContext.Provider>
           </div>
+          <StatusBar coffee={LEVELS[kawa]} locked={locked} />
         </div>
       </div>
 
@@ -542,6 +594,8 @@ function ShellInner() {
           title={layout?.titles[session.slug] ?? layout?.titles[storedSessionKey(session)] ?? layout?.titles[legacySessionKey(session)] ?? session.path.split(/[\\/]/).filter(Boolean).pop() ?? session.slug}
           onSwitch={desk.switchAccount} onClose={() => desk.setAccountSwitchSlug(null)} /> : null;
       })()}
+
+      {desk.accountAsk && !locked && <AccountPickDialog ask={desk.accountAsk} />}
 
       {listen > 0 && !locked && (
         <div className="listen-pop glass">
@@ -589,7 +643,7 @@ function ShellInner() {
       {newProjectOpen && !locked && (
         <NewProjectDialog
           initialName={newProjectName}
-          agents={desk.agents}
+          agents={onboardingAgentOptions(desk.agents, onboarding.data?.state.agent)}
           projectsDir={layout?.projectsDir ?? "~/Documents/projects"}
           onClose={closeAll}
           onCreate={(o) => void createProject(o)}
@@ -621,7 +675,21 @@ function ShellInner() {
         />
       )}
       {locked && <LockOverlay onUnlocked={() => setLocked(false)} toast={toast} />}
-      <McpApprovalBanner locked={locked} />
+      {!locked && <TranscriptionIndicator
+        locked={locked}
+        onOpen={() => {
+          try { window.sessionStorage?.setItem("desk.openTranscriptionTab", "1"); } catch {}
+          go("glos");
+          window.dispatchEvent(new CustomEvent("desk-open-transcription"));
+        }}
+      />}
+      <SendSelection locked={locked} />
+      <RestoredSessions locked={locked} />
+      <ComputerControl locked={locked} />
+      <TopRightStack>
+        <McpApprovalBanner locked={locked} stacked />
+        <AttentionCards cards={attention.cards} dismiss={attention.dismiss} open={openAttention} locked={locked} />
+      </TopRightStack>
     </>
   );
 }

@@ -38,12 +38,12 @@ export const pl = {
   pairTunnelStep3: 'Test połączenia (38 ms)',
   pairTunnelReady: 'Tunel Cloudflare gotowy · 38 ms',
   pairTunnelOff: 'Wyłączono dostęp spoza domu',
-  pairDoneTitle: 'Połączono z MacBook Pro (Adam)',
+  pairDoneTitle: 'Połączono z komputerem',
   pairDoneSub: 'Telefon tylko wyświetla. Kod, klucze i agenci zostają na komputerze.',
   pairGoStart: 'Przejdź do Start',
   pairOpenSession: 'Otwórz sesję webhook-retry',
-  pairToastQr: 'Połączono z MacBook Pro (Adam)',
-  pairToastCode: 'Połączono kodem z MacBook Pro (Adam)',
+  pairToastQr: 'Połączono z komputerem',
+  pairToastCode: 'Połączono z komputerem za pomocą kodu',
 
   // Start (Home)
   homeHello: 'Witaj z powrotem',

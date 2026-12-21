@@ -10,6 +10,7 @@ export const OPTION_KEYS = [
   ["run", "Uruchom", "⌘U"],
   ["chat", "Rozmowa", "⌘R"],
   ["recent", "Rozmowy", "⌘S"],
+  ["bots", "Boty", "⌘⌥B"],
   ["account", "Zmień konto Claude", "⌘⇧A"],
   ["preview", "Podgląd", "⌘W"],
   ["coffee", "Kawa", "⌘K"],
@@ -22,6 +23,8 @@ export const OPTION_KEYS = [
   ["kill", "Zabij sesję", "⌘⇧Q"],
   ["arrange", "Ułóż", "⌘L"],
   ["restore", "Przywróć zamknięty", "⌘⇧T"],
+  ["peekWaiting", "Agent czekający najdłużej", "⌘⇧U"],
+  ["sendSelection", "Wyślij zaznaczenie do agenta", "⌥⌘L"],
   ["quit", "Zamknij Desk z dropdownu", ""],
 ] as const;
 
@@ -50,6 +53,8 @@ const WIN_LINUX_DEFAULTS: Partial<Record<KeyBindingId, string>> = {
   dropdown: "Ctrl+`",
   kill: "Ctrl+Shift+⌫",
   restore: "Ctrl+Shift+Alt+T",
+  peekWaiting: "Ctrl+Shift+Alt+U",
+  sendSelection: "Ctrl+Shift+Alt+L",
 };
 
 const SPECIAL_KEY_NAMES: Record<string, string> = {

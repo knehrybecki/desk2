@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-api-bots-save"
+description = "Enables the api_bots_save command without any pre-configured scope."
+commands.allow = ["api_bots_save"]
+
+[[permission]]
+identifier = "deny-api-bots-save"
+description = "Denies the api_bots_save command without any pre-configured scope."
+commands.deny = ["api_bots_save"]

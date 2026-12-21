@@ -1,8 +1,16 @@
 //! Headless agent chats. One reader per CLI process sends ordered chat://event
-//! payloads to the main webview. Claude accepts successive JSON lines, whereas
-//! Codex reads to EOF and resumes its thread in a new process for each turn.
+//! payloads to the main webview. Stream JSON and RPC clients keep stdin open
+//! for the conversation. Only the legacy exec fallback consumes it to EOF.
 
+pub(crate) mod catalog;
+mod generic;
+pub(crate) mod connectors;
 mod parse;
+mod policy;
+pub(crate) use policy::opencode_version_supported;
+mod rpc;
+#[cfg(all(test, unix))]
+mod fake_tests;
 
 use parse::Turn;
 use serde::{Deserialize, Serialize};
@@ -20,6 +28,26 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub enum Agent {
     Claude,
     Codex,
+    Gemini,
+    Opencode,
+    /// Any other ACP agent of the catalog or a custom one; see `Config::acp`.
+    Acp,
+}
+
+impl Agent {
+    pub(crate) fn program(self) -> &'static str {
+        match self {
+            Self::Claude => crate::env::claude_bin(),
+            Self::Codex => "codex",
+            Self::Gemini => "gemini",
+            Self::Opencode => "opencode",
+            Self::Acp => "acp",
+        }
+    }
+
+    fn acp(self) -> bool {
+        matches!(self, Self::Gemini | Self::Opencode | Self::Acp)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -46,6 +74,13 @@ pub enum ChatEvent {
     },
     /// The tile's terminal moved to another conversation: start the chat over (mirror.rs).
     Reset,
+    /// Terminal model/effort observed by the tile mirror; absent fields are unchanged.
+    Configuration {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+    },
     TextDelta {
         text: String,
     },
@@ -56,11 +91,17 @@ pub enum ChatEvent {
         id: String,
         name: String,
         input: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        file_paths: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recorded_at: Option<u64>,
     },
     ToolResult {
         id: String,
         ok: bool,
         output: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        file_paths: Vec<String>,
     },
     SubagentStart {
         parent_tool_id: String,
@@ -88,14 +129,42 @@ pub enum ChatEvent {
         output_tokens: u64,
         context_used: Option<u64>,
         context_limit: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<String>,
     },
     TurnEnd {
         session_id: Option<String>,
         interrupted: bool,
     },
+    /// Models an ACP agent offers for the session (from session/new).
+    Models {
+        models: Vec<ModelInfo>,
+        current: Option<String>,
+    },
+    /// Claude CLI diagnosis of the subscription limit; `resets_at` is the CLI's own unix reset time.
+    ClaudeQuota {
+        status: ClaudeQuotaStatus,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+    },
     Error {
         message: String,
     },
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaudeQuotaStatus {
+    CreditsRequired,
+    WaitEnded,
+    CliResumed,
+    ResetAwaitingUser,
 }
 
 #[derive(Clone, Serialize)]
@@ -107,6 +176,7 @@ struct Payload<'a> {
 }
 
 pub(crate) struct Config {
+    pub computer: Option<crate::mcp::ComputerSession>,
     pub agent: Agent,
     pub program: PathBuf,
     pub cwd: PathBuf,
@@ -115,6 +185,11 @@ pub(crate) struct Config {
     pub permission: Permission,
     /// Extra environment of the agent process (account selection).
     pub env: Vec<(String, String)>,
+    pub disabled_mcp: Vec<String>,
+    /// Desk MCP of this chat (persistent mode tools, local worker).
+    pub mcp: crate::mcp::ChatMcp,
+    /// Set for `Agent::Acp`: which agent, and its ACP arguments.
+    pub acp: Option<generic::AcpAgent>,
 }
 
 const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -122,14 +197,35 @@ const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 /// Values that reach the CLI as option values must never parse as flags: model
 /// names are plain identifiers, effort one of the known levels, session ids
 /// (resume) start with a letter or digit.
-fn valid_model(model: &str) -> bool {
+pub(crate) fn valid_model(model: &str) -> bool {
     let ok = |c: char| c.is_ascii_alphanumeric() || "._:/[]@-".contains(c);
     (1..=100).contains(&model.len())
         && model.starts_with(|c: char| c.is_ascii_alphanumeric())
         && model.chars().all(ok)
 }
 
-fn valid_session(id: &str) -> bool {
+/// Gemini models run through Antigravity (`agy acp`); `gemini --acp` is only
+/// the fallback when `agy` is not installed.
+pub(crate) fn pick_program(agent: Agent, has_agy: bool) -> &'static str {
+    if agent == Agent::Gemini && has_agy { "agy" } else { agent.program() }
+}
+
+/// A resolved router/catalog runtime is pinned; only an unspecified choice may use the fallback.
+fn requested_program(agent:Agent,provider:Option<&str>,has_agy:bool)->Result<&'static str,String>{
+ match (agent,provider){
+  (Agent::Gemini,Some("agy")) if has_agy=>Ok("agy"),
+  (Agent::Gemini,Some("agy"))=>Err("Antigravity nie jest zainstalowane. Nie zmieniono dostawcy wybranego modelu.".into()),
+  (Agent::Gemini,Some("gemini"))=>Ok("gemini"),
+  (_,None)=>Ok(pick_program(agent,has_agy)),
+  _=>Err("Nieprawidłowy runtime czatu.".into()),
+ }
+}
+
+fn is_agy(program: &Path) -> bool {
+    program.file_stem().is_some_and(|name| name == "agy")
+}
+
+pub(crate) fn valid_session(id: &str) -> bool {
     (1..=100).contains(&id.len())
         && id.starts_with(|c: char| c.is_ascii_alphanumeric())
         && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -138,6 +234,15 @@ fn valid_session(id: &str) -> bool {
 impl Config {
     /// Reject option-like model/effort values before anything is spawned.
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.disabled_mcp.len()>100 || self.disabled_mcp.iter().any(|name| !connectors::valid_name(name)){
+            return Err("Nieprawidłowa nazwa serwera MCP.".into());
+        }
+        if self.agent==Agent::Gemini&&is_agy(&self.program)&&self.env.iter().any(|(key,_)|key=="GEMINI_CLI_HOME"){
+            return Err("Nie można zastosować konta Gemini CLI do Antigravity. Wybierz konto zalogowane w Antigravity.".into());
+        }
+        if self.agent.acp() && self.permission != Permission::Ask {
+            return Err(policy::unavailable());
+        }
         if let Some(model) = &self.model
             && !valid_model(model)
         {
@@ -238,20 +343,41 @@ pub(crate) fn claude_trust_flags(read: bool) -> &'static [&'static str] {
     if read { CLAUDE_ISOLATION } else { CLAUDE_USER_ONLY }
 }
 
+/// Read-only helpers: file reading and searching inside the folder, everything else denied.
+pub(crate) const CLAUDE_READ_TOOLS: &[&str] = &[
+    "--restricted", "--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk", "--permission-prompts", "none",
+    "--allowedTools", "Read,Grep,Glob",
+];
+
 pub(crate) const CLAUDE_NO_TOOLS: &[&str] = &[
     "--restricted", "--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
 ];
 
 impl Config {
-    fn command(&self, resume: Option<&str>, images: &[PathBuf]) -> Command {
+    fn base_command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
-        cmd.current_dir(&self.cwd).envs(self.env.iter().map(|(k, v)| (k, v)));
+        cmd.current_dir(&self.cwd);
+        crate::accounts::api_keys::apply_process_env(&mut cmd, &self.env);
+        cmd.envs(self.mcp.env.iter().map(|(k, v)| (k, v)));
+        cmd
+    }
+
+    fn command(&self, resume: Option<&str>, images: &[PathBuf]) -> Command {
+        let mut cmd = self.base_command();
         match self.agent {
             Agent::Claude => self.claude_args(&mut cmd, resume),
             Agent::Codex => self.codex_args(&mut cmd, resume, images),
+            Agent::Gemini | Agent::Opencode | Agent::Acp => unreachable!("ACP uses RPC"),
         }
+        self.mcp_args(&mut cmd);
         if let Some(model) = &self.model {
             cmd.arg(format!("--model={model}"));
+        }
+        // The full Desk server already provides computer control. Both servers use the same env keys.
+        if self.permission != Permission::Read && self.mcp.env.is_empty()
+            && let Some(computer) = &self.computer
+        {
+            computer.apply(&mut cmd);
         }
         if self.agent == Agent::Codex {
             cmd.arg("-"); // Never put prompt text on the command line.
@@ -274,8 +400,9 @@ impl Config {
         }
         match self.permission {
             Permission::Yolo => cmd.arg("--dangerously-skip-permissions"),
-            Permission::Ask => cmd.args(["--permission-mode", "manual"]),
+            Permission::Ask => cmd.args(["--permission-mode", "default"]),
             Permission::Edit => cmd.args(["--permission-mode", "acceptEdits"]),
+            Permission::Read if self.mcp.inspect => cmd.args(CLAUDE_READ_TOOLS),
             Permission::Read => cmd.args(CLAUDE_NO_TOOLS),
         };
         if let Some(id) = resume.filter(|id| valid_session(id)) {
@@ -284,6 +411,24 @@ impl Config {
         if let Some(effort) = &self.effort {
             cmd.arg(format!("--effort={effort}"));
         }
+    }
+
+    fn mcp_args(&self,cmd:&mut Command){
+        cmd.args(&self.mcp.args);
+        for name in &self.disabled_mcp{
+            if self.agent==Agent::Claude{cmd.arg(format!("--disallowedTools=mcp__{name}__*"));}
+            if self.agent==Agent::Codex{cmd.arg("-c").arg(format!("mcp_servers.{}.enabled=false",json!(name)));}
+        }
+    }
+
+    fn add_hub_mcp(&self, cmd: &mut Command, support: &Path) -> Result<(), String> {
+        if self.agent == Agent::Claude && self.permission != Permission::Read {
+            let servers = crate::accounts::skills_hub::claude_session_servers(support)?;
+            if !servers.is_empty() {
+                cmd.arg("--mcp-config").arg(json!({ "mcpServers": servers }).to_string());
+            }
+        }
+        Ok(())
     }
 
     fn codex_args(&self, cmd: &mut Command, resume: Option<&str>, images: &[PathBuf]) {
@@ -605,13 +750,16 @@ impl Writer {
 }
 
 struct Process {
+    desk_mcp: Option<crate::mcp::ChatProcessSession>,
     child: Child,
     input: Option<Writer>,
-    _images: Vec<tempfile::NamedTempFile>,
+    images: Vec<tempfile::NamedTempFile>,
+    rpc: Option<rpc::Client>,
 }
 
 impl Drop for Process {
     fn drop(&mut self) {
+        self.desk_mcp.take();
         if let Some(input) = self.input.take() {
             input.close("write chat: closed");
         }
@@ -636,8 +784,16 @@ impl Drop for Process {
     }
 }
 
+struct DeskMcpLaunch {
+    engine: Arc<crate::mcp::McpEngine>,
+    chat_id: String,
+    agent: String,
+    home: PathBuf,
+}
+
 struct Chat {
     config: Config,
+    desk_mcp: Option<DeskMcpLaunch>,
     emit: Box<dyn Fn(ChatEvent) + Send>,
     process: Option<Process>,
     generation: u64,
@@ -645,6 +801,9 @@ struct Chat {
     turn_id: Option<u64>,
     last_turn_id: u64,
     cancelled_turn: u64,
+    turn_serial: u64,
+    interrupting: bool,
+    legacy_exec: bool,
     session_id: Option<String>,
     closed: bool,
     /// Dropped with the chat, after its process.
@@ -652,11 +811,53 @@ struct Chat {
 }
 
 impl Chat {
-    fn spawn(&mut self, shared: &Shared, images: Vec<tempfile::NamedTempFile>) -> Result<(), String> {
-        let paths: Vec<_> = images.iter().map(|file| file.path().to_owned()).collect();
-        let cmd = self.config.command(self.session_id.as_deref(), &paths);
-        self.launch(shared, cmd).map_err(|e| format!("start {:?}: {e}", self.config.agent))?;
-        self.process.as_mut().unwrap()._images = images;
+    fn spawn(&mut self, shared: &Shared, images: &[tempfile::NamedTempFile]) -> Result<(), String> {
+        let agent = self.config.agent;
+        let mut lease = None;
+        if let Some(desk) = &self.desk_mcp {
+            self.config.mcp = Default::default();
+            match desk.engine.register_chat_session(
+                &desk.chat_id, &desk.agent, &self.config.cwd.to_string_lossy(), &desk.home,
+                &self.config.env, self.config.permission,
+            ) {
+                Ok(Some((config, session))) => {
+                    self.config.mcp = config;
+                    lease = Some(session);
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("mcp: failed to register chat: {e}"),
+            }
+        }
+        let rpc = agent != Agent::Claude && !self.legacy_exec;
+        let cmd = if rpc {
+            let mut cmd = self.config.base_command();
+            match agent {
+                Agent::Codex => cmd.arg("app-server"),
+                // Antigravity replaced the Gemini CLI for personal accounts.
+                Agent::Gemini if is_agy(&self.config.program) => cmd.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+                Agent::Gemini => cmd
+                    .args(["--acp", "--approval-mode", "default"])
+                    .env("NO_BROWSER", "true"),
+                Agent::Opencode => policy::opencode_command(&mut cmd),
+                Agent::Acp => cmd.args(self.config.acp.iter().flat_map(|a| a.args.iter())),
+                Agent::Claude => unreachable!(),
+            };
+            self.config.mcp_args(&mut cmd);
+            cmd
+        } else {
+            let paths: Vec<_> = images.iter().map(|file| file.path().to_owned()).collect();
+            let mut cmd = self.config.command(self.session_id.as_deref(), &paths);
+            self.config.add_hub_mcp(&mut cmd, &crate::env::support_dir())?;
+            cmd
+        };
+        self.launch(shared, cmd).map_err(|e| format!("start {agent:?}: {e}"))?;
+        if lease.is_some() {
+            self.process.as_mut().unwrap().desk_mcp = lease;
+            watch_mcp_process(shared, self.generation);
+        }
+        if rpc {
+            self.process.as_mut().unwrap().rpc = Some(rpc::Client::new(agent));
+        }
         Ok(())
     }
 
@@ -681,23 +882,29 @@ impl Chat {
         let output = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let mut process = Process {
+            desk_mcp: None,
             child,
             input: None,
-            _images: vec![],
+            images: vec![],
+            rpc: None,
         };
         process.input = Some(Writer::spawn(input)?);
         let errors = Arc::new(Mutex::new(String::new()));
         let copy = errors.clone();
+        let (done, drained) = mpsc::channel();
         std::thread::Builder::new()
             .name("chat-stderr".into())
-            .spawn(move || drain_stderr(stderr, &copy))?;
+            .spawn(move || {
+                drain_stderr(stderr, &copy);
+                let _ = done.send(());
+            })?;
 
         self.generation += 1;
         let generation = self.generation;
         let weak = Arc::downgrade(shared);
         std::thread::Builder::new()
             .name("chat-stdout".into())
-            .spawn(move || read_output(weak, generation, output, &errors))?;
+            .spawn(move || read_output(weak, generation, output, &errors, drained))?;
         self.process = Some(process);
         Ok(())
     }
@@ -706,27 +913,38 @@ impl Chat {
         self.generation == generation && self.process.is_some()
     }
 
-    fn receive(&mut self, line: &str) {
-        let Some(turn) = self.turn.take() else { return };
-        let (turn, mut events) = parse::line(self.config.agent, turn, line);
+    fn receive(&mut self, line: &str) -> Result<Option<String>, String> {
+        let Some(turn) = self.turn.as_mut() else { return Ok(None) };
+        let process = self.process.as_mut().unwrap();
+        let mut events = Vec::new();
+        let response = if let Some(rpc) = &mut process.rpc {
+            rpc.receive(line, &self.config, &process.images, turn, &mut events)?
+        } else {
+            (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
+            None
+        };
+        self.session_id = turn.session_id.clone();
         for event in &mut events {
             match event {
                 ChatEvent::Error { message } => *message = redact(message),
                 ChatEvent::PermissionRequest { cwd, .. } => {
-                    *cwd = Some(self.config.cwd.to_string_lossy().into_owned());
+                    cwd.get_or_insert_with(|| self.config.cwd.to_string_lossy().into_owned());
+                }
+                ChatEvent::TurnEnd { interrupted, .. } => {
+                    *interrupted |= self.interrupting;
                 }
                 _ => {}
             }
         }
         if turn.done {
-            self.session_id = turn.session_id;
+            self.turn = None;
             self.turn_id = None;
-        } else {
-            self.turn = Some(turn);
+            process.images.clear();
         }
         for event in events {
             (self.emit)(event);
         }
+        Ok(response)
     }
 
     fn fail(&mut self, message: String) {
@@ -770,7 +988,7 @@ impl Chat {
         attachments: Vec<Attachment>,
         turn_id: Option<u64>,
     ) -> Result<(), String> {
-        let (input, generation, prompt, codex) = {
+        let (input, generation, prompt, close_after) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
                 return Err("Chat closed".into());
@@ -784,7 +1002,8 @@ impl Chat {
                 return Err("Turn expired before sending".into());
             }
             let (prompt, images) = chat.config.prompt(text, attachments)?;
-            let codex = chat.config.agent == Agent::Codex;
+            chat.turn_serial += 1;
+            chat.interrupting = false;
             if chat
                 .process
                 .as_mut()
@@ -799,46 +1018,128 @@ impl Chat {
                 chat.last_turn_id = chat.last_turn_id.max(id);
             }
             if chat.process.is_none()
-                && let Err(e) = chat.spawn(shared, images)
+                && let Err(e) = chat.spawn(shared, &images)
             {
                 chat.fail(e.clone());
                 return Err(e);
             }
-            let process = chat.process.as_mut().unwrap();
-            let input = if codex {
-                process.input.take()
-            } else {
-                process.input.clone()
-            };
-            (input.unwrap(), chat.generation, prompt, codex)
+            let Chat { process, config, session_id, .. } = &mut *chat;
+            let process = process.as_mut().unwrap();
+            process.images = images;
+            let close_after = config.agent == Agent::Codex && process.rpc.is_none();
+            let prompt = if let Some(rpc) = &mut process.rpc {
+                match rpc.begin(config, session_id.as_deref(), prompt, &process.images) {
+                    Ok(line) => line,
+                    Err(e) => { chat.fail(e.clone()); return Err(e); }
+                }
+            } else { prompt };
+            let input = if close_after { process.input.take() } else { process.input.clone() };
+            if process.rpc.as_ref().is_some_and(rpc::Client::starting) {
+                watchdog(shared, chat.turn_serial, false);
+            }
+            (input.unwrap(), chat.generation, prompt, close_after)
         };
-        write_line(shared, input, generation, prompt, codex)
+        write_line(shared, input, generation, prompt, close_after)
+    }
+
+    fn interrupt(shared: &Shared) -> Result<(), String> {
+        let (input, generation, line) = {
+            let mut chat = shared.lock().unwrap();
+            if chat.turn.is_none() || chat.interrupting { return Ok(()); }
+            let session = chat.session_id.clone();
+            let serial = chat.turn_serial;
+            let claude = chat.config.agent == Agent::Claude;
+            let message = chat.process.as_mut().and_then(|process| {
+                let id = session.as_deref()?;
+                let line = if claude {
+                    json!({"type":"control_request","request_id":format!("stop-{serial}"),"request":{"subtype":"interrupt"}}).to_string()
+                } else {
+                    process.rpc.as_mut()?.interrupt(id)?
+                };
+                Some((process.input.clone()?, line))
+            });
+            let Some((input, line)) = message else {
+                chat.stop(true);
+                return Ok(());
+            };
+            chat.interrupting = true;
+            watchdog(shared, serial, true);
+            (input, chat.generation, line)
+        };
+        write_line(shared, input, generation, line, false)
+    }
+
+    /// Answers a Claude AskUserQuestion request with the chosen options or typed text.
+    fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+        let (input, generation, response) = {
+            let mut chat = shared.lock().unwrap();
+            if chat.turn.is_none() || chat.interrupting {
+                return Err("Unknown or expired permission request".into());
+            }
+            let response = chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
+                .ok_or("Unknown or expired permission request")?.answered(id, answers);
+            let input = chat.process.as_ref().and_then(|p| p.input.clone()).ok_or("Chat closed")?;
+            (input, chat.generation, response)
+        };
+        write_line(shared, input, generation, response, false)
     }
 
     fn answer(shared: &Shared, id: &str, allow: bool, always: bool) -> Result<(), String> {
         let (input, generation, response) = {
             let mut chat = shared.lock().unwrap();
-            // exec consumes stdin to EOF. It has no interactive reply channel.
-            if chat.config.agent == Agent::Codex {
-                return Err("codex exec cannot receive interactive permission replies".into());
-            }
             if allow && chat.config.permission == Permission::Read {
                 return Err("Tools are disabled in Read mode".into());
             }
-            let request = chat
-                .turn
-                .as_mut()
-                .and_then(|turn| turn.pending.remove(id))
-                .ok_or("Unknown or expired permission request")?;
+            if chat.turn.is_none() || chat.interrupting {
+                return Err("Unknown or expired permission request".into());
+            }
+            let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
+                rpc.answer(id, allow)?
+            } else {
+                chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
+                    .ok_or("Unknown or expired permission request")?.response(id, allow, always)
+            };
             let input = chat
                 .process
                 .as_ref()
                 .and_then(|p| p.input.clone())
                 .ok_or("Chat closed")?;
-            (input, chat.generation, request.response(id, allow, always))
+            (input, chat.generation, response)
         };
         write_line(shared, input, generation, response, false)
     }
+}
+
+// A child can exit while one of its descendants still holds the stdout pipe open.
+fn watch_mcp_process(shared: &Shared, generation: u64) {
+    let weak = Arc::downgrade(shared);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let Some(shared) = weak.upgrade() else { return };
+        let mut chat = shared.lock().unwrap();
+        if !chat.current(generation) { return }
+        let process = chat.process.as_mut().unwrap();
+        if !matches!(process.child.try_wait(), Ok(None)) {
+            process.desk_mcp.take();
+            return;
+        }
+    });
+}
+
+// Only the same turn can expire. Never time out model inference here.
+fn watchdog(shared: &Shared, serial: u64, interrupt: bool) {
+    let weak = Arc::downgrade(shared);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(if interrupt { 2 } else { 30 }));
+        let Some(shared) = weak.upgrade() else { return };
+        let mut chat = shared.lock().unwrap();
+        if chat.turn_serial != serial || chat.turn.is_none() { return; }
+        if interrupt && chat.interrupting {
+            chat.stop(true);
+        } else if chat.process.as_ref().and_then(|p| p.rpc.as_ref()).is_some_and(rpc::Client::starting) {
+            chat.fail("Agent handshake timed out".into());
+        }
+    });
 }
 
 /// Ignore trailing output from a process replaced after an interrupt or resume.
@@ -847,24 +1148,56 @@ fn read_output(
     generation: u64,
     output: impl Read,
     errors: &Mutex<String>,
+    drained: mpsc::Receiver<()>,
 ) {
     let mut lines = BufReader::new(output).lines();
     loop {
         let line = lines.next();
+        if line.is_none() { let _ = drained.recv_timeout(Duration::from_millis(200)); }
         let Some(shared) = weak.upgrade() else { return };
         let mut chat = shared.lock().unwrap();
         if !chat.current(generation) {
             return;
         }
         match line {
-            Some(Ok(line)) => chat.receive(&line),
+            Some(Ok(line)) => match chat.receive(&line) {
+                Ok(Some(reply)) => {
+                    let input = chat.process.as_ref().unwrap().input.clone().unwrap();
+                    drop(chat);
+                    if write_line(&shared, input, generation, reply, false).is_err() { return; }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    if chat.interrupting { chat.stop(true); } else { chat.fail(redact(&e)); }
+                    return;
+                }
+            },
             Some(Err(e)) => {
                 chat.fail(format!("read chat: {e}"));
                 return;
             }
             None => {
                 let detail = redact(errors.lock().unwrap().trim());
-                chat.fail(format!("Agent exited before completing the turn. {detail}"));
+                let process = chat.process.as_mut().unwrap();
+                if let Some(text) = process.rpc.as_mut().and_then(|rpc| rpc.fallback(&detail)) {
+                    let images = std::mem::take(&mut process.images);
+                    chat.process.take();
+                    chat.legacy_exec = true;
+                    if let Err(e) = chat.spawn(&shared, &images) {
+                        chat.fail(e);
+                        return;
+                    }
+                    let process = chat.process.as_mut().unwrap();
+                    process.images = images;
+                    let input = process.input.take().unwrap();
+                    let generation = chat.generation;
+                    drop(chat);
+                    let _ = write_line(&shared, input, generation, text, true);
+                } else if chat.interrupting {
+                    chat.stop(true);
+                } else {
+                    chat.fail(format!("Agent exited before completing the turn. {detail}"));
+                }
                 return;
             }
         }
@@ -913,6 +1246,17 @@ impl Chats {
         resume: Option<String>,
         emit: impl Fn(ChatEvent) + Send + 'static,
     ) -> Result<(), String> {
+        self.start_with_mcp(id, config, resume, None, emit)
+    }
+
+    fn start_with_mcp(
+        &self,
+        id: String,
+        config: Config,
+        resume: Option<String>,
+        desk_mcp: Option<DeskMcpLaunch>,
+        emit: impl Fn(ChatEvent) + Send + 'static,
+    ) -> Result<(), String> {
         let mut config = config;
         config.validate()?;
         // Empty cwd is the explicit unscoped Read request. Never pass it on to
@@ -941,6 +1285,7 @@ impl Chats {
             id,
             Arc::new(Mutex::new(Chat {
                 config,
+                desk_mcp,
                 emit: Box::new(emit),
                 process: None,
                 generation: 0,
@@ -948,6 +1293,9 @@ impl Chats {
                 turn_id: None,
                 last_turn_id: 0,
                 cancelled_turn: 0,
+                turn_serial: 0,
+                interrupting: false,
+                legacy_exec: false,
                 session_id: resume,
                 closed: false,
                 _isolated_dir: isolated_dir,
@@ -984,12 +1332,7 @@ impl Chats {
     }
 
     pub(crate) fn interrupt(&self, id: &str) -> Result<(), String> {
-        let shared = self.get(id)?;
-        let mut chat = shared.lock().unwrap();
-        if chat.turn.is_some() {
-            chat.stop(true);
-        }
-        Ok(())
+        Chat::interrupt(&self.get(id)?)
     }
 
     /// Compare-and-interrupt under the chat lock: stops the turn only if
@@ -1034,11 +1377,17 @@ impl Chats {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn has_running_turn(&self, id: &str) -> bool {
         self.get(id)
             .ok()
             .is_some_and(|s| s.lock().unwrap().turn.is_some())
+    }
+
+    /// Agent and folder of an open chat.
+    pub(crate) fn info(&self, id: &str) -> Option<(Agent, PathBuf, Permission)> {
+        let chat = self.get(id).ok()?;
+        let chat = chat.lock().unwrap();
+        Some((chat.config.agent, chat.config.cwd.clone(), chat.config.permission))
     }
 
     fn get(&self, id: &str) -> Result<Shared, String> {
@@ -1060,7 +1409,19 @@ impl Chats {
         self.get(id).ok()?.lock().unwrap().session_id.clone()
     }
 
+    pub(crate) fn owns_session(&self, id: &str) -> bool {
+        let chats: Vec<_> = self.0.lock().unwrap().values().cloned().collect();
+        chats.into_iter().any(|chat| {
+            let chat = chat.lock().unwrap();
+            !chat.closed && chat.session_id.as_deref() == Some(id)
+        })
+    }
+
     pub(crate) fn close(&self, id: &str) {
+        self.close_and_resume(id);
+    }
+
+    pub(crate) fn close_and_resume(&self, id: &str) -> Option<String> {
         // Take the chat out of the map first: a reader thread holding the chat's
         // lock may be waiting for the map (opening another chat), so the map's
         // lock must never be held while waiting for a chat's.
@@ -1068,8 +1429,11 @@ impl Chats {
         if let Some(shared) = removed {
             let mut chat = shared.lock().unwrap();
             chat.closed = true;
+            if let Some(computer) = &chat.config.computer { computer.revoke(); }
             chat.stop(true);
+            return chat.session_id.clone();
         }
+        None
     }
 
     pub fn shutdown(&self) {
@@ -1077,12 +1441,13 @@ impl Chats {
         for shared in all {
             let mut chat = shared.lock().unwrap();
             chat.closed = true;
+            if let Some(computer) = &chat.config.computer { computer.revoke(); }
             chat.stop(true);
         }
     }
 }
 
-fn unlocked(lock: &crate::lock::Lock) -> Result<(), String> {
+pub(crate) fn unlocked(lock: &crate::lock::Lock) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
     }
@@ -1094,17 +1459,32 @@ fn open_chat<R: tauri::Runtime>(
     chat_id: String,
     config: Config,
     resume: Option<String>,
+    desk_mcp: Option<DeskMcpLaunch>,
 ) -> Result<(), String> {
     let app = handle.clone();
+    // An Error event of a turn comes before its TurnEnd: persistent mode counts it as a failed round.
+    let failed = std::sync::atomic::AtomicBool::new(false);
     handle
         .state::<Chats>()
-        .start(chat_id.clone(), config, resume, move |event| {
-            let payload = Payload {
-                chat_id: &chat_id,
-                event,
+        .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            let ended = match &event {
+                ChatEvent::Error { .. } => {
+                    failed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    None
+                }
+                ChatEvent::TurnEnd { interrupted, .. } => Some(*interrupted),
+                _ => None,
             };
-            let _ = app.emit_to("main", "chat://event", payload);
+            emit_event(&app, &chat_id, event);
+            if let Some(interrupted) = ended {
+                let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
+                crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
+            }
         })
+}
+
+pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
+    let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
 }
 
 #[tauri::command(async)]
@@ -1117,7 +1497,11 @@ pub fn chat_start(
     effort: Option<String>,
     permission: Permission,
     resume: Option<String>,
-) -> Result<(), String> {
+    disabled_mcp: Option<Vec<String>>,
+    account: Option<String>,
+    provider: Option<String>,
+    acp_agent: Option<String>,
+) -> Result<Option<String>, String> {
     unlocked(&handle.state::<crate::lock::Lock>())?;
     if chat_id.trim().is_empty() {
         return Err("Empty chat id".into());
@@ -1138,38 +1522,113 @@ pub fn chat_start(
         }
         cwd.canonicalize().map_err(|e| e.to_string())?
     };
-    let program = match agent {
-        Agent::Claude => crate::env::claude_bin(),
-        Agent::Codex => "codex",
+    let acp = if agent == Agent::Acp {
+        let custom = crate::layout::load(&handle.state::<crate::App>().layout_path).agents;
+        Some(generic::resolve(acp_agent.as_deref().unwrap_or_default(), &custom, crate::agents::which)?)
+    } else {
+        None
     };
+    let program = if let Some((program, _)) = &acp {
+        program.clone()
+    } else {
+    let program = requested_program(agent,provider.as_deref(),crate::agents::which("agy").is_some())?;
+    if program=="agy"&&account.as_deref().is_some_and(|a|!a.is_empty()&&a!="gemini-default"&&a!="agy-default"){
+        return Err("Wybór innego konta Antigravity nie jest jeszcze obsługiwany.".into());
+    }
+    if program=="gemini"&&account.as_deref()==Some("agy-default"){return Err("Konto Antigravity nie jest kontem Gemini CLI.".into());}
     // which searches PATHEXT too, including the .cmd shims installed by npm.
-    let program = crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?;
-    let config = Config {
+    crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?
+    };
+    let acp = acp.map(|(_, acp)| acp);
+    let acp_id = acp.as_ref().map_or("", |a| a.id.as_str()).to_string();
+    let agent_name = match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+        Agent::Gemini => "gemini",
+        Agent::Opencode => "opencode",
+        Agent::Acp => acp_id.as_str(),
+    };
+    let mut config = Config {
+        computer: None,
         agent,
-        program,
-        cwd,
+        program: program.clone(),
+        cwd: cwd.clone(),
         model,
         effort,
         permission,
-        env: Vec::new(),
+        env: if agent == Agent::Gemini && is_agy(&program) { vec![] } else { crate::accounts::env_for(&crate::env::support_dir(), &home, agent_name, account.as_deref().filter(|a| !a.is_empty()))? },
+        disabled_mcp: disabled_mcp.unwrap_or_default(),
+        mcp: Default::default(),
+        acp,
     };
-    open_chat(&handle, chat_id, config, resume)
+    let app = handle.state::<crate::App>();
+    let owners = app.owners();
+    unlocked(&handle.state::<crate::lock::Lock>())?;
+    let resume = if let Some(slug) = chat_id.strip_prefix("tile:") {
+        let tile = owners.chats.get(slug).ok_or("Tile is not in chat view")?;
+        if app.sessions.has(slug) { return Err("Terminal still running".into()); }
+        tile.bind(&mut config, &crate::env::support_dir(), &home)?;
+        tile.session_id.clone()
+    } else {
+        resume
+    };
+    if let Some(id) = &resume {
+        let chats = handle.state::<Chats>();
+        if chats.owns_session(id) || app.terminals().iter().any(|info|
+            crate::tiles::terminal_id(&app.hooks.state_dir, info).as_ref() == Some(id))
+        {
+            return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
+        }
+    }
+    // Loose and temporary chats get Desk MCP for each process. A tile chat binds its own session.
+    let desk_mcp = (permission != Permission::Read && !chat_id.starts_with("tile:")).then(|| DeskMcpLaunch {
+        engine: handle.state::<crate::mcp::AppMcp>().0.clone(),
+        chat_id: chat_id.clone(),
+        agent: agent_name.to_owned(),
+        home,
+    });
+    if desk_mcp.is_none() {
+        config.computer = handle.state::<crate::mcp::AppMcp>().0.register_computer_session(
+            agent_name, &config.cwd.to_string_lossy(), permission == Permission::Read,
+        )?;
+    }
+    // Files as they were before the chat started: the file panel shows what this chat changed.
+    let file_base = crate::file_panel::Baseline::capture(&config.cwd);
+    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp);
+    opened.map(|_| file_base)
 }
 
 #[tauri::command(async)]
 pub fn chat_send(
+    handle: AppHandle,
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
     text: String,
     attachments: Vec<Attachment>,
 ) -> Result<(), String> {
-    unlocked(&lock)?;
-    Chat::send(&chats.get(&chat_id)?, text, attachments)
+    send_message(&handle, &chats, &lock, &chat_id, text, attachments)
+}
+
+fn send_message<R: tauri::Runtime>(
+    handle: &AppHandle<R>,
+    chats: &Chats,
+    lock: &crate::lock::Lock,
+    chat_id: &str,
+    text: String,
+    attachments: Vec<Attachment>,
+) -> Result<(), String> {
+    unlocked(lock)?;
+    let shared = chats.get(chat_id)?;
+    // The first message after the owner started persistent mode is round one.
+    let text = crate::persistent_tools::first_round(handle, chat_id, text);
+    Chat::send(&shared, text, attachments)
 }
 
 #[tauri::command(async)]
-pub fn chat_interrupt(chats: State<Chats>, chat_id: String) -> Result<(), String> {
+pub fn chat_interrupt(handle: AppHandle, chats: State<Chats>, chat_id: String) -> Result<(), String> {
+    // Esc and the stop button pause persistent mode first, so no next round follows the stopped turn.
+    handle.state::<crate::persistent::Persistent>().pause(&chat_id, "cancelled");
     chats.interrupt(&chat_id)
 }
 
@@ -1187,8 +1646,32 @@ pub fn chat_answer_permission(
 }
 
 #[tauri::command(async)]
-pub fn chat_close(chats: State<Chats>, chat_id: String) {
-    chats.close(&chat_id);
+pub fn chat_answer_question(
+    chats: State<Chats>,
+    lock: State<crate::lock::Lock>,
+    chat_id: String,
+    request_id: String,
+    answers: serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    Chat::answer_question(&chats.get(&chat_id)?, &request_id, &answers)
+}
+
+#[tauri::command(async)]
+pub fn chat_close(handle: AppHandle, chats: State<Chats>, chat_id: String) {
+    // Pause first: the closing turn's end must not start another round.
+    crate::persistent_tools::chat_closed(&handle, &chat_id);
+    let app = handle.state::<crate::App>();
+    let mut owners = app.owners();
+    if let Some(slug) = chat_id.strip_prefix("tile:") {
+        owners.close_chat(slug, &chats);
+    } else {
+        chats.close(&chat_id);
+        let support = crate::env::support_dir();
+        if crate::temp_chat::is_temp(&support, &chat_id) {
+            let _ = crate::temp_chat::close(&support, &crate::env::home(), &chat_id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1202,6 +1685,7 @@ mod tests {
 
     fn config(agent: Agent, permission: Permission) -> Config {
         Config {
+            computer: None,
             agent,
             permission,
             program: PathBuf::from("nonexistent-desk-chat-test-cli"),
@@ -1209,6 +1693,7 @@ mod tests {
             model: Some("example".into()),
             effort: Some("high".into()),
             env: Vec::new(),
+            disabled_mcp:vec![], mcp: Default::default(), acp: None,
         }
     }
 
@@ -1217,6 +1702,58 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn read_only_helpers_get_file_tools_and_nothing_else() {
+        let mut cfg = config(Agent::Claude, Permission::Read);
+        cfg.mcp.inspect = true;
+        let a = args(&cfg, None, &[]);
+        let at = |flag: &str| a.iter().position(|x| x == flag).unwrap_or_else(|| panic!("{flag} in {a:?}"));
+        assert_eq!(a[at("--tools") + 1], "Read,Grep,Glob");
+        assert_eq!(a[at("--allowedTools") + 1], "Read,Grep,Glob");
+        assert_eq!(a[at("--permission-mode") + 1], "dontAsk");
+        assert_eq!(a[at("--permission-prompts") + 1], "none");
+        assert!(a.contains(&"--restricted".to_string()));
+        for banned in ["Bash", "Edit", "Write", "WebFetch", "--dangerously-skip-permissions"] {
+            assert!(!a.iter().any(|x| x.contains(banned)), "{banned} in {a:?}");
+        }
+        // The ordinary Read mode stays tool-free.
+        let plain = args(&config(Agent::Claude, Permission::Read), None, &[]);
+        assert!(plain.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
+    }
+
+    #[test]
+    fn gemini_prefers_agy_and_falls_back_only_when_it_is_not_installed() {
+        assert_eq!(pick_program(Agent::Gemini, true), "agy");
+        assert_eq!(pick_program(Agent::Gemini, false), "gemini");
+        assert_eq!(pick_program(Agent::Codex, true), "codex");
+        assert!(is_agy(Path::new("/test/agy")));
+        assert!(is_agy(Path::new("/test/agy.cmd")));
+        assert!(!is_agy(Path::new("/test/gemini")));
+    }
+
+    #[test]
+    fn claude_hub_mcp_is_passed_only_to_tool_enabled_claude_chat() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("skills-hub.json"), json!({"servers": [
+            {"name": "docs", "config": {"type": "http", "url": "https://example.test/mcp"}, "claude_enabled": true},
+            {"name": "legacy", "config": {"command": "old-mcp"}}
+        ]}).to_string()).unwrap();
+        for (agent, permission) in [(Agent::Claude, Permission::Ask), (Agent::Claude, Permission::Read), (Agent::Codex, Permission::Edit)] {
+            let cfg = config(agent, permission);
+            let mut cmd = cfg.command(None, &[]);
+            cfg.add_hub_mcp(&mut cmd, temp.path()).unwrap();
+            let args: Vec<_> = cmd.get_args().map(|arg| arg.to_string_lossy()).collect();
+            let entry = args.windows(2).find(|args| args[0] == "--mcp-config");
+            if agent == Agent::Claude && permission == Permission::Ask {
+                let config: Value = serde_json::from_str(&entry.unwrap()[1]).unwrap();
+                assert_eq!(config["mcpServers"]["docs"]["url"], "https://example.test/mcp");
+                assert!(config["mcpServers"].get("legacy").is_none());
+            } else {
+                assert!(entry.is_none());
+            }
+        }
     }
 
     #[test]
@@ -1254,6 +1791,7 @@ mod tests {
     #[test]
     fn review_plan_mode_uses_restricted_launch() {
         let cfg = Config {
+            computer: None,
             agent: Agent::Claude,
             program: "placeholder".into(),
             cwd: ".".into(),
@@ -1261,6 +1799,7 @@ mod tests {
             effort: None,
             permission: Permission::Read,
             env: vec![],
+            disabled_mcp:vec![], mcp: Default::default(), acp: None,
         };
         let cmd = cfg.command(None, &[]);
         let flags: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
@@ -1282,6 +1821,7 @@ mod tests {
         fs::write(&unrelated, b"example only").unwrap();
         std::os::unix::fs::symlink(&unrelated, project.join("diagram.png")).unwrap();
         let cfg = Config {
+            computer: None,
             agent: Agent::Claude,
             program: "placeholder".into(),
             cwd: project,
@@ -1289,6 +1829,7 @@ mod tests {
             effort: None,
             permission: Permission::Read,
             env: vec![],
+            disabled_mcp:vec![], mcp: Default::default(), acp: None,
         };
         let Ok((msg, _)) = cfg.prompt("look".into(), vec![Attachment::Path("diagram.png".into())]) else {
             return; // refused before a prompt was built
@@ -1369,7 +1910,7 @@ mod tests {
         for (mode, claude, codex) in [
             (
                 Permission::Ask,
-                vec!["--permission-mode", "manual"],
+                vec!["--permission-mode", "default"],
                 vec!["--sandbox", "read-only"],
             ),
             (
@@ -1561,12 +2102,13 @@ mod tests {
         let mut cfg = config(Agent::Claude, Permission::Read);
         let dir = tempfile::tempdir().unwrap();
         cfg.program = dir.path().join("missing");
-        open_chat(app.handle(), "chat1".into(), cfg, None).unwrap();
+        open_chat(app.handle(), "chat1".into(), cfg, None, None).unwrap();
         assert!(
-            chat_send(
-                app.state(),
-                app.state(),
-                "chat1".into(),
+            send_message(
+                app.handle(),
+                &app.state::<Chats>(),
+                &app.state::<crate::lock::Lock>(),
+                "chat1",
                 "test".into(),
                 vec![]
             )
@@ -1579,7 +2121,7 @@ mod tests {
             assert_eq!(payload["type"], kind);
         }
         assert!(rx.try_recv().is_err());
-        chat_close(app.state(), "chat1".into());
+        app.state::<Chats>().close("chat1");
     }
 
     /// The test binary doubles as the agent, so even the pipe and process
@@ -1897,5 +2439,36 @@ mod tests {
         chats.send_text_for_turn("a", 5, "fresh".into()).unwrap();
         assert_eq!(next(&rx), TurnStart);
         chats.close("a");
+    }
+}
+
+#[cfg(test)]
+mod rich_chat_tests {
+    use super::*;
+    #[test]
+    fn concrete_runtime_never_falls_back_to_another_provider() {
+        assert_eq!(requested_program(Agent::Gemini,None,true).unwrap(),"agy");
+        assert_eq!(requested_program(Agent::Gemini,None,false).unwrap(),"gemini");
+        assert_eq!(requested_program(Agent::Gemini,Some("gemini"),true).unwrap(),"gemini");
+        assert!(requested_program(Agent::Gemini,Some("agy"),false).is_err());
+        assert!(requested_program(Agent::Claude,Some("agy"),true).is_err());
+    }
+    #[test]
+    fn per_chat_mcp_exclusions_are_process_arguments_not_global_writes() {
+        let mut cfg=Config{agent:Agent::Claude,program:"fake".into(),cwd:".".into(),model:None,effort:None,permission:Permission::Ask,env:vec![],disabled_mcp:vec!["files".into()],mcp:Default::default(),computer:None,acp:None};
+        assert!(cfg.validate().is_ok());
+        let mut cmd=Command::new("fake");
+        cfg.mcp_args(&mut cmd);
+        assert!(cmd.get_args().any(|a|a=="--disallowedTools=mcp__files__*"));
+        cfg.agent=Agent::Codex;
+        let mut cmd=Command::new("fake");
+        cfg.mcp_args(&mut cmd);
+        assert!(cmd.get_args().any(|a|a=="mcp_servers.\"files\".enabled=false"));
+        cfg.agent=Agent::Gemini;
+        assert!(cfg.validate().is_ok());
+        cfg.disabled_mcp.clear();
+        cfg.program="agy".into();
+        cfg.env=vec![("GEMINI_CLI_HOME".into(),"other-account".into())];
+        assert!(cfg.validate().is_err());
     }
 }

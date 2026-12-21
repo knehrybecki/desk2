@@ -5,13 +5,16 @@
 //! as before.
 //!
 //! desk only creates folders and names the command to log in with; the login
-//! runs in a terminal tile. It never sees a password or a token.
+//! runs in a terminal tile. Optional API accounts use the OS Keychain; only
+//! the selected child launcher reads their secret.
 //!
 //! The same module shares Claude's skills and MCP servers with the other
 //! agents (`sync_shared`): Claude's files are only read during sync. Explicit
 //! browser installation uses the same merge and commit path for all three CLIs.
 
 pub(crate) mod browser_mcp;
+pub mod api_keys;
+pub(crate) mod skills_hub;
 mod classic;
 mod switch;
 pub use switch::prepare_account_switch;
@@ -26,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Agents that have accounts.
-pub const AGENTS: [&str; 3] = ["claude", "codex", "gemini"];
+pub const AGENTS: [&str; 4] = ["claude", "codex", "gemini", "agy"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +42,10 @@ pub struct Account {
     /// The CLI's own folder; cannot be removed or renamed.
     pub builtin: bool,
     pub is_default: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_provider: Option<api_keys::Provider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -89,6 +96,10 @@ struct Stored {
     /// Existing classic CLI directory. Metadata only, never copied or managed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api_provider: Option<api_keys::Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api_model: Option<String>,
 }
 
 fn store_path(support: &Path) -> PathBuf {
@@ -274,6 +285,7 @@ fn display_name(agent: &str) -> &'static str {
     match agent {
         "claude" => "Claude",
         "codex" => "Codex",
+        "agy" => "Antigravity (agy)",
         _ => "Gemini",
     }
 }
@@ -288,21 +300,23 @@ fn check_agent(agent: &str) -> Result<(), String> {
 
 fn accounts_from_store(store: &Store, support: &Path, home: &Path) -> Vec<Account> {
     let mut out = Vec::new();
-    for agent in AGENTS {
+    for agent in AGENTS.into_iter().chain(["opencode"]) {
         let default = store
             .defaults
             .get(agent)
             .filter(|d| store.accounts.iter().any(|a| &a.id == *d))
             .cloned()
             .unwrap_or_else(|| builtin_id(agent));
-        out.push(Account {
+        if AGENTS.contains(&agent) { out.push(Account {
             id: builtin_id(agent),
             agent: agent.into(),
             name: store.builtin_names.get(agent).cloned().unwrap_or_else(|| display_name(agent).into()),
             dir: builtin_dir(agent, home).display().to_string(),
             builtin: true,
             is_default: default == builtin_id(agent),
-        });
+            api_provider: None,
+            api_model: None,
+        }); }
         for a in store.accounts.iter().filter(|a| a.agent == agent) {
             out.push(Account {
                 id: a.id.clone(),
@@ -311,6 +325,8 @@ fn accounts_from_store(store: &Store, support: &Path, home: &Path) -> Vec<Accoun
                 dir: a.dir.clone().unwrap_or_else(|| managed_dir(support, &a.id).display().to_string()),
                 builtin: false,
                 is_default: default == a.id,
+                api_provider: a.api_provider,
+                api_model: a.api_model.clone(),
             });
         }
     }
@@ -343,6 +359,7 @@ fn clean_name(name: &str) -> Result<String, String> {
 
 /// Create the folder of a new account of `agent`.
 pub fn add(support: &Path, home: &Path, agent: &str, name: &str) -> Result<AddedAccount, String> {
+    if agent == "agy" { return Err("agy udostępnia własne konto CLI, bez dodatkowych kont w Desku".into()); }
     check_agent(agent)?;
     let name = clean_name(name)?;
     with_store_lock(support, "accounts.json", || {
@@ -361,6 +378,8 @@ pub fn add(support: &Path, home: &Path, agent: &str, name: &str) -> Result<Added
             agent: agent.into(),
             name,
             dir: None,
+            api_provider: None,
+            api_model: None,
         });
         save(support, &store)?;
         let account = accounts_from_store(&store, support, home)
@@ -381,6 +400,8 @@ pub fn login_command(account: &Account) -> String {
     let (var, cmd) = match account.agent.as_str() {
         "claude" => ("CLAUDE_CONFIG_DIR", "claude auth login"),
         "codex" => ("CODEX_HOME", "codex login"),
+        // Antigravity keeps one login per machine: only the built-in account exists.
+        "agy" => return "agy login".to_string(),
         // Gemini asks for the login on its first start.
         _ => ("GEMINI_CLI_HOME", "gemini"),
     };
@@ -411,6 +432,10 @@ pub fn rename(support: &Path, id: &str, name: &str) -> Result<(), String> {
 /// Remove an account: its folder (with the login) moves to `accounts/.trash`,
 /// it is not deleted. The default falls back to the built-in account.
 pub fn remove(support: &Path, id: &str) -> Result<PathBuf, String> {
+    if load_strict(support)?.accounts.iter().any(|a| a.id == id && a.api_provider.is_some()) {
+        api_keys::remove_with(&api_keys::SystemKeychain, support, id)?;
+        return Ok(support.to_path_buf());
+    }
     with_store_lock(support, "accounts.json", || {
         let mut store = load_strict(support)?;
         let pos = store
@@ -481,6 +506,20 @@ pub fn resolve_env(
     agent: &str,
     account: Option<&str>,
 ) -> Result<(Option<String>, Vec<(String, String)>), String> {
+    let all = list(support, home);
+    let selected = match account {
+        Some(id) => all.iter().find(|a| a.id == id && a.agent == agent),
+        None => all.iter().find(|a| a.agent == agent && a.is_default),
+    };
+    if let Some(a) = selected.filter(|a| a.api_provider.is_some()) {
+        let mut vars = vec![("DESK_API_ACCOUNT".into(), a.id.clone())];
+        vars.extend(api_keys::config_env(support, &a.id, a.api_provider.expect("filtered provider")));
+        return Ok((Some(a.id.clone()), vars));
+    }
+    if agent == "agy" {
+        if account.is_some_and(|id| id != "agy-default") { return Err("Nieznane konto agy".into()); }
+        return Ok((Some("agy-default".into()), vec![]));
+    }
     let var = match agent {
         "claude" => "CLAUDE_CONFIG_DIR",
         "codex" => "CODEX_HOME",
@@ -533,26 +572,33 @@ pub fn env_for(
     agent: &str,
     account: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
-    resolve_env(support, home, agent, account).map(|(_, env)| env)
+    let (id, vars) = resolve_env(support, home, agent, account)?;
+    if vars.iter().any(|(k, _)| k == "DESK_API_ACCOUNT") {
+        api_keys::process_env(support, id.as_deref().ok_or("Nieznane konto API.")?, agent)
+    } else { Ok(vars) }
 }
 
 /// 5 h / 7 d limits of every account. `agents` filters (like `usage::usage`).
 pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -> Vec<AccountUsage> {
     let store = load_strict(support).unwrap_or_default();
-    pollable_usage_accounts(&store, support, home)
+    let readings = pollable_usage_accounts(&store, support, home)
         .into_iter()
         .filter(|a| agents.contains(&a.agent))
         .filter_map(|a| {
             let windows = crate::usage::usage_for_account(&a.agent, Path::new(&a.dir), a.builtin, state_dir, home)?;
             Some(AccountUsage { account_id: a.id, agent: a.agent, windows })
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d|d.as_secs());
+    if crate::usage::history::record(support, &readings, now).is_err() { eprintln!("Nie można zapisać historii limitów."); }
+    readings
 }
 
 // Classic account folders are metadata-only: importing one must not cause
 // background quota polling to open its credentials file.
 fn pollable_usage_accounts(store: &Store, support: &Path, home: &Path) -> Vec<Account> {
     accounts_from_store(store, support, home).into_iter()
+        .filter(|a| a.api_provider.is_none())
         .filter(|a| !store.accounts.iter().any(|stored| stored.id == a.id && stored.dir.is_some()))
         .collect()
 }
@@ -1297,7 +1343,7 @@ mod tests {
         let t = tempdir().unwrap();
         let (support, home) = (t.path().join("support"), t.path().join("home"));
         let l = list(&support, &home);
-        assert_eq!(l.len(), 3);
+        assert_eq!(l.len(), 4);
         assert!(l.iter().all(|a| a.builtin && a.is_default));
         assert_eq!(l[0].dir, home.join(".claude").display().to_string());
 
@@ -1318,7 +1364,7 @@ mod tests {
         assert!(!Path::new(&added.account.dir).exists());
         assert!(trashed.join("marker").is_file());
         assert!(remove(&support, "claude-default").is_err());
-        assert_eq!(list(&support, &home).len(), 4);
+        assert_eq!(list(&support, &home).len(), 5);
     }
 
     #[test]
@@ -1382,6 +1428,10 @@ mod tests {
         assert_eq!(u.len(), 1);
         assert_eq!(u[0].account_id, a.id);
         assert_eq!(u[0].windows[0].used_percent, 61.0);
+        let persisted = std::fs::read_to_string(support.join("usage-history.json")).unwrap();
+        let samples: Vec<crate::usage::history::Sample> = serde_json::from_str(&persisted).unwrap();
+        assert_eq!(samples[0].account_id, a.id);
+        assert_eq!(samples[0].used_percent, 61.0);
     }
 
     #[test]
@@ -1588,7 +1638,7 @@ mod tests {
             }
         });
         let accounts = list(&support, &home);
-        assert_eq!(accounts.len(), 3 + count);
+        assert_eq!(accounts.len(), 4 + count);
         for i in 0..count {
             let expected = format!("Acct {i}");
             assert!(

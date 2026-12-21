@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-onboarding-import-legacy"
+description = "Enables the onboarding_import_legacy command without any pre-configured scope."
+commands.allow = ["onboarding_import_legacy"]
+
+[[permission]]
+identifier = "deny-onboarding-import-legacy"
+description = "Denies the onboarding_import_legacy command without any pre-configured scope."
+commands.deny = ["onboarding_import_legacy"]

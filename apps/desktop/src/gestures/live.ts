@@ -1,5 +1,4 @@
-// Live gesture engine for the Głos screen: camera + MediaPipe -> Gestures. One instance per screen;
-// it runs only while a mode other than "Zwykły Mac" is selected and the window is visible.
+// App-owned hands-only camera + recognizer. Route changes and hidden windows do not stop it.
 import { Gestures } from "./gestures";
 import { cameraWanted, engineMode, handSegments, uiModeAfter, type CameraStatus } from "./liveModel";
 import { initSfx, resumeSfx, sfx } from "./sfx";
@@ -30,8 +29,9 @@ export class LiveGestures {
   private uiMode = 0;
   private want = false;
   private locked = false;
+  private sleeping = false;
   private vision?: Vision;
-  private raf = 0;
+  private timer = 0;
   private status: CameraStatus = "off";
   private seen: readonly HandDetection[] = [];
   private seenCount = 0;
@@ -63,7 +63,6 @@ export class LiveGestures {
     if (this.attached) return;
     this.attached = true;
     document.body.append(this.stash);
-    document.addEventListener("visibilitychange", this.onVisibility);
     addEventListener("keydown", this.onKey, true);
     initSfx(() => undefined);
     this.sync();
@@ -73,7 +72,6 @@ export class LiveGestures {
   detach() {
     if (!this.attached) return;
     this.attached = false;
-    document.removeEventListener("visibilitychange", this.onVisibility);
     removeEventListener("keydown", this.onKey, true);
     this.want = false;
     this.stop();
@@ -94,6 +92,16 @@ export class LiveGestures {
     this.sync();
   }
 
+  setSleeping(sleeping: boolean) {
+    this.sleeping = sleeping;
+    this.sync();
+  }
+
+  /** A failed request is retried only after the person asks, never on a route change. */
+  retry() {
+    if (this.want && !this.vision) void this.start();
+  }
+
   /** Moves the live picture into `host` (preview shown) or hides it again (null). */
   mountPreview(host: HTMLElement | null) {
     if (host === this.host) return;
@@ -112,8 +120,6 @@ export class LiveGestures {
     return true;
   }
 
-  private readonly onVisibility = () => this.sync();
-
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" && !e.repeat && this.vision) this.endControl();
   };
@@ -125,7 +131,7 @@ export class LiveGestures {
   }
 
   private sync() {
-    const want = this.attached && cameraWanted(this.uiMode, document.hidden, this.locked);
+    const want = this.attached && cameraWanted(this.uiMode, document.hidden, this.locked, this.sleeping);
     if (want === this.want) return;
     this.want = want;
     if (want) void this.start();
@@ -147,7 +153,8 @@ export class LiveGestures {
       face: () => undefined,
       event: () => undefined,
       error: (message) => this.onVisionError(message),
-    });
+      cameraLost: status => { if (this.vision === vision) this.fail(status); },
+    }, false, true);
     this.vision = vision;
     this.gestures = new Gestures(
       { cardAt: () => undefined, focus: () => undefined, place: () => undefined },
@@ -166,7 +173,11 @@ export class LiveGestures {
         resumeSfx,
       },
     );
-    const cameraP = vision.startCamera();
+    const cameraP = vision.startCamera().then(camera => {
+      // Permission or hardware failure must be visible even if model loading is slow.
+      if (this.vision === vision && camera !== "running") this.fail(camera);
+      return camera;
+    });
     // Models first: a bad model must not wait for a pending camera permission prompt.
     if (!(await vision.loadModels())) {
       if (this.vision === vision) this.fail("error");
@@ -176,7 +187,7 @@ export class LiveGestures {
     if (this.vision !== vision) return;
     if (camera !== "running") return this.fail(camera);
     this.setStatus("running");
-    this.raf = requestAnimationFrame(this.loop);
+    this.schedule();
   }
 
   private fail(status: CameraStatus) {
@@ -211,12 +222,19 @@ export class LiveGestures {
     this.drawOverlay();
   }
 
-  private readonly loop = (now: number) => {
+  // rAF is suspended when the dropdown is hidden. Native main-window background scheduling
+  // keeps this bounded timer alive; no frame backlog accumulates while the machine sleeps.
+  private schedule() {
+    this.timer = window.setTimeout(this.loop, document.hidden ? 100 : 1000 / 30);
+  }
+
+  private readonly loop = () => {
     if (!this.vision) return;
+    const now = performance.now();
     this.vision.detect(now);
     this.gestures?.expire(now);
     if (this.tuning.active) this.tuning.render(now);
-    this.raf = requestAnimationFrame(this.loop);
+    if (this.vision) this.schedule();
   };
 
   private drawOverlay() {
@@ -249,7 +267,7 @@ export class LiveGestures {
   }
 
   private stop() {
-    cancelAnimationFrame(this.raf);
+    window.clearTimeout(this.timer);
     this.vision?.stop();
     this.vision = undefined;
     this.tuning.cancel();

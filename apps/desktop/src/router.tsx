@@ -14,6 +14,7 @@ import { SessionsView } from "@/routes/sessions";
 import { WorkflowView } from "@/routes/workflow";
 import { SkillsHubView } from "@/routes/skills";
 import { AutomationsView } from "@/routes/automations";
+import { BotsView } from "@/routes/bots";
 import { AccountsView } from "@/routes/accounts";
 import { DockerView } from "@/routes/docker";
 import { FilesView } from "@/routes/files";
@@ -22,6 +23,8 @@ import { ReviewView } from "@/routes/review";
 import { RemoteView } from "@/routes/remote";
 import { ServersView } from "@/routes/servers";
 import { SettingsView } from "@/routes/settings";
+import { OnboardingView } from "@/routes/onboarding";
+import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { SCREEN_ROUTE } from "@/lib/nav";
 
 const rootRoute = createRootRoute({
@@ -61,7 +64,11 @@ const plikiRoute = createRoute({
 const przegladRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.przeglad,
-  component: ReviewView,
+  validateSearch: (search: Record<string, unknown>): { tile?: string; thread?: string } => ({
+    tile: typeof search.tile === "string" ? search.tile : undefined,
+    thread: typeof search.thread === "string" ? search.thread : undefined,
+  }),
+  component: () => <ReviewView {...przegladRoute.useSearch()} />,
 });
 const glosRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -103,6 +110,12 @@ const accountsRoute = createRoute({
   component: AccountsView,
 });
 
+const botsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.boty,
+  component: BotsView,
+});
+
 const remoteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.zdalnie,
@@ -113,6 +126,12 @@ const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.opcje,
   component: SettingsView,
+});
+
+const onboardingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: ONBOARDING_ROUTE,
+  component: OnboardingView,
 });
 
 const routeTree = rootRoute.addChildren([
@@ -127,9 +146,11 @@ const routeTree = rootRoute.addChildren([
   workflowRoute,
   skillsRoute,
   automationsRoute,
+  botsRoute,
   accountsRoute,
   remoteRoute,
   settingsRoute,
+  onboardingRoute,
 ]);
 
 export const router = createRouter({

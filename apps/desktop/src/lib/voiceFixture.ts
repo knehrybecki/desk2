@@ -4,6 +4,8 @@ import type {
   VoiceEvents,
   VoiceFinalEvent,
   VoiceLevelEvent,
+  VoiceLiveEngineStatus,
+  VoiceLiveEvent,
   VoiceModelInfo,
   VoiceModelStatus,
   VoicePartialEvent,
@@ -23,11 +25,42 @@ const stateListeners = new Set<Listener<VoiceEvents["voice://state"]>>();
 const MB = 1024 * 1024;
 const models: VoiceModelInfo[] = [
   { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * MB, recommended: true, state: "ready", progress: 100, error: null },
-  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 307 * MB, recommended: true, state: "ready", progress: 100, error: null },
-  { id: "tiny", name: "Whisper Tiny", kind: "rozpoznawanie mowy", sizeBytes: 46 * MB, recommended: false, state: "missing", progress: 0, error: null },
-  { id: "turbo", name: "Whisper Large v3 Turbo", kind: "rozpoznawanie mowy", sizeBytes: 886 * MB, recommended: false, state: "missing", progress: 0, error: null },
-  { id: "mlx", name: "Mały model rozmowy (MLX, 4B)", kind: "odpowiedzi", sizeBytes: Math.round(2.4 * 1024 * MB), recommended: false, state: "missing", progress: 0, error: null },
+  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "ready", progress: 100, error: null },
 ];
+
+const liveListeners = new Set<Listener<VoiceLiveEvent>>();
+let engineStatus: VoiceLiveEngineStatus = {
+  choice: "auto",
+  active: "local",
+  openaiKey: false,
+  geminiKey: false,
+  claudeKey: false,
+  costUsd: 0,
+  computerControl: false,
+};
+const fixtureKeys = { openai: false, gemini: false, claude: false };
+
+function refreshEngine(): VoiceLiveEngineStatus {
+  const online = true;
+  let active: VoiceLiveEngineStatus["active"] = "local";
+  if (engineStatus.choice === "local") active = "local";
+  else if (engineStatus.choice === "openai" && fixtureKeys.openai && online) active = "openai";
+  else if (engineStatus.choice === "gemini" && fixtureKeys.gemini && online) active = "gemini";
+  else if (engineStatus.choice === "claude" && fixtureKeys.claude && online) active = "claude";
+  else if (engineStatus.choice === "auto") {
+    if (fixtureKeys.openai) active = "openai";
+    else if (fixtureKeys.gemini) active = "gemini";
+    else if (fixtureKeys.claude) active = "claude";
+  }
+  engineStatus = {
+    ...engineStatus,
+    active,
+    openaiKey: fixtureKeys.openai,
+    geminiKey: fixtureKeys.gemini,
+    claudeKey: fixtureKeys.claude,
+  };
+  return { ...engineStatus };
+}
 
 let running = false;
 let levelTimer: number | null = null;
@@ -47,6 +80,53 @@ export const voiceFixtureListenPartial = (cb: Listener<VoicePartialEvent>) => (a
 export const voiceFixtureListenFinal = (cb: Listener<VoiceFinalEvent>) => (assertBrowserPreview(), subscribe(finalListeners, cb));
 export const voiceFixtureListenState = (cb: Listener<VoiceEvents["voice://state"]>) => (assertBrowserPreview(), subscribe(stateListeners, cb));
 export const voiceFixtureListenDownload = (cb: Listener<VoiceDownloadEvent>) => (assertBrowserPreview(), subscribe(downloadListeners, cb));
+export const voiceFixtureListenLive = (cb: Listener<VoiceLiveEvent>) => (assertBrowserPreview(), subscribe(liveListeners, cb));
+
+export function voiceFixtureEngineStatus(): VoiceLiveEngineStatus {
+  assertBrowserPreview();
+  return refreshEngine();
+}
+
+export function voiceFixtureEngineSet(choice: string): VoiceLiveEngineStatus {
+  assertBrowserPreview();
+  if (choice === "auto" || choice === "local" || choice === "openai" || choice === "gemini" || choice === "claude") {
+    engineStatus = { ...engineStatus, choice };
+  }
+  return refreshEngine();
+}
+
+export function voiceFixtureEngineSetKey(provider: string, key: string): VoiceLiveEngineStatus {
+  assertBrowserPreview();
+  if (provider === "openai" || provider === "gemini" || provider === "claude") {
+    fixtureKeys[provider] = key.trim().length > 0;
+  }
+  return refreshEngine();
+}
+
+export function voiceFixtureEngineClearKey(provider: string): VoiceLiveEngineStatus {
+  assertBrowserPreview();
+  if (provider === "openai" || provider === "gemini" || provider === "claude") {
+    fixtureKeys[provider] = false;
+  }
+  return refreshEngine();
+}
+
+export function voiceFixtureLiveStart(): VoiceLiveEngineStatus {
+  assertBrowserPreview();
+  const st = refreshEngine();
+  for (const cb of liveListeners) cb({ kind: "start", engine: st.active, choice: st.choice });
+  return st;
+}
+
+export function voiceFixtureLiveStop(): void {
+  assertBrowserPreview();
+  for (const cb of liveListeners) cb({ kind: "stop" });
+}
+
+export function voiceFixtureLiveText(text: string): string {
+  assertBrowserPreview();
+  return text;
+}
 
 export function voiceFixtureModelStatus(): VoiceModelStatus {
   assertBrowserPreview();
@@ -54,6 +134,7 @@ export function voiceFixtureModelStatus(): VoiceModelStatus {
     models: models.map((m) => ({ ...m })),
     activeSttId: "parakeet",
     activeTtsId: "reverb",
+    tts: { engine: "reverb", reason: null },
     running,
   };
 }

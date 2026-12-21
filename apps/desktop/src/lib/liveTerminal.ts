@@ -1,0 +1,415 @@
+import { EarlyInput } from "./earlyInput";
+import { programStatuses } from "./programStatus";
+import { Channel } from "@tauri-apps/api/core";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { ClipboardAddon } from "@xterm/addon-clipboard";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { api, isTauriRuntime } from "@/lib/api";
+import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
+import { LensTracker, type LensView } from "@/lib/lenses";
+import { terminalTheme, themeById } from "@/lib/themes";
+import { FULL_SCROLLBACK, TerminalSurface, type PaneRestore } from "@/lib/terminalSurface";
+import { attachWebglRenderer, type WebglAddonLike } from "@/lib/terminalWebgl";
+
+export interface LiveTerminalOptions {
+  slug: string;
+  agent: string;
+  path: string;
+  themeId: string;
+  fontSize: number;
+}
+
+interface LiveTerminal {
+  slug: string;
+  term: Terminal;
+  fit: FitAddon;
+  surface: TerminalSurface;
+  ptyId: number | null;
+  keys: KeyMap | undefined;
+  host: HTMLElement | null;
+  observer: ResizeObserver | null;
+  webgl: WebglAddonLike | null;
+  recoverTimer: number | null;
+  disposed: boolean;
+  preview: boolean;
+  dataSub: { dispose(): void } | null;
+  mountGen: number;
+  /** Keys typed before the PTY is attached, replayed once it exists. */
+  early: EarlyInput;
+  /** OSC 7501 program status handler (tab status, also over ssh). */
+  osc: { dispose(): void } | null;
+  /** Native view of the last finished command (lenses), shown over the tile. */
+  lens: { tracker: LensTracker; decoder: TextDecoder; idle: number | undefined; on: boolean; view: LensView | null; listener: ((v: LensView | null) => void) | null };
+}
+
+const lives = new Map<string, LiveTerminal>();
+
+function parkingLot(): HTMLElement {
+  let el = document.getElementById("desk-terminal-park");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "desk-terminal-park";
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = "position:fixed;left:-10000px;top:0;width:0;height:0;overflow:hidden;pointer-events:none";
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function sinkFor(term: Terminal) {
+  return {
+    get rows() {
+      return term.rows;
+    },
+    write(data: string | Uint8Array, callback?: () => void) {
+      term.write(data, callback);
+    },
+    refresh(start: number, end: number) {
+      term.refresh(start, end);
+    },
+    reset() {
+      term.reset();
+    },
+    setScrollback(rows: number) {
+      term.options.scrollback = rows;
+    },
+    setCursorBlink(on: boolean) {
+      term.options.cursorBlink = on;
+    },
+  };
+}
+
+function dropWebgl(live: LiveTerminal): void {
+  if (live.recoverTimer !== null) {
+    window.clearTimeout(live.recoverTimer);
+    live.recoverTimer = null;
+  }
+  if (live.webgl) {
+    try {
+      live.webgl.dispose();
+    } catch {
+      /* renderer already gone */
+    }
+    live.webgl = null;
+  }
+}
+
+function ensureWebgl(live: LiveTerminal): void {
+  if (live.disposed || !live.surface.isVisible || live.webgl) return;
+  live.webgl = attachWebglRenderer(
+    { loadAddon: (addon) => live.term.loadAddon(addon as WebglAddon) },
+    WebglAddon,
+    () => {
+      live.webgl = null;
+      if (live.disposed || !live.surface.isVisible) return;
+      live.recoverTimer = window.setTimeout(() => {
+        live.recoverTimer = null;
+        ensureWebgl(live);
+        if (live.surface.isVisible) live.term.refresh(0, Math.max(0, live.term.rows - 1));
+      }, 250);
+    },
+  );
+}
+
+function fitAndResize(live: LiveTerminal): void {
+  if (live.disposed || !live.host) return;
+  live.fit.fit();
+  if (live.ptyId !== null && live.term.cols > 1 && live.term.rows > 1) {
+    void api.ptyResize(live.ptyId, live.term.cols, live.term.rows);
+  }
+}
+
+async function captureRestore(slug: string): Promise<PaneRestore | null> {
+  if (!isTauriRuntime()) return null;
+  return api.ptyCaptureRestore(slug);
+}
+
+function setLens(live: LiveTerminal, view: LensView | null): void {
+  if (live.lens.view === view) return;
+  live.lens.view = view;
+  live.lens.listener?.(view);
+}
+
+function visibleLines(term: Terminal): string[] {
+  const buf = term.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i += 1) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  return lines;
+}
+
+function armLensIdle(live: LiveTerminal): void {
+  if (live.lens.idle !== undefined) window.clearTimeout(live.lens.idle);
+  live.lens.idle = window.setTimeout(() => finishLens(live), live.lens.tracker.idleMs);
+}
+
+function finishLens(live: LiveTerminal): void {
+  const { tracker } = live.lens;
+  live.lens.idle = undefined;
+  if (live.disposed || !tracker.running) return;
+  const lines = visibleLines(live.term);
+  if (tracker.interactive || live.term.buffer.active.type === "alternate") {
+    tracker.complete(lines);
+    return;
+  }
+  if (!tracker.promptBack(lines)) {
+    armLensIdle(live);
+    return;
+  }
+  const done = tracker.complete(lines);
+  if (!done || !live.lens.on) return;
+  void api.lensTry(done.command, done.output).then((view) => {
+    if (!live.disposed && live.lens.on && view) setLens(live, view);
+  }).catch(() => {});
+}
+
+function lensOutput(live: LiveTerminal, bytes: Uint8Array): void {
+  live.lens.tracker.output(live.lens.decoder.decode(bytes, { stream: true }));
+  if (live.lens.tracker.running) armLensIdle(live);
+}
+
+function lensInput(live: LiveTerminal, data: string): void {
+  live.lens.tracker.input(data);
+  if (live.lens.tracker.running) setLens(live, null);
+}
+
+function attachPty(live: LiveTerminal): void {
+  if (!isTauriRuntime() || live.ptyId !== null || live.disposed) return;
+  const ch = new Channel<ArrayBuffer>();
+  ch.onmessage = (buf) => {
+    if (live.disposed) return;
+    const bytes = new Uint8Array(buf);
+    live.surface.push(bytes);
+    lensOutput(live, bytes);
+  };
+  void api
+    .ptyAttach(live.slug, Math.max(live.term.cols, 40), Math.max(live.term.rows, 12), ch)
+    .then((id) => {
+      if (live.disposed) {
+        void api.ptyClose(id);
+        return;
+      }
+      live.ptyId = id;
+      live.early.ready();
+      fitAndResize(live);
+    })
+    .catch((err) => {
+      live.surface.push(new TextEncoder().encode(`\r\n\x1b[31m[Desk PTY error] ${String(err)}\x1b[0m`));
+    });
+}
+
+function bindInput(live: LiveTerminal): void {
+  live.term.attachCustomKeyEventHandler((e) => {
+    if (e.isComposing) return true;
+    if (OPTION_KEYS.some(([id]) => matchesKeyEvent(e, id, live.keys)) || focusShortcutIndex(e) !== null) return false;
+    const data = terminalShortcutSequence(e);
+    if (!data) return true;
+    if (e.type === "keydown") {
+      e.preventDefault();
+      if (!e.repeat) {
+        lensInput(live, data);
+        live.early.write(data);
+      }
+    }
+    return false;
+  });
+  live.dataSub = live.term.onData((data) => {
+    lensInput(live, data);
+    live.early.write(data);
+  });
+  // Programs (also over ssh) report what they are doing with OSC 7501; the tab shows it.
+  live.osc = live.term.parser.registerOscHandler(7501, (data) => {
+    programStatuses.report(live.slug, data, Date.now());
+    return true;
+  });
+}
+
+function createLive(opts: LiveTerminalOptions): LiveTerminal {
+  const term = new Terminal({
+    fontSize: opts.fontSize,
+    fontFamily: '"JetBrains Mono", Menlo, Monaco, "SF Mono", monospace',
+    theme: terminalTheme(themeById(opts.themeId)),
+    cursorBlink: true,
+    allowProposedApi: true,
+    scrollback: FULL_SCROLLBACK,
+  });
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new WebLinksAddon((_ev, uri) => void api.openExternal(uri)));
+  term.loadAddon(new ClipboardAddon());
+
+  const live: LiveTerminal = {
+    slug: opts.slug,
+    term,
+    fit,
+    surface: new TerminalSurface(sinkFor(term), { capture: () => captureRestore(opts.slug) }),
+    ptyId: null,
+    keys: undefined,
+    host: null,
+    observer: null,
+    webgl: null,
+    recoverTimer: null,
+    disposed: false,
+    preview: !isTauriRuntime(),
+    dataSub: null,
+    mountGen: 0,
+    early: new EarlyInput((data) => {
+      const id = live.ptyId;
+      if (id !== null) void api.ptyWrite(id, data);
+    }),
+    osc: null,
+    lens: { tracker: new LensTracker(), decoder: new TextDecoder(), idle: undefined, on: true, view: null, listener: null },
+  };
+
+  if (live.preview) {
+    term.writeln(`\x1b[38;5;75m● Desk 2.0 Web Preview\x1b[0m · ${opts.agent} (${opts.path})`);
+    term.writeln(`\x1b[90mUruchom przez 'pnpm dev' (Tauri 2) aby podpiąć żywy tmux PTY.\x1b[0m`);
+    term.write("\r\n$ ");
+    live.dataSub = term.onData((d) => {
+      live.surface.push(new TextEncoder().encode(d === "\r" ? "\r\n$ " : d));
+    });
+  } else {
+    bindInput(live);
+  }
+  return live;
+}
+
+export function acquireLiveTerminal(opts: LiveTerminalOptions): LiveTerminal {
+  const existing = lives.get(opts.slug);
+  if (existing && !existing.disposed) {
+    existing.term.options.theme = terminalTheme(themeById(opts.themeId));
+    existing.term.options.fontSize = opts.fontSize;
+    return existing;
+  }
+  const live = createLive(opts);
+  lives.set(opts.slug, live);
+  return live;
+}
+
+export function setLiveTerminalKeys(slug: string, keys: KeyMap | undefined): void {
+  const live = lives.get(slug);
+  if (live) live.keys = keys;
+}
+
+/** Lenses on or off for this terminal, and who shows the current view. Returns the unsubscribe. */
+export function watchLiveTerminalLens(slug: string, on: boolean, listener: (v: LensView | null) => void): () => void {
+  const live = lives.get(slug);
+  if (!live || live.disposed) return () => {};
+  live.lens.on = on;
+  if (!on) setLens(live, null);
+  live.lens.listener = listener;
+  listener(live.lens.view);
+  return () => {
+    if (live.lens.listener === listener) live.lens.listener = null;
+  };
+}
+
+export function dismissLiveTerminalLens(slug: string): void {
+  const live = lives.get(slug);
+  if (live) setLens(live, null);
+}
+
+/** Text for the session's PTY (drops, sent selections); held until the PTY is attached. */
+export function writeLiveTerminalInput(slug: string, text: string): void {
+  const live = lives.get(slug);
+  if (live && !live.disposed) live.early.write(text);
+}
+
+export function liveTerminalPtyId(slug: string): number | null {
+  return lives.get(slug)?.ptyId ?? null;
+}
+
+export function mountLiveTerminal(slug: string, host: HTMLElement): void {
+  const live = lives.get(slug);
+  if (!live || live.disposed) return;
+  live.host = host;
+  live.mountGen += 1;
+  const gen = live.mountGen;
+  if (!live.term.element) live.term.open(host);
+  else if (live.term.element.parentElement !== host) host.appendChild(live.term.element);
+
+  live.observer?.disconnect();
+  live.observer = new ResizeObserver(() => fitAndResize(live));
+  live.observer.observe(host);
+
+  attachPty(live);
+  void live.surface.setVisible(document.visibilityState !== "hidden").then(() => {
+    if (live.disposed || live.host !== host || live.mountGen !== gen) return;
+    fitAndResize(live);
+    ensureWebgl(live);
+    if (live.surface.isVisible) live.term.refresh(0, Math.max(0, live.term.rows - 1));
+  });
+}
+
+export function parkLiveTerminal(slug: string): void {
+  const live = lives.get(slug);
+  if (!live || live.disposed) return;
+  live.observer?.disconnect();
+  live.observer = null;
+  live.host = null;
+  live.mountGen += 1;
+  dropWebgl(live);
+  void live.surface.setVisible(false);
+  if (live.term.element) parkingLot().appendChild(live.term.element);
+}
+
+export function updateLiveTerminalLook(slug: string, themeId: string, fontSize: number): void {
+  const live = lives.get(slug);
+  if (!live || live.disposed) return;
+  live.term.options.theme = terminalTheme(themeById(themeId));
+  live.term.options.fontSize = fontSize;
+  if (live.surface.isVisible) fitAndResize(live);
+}
+
+export function focusLiveTerminal(slug: string): void {
+  const live = lives.get(slug);
+  if (live && !live.disposed && live.surface.isVisible) live.term.focus();
+}
+
+export function setLiveTerminalsDocumentVisible(visible: boolean): void {
+  for (const live of lives.values()) {
+    if (live.disposed || !live.host) continue;
+    if (visible) {
+      void live.surface.setVisible(true).then(() => {
+        if (live.disposed || !live.host) return;
+        fitAndResize(live);
+        ensureWebgl(live);
+      });
+    } else {
+      dropWebgl(live);
+      void live.surface.setVisible(false);
+    }
+  }
+}
+
+export function retainLiveTerminals(slugs: Iterable<string>): void {
+  const keep = slugs instanceof Set ? slugs : new Set(slugs);
+  for (const slug of [...lives.keys()]) {
+    if (!keep.has(slug)) disposeLiveTerminal(slug);
+  }
+}
+
+export function disposeLiveTerminal(slug: string): void {
+  const live = lives.get(slug);
+  if (!live) return;
+  live.disposed = true;
+  if (live.lens.idle !== undefined) window.clearTimeout(live.lens.idle);
+  live.lens.listener = null;
+  live.observer?.disconnect();
+  live.dataSub?.dispose();
+  live.osc?.dispose();
+  live.early.discard();
+  programStatuses.forget(slug);
+  dropWebgl(live);
+  if (live.ptyId !== null) {
+    void api.ptyClose(live.ptyId);
+    live.ptyId = null;
+  }
+  live.term.dispose();
+  lives.delete(slug);
+}
+
+export function disposeAllLiveTerminals(): void {
+  for (const slug of [...lives.keys()]) disposeLiveTerminal(slug);
+}

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { VoiceModelStatus } from "@desk2/protocol";
 import {
   buildPipeline,
+  CLICK_MODELS,
   filterGesturesByGroup,
   formatModelSize,
   GESTURES,
@@ -9,10 +10,16 @@ import {
   matchVoiceReaction,
   skeleton,
   speechModelRows,
+  SPEECH,
+  MODELS,
   voiceCommands,
 } from "./glosModel";
 
 describe("glosModel", () => {
+  it("offers only the two approved local models, with no cancelled Whisper or MLX placeholders", () => {
+    expect(SPEECH.map((model) => model.id)).toEqual(["parakeet", "reverb"]);
+    expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/Whisper|MLX/);
+  });
   it("contains all 6 gesture groups including Kawa i blokada (F1, F2, F3)", () => {
     expect(GROUPS).toContain("Kawa i blokada");
     expect(GESTURES).toHaveLength(30);
@@ -47,6 +54,13 @@ describe("glosModel", () => {
     expect(buildPipeline(2).latency).toBe(470);
   });
 
+  it("defaults the live conversation engine to Auto and lists Local, OpenAI, Gemini and Claude", async () => {
+    const { ENGINE_CHOICES, DEFAULT_ENGINE_CHOICE, SPEECH } = await import("./glosModel");
+    expect(DEFAULT_ENGINE_CHOICE).toBe("auto");
+    expect(ENGINE_CHOICES.map((e) => e.id)).toEqual(["auto", "local", "openai", "gemini", "claude"]);
+    expect(SPEECH.map((s) => s.id)).toEqual(["parakeet", "reverb"]);
+  });
+
   it("maps VoiceModelStatus into speech model rows and formats sizes", () => {
     expect(formatModelSize(740 * 1024 * 1024)).toBe("740 MB");
     expect(formatModelSize(Math.round(2.4 * 1024 * 1024 * 1024))).toBe("2,4 GB");
@@ -56,12 +70,26 @@ describe("glosModel", () => {
       running: false,
       models: [
         { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
-        { id: "tiny", name: "Whisper Tiny", kind: "rozpoznawanie mowy", sizeBytes: 46 * 1024 * 1024, recommended: false, state: "downloading", progress: 42, error: null },
+        { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "downloading", progress: 42, error: null },
       ],
     };
     const rows = speechModelRows(status);
+    expect(rows.map((r) => r.id)).toEqual(["parakeet", "reverb"]);
     expect(rows.find((r) => r.id === "parakeet")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
-    expect(rows.find((r) => r.id === "tiny")).toMatchObject({ done: false, busy: true, idle: false, pct: "42%" });
-    expect(rows.find((r) => r.id === "mlx")).toMatchObject({ done: false, busy: false, idle: true });
+    expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, pct: "42%" });
+  });
+
+  it("excludes demo names from voice reactions and unbacked entries from click models", () => {
+    const reactions = [
+      ...voiceCommands("desk").map((c) => c[1]),
+      matchVoiceReaction("Claude, sprawdź testy", "desk"),
+      matchVoiceReaction("desk, podsumuj", "desk"),
+      matchVoiceReaction("nieznana fraza xyz", "desk"),
+    ];
+    for (const r of reactions) {
+      expect(r).not.toContain("acme-crm");
+      expect(r).not.toContain("do Ani");
+    }
+    expect(CLICK_MODELS).toEqual(["Claude Opus 5.5", "GPT-6.3"]);
   });
 });

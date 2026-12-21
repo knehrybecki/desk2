@@ -106,6 +106,15 @@ export function workflowFixturePause(id: string) {
   say(id, "human", "all", "human", "Wstrzymano workflow.");
   publish(id);
 }
+export function workflowFixtureReassign(id: string, nodeId: string, agent: string, accountId: string) {
+  assertBrowserPreview();
+  const n = node(id, nodeId);
+  if (!["pending", "waiting", "running", "paused"].includes(n.status)) throw "step is finished";
+  n.agent = agent;
+  n.accountId = accountId;
+  say(id, "human", nodeId, "human", `Zmieniono wykonawcę kroku na ${agent}.`);
+  publish(id);
+}
 export function workflowFixtureStop(id: string) {
   assertBrowserPreview();
   const v = view(id);

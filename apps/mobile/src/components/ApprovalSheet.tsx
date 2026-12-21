@@ -49,7 +49,7 @@ export function ApprovalSheet({
       onClose={onClose}
       titleNode={
         <View style={styles.headRow}>
-          <Avatar id={meta?.av ?? 'claude'} size="sm" />
+          <Avatar id={meta?.av ?? 'claude'} size="sm" waitingForApproval />
           <View style={styles.headCol}>
             <Text
               style={[styles.headTitle, { color: theme.fg, fontFamily: FONTS.sans }]}

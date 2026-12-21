@@ -1,3 +1,5 @@
+import { NativeStartView } from "./startData";
+export { NativeStartContent } from "./startData";
 import { isBrowserPreview } from "@/lib/runtime";
 import { useDesk } from "@/state/deskContext";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
@@ -5,7 +7,10 @@ import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import type { MessageKey } from "@/i18n";
 import { useT } from "@/state/prefs";
+import { useOnboardingStatus } from "@/state/onboarding";
+import { startGreeting } from "@/lib/greeting";
 import { useToast } from "@/components/ui/toast";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import * as I from "@/components/icons";
 
 // Static demo data copied from Start.dc.html. Real data arrives in later stages.
@@ -45,6 +50,8 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.
 
 function PreviewStartView() {
   const t = useT();
+  const { ownerFirstName } = useDesk();
+  const ownerName = useOnboardingStatus().data?.state.ownerName?.trim() || ownerFirstName;
   const toast = useToast();
   const navigate = useNavigate();
   const [decision, setDecision] = useState<Decision>("waiting");
@@ -104,7 +111,7 @@ function PreviewStartView() {
       <div className="page">
         <header className="page-head">
           <div>
-            <h1 className="display hero-title">{t("start.greeting")}</h1>
+            <h1 className="display hero-title">{startGreeting(t, ownerName)}</h1>
             <p className="body muted" aria-live="polite">{summary}</p>
           </div>
           <div className="row wrap">
@@ -169,7 +176,7 @@ function PreviewStartView() {
               </div>
               <div className="handoff">
                 <div className="person lead">
-                  <span className="av av--lg av--claude" aria-hidden="true" />
+                  <AgentAvatar id="claude" size="lg" waitingForApproval={waiting} />
                   <strong>Claude</strong>
                 </div>
                 <svg className="paths" viewBox="0 0 160 100" preserveAspectRatio="none" fill="none" stroke={approvalColor} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -179,11 +186,11 @@ function PreviewStartView() {
                 </svg>
                 <div className="stack targets">
                   <div className="person">
-                    <span className="av av--md av--codex" data-live={approved} aria-hidden="true" />
+                    <AgentAvatar id="codex" size="md" live={approved} />
                     <div><strong>Codex</strong><div className="muted caption">Testy</div></div>
                   </div>
                   <div className="person">
-                    <span className="av av--md av--grok" data-live={approved} aria-hidden="true" />
+                    <AgentAvatar id="grok" size="md" live={approved} />
                     <div><strong>Grok 4</strong><div className="muted caption">Audyt</div></div>
                   </div>
                 </div>
@@ -236,7 +243,7 @@ function PreviewStartView() {
                       <span style={{ color }}>{Math.round(q.value)}%</span>
                     </span>
                     <span className="stack">
-                      <span className="row ui-strong"><span className={`av av--xs av--${q.agent}`} aria-hidden="true" />{q.name}</span>
+                      <span className="row ui-strong"><AgentAvatar id={q.agent} size="xs" />{q.name}</span>
                       <span className="row muted mono-caption">
                         {q.agent !== "grok" && <I.IconRefresh width={12} height={12} />}
                         {q.note}
@@ -285,7 +292,7 @@ function PreviewStartView() {
             <div className="fleet stagger">
               {agents.map((a) => (
                 <button key={a.id} type="button" className="member tile lift" onClick={() => go("konta")}>
-                  <span className={`av av--md av--${a.id}`} data-live={a.live} aria-hidden="true" />
+                  <AgentAvatar id={a.id} size="md" live={a.live} />
                   <span className="ui-strong">{a.name}</span>
                   <span className="caption muted">{t(`start.agent.${a.id}` as MessageKey)}</span>
                 </button>
@@ -303,7 +310,7 @@ function PreviewStartView() {
             <div className="list stagger">
               {THREADS.map((c) => (
                 <button key={c.n} type="button" className="row thread" onClick={() => go("rozmowa")}>
-                  <span className={`av av--sm av--${c.id}`} aria-hidden="true" />
+                  <AgentAvatar id={c.id} size="sm" />
                   <span className="grow">
                     <span className="ui-strong truncate">{t(`start.thread.${c.n}` as MessageKey)}</span>
                     <span className="caption muted">{c.agent} · <span className="mono">{c.project}</span></span>
@@ -323,40 +330,4 @@ function PreviewStartView() {
 /** The preview retains the mockup; native never constructs its sample view model. */
 export function StartView() {
   return isBrowserPreview() ? <PreviewStartView /> : <NativeStartView />;
-}
-
-function NativeStartView() {
-  const desk = useDesk();
-  return <NativeStartContent onNewProject={() => desk.setNewProjectOpen(true)} />;
-}
-
-export function NativeStartContent({ onNewProject }: { onNewProject: () => void }) {
-  const t = useT();
-  const navigate = useNavigate();
-  const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
-  const cards: [MessageKey, MessageKey, Screen, string][] = [
-    ["start.waitingLabel", "native.approval", "sesje", "approval"],
-    ["start.live", "native.projects", "sesje", "wide"],
-    ["start.limits", "native.quotas", "konta", "narrow"],
-    ["start.tasks", "native.tasks", "sesje", "wide"],
-    ["start.automations", "native.automations", "automaty", "narrow"],
-    ["start.fleet", "native.fleet", "opcje", "wide"],
-    ["start.threads", "native.threads", "rozmowa", "narrow"],
-  ];
-  return <div className="scr stage-bg desk-start"><div className="page">
-    <header className="page-head">
-      <div><h1 className="display hero-title">{t("nav.start")}</h1><p className="body muted">{t("native.summary")}</p></div>
-      <div className="row wrap">
-        <button type="button" className="btn-ghost" style={{ background: "var(--elevated-2)" }} onClick={onNewProject}><I.IconPlus width={15} height={15} />{t("start.newProject")}</button>
-        <button type="button" className="btn-ghost" onClick={() => go("rozmowa")}><I.IconChat width={15} height={15} />{t("start.chat")}</button>
-        <button type="button" className="btn-ghost" onClick={() => go("workflow")}><I.IconWorkflowSmall width={15} height={15} />{t("start.runWorkflow")}</button>
-      </div>
-    </header>
-    <div className="home-grid stagger">{cards.map(([heading, empty, screen, size]) =>
-      <section key={heading} className={`${size} surface card panel stack`}>
-        <div className="between"><h2 className="subheading">{t(heading)}</h2><button type="button" className="jump" onClick={() => go(screen)}>{t("common.show")} →</button></div>
-        <p className="body muted">{t(empty)}</p>
-      </section>)}
-    </div>
-  </div></div>;
 }

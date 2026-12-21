@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-voice-tts-retry"
+description = "Enables the voice_tts_retry command without any pre-configured scope."
+commands.allow = ["voice_tts_retry"]
+
+[[permission]]
+identifier = "deny-voice-tts-retry"
+description = "Denies the voice_tts_retry command without any pre-configured scope."
+commands.deny = ["voice_tts_retry"]

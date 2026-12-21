@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "mobile",
-    "slug": "mobile",
+    "name": "Desk",
+    "slug": "desk-mobile",
     "scheme": "desk",
-    "version": "1.0.0",
+    "version": "2.0.0-alpha.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -18,7 +18,9 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "app.desk2.mobile",
+      "allowBackup": false
     },
     "web": {
       "favicon": "./assets/favicon.png"
