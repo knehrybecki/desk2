@@ -13,7 +13,6 @@ import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import { Seg } from "@/components/ui/seg";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
-import { RoutingSettings } from "@/components/RoutingSettings";
 import { WindowThemePreview } from "@/components/WindowThemePreview";
 import { IconCheck } from "@/components/icons";
 import { DcView } from "@/dc/logic";
@@ -42,6 +41,7 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
 type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
 
@@ -101,11 +101,37 @@ function initialTab(): Tab {
   return GROUPS.some((g) => g.items.some(([i]) => i === id)) ? (id as Tab) : "general";
 }
 
+const TAB_KEYWORDS: Record<Tab, string> = {
+  general: "ogólne język motyw terminal czcionka układ soczewki vpn prompt ai",
+  dropdown: "dropdown wysuwane okno animacja wysokość",
+  shortcuts: "skróty klawisze kombinacje",
+  agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall",
+  browser: "przeglądarka komputer sterowanie fn profil cookies chrome",
+  orchestration: "orkiestracja mcp serwer worker limit",
+  projects: "projekty start foldery autostart",
+  coffee: "kawa usypianie klapka bateria",
+  updates: "aktualizacje wersja github",
+  privacy: "prywatność dane blokada schowek",
+};
+
 export function SettingsView() {
   const t = useT();
+  const tr = useTr();
   const { lang, windowTheme, term } = usePrefs();
   const { version, isDev } = useDesk();
   const [tab, setTab] = useState<Tab>(initialTab);
+  const [search, setSearch] = useState("");
+
+  const q = search.trim().toLowerCase();
+  const filteredGroups = GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter(([id]) => {
+      if (!q) return true;
+      const label = t(`opt.t.${id}` as MessageKey).toLowerCase();
+      return label.includes(q) || id.includes(q) || TAB_KEYWORDS[id].includes(q);
+    }),
+  })).filter((g) => g.items.length > 0);
 
   return (
     <div className="scr stage-bg desk-options" style={{ flexDirection: "row", overflow: "hidden" }}>
@@ -114,8 +140,19 @@ export function SettingsView() {
           <span className="title">{t("opt.title")}</span>
           <Kbd chord="⌘O" />
         </div>
+        <div className="opt-search-wrap">
+          <svg className="opt-search-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
+          <input
+            type="search"
+            className="opt-search"
+            aria-label={tr("Szukaj w opcjach")}
+            placeholder={tr("Szukaj w opcjach…")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
         <nav aria-label={t("opt.categories")} className="stagger">
-          {GROUPS.map((g) => (
+          {filteredGroups.map((g) => (
             <div key={g.name}>
               <div className="overline">{t(g.name)}</div>
               {g.items.map(([id, icon]) => (
@@ -129,6 +166,9 @@ export function SettingsView() {
               ))}
             </div>
           ))}
+          {filteredGroups.length === 0 && (
+            <p className="muted opt-search-empty">{tr("Brak pasujących opcji.")}</p>
+          )}
         </nav>
         <div className="row muted" style={{ marginTop: "auto", padding: "28px 10px 0" }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3" /><path d="m6 9 3 3-3 3m6 0h5" /></svg>
@@ -138,6 +178,7 @@ export function SettingsView() {
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
           <OtherSections tab={tab} />
+          {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><ComputerPermissionsPanel /></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
         </div>
@@ -146,10 +187,8 @@ export function SettingsView() {
   );
 }
 
-function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
-  const t = useT();
-  const navigate = useNavigate();
-  const gestures = useGestures();
+function VoiceAndDictationSettings() {
+  const tr = useTr();
   const {
     preset,
     applyPreset,
@@ -166,7 +205,139 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
     ttsMode,
     setTtsMode,
   } = useVoiceDefaults();
+
+  return (
+    <div className="stack" style={{ gap: 22 }}>
+      <div className="surface card stack" style={{ gap: 14 }}>
+        <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <h2 className="section">{tr("Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)")}</h2>
+            <span className="opt-hint">{tr("Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, Freefall (⌥⇧Space) i „Hej Desk”.")}</span>
+          </div>
+          {preset === "custom" && <span className="badge">{tr("Własny miks")}</span>}
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+          {VOICE_PRESETS.map((p) => {
+            const active = preset === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className="surface lift"
+                aria-pressed={active}
+                onClick={() => applyPreset(p.id)}
+                style={{
+                  textAlign: "left",
+                  padding: "10px 12px",
+                  borderRadius: 10,
+                  cursor: "pointer",
+                  border: active ? "1px solid var(--accent)" : "1px solid var(--hairline)",
+                  background: active ? "color-mix(in oklab, var(--accent) 10%, var(--canvas))" : "var(--canvas)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                <div className="between" style={{ gap: 6 }}>
+                  <strong style={{ fontSize: 13 }}>{p.label}</strong>
+                  <span className="badge" style={{ fontSize: 10 }}>{p.badge}</span>
+                </div>
+                <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("1. Mikrofon / Wyzwalanie")}</span>
+            <span className="opt-hint">{MIC_MODE_OPTIONS.find((o) => o.id === micMode)?.hint}</span>
+          </div>
+          <Seg
+            label={tr("Tryb mikrofonu")}
+            value={micMode}
+            onChange={(v) => setMicMode(v as MicTriggerMode)}
+            options={MIC_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("2. Mózg rozmowy (Planner)")}</span>
+            <span className="opt-hint">{VOICE_AGENT_OPTIONS.find((o) => o.id === voiceAgent)?.hint}</span>
+          </div>
+          <Seg
+            label={tr("Domyślny model rozmowy na żywo")}
+            value={voiceAgent}
+            onChange={(v) => setVoiceAgent(v as DefaultVoiceAgent)}
+            options={VOICE_AGENT_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("3a. Celownik klikania (Grounding)")}</span>
+            <span className="opt-hint">{CLICK_GROUNDER_OPTIONS.find((o) => o.id === clickGrounder)?.hint}</span>
+          </div>
+          <Seg
+            label={tr("Celownik klikania")}
+            value={clickGrounder}
+            onChange={(v) => setClickGrounder(v as ClickGrounderMode)}
+            options={CLICK_GROUNDER_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("3b. Model wizyjny do klikania")}</span>
+            <span className="opt-hint">{CLICK_MODEL_OPTIONS.find((o) => o.idx === clickModelIdx)?.fullName}</span>
+          </div>
+          <Seg
+            label={tr("Domyślny model do klikania")}
+            value={String(clickModelIdx)}
+            onChange={(v) => setClickModelIdx(Number(v))}
+            options={CLICK_MODEL_OPTIONS.map((o) => ({ id: String(o.idx), label: o.label }))}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("3c. Zgody klikania (Bezpieczeństwo)")}</span>
+            <span className="opt-hint">{CLICK_APPROVAL_OPTIONS.find((o) => o.id === clickApproval)?.hint}</span>
+          </div>
+          <Seg
+            label={tr("Poziom zgód klikania")}
+            value={clickApproval}
+            onChange={(v) => setClickApproval(v as ClickApprovalMode)}
+            options={CLICK_APPROVAL_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+          />
+        </div>
+
+        <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <span>{tr("4. Głos wyjściowy (TTS)")}</span>
+            <span className="opt-hint">{TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint}</span>
+          </div>
+          <Seg
+            label={tr("Silnik głosu wyjściowego")}
+            value={ttsMode}
+            onChange={(v) => setTtsMode(v as TtsOutputMode)}
+            options={TTS_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+          />
+        </div>
+      </div>
+
+      <DictationSettingsCard />
+    </div>
+  );
+}
+
+function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string; term: string }) {
+  const t = useT();
   const tr = useTr();
+  const navigate = useNavigate();
+  const gestures = useGestures();
   const { layout, updateLayout, sessions } = useDesk();
   const qc = useQueryClient();
   const terminal = themeById(term);
@@ -226,126 +397,6 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           <Seg label={t("opt.language")} value={lang} onChange={pickLang} options={LANGS.map((l) => ({ id: l.id, label: l.label }))} />
         </div>
 
-        <div className="surface card stack" style={{ gap: 14 }}>
-          <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
-            <div>
-              <h2 className="section">{tr("Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)")}</h2>
-              <span className="opt-hint">{tr("Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, Freefall (⌥Space) i „Hej Desk”.")}</span>
-            </div>
-            {preset === "custom" && <span className="badge">{tr("Własny miks")}</span>}
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
-            {VOICE_PRESETS.map((p) => {
-              const active = preset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="surface lift"
-                  aria-pressed={active}
-                  onClick={() => applyPreset(p.id)}
-                  style={{
-                    textAlign: "left",
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    cursor: "pointer",
-                    border: active ? "1px solid var(--accent)" : "1px solid var(--hairline)",
-                    background: active ? "color-mix(in oklab, var(--accent) 10%, var(--canvas))" : "var(--canvas)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                  }}
-                >
-                  <div className="between" style={{ gap: 6 }}>
-                    <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                    <span className="badge" style={{ fontSize: 10 }}>{p.badge}</span>
-                  </div>
-                  <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("1. Mikrofon / Wyzwalanie")}</span>
-              <span className="opt-hint">{MIC_MODE_OPTIONS.find((o) => o.id === micMode)?.hint}</span>
-            </div>
-            <Seg
-              label={tr("Tryb mikrofonu")}
-              value={micMode}
-              onChange={(v) => setMicMode(v as MicTriggerMode)}
-              options={MIC_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
-            />
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("2. Mózg rozmowy (Planner)")}</span>
-              <span className="opt-hint">{VOICE_AGENT_OPTIONS.find((o) => o.id === voiceAgent)?.hint}</span>
-            </div>
-            <Seg
-              label={tr("Domyślny model rozmowy na żywo")}
-              value={voiceAgent}
-              onChange={(v) => setVoiceAgent(v as DefaultVoiceAgent)}
-              options={VOICE_AGENT_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
-            />
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("3a. Celownik klikania (Grounding)")}</span>
-              <span className="opt-hint">{CLICK_GROUNDER_OPTIONS.find((o) => o.id === clickGrounder)?.hint}</span>
-            </div>
-            <Seg
-              label={tr("Celownik klikania")}
-              value={clickGrounder}
-              onChange={(v) => setClickGrounder(v as ClickGrounderMode)}
-              options={CLICK_GROUNDER_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
-            />
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("3b. Model wizyjny do klikania")}</span>
-              <span className="opt-hint">{CLICK_MODEL_OPTIONS.find((o) => o.idx === clickModelIdx)?.fullName}</span>
-            </div>
-            <Seg
-              label={tr("Domyślny model do klikania")}
-              value={String(clickModelIdx)}
-              onChange={(v) => setClickModelIdx(Number(v))}
-              options={CLICK_MODEL_OPTIONS.map((o) => ({ id: String(o.idx), label: o.label }))}
-            />
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("3c. Zgody klikania (Bezpieczeństwo)")}</span>
-              <span className="opt-hint">{CLICK_APPROVAL_OPTIONS.find((o) => o.id === clickApproval)?.hint}</span>
-            </div>
-            <Seg
-              label={tr("Poziom zgód klikania")}
-              value={clickApproval}
-              onChange={(v) => setClickApproval(v as ClickApprovalMode)}
-              options={CLICK_APPROVAL_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
-            />
-          </div>
-
-          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
-            <div>
-              <span>{tr("4. Głos wyjściowy (TTS)")}</span>
-              <span className="opt-hint">{TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint}</span>
-            </div>
-            <Seg
-              label={tr("Silnik głosu wyjściowego")}
-              value={ttsMode}
-              onChange={(v) => setTtsMode(v as TtsOutputMode)}
-              options={TTS_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
-            />
-          </div>
-        </div>
-
         <div className="stack">
           <h2 className="section">{t("opt.windowTheme")}</h2>
           <div className="opt-themes stagger" role="group" aria-label={t("opt.windowTheme")} style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
@@ -378,7 +429,6 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           </div>
         </div>
 
-        <RoutingSettings />
         <div className="surface card stack">
           <div className="between">
             <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
@@ -501,17 +551,21 @@ function OtherSections({ tab }: { tab: Tab }) {
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { layout, projects, sessions, hiddenSessions, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout, openProjectSession } = useDesk();
-  const { data: agents = [] } = useQuery({ queryKey: ["agents"], queryFn: () => api.listAgents() });
+  const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout } = useDesk();
   const { data: coffee } = useQuery({ queryKey: ["coffee"], queryFn: () => api.coffeeStatus() });
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const browserKey = ["agentBrowser", layout?.browser];
   const changeBrowser = useMutation({
     mutationFn: async (action: BrowserRequest) => {
       if (action === "recheck") return { status: await api.agentBrowserStatus(true), changed: false, message: null, action };
+      if (action === "openFda") {
+        await api.agentBrowserOpenFda();
+        return { status: await api.agentBrowserStatus(true), changed: false, message: "Otwarto ustawienia Pełnego dostępu do dysku.", action };
+      }
       if (typeof action === "string") return { status: await api.agentBrowserApply(action), changed: true, message: null, action };
       if (action.kind === "importCookies") return { ...(await api.agentBrowserImportCookies(action.sourceId)), action };
       if (action.kind === "importProfiles") return { ...(await api.agentBrowserImportProfiles(action.sourceIds)), action };
+      if (action.kind === "importFolder") return { ...(await api.agentBrowserImportFolder(action.browser)), action };
       if (action.kind === "refreshProfile") return { ...(await api.agentBrowserRefreshProfile(action.profileId)), action };
       if (action.kind === "setDefaultProfile") return { ...(await api.agentBrowserSetDefaultProfile(action.profileId)), action };
       return { ...(await api.agentBrowserRemoveProfile(action.profileId)), action };
@@ -563,38 +617,6 @@ function OtherSections({ tab }: { tab: Tab }) {
     enabled: tab === "browser",
   });
   const version = deskVersion;
-  const { data: guardianStatus } = useQuery({
-    queryKey: ["guardian-status"],
-    queryFn: () => api.guardianStatus(),
-    enabled: tab === "orchestration",
-    refetchInterval: tab === "orchestration" ? 5_000 : false,
-  });
-  const [guardianDownload, setGuardianDownload] = useState<{ modelId: string; percent: number; part: "model" | "runtime" } | null>(null);
-  useEffect(() => {
-    if (tab !== "orchestration") return;
-    let disposed = false;
-    let offDl: (() => void) | undefined;
-    let offSt: (() => void) | undefined;
-    void api.onGuardianDownload((ev) => {
-      if (disposed) return;
-      if (ev.done) {
-        setGuardianDownload(null);
-        if (ev.error) toast(ev.error);
-        void qc.invalidateQueries({ queryKey: ["guardian-status"] });
-      } else {
-        setGuardianDownload({ modelId: ev.modelId, part: ev.part, percent: ev.percent });
-      }
-    }).then((fn) => { if (disposed) fn(); else offDl = fn; }).catch((e) => { if (!disposed) toast(String(e)); });
-    void api.onGuardianStatus((st) => {
-      if (disposed) return;
-      qc.setQueryData(["guardian-status"], st);
-    }).then((fn) => { if (disposed) fn(); else offSt = fn; }).catch((e) => { if (!disposed) toast(String(e)); });
-    return () => {
-      disposed = true;
-      offDl?.();
-      offSt?.();
-    };
-  }, [tab, qc, toast]);
   if (!layout) return null;
 
   const actions = {
@@ -603,40 +625,12 @@ function OtherSections({ tab }: { tab: Tab }) {
       if ("mcpEnabled" in patch || "mcpDailyLimit" in patch) {
         await qc.invalidateQueries({ queryKey: ["mcp-status"] });
       }
-      if ("guardian" in patch) {
-        await qc.invalidateQueries({ queryKey: ["guardian-status"] });
-      }
     },
     setFnTalk: async (on: boolean) => {
       const res = await api.voiceSetShortcut(on ? "Fn" : "off");
       qc.setQueryData(["voice-shortcut"], res);
       return res;
     },
-    guardianSetEnabled: async (enabled: boolean) => {
-      const st = await api.guardianSetEnabled(enabled);
-      qc.setQueryData(["guardian-status"], st);
-      await qc.invalidateQueries({ queryKey: ["bootstrap"] });
-    },
-    guardianDownload: async (modelId: string) => {
-      setGuardianDownload({ modelId, part: "runtime", percent: 0 });
-      try {
-        await api.guardianModelDownload(modelId);
-      } catch (error) {
-        setGuardianDownload(null);
-        throw error;
-      }
-      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
-    },
-    guardianCancel: async (modelId: string) => {
-      await api.guardianModelCancel(modelId);
-      setGuardianDownload(null);
-      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
-    },
-    guardianRemove: async (modelId: string) => {
-      await api.guardianModelRemove(modelId);
-      await qc.invalidateQueries({ queryKey: ["guardian-status"] });
-    },
-    guardianSelftest: () => api.guardianRunSelftest(),
     toggleDropdown: async (on: boolean) => {
       await updateLayout({ dropdown: on });
       await api.dropdownApply();
@@ -663,18 +657,6 @@ function OtherSections({ tab }: { tab: Tab }) {
         toast(String(err));
         throw err;
       }
-    },
-    addAgent: async (id: string, command: string, acp = false) => {
-      await updateLayout({ agents: [...layout.agents, { id, command, acp }] });
-      await qc.invalidateQueries({ queryKey: ["agents"] });
-    },
-    // The first tile of a missing agent runs its installer, so the user sees the progress.
-    installAgent: async (id: string) => {
-      const project = projects.find((p) => !p.worktreeOf);
-      if (!project) throw new Error(tr("Najpierw dodaj projekt."));
-      await openProjectSession(project.path, id);
-      await qc.invalidateQueries({ queryKey: ["agents"] });
-      void navigate({ to: SCREEN_ROUTE.sesje });
     },
     setAutostart: (path: string, on: boolean) =>
       updateLayout({ autostart: on ? [...new Set([...layout.autostart, path])] : layout.autostart.filter((p) => p !== path) }),
@@ -719,7 +701,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       template={optionsTemplate}
       logic={OptionsLogic}
       props={{
-        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus, guardianStatus, guardianDownload,
+        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus,
         voiceShortcut: voiceShortcutQuery.data ?? null,
         voiceShortcutError: voiceShortcutQuery.error ? String(voiceShortcutQuery.error) : "",
         screenPerms: screenPermsQuery.data ?? null,

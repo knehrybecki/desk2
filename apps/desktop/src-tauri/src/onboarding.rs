@@ -209,7 +209,7 @@ pub fn snapshot(support: &Path, home: &Path, layout: &crate::layout::Layout, pai
     }).collect();
     Ok(Snapshot {
         system_name: system_name(), project_exists: !state.project_path.is_empty() && Path::new(&state.project_path).is_dir(),
-        agents: crate::agents::list(&layout.agents), accounts,
+        agents: crate::agents::list_available(&layout.agents), accounts,
         permissions: permissions::statuses(),
         legacy: if support.join("layout.json").is_file() { "available" } else { "missing" },
         paired, platform: std::env::consts::OS, state,

@@ -6,7 +6,7 @@ import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/
 import { comboSignature, defaultCombo, OPTION_KEYS } from "@/lib/keys";
 import { fmtKey } from "@/lib/platform";
 import { formatMcpTodayUsage } from "../mcpModel";
-import { agentBadge, customAgentError, installAction } from "@/lib/agentCatalog";
+import { agentBadge } from "@/lib/agentCatalog";
 
 export { OPTION_KEYS };
 const AGENT_ART = { claude: 'claude', codex: 'codex', gemini: 'gemini', grok: 'grok', opencode: 'opencode', aider: 'aider', cursor: 'cursor' };
@@ -15,7 +15,12 @@ const PERM_DEFAULTS = [
   { id: 'ask', name: 'Pytaj o zgodę', hint: 'Agent pyta przed każdą zmianą pliku i poleceniem.' },
   { id: 'edits', name: 'Edytuj bez pytania', hint: 'Zmienia pliki sam, o polecenia w terminalu pyta.' },
   { id: 'auto', name: 'Auto', hint: 'Agent sam zatwierdza bezpieczne akcje, o ryzykowne pyta. Agenci bez trybu Auto pytają jak zwykle.' },
-  { id: 'yolo', name: 'YOLO', hint: 'Agent robi wszystko bez pytania. Zalecane tylko w worktree.' }
+  { id: 'yolo', name: 'Pełny dostęp (YOLO)', hint: 'Agent robi wszystko bez pytania. Zalecane tylko w worktree.' }
+];
+const CLI_UPDATE_MODES = [
+  { id: 'off', name: 'Wył.', hint: 'Nie sprawdzaj aktualizacji CLI agentów.' },
+  { id: 'remind', name: 'Przypomnienie', hint: 'Pokazuj przypomnienia o aktualizacjach CLI.' },
+  { id: 'auto', name: 'Auto-aktualizacja', hint: 'Aktualizuj dostępne CLI agentów automatycznie.' }
 ];
 export const RELEASES_URL = 'https://github.com/knehrybecki/desk2/releases';
 
@@ -61,10 +66,11 @@ export class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.state = {
-      permDefault: 'ask', browserUse: isBrowserPreview(), browserSkill: false, cookies: false, computerUse: false, fnTalk: isBrowserPreview(), fnError: '',
+      permDefault: 'ask', agentPerms: {}, agentCliUpdates: 'remind', promptCacheTimer: false, perAgentOpen: false,
+      browserUse: isBrowserPreview(), browserSkill: false, cookies: false, computerUse: false, fnTalk: isBrowserPreview(), fnError: '',
       computerAsk: true, computerPause: true, orchSkill: false, nestLimit: 4, autoClose: false, coordApprove: false,
-      speedRaw: undefined, mcpLimitRaw: undefined, guardianIdleRaw: undefined, guardianSelftest: null, guardianTesting: false, editing: -1, invalid: -1, keyError: '', leader: 'claude', adding: false, addingFolder: false, name: '', command: '', acp: false, agentError: '',
-      installing: {}, query: '', preview: true, update: 'idle', found: null, confirmSessionList: null, unavailableReason: '', releasesUrl: RELEASES_URL
+      speedRaw: undefined, mcpLimitRaw: undefined, editing: -1, invalid: -1, keyError: '', leader: 'claude', addingFolder: false,
+      query: '', preview: true, update: 'idle', found: null, confirmSessionList: null, unavailableReason: '', releasesUrl: RELEASES_URL
     };
   }
   keysOf() { return this.props.keys || {}; }
@@ -100,14 +106,6 @@ export class Component extends DCLogic {
     this.setState({ orchSkill: true });
     (this.props.toast || (() => {}))(this.tr('Zainstalowano skill orkiestracji. Agenci widzą go po ponownym starcie sesji.'));
   }
-  async addAgent() {
-    const name = this.state.name.trim().toLowerCase(), command = this.state.command.trim();
-    const problem = customAgentError(name, command, this.props.agents || []);
-    if (problem) { this.setState({ agentError: this.tr(problem) }); return; }
-    try { await this.props.actions.addAgent(name, command, this.state.acp); }
-    catch (e) { this.setState({ agentError: String(e) }); return; }
-    this.setState({ name: '', command: '', acp: false, adding: false, agentError: '' });
-  }
   renderVals() {
     const go = this.props.go || (() => {});
     const toast = this.props.toast || (() => {});
@@ -118,7 +116,15 @@ export class Component extends DCLogic {
     const set = patch => () => this.setState(patch);
     const toggle = key => () => this.setState(prev => ({ [key]: !prev[key] }));
     const permDefault = preview ? s.permDefault : (layout.permDefault || 'ask');
-    const leader = preview ? s.leader : (layout.leaderAgent || 'claude');
+    const agentPerms = preview ? (s.agentPerms || {}) : (layout.agentPerms || {});
+    const cliUpdates = preview ? (s.agentCliUpdates || 'remind') : (layout.agentCliUpdates || 'remind');
+    const promptCacheTimer = preview ? !!s.promptCacheTimer : !!layout.promptCacheTimer;
+    const availableAgents = (p.agents || []).filter(a => a.installed);
+    const availableNonShell = availableAgents.filter(a => a.id !== 'shell');
+    const rawLeader = preview ? s.leader : (layout.leaderAgent || 'claude');
+    const leader = availableAgents.some(a => a.id === rawLeader)
+      ? rawLeader
+      : (availableNonShell[0]?.id || availableAgents[0]?.id || 'claude');
     const nestLimit = preview ? s.nestLimit : (layout.nestLimit || 4);
     const autoClose = preview ? s.autoClose : !!layout.autoCloseWorkers;
     const coordApprove = false;
@@ -172,28 +178,43 @@ export class Component extends DCLogic {
         reset: () => this.changeKey(i, initial)
       };
     });
-    const cancelAgent = set({ adding: false, name: '', command: '', acp: false, agentError: '' });
-    const agentRows = (p.agents || []).map(a => {
-      const installing = !!s.installing[a.id];
-      const missing = !a.installed && !installing;
+    const setLeader = (agentId) => {
+      const target = availableAgents.find(a => a.id === agentId);
+      const title = target ? (AGENT_NAME[target.id] || target.name || target.id) : agentId;
+      if (preview) { this.setState({ leader: agentId }); toast(this.tr('Domyślny agent: {name}', { name: title })); return; }
+      return Promise.resolve(actions.patchLayout({ leaderAgent: agentId }))
+        .then(() => toast(this.tr('Domyślny agent: {name}', { name: title })))
+        .catch(e => toast(String(e)));
+    };
+    const setPermDefault = async (mode) => {
+      const meta = PERM_DEFAULTS.find(d => d.id === mode) || PERM_DEFAULTS[0];
+      try {
+        if (preview) this.setState({ permDefault: meta.id });
+        else await actions.patchLayout({ permDefault: meta.id });
+        toast(this.tr('Domyślny tryb zgód: {name}', { name: this.tr(meta.name) }));
+      } catch (e) { toast(String(e)); }
+    };
+    const setAgentPerm = async (agentId, mode) => {
+      const next = { ...agentPerms };
+      if (!mode) delete next[agentId];
+      else next[agentId] = mode;
+      try {
+        if (preview) this.setState({ agentPerms: next });
+        else await actions.patchLayout({ agentPerms: next });
+      } catch (e) { toast(String(e)); }
+    };
+    const agentRows = availableAgents.map(a => {
       const title = AGENT_NAME[a.id] || a.name || a.id;
-      const how = installAction(a);
       return {
+        id: a.id,
         name: title, command: a.command || '$SHELL', art: AGENT_ART[a.id] || 'shell', color: `hsl(${agentBadge(a.id, title).hue} 55% 55%)`,
-        acp: !!a.acp, how: how.text, howLink: how.kind === 'link',
+        acp: !!a.acp,
+        perm: agentPerms[a.id] || '',
+        permLabel: this.tr('Uprawnienia · {name}', { name: title }),
+        pickPerm: e => setAgentPerm(a.id, e.target.value),
         leader: leader === a.id, leaderLabel: this.tr('Lider · {name}', { name: title }),
-        pick: () => {
-          if (preview) this.setState({ leader: a.id });
-          else return Promise.resolve(actions.patchLayout({ leaderAgent: a.id })).then(() => toast(this.tr('Lider agentów: {name}', { name: title }))).catch(e => toast(String(e)));
-        },
-        ready: a.installed && !installing, missing, canInstall: !!a.installable, installing, unavailable: !a.installed,
-        installLabel: this.tr('Zainstaluj {name}', { name: title }),
-        // The first tile of a missing agent runs its official installer (backend: open_session).
-        install: async () => {
-          this.setState(prev => ({ installing: { ...prev.installing, [a.id]: true } }));
-          try { await actions.installAgent(a.id); } catch (e) { toast(String(e)); }
-          this.setState(prev => ({ installing: { ...prev.installing, [a.id]: false } }));
-        }
+        pick: () => setLeader(a.id),
+        ready: true, unavailable: false,
       };
     });
     const chat = { ...chatSettings(layout), contrast: s.chatContrastDraft ?? chatSettings(layout).contrast };
@@ -213,7 +234,7 @@ export class Component extends DCLogic {
       })();
       return this.chatSavePromise;
     };
-    const chatAgents = (p.agents || []).map((agent, index) => {
+    const chatAgents = availableAgents.map((agent, index) => {
       const row = agentRows[index];
       const supported = hasTileChat(agent.id);
       const mode = launchMode(agent.id, layout);
@@ -226,8 +247,6 @@ export class Component extends DCLogic {
         ...row,
         chat: mode === 'chat', cli: mode === 'cli',
         chatDisabled: disabled || !supported, cliDisabled: disabled,
-        installDisabled: disabled || !!s.installing[agent.id] || !agent.installable,
-        install: () => { if (!disabled && agent.installable) return row.install(); },
         asChat: () => setMode('chat'), asCli: () => setMode('cli'),
         label: this.tr('Tryb uruchamiania: {name}', { name: row.name }),
         hint: supported ? '' : this.tr(agent.id === 'codex'
@@ -295,7 +314,7 @@ export class Component extends DCLogic {
         },
       },
       // --- Dropdown ---
-      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, computerUse, computerAsk, computerPause, fnTalk, autoClose, coordApprove, adding: s.adding, name: s.name, command: s.command, acp: s.acp, agentError: s.agentError, query: s.query, permission: !!coffee.helperInstalled },
+      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, computerUse, computerAsk, computerPause, fnTalk, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query, permission: !!coffee.helperInstalled },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },
       toggleHide: () => actions.patchLayout({ dropdownAutohide: layout.dropdownAutohide === false }),
       previewDrop: toggle('preview'), previewAction: s.preview ? this.tr('Schowaj podgląd') : this.tr('Pokaż podgląd'),
@@ -304,26 +323,51 @@ export class Component extends DCLogic {
       // --- Skróty ---
       bindings, fixed: [{ name: this.tr('Wybierz kafelek'), combo: '⌘1–9' }, { name: this.tr('Kopiuj'), combo: '⌘C' }, { name: this.tr('Wklej'), combo: '⌘V' }],
       // --- Agenci ---
+      availableCount: availableNonShell.length,
+      hasAvailableAgents: agentRows.length > 0,
+      noAvailableAgents: agentRows.length === 0,
+      viewMode: {
+        isChat: chat.on,
+        isTerm: !chat.on,
+        pickChat: () => saveChat({ chatUi: true }),
+        pickTerm: () => saveChat({ chatUi: false }),
+      },
+      togglePerAgent: toggle('perAgentOpen'),
+      leader,
+      leaderArt: AGENT_ART[leader] || 'shell',
+      leaderOptions: agentRows.map(a => ({ id: a.id, name: a.name })),
+      pickLeaderSelect: e => setLeader(e.target.value),
+      permDefault,
+      pickPermSelect: e => setPermDefault(e.target.value),
       permDefaults: PERM_DEFAULTS.map(d => ({
         ...d,
         name: this.tr(d.name),
         selected: permDefault === d.id,
-        pick: async () => {
-          try {
-            if (preview) this.setState({ permDefault: d.id });
-            else await actions.patchLayout({ permDefault: d.id });
-            toast(this.tr('Domyślny tryb zgód: {name}', { name: this.tr(d.name) }));
-          } catch (e) { toast(String(e)); }
-        }
+        pick: () => setPermDefault(d.id),
       })),
       permDefaultHint: this.tr((PERM_DEFAULTS.find(d => d.id === permDefault) || PERM_DEFAULTS[0]).hint),
-      agents: agentRows, addAgentLabel: s.adding ? this.tr('Zamknij formularz') : this.tr('+ Dodaj agenta'),
-      toggleAgentForm: s.adding ? cancelAgent : set({ adding: true }), cancelAgent,
-      typeName: input('name', { agentError: '' }), typeCommand: input('command', { agentError: '' }), toggleAcp: set({ acp: !s.acp }),
-      addAgent: () => this.addAgent(),
-      agentFormKey: e => {
-        if (e.key === 'Escape') cancelAgent();
-        if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); this.addAgent(); }
+      agents: agentRows,
+      cliUpdateModes: CLI_UPDATE_MODES.map(m => ({
+        id: m.id,
+        name: this.tr(m.name),
+        selected: cliUpdates === m.id,
+        pick: async () => {
+          try {
+            if (preview) this.setState({ agentCliUpdates: m.id });
+            else await actions.patchLayout({ agentCliUpdates: m.id });
+            toast(this.tr('Aktualizacje CLI agentów: {name}', { name: this.tr(m.name) }));
+          } catch (e) { toast(String(e)); }
+        },
+      })),
+      cliUpdatesHint: this.tr((CLI_UPDATE_MODES.find(m => m.id === cliUpdates) || CLI_UPDATE_MODES[1]).hint),
+      promptCacheTimer,
+      togglePromptCacheTimer: async () => {
+        const next = !promptCacheTimer;
+        try {
+          if (preview) this.setState({ promptCacheTimer: next });
+          else await actions.patchLayout({ promptCacheTimer: next });
+          toast(this.tr(next ? 'Licznik cache promptów włączony.' : 'Licznik cache promptów wyłączony.'));
+        } catch (e) { toast(String(e)); }
       },
       // --- Przeglądarka i komputer ---
       browser: p.agentBrowser,
@@ -403,14 +447,14 @@ export class Component extends DCLogic {
         actions.patchLayout({ mcpEnabled: next });
         toast(this.tr(next ? 'Serwer MCP „desk” włączony.' : 'Serwer MCP „desk” wyłączony.'));
       },
-      orchAgents: (p.agents || []).filter(a => a.id !== 'shell').map(a => {
+      orchAgents: availableNonShell.map(a => {
         const auto = ['claude', 'codex', 'gemini'].includes(a.id);
         const on = layout.mcpEnabled !== false;
         return {
-          name: AGENT_NAME[a.id] || a.id,
+          name: AGENT_NAME[a.id] || a.name || a.id,
           art: AGENT_ART[a.id] || 'shell',
-          state: !a.installed ? this.tr('brak') : !auto ? this.tr('jest') : on ? this.tr('MCP') : this.tr('wył.'),
-          cls: a.installed && (!auto || on) ? 'caption t-emerald' : 'caption subtle'
+          state: !auto ? this.tr('dostępny') : on ? this.tr('MCP') : this.tr('wył.'),
+          cls: (!auto || on) ? 'caption t-emerald' : 'caption subtle'
         };
       }),
       nest: numberField('nestLimit', 1, 8, false, nestLimit, n => {
@@ -438,137 +482,6 @@ export class Component extends DCLogic {
         }
       })),
       s2: s,
-      // --- Lokalny strażnik 24/7 (guardian/) ---
-      ...(() => {
-        const gCfg = {
-          enabled: false,
-          modelId: 'qwen3.5-0.8b-q4_k_m',
-          idleUnloadSecs: 180,
-          stuckAfterSecs: 300,
-          dailyLlmCallsLimit: 200,
-          autoRouteVoice: false,
-          allowProposeWrites: false,
-          limitAlertPercent: 90,
-          ...(layout.guardian || {})
-        };
-        const gs = p.guardianStatus || null;
-        const gState = gs ? gs.state : (gCfg.enabled ? 'missingModel' : 'disabled');
-        const gModels = (gs && gs.models) ? gs.models : [
-          { id: 'qwen3.5-0.8b-q4_k_m', name: 'Qwen3.5-0.8B (Q4_K_M)', license: 'Apache-2.0', sizeBytes: 532517120, estimatedRamMb: 850, recommended: true, state: 'missing', progress: 0, error: null },
-          { id: 'qwen3-0.6b-q4_k_m', name: 'Qwen3-0.6B (Q4_K_M)', license: 'Apache-2.0', sizeBytes: 396705472, estimatedRamMb: 680, recommended: false, state: 'missing', progress: 0, error: null }
-        ];
-        const activeModel = gModels.find(m => m.id === gCfg.modelId) || gModels[0];
-        const dl = p.guardianDownload && activeModel && p.guardianDownload.modelId === activeModel.id ? p.guardianDownload : null;
-        const isDownloading = Boolean(dl) || (activeModel && activeModel.state === 'downloading');
-        const progress = dl ? dl.percent : (activeModel ? activeModel.progress : 0);
-        const isReady = Boolean(activeModel && activeModel.state === 'ready');
-        const runtimePinned = Boolean(gs?.runtimeDownloadPinned);
-        const canDownload = runtimePinned && !isDownloading && (!isReady || !gs.runtimeAvailable);
-        const rssMb = gs && typeof gs.lastRssBytes === 'number' ? Math.round(gs.lastRssBytes / (1024 * 1024)) : null;
-        const badgeTextMap = {
-          disabled: this.tr('Wyłączony'),
-          missingModel: this.tr('Brak modelu'),
-          missingRuntime: this.tr('Brak llama-server'),
-          downloading: this.tr('Pobieranie') + ' ' + progress + '%',
-          ready: this.tr('Gotowy'),
-          starting: this.tr('Uruchamianie…'),
-          running: rssMb !== null ? this.tr('Działa') + ' · ' + rssMb + ' MB' : this.tr('Działa'),
-          sleeping: this.tr('Uśpiony · model wyładowany'),
-          error: this.tr('Błąd')
-        };
-        const badgeCls = (gState === 'running' || gState === 'ready' || gState === 'sleeping')
-          ? 'badge t-emerald'
-          : (gState === 'error' ? 'badge t-rose' : 'badge t-amber');
-        const patchGuardian = patch => actions.patchLayout({ guardian: { ...gCfg, ...patch } });
-        const statsParts = [];
-        if (gs) {
-          statsParts.push(this.tr('Reguły dziś') + ': ' + (gs.todayRuleEvents || 0));
-          statsParts.push('LLM: ' + (gs.todayLlmCalls || 0) + '/' + (gs.dailyLlmCallsLimit || gCfg.dailyLlmCallsLimit));
-          if (typeof gs.lastLatencyMs === 'number') statsParts.push(gs.lastLatencyMs + ' ms');
-          if (rssMb !== null) statsParts.push('RSS: ' + rssMb + ' MB');
-        }
-        return {
-          guardian: {
-            enabled: Boolean(gCfg.enabled),
-            disabled: !gCfg.enabled,
-            badge: badgeCls,
-            badgeText: badgeTextMap[gState] || gState,
-            error: (gs && gs.error) || (activeModel && activeModel.error) || '',
-            runtimeMissing: Boolean(gCfg.enabled && gs && !gs.runtimeAvailable && !runtimePinned),
-            stats: statsParts.join(' · '),
-            hasStats: statsParts.length > 0,
-            modelName: activeModel ? activeModel.name : gCfg.modelId,
-            modelMeta: activeModel
-              ? (Math.round(activeModel.sizeBytes / (1024 * 1024)) + ' MB GGUF · ~' + activeModel.estimatedRamMb + ' MB RAM (szacunek) · ' + activeModel.license)
-              : '',
-            models: gModels.map(m => ({
-              id: m.id,
-              name: m.recommended ? (m.name + ' ★') : m.name,
-              selected: gCfg.modelId === m.id,
-              disabled: isDownloading,
-              pick: () => { if (!isDownloading) patchGuardian({ modelId: m.id }); }
-            })),
-            isDownloading,
-            progress,
-            canDownload,
-            downloadText: this.tr(isReady ? 'Pobierz runtime (SHA-256)' : 'Pobierz model i runtime (SHA-256)'),
-            downloadProgressText: this.tr(dl?.part === 'runtime' ? 'Pobieram runtime' : 'Pobieram model') + ' · ' + progress + '%',
-            canCancel: isDownloading,
-            canRemove: isReady && !isDownloading,
-            canSelftest: Boolean(gCfg.enabled && isReady && gs && gs.runtimeAvailable && !s.guardianTesting),
-            selftestDisabled: !(gCfg.enabled && isReady && gs && gs.runtimeAvailable && !s.guardianTesting),
-            selftestText: s.guardianTesting ? this.tr('Testuję…') : (s.guardianSelftest || this.tr('Test modelu')),
-            autoRouteVoice: Boolean(gCfg.autoRouteVoice),
-            allowProposeWrites: Boolean(gCfg.allowProposeWrites),
-            idleUnload: numberField(
-              'guardianIdle',
-              0,
-              3600,
-              !gCfg.enabled,
-              gCfg.idleUnloadSecs,
-              n => patchGuardian({ idleUnloadSecs: n })
-            ),
-            toggle: () => {
-              const next = !gCfg.enabled;
-              Promise.resolve(actions.guardianSetEnabled(next))
-                .then(() => toast(this.tr(next ? 'Lokalny strażnik włączony.' : 'Lokalny strażnik wyłączony.')))
-                .catch(e => toast(String(e)));
-            },
-            toggleVoice: () => patchGuardian({ autoRouteVoice: !gCfg.autoRouteVoice }),
-            toggleWrites: () => patchGuardian({ allowProposeWrites: !gCfg.allowProposeWrites }),
-            download: () => {
-              if (!activeModel || !canDownload) return;
-              Promise.resolve(actions.guardianDownload(activeModel.id))
-                .catch(e => toast(String(e)));
-            },
-            cancel: () => {
-              if (!activeModel) return;
-              Promise.resolve(actions.guardianCancel(activeModel.id))
-                .catch(e => toast(String(e)));
-            },
-            remove: () => {
-              if (!activeModel) return;
-              Promise.resolve(actions.guardianRemove(activeModel.id))
-                .then(() => toast(this.tr('Usunięto model strażnika.')))
-                .catch(e => toast(String(e)));
-            },
-            selftest: async () => {
-              if (!gCfg.enabled || !isReady || !gs?.runtimeAvailable || this.state.guardianTesting) return;
-              this.setState({ guardianTesting: true, guardianSelftest: null });
-              try {
-                const res = await actions.guardianSelftest();
-                this.setState({
-                  guardianTesting: false,
-                  guardianSelftest: res.passed + '/' + res.total + ' · ' + res.avgLatencyMs + ' ms'
-                });
-              } catch (e) {
-                this.setState({ guardianTesting: false, guardianSelftest: null });
-                toast(String(e));
-              }
-            }
-          }
-        };
-      })(),
       // --- Projekty ---
       projects, projectCount: startup.length + ' / ' + allProjects.length, noneFound: !projects.length,
       filterProjects: input('query'), resetFilter: set({ query: '' }),

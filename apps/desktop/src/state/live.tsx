@@ -17,7 +17,52 @@ import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
 import { useDesk } from "./deskContext";
 import { CLICK_MODELS } from "@/routes/glosModel";
-import { getDefaultClickModelIdx } from "@/lib/voiceDefaults";
+import {
+  getDefaultClickModelIdx,
+  getDictationProvider,
+  getGlobalDictationEnabled,
+} from "@/lib/voiceDefaults";
+
+function insertIntoActiveDeskInput(text: string): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  if (active instanceof HTMLTextAreaElement && active.classList.contains("xterm-helper-textarea")) {
+    document.execCommand("insertText", false, text);
+    return true;
+  }
+  if (active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement) {
+    if (active.disabled || active.readOnly) return false;
+    const start = active.selectionStart ?? active.value.length;
+    const end = active.selectionEnd ?? active.value.length;
+    const before = active.value.slice(0, start);
+    const after = active.value.slice(end);
+    const needsSpace = before.length > 0 && !/\s$/.test(before) && !/^\s/.test(text);
+    const inserted = (needsSpace ? " " : "") + text.trimStart();
+    const next = before + inserted + after;
+    const proto = active instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    if (setter) setter.call(active, next);
+    else active.value = next;
+    const cursor = before.length + inserted.length;
+    try {
+      active.setSelectionRange(cursor, cursor);
+    } catch {
+      /* ignore non-text input types */
+    }
+    active.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+  if (active.isContentEditable) {
+    document.execCommand("insertText", false, text);
+    return true;
+  }
+  return false;
+}
+
+function previewSnippet(text: string, max = 72): string {
+  const t = text.trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
 
 /** Which chat model drives each CLICK_MODELS entry (Claude, GPT-6.3-Astra, GPT-6.1 Terra, Gemini, Local fallback). */
 export const CLICK_CHAT_MODEL: readonly number[] = [0, 2, 3, 5, 0];
@@ -80,6 +125,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const fnOnRef = useRef(fnOn);
   fnOnRef.current = fnOn;
   const fnQuestion = useRef<FnQuestion | null>(null);
+  const globalToggleActiveRef = useRef(false);
+  const globalToggleCountRef = useRef(0);
   const chatDir = useRef("/tmp/desk-chat");
   useEffect(() => {
     void api.chatDir().then((d) => (chatDir.current = d)).catch(() => {});
@@ -273,7 +320,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [session, finish]);
 
-  /** Hold Fn: capture at press, and on the transcript open a thread with the default agent. */
+  /** Hold Fn & global ⌥⇧D dictation: Quick Write anywhere on macOS (or legacy Fn screenshot chat when disabled). */
   useEffect(() => {
     let alive = true;
     const offs: (() => void)[] = [];
@@ -289,10 +336,80 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       },
     });
     fnQuestion.current = question;
+
+    const deliverGlobalDictation = async (rawText: string, continuousToggle: boolean) => {
+      const cleaned = rawText.trim();
+      if (!cleaned || !alive || lockedRef.current) return;
+      const prefix = continuousToggle && globalToggleCountRef.current > 0 ? " " : "";
+      if (continuousToggle) globalToggleCountRef.current += 1;
+      const toInsert = prefix + cleaned;
+      try {
+        const typedExternally = await api.screenDictateInsert(toInsert);
+        if (typedExternally) {
+          toast(`Wpisano: „${previewSnippet(cleaned)}”`);
+          return;
+        }
+        if (insertIntoActiveDeskInput(toInsert)) {
+          toast(`Wpisano: „${previewSnippet(cleaned)}”`);
+          return;
+        }
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(cleaned).catch(() => {});
+          toast(`Skopiowano dyktowanie: „${previewSnippet(cleaned)}”`);
+        }
+      } catch {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(cleaned).catch(() => {});
+        }
+        toast("Skopiowano do schowka — włącz Dostępność w macOS, aby wpisywać w inne aplikacje.");
+      }
+    };
+
+    track(
+      api.onGlobalDictateToggle(() => {
+        if (!alive || lockedRef.current || session.active) return;
+        if (!getGlobalDictationEnabled()) {
+          toast("Globalne dyktowanie jest wyłączone. Włącz je w Opcjach → Czat i głos.");
+          return;
+        }
+        if (globalToggleActiveRef.current) {
+          globalToggleActiveRef.current = false;
+          setFnHold(false);
+          void api.voiceStop().catch(() => {});
+          toast("Zakończono globalne dyktowanie.");
+          return;
+        }
+        globalToggleActiveRef.current = true;
+        globalToggleCountRef.current = 0;
+        setFnHold(true);
+        void Promise.allSettled([api.voiceLiveStop(), api.voiceSpeakStop()])
+          .finally(() => {
+            if (!alive || !globalToggleActiveRef.current) return;
+            void api
+              .voiceStart({ language: "pl-PL", owner: "hold", provider: getDictationProvider() })
+              .then(() => {
+                if (alive && globalToggleActiveRef.current) {
+                  toast("Dyktuję globalnie (⌥⇧D aby zatrzymać)…");
+                }
+              })
+              .catch((e) => {
+                globalToggleActiveRef.current = false;
+                setFnHold(false);
+                toast(String(e));
+              });
+          });
+      }),
+    );
+
     track(
       api.onVoiceState((ev) => {
         if (!alive) return;
         if (!ev.held) {
+          if (ev.owner === "hold" && !ev.listening) {
+            globalToggleActiveRef.current = false;
+            setFnHold(false);
+            return;
+          }
           if (ev.owner === "live" && ev.captureId !== undefined) {
             if (ev.listening) {
               if (micLease.bindCapture("live", ev.captureId, liveMicTokenRef.current ?? undefined)) {
@@ -305,6 +422,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         const holdKey = ev.holdId ?? ev.captureId ?? undefined;
+        if (getGlobalDictationEnabled()) {
+          if (ev.listening) {
+            if (session.active || lockedRef.current) return;
+            setFnHold(true);
+          } else {
+            setFnHold(false);
+          }
+          return;
+        }
         if (ev.listening) {
           if (!fnOnRef.current || session.active || lockedRef.current) return;
           setFnHold(true);
@@ -335,7 +461,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         }
         const holdKey = ev.holdId ?? undefined;
         if (ev.owner === "hold" || holdKey !== undefined) {
-          if (!fnOnRef.current || session.active) return;
+          if (session.active) return;
+          if (getGlobalDictationEnabled()) {
+            const continuous = holdKey === undefined && globalToggleActiveRef.current;
+            void deliverGlobalDictation(ev.text, continuous);
+            return;
+          }
+          if (!fnOnRef.current) return;
           question.final(ev.text, holdKey);
           return;
         }
@@ -354,6 +486,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     );
     return () => {
       alive = false;
+      globalToggleActiveRef.current = false;
       question.drop();
       fnQuestion.current = null;
       offs.forEach((o) => o());

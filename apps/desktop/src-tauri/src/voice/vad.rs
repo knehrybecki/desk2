@@ -129,6 +129,15 @@ impl Vad {
             .then_some(segment.audio.as_slice())
     }
 
+    /// Fast ~550 ms partial cadence for interactive dictation so words stream live into the input box.
+    pub fn partial_fast(&self) -> Option<&[f32]> {
+        let segment = self.segment.as_ref()?;
+        let step = (self.rate * 11 / 20).max(N);
+        let total = segment.speech + segment.quiet;
+        (segment.speech >= step && segment.quiet < self.rate / 2 && total % step < N)
+            .then_some(segment.audio.as_slice())
+    }
+
     /// Key-up also ends speech, without waiting for 700 ms of silence.
     pub fn finish(&mut self) -> Option<Vec<f32>> {
         let mut segment = self.segment.take()?;
@@ -194,6 +203,19 @@ mod tests {
         let result = push(&mut vad, 613, 0.1);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].len(), 14 * RATE as usize);
+    }
+
+    #[test]
+    fn partial_fast_emits_around_half_second() {
+        let mut vad = Vad::new(RATE);
+        let mut hits = 0;
+        for _ in 0..40 {
+            let _ = vad.push([0.1; N]);
+            if vad.partial_fast().is_some() {
+                hits += 1;
+            }
+        }
+        assert!(hits >= 1, "expected fast partial before 1 second");
     }
 
     #[test]

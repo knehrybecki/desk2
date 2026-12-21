@@ -61,6 +61,6 @@ export function chatAppearance(layout: ChatLayout = {}): CSSProperties {
     "--chat-font": matchTerminal ? "var(--font-mono)" : "var(--font-sans)",
     "--chat-bg": background,
     "--chat-fg": `color-mix(in srgb, ${foreground} ${contrast}%, ${background})`,
-    "--chat-muted": `color-mix(in srgb, var(--chat-fg) 66%, ${background})`,
+    "--chat-muted": `color-mix(in srgb, var(--chat-fg) 68%, ${background})`,
   } as CSSProperties;
 }

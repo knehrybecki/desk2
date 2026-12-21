@@ -38,12 +38,18 @@ import { ChatPane } from "@/components/chat/ChatPane";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { brandAvatarId } from "@/lib/chatChoices";
 import { approvalSummary } from "@/lib/chatModel";
+import { threadModel } from "@/lib/tileChat";
 import { joinProjectPath } from "./filesModel";
-import { buildSesModel, rootPathOf, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
+import { buildSesModel, rootPathOf, type ChatPendingEntry, type SessionThreadOverride, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import template from "./dc/sessions.tpl.html?raw";
+
+/** Non-`tile:` id so unified `mirror: false` tile chats never collide with the backing PTY in Rust `chat_start`. */
+const tileChatId = (slug: string) => `seschat:${slug}`;
+const normalizeChatAgent = (agent: string) => (agent === "antigravity" || agent === "agy" ? "gemini" : agent);
 
 function slotBounds(): PreviewBounds {
   const el =
@@ -111,21 +117,33 @@ export function SessionsView() {
     return () => window.removeEventListener("desk-shortcut", onShortcut);
   }, []);
 
+  const cacheTimerActive = Boolean(layout?.promptCacheTimer) && sessions.some((s) => s.agent === "claude");
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 15_000);
+    const id = window.setInterval(() => setNow(Date.now()), cacheTimerActive ? 1_000 : 15_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [cacheTimerActive]);
   useEffect(() => {
-    let slug = "";
-    try { slug = sessionStorage.getItem("desk.focusSlug") ?? ""; } catch { slug = ""; }
-    if (!slug) return;
-    if (!sessions.some((s) => s.slug === slug)) return;
-    setActiveSlug(slug);
-    try { sessionStorage.removeItem("desk.focusSlug"); } catch { /* ignore */ }
-    void api.handoffForSession(slug).then((rec) => {
-      if (rec) setFromChat({ title: rec.title, fromChat: rec.fromChat });
-    }).catch(() => {});
-  }, [sessions, setActiveSlug]);
+    const applyFocus = (slug: string) => {
+      if (!slug || !sessions.some((s) => s.slug === slug)) return false;
+      setActiveSlug(slug);
+      try { sessionStorage.removeItem("desk.focusSlug"); } catch { /* ignore */ }
+      void api.handoffForSession(slug).then((rec) => {
+        if (rec) setFromChat({ title: rec.title, fromChat: rec.fromChat });
+      }).catch(() => {});
+      return true;
+    };
+    let pending = "";
+    try { pending = sessionStorage.getItem("desk.focusSlug") ?? ""; } catch { pending = ""; }
+    if (pending) applyFocus(pending);
+    const onFocus = (ev: Event) => {
+      const slug = (ev as CustomEvent<{ slug?: string }>).detail?.slug ?? "";
+      if (slug && !applyFocus(slug)) {
+        void qc.refetchQueries({ queryKey: ["sessions"] });
+      }
+    };
+    window.addEventListener("desk2:focus-session", onFocus);
+    return () => window.removeEventListener("desk2:focus-session", onFocus);
+  }, [sessions, setActiveSlug, qc]);
 
   useEffect(() => {
     if (!tauri) return;
@@ -139,9 +157,42 @@ export function SessionsView() {
   }, [tauri]);
 
   const programs = useProgramStatuses();
+  const agyInstalled = useMemo(
+    () => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
+    [agents],
+  );
+  const installedChatAgents = useMemo(
+    () => agents.filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id)),
+    [agents],
+  );
+  const threadOverrides = useMemo(() => {
+    const map = new Map<string, SessionThreadOverride>();
+    for (const t of threads) {
+      if (!t.meta.tile || t.meta.mirror) continue;
+      const m = threadModel(t.meta);
+      const prog = t.meta.selectedModel?.program ?? (m.agent === "gemini" && agyInstalled ? "agy" : undefined);
+      const resolvedBrand = t.meta.autoModel && !t.meta.autoDecision
+        ? "auto"
+        : brandAvatarId(m.agent, prog);
+      const activeName = t.chat.models.find((cm) => cm.id === t.chat.currentModel)?.name ?? t.chat.currentModel;
+      const baseModelLabel = t.meta.autoModel
+        ? (t.meta.autoDecision ? `Auto · ${activeName || m.name}` : "Auto")
+        : (t.meta.selectedModel?.name ?? activeName ?? m.name);
+      const modelLabel = t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel;
+      map.set(t.meta.tile, {
+        brandAvatar: resolvedBrand,
+        modelLabel,
+        title: t.meta.title || undefined,
+        accountId: t.meta.account,
+        busy: t.chat.busy,
+      });
+    }
+    return map;
+  }, [threads, agyInstalled]);
+
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs],
+    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides }) : null),
+    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -172,19 +223,20 @@ export function SessionsView() {
     return () => mo.disconnect();
   }, [model]);
 
-  // Each tile chat owns a real background agent process (mirror: false), matching modern agent IDEs.
-  // Switching tabs or routes never kills a running background process; only closing the tile ends it.
+  // Each tile chat owns a real background unified session (mirror: false), never locked to one agent:
+  // the user can switch freely between any installed provider, Auto, Kierownik, or Claude profile.
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
   useEffect(() => {
     const defaultPerm = layout?.permDefault === "yolo" ? "yolo" : "ask";
+    const availableCliNames = installedChatAgents.map((a) => (a.id === "gemini" && a.command === "agy" ? "agy" : a.id));
     for (const slug of Object.keys(chatHosts)) {
       const sess = sessions.find((x) => x.slug === slug);
-      const id = `tile:${slug}`;
+      const id = tileChatId(slug);
       if (!sess) continue;
       const existing = store.get(id);
       if (existing && !existing.meta.mirror) continue;
       if (existing?.meta.mirror) void store.close(id);
-      const modelIdx = Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === sess.agent));
+      const modelIdx = Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === normalizeChatAgent(sess.agent)));
       store.create({
         id,
         cwd: sess.path,
@@ -193,13 +245,12 @@ export function SessionsView() {
         modelIdx,
         perm: defaultPerm,
         tile: slug,
-        tileAgent: sess.agent,
+        availableAgents: availableCliNames,
         account: sess.account || undefined,
-        sessionId: sess.sessionId ?? undefined,
         mirror: false,
       });
     }
-  }, [chatHosts, layout?.permDefault, sessions, store]);
+  }, [chatHosts, installedChatAgents, layout?.permDefault, sessions, store]);
 
   useEffect(() => {
     setUnavailable((prev) => {
@@ -330,20 +381,59 @@ export function SessionsView() {
     }
   }
   const pathOf = (slug: string) => sessions.find((s) => s.slug === slug)?.path;
+  const pickUnifiedStartAgent = (preferred?: string) => {
+    if (preferred && installedChatAgents.some((a) => a.id === preferred)) return preferred;
+    const configured = layout?.leaderAgent;
+    if (configured && configured !== "auto" && installedChatAgents.some((a) => a.id === configured)) return configured;
+    return installedChatAgents[0]?.id ?? "claude";
+  };
+  const openUnifiedSession = async (path: string, preferredAgent?: string) => {
+    const startAgent = pickUnifiedStartAgent(preferredAgent);
+    const claudeAccount = startAgent === "claude"
+      ? (accounts.find((a) => a.agent === "claude" && !a.isDefault)?.id ?? accounts.find((a) => a.agent === "claude")?.id ?? "")
+      : "";
+    const slug = await openProjectSession(path, startAgent, { view: "chat", account: claudeAccount });
+    if (slug) {
+      sessionTileViews.set(slug, "chat");
+      const id = tileChatId(slug);
+      if (!store.get(id)) {
+        const modelIdx = Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === normalizeChatAgent(startAgent)));
+        const availableCliNames = [...new Set(installedChatAgents.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))];
+        store.create({
+          id,
+          cwd: path,
+          projectPath: path,
+          projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+          modelIdx,
+          perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+          tile: slug,
+          autoModel: layout?.leaderAgent === "auto",
+          availableAgents: availableCliNames,
+          account: claudeAccount || undefined,
+          mirror: false,
+        });
+      }
+    }
+  };
   const actions = {
-    launch:(path:string,agent:string)=>setLauncher({path,agent}),
+    // Unified session launch: 1 click opens a ready chat session where any installed model/Auto/Kierownik can be picked.
+    launch: (path: string, agent: string) => {
+      void openUnifiedSession(path, agent).catch((e) => toast(String(e)));
+    },
     open: async (path: string, agent: string) => {
       await openProjectSession(path, agent);
     },
     reopen: async (path: string) => {
-      const mine = hiddenSessions.filter((s) => rootPathOf(s.path, projects) === path).map((s) => s.slug);
-      if (mine.length) await restoreSessionTiles(mine);
-      else await openProjectSession(path, "claude");
+      await openUnifiedSession(path);
     },
-    closeTile: (slug: string) => closeSessionTile(slug),
+    closeTile: (slug: string) => {
+      void store.close(tileChatId(slug));
+      closeSessionTile(slug);
+    },
     restoreTiles: (slugs: string[]) => restoreSessionTiles(slugs),
     restoreLatestTile: restoreLatestSessionTile,
     kill: async (slug: string) => {
+      void store.close(tileChatId(slug));
       await killSession(slug);
       void qc.invalidateQueries({ queryKey: ["sessions"] });
     },
@@ -355,7 +445,7 @@ export function SessionsView() {
       setAccountSwitchSlug(slug);
     },
     // Answers exactly the request the bar displayed, and only while it is still pending.
-    chatAnswer: (slug: string, requestId: string, allow: boolean) => void store.answerPending(`tile:${slug}`, requestId, allow),
+    chatAnswer: (slug: string, requestId: string, allow: boolean) => void store.answerPending(tileChatId(slug), requestId, allow),
     // Display names of tiles and sessions live in layout.titles (keyed by project path or session slug).
     rename: (key: string, name: string) => updateLayout({ titles: { ...layout.titles, [key]: name } }),
     setAutostart: (path: string, on: boolean) =>
@@ -542,9 +632,9 @@ export function SessionsView() {
         const slug=await openProjectSession(launcher.path,choice.agent,{view:choice.view,account:choice.account||undefined,model:choice.model?.id,effort:choice.model?.effort??undefined});
         if(slug&&choice.view==="chat"){
           sessionTileViews.set(slug,"chat");
-          const id=`tile:${slug}`;
+          const id=tileChatId(slug);
           if(!store.get(id)){
-            const modelIdx=Math.max(0,CHAT_MODELS.findIndex((m)=>m.agent===choice.agent));
+            const modelIdx=Math.max(0,CHAT_MODELS.findIndex((m)=>m.agent===normalizeChatAgent(choice.agent)));
             store.create({
               id,
               cwd:launcher.path,
@@ -553,7 +643,6 @@ export function SessionsView() {
               modelIdx,
               perm:layout.permDefault==="yolo"?"yolo":"ask",
               tile:slug,
-              tileAgent:choice.agent,
               account:choice.account||undefined,
               selectedModel:choice.model,
               mirror:false,
@@ -585,11 +674,11 @@ export function SessionsView() {
         tr={tr}
       />
       {Object.entries(chatHosts).map(([slug, host]) =>
-        store.get(`tile:${slug}`)
+        store.get(tileChatId(slug))
           ? createPortal(
               <div className="dc-talk chat-tile">
                 <div className="sheet grow" style={{ flex: 1 }}>
-                  <ChatPane threadId={`tile:${slug}`} tile go={(to) => go(to)} />
+                  <ChatPane threadId={tileChatId(slug)} tile go={(to) => go(to)} />
                 </div>
               </div>,
               host,

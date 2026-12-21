@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { useNavigate } from "@tanstack/react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { VoiceEvents } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
@@ -44,22 +45,29 @@ function playWakeChime(): void {
 }
 
 /** Summon the user's currently chosen voice assistant (respecting PTT vs Live mode). */
-async function summonPreferredAssistant(toast: (msg: string) => void): Promise<void> {
+async function summonPreferredAssistant(toast: (msg: string) => void, cwd?: string): Promise<void> {
   playWakeChime();
   const chosen = getDefaultVoiceAgent();
   const micMode = getMicTriggerMode();
-  if (micMode === "live" && (chosen === "gemini" || chosen === "codex")) {
+  if (micMode === "live" && (chosen === "gemini" || chosen === "codex" || chosen === "claude")) {
     try {
-      const liveSt = await api.voiceLiveStart(chosen);
-      if (liveSt.active === "gemini" || liveSt.active === "openai") {
+      const liveSt = await api.voiceLiveStart(chosen, cwd);
+      if (liveSt.active === "gemini" || liveSt.active === "openai" || liveSt.active === "claude") {
         toast(
           liveSt.active === "gemini"
             ? "Antigravity Live słucha…"
-            : "Codex Voice słucha…",
+            : liveSt.active === "claude"
+              ? "Claude /voice słucha…"
+              : "Codex Voice słucha…",
         );
         return;
       }
-    } catch { /* fall through to Freefall */ }
+      toast(`Nie udało się uruchomić natywnej rozmowy (${chosen}).`);
+      return;
+    } catch (e) {
+      toast(String(e));
+      return;
+    }
   }
   toast("Słucham…");
   await api.freefallOpen(undefined, true).catch(() => {});
@@ -109,7 +117,10 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
         try { storage()?.setItem(WAKE_SETTINGS_KEY, JSON.stringify(settings.current)); }
         catch { latest.current.toast(WAKE_TEXT[latest.current.lang].saved); }
       } else if (command.type === "freefall") {
-        void summonPreferredAssistant(latest.current.toast);
+        const activeCwd =
+          desk.sessions.find((s) => s.slug === desk.activeSlug)?.path ??
+          desk.sessions[0]?.path;
+        void summonPreferredAssistant(latest.current.toast, activeCwd);
       }
     },
   }, micLease));
@@ -121,19 +132,26 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
     if (!native) return;
     let active = true;
     let tail: ReturnType<typeof setTimeout> | null = null;
+    let target: string | undefined;
+    try { target = getCurrentWebview().label; } catch { target = undefined; }
+    const listenOpts = target ? { target } : undefined;
     const subscriptions = [
-      listen<VoiceEvents["voice://state"]>("voice://state", ({ payload }) => controller.handleState(payload)),
-      listen<VoiceEvents["voice://agent"]>("voice://agent", ({ payload }) => controller.handleCommand(payload)),
+      listen<VoiceEvents["voice://state"]>("voice://state", ({ payload }) => controller.handleState(payload), listenOpts),
+      listen<VoiceEvents["voice://agent"]>("voice://agent", ({ payload }) => controller.handleCommand(payload), listenOpts),
       listen("voice://wake", () => {
         if (latest.current.desk.locked) return;
-        void summonPreferredAssistant(latest.current.toast);
-      }),
-      listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => controller.handleError(payload)),
+        const d = latest.current.desk;
+        const activeCwd =
+          d.sessions.find((s) => s.slug === d.activeSlug)?.path ??
+          d.sessions[0]?.path;
+        void summonPreferredAssistant(latest.current.toast, activeCwd);
+      }, listenOpts),
+      listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => controller.handleError(payload), listenOpts),
       listen<VoiceEvents["voice://speaking"]>("voice://speaking", ({ payload }) => {
         if (tail !== null) clearTimeout(tail);
         if (payload.state === "start") setSpeaking(true);
         else tail = setTimeout(() => { if (active) setSpeaking(false); }, 800);
-      }),
+      }, listenOpts),
     ];
     void Promise.all(subscriptions).then(() => {
       if (!active) return;

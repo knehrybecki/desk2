@@ -43,6 +43,13 @@
 .desk-accounts .seg{flex-wrap:wrap;border-radius:var(--radius-xl);padding:4px;gap:2px}
 .desk-accounts .seg button{flex:1 0 auto;padding:7px 10px;border-radius:var(--radius-lg)}
 .desk-accounts .dialog .field{font-size:13px;padding:10px 12px;color:var(--fg)}
+.desk-accounts .acct-autoswitch{padding:15px 19px;border-radius:14px;gap:14px}
+.desk-accounts .acct-search-bar{gap:8px;align-items:center}
+.desk-accounts .acct-search-wrap{position:relative;display:flex;align-items:center}
+.desk-accounts .acct-search-ico{position:absolute;left:12px;color:var(--fg-muted);pointer-events:none}
+.desk-accounts .acct-search{width:100%;padding:9px 12px 9px 34px;border-radius:11px;font-size:13px;background:var(--canvas);color:var(--fg)}
+.desk-accounts .acct-refresh{width:36px;height:36px;border-radius:10px;border:1px solid var(--hairline-strong);background:var(--canvas)}
+.desk-accounts .acct-refresh:hover{background:var(--elevated-2);color:var(--fg)}
 @container (max-width:1020px){
   .desk-accounts .overview{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
   .desk-accounts .overview .card,.desk-accounts .account{padding:16px}

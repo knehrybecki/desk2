@@ -1485,9 +1485,14 @@ fn open_chat<R: tauri::Runtime>(
 }
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
-    let _ = app.emit_to("main", "chat://event", Payload { chat_id, event: event.clone() });
-    if app.get_webview_window(crate::freefall::LABEL).is_some() {
-        let _ = app.emit_to(crate::freefall::LABEL, "chat://event", Payload { chat_id, event });
+    // Route each chat strictly to its owning UI window so Tauri listeners never
+    // receive duplicate events when both `main` and `freefall` windows exist.
+    if chat_id.starts_with("freefall-") {
+        if app.get_webview_window(crate::freefall::LABEL).is_some() {
+            let _ = app.emit_to(crate::freefall::LABEL, "chat://event", Payload { chat_id, event });
+        }
+    } else {
+        let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
     }
 }
 

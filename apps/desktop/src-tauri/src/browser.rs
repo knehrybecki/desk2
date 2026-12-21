@@ -24,15 +24,32 @@ pub fn current_os() -> Os {
 }
 
 /// Source browser ids supported for profile discovery and same-browser launch.
-pub const SOURCE_BROWSERS: [&str; 4] = ["browseros", "brave", "chrome", "chromium"];
+pub const SOURCE_BROWSERS: [&str; 10] = [
+    "chrome",
+    "brave",
+    "browseros",
+    "arc",
+    "edge",
+    "vivaldi",
+    "opera",
+    "chromium",
+    "dia",
+    "comet",
+];
 
 /// Human-readable display name for a canonical source browser id.
 pub fn display_name(id: &str) -> &'static str {
     match id {
-        "browseros" => "BrowserOS",
-        "brave" => "Brave",
         "chrome" => "Chrome",
+        "brave" => "Brave",
+        "browseros" => "BrowserOS",
+        "arc" => "Arc",
+        "edge" => "Edge",
+        "vivaldi" => "Vivaldi",
+        "opera" => "Opera",
         "chromium" => "Chromium",
+        "dia" => "Dia",
+        "comet" => "Comet",
         _ => "Browser",
     }
 }
@@ -76,25 +93,31 @@ pub struct Browser {
 
 /// Canonical source browser id for a discovered `Browser`.
 pub fn id_of(browser: &Browser) -> &'static str {
-    if browser.name == "BrowserOS" {
-        "browseros"
-    } else if browser.name == "Brave" {
-        "brave"
-    } else if browser.name == "Chromium"
-        || (cfg!(target_os = "linux")
+    match browser.name {
+        "BrowserOS" => "browseros",
+        "Brave" => "brave",
+        "Arc" => "arc",
+        "Edge" => "edge",
+        "Vivaldi" => "vivaldi",
+        "Opera" => "opera",
+        "Dia" => "dia",
+        "Comet" => "comet",
+        "Chromium" => "chromium",
+        _ if cfg!(target_os = "linux")
             && browser
                 .path
                 .file_name()
-                .is_some_and(|p| p.to_string_lossy().to_ascii_lowercase().starts_with("chromium")))
-    {
-        "chromium"
-    } else {
-        "chrome"
+                .is_some_and(|p| p.to_string_lossy().to_ascii_lowercase().starts_with("chromium")) =>
+        {
+            "chromium"
+        }
+        _ => "chrome",
     }
 }
 
 /// BrowserOS, Brave and Chrome, in the order `pref` asks for ("auto",
-/// "browseros", "brave", "chrome", "chromium"; "system" = none).
+/// "browseros", "brave", "chrome", "chromium", "arc", "edge", "vivaldi",
+/// "opera", "dia", "comet"; "system" = none).
 fn wanted(pref: &str) -> &'static [&'static str] {
     match pref {
         "system" => &[],
@@ -102,6 +125,12 @@ fn wanted(pref: &str) -> &'static [&'static str] {
         "brave" => &["Brave"],
         "chrome" => &["Chrome"],
         "chromium" => &["Chromium"],
+        "arc" => &["Arc"],
+        "edge" => &["Edge"],
+        "vivaldi" => &["Vivaldi"],
+        "opera" => &["Opera"],
+        "dia" => &["Dia"],
+        "comet" => &["Comet"],
         _ => &["BrowserOS", "Brave", "Chrome"],
     }
 }
@@ -121,6 +150,12 @@ pub(crate) fn candidates_for(
                 "BrowserOS" => &["BrowserOS.app", "BrowserOS neo.app"],
                 "Brave" => &["Brave Browser.app"],
                 "Chromium" => &["Chromium.app"],
+                "Arc" => &["Arc.app"],
+                "Edge" => &["Microsoft Edge.app"],
+                "Vivaldi" => &["Vivaldi.app"],
+                "Opera" => &["Opera.app"],
+                "Dia" => &["Dia.app"],
+                "Comet" => &["Comet.app"],
                 _ => &["Google Chrome.app"],
             };
             let mut out = Vec::with_capacity(apps.len() * 2);
@@ -145,6 +180,19 @@ pub(crate) fn candidates_for(
                 ],
                 "Brave" => &[r"BraveSoftware\Brave-Browser\Application\brave.exe"],
                 "Chromium" => &[r"Chromium\Application\chrome.exe"],
+                "Arc" => &[r"Arc\Application\arc.exe"],
+                "Edge" => &[r"Microsoft\Edge\Application\msedge.exe"],
+                "Vivaldi" => &[r"Vivaldi\Application\vivaldi.exe"],
+                "Opera" => &[
+                    r"Programs\Opera\opera.exe",
+                    r"Opera\opera.exe",
+                    r"Programs\Opera\launcher.exe",
+                ],
+                "Dia" => &[r"Dia\Application\dia.exe"],
+                "Comet" => &[
+                    r"Perplexity\Comet\Application\comet.exe",
+                    r"Comet\Application\comet.exe",
+                ],
                 _ => &[r"Google\Chrome\Application\chrome.exe"],
             };
             program_bases
@@ -157,6 +205,12 @@ pub(crate) fn candidates_for(
                 "BrowserOS" => &["browseros", "browseros-neo", "browser-os"],
                 "Brave" => &["brave-browser", "brave", "brave-browser-stable"],
                 "Chromium" => &["chromium", "chromium-browser"],
+                "Arc" => &["arc", "arc-browser"],
+                "Edge" => &["microsoft-edge", "microsoft-edge-stable"],
+                "Vivaldi" => &["vivaldi", "vivaldi-stable"],
+                "Opera" => &["opera", "opera-stable"],
+                "Dia" => &["dia"],
+                "Comet" => &["comet"],
                 _ if exact => &["google-chrome", "google-chrome-stable"],
                 _ => &["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"],
             };
@@ -193,6 +247,12 @@ pub(crate) fn user_data_dirs_for(
                 "brave" => vec![base.join("BraveSoftware").join("Brave-Browser")],
                 "chrome" => vec![base.join("Google").join("Chrome")],
                 "chromium" => vec![base.join("Chromium")],
+                "arc" => vec![base.join("Arc").join("User Data")],
+                "edge" => vec![base.join("Microsoft Edge")],
+                "vivaldi" => vec![base.join("Vivaldi")],
+                "opera" => vec![base.join("com.operasoftware.Opera")],
+                "dia" => vec![base.join("Dia").join("User Data")],
+                "comet" => vec![base.join("Comet")],
                 _ => Vec::new(),
             }
         }
@@ -208,6 +268,29 @@ pub(crate) fn user_data_dirs_for(
                 "brave" => vec![base.join("BraveSoftware").join("Brave-Browser").join("User Data")],
                 "chrome" => vec![base.join("Google").join("Chrome").join("User Data")],
                 "chromium" => vec![base.join("Chromium").join("User Data")],
+                "arc" => vec![
+                    base.join("Packages")
+                        .join("TheBrowserCompany.Arc_ttt1ap7aakyb4")
+                        .join("LocalCache")
+                        .join("Local")
+                        .join("Arc")
+                        .join("User Data"),
+                    base.join("Arc").join("User Data"),
+                ],
+                "edge" => vec![base.join("Microsoft").join("Edge").join("User Data")],
+                "vivaldi" => vec![base.join("Vivaldi").join("User Data")],
+                "opera" => vec![
+                    home.join("AppData")
+                        .join("Roaming")
+                        .join("Opera Software")
+                        .join("Opera Stable"),
+                    base.join("Opera Software").join("Opera Stable"),
+                ],
+                "dia" => vec![base.join("Dia").join("User Data")],
+                "comet" => vec![
+                    base.join("Perplexity").join("Comet").join("User Data"),
+                    base.join("Comet").join("User Data"),
+                ],
                 _ => Vec::new(),
             }
         }
@@ -224,6 +307,12 @@ pub(crate) fn user_data_dirs_for(
                 "brave" => vec![base.join("BraveSoftware").join("Brave-Browser")],
                 "chrome" => vec![base.join("google-chrome")],
                 "chromium" => vec![base.join("chromium")],
+                "arc" => vec![base.join("arc")],
+                "edge" => vec![base.join("microsoft-edge")],
+                "vivaldi" => vec![base.join("vivaldi")],
+                "opera" => vec![base.join("opera")],
+                "dia" => vec![base.join("dia")],
+                "comet" => vec![base.join("comet")],
                 _ => Vec::new(),
             }
         }
@@ -282,6 +371,24 @@ pub fn find_exact(source_id: &str) -> Option<Browser> {
     find_exact_for_source(source_id, None)
 }
 
+/// Find any installed Chromium-based browser suitable for Desk's headless/embedded
+/// engine and isolated per-bot sessions, preferring standard Chromium engines first.
+pub fn find_any_chromium() -> Option<Browser> {
+    const ORDER: [&str; 10] = [
+        "chrome",
+        "brave",
+        "chromium",
+        "edge",
+        "vivaldi",
+        "arc",
+        "opera",
+        "dia",
+        "comet",
+        "browseros",
+    ];
+    ORDER.iter().find_map(|id| find_exact(id))
+}
+
 /// Select the exact installed browser path matching `source_id` (and for
 /// BrowserOS, the exact variant: `BrowserOS neo` for `BrowserClaw`, classic
 /// `BrowserOS` otherwise). Never falls back between variants.
@@ -313,6 +420,12 @@ pub fn find_exact_for_source(source_id: &str, source_dir: Option<&Path>) -> Opti
         "brave" => "Brave",
         "chrome" => "Chrome",
         "chromium" => "Chromium",
+        "arc" => "Arc",
+        "edge" => "Edge",
+        "vivaldi" => "Vivaldi",
+        "opera" => "Opera",
+        "dia" => "Dia",
+        "comet" => "Comet",
         _ => return None,
     };
     let home = dirs_home();
@@ -561,5 +674,60 @@ mod tests {
             pick_exact_for_source("browseros", Some(&linux_neo_dir), &[linux_neo_bin.clone()]),
             Some(linux_neo_bin)
         );
+    }
+
+    #[test]
+    fn covers_all_chromium_source_browsers_across_platforms() {
+        let home = abs(&["users", "me"]);
+        let local = abs(&["users", "me", "AppData", "Local"]);
+        let prog = abs(&["Program Files"]);
+        let bin_dir = abs(&["usr", "bin"]);
+        let xdg = abs(&["users", "me", ".config"]);
+
+        assert_eq!(SOURCE_BROWSERS.len(), 10);
+        for id in SOURCE_BROWSERS {
+            assert_ne!(display_name(id), "Browser", "missing display name for {id}");
+            assert!(!user_data_dirs_for(Os::Macos, id, &home, None, None).is_empty(), "mac user_data_dirs missing for {id}");
+            assert!(!user_data_dirs_for(Os::Windows, id, &home, Some(&local), None).is_empty(), "win user_data_dirs missing for {id}");
+            assert!(!user_data_dirs_for(Os::Linux, id, &home, None, Some(&xdg)).is_empty(), "linux user_data_dirs missing for {id}");
+            let name = display_name(id);
+            assert!(!candidates_for(Os::Macos, name, &home, &[], &[], true).is_empty(), "mac candidates missing for {name}");
+            assert!(!candidates_for(Os::Windows, name, &home, &[prog.clone()], &[], true).is_empty(), "win candidates missing for {name}");
+            assert!(!candidates_for(Os::Linux, name, &home, &[], &[bin_dir.clone()], true).is_empty(), "linux candidates missing for {name}");
+            assert_eq!(id_of(&Browser { name, path: abs(&["Applications", "App.app"]) }), id);
+        }
+
+        let mac_support = home.join("Library").join("Application Support");
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "arc", &home, None, None),
+            vec![mac_support.join("Arc").join("User Data")]
+        );
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "edge", &home, None, None),
+            vec![mac_support.join("Microsoft Edge")]
+        );
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "vivaldi", &home, None, None),
+            vec![mac_support.join("Vivaldi")]
+        );
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "opera", &home, None, None),
+            vec![mac_support.join("com.operasoftware.Opera")]
+        );
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "dia", &home, None, None),
+            vec![mac_support.join("Dia").join("User Data")]
+        );
+        assert_eq!(
+            user_data_dirs_for(Os::Macos, "comet", &home, None, None),
+            vec![mac_support.join("Comet")]
+        );
+
+        assert!(candidates_for(Os::Macos, "Arc", &home, &[], &[], true).contains(&Path::new("/Applications").join("Arc.app")));
+        assert!(candidates_for(Os::Macos, "Edge", &home, &[], &[], true).contains(&Path::new("/Applications").join("Microsoft Edge.app")));
+        assert!(candidates_for(Os::Macos, "Vivaldi", &home, &[], &[], true).contains(&Path::new("/Applications").join("Vivaldi.app")));
+        assert!(candidates_for(Os::Macos, "Opera", &home, &[], &[], true).contains(&Path::new("/Applications").join("Opera.app")));
+        assert!(candidates_for(Os::Macos, "Dia", &home, &[], &[], true).contains(&Path::new("/Applications").join("Dia.app")));
+        assert!(candidates_for(Os::Macos, "Comet", &home, &[], &[], true).contains(&Path::new("/Applications").join("Comet.app")));
     }
 }

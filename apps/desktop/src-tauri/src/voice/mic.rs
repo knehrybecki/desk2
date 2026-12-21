@@ -180,8 +180,18 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         if !session.cancelled() && !session.displaced() {
             if let Some(audio) = speech {
                 stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
-            } else if session.wake.is_none() && let Some(audio) = vad.partial() {
-                stt.submit(app, session, prepare_stt_audio(audio, rate), true)?;
+            } else if session.wake.is_none() {
+                let partial_audio = if matches!(
+                    session.owner,
+                    Some(super::MicOwner::Chat | super::MicOwner::Hold)
+                ) {
+                    vad.partial_fast()
+                } else {
+                    vad.partial()
+                };
+                if let Some(audio) = partial_audio {
+                    stt.submit(app, session, prepare_stt_audio(audio, rate), true)?;
+                }
             }
         }
     }

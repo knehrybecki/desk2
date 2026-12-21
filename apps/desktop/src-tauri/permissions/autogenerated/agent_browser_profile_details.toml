@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-agent-browser-profile-details"
+description = "Enables the agent_browser_profile_details command without any pre-configured scope."
+commands.allow = ["agent_browser_profile_details"]
+
+[[permission]]
+identifier = "deny-agent-browser-profile-details"
+description = "Denies the agent_browser_profile_details command without any pre-configured scope."
+commands.deny = ["agent_browser_profile_details"]

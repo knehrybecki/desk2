@@ -3,6 +3,17 @@ import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+
+function listenLocal<T>(event: string, cb: (payload: T) => void): Promise<() => void> {
+  let target: string | undefined;
+  try {
+    target = getCurrentWebview().label;
+  } catch {
+    target = undefined;
+  }
+  return listen<T>(event, (ev) => cb(ev.payload), target ? { target } : undefined);
+}
 import {
   workflowFixtureApprove, workflowFixtureBus, workflowFixtureDelete, workflowFixtureList, workflowFixtureOnBus, workflowFixtureOnStatus,
   workflowFixturePause, workflowFixtureReassign, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
@@ -213,6 +224,7 @@ export interface DiscoveredBrowserProfile {
   browserInstalled: boolean;
   locked: boolean;
   alreadyImported: boolean;
+  accessBlocked?: boolean;
 }
 export interface DeskBrowserProfile {
   id: string;
@@ -250,6 +262,16 @@ export interface AgentBrowserOutcome {
   message: string | null;
 }
 
+export interface EmbedSessionSummary {
+  id: string | null;
+  name: string;
+  kind: "main" | "profile" | "bot" | string;
+  browserName: string | null;
+  running: boolean;
+  port: number;
+  tabCount: number;
+}
+
 export interface EmbedBrowserState {
   running: boolean;
   port: number;
@@ -258,6 +280,8 @@ export interface EmbedBrowserState {
   windowMode: "embedded" | "window";
   mcpReady: boolean;
   issue: string | null;
+  activeProfileId?: string | null;
+  sessions?: EmbedSessionSummary[];
 }
 
 export interface EmbedTab {
@@ -1132,7 +1156,7 @@ export const api = {
   runTargets: async (path: string): Promise<RunTarget[]> =>
     isTauriRuntime() ? invoke<RunTarget[]>("run_targets", { path }) : [{ source: "package.json", command: "pnpm dev" }],
   listAgents: async (): Promise<AgentInfo[]> => {
-    const list = await api.listAgentsRaw();
+    const list = (await api.listAgentsRaw()).filter((a) => a.installed);
     setAcpAgents(list);
     return list;
   },
@@ -1142,8 +1166,6 @@ export const api = {
         { id: "claude", name: "Claude Code", command: "claude", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
         { id: "codex", name: "Codex", command: "codex", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
         { id: "gemini", name: "Gemini", command: "gemini", installed: true, installable: false, builtin: true, acp: true, installHint: "" },
-        { id: "opencode", name: "OpenCode", command: "opencode", installed: false, installable: true, builtin: true, acp: true, installHint: "curl -fsSL https://opencode.ai/install | bash" },
-        { id: "goose", name: "Goose", command: "goose", installed: false, installable: true, builtin: true, acp: true, installHint: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash" },
         { id: "shell", name: "shell", command: "", installed: true, installable: false, builtin: true, acp: false, installHint: "" },
       ];
     }
@@ -1392,9 +1414,40 @@ export const api = {
       message: "Podgląd w wersji WWW: usunięto profil demonstracyjny.",
     };
   },
-  browserEmbedStatus: async (): Promise<EmbedBrowserState> =>
+  agentBrowserOpenFda: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("agent_browser_open_fda");
+  },
+  agentBrowserProfileDetails: async (
+    profileId: string,
+  ): Promise<{
+    id: string;
+    name: string;
+    email: string | null;
+    browser: string;
+    browserName: string;
+    running: boolean;
+    extensions: { id: string; name: string; version: string }[];
+    bookmarks: { label: string; url: string }[];
+  } | null> => {
+    if (!isTauriRuntime()) return null;
+    return invoke("agent_browser_profile_details", { profileId });
+  },
+  agentBrowserImportFolder: async (browser: string, folderPath?: string | null): Promise<AgentBrowserOutcome> => {
+    if (isTauriRuntime()) {
+      return invoke<AgentBrowserOutcome>("agent_browser_import_folder", {
+        browser,
+        folderPath: folderPath ?? null,
+      });
+    }
+    return { status: syncFixtureStatus(), changed: false, message: "Podgląd w wersji WWW: niedostępne." };
+  },
+  browserEmbedEnsureBotSession: async (botId: string, botName?: string | null): Promise<EmbedSessionSummary> =>
     isTauriRuntime()
-      ? invoke<EmbedBrowserState>("browser_embed_status")
+      ? invoke<EmbedSessionSummary>("browser_embed_ensure_bot_session", { botId, botName: botName ?? null })
+      : { id: `bot:${botId}`, name: botName || botId, kind: "bot", browserName: "Chrome", running: false, port: 0, tabCount: 0 },
+  browserEmbedStatus: async (profileId?: string | null): Promise<EmbedBrowserState> =>
+    isTauriRuntime()
+      ? invoke<EmbedBrowserState>("browser_embed_status", { profileId: profileId ?? null })
       : {
           running: false,
           port: 0,
@@ -1403,12 +1456,15 @@ export const api = {
           windowMode: "embedded",
           mcpReady: true,
           issue: null,
+          activeProfileId: profileId ?? null,
+          sessions: [],
         },
-  browserEmbedStart: async (visibleWindow?: boolean, initialUrl?: string): Promise<EmbedBrowserState> =>
+  browserEmbedStart: async (visibleWindow?: boolean, initialUrl?: string, profileId?: string | null): Promise<EmbedBrowserState> =>
     isTauriRuntime()
       ? invoke<EmbedBrowserState>("browser_embed_start", {
           visibleWindow: visibleWindow ?? false,
           initialUrl: initialUrl ?? null,
+          profileId: profileId ?? null,
         })
       : {
           running: true,
@@ -1418,10 +1474,12 @@ export const api = {
           windowMode: visibleWindow ? "window" : "embedded",
           mcpReady: true,
           issue: null,
+          activeProfileId: profileId ?? null,
+          sessions: [],
         },
-  browserEmbedStop: async (): Promise<EmbedBrowserState> =>
+  browserEmbedStop: async (profileId?: string | null): Promise<EmbedBrowserState> =>
     isTauriRuntime()
-      ? invoke<EmbedBrowserState>("browser_embed_stop")
+      ? invoke<EmbedBrowserState>("browser_embed_stop", { profileId: profileId ?? null })
       : {
           running: false,
           port: 0,
@@ -1430,33 +1488,36 @@ export const api = {
           windowMode: "embedded",
           mcpReady: true,
           issue: null,
+          activeProfileId: profileId ?? null,
+          sessions: [],
         },
-  browserEmbedTabs: async (): Promise<EmbedTab[]> =>
+  browserEmbedTabs: async (profileId?: string | null): Promise<EmbedTab[]> =>
     isTauriRuntime()
-      ? invoke<EmbedTab[]>("browser_embed_tabs")
+      ? invoke<EmbedTab[]>("browser_embed_tabs", { profileId: profileId ?? null })
       : [{ id: "tab-1", title: "Start", url: "https://example.com", faviconUrl: null }],
-  browserEmbedNewTab: async (url?: string): Promise<EmbedTab> =>
+  browserEmbedNewTab: async (url?: string, profileId?: string | null): Promise<EmbedTab> =>
     isTauriRuntime()
-      ? invoke<EmbedTab>("browser_embed_new_tab", { url: url ?? null })
+      ? invoke<EmbedTab>("browser_embed_new_tab", { url: url ?? null, profileId: profileId ?? null })
       : { id: `tab-${Date.now()}`, title: "Nowa karta", url: url || "about:blank", faviconUrl: null },
-  browserEmbedCloseTab: async (tabId: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("browser_embed_close_tab", { tabId });
+  browserEmbedCloseTab: async (tabId: string, profileId?: string | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_close_tab", { tabId, profileId: profileId ?? null });
   },
-  browserEmbedActivateTab: async (tabId: string): Promise<void> => {
-    if (isTauriRuntime()) await invoke("browser_embed_activate_tab", { tabId });
+  browserEmbedActivateTab: async (tabId: string, profileId?: string | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_activate_tab", { tabId, profileId: profileId ?? null });
   },
-  browserEmbedNavigate: async (tabId: string, url: string): Promise<string> =>
+  browserEmbedNavigate: async (tabId: string, url: string, profileId?: string | null): Promise<string> =>
     isTauriRuntime()
-      ? invoke<string>("browser_embed_navigate", { tabId, url })
+      ? invoke<string>("browser_embed_navigate", { tabId, url, profileId: profileId ?? null })
       : url,
-  browserEmbedHistory: async (tabId: string, direction: "back" | "forward" | "reload"): Promise<void> => {
-    if (isTauriRuntime()) await invoke("browser_embed_history", { tabId, direction });
+  browserEmbedHistory: async (tabId: string, direction: "back" | "forward" | "reload", profileId?: string | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_history", { tabId, direction, profileId: profileId ?? null });
   },
   browserEmbedFrame: async (
     tabId: string,
     width?: number,
     height?: number,
     quality?: number,
+    profileId?: string | null,
   ): Promise<EmbedFrame> =>
     isTauriRuntime()
       ? invoke<EmbedFrame>("browser_embed_frame", {
@@ -1464,14 +1525,15 @@ export const api = {
           width: width ?? null,
           height: height ?? null,
           quality: quality ?? null,
+          profileId: profileId ?? null,
         })
       : { dataUrl: "", width: width ?? 1280, height: height ?? 820, title: "Podgląd", url: "https://example.com" },
-  browserEmbedInput: async (tabId: string, event: EmbedInputEvent): Promise<void> => {
-    if (isTauriRuntime()) await invoke("browser_embed_input", { tabId, event });
+  browserEmbedInput: async (tabId: string, event: EmbedInputEvent, profileId?: string | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_input", { tabId, event, profileId: profileId ?? null });
   },
-  browserEmbedInstallMcp: async (): Promise<EmbedBrowserState> =>
+  browserEmbedInstallMcp: async (profileId?: string | null): Promise<EmbedBrowserState> =>
     isTauriRuntime()
-      ? invoke<EmbedBrowserState>("browser_embed_install_mcp")
+      ? invoke<EmbedBrowserState>("browser_embed_install_mcp", { profileId: profileId ?? null })
       : {
           running: false,
           port: 0,
@@ -1480,6 +1542,8 @@ export const api = {
           windowMode: "embedded",
           mcpReady: true,
           issue: null,
+          activeProfileId: profileId ?? null,
+          sessions: [],
         },
   freefallOpen: async (prompt?: string, autoListen?: boolean): Promise<void> => {
     if (isTauriRuntime()) {
@@ -1636,7 +1700,7 @@ export const api = {
   },
   /** Subscribes to the normalized chat event stream; returns the unsubscribe function. */
   onChatEvent: async (cb: (e: ChatEvent) => void): Promise<() => void> =>
-    isTauriRuntime() ? listen<ChatEvent>("chat://event", (ev) => cb(ev.payload)) : fixtureListen(cb),
+    isTauriRuntime() ? listenLocal<ChatEvent>("chat://event", cb) : fixtureListen(cb),
   chatDir: async (): Promise<string> => (isTauriRuntime() ? invoke<string>("chat_dir") : "/tmp/desk-chat"),
   tempChatCreate: async (id: string): Promise<{ id: string; cwd: string }> =>
     isTauriRuntime() ? invoke("temp_chat_create", { id }) : { id, cwd: `/tmp/desk-chat-temp/${id}` },
@@ -2142,6 +2206,7 @@ export const api = {
               modelId: opts.modelId ?? null,
               wakeWord: opts.wakeWord ?? null,
               owner: opts.owner ?? null,
+              provider: opts.provider ?? null,
             }
           : undefined,
       );
@@ -2184,9 +2249,12 @@ export const api = {
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set_key", { provider, key }) : voiceFixtureEngineSetKey(provider, key),
   voiceEngineClearKey: async (provider: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_clear_key", { provider }) : voiceFixtureEngineClearKey(provider),
-  voiceLiveStart: async (provider?: string): Promise<VoiceLiveEngineStatus> =>
+  voiceLiveStart: async (provider?: string, cwd?: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime()
-      ? invoke<VoiceLiveEngineStatus>("voice_live_start", provider ? { provider } : {})
+      ? invoke<VoiceLiveEngineStatus>("voice_live_start", {
+          ...(provider ? { provider } : {}),
+          ...(cwd ? { cwd } : {}),
+        })
       : voiceFixtureLiveStart(),
   voiceLiveStop: async (): Promise<void> => {
     if (isTauriRuntime()) {
@@ -2199,29 +2267,33 @@ export const api = {
     isTauriRuntime() ? invoke<string>("voice_live_text", { text }) : voiceFixtureLiveText(text),
   onVoiceLive: async (cb: (e: VoiceLiveEvent) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceLiveEvent>(VOICE_LIVE_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoiceLiveEvent>(VOICE_LIVE_EVENT, cb)
       : voiceFixtureListenLive(cb),
   onVoiceOutputLevel: async (cb: (e: VoiceOutputLevelEvent) => void): Promise<() => void> =>
-    isTauriRuntime() ? listen<VoiceOutputLevelEvent>(VOICE_OUTPUT_LEVEL_EVENT, (ev) => cb(ev.payload)) : () => {},
+    isTauriRuntime() ? listenLocal<VoiceOutputLevelEvent>(VOICE_OUTPUT_LEVEL_EVENT, cb) : () => {},
   onVoiceLevel: async (cb: (e: VoiceLevelEvent) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceLevelEvent>(VOICE_LEVEL_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoiceLevelEvent>(VOICE_LEVEL_EVENT, cb)
       : voiceFixtureListenLevel(cb),
   onVoicePartial: async (cb: (e: VoicePartialEvent) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoicePartialEvent>(VOICE_PARTIAL_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoicePartialEvent>(VOICE_PARTIAL_EVENT, cb)
       : voiceFixtureListenPartial(cb),
   onVoiceFinal: async (cb: (e: VoiceFinalEvent) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceFinalEvent>(VOICE_FINAL_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoiceFinalEvent>(VOICE_FINAL_EVENT, cb)
       : voiceFixtureListenFinal(cb),
   onVoiceState: async (cb: (e: VoiceEvents["voice://state"]) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceEvents["voice://state"]>(VOICE_STATE_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoiceEvents["voice://state"]>(VOICE_STATE_EVENT, cb)
       : voiceFixtureListenState(cb),
   onVoiceError: async (cb: (e: VoiceEvents["voice://error"]) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceEvents["voice://error"]>("voice://error", (ev) => cb(ev.payload))
+      ? listenLocal<VoiceEvents["voice://error"]>("voice://error", cb)
+      : () => {},
+  onGlobalDictateToggle: async (cb: () => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listenLocal("voice://global-dictate-toggle", () => cb())
       : () => {},
   /** Browser fixtures only: stands in for holding Fn. */
   fixtureHoldFn: (down: boolean): void => voiceFixtureHold(down),
@@ -2248,6 +2320,10 @@ export const api = {
   screenType: async (text: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("screen_type", { text });
     else liveFixtureDo(`type ${text.length}`);
+  },
+  screenDictateInsert: async (text: string): Promise<boolean> => {
+    if (isTauriRuntime()) return invoke<boolean>("screen_dictate_insert", { text });
+    return false;
   },
   screenKey: async (combo: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("screen_key", { combo });
@@ -2308,7 +2384,7 @@ export const api = {
     isTauriRuntime() ? invoke<boolean>("call_pending_dismiss", { id }) : true,
   onVoiceSpeaking: async (cb: (e: VoiceSpeakingEvent) => void): Promise<() => void> =>
     isTauriRuntime()
-      ? listen<VoiceSpeakingEvent>(VOICE_SPEAKING_EVENT, (ev) => cb(ev.payload))
+      ? listenLocal<VoiceSpeakingEvent>(VOICE_SPEAKING_EVENT, cb)
       : voiceFixtureListenSpeaking(cb),
   onCallIncoming: async (cb: (e: IncomingCallEvent) => void): Promise<() => void> =>
     isTauriRuntime()

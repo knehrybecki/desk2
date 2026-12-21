@@ -6,7 +6,7 @@ import { useT } from "@/state/prefs";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { applyOnboardingPreferences } from "@/lib/onboardingPreferences";
-import { AGENT_HELP, ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
+import { ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, onboardingProgress, type OnboardingSettings, type OnboardingSnapshot, type OnboardingPatch, type PermissionName } from "@/lib/onboarding";
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
 import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
@@ -103,8 +103,9 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
     else void navigate({ to: "/" });
   }
 
-  const { primary: coreAgents, extraCount } = onboardingCoreAgents(snapshot.agents, draft.agent);
-  const visibleAgents = showAllAgents ? snapshot.agents : coreAgents;
+  const installedAgents = snapshot.agents.filter(a => a.installed);
+  const { primary: coreAgents, extraCount } = onboardingCoreAgents(installedAgents, draft.agent);
+  const visibleAgents = showAllAgents ? installedAgents : coreAgents;
   const accounts = snapshot.accounts.filter(a => a.agent === draft.agent);
   const ready = step === "owner" ? Boolean(draft.ownerName.trim())
     : step === "agents" ? snapshot.agents.some(a => a.id === draft.agent && a.installed)
@@ -158,14 +159,13 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
                       <span className="onboard-agent-check" aria-hidden="true">{selected ? "✓" : ""}</span>
                     </span>
                     <span className="onboard-agent-meta">
-                      <span className={agent.installed ? "badge badge--emerald" : "badge"}>
-                        <span className={agent.installed ? "dot dot--emerald" : "dot"} aria-hidden="true" />
-                        {t(agent.installed ? "onboard.installed" : "onboard.notInstalled")}
+                      <span className="badge badge--emerald">
+                        <span className="dot dot--emerald" aria-hidden="true" />
+                        {t("onboard.installed")}
                       </span>
                       {agent.id !== "shell" && <code className="onboard-agent-cmd">{agent.command || agent.id}</code>}
                     </span>
                   </button>
-                  {!agent.installed && AGENT_HELP[agent.id] && <button type="button" className="btn-ghost btn-sm onboard-agent-install" onClick={() => void run(() => api.openExternal(AGENT_HELP[agent.id].install))}>{t("onboard.installHelp")}</button>}
                 </div>;
               })}
             </div>

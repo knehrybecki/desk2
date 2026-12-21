@@ -68,7 +68,7 @@ export function NativeStartView() {
     void desk.updateLayout(p).catch(e => toast(String(e)));
 
   const startFreefall = () => {
-    void api.freefallOpen().catch(e => toast(String(e)));
+    void api.freefallOpen(undefined, true).catch(e => toast(String(e)));
   };
 
   const features: StartFeatureToggle[] = layout
@@ -76,10 +76,10 @@ export function NativeStartView() {
         {
           id: "freefall",
           label: "Freefall · pływający HUD",
-          hint: "⌥Space z dowolnej aplikacji — widzi ekran jak Sky",
+          hint: "⌥⇧Space z dowolnej aplikacji — słucha cały czas bez klikania",
           on: true,
           toggle: () => {
-            void api.freefallToggle().catch(e => toast(String(e)));
+            void api.freefallToggle(undefined, true).catch(e => toast(String(e)));
           },
         },
         {
@@ -261,9 +261,9 @@ export function NativeStartContent({
             <span>Przeglądarka</span>
           </button>
           {onStartFreefall && (
-            <button type="button" className="landing-action-btn" onClick={onStartFreefall} title="Otwórz pływający asystent Freefall nad dowolną aplikacją (⌥Space)">
+            <button type="button" className="landing-action-btn" onClick={onStartFreefall} title="Otwórz pływający asystent Freefall nad dowolną aplikacją (⌥⇧Space)">
               <AudioLines size={14} className="landing-action-icon" aria-hidden="true" />
-              <span>Freefall (⌥Space)</span>
+              <span>Freefall (⌥⇧Space)</span>
             </button>
           )}
         </div>

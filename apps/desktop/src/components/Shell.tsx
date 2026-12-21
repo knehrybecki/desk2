@@ -34,6 +34,7 @@ import { useFirstRun } from "@/state/onboarding";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
+import { prefetchModelsInBackground } from "@/lib/modelCatalogCache";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
@@ -95,6 +96,15 @@ function ShellInner() {
   useEffect(() => {
     if (ov === "call") void callEngine.triggerIncoming(newSimulatedCall());
   }, [callEngine, ov]);
+
+  // Pre-warm CLI model catalogs & Artificial Analysis benchmarks in the background on startup
+  // and refresh every 15 min so opening the ModelPicker is always instant (0 ms).
+  useEffect(() => {
+    if (!isTauriRuntime() || !desk.home) return;
+    prefetchModelsInBackground(desk.home);
+    const id = window.setInterval(() => prefetchModelsInBackground(desk.home), 15 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [desk.home]);
 
   useEffect(() => {
     callEngine.setLocked(locked);
@@ -573,6 +583,7 @@ function ShellInner() {
           kawaLevel={kawa}
           listening={listen > 0}
           onToggleListen={toggleListen}
+          onFreefall={() => { void api.freefallToggle(undefined, true).catch((e) => toast(String(e))); }}
           update={update}
           onUpdate={() => setDlg({ kind: "upd" })}
           canQuit={Boolean(layout?.dropdown)}

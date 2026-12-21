@@ -253,7 +253,14 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
     muted: boolean;
   } | null>(null);
   const [nativeElapsed, setNativeElapsed] = useState(0);
+  const [inlineNativeLive, setInlineNativeLive] = useState(false);
   const logRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onInline = (e: Event) => setInlineNativeLive(Boolean((e as CustomEvent<boolean>).detail));
+    window.addEventListener("desk2:inline-native-live", onInline);
+    return () => window.removeEventListener("desk2:inline-native-live", onInline);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -262,7 +269,8 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
       .onVoiceLive((ev) => {
         if (!alive) return;
         const raw = ev as unknown as { kind: string; engine?: string; mode?: string; text?: string };
-        if (raw.kind === "start" && (raw.engine === "gemini" || raw.engine === "openai")) {
+        const isNativeEngine = raw.engine === "gemini" || raw.engine === "openai" || raw.engine === "claude";
+        if (raw.kind === "start" && isNativeEngine && raw.engine) {
           setNativeLive({
             engine: raw.engine,
             mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || "thinking",
@@ -270,25 +278,33 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               raw.text ||
               (raw.engine === "gemini"
                 ? "Uruchamiam natywny głos Antigravity (Google Live)…"
-                : "Uruchamiam natywny głos Codex (ChatGPT)…"),
+                : raw.engine === "claude"
+                  ? "Uruchamiam natywny głos Claude Code (/voice)…"
+                  : "Uruchamiam natywny głos Codex (ChatGPT)…"),
             startedAt: Date.now(),
             muted: false,
           });
           setNativeElapsed(0);
-        } else if (raw.kind === "status" && (raw.engine === "gemini" || raw.engine === "openai")) {
-          setNativeLive((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || prev.mode,
-                  text: raw.text || prev.text,
-                  muted: raw.mode === "muted" ? true : raw.mode === "listening" ? false : prev.muted,
-                }
-              : prev,
-          );
+        } else if (raw.kind === "status" && isNativeEngine) {
+          setNativeLive((prev) => ({
+            engine: raw.engine || prev?.engine || "gemini",
+            mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || prev?.mode || "listening",
+            text: raw.text || prev?.text || "",
+            startedAt: prev?.startedAt ?? Date.now(),
+            muted:
+              raw.mode === "muted"
+                ? true
+                : raw.mode === "listening" || raw.mode === "speaking"
+                  ? false
+                  : (prev?.muted ?? false),
+          }));
         } else if (raw.kind === "stop" || raw.kind === "fallback") {
           setNativeLive(null);
+          setInlineNativeLive(false);
           setTyping(false);
+          if (raw.kind === "fallback" && raw.text) {
+            toast(raw.text);
+          }
         }
       })
       .then((fn) => {
@@ -317,9 +333,13 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   useEffect(() => state.phase === "ringing" ? startCallRingtone() : undefined, [state.phase]);
   const call = state.call;
 
-  if (nativeLive && (!call || (state.phase !== "ringing" && state.phase !== "active"))) {
+  if (nativeLive && !inlineNativeLive && (!call || (state.phase !== "ringing" && state.phase !== "active"))) {
     const title =
-      nativeLive.engine === "gemini" ? "Antigravity · Gemini Live" : "Codex · OpenAI Voice";
+      nativeLive.engine === "gemini"
+        ? "Antigravity · Gemini Live"
+        : nativeLive.engine === "claude"
+          ? "Claude · /voice"
+          : "Codex · OpenAI Voice";
     const modeLabel =
       nativeLive.mode === "muted"
         ? "Wyciszony"
@@ -342,7 +362,6 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
       }
     };
     const toggleNativeMute = () => {
-      if (nativeLive.engine !== "gemini") return;
       setNativeLive((prev) =>
         prev ? { ...prev, muted: !prev.muted, mode: !prev.muted ? "muted" : "listening" } : prev,
       );
@@ -392,19 +411,17 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
             <div className="live-pill-caption">{nativeLive.text}</div>
           </div>
           <div className="live-pill-actions">
-            {nativeLive.engine === "gemini" && (
-              <button
-                type="button"
-                className="live-pill-btn"
-                data-muted={nativeLive.muted}
-                aria-pressed={nativeLive.muted}
-                title={nativeLive.muted ? "Włącz mikrofon (F6)" : "Wycisz mikrofon (F6)"}
-                aria-label={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
-                onClick={toggleNativeMute}
-              >
-                {nativeLive.muted ? <MicOff size={16} /> : <Mic size={16} />}
-              </button>
-            )}
+            <button
+              type="button"
+              className="live-pill-btn"
+              data-muted={nativeLive.muted}
+              aria-pressed={nativeLive.muted}
+              title={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
+              aria-label={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
+              onClick={toggleNativeMute}
+            >
+              {nativeLive.muted ? <MicOff size={16} /> : <Mic size={16} />}
+            </button>
             <button
               type="button"
               className="live-pill-btn"

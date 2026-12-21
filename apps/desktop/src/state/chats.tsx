@@ -73,8 +73,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let offProjects: (() => void) | undefined;
     void api.onFocusSession((ev) => {
       try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
-      void qc.invalidateQueries({ queryKey: ["sessions"] });
-      window.location.hash = `#${SCREEN_ROUTE.sesje}?view=chat`;
+      void qc.refetchQueries({ queryKey: ["sessions"] });
+      window.dispatchEvent(new CustomEvent("desk2:focus-session", { detail: ev }));
+      const targetHash = `#${SCREEN_ROUTE.sesje}?view=chat`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
     }).then((fn) => { offFocus = fn; });
     void api.onProjectsChanged(() => {
       void qc.invalidateQueries({ queryKey: ["bootstrap"] });

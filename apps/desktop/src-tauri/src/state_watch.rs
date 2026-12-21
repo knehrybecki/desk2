@@ -28,9 +28,6 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
                 {
                     mcp.0.unregister_session(&state.slug);
                 }
-                if let Some(guardian) = app.try_state::<crate::guardian::AppGuardian>() {
-                    guardian.0.submit_session_state(&state);
-                }
                 if let Some(remote) = app.try_state::<crate::remote::RemoteState>() {
                     let label = match state.state {
                         crate::hooks::State::Working => "working",

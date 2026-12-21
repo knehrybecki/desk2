@@ -4,8 +4,10 @@ import type { TFn } from "@/state/prefs";
 export type BrowserRequest =
   | AgentBrowserAction
   | "recheck"
+  | "openFda"
   | { kind: "importCookies"; sourceId?: string }
   | { kind: "importProfiles"; sourceIds: string[] }
+  | { kind: "importFolder"; browser: string }
   | { kind: "refreshProfile"; profileId: string }
   | { kind: "setDefaultProfile"; profileId: string | null }
   | { kind: "removeProfile"; profileId: string };
@@ -34,6 +36,10 @@ function platformKey(platform: AgentBrowserStatus["platform"] | undefined) {
   return "opt.browser.platform.macos";
 }
 
+type DiscoveredSource = AgentBrowserStatus["sourceProfiles"][number] & {
+  accessBlocked?: boolean;
+};
+
 /** Derive the whole card from a single backend snapshot, including after a partial install. */
 export function browserSection(
   status: AgentBrowserStatus | undefined,
@@ -53,7 +59,7 @@ export function browserSection(
   const defaultProfile = profiles.find((p) => p.isDefault);
   const defaultUnavailable = !!defaultProfile && !defaultProfile.available;
   const cookiesReady = !!status && !defaultUnavailable && (status.cookiesReady ?? shared);
-  const rawSources = status?.sourceProfiles ?? [];
+  const rawSources = (status?.sourceProfiles ?? []) as DiscoveredSource[];
   const selectedSet = new Set(selection?.selectedIds ?? []);
   const disabled = busy || !status?.browser;
   const hint = !status ? t("opt.browser.loading")
@@ -66,26 +72,35 @@ export function browserSection(
     : cookiesReady && defaultProfile?.available ? t("opt.browser.cookiesReady")
     : shared && cookiesReady ? t("opt.browser.shared")
     : t("opt.browser.signInHint");
-  const sourceProfiles = rawSources.map((src) => {
-    const rowDisabled = busy || !src.browserInstalled || src.locked;
-    return {
-      sourceId: src.sourceId,
-      name: src.name,
-      browserName: src.browserName,
-      folder: src.folder,
-      email: src.email ?? "",
-      extText: t("opt.browser.extCount", { n: src.extensionCount }),
-      locked: src.locked,
-      lockedLabel: t("opt.browser.locked"),
-      alreadyImported: src.alreadyImported,
-      alreadyImportedLabel: t("opt.browser.alreadyImported"),
-      missingBrowser: !src.browserInstalled,
-      missingBrowserLabel: t("opt.browser.missingBrowser"),
-      checked: selectedSet.has(src.sourceId) && !rowDisabled,
-      disabled: rowDisabled,
-      toggle: () => selection?.toggle(src.sourceId),
-    };
-  });
+  const sourceProfiles = rawSources
+    .filter((src) => src.browserInstalled)
+    .map((src) => {
+      const accessBlocked = Boolean(src.accessBlocked);
+      const rowDisabled = busy || !src.browserInstalled || src.locked || accessBlocked;
+      return {
+        sourceId: src.sourceId,
+        name: src.name,
+        browser: src.browser,
+        browserName: src.browserName,
+        folder: src.folder,
+        email: src.email ?? "",
+        extText: accessBlocked ? "macOS TCC" : t("opt.browser.extCount", { n: src.extensionCount }),
+        locked: src.locked,
+        lockedLabel: t("opt.browser.locked"),
+        accessBlocked,
+        accessBlockedLabel: "Wymaga dostępu macOS",
+        pickFolderLabel: "Wybierz folder…",
+        pickFolder: () => request({ kind: "importFolder", browser: src.browser }),
+        alreadyImported: src.alreadyImported,
+        alreadyImportedLabel: t("opt.browser.alreadyImported"),
+        missingBrowser: !src.browserInstalled,
+        missingBrowserLabel: t("opt.browser.missingBrowser"),
+        checked: selectedSet.has(src.sourceId) && !rowDisabled,
+        disabled: rowDisabled,
+        toggle: () => selection?.toggle(src.sourceId),
+      };
+    });
+  const hasAccessBlocked = sourceProfiles.some((s) => s.accessBlocked);
   const validSelected = sourceProfiles.filter((s) => s.checked).map((s) => s.sourceId);
   const profileRows = profiles.map((p) => ({
     id: p.id,
@@ -149,6 +164,9 @@ export function browserSection(
     sourceEmpty: t("opt.browser.sourceEmpty"),
     noSourceProfiles: sourceProfiles.length === 0,
     sourceProfiles,
+    hasAccessBlocked,
+    openFdaLabel: "Otwórz Pełny dostęp do dysku",
+    openFda: () => request("openFda"),
     importSelectedLabel: t("opt.browser.importSelected", { n: validSelected.length }),
     importSelectedDisabled: busy || !status || validSelected.length === 0,
     importSelected: () => request({ kind: "importProfiles", sourceIds: validSelected }),

@@ -10,6 +10,7 @@ pub const DEFAULT_NEST_LIMIT: u32 = 4;
 pub const DEFAULT_MCP_DAILY_LIMIT: u32 = 50;
 pub const DEFAULT_PERM_MODE: &str = "ask";
 pub const DEFAULT_LEADER_AGENT: &str = "claude";
+pub const DEFAULT_CLI_UPDATES: &str = "remind";
 
 pub fn normalize_perm_default(mode: &str) -> String {
     match mode.trim().to_ascii_lowercase().as_str() {
@@ -18,6 +19,15 @@ pub fn normalize_perm_default(mode: &str) -> String {
         "auto" => "auto".into(),
         "yolo" => "yolo".into(),
         _ => DEFAULT_PERM_MODE.into(),
+    }
+}
+
+pub fn normalize_cli_updates(mode: &str) -> String {
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "off" => "off".into(),
+        "remind" => "remind".into(),
+        "auto" => "auto".into(),
+        _ => DEFAULT_CLI_UPDATES.into(),
     }
 }
 
@@ -126,8 +136,19 @@ pub struct Layout {
     pub chat_contrast: u32,
     /// Manual column count when `auto_layout` is false (1..=8).
     pub columns: u32,
-    /// Default permission mode passed to launched agents: "ask" | "edits" | "yolo".
+    /// Default permission mode passed to launched agents: "ask" | "edits" | "auto" | "yolo".
     pub perm_default: String,
+    /// Per-agent permission mode overrides (empty / absent = inherit `perm_default`).
+    pub agent_perms: std::collections::BTreeMap<String, String>,
+    /// Agent CLI update policy: "off" | "remind" | "auto".
+    pub agent_cli_updates: String,
+    /// Show a 5-minute Claude prompt cache expiration countdown in the sidebar when idle.
+    pub prompt_cache_timer: bool,
+    /// Dictation provider used globally (`Fn` / `⌥⇧D`) and in chats:
+    /// `""` / `"local"` (Whisper Turbo PL), `"claude"`, or `"antigravity"`.
+    pub dictation_provider: String,
+    /// Automatically switch to the next eligible account when a usage limit is reached.
+    pub auto_switch_accounts: bool,
     /// Allow live computer control (input events) from Options.
     pub computer_use: bool,
     /// Ask before clicking or typing during live computer control.
@@ -295,6 +316,11 @@ impl Default for Layout {
             chat_contrast: 100,
             columns: DEFAULT_COLUMNS,
             perm_default: DEFAULT_PERM_MODE.into(),
+            agent_perms: Default::default(),
+            agent_cli_updates: DEFAULT_CLI_UPDATES.into(),
+            prompt_cache_timer: false,
+            dictation_provider: String::new(),
+            auto_switch_accounts: false,
             computer_use: false,
             computer_ask: true,
             computer_pause: true,
@@ -317,6 +343,14 @@ impl Default for Layout {
 }
 
 impl Layout {
+    /// Permission setting for a specific agent: per-agent override if valid, else `perm_default`.
+    pub fn perm_for(&self, agent: &str) -> &str {
+        self.agent_perms
+            .get(&agent.trim().to_ascii_lowercase())
+            .map(String::as_str)
+            .unwrap_or(self.perm_default.as_str())
+    }
+
     /// At least one lane, and no project in two places.
     pub fn normalized(mut self) -> Self {
         if self.lanes.is_empty() {
@@ -334,6 +368,17 @@ impl Layout {
         self.columns = self.columns.clamp(1, 8);
         self.nest_limit = self.nest_limit.clamp(1, 8);
         self.perm_default = normalize_perm_default(&self.perm_default);
+        self.agent_perms = self
+            .agent_perms
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_ascii_lowercase();
+                let val = v.trim().to_ascii_lowercase();
+                (!key.is_empty() && matches!(val.as_str(), "ask" | "edits" | "auto" | "yolo"))
+                    .then_some((key, val))
+            })
+            .collect();
+        self.agent_cli_updates = normalize_cli_updates(&self.agent_cli_updates);
         // Only the person can answer permission requests. Old settings cannot change that.
         self.coord_approve = false;
         if self.leader_agent.trim().is_empty() {
@@ -775,7 +820,26 @@ mod tests {
     fn options_never_turn_unknown_or_old_defaults_into_unattended_access() {
         assert_eq!(Layout::default().perm_default, "ask");
         assert_eq!(normalize_perm_default("unknown"), "ask");
+        assert_eq!(normalize_cli_updates("unknown"), "remind");
         assert!(!Layout { coord_approve: true, ..Layout::default() }.normalized().coord_approve);
+        let l = Layout {
+            perm_default: "ask".into(),
+            agent_perms: [
+                ("claude".into(), "yolo".into()),
+                ("codex".into(), "root".into()),
+            ]
+            .into(),
+            agent_cli_updates: "auto".into(),
+            prompt_cache_timer: true,
+            auto_switch_accounts: true,
+            ..Layout::default()
+        }
+        .normalized();
+        assert_eq!(l.perm_for("claude"), "yolo");
+        assert_eq!(l.perm_for("codex"), "ask");
+        assert_eq!(l.agent_cli_updates, "auto");
+        assert!(l.prompt_cache_timer);
+        assert!(l.auto_switch_accounts);
     }
 
     #[test]

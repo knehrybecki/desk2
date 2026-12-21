@@ -11,10 +11,9 @@ export function agentBadge(id: string, name = id): { letter: string; hue: number
   return { letter, hue: hash % 360 };
 }
 
-/** Installed agents first (catalog order kept inside each group); the plain shell is not an agent. */
+/** Available (installed) agents in catalog order; the plain shell is not an agent. */
 export function launchableAgents(agents: readonly AgentInfo[]): AgentInfo[] {
-  const rows = agents.filter((a) => a.id !== "shell");
-  return [...rows.filter((a) => a.installed), ...rows.filter((a) => !a.installed)];
+  return agents.filter((a) => a.id !== "shell" && a.installed);
 }
 
 /** Agents Auto routing may choose from: installed ones only. */

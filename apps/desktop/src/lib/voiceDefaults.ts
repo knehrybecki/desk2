@@ -9,6 +9,7 @@ export type ClickGrounderMode = "hybrid" | "ax" | "subscription";
 export type ClickApprovalMode = "ask" | "safe" | "dry-run";
 export type TtsOutputMode = "auto" | "piper" | "reverb" | "off";
 export type VoicePresetId = "hybrid" | "local" | "subscription" | "custom";
+export type DictationProvider = "claude" | "antigravity" | "codex" | "local";
 
 export const VOICE_AGENT_STORAGE_KEY = "desk2.voice.cliAgent";
 export const CLICK_MODEL_STORAGE_KEY = "desk2.voice.clickModel";
@@ -16,7 +17,45 @@ export const MIC_MODE_STORAGE_KEY = "desk2.voice.micMode";
 export const CLICK_GROUNDER_STORAGE_KEY = "desk2.voice.clickGrounder";
 export const CLICK_APPROVAL_STORAGE_KEY = "desk2.voice.clickApproval";
 export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
+export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
+export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
 export const VOICE_DEFAULTS_EVENT = "desk2:voice-defaults-changed";
+
+export const DICTATION_PROVIDER_OPTIONS: readonly {
+  id: DictationProvider;
+  label: string;
+  agentId: string;
+  hint: string;
+  requiresAnyAgent?: readonly string[];
+}[] = [
+  {
+    id: "claude",
+    label: "Claude (natywne /voice)",
+    agentId: "claude",
+    hint: "Natywne dyktowanie Claude Code z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
+    requiresAnyAgent: ["claude"],
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity (natywne /voice dictate)",
+    agentId: "antigravity",
+    hint: "Natywne dyktowanie Antigravity CLI z Twojej subskrypcji Google (bez naszego czyszczenia, bez API)",
+    requiresAnyAgent: ["agy", "antigravity", "gemini"],
+  },
+  {
+    id: "codex",
+    label: "Codex (natywne dyktowanie)",
+    agentId: "codex",
+    hint: "Natywne dyktowanie Codex / ChatGPT z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
+    requiresAnyAgent: ["codex"],
+  },
+  {
+    id: "local",
+    label: "Lokalny (Whisper Turbo PL)",
+    agentId: "local",
+    hint: "Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu (zero chmury, bez czyszczenia AI)",
+  },
+];
 
 export interface VoicePipelineConfig {
   micMode: MicTriggerMode;
@@ -30,7 +69,7 @@ export interface VoicePipelineConfig {
 export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: string; hint: string }[] = [
   { id: "gemini", label: "Antigravity", hint: "Natywny głos Google Live (subskrypcja, bez API)" },
   { id: "codex", label: "Codex", hint: "Natywny głos ChatGPT Voice (subskrypcja, bez API)" },
-  { id: "claude", label: "Claude", hint: "Claude CLI w tle + szybki Piper PL (subskrypcja)" },
+  { id: "claude", label: "Claude", hint: "Natywny głos Claude Code (/voice, subskrypcja, bez Whispera i bez API)" },
   { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
 ];
 
@@ -43,8 +82,8 @@ export const CLICK_MODEL_OPTIONS: readonly { idx: number; label: string; fullNam
 ];
 
 export const MIC_MODE_OPTIONS: readonly { id: MicTriggerMode; label: string; hint: string }[] = [
-  { id: "ptt", label: "Klik / Push-to-Talk", hint: "Najlepsze do polskiego — kliknij lub przytrzymaj mikrofon (zero echa)" },
-  { id: "live", label: "Ciągły Live", hint: "Rozmowa bez klikania — najlepiej działa z Antigravity i Codex" },
+  { id: "live", label: "Ciągły (bez klikania)", hint: "Słucha cały czas jak Freefall / OpenSky — mówisz kiedy chcesz" },
+  { id: "ptt", label: "Klik / Push-to-Talk", hint: "Mikrofon aktywny tylko po kliknięciu lub przytrzymaniu kuli" },
 ];
 
 export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: string; hint: string }[] = [
@@ -77,9 +116,9 @@ export const VOICE_PRESETS: readonly {
     id: "hybrid",
     label: "Hybryda",
     badge: "Zalecane",
-    desc: "Rozmowa przez Antigravity (subskrypcja), klikanie AX + Lokalny 2B, mikrofon Push-to-Talk.",
+    desc: "Ciągły nasłuch bez klikania + Antigravity (subskrypcja) + klikanie AX i Lokalny 2B.",
     config: {
-      micMode: "ptt",
+      micMode: "live",
       voiceAgent: "gemini",
       clickModelIdx: 4,
       clickGrounder: "hybrid",
@@ -91,9 +130,9 @@ export const VOICE_PRESETS: readonly {
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: "Whisper Turbo PL + Serwer Desk 2B + AX/2B + Reverb-TTS. Zero chmury i zero API.",
+    desc: "Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + Reverb-TTS. Zero chmury i API.",
     config: {
-      micMode: "ptt",
+      micMode: "live",
       voiceAgent: "local",
       clickModelIdx: 4,
       clickGrounder: "hybrid",
@@ -159,7 +198,7 @@ export function setDefaultClickModelIdx(idx: number): void {
 }
 
 export function getMicTriggerMode(): MicTriggerMode {
-  return readStorage(MIC_MODE_STORAGE_KEY) === "live" ? "live" : "ptt";
+  return readStorage(MIC_MODE_STORAGE_KEY) === "ptt" ? "ptt" : "live";
 }
 
 export function setMicTriggerMode(mode: MicTriggerMode): void {
@@ -191,6 +230,23 @@ export function getTtsOutputMode(): TtsOutputMode {
 
 export function setTtsOutputMode(mode: TtsOutputMode): void {
   writeStorage(TTS_MODE_STORAGE_KEY, mode);
+}
+
+export function getGlobalDictationEnabled(): boolean {
+  return readStorage(GLOBAL_DICTATION_STORAGE_KEY) !== "0";
+}
+
+export function setGlobalDictationEnabled(enabled: boolean): void {
+  writeStorage(GLOBAL_DICTATION_STORAGE_KEY, enabled ? "1" : "0");
+}
+
+export function getDictationProvider(): DictationProvider {
+  const raw = readStorage(DICTATION_PROVIDER_STORAGE_KEY);
+  return raw === "claude" || raw === "antigravity" || raw === "codex" || raw === "local" ? raw : "local";
+}
+
+export function setDictationProvider(provider: DictationProvider): void {
+  writeStorage(DICTATION_PROVIDER_STORAGE_KEY, provider);
 }
 
 export function resolveTtsEngineForAgent(agent: string): "reverb" | "piper" | null {
@@ -246,9 +302,15 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
 
 export function useVoiceDefaults() {
   const [config, setConfig] = useState<VoicePipelineConfig>(getVoicePipelineConfig);
+  const [globalDictation, setGlobalDictationState] = useState<boolean>(getGlobalDictationEnabled);
+  const [dictationProvider, setDictationProviderState] = useState<DictationProvider>(getDictationProvider);
 
   useEffect(() => {
-    const sync = () => setConfig(getVoicePipelineConfig());
+    const sync = () => {
+      setConfig(getVoicePipelineConfig());
+      setGlobalDictationState(getGlobalDictationEnabled());
+      setDictationProviderState(getDictationProvider());
+    };
     window.addEventListener(VOICE_DEFAULTS_EVENT, sync);
     window.addEventListener("storage", sync);
     return () => {
@@ -259,6 +321,8 @@ export function useVoiceDefaults() {
 
   return {
     ...config,
+    globalDictation,
+    dictationProvider,
     preset: detectVoicePreset(config),
     applyPreset: (id: Exclude<VoicePresetId, "custom">) => {
       applyVoicePreset(id);
@@ -287,6 +351,14 @@ export function useVoiceDefaults() {
     setTtsMode: (next: TtsOutputMode) => {
       setTtsOutputMode(next);
       setConfig(getVoicePipelineConfig());
+    },
+    setGlobalDictation: (next: boolean) => {
+      setGlobalDictationEnabled(next);
+      setGlobalDictationState(next);
+    },
+    setDictationProvider: (next: DictationProvider) => {
+      setDictationProvider(next);
+      setDictationProviderState(next);
     },
   };
 }

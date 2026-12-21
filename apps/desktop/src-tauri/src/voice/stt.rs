@@ -121,10 +121,17 @@ impl Stt {
                                 if let Some((kind, engine)) = &mut recognizer
                                     && !job.stale()
                                 {
-                                    // Whisper Small is much heavier than Parakeet; skipping
-                                    // mid-utterance partials keeps the single STT thread free
-                                    // so final Polish turns transcribe immediately.
-                                    if job.partial && matches!(*kind, ActiveSttKind::WhisperTurbo | ActiveSttKind::WhisperSmall) {
+                                    // Skip mid-utterance partials on CPU-heavy WhisperSmall and
+                                    // non-dictation WhisperTurbo calls; for interactive dictation
+                                    // (`Chat`/`Hold`) stream live words into the input box.
+                                    let is_dictation = matches!(
+                                        job.session.owner,
+                                        Some(MicOwner::Chat | MicOwner::Hold)
+                                    );
+                                    if job.partial
+                                        && (*kind == ActiveSttKind::WhisperSmall
+                                            || (*kind == ActiveSttKind::WhisperTurbo && !is_dictation))
+                                    {
                                         pending.store(false, Ordering::Release);
                                         continue;
                                     }
@@ -133,7 +140,7 @@ impl Stt {
                                     if !job.stale() && !silence(text) {
                                         let ms = job.samples.len() as u64 * 1000 / RATE as u64;
                                         publish_session(&job.app, &job.session, text, job.partial, ms);
-                                        if !job.partial {
+                                        if !job.partial && !is_dictation {
                                             for command in
                                                 text.split_sentence_bounds().filter_map(agent_text)
                                             {
@@ -469,7 +476,11 @@ fn publish<R: tauri::Runtime>(
     // The main webview owns agent selection and permissions. Only this
     // separate event is an agent request. A transcript alone is dictation.
     // A single VAD segment may contain several unrelated sentences.
-    if owner == Some(super::MicOwner::Chat) { return; }
+    // Pure dictation (chat mic or global Fn / ⌥⇧D hold) NEVER triggers wake/agent commands
+    // or voice replies — it only transcribes text for the user.
+    if matches!(owner, Some(super::MicOwner::Chat | super::MicOwner::Hold)) {
+        return;
+    }
     for text in text.split_sentence_bounds().filter_map(agent_text) {
         if super::transcription::parse_voice_command(text).is_some() {
             // Transcription control commands are handled by the dictation worker.

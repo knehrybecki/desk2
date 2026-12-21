@@ -34,5 +34,6 @@ export function windowThemeById(id: string | undefined | null): WindowTheme {
 export function applyWindowTheme(id: string, root: HTMLElement = document.documentElement): void {
   const t = windowThemeById(id);
   root.dataset.theme = t.id;
+  root.dataset.themeMode = t.dark ? "dark" : "light";
   root.style.colorScheme = t.dark ? "dark" : "light";
 }

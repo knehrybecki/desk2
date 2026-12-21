@@ -402,7 +402,7 @@ impl Running {
                 )
             ));
         }
-        let mut running = Self::start(browser.clone(), profile, profile_folder, Some(port))?;
+        let mut running = Self::start_headless(browser.clone(), profile, profile_folder, port)?;
         let pid = running.child.id();
         let ws = running
             .debugger

@@ -1,7 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, MousePointerClick, Send, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  FlaskConical,
+  Lock,
+  Mic,
+  MicOff,
+  MousePointerClick,
+  OctagonX,
+  RefreshCw,
+  Send,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import type { ChatEvent } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { cleanForSpeech } from "@/lib/callModel";
@@ -11,6 +27,8 @@ import {
   getClickApprovalMode,
   getClickGrounderMode,
   getDefaultVoiceAgent,
+  getDictationProvider,
+  getMicTriggerMode,
   resolveTtsEngineForAgent,
   setDefaultVoiceAgent,
   VOICE_DEFAULTS_EVENT,
@@ -18,7 +36,6 @@ import {
 import {
   isRateLimitError,
   selectBestAvailableAgent,
-  type AvailableAgentPick,
 } from "@/lib/pickAvailableAgent";
 import "@/styles/freefall.css";
 
@@ -47,35 +64,47 @@ interface FreefallModelPick {
 }
 
 const FREEFALL_MODELS: FreefallModelPick[] = [
-  { agent: "local", model: null, accountId: null, label: "Lokalny (Desk)", usedPercent: 0 },
+  { agent: "local", model: null, accountId: null, label: "Lokalny", usedPercent: 0 },
   { agent: "codex", model: "gpt-6.2-sol", accountId: null, label: "Codex", usedPercent: 0 },
   { agent: "claude", model: null, accountId: null, label: "Claude", usedPercent: 0 },
-  { agent: "gemini", model: null, accountId: null, label: "Gemini", usedPercent: 0 },
+  { agent: "gemini", model: null, accountId: null, label: "Antigravity", usedPercent: 0 },
 ];
 
 function preferredVoiceAgent(): "local" | "claude" | "codex" | "gemini" {
   return getDefaultVoiceAgent();
 }
 
+type FreefallMode = "drive" | "guide" | "dry-run";
+
 export function FreefallView() {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState<FreefallMsg[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [listening, setListening] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [liveCaption, setLiveCaption] = useState<string>("");
+  const [mode, setMode] = useState<FreefallMode>("drive");
+  const [privateMode, setPrivateMode] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(true);
   const screenVision = true;
-  const speakReplies = true;
   const [picked, setPicked] = useState<FreefallModelPick>(() => {
     const pref = preferredVoiceAgent();
-    return FREEFALL_MODELS.find((m) => m.agent === pref) ?? FREEFALL_MODELS[1];
+    return FREEFALL_MODELS.find((m) => m.agent === pref) ?? FREEFALL_MODELS[3];
   });
-  const [contextLabel, setContextLabel] = useState<string>("Ekran gotowy");
+  const [contextLabel, setContextLabel] = useState<string>("");
   const [pendingAction, setPendingAction] = useState<PendingClickAction | null>(null);
+
+  const modeRef = useRef<FreefallMode>(mode);
+  modeRef.current = mode;
+  const privateModeRef = useRef(privateMode);
+  privateModeRef.current = privateMode;
+  const lastEscAtRef = useRef(0);
+
   const pendingActionRef = useRef<PendingClickAction | null>(null);
   pendingActionRef.current = pendingAction;
-  const orbDownAtRef = useRef<number>(0);
-  const setLastShot = (_shot: unknown) => {};
-
   const pickedRef = useRef<FreefallModelPick>(picked);
   pickedRef.current = picked;
   const messagesRef = useRef<FreefallMsg[]>(messages);
@@ -90,10 +119,18 @@ export function FreefallView() {
   busyRef.current = busy;
   const listeningRef = useRef(false);
   listeningRef.current = listening;
+  const mutedRef = useRef(false);
+  mutedRef.current = muted;
+  const speakingRef = useRef(false);
+  speakingRef.current = speaking;
+  const visibleRef = useRef(true);
+  const ownedMicRef = useRef(false);
+  const ownCaptureIdRef = useRef<number | null>(null);
+  const awaitingFinalUntilRef = useRef(0);
   const lastVoiceRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
   const lastStartVoiceAtRef = useRef(0);
+  const nativePartialCommitTimerRef = useRef<number | null>(null);
   const lastSpokenRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
-  const speakingRef = useRef(false);
   const replyAccRef = useRef("");
   const speakRepliesRef = useRef(speakReplies);
   speakRepliesRef.current = speakReplies;
@@ -105,22 +142,27 @@ export function FreefallView() {
     return () => document.documentElement.classList.remove("is-freefall");
   }, []);
 
-  // Dynamically resize the floating macOS window so it stays sleek and compact until replying.
+  // Freefall floating pill resizing (includes top mode bar):
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const height = messages.length > 0 ? 390 : pendingAction ? 148 : 86;
+    const height = expanded && messages.length > 0
+      ? 380
+      : pendingAction
+        ? 166
+        : liveCaption || messages.length > 0
+          ? 142
+          : 108;
     void api.freefallResize(height).catch(() => {});
-  }, [messages.length, pendingAction]);
+  }, [expanded, messages.length, pendingAction, liveCaption]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [messages]);
+  }, [messages, expanded]);
 
   const pickBestWithQuota = useCallback(async (exclude?: ReadonlySet<string>): Promise<FreefallModelPick> => {
     if (!isTauriRuntime()) return FREEFALL_MODELS[0];
     const pref = preferredVoiceAgent();
     const blocked = exclude ?? exhaustedRef.current;
-    // Strictly honour the user's chosen voice provider unless it was just rate-limited.
     if (!blocked.has(pref) && !blocked.has(`${pref}:`)) {
       const exact = FREEFALL_MODELS.find((m) => m.agent === pref);
       if (exact) {
@@ -155,7 +197,7 @@ export function FreefallView() {
       const label = [ax.app, ax.window].filter(Boolean).join(" — ");
       if (label) setContextLabel(label);
     } catch {
-      // Accessibility optional; fallback to screen capture label when sending.
+      // Accessibility optional.
     }
   }, []);
 
@@ -213,30 +255,59 @@ export function FreefallView() {
     pickedRef.current = next;
   };
 
-  const startVoice = useCallback(async (delayMs = 0) => {
+  /** Start continuous hands-free microphone capture (stays open across turns!). */
+  const startContinuousMic = useCallback(async (force = false) => {
+    if (!force && (mutedRef.current || listeningRef.current)) return;
     const now = Date.now();
-    if (now - lastStartVoiceAtRef.current < 450) return;
+    if (!force && now - lastStartVoiceAtRef.current < 350) return;
     lastStartVoiceAtRef.current = now;
-    if (delayMs > 0) {
-      listeningRef.current = true;
-      setListening(true);
-      await new Promise((r) => window.setTimeout(r, delayMs));
-      if (!listeningRef.current) return;
-    }
     try {
-      await api.voiceSpeakStop().catch(() => {});
+      mutedRef.current = false;
+      setMuted(false);
+      ownedMicRef.current = true;
+      ownCaptureIdRef.current = null;
       listeningRef.current = true;
       setListening(true);
-      await api.voiceStart({ language: "pl-PL", owner: "chat" });
+      await api.voiceStart({ language: "pl-PL", owner: "chat", provider: getDictationProvider() });
     } catch (e) {
+      ownedMicRef.current = false;
+      ownCaptureIdRef.current = null;
       listeningRef.current = false;
       setListening(false);
+      setLiveCaption(String(e));
       setMessages((prev) => [...prev, { role: "err", text: String(e) }]);
     }
   }, []);
 
-  const startVoiceRef = useRef(startVoice);
-  startVoiceRef.current = startVoice;
+  const startContinuousMicRef = useRef(startContinuousMic);
+  startContinuousMicRef.current = startContinuousMic;
+
+  const stopMic = useCallback(async (keepAwaitingFinal = false) => {
+    if (nativePartialCommitTimerRef.current !== null) {
+      window.clearTimeout(nativePartialCommitTimerRef.current);
+      nativePartialCommitTimerRef.current = null;
+    }
+    if (keepAwaitingFinal) {
+      awaitingFinalUntilRef.current = Date.now() + 4500;
+    } else {
+      awaitingFinalUntilRef.current = 0;
+      ownedMicRef.current = false;
+      ownCaptureIdRef.current = null;
+    }
+    listeningRef.current = false;
+    setListening(false);
+    await api.voiceStop().catch(() => {});
+  }, []);
+
+  const toggleMute = async () => {
+    if (mutedRef.current || !listeningRef.current) {
+      await startContinuousMic(true);
+      return;
+    }
+    mutedRef.current = true;
+    setMuted(true);
+    await stopMic(false);
+  };
 
   const speakFreefall = useCallback((text: string) => {
     const spoken = cleanForSpeech(text);
@@ -260,11 +331,13 @@ export function FreefallView() {
         }
         const msg =
           act.action === "type"
-            ? `Wpisano tekst w „${act.label}”.`
+            ? `Wpisano w „${act.label}”.`
             : `Kliknięto „${act.label}”${act.app ? ` (${act.app})` : ""}.`;
+        setLiveCaption(msg);
         setMessages((prev) => [...prev, { role: "a", text: msg }]);
         speakFreefall(msg);
       } catch (e) {
+        setLiveCaption(String(e));
         setMessages((prev) => [...prev, { role: "err", text: String(e) }]);
       }
     },
@@ -277,16 +350,19 @@ export function FreefallView() {
         try {
           const opened = await api.screenOpenApp(directive.app);
           const msg = `Otwieram ${opened}.`;
+          setLiveCaption(msg);
           setMessages((prev) => [...prev, { role: "a", text: msg }]);
           speakFreefall(msg);
           return true;
         } catch (e) {
+          setLiveCaption(String(e));
           setMessages((prev) => [...prev, { role: "err", text: String(e) }]);
           return true;
         }
       }
       if (directive.action === "click" || directive.action === "type") {
         const approval = getClickApprovalMode();
+        const curMode = modeRef.current;
         const grounder = getClickGrounderMode();
         let hit: Awaited<ReturnType<typeof api.screenGroundTarget>> = null;
         if (directive.target) {
@@ -299,8 +375,7 @@ export function FreefallView() {
         if (directive.action === "click" && !hit) {
           return false;
         }
-        if (hit) {
-          // Point the cursor at the target so the user sees exactly what Desk proposes.
+        if (hit && curMode !== "dry-run") {
           void api.screenMove(hit.x, hit.y).catch(() => {});
         }
         const proposed: PendingClickAction = {
@@ -313,10 +388,20 @@ export function FreefallView() {
           source: hit?.source,
           ms: hit?.ms,
         };
-        if (approval === "dry-run") {
-          const msg = `Podgląd (bez klikania): wskazałem „${proposed.label}”${proposed.source ? ` (${proposed.source}, ${proposed.ms ?? 0} ms)` : ""}.`;
+        if (curMode === "dry-run" || approval === "dry-run") {
+          const coords = hit ? ` @ (${hit.x}, ${hit.y})` : "";
+          const msg = `Symulacja: „${proposed.label}”${coords}${proposed.source ? ` (${proposed.source}, ${proposed.ms ?? 0} ms)` : ""}.`;
+          setLiveCaption(msg);
           setMessages((prev) => [...prev, { role: "a", text: msg }]);
           speakFreefall(msg);
+          return true;
+        }
+        if (curMode === "guide") {
+          const guideMsg = `Wskazuję „${proposed.label}”${proposed.app ? ` w ${proposed.app}` : ""} (tryb Prowadź — bez klikania).`;
+          setPendingAction(proposed);
+          setLiveCaption(guideMsg);
+          setMessages((prev) => [...prev, { role: "a", text: guideMsg }]);
+          speakFreefall(guideMsg);
           return true;
         }
         if (approval === "safe" && proposed.action === "click") {
@@ -326,10 +411,11 @@ export function FreefallView() {
         setPendingAction(proposed);
         const promptMsg =
           proposed.action === "type"
-            ? `Wskazałem „${proposed.label}”. Wpisać tekst? (Enter = tak, Esc = nie)`
-            : `Wskazałem „${proposed.label}”${proposed.app ? ` w ${proposed.app}` : ""}. Kliknąć? (Enter = tak, Esc = nie)`;
+            ? `Wpisać w „${proposed.label}”? Powiedz „tak” lub Enter.`
+            : `Kliknąć „${proposed.label}”${proposed.app ? ` (${proposed.app})` : ""}? Powiedz „tak” lub Enter.`;
+        setLiveCaption(promptMsg);
         setMessages((prev) => [...prev, { role: "a", text: promptMsg }]);
-        speakFreefall(proposed.action === "type" ? `Wpisać tekst w ${proposed.label}?` : `Kliknąć ${proposed.label}?`);
+        speakFreefall(proposed.action === "type" ? `Wpisać w ${proposed.label}?` : `Kliknąć ${proposed.label}?`);
         return true;
       }
       return false;
@@ -344,7 +430,6 @@ export function FreefallView() {
     async (raw: string, isRetry = false) => {
       const text = raw.trim();
       if (!text || (busyRef.current && !isRetry)) return;
-      // Voice confirmation when a click/type proposal is waiting!
       if (!isRetry && pendingActionRef.current) {
         const lower = text.toLocaleLowerCase("pl").replace(/[.!?]+$/u, "");
         if (["tak", "kliknij", "ok", "dawaj", "zrób to", "potwierdź", "potwierdz", "jasne", "wpisz"].includes(lower)) {
@@ -355,21 +440,22 @@ export function FreefallView() {
         if (["nie", "anuluj", "odrzuć", "odrzuc", "stop"].includes(lower)) {
           setInput("");
           setPendingAction(null);
+          setLiveCaption("Anulowano.");
           setMessages((prev) => [...prev, { role: "a", text: "Anulowano akcję." }]);
           return;
         }
       }
-      // OpenSky-style 0 ms deterministic Polish fast path (zero LLM round-trip!).
       if (!isRetry) {
         const fast = parseFastPolishCommand(text);
         if (fast) {
           setInput("");
           if (fast.kind === "stop") {
             setPendingAction(null);
+            setLiveCaption("Zatrzymano.");
             void api.voiceSpeakStop().catch(() => {});
-            void api.voiceStop().catch(() => {});
             return;
           }
+          setLiveCaption(`Ty: ${text}`);
           setMessages((prev) => [...prev, { role: "u", text }]);
           const handled = await proposeScreenAction(
             fast.kind === "open_app"
@@ -379,13 +465,13 @@ export function FreefallView() {
                 : { action: "type", target: fast.target, text: fast.text },
           );
           if (handled) return;
-          // If AX/2B couldn't ground the target directly, fall through to the Planner with full vision!
         }
       }
       lastUserPromptRef.current = text;
       busyRef.current = true;
       setInput("");
       setBusy(true);
+      setLiveCaption(`Ty: ${text}`);
       replyAccRef.current = "";
       const priorHistory = messagesRef.current
         .filter((m) => m.role === "u" || m.role === "a")
@@ -400,7 +486,6 @@ export function FreefallView() {
         if (screenVision && isTauriRuntime()) {
           try {
             const cap = await api.screenCapture();
-            setLastShot(cap);
             if (cap.path) attachments.push(cap.path);
             const capLabel = [cap.targetApp, cap.targetWindow].filter(Boolean).join(" — ");
             if (capLabel) {
@@ -408,7 +493,7 @@ export function FreefallView() {
               setContextLabel(capLabel);
             }
           } catch {
-            // Proceed without image if Screen Recording isn't enabled yet.
+            // Proceed voice-only if Screen Recording isn't enabled yet.
           }
         }
         if (pickedRef.current.agent === "local" || id === "freefall-local") {
@@ -418,6 +503,7 @@ export function FreefallView() {
           if (reply) {
             const { cleanText, actions } = extractPlannerActions(reply);
             if (cleanText) {
+              setLiveCaption(cleanText);
               setMessages((prev) => [...prev, { role: "a", text: cleanText }]);
               speakFreefall(cleanText);
             }
@@ -427,11 +513,19 @@ export function FreefallView() {
           }
           return;
         }
-        const wire = `[Desk Freefall — pływający asystent nad systemem${ctx ? ` · aktywne okno: ${ctx}` : ""}. Odpowiadaj krótko i konkretnie po polsku. Jeśli użytkownik prosi o kliknięcie, otwarcie aplikacji lub wpisanie tekstu, dopisz na samym końcu jedną linię: [AKCJA: click {"target":"<nazwa>"}] lub [AKCJA: type {"target":"<pole>","text":"<tekst>"}] lub [AKCJA: open_app {"app":"<nazwa>"}].]\n${text}`;
+        const modeNote =
+          modeRef.current === "guide"
+            ? " Tryb Prowadź: tylko wyjaśniaj i wskazuj elementy, nie klikaj sam."
+            : modeRef.current === "dry-run"
+              ? " Tryb Symulacja: opisz planowane kliknięcia bez wykonywania."
+              : " Tryb Steruj: wykonuj polecenia na ekranie.";
+        const privNote = privateModeRef.current ? " Tryb prywatny: analizuj wyłącznie aktywne okno." : "";
+        const wire = `[Desk Freefall — pływający asystent głosowy nad systemem${ctx ? ` · aktywne okno: ${ctx}` : ""}.${modeNote}${privNote} Odpowiadaj bardzo krótko i naturalnie po polsku (1–2 zdania). Gdy użytkownik prosi o kliknięcie, otwarcie aplikacji lub wpisanie tekstu, dopisz na końcu jedną linię: [AKCJA: click {"target":"<nazwa>"}] lub [AKCJA: type {"target":"<pole>","text":"<tekst>"}] lub [AKCJA: open_app {"app":"<nazwa>"}].]\n${text}`;
         await api.chatSend(id, wire, attachments);
       } catch (e) {
         busyRef.current = false;
         setBusy(false);
+        setLiveCaption(String(e));
         setMessages((prev) => [...prev, { role: "err", text: String(e) }]);
       }
     },
@@ -441,7 +535,7 @@ export function FreefallView() {
   const sendPromptRef = useRef(sendPrompt);
   sendPromptRef.current = sendPrompt;
 
-  // Register Tauri listeners ONCE on mount (zero duplicate listeners!).
+  // Register listeners ONCE on mount; keep continuous hands-free mic alive!
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let alive = true;
@@ -454,6 +548,8 @@ export function FreefallView() {
         if (!chatIdRef.current || ev.chatId !== chatIdRef.current) return;
         if (ev.type === "text_delta" && ev.text) {
           replyAccRef.current += ev.text;
+          const preview = extractPlannerActions(replyAccRef.current).cleanText;
+          if (preview) setLiveCaption(preview);
           setMessages((prev) => {
             const last = prev[prev.length - 1];
             if (last?.role === "a") {
@@ -465,6 +561,7 @@ export function FreefallView() {
           busyRef.current = false;
           setBusy(false);
           const { cleanText, actions } = extractPlannerActions(replyAccRef.current);
+          if (cleanText) setLiveCaption(cleanText);
           if (actions.length > 0) {
             setMessages((prev) => {
               const last = prev[prev.length - 1];
@@ -477,30 +574,22 @@ export function FreefallView() {
               void proposeScreenActionRef.current(act);
             }
           }
-          const spoken = cleanForSpeech(cleanText);
-          const engine = resolveTtsEngineForAgent(pickedRef.current.agent);
-          if (speakRepliesRef.current && spoken && engine) {
-            lastSpokenRef.current = { text: spoken, at: Date.now() };
-            void api.voiceSpeak(spoken, engine).catch(() => {});
-          }
+          speakFreefall(cleanText);
         } else if (ev.type === "error") {
-          // Automatic failover when the chosen model/account hits its usage limit!
           if (isRateLimitError(ev.message) && lastUserPromptRef.current && exhaustedRef.current.size < 4) {
             const failed = pickedRef.current;
             exhaustedRef.current.add(`${failed.agent}:${failed.accountId ?? ""}`);
             manualModelRef.current = false;
             resetChat();
             void pickBestWithQuota(exhaustedRef.current).then((next) => {
-              setMessages((prev) => [
-                ...prev,
-                { role: "a", text: `Limit w ${failed.label} — przełączam na ${next.label}…` },
-              ]);
+              setLiveCaption(`Limit w ${failed.label} — przełączam na ${next.label}…`);
               void sendPromptRef.current(lastUserPromptRef.current, true);
             });
             return;
           }
           busyRef.current = false;
           setBusy(false);
+          setLiveCaption(ev.message);
           setMessages((prev) => [...prev, { role: "err", text: ev.message }]);
         }
       }),
@@ -513,30 +602,103 @@ export function FreefallView() {
     );
 
     track(
+      api.onVoicePartial((ev) => {
+        if (!visibleRef.current || !ownedMicRef.current) return;
+        if (ev.owner && ev.owner !== "chat") return;
+        if (ownCaptureIdRef.current !== null && ev.captureId !== undefined && ev.captureId !== ownCaptureIdRef.current) return;
+        if (speakingRef.current || busyRef.current) return;
+        const t = ev.text.trim();
+        if (t) {
+          setLiveCaption(`Słyszę: ${t}`);
+          // For native subscription dictation (Claude / Antigravity / Codex), auto-commit
+          // after a 1.5s speech pause so hands-free Freefall works smoothly without Whisper.
+          if (getDictationProvider() !== "local" && getMicTriggerMode() === "live") {
+            if (nativePartialCommitTimerRef.current !== null) {
+              window.clearTimeout(nativePartialCommitTimerRef.current);
+            }
+            nativePartialCommitTimerRef.current = window.setTimeout(() => {
+              nativePartialCommitTimerRef.current = null;
+              if (visibleRef.current && ownedMicRef.current && listeningRef.current && !busyRef.current) {
+                void stopMic(true);
+              }
+            }, 1500);
+          }
+        }
+      }),
+    );
+
+    track(
       api.onVoiceState((ev) => {
-        if (ev.owner === "chat") {
-          listeningRef.current = Boolean(ev.listening);
-          setListening(Boolean(ev.listening));
+        if (!visibleRef.current || !ownedMicRef.current) return;
+        if (ev.owner !== "chat") return;
+        if (ev.listening) {
+          if (ev.captureId !== undefined) {
+            if (ownCaptureIdRef.current === null) {
+              ownCaptureIdRef.current = ev.captureId;
+            } else if (ownCaptureIdRef.current !== ev.captureId) {
+              // Another chat dictation session took ownership of the mic — yield cleanly.
+              ownedMicRef.current = false;
+              ownCaptureIdRef.current = null;
+              listeningRef.current = false;
+              setListening(false);
+              return;
+            }
+          }
+          listeningRef.current = true;
+          setListening(true);
+        } else if (
+          ownCaptureIdRef.current === null ||
+          ev.captureId === undefined ||
+          ev.captureId === ownCaptureIdRef.current
+        ) {
+          listeningRef.current = false;
+          setListening(false);
         }
       }),
     );
 
     track(
       api.onVoiceSpeaking((ev) => {
-        speakingRef.current = ev.state === "start";
-        if (ev.state === "end") {
+        if (!visibleRef.current) return;
+        const isStart = ev.state === "start";
+        speakingRef.current = isStart;
+        setSpeaking(isStart);
+        if (!isStart) {
           lastSpokenRef.current = { text: lastSpokenRef.current.text, at: Date.now() };
+          // Only resume Freefall continuous mic when Freefall itself is open & owns the mic!
+          if (visibleRef.current && ownedMicRef.current && !mutedRef.current && getMicTriggerMode() === "live" && !listeningRef.current) {
+            void startContinuousMicRef.current(true);
+          }
+        }
+      }),
+    );
+
+    track(
+      api.onVoiceError((ev) => {
+        if (!visibleRef.current || !ownedMicRef.current) return;
+        if (ev.owner && ev.owner !== "chat") return;
+        ownedMicRef.current = false;
+        ownCaptureIdRef.current = null;
+        listeningRef.current = false;
+        setListening(false);
+        awaitingFinalUntilRef.current = 0;
+        if (ev.message) {
+          setLiveCaption(ev.message);
+          setMessages((prev) => [...prev, { role: "err", text: ev.message }]);
         }
       }),
     );
 
     track(
       api.onVoiceFinal((ev) => {
-        if (!listeningRef.current || speakingRef.current) return;
+        if (!visibleRef.current || !ownedMicRef.current) return;
+        const now = Date.now();
+        const awaiting = awaitingFinalUntilRef.current > now;
+        if ((!listeningRef.current && !awaiting) || speakingRef.current) return;
         if (ev.owner && ev.owner !== "chat") return;
+        if (ownCaptureIdRef.current !== null && ev.captureId !== undefined && ev.captureId !== ownCaptureIdRef.current) return;
         const text = ev.text.trim();
         if (!text) return;
-        const now = Date.now();
         if (isLikelySelfEcho(text, lastSpokenRef.current.text, now - lastSpokenRef.current.at)) {
           return;
         }
@@ -544,9 +706,15 @@ export function FreefallView() {
           return;
         }
         lastVoiceRef.current = { text, at: now };
-        listeningRef.current = false;
-        setListening(false);
-        void api.voiceStop().catch(() => {});
+        awaitingFinalUntilRef.current = 0;
+        // CRITICAL: in continuous hands-free mode with local VAD, keep listening seamlessly;
+        // with native subscription dictation, the capture already finalized on commit and will
+        // resume automatically once the reply finishes speaking (or if TTS is off).
+        if (getMicTriggerMode() === "ptt") {
+          listeningRef.current = false;
+          setListening(false);
+          void api.voiceStop().catch(() => {});
+        }
         void sendPromptRef.current(text);
       }),
     );
@@ -568,14 +736,27 @@ export function FreefallView() {
 
     track(
       listen<{ prompt?: string | null; autoListen?: boolean }>("freefall://opened", ({ payload }) => {
+        visibleRef.current = true;
         void refreshContext();
         if (!manualModelRef.current) void pickBestWithQuota();
         inputRef.current?.focus();
         if (payload?.prompt) {
           void sendPromptRef.current(payload.prompt);
-        } else if (payload?.autoListen) {
-          void startVoiceRef.current(0);
         }
+        // Always start continuous hands-free listening when Freefall opens!
+        if (payload?.autoListen !== false && getMicTriggerMode() === "live") {
+          void startContinuousMicRef.current(true);
+        }
+      }),
+    );
+
+    track(
+      listen("freefall://closed", () => {
+        visibleRef.current = false;
+        ownedMicRef.current = false;
+        ownCaptureIdRef.current = null;
+        void stopMic(false);
+        void api.voiceSpeakStop().catch(() => {});
       }),
     );
 
@@ -585,11 +766,12 @@ export function FreefallView() {
 
     const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
     const initial = params.get("prompt");
-    const autoListen = params.get("listen") === "1";
     if (initial) {
       void sendPromptRef.current(initial);
-    } else if (autoListen) {
-      void startVoiceRef.current(0);
+    }
+    // Auto-start continuous hands-free listening immediately on launch (zero clicking!).
+    if (getMicTriggerMode() === "live" || params.get("listen") === "1") {
+      void startContinuousMicRef.current(true);
     }
 
     const onDefaultsChanged = () => {
@@ -606,7 +788,7 @@ export function FreefallView() {
       window.removeEventListener("storage", onDefaultsChanged);
       offs.forEach((o) => o());
     };
-  }, [pickBestWithQuota, refreshContext, resetChat]);
+  }, [pickBestWithQuota, refreshContext, resetChat, speakFreefall, stopMic]);
 
   // Enter confirms a pending click proposal; Esc cancels proposal first or hides Freefall.
   useEffect(() => {
@@ -618,45 +800,64 @@ export function FreefallView() {
       }
       if (e.key === "Escape") {
         e.preventDefault();
-        if (pendingActionRef.current) {
+        const now = Date.now();
+        const isDoubleEsc = now - lastEscAtRef.current < 650;
+        lastEscAtRef.current = now;
+        if (isDoubleEsc || busyRef.current || pendingActionRef.current) {
           setPendingAction(null);
+          busyRef.current = false;
+          setBusy(false);
+          if (chatIdRef.current && startedRef.current) {
+            void api.chatInterrupt(chatIdRef.current).catch(() => {});
+          }
+          void api.voiceSpeakStop().catch(() => {});
+          setLiveCaption(isDoubleEsc ? "Zatrzymano awaryjnie (Esc×2)." : "Anulowano.");
+          if (!isDoubleEsc) return;
           return;
         }
-        if (listeningRef.current) {
-          listeningRef.current = false;
-          setListening(false);
-          void api.voiceStop().catch(() => {});
-        }
+        visibleRef.current = false;
+        ownedMicRef.current = false;
+        ownCaptureIdRef.current = null;
+        void stopMic(false);
         void api.voiceSpeakStop().catch(() => {});
         void api.freefallClose().catch(() => {});
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [executePendingAction]);
-
-  const toggleVoice = async () => {
-    if (listeningRef.current) {
-      listeningRef.current = false;
-      setListening(false);
-      await api.voiceStop().catch(() => {});
-      return;
-    }
-    await startVoice(0);
-  };
+  }, [executePendingAction, stopMic]);
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     void sendPrompt(input);
   };
 
-  const orbState = busy ? "thinking" : listening ? "listening" : "idle";
-  const orbScale = listening ? 1 + micLevel * 0.28 : 1;
+  const emergencyStop = () => {
+    setPendingAction(null);
+    busyRef.current = false;
+    setBusy(false);
+    if (chatIdRef.current && startedRef.current) {
+      void api.chatInterrupt(chatIdRef.current).catch(() => {});
+    }
+    void api.voiceSpeakStop().catch(() => {});
+    setLiveCaption("Zatrzymano awaryjnie.");
+  };
+
+  const orbState = muted
+    ? "muted"
+    : busy
+      ? "thinking"
+      : speaking
+        ? "speaking"
+        : listening
+          ? "listening"
+          : "idle";
+  const ringScale = listening && !muted ? 1 + Math.min(0.65, micLevel * 0.75) : 1;
 
   return (
     <div className="ff-root">
-      <div className="ff-card">
-        {messages.length > 0 && (
+      <div className={`ff-shell${expanded ? " is-expanded" : ""}`}>
+        {expanded && messages.length > 0 && (
           <div className="ff-reply-area" ref={logRef} aria-live="polite">
             {messages.map((m, i) => (
               <div
@@ -696,34 +897,109 @@ export function FreefallView() {
           </div>
         )}
 
-        <div className="ff-bar" data-tauri-drag-region>
+        {!expanded && liveCaption && (
+          <div className="ff-caption" aria-live="polite" onClick={() => messages.length > 0 && setExpanded(true)}>
+            <span className="ff-caption-text">{liveCaption}</span>
+          </div>
+        )}
+
+        {/* Freefall control bar: Drive / Guide / Dry-Run / Private / Active App / TTS / Emergency Stop */}
+        <div className="ff-modebar" data-tauri-drag-region>
+          <div className="ff-modes" role="group" aria-label="Tryb Freefall">
+            <button
+              type="button"
+              className={`ff-mode-btn${mode === "drive" ? " is-on" : ""}`}
+              onClick={() => setMode("drive")}
+              title="Steruj — klika i wpisuje na ekranie (z potwierdzeniem lub automatycznie)"
+            >
+              <MousePointerClick size={11} /> Steruj
+            </button>
+            <button
+              type="button"
+              className={`ff-mode-btn${mode === "guide" ? " is-on" : ""}`}
+              onClick={() => setMode("guide")}
+              title="Prowadź — wyjaśnia i wskazuje kursorem bez klikania"
+            >
+              <Eye size={11} /> Prowadź
+            </button>
+            <button
+              type="button"
+              className={`ff-mode-btn${mode === "dry-run" ? " is-on" : ""}`}
+              onClick={() => setMode("dry-run")}
+              title="Symulacja (Dry-Run) — planuje i pokazuje współrzędne bez ruchu myszką"
+            >
+              <FlaskConical size={11} /> Symulacja
+            </button>
+          </div>
+
           <button
             type="button"
-            className="ff-orb"
-            data-state={orbState}
-            style={{ transform: `scale(${orbScale.toFixed(3)})` }}
-            onPointerDown={() => {
-              orbDownAtRef.current = Date.now();
-              if (!listeningRef.current) void startVoice(0);
-            }}
-            onPointerUp={() => {
-              const heldMs = Date.now() - orbDownAtRef.current;
-              // Hold > 350 ms acts as Push-to-Talk (release to send immediately); short tap toggles.
-              if (heldMs >= 350 && listeningRef.current) {
-                listeningRef.current = false;
-                setListening(false);
-                void api.voiceStop().catch(() => {});
-              }
-            }}
-            onClick={() => {
-              const heldMs = Date.now() - orbDownAtRef.current;
-              if (heldMs < 350 && listeningRef.current && Date.now() - lastStartVoiceAtRef.current > 450) {
-                void toggleVoice();
-              }
-            }}
-            title={listening ? "Zwolnij lub kliknij, aby wysłać" : "Kliknij lub przytrzymaj, aby mówić po polsku"}
-            aria-label={listening ? "Zatrzymaj słuchanie" : "Mów po polsku"}
-          />
+            className={`ff-mode-btn ff-priv-btn${privateMode ? " is-on" : ""}`}
+            aria-pressed={privateMode}
+            onClick={() => setPrivateMode((v) => !v)}
+            title="Tryb prywatny — widzi wyłącznie aktywne okno"
+          >
+            <Lock size={10} /> {privateMode ? "Prywatny" : "Ekran"}
+          </button>
+
+          {contextLabel && (
+            <button
+              type="button"
+              className="ff-ctx-chip"
+              onClick={() => void refreshContext()}
+              title={`Aktywne okno: ${contextLabel} (kliknij, aby odświeżyć)`}
+            >
+              <span>{contextLabel.split(" — ")[0]}</span>
+              <RefreshCw size={9} />
+            </button>
+          )}
+
+          <div className="ff-modebar-right">
+            <button
+              type="button"
+              className={`ff-mini-btn${!speakReplies ? " is-muted" : ""}`}
+              onClick={() => {
+                setSpeakReplies((v) => {
+                  if (v) void api.voiceSpeakStop().catch(() => {});
+                  return !v;
+                });
+              }}
+              title={speakReplies ? "Wycisz głos asystenta" : "Włącz głos asystenta"}
+              aria-label={speakReplies ? "Wycisz głos" : "Włącz głos"}
+            >
+              {speakReplies ? <Volume2 size={11} /> : <VolumeX size={11} />}
+            </button>
+            {(busy || speaking || pendingAction) && (
+              <button
+                type="button"
+                className="ff-stop-btn"
+                onClick={emergencyStop}
+                title="Zatrzymaj awaryjnie (Esc×2)"
+              >
+                <OctagonX size={11} /> STOP
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="ff-pill" data-tauri-drag-region>
+          <button
+            type="button"
+            className="ff-orb-wrap"
+            onClick={() => void toggleMute()}
+            title={muted ? "Wznów ciągłe słuchanie" : "Wycisz mikrofon"}
+            aria-label={muted ? "Wznów słuchanie" : "Wycisz mikrofon"}
+          >
+            <span
+              className="ff-orb-ring"
+              data-state={orbState}
+              style={{ transform: `scale(${ringScale.toFixed(3)})` }}
+              aria-hidden="true"
+            />
+            <span className="ff-orb" data-state={orbState}>
+              {muted ? <MicOff size={13} /> : <Mic size={13} />}
+            </span>
+          </button>
 
           <form className="ff-input-form" onSubmit={onSubmit}>
             <input
@@ -733,11 +1009,15 @@ export function FreefallView() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={
-                listening
-                  ? "Słucham po polsku…"
+                muted
+                  ? "Mikrofon wyciszony — kliknij kulę"
                   : busy
                     ? "Myślę…"
-                    : "Powiedz lub napisz po polsku…"
+                    : speaking
+                      ? "Mówię…"
+                      : listening
+                        ? `Słucham cały czas${contextLabel ? ` · ${contextLabel.split(" — ")[0]}` : ""}…`
+                        : "Mów po polsku lub napisz…"
               }
               aria-label="Polecenie głosowe lub tekstowe"
             />
@@ -748,10 +1028,21 @@ export function FreefallView() {
               type="button"
               className="ff-agent-chip"
               onClick={cycleModel}
-              title="Kliknij, aby przełączyć agenta"
+              title="Kliknij, aby przełączyć model"
             >
               {picked.label}
             </button>
+            {messages.length > 0 && (
+              <button
+                type="button"
+                className="ff-icon-btn"
+                onClick={() => setExpanded((v) => !v)}
+                title={expanded ? "Zwiń historię" : "Pokaż historię"}
+                aria-label={expanded ? "Zwiń historię" : "Pokaż historię"}
+              >
+                {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+              </button>
+            )}
             {input.trim() && (
               <button
                 type="button"
@@ -767,14 +1058,17 @@ export function FreefallView() {
               type="button"
               className="ff-icon-btn is-close"
               onClick={() => {
-                void api.voiceStop().catch(() => {});
+                visibleRef.current = false;
+                ownedMicRef.current = false;
+                ownCaptureIdRef.current = null;
+                void stopMic(false);
                 void api.voiceSpeakStop().catch(() => {});
                 void api.freefallClose();
               }}
-              title="Wyłącz"
-              aria-label="Wyłącz"
+              title="Zamknij (Esc)"
+              aria-label="Zamknij"
             >
-              <X size={15} />
+              <X size={14} />
             </button>
           </div>
         </div>

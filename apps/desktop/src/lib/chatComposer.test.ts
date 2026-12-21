@@ -21,4 +21,22 @@ describe("composer services", () => {
   expect(backend.voiceStart).toHaveBeenCalledTimes(2);
   await d.dispose(); expect(backend.voiceStop).toHaveBeenCalledTimes(2);
  });
+ it("forwards selected native dictation provider and streams live partials verbatim", async () => {
+  let partial:(x:any)=>void=()=>{}; let final:(x:any)=>void=()=>{}; let state:(x:any)=>void=()=>{};
+  const backend={voiceStart:vi.fn(async()=>{}),voiceStop:vi.fn(async()=>{}),
+    onVoicePartial:async(f:any)=>{partial=f;return()=>{}},
+    onVoiceFinal:async(f:any)=>{final=f;return()=>{}},
+    onVoiceState:async(f:any)=>{state=f;return()=>{}}};
+  const text=vi.fn(); const onPartial=vi.fn(); const lease=new MicLease();
+  const d=new ChatDictation(backend,lease,text,vi.fn(),undefined,onPartial,"claude");
+  await d.start();
+  expect(backend.voiceStart).toHaveBeenCalledWith({owner:"chat",provider:"claude"});
+  state({owner:"chat",captureId:12,listening:true});
+  partial({owner:"chat",captureId:12,text:"Siemano co tam"});
+  expect(onPartial).toHaveBeenCalledWith("Siemano co tam");
+  final({owner:"chat",captureId:12,text:"Siemano, co tam u Ciebie?"});
+  expect(text).toHaveBeenCalledWith("Siemano, co tam u Ciebie?");
+  expect(onPartial).toHaveBeenLastCalledWith("");
+  await d.dispose();
+ });
 });

@@ -14,6 +14,7 @@ pub mod automations;
 pub mod backend;
 pub mod browser;
 pub mod chat;
+pub mod chatgpt_dot;
 #[cfg(desk_computer)]
 pub mod computer;
 pub mod chat_mcp;
@@ -43,7 +44,9 @@ pub mod mirror;
 #[cfg(target_os = "macos")]
 mod mac_keys;
 pub mod mcp;
+pub mod model_benchmarks;
 pub mod native;
+pub mod native_browser;
 pub mod new_project;
 pub mod onboarding;
 #[cfg(target_os = "linux")]
@@ -189,7 +192,7 @@ fn onboarding_mark_shown(lock: State<lock::Lock>) -> Result<onboarding::Settings
 #[tauri::command]
 fn onboarding_save(app: State<App>, lock: State<lock::Lock>, remote: State<remote::RemoteState>, patch: onboarding::Patch) -> Result<onboarding::Settings, String> {
     if lock.is_locked() { return Err("Desk is locked".into()); }
-    let agents = agents::list(&onboarding::read_layout(&app.layout_path)?.agents);
+    let agents = agents::list_available(&onboarding::read_layout(&app.layout_path)?.agents);
     onboarding::save(&env::support_dir(), &app.layout_path, patch, &agents, !remote.devices().is_empty())
 }
 
@@ -923,7 +926,7 @@ fn open_session_selected(
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
-        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, &saved_layout.perm_default)
+        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent))
     })?;
     Ok(slug)
 }
@@ -1038,7 +1041,8 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
         owners.to_terminal(&slug, &chats, state, |info, command| {
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
-            start_terminal(&handle, &app, info, command.into(), &env, 0, &layout::load(&app.layout_path).perm_default)
+            let saved_layout = layout::load(&app.layout_path);
+            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent))
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1108,7 +1112,7 @@ fn claude_discover_all(extra_projects: Vec<String>) -> claude_import::ClaudeImpo
 
 #[tauri::command]
 fn list_agents(app: State<App>) -> Vec<agents::AgentInfo> {
-    agents::list(&layout::load(&app.layout_path).agents)
+    agents::list_available(&layout::load(&app.layout_path).agents)
 }
 
 #[tauri::command]
@@ -1739,7 +1743,9 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         });
     }
     if let Some(guardian) = handle.try_state::<guardian::AppGuardian>() {
-        guardian.0.apply_settings(normalized.guardian.clone());
+        let mut disabled = normalized.guardian.clone();
+        disabled.enabled = false;
+        guardian.0.apply_settings(disabled);
     }
     computer::layout_changed(&handle, &normalized);
     Ok(())
@@ -2548,18 +2554,30 @@ impl mcp::McpHost for DesktopMcpHost {
         if self.is_locked() {
             return Err("desk is locked".into());
         }
-        open_session_inner(
+        let mut instance = req.instance;
+        if req.resume.is_none() {
+            let live = self.app.state::<App>().sessions.list();
+            while live.iter().any(|s| {
+                s.path == req.project_path && s.agent == req.agent && s.instance == instance
+            }) && instance < 64
+            {
+                instance += 1;
+            }
+        }
+        let slug = open_session_inner(
             &self.app,
-            req.project_path,
+            req.project_path.clone(),
             req.agent,
-            req.instance,
+            instance,
             None,
             req.resume,
             false,
             req.account,
             req.nesting_depth,
-            tiles::View::Term,
-        )
+            tiles::View::Chat,
+        )?;
+        let _ = chat_mcp::focus_session(&self.app, &slug, &req.project_path, "", "");
+        Ok(slug)
     }
 
     fn create_worktree(
@@ -3079,11 +3097,14 @@ pub fn run() {
                 }
             });
             app.manage(mcp::AppMcp(mcp_engine));
+            let mut disabled_guardian = saved.guardian.clone();
+            disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
                 support.clone(),
-                saved.guardian.clone(),
+                disabled_guardian,
                 Arc::new(DesktopGuardianHost::new(app.handle().clone())),
             )));
+            accounts::browser_mcp::cleanup_legacy_global_claude_entries(&env::home());
             app.manage(computer::Controller::default());
             app.manage(local_grounder::LocalGrounder::default());
             computer::layout_changed(app.handle(), &saved);
@@ -3204,6 +3225,7 @@ pub fn run() {
             screen::screen_click,
             screen::screen_capture,
             screen::screen_type,
+            screen::screen_dictate_insert,
             screen::screen_key,
             screen::screen_activity,
             screen::screen_open_app,
@@ -3285,10 +3307,14 @@ pub fn run() {
             agent_browser::agent_browser_apply,
             agent_browser::agent_browser_import_cookies,
             agent_browser::agent_browser_import_profiles,
+            agent_browser::agent_browser_import_folder,
+            agent_browser::agent_browser_open_fda,
+            agent_browser::agent_browser_profile_details,
             agent_browser::agent_browser_refresh_profile,
             agent_browser::agent_browser_set_default_profile,
             agent_browser::agent_browser_remove_profile,
             agent_browser::browser_embed_status,
+            agent_browser::browser_embed_ensure_bot_session,
             agent_browser::browser_embed_start,
             agent_browser::browser_embed_stop,
             agent_browser::browser_embed_tabs,
@@ -3300,6 +3326,18 @@ pub fn run() {
             agent_browser::browser_embed_frame,
             agent_browser::browser_embed_input,
             agent_browser::browser_embed_install_mcp,
+            native_browser::native_browser_state,
+            native_browser::native_browser_open_tab,
+            native_browser::native_browser_activate_tab,
+            native_browser::native_browser_close_tab,
+            native_browser::native_browser_select_session,
+            native_browser::native_browser_navigate,
+            native_browser::native_browser_action,
+            native_browser::native_browser_set_bounds,
+            native_browser::native_browser_set_visible,
+            chatgpt_dot::chatgpt_dot_status,
+            chatgpt_dot::chatgpt_dot_history,
+            chatgpt_dot::chatgpt_dot_send,
             update_check,
             update_install,
             open_file,
@@ -3382,6 +3420,7 @@ pub fn run() {
             orchestrator::workflow_bus_send,
             orchestrator::create_session_worktree,
             usage,
+            model_benchmarks::model_benchmarks_get,
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_status,
@@ -3940,6 +3979,7 @@ mod acl_tests {
             "screen_click",
             "screen_capture",
             "screen_type",
+            "screen_dictate_insert",
             "screen_key",
             "screen_activity",
             "screen_open_app",
@@ -3963,10 +4003,14 @@ mod acl_tests {
             "agent_browser_apply",
             "agent_browser_import_cookies",
             "agent_browser_import_profiles",
+            "agent_browser_import_folder",
+            "agent_browser_open_fda",
+            "agent_browser_profile_details",
             "agent_browser_refresh_profile",
             "agent_browser_set_default_profile",
             "agent_browser_remove_profile",
             "browser_embed_status",
+            "browser_embed_ensure_bot_session",
             "browser_embed_start",
             "browser_embed_stop",
             "browser_embed_tabs",
@@ -3978,6 +4022,18 @@ mod acl_tests {
             "browser_embed_frame",
             "browser_embed_input",
             "browser_embed_install_mcp",
+            "native_browser_state",
+            "native_browser_open_tab",
+            "native_browser_activate_tab",
+            "native_browser_close_tab",
+            "native_browser_select_session",
+            "native_browser_navigate",
+            "native_browser_action",
+            "native_browser_set_bounds",
+            "native_browser_set_visible",
+            "chatgpt_dot_status",
+            "chatgpt_dot_history",
+            "chatgpt_dot_send",
             "chat_start",
             "chat_send",
             "chat_pick_attachments",

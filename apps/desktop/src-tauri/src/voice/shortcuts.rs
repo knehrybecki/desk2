@@ -6,10 +6,11 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const FALLBACK: &str = "Ctrl+Alt+Space";
+const GLOBAL_DICTATE_TOGGLE: &str = "Alt+Shift+D";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Binding {
@@ -66,6 +67,17 @@ pub(super) fn setup(app: &AppHandle, support: &Path) {
     app.manage(shortcuts);
     if let Err(e) = apply(app, &saved) {
         eprintln!("Voice shortcut: {e}");
+    }
+    // Register conflict-free `⌥⇧D` (`Alt+Shift+D`) as a system-wide Quick Write dictation toggle.
+    if let Ok(key) = GLOBAL_DICTATE_TOGGLE.parse::<Shortcut>() {
+        let manager = app.global_shortcut();
+        if !manager.is_registered(key) {
+            let _ = manager.on_shortcut(key, |app, _, event| {
+                if event.state() == ShortcutState::Pressed {
+                    let _ = app.emit_to("main", "voice://global-dictate-toggle", serde_json::json!({}));
+                }
+            });
+        }
     }
 }
 

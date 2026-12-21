@@ -29,6 +29,7 @@ export interface AgentAvatarProps {
 }
 
 type BrandAgent =
+  | "auto"
   | "claude"
   | "codex"
   | "gemini"
@@ -40,6 +41,7 @@ type BrandAgent =
   | "shell";
 
 const BRAND_AGENT_MAP: Record<string, BrandAgent> = {
+  auto: "auto",
   claude: "claude",
   lider: "claude",
   anthropic: "claude",
@@ -68,6 +70,23 @@ function resolveBrandAgent(id: string): BrandAgent | null {
 
 function BrandMark({ brand, uid }: { brand: BrandAgent; uid: string }) {
   switch (brand) {
+    case "auto":
+      return (
+        <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id={`dav-auto-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#60A5FA" />
+              <stop offset="55%" stopColor="#A78BFA" />
+              <stop offset="100%" stopColor="#F472B6" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M12 2.5C12.5 7.4 16.6 11.5 21.5 12 16.6 12.5 12.5 16.6 12 21.5 11.5 16.6 7.4 12.5 2.5 12 7.4 11.5 11.5 7.4 12 2.5Z"
+            fill={`url(#dav-auto-${uid})`}
+          />
+          <circle cx="19" cy="5" r="1.4" fill="#A78BFA" />
+        </svg>
+      );
     case "claude":
       return (
         <svg className="desk-av__brand" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">

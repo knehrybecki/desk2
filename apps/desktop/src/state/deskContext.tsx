@@ -180,6 +180,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     queryKey: ["agents"],
     queryFn: () => api.listAgents(),
     enabled: Boolean(bootstrap),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: accounts = [] } = useQuery({
@@ -452,16 +454,27 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
   }, [persistLayout, qc, states]);
 
   const closeSessionTile = useCallback((slug: string) => {
+    if (lockedRef.current) return;
     const session = rawSessionsRef.current.find((s) => s.slug === slug);
-    if (session) {
-      const resume = session.view === "chat" ? session.sessionId ?? undefined : states.find((s) => s.slug === slug)?.sessionId || undefined;
-      closedSessionsRef.current.delete(slug);
-      closedSessionsRef.current.set(slug, { session, resume });
-      void persistLayout((layout) => rememberTile(layout, session, false)).catch(console.warn);
-    }
-    setHiddenSlugs((prev) => new Set(prev).add(slug));
+    closedSessionsRef.current.delete(slug);
+    setHiddenSlugs((prev) => {
+      const next = new Set(prev);
+      next.delete(slug);
+      return next;
+    });
     setActiveSlug((cur) => (cur === slug ? null : cur));
-  }, [persistLayout, states]);
+    void api.killSession(slug)
+      .catch((e) => console.warn("killSession on close failed:", e))
+      .finally(() => {
+        if (session) {
+          void persistLayout((layout) => {
+            const patch = rememberTile(layout, session, false);
+            return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };
+          }).catch(console.warn);
+        }
+        void qc.invalidateQueries({ queryKey: ["sessions"] });
+      });
+  }, [persistLayout, qc]);
 
   const restoreSessionTiles = useCallback(async (slugs: string[]) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");

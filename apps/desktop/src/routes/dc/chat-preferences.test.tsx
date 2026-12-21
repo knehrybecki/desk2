@@ -6,13 +6,12 @@ import { Component as Options } from "./options.logic";
 import { Component as Sessions } from "./sessions.logic";
 import template from "./options.tpl.html?raw";
 
-const agents = ["claude", "codex", "shell"].map((id) => ({ id, command: id, installed: id !== "codex", installable: true, builtin: true }));
+const agents = ["claude", "codex", "shell"].map((id) => ({ id, command: id, installed: id !== "codex", installable: false, builtin: true }));
 
 function options(layout: Record<string, unknown> = {}) {
   const patchLayout = vi.fn(async () => {});
-  const installAgent = vi.fn(async () => {});
-  const c = new Options({ tab: "chat", layout, agents, actions: { patchLayout, installAgent }, tr: (s: string) => s });
-  return { c, patchLayout, installAgent };
+  const c = new Options({ tab: "chat", layout, agents, actions: { patchLayout }, tr: (s: string) => s });
+  return { c, patchLayout };
 }
 
 function sessions(agent: string, layout: Record<string, unknown> = {}) {
@@ -28,17 +27,17 @@ function sessions(agent: string, layout: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("chat defaults and saved options", () => {
-  it("enables chat by default for agents with background chat support and keeps shell CLI-only", () => {
+  it("enables chat by default for installed agents with background chat support and keeps shell CLI-only", () => {
     const { c } = options();
     const v: any = c.renderVals();
     expect(v.is.chat).toBe(true);
     expect(v.chat.on).toBe(true);
     expect(v.chat.agents.map((a: any) => [a.name, a.chat, a.chatDisabled])).toEqual([
-      ["Claude Code", true, false], ["Codex", true, false], ["shell", false, true],
+      ["Claude Code", true, false], ["shell", false, true],
     ]);
     const html = renderToStaticMarkup(renderTemplate(compile(template), v));
     expect(html).toContain("Czat i głos");
-    expect(html).toContain("Nie zainstalowany.");
+    expect(html).not.toContain("Nie zainstalowany.");
     expect(html).toContain("Dopasuj do terminala");
   });
 
@@ -53,20 +52,18 @@ describe("chat defaults and saved options", () => {
   });
 
   it("disables the whole agent list while chat is off, without erasing choices", async () => {
-    const { c, patchLayout, installAgent } = options({ chatUi: false, launchModes: { claude: "chat" } });
+    const { c, patchLayout } = options({ chatUi: false, launchModes: { claude: "chat" } });
     const v = c.renderVals();
-    expect(v.chat.agents.every((a: any) => a.chatDisabled && a.cliDisabled && a.installDisabled)).toBe(true);
+    expect(v.chat.agents.every((a: any) => a.chatDisabled && a.cliDisabled)).toBe(true);
     await v.chat.agents[0].asCli();
-    await v.chat.agents[1].install();
     expect(patchLayout).not.toHaveBeenCalled();
-    expect(installAgent).not.toHaveBeenCalled();
     await v.chat.toggle();
     expect(patchLayout).toHaveBeenLastCalledWith({ chatUi: true });
   });
 
   it("saves appearance controls and does not allow an unsupported tile chat", async () => {
     const { c, patchLayout } = options();
-    await c.renderVals().chat.agents[2].asChat();
+    await c.renderVals().chat.agents[1].asChat();
     expect(patchLayout).not.toHaveBeenCalled();
     await c.renderVals().chat.toggleMatch();
     expect(patchLayout).toHaveBeenLastCalledWith({ chatMatchTerminal: true });

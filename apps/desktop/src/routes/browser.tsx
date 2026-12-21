@@ -1,42 +1,112 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClipboardEvent, FormEvent, KeyboardEvent, MouseEvent, WheelEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
   Bot,
+  Check,
+  Code2,
+  Download,
   ExternalLink,
+  FolderOpen,
   Globe,
-  Hand,
+  Home,
   Loader2,
-  Monitor,
-  Pause,
-  Play,
+  Lock,
+  Minus,
   Plus,
-  Power,
+  Puzzle,
+  RefreshCw,
   RotateCw,
+  Search,
   Settings,
-  Sparkles,
+  ShieldAlert,
+  Star,
   X,
 } from "lucide-react";
+import type { Bot as DeskBot } from "@desk2/protocol";
 import {
   api,
-  type EmbedBrowserState,
-  type EmbedFrame,
-  type EmbedInputEvent,
-  type EmbedTab,
+  isTauriRuntime,
+  type AgentBrowserOutcome,
+  type AgentBrowserStatus,
+  type DiscoveredBrowserProfile,
 } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import "@/styles/browser.css";
 
 export const QUICK_BOOKMARKS: { label: string; url: string }[] = [
+  { label: "Google", url: "https://www.google.com/" },
+  { label: "GitHub", url: "https://github.com/" },
+  { label: "X", url: "https://x.com/" },
+  { label: "YouTube", url: "https://www.youtube.com/" },
+  { label: "ChatGPT", url: "https://chatgpt.com/" },
   { label: "localhost:3000", url: "http://localhost:3000" },
   { label: "localhost:5173", url: "http://localhost:5173" },
   { label: "localhost:1420", url: "http://localhost:1420" },
-  { label: "GitHub", url: "https://github.com" },
-  { label: "Google", url: "https://www.google.com" },
 ];
 
+interface NativeTab {
+  id: string;
+  sessionId: string;
+  url: string;
+  title: string;
+  loading: boolean;
+  zoom: number;
+}
+
+interface NativeBrowserSnapshot {
+  activeSession: string;
+  activeTabId: string | null;
+  visible: boolean;
+  tabs: NativeTab[];
+  sessionCounts: Record<string, number>;
+}
+
+interface Bounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface UserBookmark {
+  label: string;
+  url: string;
+}
+
+interface ImportedProfileDetails {
+  id: string;
+  name: string;
+  email: string | null;
+  browser: string;
+  browserName: string;
+  running: boolean;
+  extensions: { id: string; name: string; version: string }[];
+  bookmarks: { label: string; url: string }[];
+}
+
+const DEFAULT_HOME_URL = "https://www.google.com/";
+const USER_BOOKMARKS_KEY = "desk2.browser.bookmarks.v1";
+
+export function parseBrowserHashParams(hash: string): {
+  profileId: string | null;
+  name: string | null;
+  url: string | null;
+} {
+  const qIdx = hash.indexOf("?");
+  if (qIdx < 0) return { profileId: null, name: null, url: null };
+  const params = new URLSearchParams(hash.slice(qIdx + 1));
+  const rawProfile = params.get("profile")?.trim() || null;
+  const rawName = params.get("name")?.trim() || null;
+  const rawUrl = params.get("url")?.trim() || null;
+  return { profileId: rawProfile, name: rawName, url: rawUrl };
+}
+
+/** Kept exported for compatibility with existing browser coordinate unit tests. */
 export function mapCanvasCoords(
   clientX: number,
   clientY: number,
@@ -47,7 +117,6 @@ export function mapCanvasCoords(
   if (rect.width <= 0 || rect.height <= 0 || frameWidth <= 0 || frameHeight <= 0) {
     return null;
   }
-  // Account for object-fit: contain letterboxing inside the stage image.
   const imgRatio = frameWidth / frameHeight;
   const boxRatio = rect.width / rect.height;
   let renderW = rect.width;
@@ -70,724 +139,1267 @@ export function mapCanvasCoords(
   };
 }
 
-function keyModifiers(e: KeyboardEvent): number {
-  let m = 0;
-  if (e.altKey) m |= 1;
-  if (e.ctrlKey) m |= 2;
-  if (e.metaKey) m |= 4;
-  if (e.shiftKey) m |= 8;
-  return m;
+function loadUserBookmarks(): UserBookmark[] {
+  try {
+    const raw = localStorage.getItem(USER_BOOKMARKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (b): b is UserBookmark =>
+        Boolean(b && typeof b.label === "string" && typeof b.url === "string"),
+    );
+  } catch {
+    return [];
+  }
 }
 
-const SPECIAL_KEY_CODES: Record<string, number> = {
-  Backspace: 8,
-  Tab: 9,
-  Enter: 13,
-  Escape: 27,
-  PageUp: 33,
-  PageDown: 34,
-  End: 35,
-  Home: 36,
-  ArrowLeft: 37,
-  ArrowUp: 38,
-  ArrowRight: 39,
-  ArrowDown: 40,
-  Delete: 46,
-};
+function saveUserBookmarks(list: UserBookmark[]) {
+  try {
+    localStorage.setItem(USER_BOOKMARKS_KEY, JSON.stringify(list.slice(0, 32)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function domainFromUrl(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function faviconForUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return null;
+    return `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(u.hostname)}`;
+  } catch {
+    return null;
+  }
+}
+
+function hasBlockingOverlayInDom(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(
+    document.querySelector(
+      '[role="dialog"], .cmdk, .cmdk-scrim, .modal-backdrop, .br-modal-backdrop, .lock-screen',
+    ),
+  );
+}
 
 export function BrowserView() {
   const navigate = useNavigate();
-  const [state, setState] = useState<EmbedBrowserState | null>(null);
-  const [tabs, setTabs] = useState<EmbedTab[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string | null>(null);
-  const [urlInput, setUrlInput] = useState("");
-  const [frame, setFrame] = useState<EmbedFrame | null>(null);
-  const [controlMode, setControlMode] = useState<"user" | "agent">("user");
-  const [livePaused, setLivePaused] = useState(false);
-  const [busy, setBusy] = useState<"start" | "stop" | "mcp" | "nav" | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const urlFocusedRef = useRef(false);
+
+  const initialHash = useMemo(
+    () => parseBrowserHashParams(typeof window !== "undefined" ? window.location.hash : ""),
+    [],
+  );
+
+  const [snapshot, setSnapshot] = useState<NativeBrowserSnapshot>({
+    activeSession: initialHash.profileId || "desk",
+    activeTabId: null,
+    visible: false,
+    tabs: [],
+    sessionCounts: {},
+  });
+  const [urlInput, setUrlInput] = useState(DEFAULT_HOME_URL);
+  const [startQuery, setStartQuery] = useState("");
+  const [bots, setBots] = useState<DeskBot[]>([]);
+  const [agentStatus, setAgentStatus] = useState<AgentBrowserStatus | null>(null);
+  const [bookmarks, setBookmarks] = useState<UserBookmark[]>(() => loadUserBookmarks());
   const [error, setError] = useState<string | null>(null);
 
-  const stageRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
-  const urlInputRef = useRef<HTMLInputElement>(null);
-  const viewportRef = useRef<{ width: number; height: number }>({ width: 1280, height: 800 });
-  const wheelQueueRef = useRef<{ x: number; y: number; dx: number; dy: number } | null>(null);
-  const wheelTimerRef = useRef<number | null>(null);
-  const frameInFlightRef = useRef(false);
+  // Import modal (BrowserOS-style profile importer for all installed Chromium browsers)
+  const [showImport, setShowImport] = useState(false);
+  const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const [domOverlayOpen, setDomOverlayOpen] = useState(false);
+  const [profileDetails, setProfileDetails] = useState<ImportedProfileDetails | null>(null);
+  const [defaultBookmarks, setDefaultBookmarks] = useState<UserBookmark[]>([]);
+  const [chromiumBusy, setChromiumBusy] = useState(false);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0] ?? null;
+  const importedProfileId = snapshot.activeSession.startsWith("profile:")
+    ? snapshot.activeSession.slice("profile:".length)
+    : null;
+  const importedProfileMeta = useMemo(
+    () => (importedProfileId ? agentStatus?.profiles.find((p) => p.id === importedProfileId) ?? null : null),
+    [agentStatus?.profiles, importedProfileId],
+  );
 
-  const refreshTabs = useCallback(async (preferredId?: string | null) => {
-    try {
-      const list = await api.browserEmbedTabs();
-      setTabs(list);
-      setActiveTabId((prev) => {
-        const want = preferredId ?? prev;
-        if (want && list.some((t) => t.id === want)) return want;
-        return list[0]?.id ?? null;
-      });
-      return list;
-    } catch (e) {
-      setError(String(e));
-      return [];
-    }
+  const activeTab = useMemo(
+    () => snapshot.tabs.find((t) => t.id === snapshot.activeTabId) ?? snapshot.tabs[0] ?? null,
+    [snapshot.tabs, snapshot.activeTabId],
+  );
+
+  const shouldShowNativeWebview =
+    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !showImport && !domOverlayOpen;
+
+  const measureBounds = useCallback((): Bounds | null => {
+    const el = stageRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return null;
+    return {
+      x: Math.round(r.left),
+      y: Math.round(r.top),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+    };
   }, []);
 
-  const refreshStatus = useCallback(async () => {
-    try {
-      const st = await api.browserEmbedStatus();
-      setState(st);
-      if (st.running) {
-        await refreshTabs();
-      } else {
-        setTabs([]);
-        setActiveTabId(null);
-        setFrame(null);
-      }
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [refreshTabs]);
+  const syncBounds = useCallback(() => {
+    if (!isTauriRuntime()) return;
+    const b = measureBounds();
+    if (!b) return;
+    void invoke("native_browser_set_bounds", { bounds: b }).catch(() => {});
+  }, [measureBounds]);
 
+  // Keep address bar synced with active tab URL when user is not editing it.
   useEffect(() => {
-    void refreshStatus();
-  }, [refreshStatus]);
-
-  // Keep address bar synchronized with active tab unless the user is typing in it.
-  useEffect(() => {
-    if (!activeTab) return;
-    if (document.activeElement !== urlInputRef.current) {
-      setUrlInput(activeTab.url === "about:blank" ? "" : activeTab.url);
+    if (activeTab && !urlFocusedRef.current) {
+      setUrlInput(activeTab.url);
     }
   }, [activeTab?.id, activeTab?.url]);
 
-  // Track stage size for responsive CDP viewport sizing.
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      const w = Math.max(480, Math.min(1920, Math.round(rect.width)));
-      const h = Math.max(320, Math.min(1200, Math.round(rect.height)));
-      viewportRef.current = { width: w, height: h };
-    };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [state?.running]);
-
-  const pullFrame = useCallback(async (tabId: string) => {
-    if (frameInFlightRef.current) return;
-    frameInFlightRef.current = true;
+  // Load bots & browser import status for session pills.
+  const refreshMetadata = useCallback(async (forceSources = false) => {
     try {
-      const { width, height } = viewportRef.current;
-      const next = await api.browserEmbedFrame(tabId, width, height, 72);
-      setFrame(next);
-      if (next.url || next.title) {
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.id === tabId
-              ? {
-                  ...t,
-                  url: next.url ?? t.url,
-                  title: next.title ?? t.title,
-                }
-              : t,
-          ),
-        );
-      }
+      const [botList, status] = await Promise.all([
+        api.automationsList().catch(() => [] as DeskBot[]),
+        api.agentBrowserStatus(forceSources).catch(() => null),
+      ]);
+      setBots(botList);
+      if (status) setAgentStatus(status);
     } catch {
-      // Transient errors while navigating or closing a tab are ignored cleanly.
-    } finally {
-      frameInFlightRef.current = false;
+      // ignore metadata errors
     }
   }, []);
 
-  // Live CDP frame stream loop (~4.5 FPS sequential, zero overlap).
   useEffect(() => {
-    if (!state?.running || !activeTabId || livePaused) return;
-    let cancelled = false;
-    let timer: number | null = null;
-    const tick = async () => {
-      if (cancelled) return;
-      if (!document.hidden) {
-        await pullFrame(activeTabId);
-      }
-      if (!cancelled) {
-        timer = window.setTimeout(tick, 220);
-      }
-    };
-    void tick();
+    void refreshMetadata(false);
+  }, [refreshMetadata]);
+
+  // Load real extensions & bookmarks for the active imported Chromium profile (and default profile bookmarks).
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    if (importedProfileId) {
+      void api
+        .agentBrowserProfileDetails(importedProfileId)
+        .then((d) => {
+          if (alive) setProfileDetails(d);
+        })
+        .catch(() => {
+          if (alive) setProfileDetails(null);
+        });
+    } else {
+      setProfileDetails(null);
+    }
+    const defId = agentStatus?.defaultProfile ?? agentStatus?.profiles[0]?.id ?? null;
+    if (defId) {
+      void api
+        .agentBrowserProfileDetails(defId)
+        .then((d) => {
+          if (alive && d) setDefaultBookmarks(d.bookmarks.slice(0, 12));
+        })
+        .catch(() => {});
+    }
     return () => {
-      cancelled = true;
-      if (timer !== null) window.clearTimeout(timer);
+      alive = false;
     };
-  }, [state?.running, activeTabId, livePaused, pullFrame]);
+  }, [importedProfileId, agentStatus?.defaultProfile, agentStatus?.profiles]);
 
-  // Refresh tab list every 2.5s while running so tabs opened by MCP agents appear automatically.
+  // Watch DOM for global dialogs (e.g. ⌘K command palette) so native WebView never covers them.
   useEffect(() => {
-    if (!state?.running) return;
-    const id = window.setInterval(() => {
-      if (!document.hidden) void refreshTabs();
-    }, 2500);
-    return () => window.clearInterval(id);
-  }, [state?.running, refreshTabs]);
+    if (!isTauriRuntime() || typeof MutationObserver === "undefined") return;
+    const check = () => setDomOverlayOpen(hasBlockingOverlayInDom());
+    check();
+    const obs = new MutationObserver(check);
+    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "class"] });
+    return () => obs.disconnect();
+  }, []);
 
-  const handleStart = async (visibleWindow = false, initialUrl?: string) => {
-    setBusy("start");
-    setError(null);
-    try {
-      const st = await api.browserEmbedStart(visibleWindow, initialUrl);
-      setState(st);
-      const list = await refreshTabs();
-      if (list[0]) {
-        void pullFrame(list[0].id);
+  // Toggle native WebView visibility cleanly on modal / overlay / empty-tab changes.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (shouldShowNativeWebview) {
+      const b = measureBounds();
+      if (b) {
+        void invoke("native_browser_set_bounds", { bounds: b }).catch(() => {});
       }
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
+      void invoke("native_browser_set_visible", { visible: true }).catch(() => {});
+    } else {
+      void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
     }
-  };
+  }, [shouldShowNativeWebview, measureBounds]);
 
-  const handleStop = async () => {
-    setBusy("stop");
-    setError(null);
-    try {
-      const st = await api.browserEmbedStop();
-      setState(st);
-      setTabs([]);
-      setActiveTabId(null);
-      setFrame(null);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+  // Subscribe to live Rust WebView updates (URL, title, loading, target=_blank new tabs).
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    let unlisten: (() => void) | null = null;
 
-  const handleInstallMcp = async () => {
-    setBusy("mcp");
-    setError(null);
-    try {
-      const st = await api.browserEmbedInstallMcp();
-      setState(st);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+    void listen<NativeBrowserSnapshot>("native-browser-state", (ev) => {
+      if (!alive || !ev.payload) return;
+      setSnapshot(ev.payload);
+    }).then((fn) => {
+      if (!alive) fn();
+      else unlisten = fn;
+    });
 
-  const handleNavigate = async (rawUrl: string) => {
-    if (!activeTabId) return;
-    setBusy("nav");
-    setError(null);
-    try {
-      const normalized = await api.browserEmbedNavigate(activeTabId, rawUrl);
-      setUrlInput(normalized === "about:blank" ? "" : normalized);
-      setTabs((prev) => prev.map((t) => (t.id === activeTabId ? { ...t, url: normalized } : t)));
-      window.setTimeout(() => void pullFrame(activeTabId), 260);
-      window.setTimeout(() => void refreshTabs(activeTabId), 700);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const onUrlSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void handleNavigate(urlInput);
-    stageRef.current?.focus();
-  };
-
-  const handleHistory = async (direction: "back" | "forward" | "reload") => {
-    if (!activeTabId) return;
-    setError(null);
-    try {
-      await api.browserEmbedHistory(activeTabId, direction);
-      window.setTimeout(() => void pullFrame(activeTabId), 240);
-      window.setTimeout(() => void refreshTabs(activeTabId), 650);
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
-  const handleNewTab = async (url?: string) => {
-    setError(null);
-    try {
-      const created = await api.browserEmbedNewTab(url);
-      await refreshTabs(created.id);
-      setActiveTabId(created.id);
-      window.setTimeout(() => void pullFrame(created.id), 200);
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
-  const handleCloseTab = async (tabId: string, e: MouseEvent) => {
-    e.stopPropagation();
-    setError(null);
-    try {
-      await api.browserEmbedCloseTab(tabId);
-      const list = await refreshTabs(activeTabId === tabId ? null : activeTabId);
-      if (list.length === 0) {
-        const fresh = await api.browserEmbedNewTab();
-        await refreshTabs(fresh.id);
-      }
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
-  const handleSelectTab = async (tabId: string) => {
-    setActiveTabId(tabId);
-    try {
-      await api.browserEmbedActivateTab(tabId);
-      void pullFrame(tabId);
-    } catch {
-      // Ignore if tab just closed
-    }
-  };
-
-  const sendInput = useCallback(
-    async (event: EmbedInputEvent) => {
-      if (!activeTabId) return;
+    // Initial boot: restore live tabs or open the first real tab immediately.
+    const init = async () => {
       try {
-        await api.browserEmbedInput(activeTabId, event);
-        window.setTimeout(() => void pullFrame(activeTabId), 90);
+        const current = await invoke<NativeBrowserSnapshot>("native_browser_state");
+        if (!alive) return;
+        const targetSession = initialHash.profileId || current.activeSession || "desk";
+        const bounds = measureBounds();
+        const selected = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
+          sessionId: targetSession,
+          bounds,
+          defaultUrl: initialHash.url || DEFAULT_HOME_URL,
+        });
+        if (!alive) return;
+        setSnapshot(selected);
+      } catch (e) {
+        if (alive) setError(String(e));
+      }
+    };
+    const raf = requestAnimationFrame(() => {
+      void init();
+    });
+
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      unlisten?.();
+      // Hide WebViews when leaving Przeglądarka (tabs stay alive in background!).
+      void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
+    };
+  }, [initialHash.profileId, measureBounds]);
+
+  // Track hash deep-links like `#/browser?profile=bot:<id>&name=<name>` while mounted.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (!isTauriRuntime()) return;
+      const { profileId, url } = parseBrowserHashParams(window.location.hash);
+      if (!profileId) return;
+      const bounds = measureBounds();
+      void invoke<NativeBrowserSnapshot>("native_browser_select_session", {
+        sessionId: profileId,
+        bounds,
+        defaultUrl: url || DEFAULT_HOME_URL,
+      })
+        .then(setSnapshot)
+        .catch((e) => setError(String(e)));
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [measureBounds]);
+
+  // Continuously align native WebView bounds to `.br-stage`.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncBounds());
+    ro.observe(el);
+    window.addEventListener("resize", syncBounds);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [syncBounds]);
+
+  // Launch / focus native Chromium (Chrome / Brave / BrowserOS / Arc) with real Google account & extensions.
+  const openInChromium = useCallback(
+    async (sessionOrProfileId: string, rawUrl?: string) => {
+      if (!isTauriRuntime()) return;
+      setError(null);
+      setChromiumBusy(true);
+      try {
+        const cleanProfileId = sessionOrProfileId.startsWith("profile:")
+          ? sessionOrProfileId.slice("profile:".length)
+          : sessionOrProfileId;
+        const raw = (rawUrl || "").trim();
+        let targetUrl = DEFAULT_HOME_URL;
+        if (raw) {
+          if (/^https?:\/\//i.test(raw)) {
+            targetUrl = raw;
+          } else if (!/\s/.test(raw) && raw.includes(".")) {
+            targetUrl = `https://${raw}`;
+          } else if (/^(localhost|127\.0\.0\.1)/i.test(raw)) {
+            targetUrl = `http://${raw}`;
+          } else {
+            targetUrl = `https://www.google.com/search?q=${encodeURIComponent(raw)}`;
+          }
+        }
+        await api.browserEmbedStart(true, targetUrl, cleanProfileId);
+        if (sessionOrProfileId.startsWith("profile:")) {
+          const d = await api.agentBrowserProfileDetails(cleanProfileId).catch(() => null);
+          if (d) setProfileDetails(d);
+        }
+        void refreshMetadata(false);
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setChromiumBusy(false);
+      }
+    },
+    [refreshMetadata],
+  );
+
+  // Browser actions
+  const handleSelectSession = useCallback(
+    async (sessionId: string) => {
+      setError(null);
+      if (sessionId.startsWith("profile:")) {
+        if (isTauriRuntime()) {
+          void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
+        }
+        setSnapshot((s) => ({ ...s, activeSession: sessionId }));
+        return;
+      }
+      if (!isTauriRuntime()) {
+        setSnapshot((s) => ({ ...s, activeSession: sessionId }));
+        return;
+      }
+      try {
+        const bounds = measureBounds();
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
+          sessionId,
+          bounds,
+          defaultUrl: DEFAULT_HOME_URL,
+        });
+        setSnapshot(next);
       } catch (e) {
         setError(String(e));
       }
     },
-    [activeTabId, pullFrame],
+    [measureBounds],
   );
 
-  const handleStageMouseDown = (e: MouseEvent<HTMLDivElement>) => {
-    if (!state?.running || !activeTabId || !frame) return;
-    stageRef.current?.focus();
-    if (controlMode === "agent") {
-      setControlMode("user");
-      return;
+  const handleNewTab = useCallback(
+    async (url?: string) => {
+      setError(null);
+      if (!isTauriRuntime()) return;
+      try {
+        const bounds = measureBounds();
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_open_tab", {
+          sessionId: snapshot.activeSession,
+          url: url || DEFAULT_HOME_URL,
+          bounds,
+          activate: true,
+        });
+        setSnapshot(next);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [measureBounds, snapshot.activeSession],
+  );
+
+  const handleActivateTab = useCallback(
+    async (tabId: string) => {
+      setError(null);
+      if (!isTauriRuntime()) return;
+      try {
+        const bounds = measureBounds();
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_activate_tab", {
+          tabId,
+          bounds,
+        });
+        setSnapshot(next);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [measureBounds],
+  );
+
+  const handleCloseTab = useCallback(async (tabId: string) => {
+    setError(null);
+    if (!isTauriRuntime()) return;
+    try {
+      const next = await invoke<NativeBrowserSnapshot>("native_browser_close_tab", { tabId });
+      setSnapshot(next);
+    } catch (e) {
+      setError(String(e));
     }
-    const rect = (imgRef.current ?? stageRef.current)?.getBoundingClientRect();
-    if (!rect) return;
-    const coords = mapCanvasCoords(e.clientX, e.clientY, rect, frame.width, frame.height);
-    if (!coords) return;
-    const button = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
-    void sendInput({
-      kind: "click",
-      x: coords.x,
-      y: coords.y,
-      button,
-      clickCount: Math.max(1, e.detail || 1),
+  }, []);
+
+  const handleNavigate = useCallback(
+    async (raw: string) => {
+      const target = raw.trim();
+      if (!target || !isTauriRuntime()) return;
+      if (importedProfileId) {
+        await openInChromium(`profile:${importedProfileId}`, target);
+        return;
+      }
+      setError(null);
+      try {
+        if (!activeTab) {
+          await handleNewTab(target);
+          return;
+        }
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_navigate", {
+          tabId: activeTab.id,
+          url: target,
+        });
+        setSnapshot(next);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [activeTab, handleNewTab, importedProfileId, openInChromium],
+  );
+
+  const handleAction = useCallback(
+    async (action: "back" | "forward" | "reload" | "stop" | "zoom_in" | "zoom_out" | "zoom_reset" | "devtools") => {
+      if (!activeTab || !isTauriRuntime()) return;
+      setError(null);
+      try {
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_action", {
+          tabId: activeTab.id,
+          action,
+        });
+        setSnapshot(next);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [activeTab],
+  );
+
+  const handleAddressSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    urlInputRef.current?.blur();
+    void handleNavigate(urlInput);
+  };
+
+  const handleStartSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const q = startQuery.trim();
+    if (!q) return;
+    setStartQuery("");
+    void handleNewTab(q);
+  };
+
+  // Keyboard shortcuts: ⌘T new tab, ⌘W close tab, ⌘L focus address bar, ⌘R reload.
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === "t") {
+        e.preventDefault();
+        void handleNewTab(DEFAULT_HOME_URL);
+      } else if (key === "w" && activeTab) {
+        e.preventDefault();
+        void handleCloseTab(activeTab.id);
+      } else if (key === "l") {
+        e.preventDefault();
+        urlInputRef.current?.focus();
+        urlInputRef.current?.select();
+      } else if (key === "r" && activeTab) {
+        e.preventDefault();
+        void handleAction("reload");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, handleAction, handleCloseTab, handleNewTab]);
+
+  // Starred bookmarks
+  const isStarred = useMemo(
+    () => Boolean(activeTab && bookmarks.some((b) => b.url === activeTab.url)),
+    [activeTab, bookmarks],
+  );
+
+  const toggleStar = () => {
+    if (!activeTab) return;
+    setBookmarks((prev) => {
+      const exists = prev.some((b) => b.url === activeTab.url);
+      const next = exists
+        ? prev.filter((b) => b.url !== activeTab.url)
+        : [{ label: (activeTab.title || domainFromUrl(activeTab.url) || activeTab.url).slice(0, 28), url: activeTab.url }, ...prev];
+      saveUserBookmarks(next);
+      return next;
     });
   };
 
-  const handleStageWheel = (e: WheelEvent<HTMLDivElement>) => {
-    if (!state?.running || !activeTabId || !frame || controlMode === "agent") return;
-    const rect = (imgRef.current ?? stageRef.current)?.getBoundingClientRect();
-    if (!rect) return;
-    const coords = mapCanvasCoords(e.clientX, e.clientY, rect, frame.width, frame.height);
-    if (!coords) return;
-    const cur = wheelQueueRef.current;
-    wheelQueueRef.current = {
-      x: coords.x,
-      y: coords.y,
-      dx: (cur?.dx ?? 0) + e.deltaX,
-      dy: (cur?.dy ?? 0) + e.deltaY,
-    };
-    if (wheelTimerRef.current === null) {
-      wheelTimerRef.current = window.setTimeout(() => {
-        const queued = wheelQueueRef.current;
-        wheelQueueRef.current = null;
-        wheelTimerRef.current = null;
-        if (queued) {
-          void sendInput({
-            kind: "wheel",
-            x: queued.x,
-            y: queued.y,
-            deltaX: Math.round(queued.dx),
-            deltaY: Math.round(queued.dy),
-          });
+  const removeBookmark = (url: string) => {
+    setBookmarks((prev) => {
+      const next = prev.filter((b) => b.url !== url);
+      saveUserBookmarks(next);
+      return next;
+    });
+  };
+
+  // BrowserOS profile importer handlers
+  const discoveredSources = useMemo(
+    () => (agentStatus?.sourceProfiles ?? []).filter((s) => s.browserInstalled),
+    [agentStatus],
+  );
+  const hasBlockedSources = useMemo(
+    () => discoveredSources.some((s) => Boolean(s.accessBlocked)),
+    [discoveredSources],
+  );
+
+  const openImportModal = () => {
+    setImportMessage(null);
+    setSelectedImportIds([]);
+    setShowImport(true);
+    void refreshMetadata(true);
+  };
+
+  const handleImportSelected = async () => {
+    if (!selectedImportIds.length) return;
+    setImportBusy(true);
+    setImportMessage(null);
+    const prevIds = new Set((agentStatus?.profiles ?? []).map((p) => p.id));
+    try {
+      const out: AgentBrowserOutcome = await api.agentBrowserImportProfiles(selectedImportIds);
+      setAgentStatus(out.status);
+      setSelectedImportIds([]);
+      setImportMessage(out.message || "Zaimportowano wybrane profile.");
+      if (out.changed) {
+        const imported =
+          out.status.profiles.find((p) => !prevIds.has(p.id)) ??
+          out.status.profiles[out.status.profiles.length - 1];
+        if (imported) {
+          setShowImport(false);
+          await handleSelectSession(`profile:${imported.id}`);
+          await openInChromium(`profile:${imported.id}`, DEFAULT_HOME_URL);
         }
-      }, 45);
+      }
+    } catch (e) {
+      setImportMessage(String(e));
+    } finally {
+      setImportBusy(false);
     }
   };
 
-  const handleStageKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!state?.running || !activeTabId || controlMode === "agent") return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
-      e.preventDefault();
-      urlInputRef.current?.focus();
-      urlInputRef.current?.select();
-      return;
+  const handleImportFolder = async (browserId: string) => {
+    setImportBusy(true);
+    setImportMessage(null);
+    const prevIds = new Set((agentStatus?.profiles ?? []).map((p) => p.id));
+    try {
+      const out = await api.agentBrowserImportFolder(browserId);
+      setAgentStatus(out.status);
+      setImportMessage(out.message || "Zaimportowano profil z wybranego folderu.");
+      if (out.changed) {
+        const imported =
+          out.status.profiles.find((p) => !prevIds.has(p.id)) ??
+          out.status.profiles[out.status.profiles.length - 1];
+        if (imported) {
+          setShowImport(false);
+          await handleSelectSession(`profile:${imported.id}`);
+          await openInChromium(`profile:${imported.id}`, DEFAULT_HOME_URL);
+        }
+      }
+    } catch (e) {
+      setImportMessage(String(e));
+    } finally {
+      setImportBusy(false);
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r") {
-      e.preventDefault();
-      void handleHistory("reload");
-      return;
+  };
+
+  const handleOpenFda = async () => {
+    try {
+      await api.agentBrowserOpenFda();
+      setImportMessage(
+        "Otwarto Ustawienia systemowe → Pełny dostęp do dysku oraz Finder z Desk Dev.app. Przeciągnij Desk Dev.app na listę i kliknij Odśwież.",
+      );
+    } catch (e) {
+      setImportMessage(String(e));
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v") {
-      // Let onPaste handle clipboard text cleanly.
-      return;
+  };
+
+  const handleRefreshImportedProfile = async (profileId: string) => {
+    setChromiumBusy(true);
+    setError(null);
+    try {
+      const out = await api.agentBrowserRefreshProfile(profileId);
+      setAgentStatus(out.status);
+      const d = await api.agentBrowserProfileDetails(profileId).catch(() => null);
+      if (d) setProfileDetails(d);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setChromiumBusy(false);
     }
-    if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      e.preventDefault();
-      void sendInput({ kind: "text", text: e.key });
-      return;
+  };
+
+  const handleSetDefaultProfile = async (profileId: string) => {
+    setChromiumBusy(true);
+    setError(null);
+    try {
+      const out = await api.agentBrowserSetDefaultProfile(profileId);
+      setAgentStatus(out.status);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setChromiumBusy(false);
     }
-    if (SPECIAL_KEY_CODES[e.key] || e.metaKey || e.ctrlKey) {
-      e.preventDefault();
-      void sendInput({
-        kind: "key",
-        key: e.key,
-        code: e.code,
-        keyCode: SPECIAL_KEY_CODES[e.key],
-        modifiers: keyModifiers(e),
+  };
+
+  // Session switcher pills (Desk main + imported profiles + every bot)
+  const sessionPills = useMemo(() => {
+    const pills: { id: string; label: string; kind: "desk" | "bot" | "profile"; count: number }[] = [
+      { id: "desk", label: "Desk", kind: "desk", count: snapshot.sessionCounts["desk"] ?? 0 },
+    ];
+    for (const bot of bots) {
+      const id = `bot:${bot.id}`;
+      pills.push({
+        id,
+        label: bot.name || bot.id,
+        kind: "bot",
+        count: snapshot.sessionCounts[id] ?? 0,
       });
     }
-  };
-
-  const handleStagePaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (!state?.running || !activeTabId || controlMode === "agent") return;
-    const text = e.clipboardData.getData("text");
-    if (text) {
-      e.preventDefault();
-      void sendInput({ kind: "text", text });
+    for (const prof of agentStatus?.profiles ?? []) {
+      const id = `profile:${prof.id}`;
+      pills.push({
+        id,
+        label: `${prof.name} (${prof.browserName})`,
+        kind: "profile",
+        count: snapshot.sessionCounts[id] ?? 0,
+      });
     }
-  };
+    if (!pills.some((p) => p.id === snapshot.activeSession)) {
+      pills.push({
+        id: snapshot.activeSession,
+        label: initialHash.name || snapshot.activeSession.replace(/^bot:/, ""),
+        kind: snapshot.activeSession.startsWith("bot:") ? "bot" : "desk",
+        count: snapshot.sessionCounts[snapshot.activeSession] ?? 0,
+      });
+    }
+    return pills;
+  }, [bots, agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
 
-  const isBlankTab =
-    state?.running &&
-    activeTab &&
-    (activeTab.url === "about:blank" || activeTab.url === "");
+  const isSecure = Boolean(activeTab?.url.startsWith("https://"));
+  const zoomPct = Math.round((activeTab?.zoom ?? 1) * 100);
 
   return (
-    <div className="brw-shell">
-      {/* ── Top Tab Strip ──────────────────────────────────────────────── */}
-      <header className="brw-tabbar">
-        <div className="brw-tabs" role="tablist" aria-label="Karty przeglądarki">
-          {tabs.map((tab) => {
-            const active = tab.id === activeTab?.id;
-            const title = tab.title || (tab.url === "about:blank" ? "Nowa karta" : tab.url);
+    <div className="br-root">
+      {/* Row 1: BrowserOS multi-session bar (Desk + isolated per-bot sessions + browser importer) */}
+      <header className="br-session-bar">
+        <div className="br-sessions" role="tablist" aria-label="Sesje przeglądarki">
+          {sessionPills.map((sess) => {
+            const active = snapshot.activeSession === sess.id;
+            return (
+              <button
+                key={sess.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`br-session-pill ${active ? "is-active" : ""}`}
+                onClick={() => void handleSelectSession(sess.id)}
+                title={
+                  sess.kind === "bot"
+                    ? `Osobna sesja (ciasteczka i logowania) bota ${sess.label}`
+                    : `Sesja ${sess.label}`
+                }
+              >
+                {sess.kind === "bot" ? <Bot size={12} /> : <Globe size={12} />}
+                <span className="br-session-name">{sess.label}</span>
+                {sess.count > 0 && <span className="br-session-count">{sess.count}</span>}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="br-session-actions">
+          <button
+            type="button"
+            className="br-chip-btn"
+            onClick={openImportModal}
+            title="Importuj profile z zainstalowanych przeglądarek (Chrome, Brave, BrowserOS, Arc, Edge…)"
+          >
+            <Download size={12} />
+            <span>Importuj</span>
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "browser" } as never })}
+            title="Ustawienia przeglądarki i MCP"
+            aria-label="Ustawienia przeglądarki"
+          >
+            <Settings size={14} />
+          </button>
+        </div>
+      </header>
+
+      {/* Row 2: Native browser tab bar */}
+      <div className="br-tabbar" role="tablist" aria-label="Karty przeglądarki">
+        <div className="br-tabs">
+          {snapshot.tabs.map((tab) => {
+            const active = activeTab?.id === tab.id;
+            const fav = faviconForUrl(tab.url);
             return (
               <div
                 key={tab.id}
                 role="tab"
+                tabIndex={0}
                 aria-selected={active}
-                data-active={active}
-                className="brw-tab"
-                onClick={() => void handleSelectTab(tab.id)}
-                title={tab.url}
+                className={`br-tab ${active ? "is-active" : ""}`}
+                onClick={() => void handleActivateTab(tab.id)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    void handleCloseTab(tab.id);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    void handleActivateTab(tab.id);
+                  }
+                }}
+                title={`${tab.title}\n${tab.url}`}
               >
-                {tab.faviconUrl ? (
-                  <img src={tab.faviconUrl} alt="" className="brw-tab-favicon" />
-                ) : (
-                  <Globe size={13} style={{ flexShrink: 0, opacity: 0.7 }} aria-hidden="true" />
-                )}
-                <span className="brw-tab-title">{title}</span>
+                <span className="br-tab-ico">
+                  {tab.loading ? (
+                    <Loader2 size={12} className="br-spin" />
+                  ) : fav ? (
+                    <img src={fav} alt="" width={13} height={13} />
+                  ) : (
+                    <Globe size={12} />
+                  )}
+                </span>
+                <span className="br-tab-title">{tab.title || domainFromUrl(tab.url) || "Nowa karta"}</span>
                 <button
                   type="button"
-                  className="brw-tab-close"
+                  className="br-tab-close"
                   aria-label="Zamknij kartę"
-                  onClick={(e) => void handleCloseTab(tab.id, e)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleCloseTab(tab.id);
+                  }}
                 >
-                  <X size={12} />
+                  <X size={11} />
                 </button>
               </div>
             );
           })}
-          {state?.running && (
-            <button
-              type="button"
-              className="brw-newtab"
-              onClick={() => void handleNewTab()}
-              title="Nowa karta"
-              aria-label="Nowa karta"
-            >
-              <Plus size={14} />
-            </button>
-          )}
-        </div>
-
-        <div className="brw-controls">
-          {state?.running && (
-            <>
-              <div className="brw-seg" role="group" aria-label="Tryb sterowania">
-                <button
-                  type="button"
-                  data-active={controlMode === "user"}
-                  onClick={() => setControlMode("user")}
-                  title="Sterujesz przeglądarką myszką i klawiaturą"
-                >
-                  <Hand size={12} /> Ty
-                </button>
-                <button
-                  type="button"
-                  data-agent="true"
-                  data-active={controlMode === "agent"}
-                  onClick={() => setControlMode("agent")}
-                  title="Podgląd na żywo — agenci sterują kartami przez MCP"
-                >
-                  <Bot size={12} /> Agent
-                </button>
-              </div>
-
-              <button
-                type="button"
-                className="brw-pill"
-                disabled={busy !== null}
-                onClick={() => void handleStart(state.windowMode === "embedded")}
-                title={
-                  state.windowMode === "embedded"
-                    ? "Otwórz tę samą sesję w natywnym oknie (np. do logowania / 2FA)"
-                    : "Ukryj osobne okno i działaj w pełni wbudowanym trybie w Desk"
-                }
-              >
-                {state.windowMode === "embedded" ? (
-                  <>
-                    <ExternalLink size={12} /> Otwórz okno
-                  </>
-                ) : (
-                  <>
-                    <Monitor size={12} /> Wbuduj w Desk
-                  </>
-                )}
-              </button>
-            </>
-          )}
-
-          {state?.mcpReady ? (
-            <span className="brw-pill is-ok" title="Serwer MCP przeglądarki jest gotowy dla agentów">
-              <span className="brw-dot" /> MCP gotowe
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="brw-pill"
-              disabled={busy === "mcp"}
-              onClick={() => void handleInstallMcp()}
-              title="Zainstaluj lokalny serwer MCP przeglądarki dla Claude, Codex i Gemini"
-            >
-              {busy === "mcp" ? <Loader2 size={12} className="brw-spin" /> : <Sparkles size={12} />}
-              Podłącz MCP
-            </button>
-          )}
-
           <button
             type="button"
-            className="brw-icon-btn"
-            onClick={() => void navigate({ to: SCREEN_ROUTE.opcje })}
-            title="Profile i ciasteczka w Opcjach"
-            aria-label="Profile przeglądarki"
+            className="br-newtab-btn"
+            onClick={() => void handleNewTab(DEFAULT_HOME_URL)}
+            title="Nowa karta (⌘T)"
+            aria-label="Nowa karta"
           >
-            <Settings size={14} />
+            <Plus size={14} />
           </button>
+        </div>
+      </div>
 
-          {state?.running && (
+      {/* Row 3: Real browser navigation & address bar */}
+      <div className="br-navbar">
+        <div className="br-nav-btns">
+          <button
+            type="button"
+            className="br-icon-btn"
+            disabled={!activeTab}
+            onClick={() => void handleAction("back")}
+            title="Wstecz"
+            aria-label="Wstecz"
+          >
+            <ArrowLeft size={15} />
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            disabled={!activeTab}
+            onClick={() => void handleAction("forward")}
+            title="Dalej"
+            aria-label="Dalej"
+          >
+            <ArrowRight size={15} />
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            disabled={!activeTab}
+            onClick={() => void handleAction(activeTab?.loading ? "stop" : "reload")}
+            title={activeTab?.loading ? "Zatrzymaj" : "Odśwież (⌘R)"}
+            aria-label={activeTab?.loading ? "Zatrzymaj" : "Odśwież"}
+          >
+            {activeTab?.loading ? <X size={14} /> : <RotateCw size={14} />}
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            onClick={() => void handleNavigate(DEFAULT_HOME_URL)}
+            title="Strona główna (Google)"
+            aria-label="Strona główna"
+          >
+            <Home size={14} />
+          </button>
+        </div>
+
+        <form className="br-omnibox" onSubmit={handleAddressSubmit}>
+          <span className={`br-omni-lock ${isSecure ? "is-https" : ""}`}>
+            {isSecure ? <Lock size={12} /> : <Search size={12} />}
+          </span>
+          <input
+            ref={urlInputRef}
+            type="text"
+            className="br-omni-input"
+            value={urlInput}
+            placeholder="Wpisz adres URL albo szukaj w Google…"
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            onFocus={(e) => {
+              urlFocusedRef.current = true;
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              urlFocusedRef.current = false;
+              if (activeTab) setUrlInput(activeTab.url);
+            }}
+            onChange={(e) => setUrlInput(e.target.value)}
+          />
+          {activeTab && (
             <button
               type="button"
-              className="brw-pill is-danger"
-              disabled={busy === "stop"}
-              onClick={() => void handleStop()}
-              title="Zatrzymaj przeglądarkę agenta"
+              className={`br-omni-star ${isStarred ? "is-starred" : ""}`}
+              onClick={toggleStar}
+              title={isStarred ? "Usuń z zakładek" : "Dodaj do zakładek"}
+              aria-label={isStarred ? "Usuń z zakładek" : "Dodaj do zakładek"}
             >
-              <Power size={12} />
+              <Star size={13} fill={isStarred ? "currentColor" : "none"} />
             </button>
           )}
-        </div>
-      </header>
+        </form>
 
-      {/* ── Navigation Toolbar ─────────────────────────────────────────── */}
-      {state?.running && (
-        <div className="brw-toolbar">
-          <div className="brw-nav-group">
+        <div className="br-nav-tools">
+          <div className="br-zoom" aria-label="Powiększenie">
             <button
               type="button"
-              className="brw-icon-btn"
-              onClick={() => void handleHistory("back")}
-              title="Wstecz"
-              aria-label="Wstecz"
+              className="br-icon-btn"
+              disabled={!activeTab}
+              onClick={() => void handleAction("zoom_out")}
+              title="Pomniejsz"
+              aria-label="Pomniejsz"
             >
-              <ArrowLeft size={15} />
+              <Minus size={12} />
             </button>
             <button
               type="button"
-              className="brw-icon-btn"
-              onClick={() => void handleHistory("forward")}
-              title="Dalej"
-              aria-label="Dalej"
+              className="br-zoom-pct"
+              disabled={!activeTab}
+              onClick={() => void handleAction("zoom_reset")}
+              title="Resetuj powiększenie (100%)"
             >
-              <ArrowRight size={15} />
+              {zoomPct}%
             </button>
             <button
               type="button"
-              className="brw-icon-btn"
-              onClick={() => void handleHistory("reload")}
-              title="Odśwież (⌘R)"
-              aria-label="Odśwież"
+              className="br-icon-btn"
+              disabled={!activeTab}
+              onClick={() => void handleAction("zoom_in")}
+              title="Powiększ"
+              aria-label="Powiększ"
             >
-              <RotateCw size={14} className={busy === "nav" ? "brw-spin" : undefined} />
-            </button>
-            <button
-              type="button"
-              className="brw-icon-btn"
-              onClick={() => setLivePaused((p) => !p)}
-              title={livePaused ? "Wznów podgląd na żywo" : "Wstrzymaj podgląd na żywo"}
-              aria-label={livePaused ? "Wznów podgląd" : "Wstrzymaj podgląd"}
-            >
-              {livePaused ? <Play size={14} /> : <Pause size={14} />}
+              <Plus size={12} />
             </button>
           </div>
-
-          <form className="brw-url-form" onSubmit={onUrlSubmit}>
-            <Globe size={14} style={{ color: "var(--muted)", flexShrink: 0 }} aria-hidden="true" />
-            <input
-              ref={urlInputRef}
-              type="text"
-              className="brw-url-input"
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Wpisz adres (np. localhost:3000, github.com) lub zapytanie…"
-              aria-label="Pasek adresu"
-            />
-          </form>
-
-          <span className="brw-meta-chip" title={`Profil: ${state.profileName} · CDP 127.0.0.1:${state.port}`}>
-            {state.browserName ?? "Chromium"} · :{state.port}
-          </span>
-        </div>
-      )}
-
-      {/* ── Dismissible Error Banner ───────────────────────────────────── */}
-      {(error || state?.issue) && (
-        <div className="brw-error" role="alert">
-          <span>{error ?? state?.issue}</span>
           <button
             type="button"
-            className="brw-tab-close"
-            aria-label="Zamknij błąd"
-            onClick={() => setError(null)}
+            className="br-chip-btn"
+            disabled={chromiumBusy}
+            onClick={() =>
+              void openInChromium(
+                snapshot.activeSession,
+                importedProfileId ? urlInput || DEFAULT_HOME_URL : activeTab?.url || DEFAULT_HOME_URL,
+              )
+            }
+            title="Otwórz tę sesję w natywnym oknie Chromium (pełne konto Google i rozszerzenia)"
           >
+            <Puzzle size={12} />
+            <span>{importedProfileId ? "Otwórz okno" : "Rozszerzenia"}</span>
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            disabled={!activeTab && !importedProfileId}
+            onClick={() => {
+              const target = importedProfileId ? urlInput || DEFAULT_HOME_URL : activeTab?.url;
+              if (target) void api.openExternal(target);
+            }}
+            title="Otwórz stronę w domyślnej przeglądarce systemu"
+            aria-label="Otwórz na zewnątrz"
+          >
+            <ExternalLink size={14} />
+          </button>
+          <button
+            type="button"
+            className="br-icon-btn"
+            disabled={!activeTab}
+            onClick={() => void handleAction("devtools")}
+            title="Narzędzia deweloperskie (Inspector)"
+            aria-label="Inspector"
+          >
+            <Code2 size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* Row 4: Bookmarks strip */}
+      <div className="br-bookmarks" aria-label="Zakładki">
+        {QUICK_BOOKMARKS.map((bm) => (
+          <button
+            key={bm.url}
+            type="button"
+            className="br-bm"
+            onClick={() => void handleNavigate(bm.url)}
+            title={bm.url}
+          >
+            <span>{bm.label}</span>
+          </button>
+        ))}
+        {bookmarks.length > 0 && <span className="br-bm-sep" aria-hidden="true" />}
+        {bookmarks.map((bm) => (
+          <span key={bm.url} className="br-bm br-bm--user">
+            <button type="button" className="br-bm-link" onClick={() => void handleNavigate(bm.url)} title={bm.url}>
+              <Star size={10} fill="currentColor" />
+              <span>{bm.label}</span>
+            </button>
+            <button
+              type="button"
+              className="br-bm-rm"
+              aria-label={`Usuń zakładkę ${bm.label}`}
+              onClick={() => removeBookmark(bm.url)}
+            >
+              <X size={10} />
+            </button>
+          </span>
+        ))}
+        {!importedProfileId && defaultBookmarks.length > 0 && (
+          <>
+            <span className="br-bm-sep" aria-hidden="true" />
+            {defaultBookmarks.map((bm) => (
+              <button
+                key={`imp-${bm.url}`}
+                type="button"
+                className="br-bm"
+                onClick={() => void handleNavigate(bm.url)}
+                title={`Zaimportowana zakładka: ${bm.url}`}
+              >
+                <span>{bm.label}</span>
+              </button>
+            ))}
+          </>
+        )}
+      </div>
+
+      {error && (
+        <div className="br-error-bar" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} aria-label="Zamknij błąd">
             <X size={13} />
           </button>
         </div>
       )}
 
-      {/* ── Live Viewport / Launch Hero ────────────────────────────────── */}
-      <div
-        ref={stageRef}
-        className="brw-stage"
-        tabIndex={0}
-        data-control={controlMode}
-        onMouseDown={handleStageMouseDown}
-        onContextMenu={(e) => e.preventDefault()}
-        onWheel={handleStageWheel}
-        onKeyDown={handleStageKeyDown}
-        onPaste={handleStagePaste}
-      >
-        {state?.running && controlMode === "agent" && (
-          <div className="brw-agent-badge">
-            <Bot size={14} style={{ color: "var(--accent)" }} />
-            <span>Agent ma kontrolę · MCP aktywne</span>
-            <button type="button" onClick={() => setControlMode("user")}>
-              Przejmij kontrolę
-            </button>
-          </div>
-        )}
-
-        {state?.running && frame?.dataUrl && !isBlankTab && (
-          <img
-            ref={imgRef}
-            src={frame.dataUrl}
-            alt={activeTab?.title || "Podgląd przeglądarki"}
-            className="brw-canvas-img"
-            draggable={false}
-          />
-        )}
-
-        {isBlankTab && (
-          <div className="brw-overlay">
-            <div className="brw-hero">
-              <div className="brw-hero-icon">
-                <Globe size={24} />
+      {/* Main viewport stage — native WKWebView / WebView2 for Desk & bot sessions; native Chromium dashboard for imported profiles */}
+      <div className="br-stage" ref={stageRef}>
+        {importedProfileId ? (
+          <div className="br-start br-profile-stage">
+            <div className="br-profile-card">
+              <div className="br-profile-head">
+                <div className="br-start-icon">
+                  <Globe size={24} />
+                </div>
+                <div className="br-profile-title">
+                  <div className="row wrap" style={{ gap: 8 }}>
+                    <h2>{profileDetails?.name || importedProfileMeta?.name || importedProfileId}</h2>
+                    <span className="badge">
+                      {profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium"}
+                    </span>
+                    {profileDetails?.running && <span className="badge t-emerald">Otwarta</span>}
+                    {importedProfileMeta?.isDefault && <span className="badge t-accent">Domyślna dla agentów</span>}
+                  </div>
+                  <p className="muted caption">
+                    {profileDetails?.email || importedProfileMeta?.email
+                      ? `Konto Google: ${profileDetails?.email || importedProfileMeta?.email}`
+                      : "Zaimportowany profil Chromium (ciasteczka, logowania i rozszerzenia)"}
+                  </p>
+                </div>
               </div>
-              <h1>Nowa karta · {state.profileName}</h1>
-              <p>
-                Wpisz adres u góry albo wybierz skrót. Agenci (Claude, Codex, Gemini) widzą te same
-                karty i zalogowane sesje przez lokalne CDP na porcie <code>{state.port}</code>.
-              </p>
-              <div className="brw-shortcuts">
-                {QUICK_BOOKMARKS.map((bm) => (
+
+              <div className="br-profile-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={chromiumBusy}
+                  onClick={() => void openInChromium(`profile:${importedProfileId}`, urlInput || DEFAULT_HOME_URL)}
+                >
+                  <ExternalLink size={14} />
+                  {chromiumBusy
+                    ? "Uruchamiam przeglądarkę…"
+                    : `Otwórz w ${profileDetails?.browserName || importedProfileMeta?.browserName || "przeglądarce"} (konto Google + rozszerzenia)`}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  disabled={chromiumBusy}
+                  onClick={() => void handleRefreshImportedProfile(importedProfileId)}
+                >
+                  <RefreshCw size={12} /> Odśwież z przeglądarki
+                </button>
+                {!importedProfileMeta?.isDefault && (
                   <button
-                    key={bm.url}
                     type="button"
-                    className="brw-shortcut"
-                    onClick={() => void handleNavigate(bm.url)}
+                    className="btn-ghost btn-sm"
+                    disabled={chromiumBusy}
+                    onClick={() => void handleSetDefaultProfile(importedProfileId)}
                   >
-                    <Globe size={12} /> {bm.label}
+                    <Check size={12} /> Ustaw jako domyślny
                   </button>
-                ))}
+                )}
               </div>
+
+              <p className="br-profile-note caption muted">
+                Wbudowany widok Desk używa silnika Apple WebKit (Safari), który ze względów bezpieczeństwa macOS nie odczytuje zaszyfrowanych kont Google ani rozszerzeń Chrome. Ten profil uruchamia się w natywnym silniku{" "}
+                {profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium"} z Twoim kontem Google, wszystkimi rozszerzeniami i podłączonym MCP dla agentów.
+              </p>
+
+              <div className="br-profile-section">
+                <div className="br-profile-sec-head">
+                  <Puzzle size={13} />
+                  <span>
+                    Zaimportowane rozszerzenia ({profileDetails?.extensions.length ?? importedProfileMeta?.extensionCount ?? 0})
+                  </span>
+                </div>
+                {profileDetails && profileDetails.extensions.length > 0 ? (
+                  <div className="br-ext-grid">
+                    {profileDetails.extensions.map((ext) => (
+                      <span key={ext.id} className="br-ext-chip" title={`${ext.name} (${ext.version})`}>
+                        <Puzzle size={11} />
+                        <span>{ext.name}</span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="caption muted" style={{ margin: 0 }}>
+                    {(importedProfileMeta?.extensionCount ?? 0) > 0
+                      ? "Wczytywanie listy rozszerzeń…"
+                      : "Brak wykrytych rozszerzeń w tej kopii — zamknij źródłową przeglądarkę i kliknij „Odśwież z przeglądarki”."}
+                  </p>
+                )}
+              </div>
+
+              {profileDetails && profileDetails.bookmarks.length > 0 && (
+                <div className="br-profile-section">
+                  <div className="br-profile-sec-head">
+                    <Star size={13} />
+                    <span>Zaimportowane zakładki ({profileDetails.bookmarks.length})</span>
+                  </div>
+                  <div className="br-start-grid">
+                    {profileDetails.bookmarks.slice(0, 12).map((bm) => (
+                      <button
+                        key={bm.url}
+                        type="button"
+                        className="br-start-tile"
+                        onClick={() => void openInChromium(`profile:${importedProfileId}`, bm.url)}
+                        title={bm.url}
+                      >
+                        <Globe size={13} />
+                        <span>{bm.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        )}
-
-        {!state?.running && (
-          <div className="brw-overlay">
-            <div className="brw-hero">
-              <div className="brw-hero-icon">
+        ) : !activeTab ? (
+          <div className="br-start">
+            <div className="br-start-card">
+              <div className="br-start-icon">
                 <Globe size={26} />
               </div>
-              <h1>Wbudowana Przeglądarka Agenta</h1>
-              <p>
-                Jedna przeglądarka z trwałym profilem ({state?.profileName ?? "Profil Desk"})
-                działająca bezpośrednio w Desk. Możesz klikać i logować się sam albo oddać kontrolę
-                agentom przez MCP — bez osobnej aplikacji.
+              <h2>Przeglądarka Desk</h2>
+              <p className="muted">
+                Natywna przeglądarka z osobnymi sesjami na każdego bota. Wszystkie linki i zakładki otwierają się bezpośrednio w kartach.
               </p>
-              <div className="brw-hero-actions">
-                <button
-                  type="button"
-                  className="brw-primary-btn"
-                  disabled={busy === "start"}
-                  onClick={() => void handleStart(false)}
-                >
-                  {busy === "start" ? (
-                    <Loader2 size={15} className="brw-spin" />
-                  ) : (
-                    <Globe size={15} />
-                  )}
-                  Uruchom przeglądarkę
+              <form className="br-start-search" onSubmit={handleStartSubmit}>
+                <Search size={15} />
+                <input
+                  type="text"
+                  value={startQuery}
+                  onChange={(e) => setStartQuery(e.target.value)}
+                  placeholder="Wpisz adres strony albo zapytanie do Google…"
+                />
+                <button type="submit" className="btn-primary btn-sm">
+                  Otwórz
                 </button>
-                <button
-                  type="button"
-                  className="brw-secondary-btn"
-                  disabled={busy === "start"}
-                  onClick={() => void handleStart(true)}
-                >
-                  <ExternalLink size={14} /> Uruchom jako okno
-                </button>
-              </div>
-              <div className="brw-shortcuts">
+              </form>
+              <div className="br-start-grid">
                 {QUICK_BOOKMARKS.map((bm) => (
                   <button
                     key={bm.url}
                     type="button"
-                    className="brw-shortcut"
-                    disabled={busy === "start"}
-                    onClick={() => void handleStart(false, bm.url)}
+                    className="br-start-tile"
+                    onClick={() => void handleNewTab(bm.url)}
                   >
-                    <Globe size={12} /> {bm.label}
+                    <Globe size={14} />
+                    <span>{bm.label}</span>
                   </button>
                 ))}
               </div>
             </div>
           </div>
-        )}
+        ) : !isTauriRuntime() ? (
+          <div className="br-start">
+            <div className="br-start-card">
+              <h2>Podgląd przeglądarki</h2>
+              <p className="muted">Natywny widok WebView działa w aplikacji desktopowej Desk ({activeTab.url}).</p>
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      {/* BrowserOS-style import modal (automatically hides native WebView while open) */}
+      {showImport && (
+        <div
+          className="br-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Importuj z przeglądarek"
+          onClick={() => setShowImport(false)}
+        >
+          <div className="br-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="br-modal-head">
+              <div>
+                <h3>Importuj z przeglądarek</h3>
+                <p className="muted caption">
+                  Wykryto wyłącznie zainstalowane przeglądarki na tym komputerze (Chrome, Brave, BrowserOS, Arc, Edge, Vivaldi…).
+                </p>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  disabled={importBusy}
+                  onClick={() => void refreshMetadata(true)}
+                >
+                  <RefreshCw size={12} /> Odśwież
+                </button>
+                <button
+                  type="button"
+                  className="br-icon-btn"
+                  onClick={() => setShowImport(false)}
+                  aria-label="Zamknij"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+
+            {hasBlockedSources && (
+              <div className="br-tcc-banner">
+                <ShieldAlert size={15} />
+                <div className="br-tcc-copy">
+                  <strong>macOS chroni dane Chrome / Brave.</strong> Możesz od razu kliknąć{" "}
+                  <em>Wybierz folder…</em> obok przeglądarki albo nadać Desk <em>Pełny dostęp do dysku</em>.
+                </div>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => void handleOpenFda()}>
+                  Pełny dostęp do dysku
+                </button>
+              </div>
+            )}
+
+            <div className="br-modal-list">
+              {discoveredSources.length === 0 ? (
+                <p className="muted caption" style={{ padding: "16px 4px" }}>
+                  Nie wykryto żadnych profili do importu.
+                </p>
+              ) : (
+                discoveredSources.map((src: DiscoveredBrowserProfile) => {
+                  const blocked = Boolean(src.accessBlocked);
+                  const disabled = importBusy || src.locked || blocked;
+                  const checked = !disabled && selectedImportIds.includes(src.sourceId);
+                  return (
+                    <div key={src.sourceId} className="br-import-row">
+                      <label className="br-import-main">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={disabled}
+                          onChange={() =>
+                            setSelectedImportIds((prev) =>
+                              prev.includes(src.sourceId)
+                                ? prev.filter((id) => id !== src.sourceId)
+                                : [...prev, src.sourceId],
+                            )
+                          }
+                        />
+                        <div className="br-import-info">
+                          <span className="br-import-name">{src.name}</span>
+                          <span className="caption muted">
+                            {src.browserName} · {src.folder}
+                            {src.email ? ` · ${src.email}` : ""}
+                          </span>
+                        </div>
+                      </label>
+                      <div className="br-import-badges">
+                        {src.alreadyImported && (
+                          <span className="badge t-emerald">
+                            <Check size={10} /> W Desk
+                          </span>
+                        )}
+                        {src.locked && <span className="badge t-amber">Zamknij przeglądarkę</span>}
+                        {blocked && (
+                          <>
+                            <span className="badge t-amber">Wymaga dostępu macOS</span>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              disabled={importBusy}
+                              onClick={() => void handleImportFolder(src.browser)}
+                            >
+                              <FolderOpen size={12} /> Wybierz folder…
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {importMessage && <p className="caption muted br-import-msg">{importMessage}</p>}
+
+            <div className="br-modal-foot">
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setShowImport(false)}>
+                Zamknij
+              </button>
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={importBusy || selectedImportIds.length === 0}
+                onClick={() => void handleImportSelected()}
+              >
+                {importBusy ? "Importowanie…" : `Importuj wybrane (${selectedImportIds.length})`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

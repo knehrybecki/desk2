@@ -14,10 +14,23 @@ export interface SesProject {
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
-  status: TabStatus; age: string; elapsed: number; slug: string; accountName: string | null;
+  status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
 }
 export interface SesModel { projects: SesProject[]; sessions: SesSession[] }
+
+export interface SessionThreadOverride {
+  /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
+  brandAvatar: string;
+  /** Live model label shown under the session item. */
+  modelLabel: string;
+  /** Optional first-prompt title when user has not set a custom layout title. */
+  title?: string;
+  /** Active account id (for Claude profile display). */
+  accountId?: string;
+  /** Whether the chat thread is currently running a turn. */
+  busy?: boolean;
+}
 
 export interface SesInput {
   projects: Project[];
@@ -33,6 +46,8 @@ export interface SesInput {
   accounts?: Account[];
   /** What programs in the panes report about themselves (OSC 7501), by session slug. */
   programs?: Record<string, ProgramStatus>;
+  /** Live unified chat thread overrides keyed by session slug so avatars & models track the picked model. */
+  threadOverrides?: Map<string, SessionThreadOverride>;
 }
 
 /** A hook that works or waits wins (it is live); otherwise a program's own report, then the hook's idle or exit. */
@@ -43,6 +58,20 @@ export function tabStatus(hook: SessionState | undefined, program: ProgramStatus
 }
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+
+const CLAUDE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+/** 5-minute Claude prompt cache countdown (`M:SS`) while Claude is idle/waiting, or "" when disabled/expired. */
+export function claudeCacheCountdown(enabled: boolean | undefined, agent: string, status: TabStatus, lastTs: number | undefined, now: number): string {
+  if (!enabled || agent !== "claude" || (status !== "idle" && status !== "waiting")) return "";
+  if (!lastTs || lastTs <= 0) return "";
+  const leftMs = CLAUDE_CACHE_TTL_MS - (now - lastTs);
+  if (leftMs <= 0 || leftMs > CLAUDE_CACHE_TTL_MS) return "";
+  const totalSec = Math.ceil(leftMs / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 export function ageText(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return "teraz";
@@ -148,16 +177,23 @@ export function buildSesModel(i: SesInput): SesModel {
   const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
     const st = i.states.find((x) => x.slug === s.slug);
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
-    const status = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
-    const name = agentName(s.agent);
-    const title = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)] ?? (s.instance > 0 ? `${name} #${s.instance + 1}` : name);
+    const override = i.threadOverrides?.get(s.slug);
+    const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
+    const status: TabStatus = !asleep && override?.busy ? "working" : baseStatus;
+    const effectiveAgent = override?.brandAvatar || s.agent;
+    const name = override?.modelLabel || agentName(s.agent);
+    const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
+    const title = customTitle ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
-      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: s.agent, name, model: name, shortModel: name,
-      accountName: s.agent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
-        ? i.accounts?.find((a) => a.id === (s.account || "claude-default"))?.name ?? null
+      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: name, shortModel: name,
+      accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
+        ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? "uśpiona" : st && st.ts > 0 ? ageText(i.now - st.ts) : "", elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      title, status, age: asleep ? "uśpiona" : st && st.ts > 0 ? ageText(i.now - st.ts) : "",
+      cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.ts, i.now),
+      elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),

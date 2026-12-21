@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-screen-dictate-insert"
+description = "Enables the screen_dictate_insert command without any pre-configured scope."
+commands.allow = ["screen_dictate_insert"]
+
+[[permission]]
+identifier = "deny-screen-dictate-insert"
+description = "Denies the screen_dictate_insert command without any pre-configured scope."
+commands.deny = ["screen_dictate_insert"]

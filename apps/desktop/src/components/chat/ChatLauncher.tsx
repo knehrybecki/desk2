@@ -9,7 +9,7 @@ import { ModelPicker } from "./ModelPicker";
 import { api, isTauriRuntime } from "@/lib/api";
 import { chooseAuto, routedModel, agentLabel, type SelectedModel } from "@/lib/chatChoices";
 import { isGenericAcp, supportsTileChat } from "@/lib/tileChat";
-import { agentBadge, autoCandidates, installAction, launchableAgents, viewFor } from "@/lib/agentCatalog";
+import { agentBadge, autoCandidates, launchableAgents, viewFor } from "@/lib/agentCatalog";
 import "./rich-chat.css";
 
 export interface LaunchChoice {
@@ -70,7 +70,12 @@ export function ChatLauncher({
       return initial;
     }
   });
-  const [agent, setAgent] = useState(initial);
+  const availableAgents = launchableAgents(agents);
+  const [agent, setAgent] = useState(() => {
+    if (initial === "auto") return "auto";
+    if (availableAgents.some((a) => a.id === initial)) return initial;
+    return availableAgents[0]?.id ?? initial;
+  });
   const [search, setSearch] = useState("");
   const [account, setAccount] = useState("");
   const [view, setView] = useState<"chat" | "term">("chat");
@@ -253,14 +258,12 @@ export function ChatLauncher({
                     {agentLabel(a.id, a.installed ? a.command : undefined, a.name)}
                     {a.id === last ? <span className="muted"> · ostatnio używany</span> : null}
                   </span>
-                  <small className={`choice-sub ${a.installed && !isExhausted ? "t-emerald" : ""}`}>
+                  <small className={`choice-sub ${!isExhausted ? "t-emerald" : ""}`}>
                     {isExhausted
                       ? "Limit wykorzystany"
-                      : a.installed
-                        ? a.acp
-                          ? "CLI dostępne · ACP"
-                          : "CLI dostępne"
-                        : "Nie zainstalowano"}
+                      : a.acp
+                        ? "CLI dostępne · ACP"
+                        : "CLI dostępne"}
                   </small>
                 </span>
                 {isSelected && <Check size={14} className="choice-check" aria-hidden="true" />}
@@ -333,18 +336,12 @@ export function ChatLauncher({
           </p>
         )}
 
-        {current?.builtin && (current.installed || current.installable) && (
+        {current?.builtin && current.installed && (
           <div className="row" style={{ gap: 8 }}>
             <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void maintenance()}>
-              {current.installed ? "Zaktualizuj CLI" : "Zainstaluj"}
+              Zaktualizuj CLI
             </button>
           </div>
-        )}
-
-        {current && !current.installed && installAction(current).kind !== "none" && (
-          <p className="caption muted" style={{ margin: 0 }}>
-            Jak zainstalować: <code className="mono">{installAction(current).text}</code>
-          </p>
         )}
 
         {picker && supportsTileChat(agent) && !isGenericAcp(agent) && (

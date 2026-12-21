@@ -1,9 +1,9 @@
 <x-dc>
 <div class="history grow" role="log" aria-label="Historia rozmowy">
   <div class="content stack turns">
-    <sc-if value="{{hasTurns}}"><div class="stamp">{{stamp}}</div></sc-if>
+    <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
-      <div class="stack pop-in" style="align-items:center; text-align:center; gap:16px">
+      <div class="stack pop-in chat-empty" style="align-items:center; text-align:center; gap:14px">
         <desk-avatar id="{{agent}}" size="lg"></desk-avatar>
         <span class="overline">{{model}}</span>
         <div class="hero-title">{{greeting}}</div>
@@ -12,23 +12,24 @@
     </sc-if>
     <sc-for list="{{turns}}" as="t">
       <sc-if value="{{t.user}}">
-        <div class="stack" style="align-items:flex-end; gap:6px">
+        <div class="user-turn stack">
           <sc-if value="{{t.hasText}}"><div class="bubble say">{{t.text}}</div></sc-if>
           <sc-for list="{{t.files}}" as="f"><div class="row mono muted"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{f}}</div></sc-for>
-          <span class="mono muted" style="margin-right:5px; font-size:10px">{{ownerLabel}} · {{t.time}}</span>
+          <div class="msg-actions is-user">
+            <button type="button" class="msg-icon-btn" onClick="{{t.copy}}" title="Kopiuj" aria-label="Kopiuj"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+            <button type="button" class="msg-icon-btn" onClick="{{t.quote}}" title="Odpowiedz cytatem" aria-label="Odpowiedz cytatem"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+            <time class="msg-time">{{t.time}}</time>
+          </div>
         </div>
       </sc-if>
       <sc-if value="{{t.agentTurn}}">
-        <article>
-          <div class="row">
-            <desk-avatar class="agent-tile" id="{{agent}}" size="sm" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar>
-            <span class="ui-strong">{{name}}</span><span class="muted">{{model}}</span><span class="mono muted">· {{t.time}}</span>
-          </div>
+        <article class="agent-turn">
           <div class="turn-body">
-            <sc-if value="{{t.thinking}}"><div class="row"><span class="thinking">{{thinkLabel}}</span><span class="typing"><i></i><i></i><i></i></span></div></sc-if>
+            <sc-if value="{{t.thinking}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span class="thinking">{{thinkLabel}}</span><span class="typing"><i></i><i></i><i></i></span></div></sc-if>
+            <sc-if value="{{t.showDuration}}"><div class="work-line muted">{{t.durationLabel}}</div></sc-if>
             <sc-if value="{{t.hasWork}}">
-              <div class="stack" style="gap:8px">
-                <button class="row se-meta-toggle" onClick="{{t.toggleWork}}" aria-expanded="{{t.workOpen}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 7v5l3 2"/></svg>{{t.workLabel}}<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.workIcon}}"/></svg></button>
+              <div class="stack" style="gap:6px">
+                <button class="row work-toggle" onClick="{{t.toggleWork}}" aria-expanded="{{t.workOpen}}"><span class="work-label">{{t.workLabel}}</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.workIcon}}"/></svg></button>
                 <sc-if value="{{t.workOpen}}">
                   <div class="stack se-work" style="gap:6px">
                     <sc-for list="{{t.rows}}" as="row">
@@ -57,7 +58,9 @@
                 <sc-for list="{{t.chips}}" as="chip"><span class="chip surface {{chip.tone}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{chip.icon}}"/></svg> {{chip.text}}</span></sc-for>
               </div>
             </sc-if>
-            <sc-if value="{{t.hasText}}"><div class="say"><sc-slot value="{{t.richText}}"></sc-slot></div><div class="reply-actions"><button class="sbtn" onClick="{{t.copy}}">Kopiuj</button><button class="sbtn" onClick="{{t.quote}}">Odpowiedz cytatem</button><button class="sbtn" onClick="{{t.fork}}" disabled="{{t.running}}">Nowa rozmowa stąd</button><time class="muted mono">{{t.time}}</time></div></sc-if>
+            <sc-if value="{{t.hasText}}">
+              <div class="say"><sc-slot value="{{t.richText}}"></sc-slot></div>
+            </sc-if>
             <sc-for list="{{t.diffs}}" as="d">
               <div class="diff surface">
                 <div class="pane-head"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6"/></svg> {{d.path}}</span><span class="row"><span class="t-emerald">+{{d.add}}</span><span class="t-rose">−{{d.del}}</span></span></div>
@@ -80,6 +83,15 @@
             </sc-if>
             <sc-if value="{{t.interrupted}}"><span class="mono muted" style="font-size:11px">Przerwano</span></sc-if>
             <sc-if value="{{t.error}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{t.errorText}}</span></div></sc-if>
+            <sc-if value="{{t.showMetaActions}}">
+              <div class="msg-actions is-agent">
+                <button type="button" class="msg-icon-btn" onClick="{{t.copy}}" title="Kopiuj" aria-label="Kopiuj"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
+                <button type="button" class="msg-icon-btn" onClick="{{t.quote}}" title="Odpowiedz cytatem" aria-label="Odpowiedz cytatem"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+                <button type="button" class="msg-icon-btn" onClick="{{t.fork}}" disabled="{{t.running}}" title="Nowa rozmowa stąd" aria-label="Nowa rozmowa stąd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
+                <time class="msg-time">{{t.time}}</time>
+                <sc-if value="{{t.hasModelTag}}"><span class="msg-model-tag"><desk-avatar id="{{t.agent}}" size="xs"></desk-avatar><span>{{t.model}}</span></span></sc-if>
+              </div>
+            </sc-if>
           </div>
         </article>
       </sc-if>
@@ -88,12 +100,18 @@
   </div>
 </div>
 <footer class="content composer-wrap">
- <sc-if value="{{quotaNotice}}"><div class="muted" role="status">{{quotaNotice}}</div></sc-if>
- <div class="composer" data-live-state="{{liveState}}">
+ <sc-slot value="{{persistentBar}}"></sc-slot>
+ <sc-if value="{{quotaNotice}}">
+  <div class="quota-card" role="status">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+    <span class="grow">{{quotaNotice}}</span>
+    <sc-if value="{{hasOpenAccounts}}"><button type="button" class="quota-card-btn" onClick="{{openAccounts}}">Konta i limity</button></sc-if>
+  </div>
+ </sc-if>
+ <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}">
   <sc-if value="{{hasAttachments}}"><div class="row wrap"><sc-for list="{{attachments}}" as="a"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-for></div></sc-if>
   <sc-if value="{{liveActive}}">
-    <div class="live-inline-bar" role="status" aria-live="polite">
-      <span class="live-inline-orb" data-state="{{liveState}}" aria-hidden="true"></span>
+    <div class="live-inline-bar" data-state="{{liveState}}" role="status" aria-live="polite">
       <span class="live-inline-label">{{liveStatusLabel}}</span>
       <sc-if value="{{liveHasError}}"><span class="live-inline-err">{{liveError}}</span></sc-if>
       <span class="grow"></span>
@@ -102,8 +120,7 @@
       <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
     </div>
   </sc-if>
-  <sc-if value="{{listening}}"><div class="row" role="status"><span class="thinking">Słucham…</span><span class="typing"><i></i><i></i><i></i></span></div></sc-if>
-  <textarea aria-label="Treść wiadomości" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" placeholder="{{promptHint}}"></textarea>
+  <textarea aria-label="Treść wiadomości" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" placeholder="{{promptHint}}"></textarea>
   <div class="ctools">
     <div data-popup="true" style="position:relative">
       <button class="ctool" aria-expanded="{{showPlus}}" onClick="{{plusMenu}}" aria-label="Dodaj plik, skill albo narzędzie" title="Dodaj plik, skill albo narzędzie"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -132,6 +149,11 @@
         </div>
       </sc-if>
     </div>
+    <sc-if value="{{listening}}">
+      <div class="dict-wave-wrap"><sc-slot value="{{dictationWave}}"/></div>
+      <button type="button" class="ctool dict-stop" onClick="{{dictate}}" aria-pressed="true" title="Zatrzymaj dyktowanie" aria-label="Zatrzymaj dyktowanie"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></svg></button>
+    </sc-if>
+    <sc-if value="{{notListening}}">
     <sc-if value="{{canConfigure}}">
     <div data-popup="true" style="position:relative">
       <button class="ctool" data-mode="{{perm}}" aria-expanded="{{showPerm}}" onClick="{{permMenu}}" aria-label="Uprawnienia: {{permName}}" title="Uprawnienia: {{permName}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/></svg></button>
@@ -145,10 +167,13 @@
       </sc-if>
     </div>
     </sc-if>
+    <sc-if value="{{hasPersistentToggle}}">
+      <button type="button" class="ctool pm-tool" onClick="{{togglePersistent}}" aria-pressed="{{persistentActive}}" title="Tryb wytrwały — dodatek działający z każdym modelem" aria-label="Tryb wytrwały"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></button>
+    </sc-if>
     <span class="grow"></span>
     <sc-if value="{{canConfigureModel}}">
     <div data-popup="true" style="position:relative">
-      <button class="model-pick" data-effort-tier="{{effortTier}}" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar><span class="model-pick-name">{{model}}</span><sc-if value="{{canConfigureEffort}}"><span class="eff" data-tier="{{effortTier}}">{{effortName}}</span></sc-if><svg class="model-pick-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="model-pick" data-effort-tier="{{effortTier}}" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar><span class="model-pick-name">{{model}}</span><sc-if value="{{hasProfileBadge}}"><span class="model-pick-prof">{{profileBadge}}</span></sc-if><sc-if value="{{showManagerTag}}"><span class="model-pick-mgr">Kierownik</span></sc-if><sc-if value="{{canConfigureEffort}}"><span class="eff" data-tier="{{effortTier}}">{{effortName}}</span></sc-if><svg class="model-pick-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <sc-if value="{{showModels}}">
         <div class="menu glass model-menu-pop" style="right:0; bottom:48px"><sc-slot value="{{picker}}"/></div>
       </sc-if>
@@ -177,6 +202,7 @@
     <sc-if value="{{hasLiveCall}}">
       <button type="button" class="ctool live-call-btn" onClick="{{liveCall}}" aria-pressed="{{liveActive}}" title="Rozmowa głosowa na żywo" aria-label="Rozmowa na żywo"><span class="live-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button>
     </sc-if>
+    </sc-if>
     <button class="btn-round send" onClick="{{send}}" disabled="{{disabled}}" aria-label="{{sendLabel}}" title="{{sendLabel}}"><sc-if value="{{idle}}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></sc-if><sc-if value="{{working}}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></sc-if></button>
   </div>
  </div>
@@ -199,7 +225,26 @@
       </div>
     </sc-if>
   </div>
-  <sc-if value="{{inProject}}"><span class="meta-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg> {{branch}}</span></sc-if>
+  <sc-if value="{{canSwitchBranch}}">
+    <div data-popup="true" style="position:relative">
+      <button type="button" class="meta-btn branch-meta-btn" aria-haspopup="menu" aria-expanded="{{showBranches}}" onClick="{{branchMenu}}" title="Zmień gałąź · {{branch}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg><span class="cut">{{branch}}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <sc-if value="{{showBranches}}">
+        <div class="menu glass branch-pop" role="menu" aria-label="Zmień gałąź git switch">
+          <div class="mono muted branch-pop-head">{{branchHeader}}</div>
+          <sc-if value="{{branchDirty}}"><div class="branch-pop-dirty">{{branchDirtyText}}</div></sc-if>
+          <div class="sep"></div>
+          <sc-if value="{{branchesLoading}}"><div class="muted" style="padding:8px 10px; font-size:12px">Wczytuję gałęzie…</div></sc-if>
+          <sc-for list="{{branchItems}}" as="br">
+            <button type="button" class="choice branch-pop-item" role="menuitemradio" aria-checked="{{br.current}}" onClick="{{br.pick}}">
+              <span class="mono clip">{{br.name}}</span>
+              <sc-if value="{{br.current}}"><span class="t-emerald">✓</span></sc-if>
+            </button>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </sc-if>
+  <sc-if value="{{staticBranch}}"><span class="meta-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg> {{branch}}</span></sc-if>
   <sc-if value="{{mirrored}}"><span class="meta-btn mirror-meta" title="{{mirrorNote}}"><span class="dot dot--emerald" aria-hidden="true"></span>{{mirrorNote}}</span></sc-if>
   <span class="grow"></span>
   <span class="subtle extra" style="font-size:12px">Enter wysyła · Shift+Enter nowa linia</span>

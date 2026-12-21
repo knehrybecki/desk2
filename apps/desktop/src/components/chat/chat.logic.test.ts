@@ -45,9 +45,71 @@ describe("Claude terminal model picker", () => {
   });
   it("leaves headless model, effort and permission controls unchanged", () => {
     const s = screen(false, { modelIdx: 2 });
-    expect(s.view().model).toBe("gpt-6.3 astra");
+    expect(s.view().model).toBe("GPT-6.3-Astra");
     expect(s.view().canConfigure).toBe(true);
-    expect(s.view().models).toHaveLength(5);
+    expect(s.view().models).toHaveLength(7);
     expect(s.view().effortName).toBe("Wysoki");
+  });
+  it("shows live native status text inside the inline composer bar when present", () => {
+    const tr = makeTr("pl");
+    const actions: ChatPaneProps["actions"] = {
+      send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), configure: vi.fn(() => true),
+      setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn(),
+      startLiveCall: vi.fn(), liveActive: true, liveState: "listening",
+      liveText: "Słucham po polsku — mów teraz (Antigravity Live)",
+    };
+    const logic = new Component({
+      thread: { meta: { id: "c1", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0, tile: null, mirror: false }, chat: emptyChat() },
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, toast: vi.fn(),
+    });
+    const vals = logic.renderVals() as { liveStatusLabel: string };
+    expect(vals.liveStatusLabel).toBe("Słucham po polsku — mów teraz (Antigravity Live)");
+    const html = renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), logic.renderVals(), tr)));
+    expect(html).not.toContain("live-inline-orb");
+    expect(html).toContain('data-live-state="listening"');
+  });
+  it("preserves each turn's own agent & model badge even after switching models", () => {
+    const tr = makeTr("pl");
+    const actions: ChatPaneProps["actions"] = {
+      send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), configure: vi.fn(() => true),
+      setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn(),
+    };
+    const chat = emptyChat();
+    chat.turns = [
+      { id: "u1", role: "user", text: "siema", attachments: [], at: 1000 },
+      {
+        id: "a1", role: "agent",
+        blocks: [{ kind: "text", text: "You've hit your weekly limit" }],
+        running: false, interrupted: false, at: 1001, endedAt: 5001,
+        error: "You've hit your weekly limit",
+        agent: "claude", model: "Opus 5.6",
+      },
+      { id: "u2", role: "user", text: "teraz codex", attachments: [], at: 6000 },
+      {
+        id: "a2", role: "agent",
+        blocks: [{ kind: "text", text: "Cześć z Codexa!" }],
+        running: false, interrupted: false, at: 6001, endedAt: 7001,
+        error: null,
+        agent: "codex", model: "GPT-6.3-Astra",
+      },
+    ];
+    // Current thread picker switched to Gemini — old turns MUST keep Claude & Codex!
+    const logic = new Component({
+      thread: {
+        meta: {
+          id: "c2", title: "Test", modelIdx: 0, effort: 2, perm: "ask",
+          cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0,
+          tile: null, mirror: false,
+          selectedModel: { agent: "gemini", program: "agy", id: "gemini-neon", name: "Gemini Neon", efforts: [], effort: null },
+        },
+        chat,
+      },
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, agyInstalled: true,
+      actions, tr, toast: vi.fn(),
+    });
+    const vals = logic.renderVals() as { turns: { agentTurn: boolean; agent?: string; model?: string; hasText?: boolean; showMetaActions?: boolean }[] };
+    const agentTurns = vals.turns.filter((t) => t.agentTurn);
+    expect(agentTurns[0]).toMatchObject({ agent: "claude", model: "Opus 5.6", hasText: false, showMetaActions: true });
+    expect(agentTurns[1]).toMatchObject({ agent: "codex", model: "GPT-6.3-Astra", hasText: true, showMetaActions: true });
   });
 });

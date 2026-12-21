@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PickedAttachment } from "@/lib/chatStore";
-import { useMemo } from "react";
-import {useNavigate} from "@tanstack/react-router";
-import {SCREEN_ROUTE} from "@/lib/nav";
-import { useQuery } from "@tanstack/react-query";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { SCREEN_ROUTE } from "@/lib/nav";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
@@ -36,10 +36,84 @@ export function ChatPane({
 }) {
   const tr = useTr();
   const toast = useToast();
-  const navigate=useNavigate();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
+  const navigate = useNavigate();
+  const qc = useQueryClient();
   const { store, threads } = useChats();
-  const { projects, layout, ownerFirstName } = useDesk();
+  const { projects, layout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
+  const [persistentOpen, setPersistentOpen] = useState(false);
+  const [nativeLive, setNativeLive] = useState<{
+    engine: string;
+    state: "listening" | "thinking" | "speaking" | "muted";
+    text: string;
+  } | null>(null);
+  const nativeOwnedHereRef = useRef(false);
+  const [localCallId, setLocalCallId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPersistentOpen(false);
+  }, [threadId]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let alive = true;
+    let off: (() => void) | null = null;
+    void api
+      .onVoiceLive((ev) => {
+        if (!alive || !nativeOwnedHereRef.current) return;
+        const raw = ev as unknown as { kind?: string; engine?: string; mode?: string; text?: string };
+        const isNativeEngine = raw.engine === "gemini" || raw.engine === "openai" || raw.engine === "claude";
+        const defaultStartText =
+          raw.engine === "gemini"
+            ? "Antigravity Live…"
+            : raw.engine === "claude"
+              ? "Claude /voice…"
+              : "Codex Voice…";
+        if (raw.kind === "start" && isNativeEngine && raw.engine) {
+          const mode = raw.mode === "listening" || raw.mode === "speaking" || raw.mode === "muted" ? raw.mode : "thinking";
+          setNativeLive({
+            engine: raw.engine,
+            state: mode,
+            text: raw.text || defaultStartText,
+          });
+        } else if (raw.kind === "status" && isNativeEngine) {
+          const mode = raw.mode === "listening" || raw.mode === "speaking" || raw.mode === "muted" ? raw.mode : "thinking";
+          setNativeLive((prev) => ({
+            engine: raw.engine || prev?.engine || "gemini",
+            state: mode,
+            text: raw.text || prev?.text || "",
+          }));
+        } else if (raw.kind === "stop" || raw.kind === "fallback") {
+          nativeOwnedHereRef.current = false;
+          setNativeLive(null);
+          window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+          if (raw.kind === "fallback" && raw.text) {
+            toastRef.current(raw.text);
+          }
+        }
+      })
+      .then((fn) => {
+        if (alive) off = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      off?.();
+      if (nativeOwnedHereRef.current) {
+        nativeOwnedHereRef.current = false;
+        window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (callCtx?.state.phase !== "active" && localCallId) {
+      setLocalCallId(null);
+    }
+  }, [callCtx?.state.phase, localCallId]);
   const thread = threads.find((t) => t.meta.id === threadId);
   const cwd = thread?.meta.cwd ?? "";
   const extra = layout?.extraFolders ?? [];
@@ -54,10 +128,34 @@ export function ChatPane({
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const { data: info = [] } = useQuery({ queryKey: ["tile-info", [cwd]], queryFn: () => api.tileInfo([cwd]), enabled: !!cwd && !!thread?.meta.projectPath, staleTime: 30_000 });
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => ({ path: p.path, name: p.name })), [projects]);
+  const agyInstalled = useMemo(
+    () => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
+    [agents],
+  );
+  const availableAgents = useMemo(
+    () => [
+      ...new Set(
+        agents
+          .filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id))
+          .map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)),
+      ),
+    ],
+    [agents],
+  );
+  const claudeAccounts = useMemo(
+    () => accounts.filter((a) => a.agent === "claude"),
+    [accounts],
+  );
+
+  const persistentBar = useMemo(
+    () => createElement(PersistentBar, { threadId, open: persistentOpen, onOpenChange: setPersistentOpen }),
+    [threadId, persistentOpen],
+  );
 
   const props = useMemo<ChatPaneProps | null>(() => {
     if (!thread) return null;
     const id = thread.meta.id;
+    const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
     return {
       thread,
       ownerFirstName,
@@ -71,6 +169,13 @@ export function ChatPane({
       projects: roots,
       cleanDir,
       branch: info[0]?.branch ?? null,
+      dirtyCount,
+      agyInstalled,
+      availableAgents,
+      claudeAccounts,
+      persistentOpen,
+      persistentStatus: thread.chat.persistent?.status ?? "idle",
+      persistentBar,
       tile,
       botAvatar,
       botName,
@@ -98,38 +203,83 @@ export function ChatPane({
         },
         openFolder: () => go("pliki"),
         workflow: () => go("workflow"),
+        openAccounts: () => void navigate({ to: SCREEN_ROUTE.konta }),
+        togglePersistent: () => setPersistentOpen((v) => !v),
+        loadBranches: () => (cwd ? api.gitBranches(cwd) : Promise.resolve([])),
+        switchBranch: async (branchName: string) => {
+          if (!cwd) return;
+          await api.gitSwitch(cwd, branchName);
+          await Promise.all([
+            qc.invalidateQueries({ queryKey: ["tile-info"] }),
+            qc.invalidateQueries({ queryKey: ["branches"] }),
+          ]);
+        },
         startLiveCall: () => {
+          if (nativeLive) {
+            nativeOwnedHereRef.current = false;
+            setNativeLive(null);
+            window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+            void api.voiceLiveStop().catch(() => {});
+            return;
+          }
           if (!callCtx) return;
-          if (callCtx.state.phase === "active" && callCtx.state.chatId === id) {
+          const activeHere =
+            callCtx.state.phase === "active" &&
+            (callCtx.state.chatId === id || (localCallId !== null && callCtx.state.call?.id === localCallId));
+          if (activeHere) {
+            setLocalCallId(null);
             callCtx.engine.end();
             return;
           }
           if (callCtx.state.phase === "active") {
             callCtx.engine.end();
           }
-          // Always use the user's global default live voice model (from Start / Opcje),
-          // regardless of which coding agent is open in this chat or bot thread.
           const defaultAgent = getDefaultVoiceAgent();
-          if (isTauriRuntime() && (defaultAgent === "gemini" || defaultAgent === "codex")) {
+          if (defaultAgent === "gemini" || defaultAgent === "codex" || defaultAgent === "claude") {
+            if (!isTauriRuntime()) {
+              toast("Natywna rozmowa na żywo wymaga aplikacji Desk.");
+              return;
+            }
+            const targetEngine =
+              defaultAgent === "gemini" ? "gemini" : defaultAgent === "claude" ? "claude" : "openai";
+            nativeOwnedHereRef.current = true;
+            window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: true }));
+            setNativeLive({
+              engine: targetEngine,
+              state: "thinking",
+              text:
+                defaultAgent === "gemini"
+                  ? "Łączę z Antigravity Live…"
+                  : defaultAgent === "claude"
+                    ? "Łączę z Claude /voice…"
+                    : "Łączę z Codex Voice…",
+            });
             void api
-              .voiceLiveStart(defaultAgent)
+              .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined)
               .then((liveSt) => {
-                if (liveSt.active === "gemini" || liveSt.active === "openai") {
-                  toast(
-                    liveSt.active === "gemini"
-                      ? tr("Antigravity Live uruchomiony w tle.")
-                      : tr("Codex Voice uruchomiony w tle."),
-                  );
+                if (liveSt.active !== "gemini" && liveSt.active !== "openai" && liveSt.active !== "claude") {
+                  nativeOwnedHereRef.current = false;
+                  setNativeLive(null);
+                  window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+                  toast(`Nie udało się uruchomić natywnej rozmowy (${defaultAgent}).`);
                 }
               })
-              .catch((e) => toast(String(e)));
+              .catch((e) => {
+                nativeOwnedHereRef.current = false;
+                setNativeLive(null);
+                window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+                toast(String(e));
+              });
             return;
           }
+          // Only runs when the user explicitly selected `Lokalny` in Settings (never as silent fallback).
           const m = threadModel(thread.meta);
+          const callId = `live-${Date.now().toString(36)}`;
+          setLocalCallId(callId);
           void callCtx.engine.startLive(
             {
-              id: `live-${Date.now().toString(36)}`,
-              agent: defaultAgent,
+              id: callId,
+              agent: "local",
               title: botName || thread.meta.title || m.author,
               subtitle: thread.meta.projectName || tr("Rozmowa na żywo"),
               reason: "",
@@ -137,15 +287,19 @@ export function ChatPane({
             },
             undefined,
             {
-              ...(defaultAgent === "local" ? {} : { chatId: id }),
               inline: true,
               greeting: "Słucham.",
             },
           );
         },
-        liveActive: callCtx?.state.phase === "active" && callCtx.state.chatId === id,
-        liveState:
-          callCtx?.state.phase === "active" && callCtx.state.chatId === id
+        liveActive:
+          Boolean(nativeLive) ||
+          (callCtx?.state.phase === "active" &&
+            (callCtx.state.chatId === id || (localCallId !== null && callCtx.state.call?.id === localCallId))),
+        liveState: nativeLive
+          ? nativeLive.state
+          : callCtx?.state.phase === "active" &&
+              (callCtx.state.chatId === id || (localCallId !== null && callCtx.state.call?.id === localCallId))
             ? callCtx.state.muted
               ? "muted"
               : callCtx.state.speaking
@@ -154,16 +308,68 @@ export function ChatPane({
                   ? "thinking"
                   : "listening"
             : null,
+        liveText: nativeLive?.text ?? null,
         liveError:
-          callCtx?.state.phase === "active" && callCtx.state.chatId === id
+          !nativeLive &&
+          callCtx?.state.phase === "active" &&
+          (callCtx.state.chatId === id || (localCallId !== null && callCtx.state.call?.id === localCallId))
             ? callCtx.state.error
             : null,
-        toggleLiveMute: () => callCtx?.engine.toggleMute(),
-        expandLiveCall: () => callCtx?.engine.setInline(false),
-        stopLiveCall: () => callCtx?.engine.end(),
-        improve: (text) => invoke<string>("chat_rewrite", {text}),
-        copy: async(text) => {if(isTauriRuntime()){const {writeText}=await import("@tauri-apps/plugin-clipboard-manager");await writeText(text);}else await navigator.clipboard.writeText(text);},
-        fork: (turnId) => {if(store.fork(id,turnId))void navigate({to:SCREEN_ROUTE.rozmowa});},
+        toggleLiveMute: () => {
+          if (nativeLive) {
+            void api.voiceLiveText("__MUTE__").catch(() => {});
+            const label =
+              nativeLive.engine === "gemini"
+                ? "Antigravity Live"
+                : nativeLive.engine === "claude"
+                  ? "Claude /voice"
+                  : "Codex Voice";
+            setNativeLive((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    state: prev.state === "muted" ? "listening" : "muted",
+                    text:
+                      prev.state === "muted"
+                        ? `Słucham po polsku — mów teraz (${label})`
+                        : `Mikrofon wyciszony (${label})`,
+                  }
+                : prev,
+            );
+            return;
+          }
+          callCtx?.engine.toggleMute();
+        },
+        expandLiveCall: () => {
+          if (nativeLive) {
+            nativeOwnedHereRef.current = false;
+            setNativeLive(null);
+            window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+            return;
+          }
+          callCtx?.engine.setInline(false);
+        },
+        stopLiveCall: () => {
+          if (nativeLive) {
+            nativeOwnedHereRef.current = false;
+            setNativeLive(null);
+            window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: false }));
+            void api.voiceLiveStop().catch(() => {});
+            return;
+          }
+          setLocalCallId(null);
+          callCtx?.engine.end();
+        },
+        improve: (text) => invoke<string>("chat_rewrite", { text }),
+        copy: async (text) => {
+          if (isTauriRuntime()) {
+            const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+            await writeText(text);
+          } else await navigator.clipboard.writeText(text);
+        },
+        fork: (turnId) => {
+          if (store.fork(id, turnId)) void navigate({ to: SCREEN_ROUTE.rozmowa });
+        },
       },
       tr: (text: string, vars?: Record<string, string | number>) => {
         const out = tr(text);
@@ -172,12 +378,11 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, tile, botAvatar, botName, onUserMessage, callCtx, store, tr]);
+  }, [thread, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, tr, cwd, qc]);
 
   if (!props) return null;
   return (
     <ChatAppearance layout={layout}>
-      <PersistentBar threadId={threadId} />
       <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />
     </ChatAppearance>
   );

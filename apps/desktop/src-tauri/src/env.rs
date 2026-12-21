@@ -164,6 +164,43 @@ pub fn init() {
     add_install_dirs();
 }
 
+/// Lightweight environment init for headless CLI helper modes (`--desk-browser-mcp`,
+/// `--desk-browser-start`): NEVER spawns an interactive `zsh -ilc` shell so a parent
+/// terminal/Claude session can never receive `SIGTTIN` (`zsh: suspended (tty input)`).
+pub fn init_cli() {
+    let inherited = inherited_session_vars(std::env::vars().map(|(k, _)| k));
+    // SAFETY: called once at startup before any other thread is spawned.
+    unsafe {
+        for k in inherited {
+            std::env::remove_var(k);
+        }
+    }
+    let h = home();
+    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for dir in [
+        h.join(".local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        h.join(".cargo/bin"),
+        h.join(".opencode/bin"),
+    ] {
+        if !paths.contains(&dir) {
+            paths.push(dir);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        // SAFETY: called once at startup before any other thread is spawned.
+        unsafe {
+            std::env::set_var("PATH", path);
+            if std::env::var("LANG").map(|v| v.is_empty()).unwrap_or(true) {
+                std::env::set_var("LANG", "en_US.UTF-8");
+            }
+        }
+    }
+}
+
 /// The folders agent installers use (see `agents::installer`), at the end of
 /// PATH: an agent desk installed is found even when the shell profile does
 /// not add its folder.

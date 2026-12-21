@@ -10,8 +10,8 @@ const agent = (id: string, installed: boolean, over: Partial<AgentInfo> = {}): A
 describe("agent catalog", () => {
   const all = [agent("claude", false), agent("goose", true), agent("shell", true), agent("amp", true), agent("aider", false)];
 
-  it("lists installed agents first, without the shell, keeping catalog order", () => {
-    expect(launchableAgents(all).map((a) => a.id)).toEqual(["goose", "amp", "claude", "aider"]);
+  it("lists only installed agents, without the shell, keeping catalog order", () => {
+    expect(launchableAgents(all).map((a) => a.id)).toEqual(["goose", "amp"]);
   });
 
   it("offers Auto routing only installed agents", () => {

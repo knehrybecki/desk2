@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chatgpt-dot-status"
+description = "Enables the chatgpt_dot_status command without any pre-configured scope."
+commands.allow = ["chatgpt_dot_status"]
+
+[[permission]]
+identifier = "deny-chatgpt-dot-status"
+description = "Denies the chatgpt_dot_status command without any pre-configured scope."
+commands.deny = ["chatgpt_dot_status"]

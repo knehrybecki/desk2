@@ -1,7 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Clock, LayoutGrid, Pencil, Play, Plus, Settings, Trash2, X } from "lucide-react";
+import {
+  ArrowUp,
+  Clock,
+  Cpu,
+  Globe,
+  Info,
+  LayoutGrid,
+  Loader2,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { Bot, BotSpec, BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -11,11 +28,65 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
-import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { effortLabel } from "@/lib/chatChoices";
+import {
+  MODEL_CATALOG_GC_MS,
+  MODEL_CATALOG_STALE_MS,
+  fetchChatCatalogCached,
+  readCachedCatalog,
+  readCachedCatalogTimestamp,
+} from "@/lib/modelCatalogCache";
 import { emptyChat } from "@/lib/chatModel";
 import { describeCron, parseRoutineFromMessage } from "@/lib/routineParser";
-import { AGENTS, baseName, draftFromSpec, fmtRunTime, isPersonalBot, specFromDraft, specOf } from "./automationsModel";
+import {
+  AGENTS,
+  baseName,
+  botBrowserHash,
+  botModelsForAgent,
+  detectGeminiProgram,
+  draftFromSpec,
+  effortsForBotModel,
+  findBotModelOption,
+  fmtRunTime,
+  formatBotModelBadge,
+  inferEffortFromModelId,
+  installedBotAgentIds,
+  isPersonalBot,
+  resolveBotModelIdForEffort,
+  resolveBotThreadModel,
+  specFromDraft,
+  specOf,
+} from "./automationsModel";
 import "./bots.css";
+
+const CHATGPT_DOT_ID = "__chatgpt_dot__";
+const CHATGPT_DOT_URL = "https://chatgpt.com";
+
+interface ChatGptDotStatus {
+  available: boolean;
+  connected: boolean;
+  dotId: string | null;
+  dotName: string | null;
+  accountEmail: string | null;
+  transport: string;
+  detail: string;
+}
+
+interface ChatGptDotMessage {
+  id: string;
+  role: string;
+  text: string;
+  createdAtMs: number;
+  optimistic?: boolean;
+}
+
+interface ChatGptDotSendResult {
+  sent: ChatGptDotMessage;
+  reply: ChatGptDotMessage | null;
+  messages: ChatGptDotMessage[];
+  dotId: string;
+  roomId: string;
+}
 
 const ROUTINE_PRESETS = [
   { label: "Co 15 min", cron: "*/15 * * * *" },
@@ -41,9 +112,427 @@ const BOT_AVATARS = [
   "bot-blob-grey",
 ];
 
-function agentModelIdx(agent: string): number {
-  const idx = CHAT_MODELS.findIndex((m) => m.agent === agent);
-  return idx >= 0 ? idx : 0;
+function fmtMsgClock(ms: number): string {
+  if (!ms || !Number.isFinite(ms)) return "";
+  try {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  } catch {
+    return "";
+  }
+}
+
+/** Dedicated synced ChatGPT Dot chat panel rendered right inside Boty when Dot is selected. */
+function ChatGptDotPane({
+  status,
+  inspectorOpen,
+  onToggleInspector,
+  onRefreshStatus,
+  onOpenBrowser,
+}: {
+  status: ChatGptDotStatus;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
+  onRefreshStatus: () => Promise<void>;
+  onOpenBrowser: () => void;
+}) {
+  const tr = useTr();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [optimistic, setOptimistic] = useState<ChatGptDotMessage[]>([]);
+  const [awaitingReplyUntil, setAwaitingReplyUntil] = useState(0);
+  const [awaitingAfterSentId, setAwaitingAfterSentId] = useState<string>("");
+  const [sendError, setSendError] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const awaitingReply = awaitingReplyUntil > Date.now();
+  const dotTitle =
+    status.dotName && status.dotName.toLowerCase() !== "dot"
+      ? `${status.dotName} (ChatGPT)`
+      : "Dot (ChatGPT)";
+
+  const historyQuery = useQuery({
+    queryKey: ["chatgpt-dot-history", status.dotId],
+    queryFn: () =>
+      invoke<ChatGptDotMessage[]>("chatgpt_dot_history", {
+        dotId: status.dotId,
+        limit: 50,
+      }),
+    enabled: isTauriRuntime() && status.available && status.connected,
+    refetchInterval: awaitingReply ? 2_500 : 12_000,
+    retry: false,
+  });
+
+  // Stop fast polling once a newer assistant message arrives or deadline passes.
+  useEffect(() => {
+    if (!awaitingReplyUntil) return;
+    const synced = historyQuery.data ?? [];
+    if (awaitingAfterSentId && synced.length > 0) {
+      const idx = synced.findIndex((m) => m.id === awaitingAfterSentId);
+      if (idx >= 0 && synced.slice(idx + 1).some((m) => m.role !== "user")) {
+        setAwaitingReplyUntil(0);
+        setAwaitingAfterSentId("");
+        return;
+      }
+    }
+    const id = window.setInterval(() => {
+      if (Date.now() >= awaitingReplyUntil) {
+        setAwaitingReplyUntil(0);
+        setAwaitingAfterSentId("");
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [awaitingAfterSentId, awaitingReplyUntil, historyQuery.data]);
+
+  const messages = useMemo(() => {
+    const synced = historyQuery.data ?? [];
+    if (!optimistic.length) return synced;
+    const seen = new Set(synced.map((m) => m.id));
+    const extras = optimistic.filter((m) => !seen.has(m.id));
+    return [...synced, ...extras];
+  }, [historyQuery.data, optimistic]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, sending, awaitingReply]);
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setSendError("");
+    try {
+      await onRefreshStatus();
+      await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history"] });
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [onRefreshStatus, qc, refreshing, toast]);
+
+  const handleSend = useCallback(async () => {
+    const clean = draft.trim();
+    if (!clean || sending) return;
+    setSendError("");
+    setSending(true);
+    const tempId = `dot-opt-${Date.now().toString(36)}`;
+    const pendingMsg: ChatGptDotMessage = {
+      id: tempId,
+      role: "user",
+      text: clean,
+      createdAtMs: Date.now(),
+      optimistic: true,
+    };
+    setOptimistic((prev) => [...prev, pendingMsg]);
+    setDraft("");
+
+    try {
+      const result = await invoke<ChatGptDotSendResult>("chatgpt_dot_send", {
+        text: clean,
+        dotId: status.dotId,
+      });
+      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
+      if (result.messages.length > 0) {
+        qc.setQueryData(["chatgpt-dot-history", status.dotId], result.messages);
+      } else {
+        await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history", status.dotId] });
+      }
+      if (!result.reply) {
+        // Dot accepted the message and is still computing a reply in ChatGPT — poll gently for real sync.
+        setAwaitingAfterSentId(result.sent.id);
+        setAwaitingReplyUntil(Date.now() + 45_000);
+      } else {
+        setAwaitingAfterSentId("");
+        setAwaitingReplyUntil(0);
+      }
+    } catch (e) {
+      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
+      setDraft(clean);
+      setSendError(String(e));
+    } finally {
+      setSending(false);
+      inputRef.current?.focus();
+    }
+  }, [draft, qc, sending, status.dotId]);
+
+  const historyError = historyQuery.error ? String(historyQuery.error) : "";
+
+  return (
+    <>
+      <header className="pane-bar row between bots-main-head">
+        <div className="row" style={{ gap: 10, minWidth: 0 }}>
+          <span className="bots-dot-av-wrap">
+            <AgentAvatar id="codex" size="sm" busy={sending || awaitingReply} />
+            <span className="bots-dot-live-dot" data-on={status.connected} aria-hidden="true" />
+          </span>
+          <div className="stack" style={{ gap: 1, minWidth: 0 }}>
+            <div className="row" style={{ gap: 6, minWidth: 0 }}>
+              <span className="ui-strong clip">{dotTitle}</span>
+              <span className="bots-dot-pill" data-on={status.connected}>
+                {status.connected ? tr("ChatGPT Dot · sync") : tr("ChatGPT Dot")}
+              </span>
+            </div>
+            <span className="muted clip" style={{ fontSize: 11.5 }}>
+              {status.accountEmail ? `${status.accountEmail} · ` : ""}
+              {status.connected ? tr("Zsynchronizowany z ChatGPT") : status.detail}
+            </span>
+          </div>
+        </div>
+        <div className="row" style={{ gap: 5, flex: "none" }}>
+          <button
+            type="button"
+            className="bots-browser-btn"
+            onClick={onOpenBrowser}
+            title={tr("Otwórz ChatGPT Dot we wbudowanej przeglądarce bota")}
+          >
+            <Globe size={13} aria-hidden="true" />
+            <span>{tr("Przeglądarka bota")}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            disabled={refreshing}
+            title={tr("Odśwież historię Dot")}
+            aria-label={tr("Odśwież historię Dot")}
+            onClick={() => void handleRefresh()}
+          >
+            <RefreshCw size={14} className={refreshing || historyQuery.isFetching ? "bots-spin" : undefined} />
+          </button>
+          <button
+            type="button"
+            className="bots-routines-btn"
+            aria-pressed={inspectorOpen}
+            title={tr("Informacje o połączeniu Dot")}
+            onClick={onToggleInspector}
+          >
+            <Info size={13} aria-hidden="true" />
+            <span>{tr("Info")}</span>
+          </button>
+        </div>
+      </header>
+
+      <div className="bots-body-split">
+        <div className="bots-dot-chat grow">
+          {!status.connected && (
+            <div className="bots-dot-banner" role="status">
+              <div className="stack" style={{ gap: 4, minWidth: 0 }}>
+                <strong style={{ fontSize: 12.5 }}>{tr("ChatGPT Dot nie jest jeszcze połączony")}</strong>
+                <span className="muted" style={{ fontSize: 12 }}>{status.detail}</span>
+              </div>
+              <div className="row" style={{ gap: 6, flex: "none" }}>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => void handleRefresh()}>
+                  <RefreshCw size={12} aria-hidden="true" /> {tr("Sprawdź")}
+                </button>
+                <button type="button" className="btn-primary btn-sm" onClick={onOpenBrowser}>
+                  <Globe size={12} aria-hidden="true" /> {tr("Otwórz chatgpt.com")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(sendError || historyError) && (
+            <div className="bots-dot-error" role="alert">
+              <span>{sendError || historyError}</span>
+              {sendError && (
+                <button type="button" className="icon-btn" aria-label={tr("Zamknij błąd")} onClick={() => setSendError("")}>
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="bots-dot-scroll grow">
+            <div className="content bots-dot-turns">
+              {historyQuery.isPending && status.connected && messages.length === 0 && (
+                <div className="bots-dot-empty">
+                  <Loader2 size={18} className="bots-spin muted" aria-hidden="true" />
+                  <p className="muted">{tr("Synchronizuję wiadomości z ChatGPT Dot…")}</p>
+                </div>
+              )}
+
+              {!historyQuery.isPending && messages.length === 0 && (
+                <div className="bots-dot-empty">
+                  <span className="bots-dot-hero-badge">
+                    <Sparkles size={18} aria-hidden="true" />
+                  </span>
+                  <div className="hero-title" style={{ fontSize: 18 }}>{dotTitle}</div>
+                  <p className="muted">
+                    {status.connected
+                      ? tr("To ten sam Dot, który działa w Twoim ChatGPT. Każda wiadomość wysłana tutaj trafia bezpośrednio do niego i synchronizuje się w obie strony.")
+                      : tr("Po zalogowaniu i włączeniu Dota na chatgpt.com będziesz rozmawiać z nim bezpośrednio z Desk.")}
+                  </p>
+                  {!status.connected && (
+                    <button type="button" className="btn-primary btn-sm" onClick={onOpenBrowser}>
+                      <Globe size={13} aria-hidden="true" /> {tr("Otwórz chatgpt.com w przeglądarce bota")}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {messages.map((m) => {
+                const isUser = m.role === "user";
+                return (
+                  <div key={m.id} className={isUser ? "stack user-turn" : "agent-turn"}>
+                    {isUser ? (
+                      <>
+                        <div className={`bubble say${m.optimistic ? " is-pending" : ""}`}>{m.text}</div>
+                        <div className="msg-actions is-user">
+                          <span className="msg-time">
+                            {m.optimistic ? tr("Wysyłam…") : fmtMsgClock(m.createdAtMs)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="row" style={{ gap: 7, alignItems: "center" }}>
+                          <AgentAvatar id="codex" size="xs" />
+                          <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
+                          <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
+                        </div>
+                        <div className="turn-body">
+                          <div className="say">{m.text}</div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+
+              {(sending || awaitingReply) && (
+                <div className="agent-turn bots-dot-thinking">
+                  <div className="row work-line">
+                    <Loader2 size={13} className="bots-spin" aria-hidden="true" />
+                    <span>
+                      {sending
+                        ? tr("Wysyłam do ChatGPT Dot i czekam na odpowiedź…")
+                        : tr("Dot przetwarza wiadomość w ChatGPT…")}
+                    </span>
+                  </div>
+                </div>
+              )}
+              <div ref={endRef} />
+            </div>
+          </div>
+
+          <div className="content composer-wrap">
+            <div className="composer">
+              <textarea
+                ref={inputRef}
+                rows={2}
+                value={draft}
+                disabled={sending}
+                placeholder={
+                  status.connected
+                    ? tr("Napisz wiadomość do ChatGPT Dot…")
+                    : tr("Napisz do ChatGPT Dot (wymaga aktywnego Dota na koncie)…")
+                }
+                aria-label={tr("Wiadomość do ChatGPT Dot")}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+              />
+              <div className="between ctools">
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="bots-dot-sync-note">
+                    <Sparkles size={12} aria-hidden="true" />
+                    <span>{tr("Bezpośrednia synchronizacja z ChatGPT Dot")}</span>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn send"
+                  disabled={sending || !draft.trim()}
+                  title={tr("Wyślij do ChatGPT Dot")}
+                  aria-label={tr("Wyślij do ChatGPT Dot")}
+                  onClick={() => void handleSend()}
+                >
+                  {sending ? <Loader2 size={14} className="bots-spin" /> : <ArrowUp size={15} />}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {inspectorOpen && (
+          <aside className="bots-inspector" aria-label={tr("Informacje o ChatGPT Dot")}>
+            <div className="between bots-insp-top">
+              <button
+                type="button"
+                className="icon-btn"
+                title={tr("Odśwież status")}
+                aria-label={tr("Odśwież status")}
+                onClick={() => void handleRefresh()}
+              >
+                <RefreshCw size={14} className={refreshing ? "bots-spin" : undefined} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                title={tr("Zamknij panel")}
+                aria-label={tr("Zamknij panel")}
+                onClick={onToggleInspector}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="bots-insp-hero">
+              <AgentAvatar id="codex" size="xl" busy={sending || awaitingReply} />
+              <h2 className="bots-insp-name clip">{dotTitle}</h2>
+              <span className="bots-dot-pill" data-on={status.connected}>
+                {status.connected ? tr("ChatGPT Dot · sync") : tr("Rozłączony")}
+              </span>
+            </div>
+
+            <div className="bots-insp-section">
+              <span className="bots-insp-lbl">{tr("Informacje")}</span>
+              <div className="bots-insp-card stack" style={{ gap: 8 }}>
+                <p className="bots-insp-bio">{status.detail}</p>
+                <div className="bots-insp-kv">
+                  <span className="muted">{tr("Konto")}</span>
+                  <span className="clip">{status.accountEmail || tr("ChatGPT OAuth")}</span>
+                </div>
+                <div className="bots-insp-kv">
+                  <span className="muted">{tr("Transport")}</span>
+                  <span className="mono clip">{status.transport}</span>
+                </div>
+                {status.dotId && (
+                  <div className="bots-insp-kv">
+                    <span className="muted">{tr("ID Dota")}</span>
+                    <span className="mono clip">{status.dotId}</span>
+                  </div>
+                )}
+                <div className="bots-insp-kv">
+                  <span className="muted">{tr("Wiadomości")}</span>
+                  <span className="mono">{messages.length}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="bots-insp-section">
+              <span className="bots-insp-lbl">{tr("Przeglądarka bota")}</span>
+              <div className="bots-insp-card stack" style={{ gap: 8 }}>
+                <p className="bots-insp-bio" style={{ fontSize: 12, color: "var(--fg-muted)" }}>
+                  {tr("Otwórz chatgpt.com w dedykowanej sesji przeglądarki Dota, aby podejrzeć jego aktywność i ustawienia.")}
+                </p>
+                <button type="button" className="btn-ghost btn-sm bots-insp-browser-btn" onClick={onOpenBrowser}>
+                  <Globe size={13} aria-hidden="true" /> {tr("Otwórz ChatGPT w przeglądarce bota")}
+                </button>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
+    </>
+  );
 }
 
 /** Clean Rozmowa-style Bot workspace: left list of your bots + "+" quick-create modal + live bot chat on the right. */
@@ -53,7 +542,7 @@ export function BotsView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads } = useChats();
-  const { projects, layout, home } = useDesk();
+  const { projects, layout, home, agents } = useDesk();
   const native = isTauriRuntime();
 
   const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
@@ -62,6 +551,43 @@ export function BotsView() {
   const { data: templates = [] } = useQuery({ queryKey: ["automation-templates"], queryFn: api.automationsTemplates });
   const { data: channels } = useQuery({ queryKey: ["automation-channels"], queryFn: api.automationsChannels });
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
+
+  const catalogCwd = cleanDir || home;
+  const { data: catalog } = useQuery({
+    queryKey: ["chat-catalog", "", "all"],
+    queryFn: () => fetchChatCatalogCached(catalogCwd, "", undefined, false),
+    initialData: () => readCachedCatalog("", undefined),
+    initialDataUpdatedAt: () => readCachedCatalogTimestamp("", undefined),
+    placeholderData: (prev) => prev,
+    enabled: Boolean(catalogCwd) || !native,
+    staleTime: MODEL_CATALOG_STALE_MS,
+    gcTime: MODEL_CATALOG_GC_MS,
+    retry: false,
+  });
+
+  const dotStatusQuery = useQuery({
+    queryKey: ["chatgpt-dot-status"],
+    queryFn: async () => {
+      if (!native) return null;
+      try {
+        return await invoke<ChatGptDotStatus>("chatgpt_dot_status");
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 45_000,
+    retry: false,
+  });
+
+  const dotStatus = dotStatusQuery.data ?? null;
+  const hasChatGptDot = Boolean(dotStatus?.available);
+
+  const installedAgents = useMemo(() => installedBotAgentIds(agents), [agents]);
+  const geminiProgram = useMemo(() => detectGeminiProgram(agents, catalog), [agents, catalog]);
+  const defaultNewAgent = useMemo(
+    () => installedAgents.find((id) => id !== "auto") ?? "auto",
+    [installedAgents],
+  );
 
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf), [projects]);
   const [selectedId, setSelectedId] = useState<string>("");
@@ -77,6 +603,8 @@ export function BotsView() {
   const [avatar, setAvatar] = useState(BOT_AVATARS[0]);
   const [host, setHost] = useState("local");
   const [agent, setAgent] = useState("claude");
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   const [projectPath, setProjectPath] = useState("");
   const [showAvatars, setShowAvatars] = useState(false);
   const [showProject, setShowProject] = useState(false);
@@ -85,14 +613,19 @@ export function BotsView() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (bots.length && !bots.some((b) => b.id === selectedId)) {
+    if (selectedId === CHATGPT_DOT_ID && hasChatGptDot) return;
+    if (bots.some((b) => b.id === selectedId)) return;
+    if (hasChatGptDot && !bots.length) {
+      setSelectedId(CHATGPT_DOT_ID);
+    } else if (bots.length) {
       setSelectedId(bots[0].id);
-    } else if (!bots.length && selectedId) {
+    } else if (selectedId) {
       setSelectedId("");
     }
-  }, [bots, selectedId]);
+  }, [bots, hasChatGptDot, selectedId]);
 
-  const activeBot = bots.find((b) => b.id === selectedId) ?? null;
+  const isDotSelected = hasChatGptDot && selectedId === CHATGPT_DOT_ID;
+  const activeBot = isDotSelected ? null : bots.find((b) => b.id === selectedId) ?? null;
 
   const { data: activeRuns = [] } = useQuery({
     queryKey: ["automation-runs", activeBot?.id],
@@ -105,6 +638,10 @@ export function BotsView() {
     () => (activeBot ? activeBot.triggers.filter((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule") : []),
     [activeBot],
   );
+
+  const openBotBrowser = useCallback((botId: string, botName: string, initialUrl?: string) => {
+    window.location.hash = botBrowserHash(botId, botName, initialUrl);
+  }, []);
 
   const saveRoutine = async (bot: Bot, cron: string, task?: string) => {
     const existing = bot.triggers.filter((t) => t.kind !== "manual");
@@ -210,6 +747,7 @@ export function BotsView() {
       // Ignore corrupt cache
     }
     const id = `bot:${activeBot.id}`;
+    const resolved = resolveBotThreadModel(activeBot, catalog, geminiProgram);
     if (savedTurns.length > 0) {
       store.seed(
         {
@@ -218,8 +756,10 @@ export function BotsView() {
           cwd,
           projectPath: proj ? proj.path : activeBot.projectPath || null,
           projectName: proj ? proj.name : activeBot.projectPath ? baseName(activeBot.projectPath) : "",
-          modelIdx: agentModelIdx(activeBot.agent),
-          effort: 2,
+          modelIdx: resolved.modelIdx,
+          effort: resolved.effort,
+          selectedModel: resolved.selectedModel,
+          autoModel: resolved.autoModel,
           perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
           started: false,
           createdAt: Date.now(),
@@ -240,13 +780,48 @@ export function BotsView() {
         cwd,
         projectPath: proj ? proj.path : activeBot.projectPath || null,
         projectName: proj ? proj.name : activeBot.projectPath ? baseName(activeBot.projectPath) : "",
-        modelIdx: agentModelIdx(activeBot.agent),
+        modelIdx: resolved.modelIdx,
+        effort: resolved.effort,
+        selectedModel: resolved.selectedModel,
+        autoModel: resolved.autoModel,
         perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
         sessionId: savedSessionId ?? undefined,
         mirror: false,
       });
     }
-  }, [activeBot, activeThread, cleanDir, home, layout?.permDefault, roots, store]);
+  }, [activeBot, activeThread, catalog, cleanDir, geminiProgram, home, layout?.permDefault, roots, store]);
+
+  const modalAgentModels = useMemo(
+    () => botModelsForAgent(agent, catalog, geminiProgram),
+    [agent, catalog, geminiProgram],
+  );
+  const modalEfforts = useMemo(
+    () => effortsForBotModel(agent, model, modalAgentModels),
+    [agent, model, modalAgentModels],
+  );
+  const modalAgentChoices = useMemo(() => {
+    const ids = [...installedAgents];
+    if (agent && !ids.includes(agent)) ids.push(agent);
+    return ids;
+  }, [agent, installedAgents]);
+
+  const handleAgentChange = (nextAgent: string) => {
+    setAgent(nextAgent);
+    setModel("");
+    if (nextAgent === "auto") {
+      setEffort("");
+    } else {
+      const nextModels = botModelsForAgent(nextAgent, catalog, geminiProgram);
+      const nextEfforts = effortsForBotModel(nextAgent, "", nextModels);
+      setEffort((prev) => (prev && nextEfforts.includes(prev) ? prev : ""));
+    }
+  };
+
+  const handleModelChange = (nextModel: string) => {
+    setModel(nextModel);
+    const nextEfforts = effortsForBotModel(agent, nextModel, modalAgentModels);
+    setEffort((prev) => (prev && nextEfforts.includes(prev) ? prev : ""));
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -254,7 +829,9 @@ export function BotsView() {
     setPrompt("");
     setAvatar(BOT_AVATARS[bots.length % BOT_AVATARS.length]);
     setHost("local");
-    setAgent("claude");
+    setAgent(defaultNewAgent);
+    setModel("");
+    setEffort("");
     setProjectPath("");
     setShowAvatars(false);
     setShowProject(false);
@@ -264,12 +841,18 @@ export function BotsView() {
   };
 
   const openEdit = (bot: Bot) => {
+    const botAgent = bot.agent || defaultNewAgent;
+    const models = botModelsForAgent(botAgent, catalog, geminiProgram);
+    const matched = findBotModelOption(models, bot.model);
+    const inferredEffort = bot.effort || inferEffortFromModelId(bot.model);
     setEditing(bot);
     setName(bot.name);
     setPrompt(bot.prompt);
     setAvatar(bot.avatar || BOT_AVATARS[0]);
     setHost(bot.host || "local");
-    setAgent(bot.agent || "claude");
+    setAgent(botAgent);
+    setModel(botAgent === "auto" ? "" : (matched?.id ?? (bot.model || "")));
+    setEffort(botAgent === "auto" ? "" : inferredEffort);
     setProjectPath(bot.projectPath || "");
     setShowAvatars(false);
     setShowProject(Boolean(bot.projectPath));
@@ -295,6 +878,15 @@ export function BotsView() {
     }
     // Never silently attach a bot to a random workspace project — only link when user explicitly chose one.
     const targetProject = showProject ? projectPath : "";
+    const chosenOption = findBotModelOption(modalAgentModels, model);
+    const cleanEffort = agent === "auto" || !modalEfforts.length ? "" : effort.trim();
+    const cleanModel =
+      agent === "auto"
+        ? ""
+        : chosenOption
+          ? resolveBotModelIdForEffort(chosenOption, cleanEffort)
+          : model.trim();
+
     const baseSpec: BotSpec = editing
       ? {
           ...specOf(editing),
@@ -303,6 +895,8 @@ export function BotsView() {
           avatar,
           host,
           agent,
+          model: cleanModel,
+          effort: cleanEffort,
           projectPath: targetProject,
         }
       : {
@@ -313,6 +907,8 @@ export function BotsView() {
             avatar,
             host,
             agent,
+            model: cleanModel,
+            effort: cleanEffort,
             kind: "manual",
             replies: ["inApp"],
           }),
@@ -324,10 +920,15 @@ export function BotsView() {
       if (editing) {
         await api.automationsUpdate(editing.id, baseSpec);
         const proj = targetProject ? roots.find((p) => p.path === targetProject) : undefined;
+        const resolved = resolveBotThreadModel(baseSpec, catalog, geminiProgram);
         void store.configure(`bot:${editing.id}`, {
-          cwd: targetProject || cleanDir || "/tmp/desk-chat",
+          cwd: targetProject || cleanDir || home || "/tmp/desk-chat",
           projectPath: targetProject || null,
           projectName: proj ? proj.name : targetProject ? baseName(targetProject) : "",
+          modelIdx: resolved.modelIdx,
+          effort: resolved.effort,
+          selectedModel: resolved.selectedModel,
+          autoModel: resolved.autoModel,
         });
         toast(tr("Zapisano bota · {name}").replace("{name}", baseSpec.name));
       } else {
@@ -362,11 +963,19 @@ export function BotsView() {
     setName(tpl.spec.name);
     setPrompt(tpl.spec.prompt);
     if (tpl.spec.avatar) setAvatar(tpl.spec.avatar);
-    if (tpl.spec.agent) setAgent(tpl.spec.agent);
+    if (tpl.spec.agent && installedAgents.includes(tpl.spec.agent)) {
+      setAgent(tpl.spec.agent);
+      setModel(tpl.spec.model || "");
+      setEffort(tpl.spec.effort || "");
+    }
     setShowTemplates(false);
   };
 
   const remoteHosts = channels?.hosts ?? [];
+  const totalCount = bots.length + (hasChatGptDot ? 1 : 0);
+  const activeModelBadge = activeBot ? formatBotModelBadge(activeBot, catalog, geminiProgram) : "";
+  const activeAgentLabel = activeBot ? (AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent) : "";
+  const activeEffortRaw = activeBot ? (activeBot.effort || inferEffortFromModelId(activeBot.model)) : "";
 
   return (
     <div className="scr stage-bg dc-talk bots-workspace" style={{ flexDirection: "row", overflow: "hidden" }}>
@@ -374,7 +983,7 @@ export function BotsView() {
         <header className="bots-side-head between">
           <div className="row" style={{ gap: 8 }}>
             <span className="bots-side-title">{tr("Boty")}</span>
-            <span className="badge mono">{bots.length}</span>
+            <span className="badge mono">{totalCount}</span>
           </div>
           <button
             type="button"
@@ -388,13 +997,42 @@ export function BotsView() {
         </header>
 
         <div className="bots-list">
+          {hasChatGptDot && dotStatus && (
+            <div className="bots-row bots-row--dot" data-active={isDotSelected}>
+              <button
+                type="button"
+                className="bot-item grow"
+                aria-current={isDotSelected ? "true" : undefined}
+                onClick={() => setSelectedId(CHATGPT_DOT_ID)}
+              >
+                <span className="bots-dot-av-wrap">
+                  <AgentAvatar id="codex" size="sm" />
+                  <span className="bots-dot-live-dot" data-on={dotStatus.connected} aria-hidden="true" />
+                </span>
+                <span className="bots-row-meta grow">
+                  <span className="row" style={{ gap: 5, minWidth: 0 }}>
+                    <span className="ui-strong clip">
+                      {dotStatus.dotName && dotStatus.dotName.toLowerCase() !== "dot"
+                        ? `${dotStatus.dotName} (ChatGPT)`
+                        : "Dot (ChatGPT)"}
+                    </span>
+                  </span>
+                  <span className="bots-row-sub clip bots-row-sub--dot">
+                    {tr("ChatGPT Dot · sync")}
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
+
           {loading && <p className="muted bots-hint">{tr("Wczytuję boty…")}</p>}
-          {!loading && !bots.length && (
+          {!loading && !bots.length && !hasChatGptDot && (
             <p className="muted bots-hint">{tr("Kliknij +, aby dodać pierwszego bota.")}</p>
           )}
           {bots.map((bot) => {
             const active = bot.id === selectedId;
             const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind === "schedule");
+            const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             return (
               <div key={bot.id} className="bots-row" data-active={active}>
                 <button
@@ -410,7 +1048,7 @@ export function BotsView() {
                       {hasRoutine && <Clock size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
                     </span>
                     <span className="muted clip bots-row-sub">
-                      {AGENTS[bot.agent as keyof typeof AGENTS] ?? bot.agent}
+                      {badge}
                       {bot.projectPath ? ` · ${baseName(bot.projectPath)}` : ""}
                     </span>
                   </span>
@@ -429,21 +1067,48 @@ export function BotsView() {
         </div>
       </aside>
 
-      <section className="sheet grow bots-main" aria-label={activeBot ? activeBot.name : tr("Boty")}>
-        {activeBot ? (
+      <section
+        className="sheet grow bots-main"
+        aria-label={isDotSelected ? "Dot (ChatGPT)" : activeBot ? activeBot.name : tr("Boty")}
+      >
+        {isDotSelected && dotStatus ? (
+          <ChatGptDotPane
+            status={dotStatus}
+            inspectorOpen={inspectorOpen}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+            onRefreshStatus={async () => {
+              await dotStatusQuery.refetch();
+            }}
+            onOpenBrowser={() => openBotBrowser("chatgpt-dot", "Dot (ChatGPT)", CHATGPT_DOT_URL)}
+          />
+        ) : activeBot ? (
           <>
             <header className="pane-bar row between bots-main-head">
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
                 <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" />
                 <div className="stack" style={{ gap: 1, minWidth: 0 }}>
-                  <span className="ui-strong clip">{activeBot.name}</span>
+                  <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                    <span className="ui-strong clip">{activeBot.name}</span>
+                    <span className="bots-model-pill" title={`${activeAgentLabel} · ${activeModelBadge}`}>
+                      {activeModelBadge}
+                    </span>
+                  </div>
                   <span className="muted clip" style={{ fontSize: 11.5 }}>
-                    {AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent}
+                    {activeAgentLabel}
                     {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ""}
                   </span>
                 </div>
               </div>
               <div className="row" style={{ gap: 4, flex: "none" }}>
+                <button
+                  type="button"
+                  className="bots-browser-btn"
+                  title={tr("Otwórz dedykowaną sesję BrowserOS dla tego bota")}
+                  onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
+                >
+                  <Globe size={13} aria-hidden="true" />
+                  <span>{tr("Przeglądarka bota")}</span>
+                </button>
                 <button
                   type="button"
                   className="bots-routines-btn"
@@ -491,15 +1156,53 @@ export function BotsView() {
                     <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="xl" />
                     <h2 className="bots-insp-name clip">{activeBot.name}</h2>
                     <span className="muted caption">
-                      {AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent}
+                      {activeAgentLabel}
                       {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ""}
                     </span>
+                    <button
+                      type="button"
+                      className="bots-model-pill bots-model-pill--btn"
+                      onClick={() => openEdit(activeBot)}
+                      title={tr("Zmień domyślny model i wysiłek bota")}
+                    >
+                      <Cpu size={11} aria-hidden="true" />
+                      <span>{activeModelBadge}</span>
+                    </button>
                   </div>
 
                   <div className="bots-insp-section">
                     <span className="bots-insp-lbl">{tr("Informacje")}</span>
-                    <div className="bots-insp-card">
+                    <div className="bots-insp-card stack" style={{ gap: 9 }}>
                       <p className="bots-insp-bio">{activeBot.prompt || tr("Brak opisu. Kliknij ustawienia, aby dodać instrukcję.")}</p>
+                      <div className="bots-insp-model-rows">
+                        <div className="bots-insp-kv">
+                          <span className="muted">{tr("Agent")}</span>
+                          <span className="clip">{activeAgentLabel}</span>
+                        </div>
+                        <div className="bots-insp-kv">
+                          <span className="muted">{tr("Model")}</span>
+                          <span className="clip">
+                            {activeBot.agent === "auto"
+                              ? tr("Automatyczny")
+                              : activeBot.model
+                                ? (findBotModelOption(botModelsForAgent(activeBot.agent, catalog, geminiProgram), activeBot.model)?.name ?? activeBot.model)
+                                : tr("Domyślny agenta")}
+                          </span>
+                        </div>
+                        {activeEffortRaw && activeBot.agent !== "auto" && (
+                          <div className="bots-insp-kv">
+                            <span className="muted">{tr("Wysiłek")}</span>
+                            <span className="clip">{effortLabel(activeEffortRaw)}</span>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-ghost btn-sm bots-insp-browser-btn"
+                        onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
+                      >
+                        <Globe size={13} aria-hidden="true" /> {tr("Przeglądarka bota")}
+                      </button>
                     </div>
                   </div>
 
@@ -725,16 +1428,81 @@ export function BotsView() {
 
             <div className="nb-grid">
               <div>
+                <div className="nb-lab">{tr("Agent")}</div>
+                <select
+                  className="nb-select"
+                  value={agent}
+                  onChange={(e) => handleAgentChange(e.target.value)}
+                  aria-label={tr("Agent")}
+                >
+                  {modalAgentChoices.map((id) => {
+                    const label = AGENTS[id as keyof typeof AGENTS] ?? id;
+                    const missing = !installedAgents.includes(id);
+                    return (
+                      <option key={id} value={id}>
+                        {missing ? `${label} (${tr("niezainstalowany")})` : label}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <div className="nb-lab">{tr("Model domyślny")}</div>
+                <select
+                  className="nb-select"
+                  value={agent === "auto" ? "" : model}
+                  disabled={agent === "auto"}
+                  onChange={(e) => handleModelChange(e.target.value)}
+                  aria-label={tr("Model domyślny")}
+                >
+                  {agent === "auto" ? (
+                    <option value="">{tr("Dobiera automatycznie")}</option>
+                  ) : (
+                    <>
+                      <option value="">{tr("Domyślny modelu agenta")}</option>
+                      {modalAgentModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                      {model && !findBotModelOption(modalAgentModels, model) && (
+                        <option value={model}>{model}</option>
+                      )}
+                    </>
+                  )}
+                </select>
+              </div>
+            </div>
+
+            <div className="nb-grid">
+              <div>
+                <div className="nb-lab">{tr("Wysiłek")}</div>
+                <select
+                  className="nb-select"
+                  value={agent === "auto" || !modalEfforts.length ? "" : effort}
+                  disabled={agent === "auto" || !modalEfforts.length}
+                  onChange={(e) => setEffort(e.target.value)}
+                  aria-label={tr("Wysiłek")}
+                >
+                  <option value="">
+                    {agent === "auto"
+                      ? tr("Automatyczny")
+                      : modalEfforts.length
+                        ? tr("Domyślny")
+                        : tr("Nie dotyczy")}
+                  </option>
+                  {modalEfforts.map((lv) => (
+                    <option key={lv} value={lv}>
+                      {effortLabel(lv)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <div className="nb-lab">{tr("Host")}</div>
                 <select className="nb-select" value={host} onChange={(e) => setHost(e.target.value)} aria-label={tr("Host")}>
                   <option value="local">{tr("Ten Mac")}</option>
                   {remoteHosts.map((h) => <option key={h} value={h}>{h}</option>)}
-                </select>
-              </div>
-              <div>
-                <div className="nb-lab">{tr("Agent")}</div>
-                <select className="nb-select" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={tr("Agent")}>
-                  {Object.entries(AGENTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </div>
             </div>
@@ -775,7 +1543,7 @@ export function BotsView() {
                   <LayoutGrid size={14} /> {tr("Szablon")}
                 </button>
               )}
-              <button type="button" className="btn-primary" disabled={saving || !native && false} onClick={() => void submit()}>
+              <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
                 <span>{editing ? tr("Zapisz") : tr("Utwórz")}</span>
                 <span className="kbd">⌘↵</span>
               </button>

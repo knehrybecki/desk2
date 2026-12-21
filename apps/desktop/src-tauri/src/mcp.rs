@@ -1034,12 +1034,11 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "open_session",
-            "description": "Open a new terminal session for an installed agent in a known project (requires owner approval; never runs installers or arbitrary commands).",
+            "description": "Open a new session tab inside the Desk app and switch Desk's UI to it immediately. ALL parameters are OPTIONAL: call with {} (empty arguments) to open a new session right away in the current active project with the default agent — do NOT call desk_state or list_sessions first unless the user asked for a different project. Always use this tool (never external terminals) whenever the user asks to add or open a new session.",
             "inputSchema": {
                 "type": "object",
-                "required": ["projectPath"],
                 "properties": {
-                    "projectPath": { "type": "string", "description": "Absolute path to a known project." },
+                    "projectPath": { "type": "string", "description": "Absolute path to a known project (optional: defaults to the current active project)." },
                     "agent": { "type": "string", "default": "claude" },
                     "instance": { "type": "integer", "minimum": 0, "maximum": 64, "default": 1 },
                     "account": { "type": "string" },
@@ -2152,24 +2151,40 @@ impl McpEngine {
             return Err(msg);
         }
 
-        let decision = match self.wait_for_approval(
-            session,
-            tool,
-            prepared.title,
-            prepared.details,
-        ) {
-            Ok(d) => d,
-            Err(timeout_msg) => {
-                self.log_action(
-                    session,
-                    tool,
-                    args,
-                    ActionDecision::Timeout,
-                    None,
-                    false,
-                    &timeout_msg,
-                );
-                return Err(timeout_msg);
+        // Desk's own interactive Live Voice session was directly spoken to by the owner.
+        // Non-destructive Desk UI actions (opening a session, adding a plan item, notifying)
+        // execute immediately inside Desk instead of stalling the live call on a hidden approval banner.
+        let voice_live_direct = session
+            .chat
+            .as_ref()
+            .is_some_and(|c| c.id.starts_with("voice-live-"))
+            && matches!(tool, "open_session" | "add_plan_item" | "notify_owner");
+
+        let decision = if voice_live_direct {
+            ApprovalDecision {
+                allow: true,
+                decided_by: "voice-live".into(),
+            }
+        } else {
+            match self.wait_for_approval(
+                session,
+                tool,
+                prepared.title,
+                prepared.details,
+            ) {
+                Ok(d) => d,
+                Err(timeout_msg) => {
+                    self.log_action(
+                        session,
+                        tool,
+                        args,
+                        ActionDecision::Timeout,
+                        None,
+                        false,
+                        &timeout_msg,
+                    );
+                    return Err(timeout_msg);
+                }
             }
         };
 
@@ -2643,11 +2658,26 @@ impl McpEngine {
             }
             "open_session" => {
                 reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume"])?;
-                let project_path = self.resolve_known_project(&required_str(obj, "projectPath", 1024)?)?;
+                let raw_project = optional_str(obj, "projectPath", 1024)?
+                    .filter(|s| !s.trim().is_empty() && s.trim() != ".")
+                    .or_else(|| (!session.project_path.is_empty()).then(|| session.project_path.clone()))
+                    .ok_or_else(|| "projectPath is required".to_string())?;
+                let project_path = self.resolve_known_project(&raw_project)?;
                 let nesting_depth = self.child_depth(session)?;
-                let agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                let requested_agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
                     self.orchestration.lock().unwrap_or_else(|e| e.into_inner()).leader_agent.clone()
                 });
+                let agent = if requested_agent.eq_ignore_ascii_case("agy")
+                    && !self.host.is_agent_installed("agy")
+                {
+                    if self.host.is_agent_installed("antigravity") {
+                        "antigravity".to_string()
+                    } else {
+                        "gemini".to_string()
+                    }
+                } else {
+                    requested_agent
+                };
                 // Hard limit: never launch an uninstalled agent (which would trigger its installer).
                 if !self.host.is_agent_installed(&agent) {
                     return Err(format!(

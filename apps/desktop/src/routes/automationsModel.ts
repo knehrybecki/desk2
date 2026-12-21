@@ -1,4 +1,7 @@
-import type { Bot, BotReply, BotRun, BotSpec, BotTrigger } from "@desk2/protocol";
+import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, ChatAgent } from "@desk2/protocol";
+import { CHAT_MODELS } from "@/lib/chatCatalog";
+import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
+import { SCREEN_ROUTE } from "@/lib/nav";
 
 export const SCHEDULES = [
   { name: "Codziennie 8:30", label: "Codziennie o 8:30", cron: "30 8 * * *" },
@@ -248,4 +251,292 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
 export function specOf(bot: Bot): BotSpec {
   const { id: _id, createdMs: _c, webhookUrl: _w, ...spec } = bot;
   return spec;
+}
+
+// ── Per-bot model, effort, installed agents & BrowserOS route helpers ────────
+
+export interface BotModelOption {
+  id: string;
+  name: string;
+  agent: ChatAgent;
+  efforts: string[];
+  program?: string;
+  /** Maps effort level -> exact CLI variant model ID when effort is encoded in the model ID (e.g. Antigravity). */
+  variantIds?: Record<string, string>;
+}
+
+const DEFAULT_AGENT_EFFORTS: Record<string, string[]> = {
+  claude: ["low", "medium", "high", "max"],
+  codex: ["low", "medium", "high", "xhigh"],
+  gemini: ["low", "medium", "high", "xhigh"],
+  agy: ["low", "medium", "high", "xhigh"],
+};
+
+const EFFORT_ORDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const ID_EFFORT_RE = /-(minimal|low|medium|high|xhigh|max)$/i;
+const NAME_EFFORT_RE = /\s*\((minimal|low|medium|high|xhigh|max)\)\s*$/i;
+
+/** Returns `"auto"` followed by only the locally installed bot agents. */
+export function installedBotAgentIds(agents: readonly AgentInfo[]): string[] {
+  if (!agents.length) {
+    return ["auto", "claude", "codex", "agy", "gemini"];
+  }
+  const installed = agents.filter((a) => a.installed);
+  const out: string[] = ["auto"];
+  const push = (id: string) => {
+    if (!out.includes(id)) out.push(id);
+  };
+  if (installed.some((a) => a.id === "claude")) push("claude");
+  if (installed.some((a) => a.id === "codex")) push("codex");
+  if (installed.some((a) => a.id === "antigravity" || a.id === "agy" || a.command === "agy")) {
+    push("agy");
+  }
+  if (installed.some((a) => a.id === "gemini" && a.command !== "agy")) push("gemini");
+  if (installed.some((a) => a.id === "opencode")) push("opencode");
+  return out;
+}
+
+export function detectGeminiProgram(agents: readonly AgentInfo[], catalog?: Catalog): string | undefined {
+  if (catalog?.programs?.gemini) return catalog.programs.gemini;
+  if (agents.some((a) => a.installed && (a.id === "antigravity" || a.id === "agy" || a.command === "agy"))) {
+    return "agy";
+  }
+  return undefined;
+}
+
+function groupBotEffortVariants(list: DiscoveredModel[]): BotModelOption[] {
+  const buckets = new Map<
+    string,
+    { order: number; baseName: string; agent: ChatAgent; program?: string; variants: Map<string, DiscoveredModel> }
+  >();
+  const singles: { order: number; model: BotModelOption }[] = [];
+
+  list.forEach((m, order) => {
+    if (m.efforts.length > 0) {
+      singles.push({ order, model: { ...m } });
+      return;
+    }
+    const idMatch = ID_EFFORT_RE.exec(m.id);
+    const nameMatch = NAME_EFFORT_RE.exec(m.name);
+    const level = (idMatch?.[1] ?? nameMatch?.[1])?.toLowerCase();
+    if (!level) {
+      singles.push({ order, model: { ...m } });
+      return;
+    }
+    const baseId = idMatch ? m.id.slice(0, -idMatch[0].length) : m.id;
+    const baseName = nameMatch ? m.name.slice(0, -nameMatch[0].length).trim() : m.name;
+    const key = `${m.agent}:${baseId.toLowerCase()}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { order, baseName, agent: m.agent, program: m.program, variants: new Map() };
+      buckets.set(key, bucket);
+    }
+    if (!bucket.variants.has(level)) bucket.variants.set(level, m);
+  });
+
+  const combined: { order: number; model: BotModelOption }[] = [...singles];
+  for (const bucket of buckets.values()) {
+    if (bucket.variants.size < 2) {
+      const only = [...bucket.variants.values()][0];
+      combined.push({ order: bucket.order, model: { ...only } });
+      continue;
+    }
+    const efforts = EFFORT_ORDER.filter((lv) => bucket.variants.has(lv));
+    const variantIds: Record<string, string> = {};
+    for (const lv of efforts) {
+      variantIds[lv] = bucket.variants.get(lv)!.id;
+    }
+    const preferred = efforts.includes("high")
+      ? "high"
+      : efforts.includes("medium")
+        ? "medium"
+        : efforts[efforts.length - 1];
+    combined.push({
+      order: bucket.order,
+      model: {
+        agent: bucket.agent,
+        id: variantIds[preferred],
+        name: bucket.baseName,
+        efforts: [...efforts],
+        program: bucket.program,
+        variantIds,
+      },
+    });
+  }
+
+  combined.sort((a, b) => a.order - b.order);
+  return combined.map((c) => c.model);
+}
+
+/** Real catalog models for a bot agent, falling back cleanly to `CHAT_MODELS`. */
+export function botModelsForAgent(
+  agent: string,
+  catalog?: Catalog,
+  geminiProgram?: string,
+): BotModelOption[] {
+  if (!agent || agent === "auto") return [];
+  const catalogAgent: ChatAgent = agent === "agy" ? "gemini" : (agent as ChatAgent);
+  const discovered = (catalog?.models ?? []).filter((m) => {
+    if (m.agent !== catalogAgent) return false;
+    if (agent === "agy") return !m.program || m.program === "agy";
+    if (agent === "gemini") return !m.program || m.program === "gemini" || geminiProgram === "agy";
+    return true;
+  });
+
+  if (discovered.length > 0) {
+    return groupBotEffortVariants(discovered);
+  }
+
+  return CHAT_MODELS.filter((m) => m.agent === catalogAgent && Boolean(m.id)).map((m) => ({
+    id: m.id,
+    name: m.name,
+    agent: m.agent,
+    efforts: DEFAULT_AGENT_EFFORTS[agent] ?? DEFAULT_AGENT_EFFORTS[m.agent] ?? [],
+    program: agent === "agy" ? "agy" : undefined,
+  }));
+}
+
+export function findBotModelOption(
+  models: readonly BotModelOption[],
+  modelId: string | undefined,
+): BotModelOption | undefined {
+  const clean = (modelId ?? "").trim();
+  if (!clean) return undefined;
+  return models.find(
+    (m) => m.id === clean || Boolean(m.variantIds && Object.values(m.variantIds).includes(clean)),
+  );
+}
+
+export function inferEffortFromModelId(modelId: string | undefined): string {
+  const hit = modelId ? ID_EFFORT_RE.exec(modelId.trim())?.[1]?.toLowerCase() : undefined;
+  return hit ?? "";
+}
+
+export function effortsForBotModel(
+  agent: string,
+  modelId: string,
+  models: readonly BotModelOption[],
+): string[] {
+  if (!agent || agent === "auto" || agent === "opencode") return [];
+  const hit = findBotModelOption(models, modelId);
+  if (hit && hit.efforts.length > 0) return hit.efforts;
+  return DEFAULT_AGENT_EFFORTS[agent] ?? [];
+}
+
+/** Resolves the exact CLI model id to persist/launch when a model encodes effort in variant IDs. */
+export function resolveBotModelIdForEffort(
+  option: BotModelOption | undefined,
+  effort: string,
+): string {
+  if (!option) return "";
+  if (effort && option.variantIds?.[effort]) return option.variantIds[effort];
+  return option.id;
+}
+
+function effortToIndex(effort: string | null | undefined): number {
+  switch ((effort ?? "").trim().toLowerCase()) {
+    case "minimal":
+    case "low":
+      return 0;
+    case "medium":
+      return 1;
+    case "xhigh":
+    case "max":
+      return 3;
+    case "high":
+    default:
+      return 2;
+  }
+}
+
+/** Computes ChatStore thread configuration (`modelIdx`, `effort`, `autoModel`, `selectedModel`) from a `BotSpec`. */
+export function resolveBotThreadModel(
+  bot: Pick<BotSpec, "agent" | "model" | "effort">,
+  catalog?: Catalog,
+  geminiProgram?: string,
+): {
+  autoModel: boolean;
+  modelIdx: number;
+  effort: number;
+  selectedModel: SelectedModel | undefined;
+} {
+  const rawAgent = bot.agent || "claude";
+  if (rawAgent === "auto") {
+    return {
+      autoModel: true,
+      modelIdx: 0,
+      effort: effortToIndex(bot.effort),
+      selectedModel: undefined,
+    };
+  }
+
+  const chatAgent: ChatAgent = rawAgent === "agy" ? "gemini" : (rawAgent as ChatAgent);
+  const program =
+    rawAgent === "agy" ? "agy" : rawAgent === "gemini" ? (geminiProgram ?? "gemini") : undefined;
+  const models = botModelsForAgent(rawAgent, catalog, geminiProgram);
+  const cleanModel = (bot.model ?? "").trim();
+  const matched = findBotModelOption(models, cleanModel);
+  const cleanEffort = (bot.effort ?? "").trim() || inferEffortFromModelId(cleanModel);
+  const availableEfforts = effortsForBotModel(rawAgent, cleanModel, models);
+  const normalizedEffort = cleanEffort && (!availableEfforts.length || availableEfforts.includes(cleanEffort))
+    ? cleanEffort
+    : availableEfforts.includes("high")
+      ? "high"
+      : availableEfforts.at(-1) ?? null;
+
+  const fallbackIdx = CHAT_MODELS.findIndex((m) => m.agent === chatAgent);
+  const exactIdx = cleanModel
+    ? CHAT_MODELS.findIndex((m) => m.agent === chatAgent && m.id === cleanModel)
+    : -1;
+  const modelIdx = exactIdx >= 0 ? exactIdx : fallbackIdx >= 0 ? fallbackIdx : 0;
+
+  const resolvedId = matched
+    ? resolveBotModelIdForEffort(matched, normalizedEffort ?? "")
+    : cleanModel;
+
+  const shouldAttachSelected = Boolean(resolvedId || normalizedEffort || rawAgent === "agy");
+  const selectedModel: SelectedModel | undefined = shouldAttachSelected
+    ? {
+        agent: chatAgent,
+        id: resolvedId,
+        name: matched?.name || resolvedId || (AGENTS[rawAgent as keyof typeof AGENTS] ?? rawAgent),
+        efforts: availableEfforts,
+        effort: chatAgent === "opencode" ? null : normalizedEffort,
+        ...(program ? { program } : {}),
+      }
+    : undefined;
+
+  return {
+    autoModel: false,
+    modelIdx,
+    effort: effortToIndex(normalizedEffort),
+    selectedModel,
+  };
+}
+
+/** Formats a concise badge string like `"Opus 5.6 · Wysoki"` or `"Auto"` for bot lists & headers. */
+export function formatBotModelBadge(
+  bot: Pick<BotSpec, "agent" | "model" | "effort">,
+  catalog?: Catalog,
+  geminiProgram?: string,
+): string {
+  const rawAgent = bot.agent || "claude";
+  if (rawAgent === "auto") return "Auto";
+  const agentName = AGENTS[rawAgent as keyof typeof AGENTS] ?? rawAgent;
+  const cleanModel = (bot.model ?? "").trim();
+  const models = botModelsForAgent(rawAgent, catalog, geminiProgram);
+  const matched = findBotModelOption(models, cleanModel);
+  const modelLabel = matched?.name || cleanModel;
+  const eff = (bot.effort ?? "").trim() || inferEffortFromModelId(cleanModel);
+  const effText = eff ? effortLabel(eff) : "";
+  if (modelLabel) {
+    return effText ? `${modelLabel} · ${effText}` : modelLabel;
+  }
+  return effText ? `${agentName} · ${effText}` : agentName;
+}
+
+/** Hash route opening a dedicated BrowserOS session scoped to a specific bot. */
+export function botBrowserHash(botId: string, botName: string, initialUrl?: string): string {
+  const base = `#${SCREEN_ROUTE.przegladarka}?profile=bot:${encodeURIComponent(botId)}&name=${encodeURIComponent(botName)}`;
+  return initialUrl ? `${base}&url=${encodeURIComponent(initialUrl)}` : base;
 }

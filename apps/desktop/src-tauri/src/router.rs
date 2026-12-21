@@ -17,7 +17,7 @@ pub const AUTO: &str = "auto";
 /// Decisions kept in the log.
 const LOG_MAX: usize = 100;
 /// A window at or above this share of its limit counts as spent.
-const SPENT_PERCENT: f64 = 99.5;
+pub const SPENT_PERCENT: f64 = 99.5;
 /// Heuristic comparison weight, not a provider price or a billed monetary amount.
 pub const TOP_WEIGHT: u32 = 15;
 
@@ -89,25 +89,58 @@ fn rule(kind: Option<Kind>, min: Option<Size>, max: Option<Size>, agent: &str, m
     Rule { kind, min_size: min, max_size: max, agent: agent.into(), model: model.into(), effort: effort.into(), ..Default::default() }
 }
 
+fn vision_rule(agent: &str, model: &str, effort: &str) -> Rule {
+    Rule { needs_vision: Some(true), agent: agent.into(), model: model.into(), effort: effort.into(), ..Default::default() }
+}
+
+/// Built-in Auto ruleset revision. Non-custom stores upgrade automatically.
+pub const BUILTIN_RULES_VERSION: u32 = 2;
+
 pub fn default_rules() -> Vec<Rule> {
     use Kind::*;
     use Size::*;
     vec![
+        // Multimodal / screenshots: always prefer strong vision-capable models over Haiku.
+        vision_rule("claude", "sonnet", ""),
+        vision_rule("gemini", "", ""),
+        vision_rule("agy", "", ""),
+        vision_rule("codex", "", "medium"),
+        // Short Q&A / quick lookups: fastest & cheapest first, quota-aware fallbacks next.
         rule(Some(Quick), None, None, "claude", "haiku", ""),
         rule(Some(Quick), None, None, "gemini", "", ""),
+        rule(Some(Quick), None, None, "agy", "", ""),
+        rule(Some(Quick), None, None, "codex", "", "low"),
+        // Large engineering / architecture / multi-file refactors: frontier models with high effort.
         rule(Some(Code), Some(Large), None, "claude", "opus", "high"),
         rule(Some(Code), Some(Large), None, "codex", "", "high"),
-        rule(Some(Code), Some(Medium), Some(Medium), "claude", "sonnet", ""),
-        rule(Some(Code), None, Some(Medium), "codex", "", ""),
-        rule(Some(Review), None, None, "claude", "sonnet", ""),
-        rule(Some(Review), None, None, "codex", "", ""),
+        rule(Some(Code), Some(Large), None, "agy", "", ""),
+        rule(Some(Code), Some(Large), None, "claude", "sonnet", "high"),
+        rule(Some(Code), Some(Large), None, "gemini", "", ""),
+        // Small & medium coding tasks (fixes, features, edits): balanced flagship chain.
+        rule(Some(Code), None, Some(Medium), "claude", "sonnet", ""),
+        rule(Some(Code), None, Some(Medium), "codex", "", "medium"),
+        rule(Some(Code), None, Some(Medium), "agy", "", ""),
+        rule(Some(Code), None, Some(Medium), "gemini", "", ""),
+        // Code review & audits: thorough reasoning first.
+        rule(Some(Review), None, None, "claude", "sonnet", "high"),
+        rule(Some(Review), None, None, "codex", "", "high"),
+        rule(Some(Review), None, None, "agy", "", ""),
+        rule(Some(Review), None, None, "gemini", "", ""),
+        // Web & deep research: Gemini / Sonnet / Antigravity / Codex.
         rule(Some(Research), None, None, "gemini", "", ""),
         rule(Some(Research), None, None, "claude", "sonnet", ""),
+        rule(Some(Research), None, None, "agy", "", ""),
+        rule(Some(Research), None, None, "codex", "", ""),
+        // Writing, documentation, copy, translations.
         rule(Some(Writing), None, None, "claude", "sonnet", ""),
+        rule(Some(Writing), None, None, "agy", "", ""),
+        rule(Some(Writing), None, None, "codex", "", ""),
+        rule(Some(Writing), None, None, "gemini", "", ""),
+        // Global fallback chain across every installed provider.
         rule(None, None, None, "claude", "sonnet", ""),
         rule(None, None, None, "codex", "", ""),
-        rule(None, None, None, "gemini", "", ""),
         rule(None, None, None, "agy", "", ""),
+        rule(None, None, None, "gemini", "", ""),
         rule(None, None, None, "opencode", "", ""),
     ]
 }
@@ -166,23 +199,43 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
     let mut skipped: Vec<String> = vec![];
     let mut seen = BTreeSet::new();
     for r in rules.iter().filter(|r| r.matches(p)) {
-        let id = format!("{}:{}", label(&r.agent, &r.model), r.account_id);
-        let candidates = if r.account_id.is_empty() { av.accounts.get(&r.agent).cloned().unwrap_or_else(|| vec![String::new()]) } else { vec![r.account_id.clone()] };
-        let account = candidates.iter().find(|id| !av.spent.contains_key(&format!("account:{id}")) && !exclude.contains(&format!("account:{id}")));
+        let base_label = label(&r.agent, &r.model);
+        let id = format!("{base_label}:{}", r.account_id);
+        let display_id = if r.account_id.is_empty() { base_label.clone() } else { id.clone() };
+        let candidates = if r.account_id.is_empty() {
+            av.accounts.get(&r.agent).cloned().unwrap_or_else(|| vec![String::new()])
+        } else {
+            vec![r.account_id.clone()]
+        };
+        let account = candidates.iter().find(|cid| {
+            !av.spent.contains_key(&format!("account:{cid}"))
+                && !exclude.contains(&format!("account:{cid}"))
+        });
         let account_id = account.cloned().unwrap_or_default();
         if !seen.insert(id.clone()) {
             continue;
         }
         let why = if !r.account_id.is_empty() && !av.accounts.get(&r.agent).is_some_and(|ids| ids.contains(&r.account_id)) {
             Some("konto nie istnieje dla tego dostawcy".to_string())
-        } else if account.is_none() {
-            Some("limit konta został wykorzystany".to_string())
-        } else if exclude.contains(&r.agent) {
-            Some("limit podczas tej próby".to_string())
         } else if !av.installed.contains(&r.agent) {
             Some("agent nie jest zainstalowany".to_string())
+        } else if exclude.contains(&r.agent) {
+            Some("limit podczas tej próby".to_string())
         } else if let Some(w) = av.spent_reason(&r.agent, &r.model) {
             Some(format!("wykorzystany limit ({w})"))
+        } else if account.is_none() {
+            let all_excluded = !candidates.is_empty()
+                && candidates.iter().all(|cid| exclude.contains(&format!("account:{cid}")));
+            if all_excluded {
+                Some("limit konta podczas tej próby".to_string())
+            } else if let Some(w) = candidates
+                .iter()
+                .find_map(|cid| av.spent.get(&format!("account:{cid}")))
+            {
+                Some(format!("wykorzystany limit konta ({w})"))
+            } else {
+                Some("limit konta został wykorzystany".to_string())
+            }
         } else if p.needs_vision && !sees_images(&r.agent) {
             Some("nie obsługuje obrazów".to_string())
         } else if p.needs_tools && !uses_tools(&r.agent) {
@@ -191,12 +244,31 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
             None
         };
         if let Some(why) = why {
-            skipped.push(format!("{id}: {why}"));
+            skipped.push(format!("{display_id}: {why}"));
             continue;
+        }
+        if r.account_id.is_empty() && !account_id.is_empty() {
+            for cid in &candidates {
+                if cid == &account_id {
+                    break;
+                }
+                if let Some(w) = av.spent.get(&format!("account:{cid}")) {
+                    skipped.push(format!("konto {cid}: wykorzystany limit ({w})"));
+                } else if exclude.contains(&format!("account:{cid}")) {
+                    skipped.push(format!("konto {cid}: limit podczas tej próby"));
+                }
+            }
         }
         let kind = match p.kind { Kind::Code => "kod", Kind::Review => "przegląd", Kind::Research => "badanie", Kind::Writing => "pisanie", Kind::Quick => "krótka odpowiedź" };
         let size = match p.size { Size::Small => "małe", Size::Medium => "średnie", Size::Large => "duże" };
-        let mut reason = format!("{kind}, {size} zadanie: reguła {id}");
+        let chosen = if !r.account_id.is_empty() {
+            id
+        } else if !account_id.is_empty() {
+            format!("{base_label} (konto {account_id})")
+        } else {
+            base_label
+        };
+        let mut reason = format!("{kind}, {size} zadanie: reguła {chosen}");
         if !skipped.is_empty() {
             reason.push_str(&format!("; pominięto {}", skipped.join(", ")));
         }
@@ -214,18 +286,38 @@ pub fn profile_from_prompt(prompt: &str) -> Profile {
     let t = prompt.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
     let len = prompt.chars().count();
-    let kind = if has(&["review", "przejrzyj", "code review", "audit", "audyt"]) {
+    let kind = if has(&[
+        "review", "przejrzyj", "code review", "audit", "audyt",
+        "sprawdź kod", "sprawdz kod", "oceń kod", "ocen kod", "pull request", "pr diff",
+    ]) {
         Kind::Review
-    } else if has(&["research", "zbadaj", "porównaj", "compare", "find out", "sprawdź w sieci", "search the web"]) {
+    } else if has(&[
+        "research", "zbadaj", "porównaj", "porownaj", "compare", "find out",
+        "sprawdź w sieci", "sprawdz w sieci", "search the web", "wyszukaj", "poszukaj",
+    ]) {
         Kind::Research
-    } else if has(&["write a post", "napisz tekst", "napisz e-mail", "draft", "dokumentacj", "readme", "changelog"]) {
+    } else if has(&[
+        "write a post", "napisz tekst", "napisz e-mail", "napisz mail", "draft",
+        "dokumentacj", "readme", "changelog", "podsumuj", "streść", "stresc",
+        "przetłumacz", "przetlumacz", "napisz artykuł", "napisz post",
+    ]) {
         Kind::Writing
-    } else if len < 160 && !has(&["implement", "zaimplementuj", "refactor", "refaktor", "fix", "napraw", "build", "dodaj", "add "]) {
+    } else if len < 160 && !has(&[
+        "implement", "zaimplementuj", "refactor", "refaktor", "fix", "napraw",
+        "build", "dodaj", "add ", "zmień", "zmien", "usuń", "usun", "popraw",
+        "stwórz", "stworz", "utwórz", "utworz", "zrób", "zrob", "przebuduj",
+        "podłącz", "podlacz", "skonfiguruj", "wdroż", "wdroz", "debug", "test",
+        "błąd", "blad", "bug", "kompiluj", "commit", "branch", "git ",
+    ]) {
         Kind::Quick
     } else {
         Kind::Code
     };
-    let size = if len > 1500 || has(&["entire", "całą", "cały projekt", "migrate", "migracj", "refactor", "refaktor"]) {
+    let size = if len > 1500 || has(&[
+        "entire", "całą", "cala", "cały projekt", "caly projekt", "migrate", "migracj",
+        "refactor", "refaktor", "przebuduj", "architektur", "od zera", "from scratch",
+        "wszystkie pliki", "end-to-end", "kompleksow", "wieloetapow",
+    ]) {
         Size::Large
     } else if len < 280 {
         Size::Small
@@ -236,7 +328,10 @@ pub fn profile_from_prompt(prompt: &str) -> Profile {
         kind,
         size,
         needs_tools: kind != Kind::Quick && kind != Kind::Writing,
-        needs_vision: has(&["screenshot", "zrzut", ".png", ".jpg", "image", "obraz"]),
+        needs_vision: has(&[
+            "screenshot", "zrzut", "ekran", ".png", ".jpg", ".jpeg", ".webp",
+            "image", "obraz", "zdjęci", "zdjeci",
+        ]),
     }
 }
 
@@ -257,9 +352,25 @@ pub fn spent_from_usage(usage: &[crate::usage::Usage]) -> BTreeMap<String, Strin
 /// Text of a failed run that means "the plan limit is spent".
 pub fn is_limit_error(msg: &str) -> bool {
     let m = msg.to_lowercase();
-    ["rate limit", "rate_limit", "usage limit", "quota", "limit reached", "too many requests", "429", "resource_exhausted", "out of credits", "weekly limit", "5-hour limit"]
-        .iter()
-        .any(|w| m.contains(w))
+    [
+        "rate limit",
+        "rate_limit",
+        "usage limit",
+        "quota",
+        "limit reached",
+        "too many requests",
+        "429",
+        "resource_exhausted",
+        "out of credits",
+        "credits_required",
+        "weekly limit",
+        "5-hour limit",
+        "hit your weekly limit",
+        "hit your limit",
+        "resets",
+    ]
+    .iter()
+    .any(|w| m.contains(w))
 }
 
 // ── Budget ──────────────────────────────────────────────────────────────────
@@ -345,10 +456,15 @@ pub struct Savings {
     pub saved: u64,
 }
 
+fn zero_u32() -> u32 { 0 }
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Store {
     pub rules: Vec<Rule>,
+    #[serde(default = "zero_u32")]
+    pub rules_version: u32,
+    pub custom_rules: bool,
     pub log: Vec<LogEntry>,
     pub savings: Savings,
     /// Per caller and local calendar day. Old days are pruned on write.
@@ -357,7 +473,14 @@ pub struct Store {
 
 impl Default for Store {
     fn default() -> Self {
-        Store { rules: default_rules(), log: vec![], savings: Savings::default(), ledger: BTreeMap::new() }
+        Store {
+            rules: default_rules(),
+            rules_version: BUILTIN_RULES_VERSION,
+            custom_rules: false,
+            log: vec![],
+            savings: Savings::default(),
+            ledger: BTreeMap::new(),
+        }
     }
 }
 
@@ -385,7 +508,10 @@ pub fn set_rules(support: &Path, rules: Vec<Rule>) -> Result<(), String> {
         }
     }
     let mut s = load_checked(support)?;
-    s.rules = if rules.is_empty() { default_rules() } else { rules };
+    let reset = rules.is_empty();
+    s.rules = if reset { default_rules() } else { rules };
+    s.custom_rules = !reset;
+    s.rules_version = BUILTIN_RULES_VERSION;
     save(support, &s)
 }
 
@@ -449,7 +575,15 @@ pub fn validate_choice(agent: &str, model: &str, effort: &str) -> Result<(), Str
 
 fn load_checked(support: &Path) -> Result<Store, String> {
     match std::fs::read_to_string(store_path(support)) {
-        Ok(text) => serde_json::from_str(&text).map_err(|_| "Nie można odczytać reguł i budżetów Auto".into()),
+        Ok(text) => {
+            let mut store: Store = serde_json::from_str(&text)
+                .map_err(|_| "Nie można odczytać reguł i budżetów Auto".to_string())?;
+            if !store.custom_rules && store.rules_version < BUILTIN_RULES_VERSION {
+                store.rules = default_rules();
+                store.rules_version = BUILTIN_RULES_VERSION;
+            }
+            Ok(store)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
         Err(_) => Err("Nie można odczytać reguł i budżetów Auto".into()),
     }
@@ -668,5 +802,90 @@ mod tests {
         assert!(set_rules(dir.path(), default_rules()).is_err());
         assert!(budget_status(dir.path(), "bot-1", Budget::default()).is_err());
         assert_eq!(std::fs::read_to_string(store_path(dir.path())).unwrap(), "not-json");
+    }
+
+    #[test]
+    fn task_kinds_fall_back_to_agy_and_codex_when_claude_is_spent() {
+        let rules = default_rules();
+        let claude_spent = av(&["claude", "codex", "agy"], &[("claude", "7d window full")]);
+        let quick = route(&prof(Kind::Quick, Size::Small), &rules, &claude_spent, &[]).unwrap();
+        assert_eq!(quick.agent, "agy");
+        assert!(quick.reason.contains("pominięto") && quick.reason.contains("claude/haiku"), "{}", quick.reason);
+
+        let no_agy = av(&["claude", "codex"], &[("claude", "7d window full")]);
+        let quick_codex = route(&prof(Kind::Quick, Size::Small), &rules, &no_agy, &[]).unwrap();
+        assert_eq!((quick_codex.agent.as_str(), quick_codex.effort.as_str()), ("codex", "low"));
+        assert!(quick_codex.reason.contains("pominięto") && quick_codex.reason.contains("wykorzystany limit"), "{}", quick_codex.reason);
+
+        let writing = route(&prof(Kind::Writing, Size::Medium), &rules, &claude_spent, &[]).unwrap();
+        assert_eq!(writing.agent, "agy");
+        let writing_codex = route(&prof(Kind::Writing, Size::Medium), &rules, &no_agy, &[]).unwrap();
+        assert_eq!(writing_codex.agent, "codex");
+
+        let review = route(&prof(Kind::Review, Size::Medium), &rules, &claude_spent, &[]).unwrap();
+        assert_eq!(review.agent, "codex");
+        let review_agy = route(&prof(Kind::Review, Size::Medium), &rules, &claude_spent, &["codex".into()]).unwrap();
+        assert_eq!(review_agy.agent, "agy");
+
+        let research = route(&prof(Kind::Research, Size::Medium), &rules, &claude_spent, &[]).unwrap();
+        assert_eq!(research.agent, "agy");
+
+        let big_code = route(&prof(Kind::Code, Size::Large), &rules, &claude_spent, &["codex".into()]).unwrap();
+        assert_eq!(big_code.agent, "agy");
+    }
+
+    #[test]
+    fn secondary_claude_account_is_tried_with_polish_reason_before_other_providers() {
+        let mut a = av(&["claude", "codex", "agy"], &[]);
+        a.accounts.insert("claude".into(), vec!["claude-default".into(), "claude-firma2".into()]);
+        a.accounts.insert("codex".into(), vec!["codex-default".into()]);
+        a.spent.insert("account:claude-default".into(), "7d window full".into());
+
+        let d = route(&prof(Kind::Code, Size::Medium), &default_rules(), &a, &[]).unwrap();
+        assert_eq!((d.agent.as_str(), d.account_id.as_str()), ("claude", "claude-firma2"));
+        assert!(d.reason.contains("claude-firma2") && d.reason.contains("pominięto") && d.reason.contains("claude-default"), "{}", d.reason);
+
+        a.spent.insert("account:claude-firma2".into(), "5h window full".into());
+        let next = route(&prof(Kind::Code, Size::Medium), &default_rules(), &a, &[]).unwrap();
+        assert_eq!((next.agent.as_str(), next.account_id.as_str()), ("codex", "codex-default"));
+        assert!(next.reason.contains("pominięto") && next.reason.contains("wykorzystany limit konta"), "{}", next.reason);
+    }
+
+    #[test]
+    fn limit_error_patterns_catch_weekly_and_reset_messages() {
+        assert!(is_limit_error("You've hit your weekly limit · resets Fri 10:00"));
+        assert!(is_limit_error("You've hit your limit · resets 11pm"));
+        assert!(is_limit_error("credits_required"));
+        assert!(is_limit_error("Limit resets in 3 hours"));
+        assert!(!is_limit_error("connection reset by peer"));
+        assert!(!is_limit_error("unexpected token"));
+    }
+
+    #[test]
+    fn vision_and_small_code_use_strong_models_not_haiku() {
+        let a = av(&["claude", "codex", "gemini", "agy"], &[]);
+        let rules = default_rules();
+        let vis = route(&Profile { kind: Kind::Quick, size: Size::Small, needs_tools: false, needs_vision: true }, &rules, &a, &[]).unwrap();
+        assert_eq!((vis.agent.as_str(), vis.model.as_str()), ("claude", "sonnet"));
+
+        let small_code = route(&prof(Kind::Code, Size::Small), &rules, &a, &[]).unwrap();
+        assert_eq!((small_code.agent.as_str(), small_code.model.as_str()), ("claude", "sonnet"));
+        assert_eq!(profile_from_prompt("popraw kolor przycisku w chat.css").kind, Kind::Code);
+    }
+
+    #[test]
+    fn legacy_non_custom_store_upgrades_to_builtin_rules_v2() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = serde_json::json!({
+            "rules": [{ "kind": "quick", "agent": "claude", "model": "haiku" }],
+            "log": [],
+            "savings": { "tokens": 500, "saved": 400 },
+            "ledger": {}
+        });
+        std::fs::write(store_path(dir.path()), legacy.to_string()).unwrap();
+        let upgraded = load(dir.path()).unwrap();
+        assert_eq!(upgraded.rules_version, BUILTIN_RULES_VERSION);
+        assert_eq!(upgraded.rules, default_rules());
+        assert_eq!(upgraded.savings.saved, 400);
     }
 }

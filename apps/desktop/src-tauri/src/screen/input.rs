@@ -198,6 +198,15 @@ pub(super) fn click(
     Ok(())
 }
 
+/// Returns true when Desk itself is the frontmost macOS application.
+pub(super) fn desk_is_frontmost() -> bool {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .is_some_and(|front| front.processIdentifier() == std::process::id() as i32)
+    })
+}
+
 /// Longest text one action may type.
 const MAX_TYPED: usize = 2000;
 

@@ -28,6 +28,60 @@ pub fn capture(program: &Path, args: &[&str], timeout: Duration) -> Option<Strin
     }
 }
 
+const DEFAULT_RUNTIME_COOLDOWN_SECS: u64 = 15 * 60;
+
+#[derive(Clone, Debug)]
+struct RuntimeSpent {
+    reason: String,
+    until: Instant,
+}
+
+static RUNTIME_SPENT: OnceLock<Mutex<BTreeMap<String, RuntimeSpent>>> = OnceLock::new();
+
+fn runtime_spent_map() -> &'static Mutex<BTreeMap<String, RuntimeSpent>> {
+    RUNTIME_SPENT.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Marks a provider or specific account temporarily exhausted after a runtime limit error.
+pub fn mark_runtime_spent(agent: &str, account_id: &str, reason: &str, ttl_secs: u64) {
+    let key = if !account_id.trim().is_empty() {
+        format!("account:{}", account_id.trim())
+    } else if !agent.trim().is_empty() {
+        agent.trim().to_string()
+    } else {
+        return;
+    };
+    let ttl = Duration::from_secs(if ttl_secs == 0 { DEFAULT_RUNTIME_COOLDOWN_SECS } else { ttl_secs });
+    let why = if reason.trim().is_empty() {
+        "limit dostawcy (cooldown)".to_string()
+    } else {
+        reason.trim().to_string()
+    };
+    let now = Instant::now();
+    let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, entry| entry.until > now);
+    map.insert(key, RuntimeSpent { reason: why, until: now + ttl });
+}
+
+fn apply_runtime_spent(av: &mut Availability) {
+    let now = Instant::now();
+    let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, entry| entry.until > now);
+    for (key, entry) in map.iter() {
+        av.spent.entry(key.clone()).or_insert_with(|| entry.reason.clone());
+    }
+}
+
+fn record_excluded_cooldown(exclude: &[String]) {
+    for item in exclude {
+        if let Some(account_id) = item.strip_prefix("account:").filter(|s| !s.trim().is_empty()) {
+            mark_runtime_spent("", account_id, "limit konta (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
+        } else if matches!(item.as_str(), "claude" | "codex" | "gemini" | "agy" | "opencode") {
+            mark_runtime_spent(item, "", "limit dostawcy (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
+        }
+    }
+}
+
 pub fn current_availability(allowed: &[&str]) -> Availability {
     let (support, home) = (crate::env::support_dir(), crate::env::home());
     let layout = crate::layout::load(&crate::layout::desk2_path(&support));
@@ -45,7 +99,9 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
     let mut av = router::availability(&agents, &readings, &BTreeMap::new());
     av.installed.retain(|a| ids.contains(a));
     let mut accounts = crate::accounts::list(&support, &home);
-    accounts.sort_by_key(|a| !a.is_default);
+    // Try the configured default account first, then other subscription profiles (e.g. ~/.claude-firma2),
+    // before any API-key accounts.
+    accounts.sort_by_key(|a| (!a.is_default, a.api_provider.is_some(), !a.builtin));
     for a in accounts.into_iter().filter(|a| ids.contains(&a.agent)) {
         av.accounts.entry(a.agent).or_default().push(a.id);
     }
@@ -56,23 +112,34 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
             av.spent.extend(crate::usage::agy_spent(&snapshot, chrono::Utc::now().timestamp().max(0) as u64));
         }
     }
+    apply_runtime_spent(&mut av);
     av
 }
 
 fn apply_account_readings(av: &mut Availability, readings: &[crate::accounts::AccountUsage]) {
-    // A precise account reading can override the provider aggregate only for
-    // that account. Unknown accounts must not silently become usable again.
+    // A precise account reading can override the provider aggregate only when
+    // the builtin account that produced the aggregate is itself measured;
+    // unknown builtin/unmeasured accounts must not silently become usable again.
     let agents: std::collections::BTreeSet<_> = readings.iter().map(|r| r.agent.as_str()).collect();
     for agent in agents {
         if let Some(reason) = av.spent.remove(agent) {
-            for id in av.accounts.get(agent).into_iter().flatten() {
-                if !readings.iter().any(|r| &r.account_id == id) { av.spent.insert(format!("account:{id}"), reason.clone()); }
+            let builtin = format!("{agent}-default");
+            let builtin_measured = readings.iter().any(|r| r.agent == agent && r.account_id == builtin);
+            if !builtin_measured {
+                for id in av.accounts.get(agent).into_iter().flatten() {
+                    if !readings.iter().any(|r| r.agent == agent && &r.account_id == id) {
+                        av.spent.insert(format!("account:{id}"), reason.clone());
+                    }
+                }
             }
         }
     }
     for a in readings {
-        if a.windows.iter().any(|w| w.used_percent >= 99.5) {
-            av.spent.insert(format!("account:{}", a.account_id), "wykorzystany limit konta".into());
+        if let Some(w) = a.windows.iter().find(|w| w.used_percent >= router::SPENT_PERCENT) {
+            av.spent.insert(
+                format!("account:{}", a.account_id),
+                format!("wykorzystany limit konta ({})", w.label),
+            );
         }
     }
 }
@@ -82,6 +149,9 @@ pub fn choose(support: &Path, who: &str, agent: &str, model: &str, effort: &str,
     router::validate_choice(agent, model, effort)?;
     if agent == router::AUTO {
         if !account_id.is_empty() { return Err("W trybie Auto konto wybierają reguły. Usuń ręczny wybór konta.".into()); }
+        if !exclude.is_empty() {
+            record_excluded_cooldown(exclude);
+        }
         router::resolve(support, who, profile, av, exclude, chrono::Utc::now().timestamp_millis())
     } else {
         // A manual selection is never silently replaced by Auto.
@@ -141,6 +211,7 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
         let accounting = if out.estimated { " (szacunek tekstu, CLI nie podał tokenów)" } else { "" };
         if let Some(error) = out.error {
             if s.agent == router::AUTO && router::is_limit_error(&error) {
+                mark_runtime_spent(&decision.agent, &decision.account_id, "limit dostawcy (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
                 excluded.push(if decision.account_id.is_empty() { decision.agent.clone() } else { format!("account:{}", decision.account_id) });
                 continue;
             }
@@ -218,5 +289,76 @@ mod tests {
             Attempt { tokens: 81, text: "done".into(), ..Default::default() }
         }).unwrap();
         assert!(messages.borrow()[0].contains("claude"));
+    }
+
+    #[test]
+    fn exhausted_default_claude_account_picks_secondary_profile_then_next_provider() {
+        let mut av = Availability {
+            installed: ["claude".into(), "codex".into(), "agy".into()].into(),
+            accounts: [
+                ("claude".into(), vec!["claude-default".into(), "claude-firma2".into()]),
+                ("codex".into(), vec!["codex-default".into()]),
+                ("agy".into(), vec!["agy-default".into()]),
+            ].into(),
+            spent: [("claude".into(), "7d window full".into())].into(),
+        };
+        apply_account_readings(&mut av, &[
+            crate::accounts::AccountUsage {
+                account_id: "claude-default".into(),
+                agent: "claude".into(),
+                windows: vec![crate::usage::Window { label: "7d".into(), used_percent: 100.0, resets_at: 999 }],
+            },
+        ]);
+        let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Medium, needs_tools: true, needs_vision: false };
+        let d = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((d.agent.as_str(), d.account_id.as_str()), ("claude", "claude-firma2"));
+        assert!(d.reason.contains("claude-firma2") && d.reason.contains("pominięto") && d.reason.contains("claude-default"), "{}", d.reason);
+
+        // Once the secondary Claude account is also exhausted (>= 99.5%), Auto moves cleanly to Codex.
+        apply_account_readings(&mut av, &[
+            crate::accounts::AccountUsage {
+                account_id: "claude-firma2".into(),
+                agent: "claude".into(),
+                windows: vec![crate::usage::Window { label: "5h".into(), used_percent: 99.5, resets_at: 999 }],
+            },
+        ]);
+        let next = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((next.agent.as_str(), next.account_id.as_str()), ("codex", "codex-default"));
+        assert!(next.reason.contains("pominięto") && next.reason.contains("wykorzystany limit konta"), "{}", next.reason);
+
+        // For a Quick prompt with all Claude accounts spent, Auto picks Antigravity.
+        let quick = router::Profile { kind: router::Kind::Quick, size: router::Size::Small, needs_tools: false, needs_vision: false };
+        let quick_d = router::route(&quick, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((quick_d.agent.as_str(), quick_d.account_id.as_str()), ("agy", "agy-default"));
+    }
+
+    #[test]
+    fn runtime_cooldown_skips_spent_accounts_and_falls_through_to_next_provider() {
+        let acc1 = "claude-rt-cooldown-test-1";
+        let acc2 = "claude-rt-cooldown-test-2";
+        let mut av = Availability {
+            installed: ["claude".into(), "codex".into(), "agy".into()].into(),
+            accounts: [
+                ("claude".into(), vec![acc1.into(), acc2.into()]),
+                ("codex".into(), vec!["codex-rt-cooldown-test".into()]),
+            ].into(),
+            spent: BTreeMap::new(),
+        };
+        mark_runtime_spent("claude", acc1, "limit tygodniowy", 60);
+        apply_runtime_spent(&mut av);
+        let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Large, needs_tools: true, needs_vision: false };
+        let d1 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((d1.agent.as_str(), d1.account_id.as_str()), ("claude", acc2));
+        assert!(d1.reason.contains("pominięto") && d1.reason.contains(acc1), "{}", d1.reason);
+
+        mark_runtime_spent("claude", acc2, "limit tygodniowy", 60);
+        apply_runtime_spent(&mut av);
+        let d2 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
+        assert_eq!((d2.agent.as_str(), d2.account_id.as_str()), ("codex", "codex-rt-cooldown-test"));
+
+        // Clean up test keys from the process-wide cooldown map.
+        let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&format!("account:{acc1}"));
+        map.remove(&format!("account:{acc2}"));
     }
 }

@@ -10,6 +10,24 @@
     </button>
   </header>
 
+  <section class="surface card between acct-autoswitch">
+    <div class="stack" style="gap:3px">
+      <div class="row" style="gap:8px"><h2 class="subheading">Przełączaj konta automatycznie</h2><span class="badge caption">Beta</span></div>
+      <p class="muted caption">Spróbuj kolejnego dostępnego konta, gdy limit użycia zostanie wyczerpany.</p>
+    </div>
+    <button class="switch" role="switch" aria-label="Przełączaj konta automatycznie" aria-checked="{{autoSwitch}}" onClick="{{toggleAutoSwitch}}"></button>
+  </section>
+
+  <div class="row acct-search-bar">
+    <div class="acct-search-wrap grow">
+      <svg class="acct-search-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+      <input class="field acct-search" type="search" aria-label="Szukaj dostawców i kont" placeholder="Szukaj dostawców i kont…" value="{{search}}" onChange="{{typeSearch}}">
+    </div>
+    <button class="icon-btn acct-refresh" aria-label="Odśwież konta i limity" title="Odśwież konta i limity" onClick="{{refreshAccounts}}">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8M21 3v5h-5"/></svg>
+    </button>
+  </div>
+
   <div class="overview stagger">
     <section class="surface card stack" style="justify-content:space-between">
       <div class="between wrap">

@@ -28,6 +28,7 @@ describe("chat appearance", () => {
   it("honors an explicit tile link without enabling unsupported or disabled chat", () => {
     expect(initialTileView("claude", { launchModes: { claude: "cli" } }, "#/sessions?view=chat")).toBe("chat");
     expect(initialTileView("claude", { chatUi: false }, "#/sessions?view=chat")).toBe("term");
-    expect(initialTileView("codex", {}, "#/sessions?view=chat")).toBe("term");
+    expect(initialTileView("codex", {}, "#/sessions?view=chat")).toBe("chat");
+    expect(initialTileView("shell", {}, "#/sessions?view=chat")).toBe("term");
   });
 });

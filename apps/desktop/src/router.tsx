@@ -30,15 +30,22 @@ import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { SCREEN_ROUTE } from "@/lib/nav";
 
 const rootRoute = createRootRoute({
-  component: () => (
-    <DeskProvider>
-      <ChatProvider>
-        <CallProvider>
-          <AppShell />
-        </CallProvider>
-      </ChatProvider>
-    </DeskProvider>
-  ),
+  component: () => {
+    // The floating Freefall HUD window must stay lightweight and NEVER mount a
+    // second DeskProvider/ChatProvider/CallProvider competing for voice events.
+    if (typeof window !== "undefined" && window.location.hash.startsWith("#/freefall")) {
+      return <FreefallView />;
+    }
+    return (
+      <DeskProvider>
+        <ChatProvider>
+          <CallProvider>
+            <AppShell />
+          </CallProvider>
+        </ChatProvider>
+      </DeskProvider>
+    );
+  },
 });
 
 const startRoute = createRoute({

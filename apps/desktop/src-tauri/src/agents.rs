@@ -89,6 +89,21 @@ pub fn list(custom: &[CustomAgent]) -> Vec<AgentInfo> {
     builtin.chain(custom).collect()
 }
 
+/// Automatically discovered available (installed) agents only.
+/// Scans PATH and standard CLI install locations on every call so newly
+/// installed agents appear automatically without manual adding or restart.
+pub fn list_available(custom: &[CustomAgent]) -> Vec<AgentInfo> {
+    list(custom)
+        .into_iter()
+        .filter(|a| a.installed)
+        .map(|mut a| {
+            a.installable = false;
+            a.install_hint.clear();
+            a
+        })
+        .collect()
+}
+
 /// Whether `id` is an agent outside the four chat backends whose chat runs over
 /// ACP: a catalog agent that speaks it, or a custom agent marked ACP.
 pub fn speaks_acp(id: &str) -> bool {
@@ -447,11 +462,38 @@ pub fn which(program: &str) -> Option<PathBuf> {
             .into_iter()
             .find(|p| is_executable(p));
     }
-    std::env::var_os("PATH").and_then(|paths| {
+    let from_path = std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .flat_map(|dir| candidates(&dir))
             .find(|p| is_executable(p))
-    })
+    });
+    if from_path.is_some() {
+        return from_path;
+    }
+    // Also probe standard CLI install directories so agents installed after
+    // Desk launched are picked up automatically without restarting.
+    extra_search_dirs()
+        .into_iter()
+        .flat_map(|dir| candidates(&dir))
+        .find(|p| is_executable(p))
+}
+
+fn extra_search_dirs() -> Vec<PathBuf> {
+    let h = crate::env::home();
+    let mut dirs = vec![
+        h.join(".local").join("bin"),
+        h.join(".opencode").join("bin"),
+        h.join(".cargo").join("bin"),
+        h.join(".bun").join("bin"),
+        h.join(".volta").join("bin"),
+        h.join(".npm-global").join("bin"),
+    ];
+    #[cfg(not(windows))]
+    {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+    }
+    dirs
 }
 
 #[cfg(unix)]
@@ -689,6 +731,9 @@ printf 'started\n'
         assert_eq!(l.last().unwrap().id, "mine");
         assert!(l.last().unwrap().acp && !l.last().unwrap().builtin);
         assert!(l.iter().find(|a| a.id == "shell").unwrap().installed);
+        let available = list_available(&custom);
+        assert!(available.iter().all(|a| a.installed && !a.installable && a.install_hint.is_empty()));
+        assert!(available.iter().any(|a| a.id == "shell"));
         assert_eq!(command_for("codex", &custom).as_deref(), Some("codex"));
         assert_eq!(command_for("mine", &custom).as_deref(), Some("mine --x"));
         assert_eq!(command_for("nope", &custom), None);

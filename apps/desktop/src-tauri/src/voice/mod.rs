@@ -5,6 +5,7 @@ pub mod keys;
 pub mod live;
 mod diarize;
 mod mic;
+pub mod native_dictate;
 mod reverb_download;
 mod reverb_session;
 pub mod model;
@@ -192,6 +193,7 @@ pub fn setup(app: &AppHandle, support: &Path) {
         support.to_path_buf(),
     ));
     app.manage(live::LiveHub::default());
+    app.manage(native_dictate::NativeDictateHub::default());
     transcription::setup(app, support);
     shortcuts::setup(app, support);
 }
@@ -233,16 +235,64 @@ fn listening(
 }
 
 fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), String> {
-    start_with_wake(app, held, owner, None)
+    start_with_wake_and_provider(app, held, owner, None, None)
 }
 
 fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_word: Option<String>) -> Result<(), String> {
+    start_with_wake_and_provider(app, held, owner, wake_word, None)
+}
+
+fn start_with_wake_and_provider(
+    app: &AppHandle,
+    held: bool,
+    owner: Option<MicOwner>,
+    wake_word: Option<String>,
+    provider: Option<String>,
+) -> Result<(), String> {
     if transcription::is_active(app) {
         return Err("Najpierw zakończ transkrypcję, aby użyć mikrofonu w innym trybie.".into());
     }
-    if app.try_state::<live::LiveHub>().is_some_and(|l| l.is_running()) {
-        return Err("Trwa natywna rozmowa głosowa (Antigravity / Codex). Najpierw ją zakończ.".into());
+    if matches!(owner, Some(MicOwner::Chat | MicOwner::Hold)) {
+        if let Some(tts) = app.try_state::<tts::Tts>() {
+            tts.stop();
+        }
     }
+    if app.try_state::<live::LiveHub>().is_some_and(|l| l.is_running()) {
+        return Err("Trwa natywna rozmowa głosowa (Antigravity / Codex / Claude). Najpierw ją zakończ.".into());
+    }
+    // Strictly honor the user's configured speech provider (Claude `/voice`, Antigravity `/voice dictate`,
+    // or Codex `/transcribe`) for dictation (`Chat` / `Hold`). NEVER silently fall back to local Whisper
+    // when the user configured a subscription provider.
+    // For `Call` (which only runs when the user explicitly selected `Lokalny` live voice), use native_dictate
+    // only if a non-local `provider` was explicitly requested.
+    let native_provider = match owner {
+        Some(MicOwner::Chat | MicOwner::Hold) => match provider.as_deref() {
+            Some(p) => native_dictate::NativeDictateProvider::parse(p),
+            None => native_dictate::saved_provider(),
+        },
+        Some(MicOwner::Call) => provider
+            .as_deref()
+            .and_then(native_dictate::NativeDictateProvider::parse),
+        _ => None,
+    };
+    if let Some(np) = native_provider {
+        // Stop any running local mic session before handing CoreAudio to the native CLI.
+        stop(app, false);
+        let (capture_id, hold_id) = {
+            let mic = app.state::<Mic>();
+            let mut controls = mic.0.lock().unwrap();
+            controls.next_id += 1;
+            let hid = if held {
+                controls.next_hold_id += 1;
+                Some(controls.next_hold_id)
+            } else {
+                None
+            };
+            (controls.next_id, hid)
+        };
+        return native_dictate::start(app, np, capture_id, owner, held, hold_id);
+    }
+    native_dictate::cancel(app);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
     if app.state::<crate::lock::Lock>().is_locked() {
@@ -251,6 +301,11 @@ fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_wo
     if controls.same_active(held, owner) && controls.current.as_ref().is_some_and(|session| {
         session.wake.as_ref().map(|gate| gate.lock().unwrap().phrase().to_string()) == wake_word
     }) {
+        if let Some(cur) = controls.current.as_ref() {
+            // Re-emit listening=true with the current captureId so a newly mounted
+            // chat dictation / Freefall listener binds the active capture immediately.
+            listening(app, true, cur.held, Some(cur.id), cur.owner, cur.hold_id);
+        }
         return Ok(());
     }
     if !app.state::<WhisperModel>().installed() && !app.state::<Model>().installed() {
@@ -312,6 +367,7 @@ fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_wo
 }
 
 fn stop(app: &AppHandle, held_only: bool) {
+    let _ = native_dictate::stop(app, held_only);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
     if let Some(session) = controls.stop_session(held_only) {
@@ -328,6 +384,7 @@ fn stop(app: &AppHandle, held_only: bool) {
 
 pub fn cancel(app: &AppHandle) {
     app.state::<tts::Tts>().stop();
+    native_dictate::cancel(app);
     transcription::cancel(app);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
@@ -344,10 +401,12 @@ pub fn cancel(app: &AppHandle) {
 }
 
 pub fn running(app: &AppHandle) -> bool {
-    app.state::<Mic>().0.lock().unwrap().current.is_some() || transcription::is_active(app)
+    app.state::<Mic>().0.lock().unwrap().current.is_some()
+        || app.try_state::<native_dictate::NativeDictateHub>().is_some_and(|h| h.is_active())
+        || transcription::is_active(app)
 }
 
-/// Local recognition; wake capture publishes only commands addressed to the configured phrase.
+/// Local or native provider recognition; wake capture publishes only commands addressed to the configured phrase.
 #[tauri::command]
 pub fn voice_start(
     app: AppHandle,
@@ -355,6 +414,7 @@ pub fn voice_start(
     model_id: Option<String>,
     wake_word: Option<String>,
     owner: Option<MicOwner>,
+    provider: Option<String>,
 ) -> Result<(), String> {
     let _ = language; // The current local recognizer detects language itself.
     if let Some(id) = model_id
@@ -366,7 +426,7 @@ pub fn voice_start(
     let wake_word = if owner == Some(MicOwner::Wake) {
         Some(wake::phrase(wake_word.as_deref())?)
     } else { None };
-    start_with_wake(&app, false, owner, wake_word)
+    start_with_wake_and_provider(&app, false, owner, wake_word, provider)
 }
 
 #[tauri::command]
@@ -376,7 +436,11 @@ pub fn voice_stop(app: AppHandle, owner: Option<MicOwner>, capture_id: Option<u6
         let mut controls = mic.0.lock().unwrap();
         if !controls.current.as_ref().is_some_and(|session| {
             owner.is_none_or(|owner| session.owner == Some(owner)) && capture_id.is_none_or(|id| session.id == id)
-        }) { return; }
+        }) {
+            drop(controls);
+            let _ = native_dictate::stop(&app, false);
+            return;
+        }
         if let Some(session) = controls.stop_session(false) {
             listening(&app, false, session.held, Some(session.id), session.owner, session.hold_id);
         }

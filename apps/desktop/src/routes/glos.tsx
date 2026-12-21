@@ -24,7 +24,6 @@ import { useWake, WakeControls } from "@/state/wake";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
-import { selectBestAvailableAgent } from "@/lib/pickAvailableAgent";
 
 const GLOS_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
@@ -149,10 +148,6 @@ export function GlosView() {
     track(
       api.onVoiceFinal((ev) => {
         if (!alive) return;
-        if (ev.owner === "call" && ev.holdId == null && cloudEngineRef.current === "claude" && ev.text.trim()) {
-          void api.voiceLiveText(ev.text).catch((e) => toast(t("toast.failed", { e: String(e) })));
-          return;
-        }
         if (!ownTranscript(ev)) return;
         seqRef.current += 1;
         setVoiceFinal({ seq: seqRef.current, text: ev.text });
@@ -171,21 +166,8 @@ export function GlosView() {
         if (ev.kind === "fallback") {
           cloudEngineRef.current = "local";
           setCloudLive(false);
-          toast(ev.text ? `Live w tle: ${ev.text} — przełączam na lokalny głos.` : t("glos.engineFallback"));
-          void (async () => {
-            const [usage, agents] = await Promise.all([
-              api.accountsUsage(["claude", "codex", "gemini"]).catch(() => []),
-              api.listAgents().catch(() => []),
-            ]);
-            const best = selectBestAvailableAgent(usage, agents);
-            await callEngine.startLive({
-              id: `live-${Date.now()}`,
-              agent: best.agent,
-              title: t("glos.tabLive"),
-              subtitle: `${best.label} · proces w tle`,
-              reason: "",
-            });
-          })();
+          // Never silently fall back to local Whisper when the user configured a subscription agent.
+          toast(ev.text || t("glos.engineFallback"));
         }
         if (ev.kind === "stop") {
           cloudEngineRef.current = "local";
@@ -340,92 +322,61 @@ export function GlosView() {
       startLiveCall: (wakeWord?: string, withScreen?: boolean) => {
         void (async () => {
           try {
-            let chosenProvider: string | null = getDefaultVoiceAgent();
-            let cliAgent: string | null = null;
-            let modelId: string | null = null;
-            let accountId: string | null = null;
-            let label = "";
+            const chosenProvider = getDefaultVoiceAgent();
 
-            const [usage, agents] = await Promise.all([
-              api.accountsUsage(["claude", "codex", "gemini"]).catch(() => []),
-              api.listAgents().catch(() => []),
-            ]);
-
-            if (!chosenProvider) {
-              const best = selectBestAvailableAgent(usage, agents);
-              chosenProvider = best.agent;
-              cliAgent = best.agent;
-              modelId = best.model;
-              accountId = best.accountId;
-              label = `${best.label} · proces w tle`;
-            }
-
-            // Enforce CLI/app installation AND use native provider live voice when supported.
-            if (native && chosenProvider) {
+            // Strictly honor the configured agent: Antigravity, Codex, and Claude ALWAYS use their
+            // own native live voice process (never silently falling back to local Whisper).
+            if (chosenProvider !== "local") {
+              if (!native) {
+                toast("Natywna rozmowa na żywo wymaga aplikacji Desk.");
+                return;
+              }
               const liveSt = await api.voiceLiveStart(chosenProvider);
-              if (liveSt.active === "openai" || liveSt.active === "gemini") {
+              if (liveSt.active === "openai" || liveSt.active === "gemini" || liveSt.active === "claude") {
                 cloudEngineRef.current = liveSt.active;
                 setCloudLive(true);
                 toast(
                   liveSt.active === "openai"
-                    ? "Codex Voice uruchomiony w tle (Twoje konto ChatGPT, bez API)."
-                    : "Antigravity Live uruchomiony w tle (natywny głos Google, bez API).",
+                    ? "Codex Voice uruchomiony w tle (Twoje konto ChatGPT, bez Whispera i API)."
+                    : liveSt.active === "claude"
+                      ? "Claude /voice uruchomiony w tle (Twoja subskrypcja Claude, bez Whispera i API)."
+                      : "Antigravity Live uruchomiony w tle (natywny głos Google, bez Whispera i API).",
                 );
                 return;
               }
+              toast(`Nie udało się uruchomić natywnej rozmowy na żywo (${chosenProvider}).`);
+              return;
             }
 
-            if (chosenProvider === "local") {
-              const g = await api.localGrounderStatus().catch(() => null);
-              if (g && !g.available) {
-                if (!g.pulling) {
-                  const next = await api.localGrounderPull();
-                  qc.setQueryData(["local-grounder"], next);
-                  toast("Pobieram wbudowany serwer Desk + Qwen3-VL-2B (~1.5 GB) — zero Ollamy. Jak skończy, kliknij Rozpocznij rozmowę.");
-                } else {
-                  toast(`${g.pullStatus || "Pobieram wbudowany serwer Desk"} (${g.pullPercent}%)…`);
-                }
-                return;
+            // Only reaches here when the user explicitly selected `Lokalny` in Settings.
+            const g = await api.localGrounderStatus().catch(() => null);
+            if (g && !g.available) {
+              if (!g.pulling) {
+                const next = await api.localGrounderPull();
+                qc.setQueryData(["local-grounder"], next);
+                toast("Pobieram wbudowany serwer Desk + Qwen3-VL-2B (~1.5 GB) — zero Ollamy. Jak skończy, kliknij Rozpocznij rozmowę.");
+              } else {
+                toast(`${g.pullStatus || "Pobieram wbudowany serwer Desk"} (${g.pullPercent}%)…`);
               }
-              cliAgent = "local";
-              modelId = null;
-              label = "Lokalny (Serwer Desk · Qwen3-VL-2B)";
-              // Pre-warm Desk's built-in llama-server in the background so the first reply is instant.
-              void api.localGrounderPull().catch(() => {});
-            } else if (chosenProvider === "codex") {
-              cliAgent = "codex";
-              modelId = "gpt-6.2-sol";
-              label = "Codex (GPT-6.2-Sol) · proces w tle";
-            } else if (chosenProvider === "claude") {
-              cliAgent = "claude";
-              modelId = null;
-              // Automatically pick the Claude account that still has free quota (e.g. Claude #2).
-              const claudeOnly = usage.filter((u) => u.agent === "claude");
-              const bestClaude = claudeOnly.length
-                ? selectBestAvailableAgent(claudeOnly, [{ id: "claude", installed: true }])
-                : null;
-              accountId = bestClaude?.accountId ?? null;
-              label = bestClaude ? `${bestClaude.label} · proces w tle` : "Claude CLI · proces w tle";
-            } else if (chosenProvider === "gemini") {
-              cliAgent = "gemini";
-              modelId = null;
-              label = "Gemini CLI · proces w tle";
+              return;
             }
+            // Pre-warm Desk's built-in llama-server in the background so the first reply is instant.
+            void api.localGrounderPull().catch(() => {});
 
             cloudEngineRef.current = "local";
             setCloudLive(false);
             await callEngine.startLive(
               {
                 id: `live-${Date.now()}`,
-                agent: cliAgent || "codex",
+                agent: "local",
                 title: t("glos.tabLive"),
-                subtitle: label,
+                subtitle: "Lokalny (Serwer Desk · Qwen3-VL-2B)",
                 reason: "",
               },
               wakeWord,
               {
-                model: modelId,
-                account: accountId,
+                model: null,
+                account: null,
                 screenVision: Boolean(withScreen),
                 greeting: wakeWord ? undefined : "Słucham.",
               },

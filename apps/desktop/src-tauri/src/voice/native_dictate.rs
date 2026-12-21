@@ -1,0 +1,3501 @@
+//! Native subscription dictation via background CLI PTYs & Codex subscription STT:
+//! - Claude Code (hold-to-talk via Anthropic native STT over user's Claude.ai subscription,
+//!   with Polish language setting, trusted workspace discovery, and multi-account `~/.claude*` support)
+//! - Antigravity CLI (`/voice dictate`, Google native ASR over user's Google subscription)
+//! - Codex (`POST {chatgpt_base_url}/transcribe` over user's ChatGPT/Codex OAuth subscription —
+//!   the exact native transcription endpoint built into Codex 0.177.1, with proactive OAuth
+//!   token refresh via `codex app-server` `account/read`, multi-account `CODEX_HOME` support,
+//!   real CoreAudio metering, and ZERO billable Codex LLM turns)
+//!
+//! Zero API keys and zero custom AI rewrite layer: text comes verbatim from the provider's
+//! own dictation engine and is emitted on standard `voice://state`, `voice://partial`,
+//! `voice://level`, and `voice://final` events.
+
+use super::MicOwner;
+use super::transcription_flow::CaptureGate;
+use super::vad::N as VAD_BLOCK_N;
+use base64::Engine as _;
+use cpal::traits::StreamTrait;
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde_json::{Value, json};
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{
+    Arc, Condvar, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+const PTY_ROWS: usize = 36;
+const PTY_COLS: usize = 120;
+const WARM_IDLE_TTL: Duration = Duration::from_secs(300);
+const CLAUDE_ENV_CACHE_TTL: Duration = Duration::from_secs(120);
+const CODEX_ENV_CACHE_TTL: Duration = Duration::from_secs(120);
+const CODEX_DEFAULT_CHATGPT_BASE_URL: &str = "https://chatgpt.com/backend-api";
+const CODEX_FEDRAMP_CHATGPT_BASE_URL: &str = "https://gov.chatgpt.com/backend-api";
+const CODEX_TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(25);
+const CODEX_TRANSCRIBE_MAX_RESPONSE_BYTES: usize = 65_536;
+const CODEX_MAX_RECORDING_SECS: usize = 120;
+const CODEX_USER_AGENT: &str = "codex-cli/0.177.1";
+// Claude Code push-to-talk state machine (`mode: "hold"`):
+// - warmup requires 5 spaces with <= 120ms gap between consecutive spaces
+// - active hold release timer is 200ms after the last Space event
+// Sending a single Space every 40ms cleanly satisfies both (3x-5x margin) and mimics macOS key-repeat.
+pub(super) const CLAUDE_HOLD_PULSE: Duration = Duration::from_millis(40);
+// Claude Code trust dialog has an initial input-refusal debounce window; wait past it before answering.
+pub(super) const CLAUDE_TRUST_ACCEPT_DELAY: Duration = Duration::from_millis(650);
+const CLAUDE_VOICE_SETTINGS_JSON: &str =
+    r#"{"language":"polish","voiceEnabled":true,"voice":{"enabled":true,"mode":"hold","autoSubmit":false},"prefersReducedMotion":true}"#;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NativeDictateProvider {
+    Claude,
+    Antigravity,
+    Codex,
+}
+
+impl NativeDictateProvider {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some(Self::Claude),
+            "antigravity" | "agy" | "gemini" => Some(Self::Antigravity),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Antigravity => "antigravity",
+            Self::Codex => "codex",
+        }
+    }
+}
+
+struct ActiveCapture {
+    id: u64,
+    owner: Option<MicOwner>,
+    held: bool,
+    hold_id: Option<u64>,
+    stop_tx: mpsc::Sender<StopCmd>,
+    cancelled: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+}
+
+enum StopCmd {
+    Finish,
+    Cancel,
+}
+
+struct SharedPtyState {
+    screen: VtScreen,
+    event_log: String,
+    rx_bytes_since_poll: usize,
+    log_path: PathBuf,
+}
+
+struct WarmPty {
+    provider: NativeDictateProvider,
+    env_key: Vec<(String, String)>,
+    child: Box<dyn Child + Send + Sync>,
+    master: Box<dyn MasterPty + Send>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    shared: Arc<Mutex<SharedPtyState>>,
+    rx_stop: Arc<AtomicBool>,
+    prompt_ready: Arc<AtomicBool>,
+    warming_up: Arc<AtomicBool>,
+    recording_active: Arc<AtomicBool>,
+    processing_active: Arc<AtomicBool>,
+    trust_seen_at: Arc<Mutex<Option<Instant>>>,
+    exited: Arc<AtomicBool>,
+    last_used: Instant,
+}
+
+impl WarmPty {
+    fn is_alive(&mut self) -> bool {
+        if self.exited.load(Ordering::Acquire) {
+            return false;
+        }
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn exit_code(&mut self) -> Option<u32> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => {
+                self.exited.store(true, Ordering::Release);
+                Some(status.exit_code())
+            }
+            _ => None,
+        }
+    }
+
+    fn write_bytes(&self, bytes: &[u8]) -> bool {
+        if let Ok(mut w) = self.writer.lock() {
+            let ok = w.write_all(bytes).is_ok() && w.flush().is_ok();
+            return ok;
+        }
+        false
+    }
+
+    fn snapshot(&self) -> (String, String, usize) {
+        let mut st = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes = st.rx_bytes_since_poll;
+        st.rx_bytes_since_poll = 0;
+        (st.screen.text(), st.event_log.clone(), bytes)
+    }
+
+    fn clear_event_log(&self) {
+        let mut st = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.event_log.clear();
+        st.rx_bytes_since_poll = 0;
+    }
+
+    fn shutdown(mut self) {
+        let _ = self.write_bytes(b"\x1b\x15\x03");
+        self.rx_stop.store(true, Ordering::Release);
+        thread::sleep(Duration::from_millis(80));
+        drop(self.writer);
+        drop(self.master);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub struct NativeDictateHub {
+    active: Mutex<Option<ActiveCapture>>,
+    warm: Arc<Mutex<Option<WarmPty>>>,
+    claude_env_cache: Mutex<Option<(Instant, Vec<(String, String)>)>>,
+    codex_env_cache: Mutex<Option<(Instant, Vec<(String, String)>)>>,
+    reaper_shutdown: Arc<(Mutex<bool>, Condvar)>,
+    reaper_started: AtomicBool,
+}
+
+impl Default for NativeDictateHub {
+    fn default() -> Self {
+        Self {
+            active: Mutex::new(None),
+            warm: Arc::new(Mutex::new(None)),
+            claude_env_cache: Mutex::new(None),
+            codex_env_cache: Mutex::new(None),
+            reaper_shutdown: Arc::new((Mutex::new(false), Condvar::new())),
+            reaper_started: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Drop for NativeDictateHub {
+    fn drop(&mut self) {
+        {
+            let (lock, cv) = &*self.reaper_shutdown;
+            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            cv.notify_all();
+        }
+        if let Some(pty) = self.warm.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            pty.shutdown();
+        }
+    }
+}
+
+impl NativeDictateHub {
+    pub fn is_active(&self) -> bool {
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn ensure_reaper(&self) {
+        if self
+            .reaper_started
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let warm = self.warm.clone();
+        let shutdown = self.reaper_shutdown.clone();
+        let _ = thread::Builder::new()
+            .name("voice-dictate-reaper".into())
+            .spawn(move || {
+                let (lock, cv) = &*shutdown;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*guard {
+                    let (g, _) = cv
+                        .wait_timeout(guard, Duration::from_secs(60))
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = g;
+                    if *guard {
+                        break;
+                    }
+                    let stale = {
+                        let mut w = warm.lock().unwrap_or_else(|e| e.into_inner());
+                        let expired = w.as_mut().is_some_and(|p| {
+                            p.last_used.elapsed() >= WARM_IDLE_TTL || !p.is_alive()
+                        });
+                        if expired { w.take() } else { None }
+                    };
+                    if let Some(pty) = stale {
+                        pty.shutdown();
+                    }
+                }
+            });
+    }
+
+    fn take_warm(&self, provider: NativeDictateProvider, env_key: &[(String, String)]) -> Option<WarmPty> {
+        let candidate = self.warm.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        let mut pty = candidate;
+        if pty.provider == provider
+            && pty.env_key == env_key
+            && pty.last_used.elapsed() < WARM_IDLE_TTL
+            && pty.prompt_ready.load(Ordering::Acquire)
+            && pty.is_alive()
+        {
+            Some(pty)
+        } else {
+            thread::Builder::new()
+                .name("voice-dictate-cleanup".into())
+                .spawn(move || pty.shutdown())
+                .ok();
+            None
+        }
+    }
+
+    fn park_warm(&self, mut pty: WarmPty) {
+        if !pty.prompt_ready.load(Ordering::Acquire) || !pty.is_alive() {
+            pty.shutdown();
+            return;
+        }
+        pty.last_used = Instant::now();
+        pty.clear_event_log();
+        self.ensure_reaper();
+        let replaced = {
+            let mut guard = self.warm.lock().unwrap_or_else(|e| e.into_inner());
+            guard.replace(pty)
+        };
+        if let Some(old) = replaced {
+            old.shutdown();
+        }
+    }
+
+    fn shutdown_warm(&self) {
+        let old = self.warm.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(pty) = old {
+            pty.shutdown();
+        }
+    }
+
+    fn invalidate_claude_env_cache(&self) {
+        *self.claude_env_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn cached_claude_env(&self) -> Vec<(String, String)> {
+        {
+            let guard = self.claude_env_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, env)) = guard.as_ref()
+                && at.elapsed() < CLAUDE_ENV_CACHE_TTL
+            {
+                return env.clone();
+            }
+        }
+        let fresh = best_claude_env();
+        *self.claude_env_cache.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), fresh.clone()));
+        fresh
+    }
+
+    fn invalidate_codex_env_cache(&self) {
+        *self.codex_env_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn cached_codex_env(&self) -> Vec<(String, String)> {
+        {
+            let guard = self.codex_env_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((at, env)) = guard.as_ref()
+                && at.elapsed() < CODEX_ENV_CACHE_TTL
+            {
+                return env.clone();
+            }
+        }
+        let fresh = best_codex_env();
+        *self.codex_env_cache.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), fresh.clone()));
+        fresh
+    }
+}
+
+/// Resolve saved dictation provider from `layout-desk2.json` when caller did not specify one
+/// (e.g., global `Fn` hold triggered from native shortcuts).
+pub fn saved_provider() -> Option<NativeDictateProvider> {
+    let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
+    let layout = crate::layout::load(&layout_path);
+    NativeDictateProvider::parse(&layout.dictation_provider)
+}
+
+fn find_provider_bin(provider: NativeDictateProvider) -> Option<PathBuf> {
+    match provider {
+        NativeDictateProvider::Claude => {
+            crate::agents::which(crate::env::claude_bin()).or_else(|| crate::agents::which("claude"))
+        }
+        NativeDictateProvider::Antigravity => crate::agents::which("agy"),
+        NativeDictateProvider::Codex => crate::agents::which("codex"),
+    }
+}
+
+fn looks_like_claude_config_dir(path: &Path) -> bool {
+    [".claude.json", ".credentials.json", "settings.json", "projects"]
+        .iter()
+        .any(|m| path.join(m).exists())
+}
+
+/// Pick the best Claude.ai subscription account environment, skipping API-key accounts
+/// (Claude Code voice requires a Claude.ai OAuth subscription) and preferring accounts
+/// that are not rate-limited (including auto-discovered `~/.claude-*` folders like `~/.claude-firma2`).
+pub(super) fn best_claude_env() -> Vec<(String, String)> {
+    let support = crate::env::support_dir();
+    let home = crate::env::home();
+    let state_dir = support.join("state");
+    let usage = crate::accounts::usage(&support, &home, &state_dir, &["claude".into()]);
+    let accounts = crate::accounts::list(&support, &home);
+
+    let mut best_id: Option<String> = None;
+    let mut best_pct = f64::INFINITY;
+    for acc in accounts
+        .iter()
+        .filter(|a| a.agent == "claude" && a.api_provider.is_none())
+    {
+        let max_pct = usage
+            .iter()
+            .find(|u| u.account_id == acc.id)
+            .and_then(|u| {
+                u.windows
+                    .iter()
+                    .map(|w| w.used_percent)
+                    .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |x| x.max(b))))
+            })
+            // When usage is unknown, slightly prefer the user's chosen default account.
+            .unwrap_or(if acc.is_default { 49.0 } else { 50.0 });
+        if max_pct < best_pct {
+            best_pct = max_pct;
+            best_id = Some(acc.id.clone());
+        }
+    }
+
+    // If configured accounts look exhausted (>= 98%), probe secondary ~/.claude-* folders directly.
+    if best_pct >= 98.0
+        && let Ok(entries) = fs::read_dir(&home)
+    {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_dir()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with(".claude-") && n.len() > ".claude-".len())
+                    && looks_like_claude_config_dir(p)
+            })
+            .collect();
+        dirs.sort();
+        if let Some(dir) = dirs.into_iter().next() {
+            return vec![("CLAUDE_CONFIG_DIR".into(), dir.display().to_string())];
+        }
+    }
+
+    if let Some(id) = best_id
+        && let Ok(env) = crate::accounts::env_for(&support, &home, "claude", Some(&id))
+    {
+        return env;
+    }
+
+    vec![]
+}
+
+/// Pick the best Codex ChatGPT subscription account environment, skipping API-key accounts
+/// (Codex native `/transcribe` requires a ChatGPT OAuth subscription) and preferring accounts
+/// that are not rate-limited.
+pub(super) fn best_codex_env() -> Vec<(String, String)> {
+    let support = crate::env::support_dir();
+    let home = crate::env::home();
+    let state_dir = support.join("state");
+    let usage = crate::accounts::usage(&support, &home, &state_dir, &["codex".into()]);
+    let accounts = crate::accounts::list(&support, &home);
+
+    let mut best_id: Option<String> = None;
+    let mut best_pct = f64::INFINITY;
+    for acc in accounts
+        .iter()
+        .filter(|a| a.agent == "codex" && a.api_provider.is_none())
+    {
+        let max_pct = usage
+            .iter()
+            .find(|u| u.account_id == acc.id)
+            .and_then(|u| {
+                u.windows
+                    .iter()
+                    .map(|w| w.used_percent)
+                    .fold(None, |a: Option<f64>, b| Some(a.map_or(b, |x| x.max(b))))
+            })
+            .unwrap_or(if acc.is_default { 49.0 } else { 50.0 });
+        if max_pct < best_pct {
+            best_pct = max_pct;
+            best_id = Some(acc.id.clone());
+        }
+    }
+
+    if let Some(id) = best_id
+        && let Ok(env) = crate::accounts::env_for(&support, &home, "codex", Some(&id))
+    {
+        return env;
+    }
+
+    vec![]
+}
+
+pub(crate) fn codex_home_dir(home: &Path, codex_env: &[(String, String)]) -> PathBuf {
+    if let Some((_, dir)) = codex_env.iter().find(|(k, _)| k == "CODEX_HOME")
+        && !dir.trim().is_empty()
+    {
+        return PathBuf::from(dir);
+    }
+    if let Some(dir) = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    home.join(".codex")
+}
+
+fn dedicated_dictate_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        PathBuf::from("/private/tmp/desk-voice-dictate")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::temp_dir().join("desk-voice-dictate")
+    }
+}
+
+fn claude_state_json_path(home: &Path, claude_env: &[(String, String)]) -> PathBuf {
+    if let Some((_, dir)) = claude_env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR")
+        && !dir.trim().is_empty()
+    {
+        return PathBuf::from(dir).join(".claude.json");
+    }
+    home.join(".claude.json")
+}
+
+fn is_dedicated_dictate_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "desk-voice-dictate")
+}
+
+fn is_macos_tcc_root(path: &Path, home: &Path) -> bool {
+    if path == home {
+        return true;
+    }
+    ["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music"]
+        .iter()
+        .any(|name| path == home.join(name))
+}
+
+fn is_under_tmp(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    s.starts_with("/private/tmp/") || s.starts_with("/tmp/")
+}
+
+/// Resolve a working directory for Claude Code that is already trusted in `.claude.json`
+/// (`projects.<path>.hasTrustDialogAccepted == true`) so Claude boots straight to the prompt
+/// without hitting the interactive `Trust this folder?` gate.
+pub(crate) fn resolve_claude_work_dir_from_json(
+    state_json: Option<&str>,
+    home: &Path,
+    dedicated: &Path,
+) -> PathBuf {
+    if let Some(raw) = state_json
+        && let Ok(val) = serde_json::from_str::<Value>(raw)
+        && let Some(projects) = val.get("projects").and_then(Value::as_object)
+    {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for (key, entry) in projects {
+            if entry.get("hasTrustDialogAccepted").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            let path = PathBuf::from(key);
+            if is_dedicated_dictate_path(&path) {
+                let _ = fs::create_dir_all(&path);
+                if path.is_dir() {
+                    return path;
+                }
+            }
+            if path.is_dir() {
+                candidates.push(path);
+            }
+        }
+        if !candidates.is_empty() {
+            candidates.sort_by(|a, b| {
+                let rank = |p: &Path| -> (u8, usize, String) {
+                    let tier = if is_under_tmp(p) {
+                        0
+                    } else if !is_macos_tcc_root(p, home) && !p.join(".git").exists() {
+                        1
+                    } else if !is_macos_tcc_root(p, home) {
+                        2
+                    } else {
+                        3
+                    };
+                    (tier, p.as_os_str().len(), p.display().to_string())
+                };
+                rank(a).cmp(&rank(b))
+            });
+            return candidates.remove(0);
+        }
+    }
+    let _ = fs::create_dir_all(dedicated);
+    dedicated.to_path_buf()
+}
+
+fn resolve_work_dir(
+    provider: NativeDictateProvider,
+    home: &Path,
+    claude_env: &[(String, String)],
+) -> PathBuf {
+    let dedicated = dedicated_dictate_dir();
+    match provider {
+        NativeDictateProvider::Antigravity | NativeDictateProvider::Codex => {
+            let _ = fs::create_dir_all(&dedicated);
+            dedicated
+        }
+        NativeDictateProvider::Claude => {
+            let state_path = claude_state_json_path(home, claude_env);
+            let raw = fs::read_to_string(&state_path).ok();
+            resolve_claude_work_dir_from_json(raw.as_deref(), home, &dedicated)
+        }
+    }
+}
+
+fn cancel_active_only(app: &AppHandle) {
+    let entry = {
+        let Some(hub) = app.try_state::<NativeDictateHub>() else {
+            return;
+        };
+        let mut guard = hub.active.lock().unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    if let Some(active) = entry {
+        active.cancelled.store(true, Ordering::Release);
+        let _ = active.stop_tx.send(StopCmd::Cancel);
+        super::listening(
+            app,
+            false,
+            active.held,
+            Some(active.id),
+            active.owner,
+            active.hold_id,
+        );
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !active.done.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+pub fn start(
+    app: &AppHandle,
+    provider: NativeDictateProvider,
+    capture_id: u64,
+    owner: Option<MicOwner>,
+    held: bool,
+    hold_id: Option<u64>,
+) -> Result<(), String> {
+    let bin = find_provider_bin(provider).ok_or_else(|| {
+        format!(
+            "CLI {} nie jest zainstalowane — przełączam na lokalny Whisper.",
+            provider.as_str()
+        )
+    })?;
+
+    // Stop any previous active capture cleanly while preserving a healthy warm PTY.
+    cancel_active_only(app);
+
+    let (stop_tx, stop_rx) = mpsc::channel::<StopCmd>();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
+
+    {
+        let hub = app.state::<NativeDictateHub>();
+        *hub.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveCapture {
+            id: capture_id,
+            owner,
+            held,
+            hold_id,
+            stop_tx,
+            cancelled: cancelled.clone(),
+            done: done.clone(),
+        });
+    }
+
+    let handle = app.clone();
+    let thread_done = done.clone();
+    let thread_cancelled = cancelled.clone();
+    thread::Builder::new()
+        .name(format!("voice-dictate-{}", provider.as_str()))
+        .spawn(move || {
+            let outcome = run_native_dictation(
+                &handle,
+                provider,
+                bin,
+                capture_id,
+                owner,
+                held,
+                hold_id,
+                stop_rx,
+                thread_cancelled.clone(),
+            );
+            thread_done.store(true, Ordering::Release);
+
+            match outcome {
+                CaptureOutcome::Done => {
+                    let still_same = clear_active_if_matches(&handle, capture_id);
+                    if still_same {
+                        super::listening(&handle, false, held, Some(capture_id), owner, hold_id);
+                    }
+                }
+                CaptureOutcome::FallbackToLocal(reason) => {
+                    // Never secretly switch to local Whisper when the user selected a native
+                    // subscription provider in Settings — surface the real provider error cleanly.
+                    let still_same = clear_active_if_matches(&handle, capture_id);
+                    if still_same {
+                        super::listening(&handle, false, held, Some(capture_id), owner, hold_id);
+                    }
+                    if !thread_cancelled.load(Ordering::Acquire) {
+                        emit_dictate_error(&handle, &reason, owner, capture_id);
+                    }
+                }
+                CaptureOutcome::Failed(err) => {
+                    let still_same = clear_active_if_matches(&handle, capture_id);
+                    if still_same {
+                        super::listening(&handle, false, held, Some(capture_id), owner, hold_id);
+                    }
+                    if !thread_cancelled.load(Ordering::Acquire) {
+                        emit_dictate_error(&handle, &err, owner, capture_id);
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+enum CaptureOutcome {
+    Done,
+    FallbackToLocal(String),
+    Failed(String),
+}
+
+fn clear_active_if_matches(app: &AppHandle, capture_id: u64) -> bool {
+    let Some(hub) = app.try_state::<NativeDictateHub>() else {
+        return false;
+    };
+    let mut guard = hub.active.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().is_some_and(|a| a.id == capture_id) {
+        *guard = None;
+        true
+    } else {
+        false
+    }
+}
+
+fn emit_dictate_error(app: &AppHandle, message: &str, owner: Option<MicOwner>, capture_id: u64) {
+    crate::freefall::emit_ui(
+        app,
+        "voice://error",
+        json!({
+            "message": message,
+            "owner": owner,
+            "captureId": capture_id,
+        }),
+    );
+}
+
+pub fn stop(app: &AppHandle, held_only: bool) -> bool {
+    let entry = {
+        let hub = app.state::<NativeDictateHub>();
+        let mut guard = hub.active.lock().unwrap_or_else(|e| e.into_inner());
+        let matches = guard.as_ref().is_some_and(|a| !held_only || a.held);
+        if matches { guard.take() } else { None }
+    };
+    let Some(active) = entry else {
+        return false;
+    };
+    super::listening(
+        app,
+        false,
+        active.held,
+        Some(active.id),
+        active.owner,
+        active.hold_id,
+    );
+    let _ = active.stop_tx.send(StopCmd::Finish);
+    true
+}
+
+pub fn cancel(app: &AppHandle) {
+    cancel_active_only(app);
+    if let Some(hub) = app.try_state::<NativeDictateHub>() {
+        hub.shutdown_warm();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal 2D VT100/xterm virtual terminal screen for clean TUI scraping
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum ParseState {
+    Normal,
+    Esc,
+    Csi(Vec<u8>),
+    Osc { esc: bool },
+    Dcs { esc: bool },
+    Charset,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct VtScreen {
+    rows: usize,
+    cols: usize,
+    cells: Vec<Vec<char>>,
+    row: usize,
+    col: usize,
+    saved_row: usize,
+    saved_col: usize,
+    pending_wrap: bool,
+    state: ParseState,
+    utf8_buf: Vec<u8>,
+}
+
+impl VtScreen {
+    pub(crate) fn new(rows: usize, cols: usize) -> Self {
+        Self {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            cells: vec![vec![' '; cols.max(1)]; rows.max(1)],
+            row: 0,
+            col: 0,
+            saved_row: 0,
+            saved_col: 0,
+            pending_wrap: false,
+            state: ParseState::Normal,
+            utf8_buf: Vec::with_capacity(4),
+        }
+    }
+
+    pub(crate) fn cursor_pos_1based(&self) -> (usize, usize) {
+        (self.row + 1, self.col + 1)
+    }
+
+    /// Feed raw PTY bytes into the virtual screen and return clean readable text chunks
+    /// (preserving spaces from CSI CUF `\x1b[nC` and line breaks from CUP/CUD/newlines)
+    /// for event/error detection and logging.
+    pub(crate) fn feed(&mut self, bytes: &[u8]) -> String {
+        let mut stream = String::with_capacity(bytes.len());
+        for &b in bytes {
+            self.feed_byte(b, &mut stream);
+        }
+        stream
+    }
+
+    fn feed_byte(&mut self, b: u8, stream: &mut String) {
+        let state = std::mem::replace(&mut self.state, ParseState::Normal);
+        match state {
+            ParseState::Normal => {
+                if !self.utf8_buf.is_empty() && (b & 0xc0) != 0x80 {
+                    // Interrupted incomplete UTF-8 sequence; discard stale prefix.
+                    self.utf8_buf.clear();
+                }
+                match b {
+                    0x1b => {
+                        self.state = ParseState::Esc;
+                    }
+                    b'\r' => {
+                        self.col = 0;
+                        self.pending_wrap = false;
+                        stream.push('\r');
+                    }
+                    b'\n' | 0x0b | 0x0c => {
+                        self.line_feed();
+                        stream.push('\n');
+                    }
+                    0x08 => {
+                        self.pending_wrap = false;
+                        self.col = self.col.saturating_sub(1);
+                    }
+                    b'\t' => {
+                        self.pending_wrap = false;
+                        self.col = (((self.col / 8) + 1) * 8).min(self.cols - 1);
+                        stream.push(' ');
+                    }
+                    0x00..=0x1f | 0x7f => {}
+                    0x20..=0x7e => {
+                        let ch = b as char;
+                        self.put_char(ch);
+                        stream.push(ch);
+                    }
+                    _ => {
+                        self.utf8_buf.push(b);
+                        let expected = utf8_seq_len(self.utf8_buf[0]);
+                        if expected == 0 {
+                            self.utf8_buf.clear();
+                        } else if self.utf8_buf.len() >= expected {
+                            let decoded = std::str::from_utf8(&self.utf8_buf)
+                                .ok()
+                                .and_then(|s| s.chars().next());
+                            self.utf8_buf.clear();
+                            if let Some(ch) = decoded {
+                                self.put_char(ch);
+                                stream.push(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            ParseState::Esc => match b {
+                b'[' => {
+                    self.state = ParseState::Csi(Vec::with_capacity(16));
+                }
+                b']' => {
+                    self.state = ParseState::Osc { esc: false };
+                }
+                b'P' | b'_' | b'^' => {
+                    self.state = ParseState::Dcs { esc: false };
+                }
+                b'(' | b')' | b'*' | b'+' => {
+                    self.state = ParseState::Charset;
+                }
+                b'7' => {
+                    self.saved_row = self.row;
+                    self.saved_col = self.col;
+                }
+                b'8' => {
+                    self.row = self.saved_row.min(self.rows - 1);
+                    self.col = self.saved_col.min(self.cols - 1);
+                    self.pending_wrap = false;
+                }
+                b'D' => {
+                    self.line_feed();
+                    stream.push('\n');
+                }
+                b'E' => {
+                    self.col = 0;
+                    self.line_feed();
+                    stream.push('\n');
+                }
+                b'M' => {
+                    self.row = self.row.saturating_sub(1);
+                    self.pending_wrap = false;
+                }
+                b'c' => {
+                    self.clear_all();
+                    self.row = 0;
+                    self.col = 0;
+                    self.pending_wrap = false;
+                }
+                _ => {}
+            },
+            ParseState::Charset => {
+                // Consume 1 designator byte and return to Normal.
+            }
+            ParseState::Csi(mut params) => {
+                if (0x40..=0x7e).contains(&b) {
+                    self.apply_csi(&params, b, stream);
+                } else {
+                    if params.len() < 64 {
+                        params.push(b);
+                    }
+                    self.state = ParseState::Csi(params);
+                }
+            }
+            ParseState::Osc { esc } => {
+                if b == 0x07 || (esc && b == b'\\') {
+                    // Terminated OSC.
+                } else {
+                    self.state = ParseState::Osc { esc: b == 0x1b };
+                }
+            }
+            ParseState::Dcs { esc } => {
+                if esc && b == b'\\' {
+                    // Terminated DCS/APC/PM.
+                } else {
+                    self.state = ParseState::Dcs { esc: b == 0x1b };
+                }
+            }
+        }
+    }
+
+    fn apply_csi(&mut self, params: &[u8], cmd: u8, stream: &mut String) {
+        let is_private = params.first() == Some(&b'?');
+        let num_bytes = if is_private { &params[1..] } else { params };
+        let nums = parse_csi_nums(num_bytes);
+        let p1 = nums.first().copied().unwrap_or(0);
+        let p2 = nums.get(1).copied().unwrap_or(0);
+        let n1 = p1.max(1);
+
+        if is_private {
+            if (cmd == b'h' || cmd == b'l') && nums.iter().any(|&v| v == 1049 || v == 1047 || v == 47) {
+                self.clear_all();
+                self.row = 0;
+                self.col = 0;
+                self.pending_wrap = false;
+                stream.push('\n');
+            }
+            return;
+        }
+
+        match cmd {
+            b'A' => {
+                self.row = self.row.saturating_sub(n1);
+                self.pending_wrap = false;
+            }
+            b'B' => {
+                self.row = (self.row + n1).min(self.rows - 1);
+                self.pending_wrap = false;
+                stream.push('\n');
+            }
+            b'C' => {
+                // Cursor Forward: terminals/Ink frequently emit `\x1b[1C` instead of literal spaces!
+                self.col = (self.col + n1).min(self.cols - 1);
+                self.pending_wrap = false;
+                for _ in 0..n1.min(8) {
+                    stream.push(' ');
+                }
+            }
+            b'D' => {
+                self.col = self.col.saturating_sub(n1);
+                self.pending_wrap = false;
+            }
+            b'E' => {
+                self.row = (self.row + n1).min(self.rows - 1);
+                self.col = 0;
+                self.pending_wrap = false;
+                stream.push('\n');
+            }
+            b'F' => {
+                self.row = self.row.saturating_sub(n1);
+                self.col = 0;
+                self.pending_wrap = false;
+                stream.push('\n');
+            }
+            b'G' | b'`' => {
+                let target = n1.saturating_sub(1).min(self.cols - 1);
+                if target > self.col && !stream.ends_with(' ') && !stream.ends_with('\n') {
+                    stream.push(' ');
+                }
+                self.col = target;
+                self.pending_wrap = false;
+            }
+            b'H' | b'f' => {
+                let new_row = n1.saturating_sub(1).min(self.rows - 1);
+                let new_col = p2.max(1).saturating_sub(1).min(self.cols - 1);
+                if new_row != self.row {
+                    stream.push('\n');
+                } else if new_col > self.col && !stream.ends_with(' ') && !stream.ends_with('\n') {
+                    stream.push(' ');
+                }
+                self.row = new_row;
+                self.col = new_col;
+                self.pending_wrap = false;
+            }
+            b'd' => {
+                let new_row = n1.saturating_sub(1).min(self.rows - 1);
+                if new_row != self.row {
+                    stream.push('\n');
+                }
+                self.row = new_row;
+                self.pending_wrap = false;
+            }
+            b'J' => match p1 {
+                0 => {
+                    for c in self.col..self.cols {
+                        self.cells[self.row][c] = ' ';
+                    }
+                    for r in (self.row + 1)..self.rows {
+                        self.cells[r].fill(' ');
+                    }
+                }
+                1 => {
+                    for r in 0..self.row {
+                        self.cells[r].fill(' ');
+                    }
+                    for c in 0..=self.col.min(self.cols - 1) {
+                        self.cells[self.row][c] = ' ';
+                    }
+                }
+                2 | 3 => {
+                    self.clear_all();
+                }
+                _ => {}
+            },
+            b'K' => match p1 {
+                0 => {
+                    for c in self.col..self.cols {
+                        self.cells[self.row][c] = ' ';
+                    }
+                }
+                1 => {
+                    for c in 0..=self.col.min(self.cols - 1) {
+                        self.cells[self.row][c] = ' ';
+                    }
+                }
+                2 => {
+                    self.cells[self.row].fill(' ');
+                }
+                _ => {}
+            },
+            b'L' => {
+                let count = n1.min(self.rows - self.row);
+                for _ in 0..count {
+                    self.cells.pop();
+                    self.cells.insert(self.row, vec![' '; self.cols]);
+                }
+            }
+            b'M' => {
+                let count = n1.min(self.rows - self.row);
+                for _ in 0..count {
+                    self.cells.remove(self.row);
+                    self.cells.push(vec![' '; self.cols]);
+                }
+            }
+            b'@' => {
+                let count = n1.min(self.cols - self.col);
+                let line = &mut self.cells[self.row];
+                line.copy_within(self.col..(self.cols - count), self.col + count);
+                for c in self.col..(self.col + count) {
+                    line[c] = ' ';
+                }
+            }
+            b'P' => {
+                let count = n1.min(self.cols - self.col);
+                let line = &mut self.cells[self.row];
+                line.copy_within((self.col + count)..self.cols, self.col);
+                for c in (self.cols - count)..self.cols {
+                    line[c] = ' ';
+                }
+            }
+            b'X' => {
+                let end = (self.col + n1).min(self.cols);
+                for c in self.col..end {
+                    self.cells[self.row][c] = ' ';
+                }
+            }
+            b's' => {
+                self.saved_row = self.row;
+                self.saved_col = self.col;
+            }
+            b'u' => {
+                self.row = self.saved_row.min(self.rows - 1);
+                self.col = self.saved_col.min(self.cols - 1);
+                self.pending_wrap = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn put_char(&mut self, ch: char) {
+        if is_zero_width(ch) {
+            return;
+        }
+        if self.pending_wrap {
+            self.col = 0;
+            self.line_feed();
+            self.pending_wrap = false;
+        }
+        self.cells[self.row][self.col] = ch;
+        if self.col + 1 >= self.cols {
+            self.pending_wrap = true;
+        } else {
+            self.col += 1;
+        }
+    }
+
+    fn line_feed(&mut self) {
+        self.pending_wrap = false;
+        if self.row + 1 < self.rows {
+            self.row += 1;
+        } else {
+            self.cells.remove(0);
+            self.cells.push(vec![' '; self.cols]);
+        }
+    }
+
+    fn clear_all(&mut self) {
+        for r in &mut self.cells {
+            r.fill(' ');
+        }
+    }
+
+    pub(crate) fn text(&self) -> String {
+        let mut out = String::with_capacity(self.rows * 64);
+        for (idx, row) in self.cells.iter().enumerate() {
+            let line: String = row.iter().collect();
+            let trimmed = line.trim_end();
+            out.push_str(trimmed);
+            if idx + 1 < self.rows {
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+fn utf8_seq_len(first: u8) -> usize {
+    if first & 0xe0 == 0xc0 {
+        2
+    } else if first & 0xf0 == 0xe0 {
+        3
+    } else if first & 0xf8 == 0xf0 {
+        4
+    } else {
+        0
+    }
+}
+
+fn is_zero_width(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x0300..=0x036f
+            | 0x1ab0..=0x1aff
+            | 0x1dc0..=0x1dff
+            | 0x200b..=0x200f
+            | 0x202a..=0x202e
+            | 0x20d0..=0x20ff
+            | 0xfe00..=0xfe0f
+            | 0xfe20..=0xfe2f
+            | 0xfeff
+    )
+}
+
+fn parse_csi_nums(bytes: &[u8]) -> Vec<usize> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut cur: usize = 0;
+    let mut has_digit = false;
+    for &b in bytes {
+        if b.is_ascii_digit() {
+            cur = cur.saturating_mul(10).saturating_add((b - b'0') as usize);
+            has_digit = true;
+        } else if b == b';' || b == b':' {
+            out.push(if has_digit { cur } else { 0 });
+            cur = 0;
+            has_digit = false;
+        }
+    }
+    if has_digit || !out.is_empty() {
+        out.push(if has_digit { cur } else { 0 });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Screen & prompt parsing
+// ---------------------------------------------------------------------------
+
+fn is_horizontal_rule(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.len() < 4 {
+        return false;
+    }
+    let rule_chars = trimmed
+        .chars()
+        .filter(|&c| matches!(c, '─' | '━' | '═' | '╌' | '╍' | '┄' | '┅' | '┌' | '┐' | '└' | '┘' | '├' | '┤' | '┬' | '┴' | '┼'))
+        .count();
+    rule_chars >= 4 && rule_chars * 2 >= trimmed.chars().count()
+}
+
+fn strip_prompt_chrome(raw: &str) -> String {
+    let mut candidate = raw.replace('\u{00a0}', " ");
+    for cut in [
+        "◉",
+        "⏵",
+        "─",
+        "│",
+        "┌",
+        "└",
+        "⎿",
+        "● Recording",
+        "⏺ REC",
+        "? for shortcuts",
+        "auto ·",
+        "Gemini Neon",
+        "esc to ",
+        "enter or f5",
+        "Voice: processing",
+        "listening…",
+        "listening...",
+        "keep holding…",
+        "keep holding...",
+        "Finishing up...",
+        "Connecting...",
+        "/voice stop",
+        "% context left",
+    ] {
+        if let Some(idx) = candidate.find(cut) {
+            candidate.truncate(idx);
+        }
+    }
+    candidate.trim().to_string()
+}
+
+fn is_prompt_noise_line(cleaned: &str) -> bool {
+    let lower = cleaned.to_ascii_lowercase();
+    let exact_or_prefix = [
+        "try \"",
+        "ask anything",
+        "ask codex to do anything",
+        "ask a follow-up question",
+        "write a prompt or slash command",
+        "type a message",
+        "send a message",
+        "message antigravity",
+        "dictate a prompt",
+        "no, exit",
+        "no, quit",
+        "yes, i trust",
+        "yes, continue",
+        "trust this folder",
+        "trust this directory",
+        "turned on voice",
+        "turned off voice",
+        "voice mode enabled",
+        "voice mode disabled",
+        "voice conversation started",
+        "use /voice mute",
+        "voice: processing",
+        "listening…",
+        "listening...",
+        "keep holding",
+        "finishing up",
+        "connecting...",
+        "transcribing",
+        "input disabled...",
+        "● recording",
+        "⏺ rec",
+        "tap space",
+        "hold space",
+        "← for agents",
+        "shift+tab",
+        "? for shortcuts",
+        "for shortcuts",
+        "enter or f5",
+        "esc to discard",
+        "esc to cancel",
+        "esc to interrupt",
+    ];
+    if exact_or_prefix.iter().any(|p| lower.starts_with(p)) {
+        return true;
+    }
+    let anywhere_ui = [
+        "for shortcuts",
+        "enter or f5",
+        "esc to discard",
+        "esc to cancel",
+        "esc to interrupt",
+        "● recording",
+        "⏺ rec",
+        "trust this folder",
+        "trust this directory",
+        "no, exit",
+        "no, quit",
+        "yes, i trust",
+        "yes, continue",
+        "turned on voice",
+        "turned off voice",
+        "voice mode enabled",
+        "voice mode disabled",
+        "voice conversation started",
+        "use /voice mute",
+        "/voice stop",
+        "% context left",
+        "ask codex to do anything",
+        "ask a follow-up question",
+        "write a prompt or slash command",
+        "tap to send",
+        "tap space",
+        "hold space",
+        "← for agents",
+        "shift+tab",
+        "dictate a prompt",
+    ];
+    anywhere_ui.iter().any(|m| lower.contains(m))
+}
+
+/// Extract clean dictated text from a terminal screen produced by Antigravity (`> ...`),
+/// Claude (`❯ ...`), or Codex (`› ...`).
+/// Supports both single-line prompts and multi-line wrapped text inside a bordered prompt box.
+pub(crate) fn extract_prompt_text(provider: NativeDictateProvider, screen: &str) -> Option<String> {
+    let marker = match provider {
+        NativeDictateProvider::Antigravity => '>',
+        NativeDictateProvider::Claude => '❯',
+        NativeDictateProvider::Codex => '›',
+    };
+    let lines: Vec<&str> = screen.lines().collect();
+    let mut best: Option<String> = None;
+
+    for (idx, raw_line) in lines.iter().enumerate() {
+        // Handle legacy carriage-return overwrites if called on un-emulated text.
+        for seg in raw_line.split('\r') {
+            let trimmed = seg.trim_start();
+            let Some(rest) = trimmed.strip_prefix(marker) else {
+                continue;
+            };
+            let cleaned = strip_prompt_chrome(rest);
+            if cleaned.is_empty() || cleaned.starts_with('/') || is_prompt_noise_line(&cleaned) {
+                continue;
+            }
+            if !cleaned.chars().any(|c| c.is_alphanumeric()) {
+                continue;
+            }
+
+            let mut full = cleaned;
+
+            // If this prompt sits inside horizontal borders (`───`), also collect wrapped continuation rows
+            // directly underneath until the closing horizontal border or blank/chrome row.
+            let has_top_border = idx > 0
+                && (idx.saturating_sub(2)..idx).any(|r| is_horizontal_rule(lines[r]));
+            let has_bottom_border = ((idx + 1)..lines.len().min(idx + 8))
+                .any(|r| is_horizontal_rule(lines[r]));
+            if has_top_border && has_bottom_border && !raw_line.contains('\r') {
+                for cont in lines.iter().skip(idx + 1) {
+                    if is_horizontal_rule(cont) {
+                        break;
+                    }
+                    let ct = cont.trim();
+                    if ct.is_empty()
+                        || ct.starts_with(marker)
+                        || ct.starts_with('/')
+                        || is_prompt_noise_line(ct)
+                    {
+                        break;
+                    }
+                    let cont_clean = strip_prompt_chrome(ct);
+                    if cont_clean.is_empty() || is_prompt_noise_line(&cont_clean) {
+                        break;
+                    }
+                    if !full.ends_with(' ') {
+                        full.push(' ');
+                    }
+                    full.push_str(&cont_clean);
+                }
+            }
+
+            best = Some(full);
+        }
+    }
+    best
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ScreenFlags {
+    pub prompt_ready: bool,
+    pub trust_dialog: bool,
+    pub warming_up: bool,
+    pub recording: bool,
+    pub processing: bool,
+}
+
+pub(crate) fn inspect_screen(
+    provider: NativeDictateProvider,
+    screen: &str,
+    event_log: &str,
+) -> ScreenFlags {
+    let screen_lower = screen.to_ascii_lowercase();
+    let combined_lower = format!("{screen_lower}\n{}", event_log.to_ascii_lowercase());
+    let mut flags = ScreenFlags::default();
+
+    match provider {
+        NativeDictateProvider::Claude => {
+            flags.trust_dialog = screen_lower.contains("trust this folder?")
+                || (screen_lower.contains("yes, i trust") && screen_lower.contains("no, exit"));
+            let has_fatal_boot = screen_lower.contains("didn't start because")
+                || screen_lower.contains("unable to connect to anthropic")
+                || screen_lower.contains("failed to connect to api.anthropic.com");
+            let has_composer_glyph = screen.lines().any(|l| {
+                let t = l.trim_start();
+                if let Some(rest) = t.strip_prefix('❯') {
+                    let rl = rest.trim().to_ascii_lowercase();
+                    !rl.starts_with("no, exit") && !rl.starts_with("yes, i trust")
+                } else {
+                    false
+                }
+            });
+            let has_chrome = screen_lower.contains("for shortcuts")
+                || screen_lower.contains("auto mode")
+                || screen_lower.contains("for agents")
+                || screen_lower.contains("shift+tab")
+                || screen_lower.contains("/effort")
+                || screen_lower.contains("claude code")
+                || screen_lower.contains("try \"");
+            flags.prompt_ready = !flags.trust_dialog && !has_fatal_boot && has_composer_glyph && has_chrome;
+
+            flags.warming_up = screen_lower.contains("keep holding");
+            flags.recording = screen_lower.contains("listening…")
+                || screen_lower.contains("listening...")
+                || screen_lower.contains("⏺ rec")
+                || combined_lower.contains("listening…");
+            flags.processing = screen_lower.contains("voice: processing")
+                || screen_lower.contains("processing…")
+                || screen_lower.contains("processing...");
+        }
+        NativeDictateProvider::Antigravity => {
+            let signing_in = screen_lower.contains("signing in")
+                || screen_lower.contains("not signed in")
+                || screen_lower.contains("auth needed");
+            let has_prompt = screen.lines().any(|l| l.trim_start().starts_with('>'));
+            let has_chrome = screen_lower.contains("google ai")
+                || screen_lower.contains("auto mode")
+                || (screen_lower.contains("for shortcuts")
+                    && (screen_lower.contains("gemini") || screen_lower.contains("antigravity")));
+            flags.prompt_ready = !signing_in && (has_chrome || (has_prompt && screen_lower.contains("for shortcuts")));
+
+            flags.warming_up = screen_lower.contains("connecting...");
+            flags.recording = screen_lower.contains("● recording")
+                || screen_lower.contains("recording 00:")
+                || screen_lower.contains("enter or f5")
+                || screen_lower.contains("esc to discard");
+            flags.processing = screen_lower.contains("finishing up")
+                || screen_lower.contains("transcribing");
+        }
+        NativeDictateProvider::Codex => {
+            flags.trust_dialog = screen_lower.contains("trust this directory")
+                || screen_lower.contains("do you trust the contents of this directory")
+                || (screen_lower.contains("yes, continue") && screen_lower.contains("no, quit"));
+            let has_fatal_boot = screen_lower.contains("sign in with chatgpt")
+                || screen_lower.contains("chatgpt authentication required")
+                || screen_lower.contains("failed to start voice mode")
+                || screen_lower.contains("voice package unavailable");
+            let has_composer_glyph = screen.lines().any(|l| {
+                let t = l.trim_start();
+                if let Some(rest) = t.strip_prefix('›') {
+                    let rl = rest.trim().to_ascii_lowercase();
+                    !rl.starts_with("no, quit") && !rl.starts_with("yes, continue")
+                } else {
+                    false
+                }
+            });
+            let has_chrome = screen_lower.contains("for shortcuts")
+                || screen_lower.contains("context left")
+                || screen_lower.contains("ask codex")
+                || screen_lower.contains("openai codex")
+                || screen_lower.contains("welcome to codex");
+            flags.prompt_ready =
+                !flags.trust_dialog && !has_fatal_boot && has_composer_glyph && has_chrome;
+
+            flags.warming_up = screen_lower.contains("connecting")
+                && (screen_lower.contains("voice") || screen_lower.contains("/voice"));
+            flags.recording = screen_lower.contains("/voice stop")
+                || screen_lower.contains("voice conversation started")
+                || (screen_lower.contains("listening")
+                    && (screen_lower.contains("voice") || screen_lower.contains("mic")));
+            flags.processing = screen_lower.contains("transcribing")
+                || screen_lower.contains("voice: processing");
+        }
+    }
+
+    flags
+}
+
+/// Diagnose actionable CLI errors from screen / log output or unexpected process exit.
+/// Returns `None` for normal operation or harmless `"No speech detected."` silence.
+pub(crate) fn diagnose_cli_error(
+    provider: NativeDictateProvider,
+    screen: &str,
+    event_log: &str,
+    exit_code: Option<u32>,
+) -> Option<String> {
+    let combined = format!("{screen}\n{event_log}");
+    let lower = combined.to_ascii_lowercase();
+
+    match provider {
+        NativeDictateProvider::Claude => {
+            if lower.contains("voice mode requires a claude.ai account")
+                || lower.contains("please run /login")
+                || lower.contains("not logged in")
+            {
+                return Some(
+                    "Dyktowanie Claude wymaga zalogowania na konto claude.ai (uruchom: claude auth login)."
+                        .into(),
+                );
+            }
+            if lower.contains("didn't start because this folder isn't trusted")
+                || lower.contains("folder isn't trusted")
+            {
+                return Some(
+                    "Claude Code odrzucił folder roboczy jako niezaufany — zaakceptuj zaufanie w `claude` lub użyj lokalnego Whispera."
+                        .into(),
+                );
+            }
+            if lower.contains("microphone access is denied")
+                || lower.contains("no audio detected from microphone")
+            {
+                return Some(
+                    "Brak dostępu do mikrofonu dla Claude Code — włącz go w Ustawieniach systemowych → Prywatność i bezpieczeństwo → Mikrofon."
+                        .into(),
+                );
+            }
+            if lower.contains("no audio recording tool found")
+                || lower.contains("install sox")
+            {
+                return Some(
+                    "Claude Code wymaga narzędzia SoX do nagrywania głosu (`brew install sox`)."
+                        .into(),
+                );
+            }
+            if lower.contains("voice mode is not available")
+                || lower.contains("voice mode is turned off")
+            {
+                return Some(
+                    "Tryb głosowy Claude Code nie jest dostępny na tym koncie lub w tym środowisku."
+                        .into(),
+                );
+            }
+            if lower.contains("voice connection failed")
+                || lower.contains("unable to connect to anthropic")
+                || lower.contains("failed to connect to api.anthropic.com")
+                || lower.contains("enotfound")
+            {
+                return Some(
+                    "Brak połączenia z usługą głosową Anthropic — sprawdź internet."
+                        .into(),
+                );
+            }
+            if lower.contains("hit your limit")
+                || lower.contains("usage limit")
+                || lower.contains("rate limit")
+            {
+                return Some("Limit konta Claude został wyczerpany.".into());
+            }
+        }
+        NativeDictateProvider::Antigravity => {
+            if lower.contains("not signed in")
+                || lower.contains("run 'agy login'")
+                || lower.contains("auth needed")
+                || lower.contains("permission your current sign-in does not carry")
+            {
+                return Some(
+                    "Dyktowanie Antigravity wymaga zalogowania (uruchom: agy login).".into(),
+                );
+            }
+            if (lower.contains("microphone") && (lower.contains("denied") || lower.contains("permission")))
+                || lower.contains("dictation_no_audio")
+            {
+                return Some(
+                    "Brak dostępu do mikrofonu dla Antigravity — sprawdź ustawienia prywatności macOS."
+                        .into(),
+                );
+            }
+            if lower.contains("failed to start voice")
+                || lower.contains("dictation_failed")
+                || lower.contains("voice dictation isn't available")
+            {
+                return Some("Dyktowanie Antigravity jest obecnie niedostępne.".into());
+            }
+            if lower.contains("rate limit")
+                || lower.contains("quota exceeded")
+                || lower.contains("add ai credits")
+            {
+                return Some("Limit konta Antigravity został wyczerpany.".into());
+            }
+        }
+        NativeDictateProvider::Codex => {
+            if lower.contains("sign in with chatgpt")
+                || lower.contains("chatgpt authentication required")
+                || lower.contains("authentication is unavailable")
+                || lower.contains("your access token could not be refreshed")
+                || lower.contains("realtime conversation requires api key auth")
+                || lower.contains("not logged in")
+                || lower.contains("run `codex login`")
+            {
+                return Some(
+                    "Dyktowanie Codex wymaga zalogowania na konto ChatGPT (uruchom: codex login)."
+                        .into(),
+                );
+            }
+            if lower.contains("voice package unavailable")
+                || lower.contains("voice startup failed")
+                || lower.contains("voice control channel unavailable")
+                || lower.contains("failed to start voice mode")
+                || lower.contains("failed to connect voice mode")
+                || lower.contains("avas realtime calls require conversational realtime")
+            {
+                return Some(
+                    "Natywny tryb głosowy Codex nie jest dostępny w tym środowisku.".into(),
+                );
+            }
+            if lower.contains("microphone")
+                && (lower.contains("denied")
+                    || lower.contains("permission")
+                    || lower.contains("unavailable"))
+            {
+                return Some(
+                    "Brak dostępu do mikrofonu dla Codex — sprawdź ustawienia prywatności macOS."
+                        .into(),
+                );
+            }
+            if lower.contains("rate limit")
+                || lower.contains("usage limit")
+                || lower.contains("quota exceeded")
+                || lower.contains("too many requests")
+            {
+                return Some("Limit konta Codex został wyczerpany.".into());
+            }
+            if lower.contains("transcription failed")
+                || lower.contains("failed to connect")
+                || lower.contains("request timeout")
+                || lower.contains("enotfound")
+            {
+                return Some(
+                    "Brak połączenia z usługą transkrypcji Codex (ChatGPT) — sprawdź internet."
+                        .into(),
+                );
+            }
+        }
+    }
+
+    if let Some(code) = exit_code {
+        let detail = combined
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| {
+                l.len() >= 8
+                    && !is_horizontal_rule(l)
+                    && l.chars().any(|c| c.is_alphabetic())
+                    && !is_prompt_noise_line(l)
+            })
+            .unwrap_or("");
+        if detail.is_empty() {
+            return Some(format!(
+                "Proces dyktowania {} zakończył się nieoczekiwanie (kod {code}).",
+                provider.as_str()
+            ));
+        }
+        return Some(format!(
+            "Proces dyktowania {} zakończył się nieoczekiwanie (kod {code}): {detail}",
+            provider.as_str()
+        ));
+    }
+
+    None
+}
+
+// ---------------------------------------------------------------------------
+// PTY spawning & dictation execution
+// ---------------------------------------------------------------------------
+
+fn spawn_warm_pty(
+    provider: NativeDictateProvider,
+    bin: &Path,
+    claude_env: Vec<(String, String)>,
+) -> Result<WarmPty, String> {
+    let home = crate::env::home();
+    let work_dir = resolve_work_dir(provider, &home, &claude_env);
+
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: PTY_ROWS as u16,
+            cols: PTY_COLS as u16,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("Nie udało się utworzyć PTY dyktowania: {e}"))?;
+
+    let mut cmd = CommandBuilder::new(bin);
+    cmd.cwd(&work_dir);
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("LANG", "pl_PL.UTF-8");
+    cmd.env("LC_ALL", "pl_PL.UTF-8");
+    let base_path =
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    cmd.env(
+        "PATH",
+        format!(
+            "{}:/opt/homebrew/bin:/usr/local/bin:{base_path}",
+            home.join(".local/bin").display()
+        ),
+    );
+
+    match provider {
+        NativeDictateProvider::Antigravity => {
+            cmd.arg("--no-server");
+        }
+        NativeDictateProvider::Claude => {
+            cmd.env("DISABLE_AUTOUPDATER", "1");
+            cmd.args([
+                "--strict-mcp-config",
+                "--no-chrome",
+                "--settings",
+                CLAUDE_VOICE_SETTINGS_JSON,
+            ]);
+            for (k, v) in &claude_env {
+                cmd.env(k, v);
+            }
+        }
+        NativeDictateProvider::Codex => {
+            cmd.args(["-c", "check_for_update_on_startup=false"]);
+            for (k, v) in &claude_env {
+                cmd.env(k, v);
+            }
+        }
+    }
+
+    let child = pair
+        .slave
+        .spawn_command(cmd)
+        .map_err(|e| format!("Nie udało się uruchomić dyktowania {}: {e}", provider.as_str()))?;
+    drop(pair.slave);
+
+    let mut reader = pair
+        .master
+        .try_clone_reader()
+        .map_err(|e| format!("Błąd odczytu PTY dyktowania: {e}"))?;
+    let writer = Arc::new(Mutex::new(
+        pair.master
+            .take_writer()
+            .map_err(|e| format!("Błąd zapisu PTY dyktowania: {e}"))?,
+    ));
+
+    let log_path = crate::env::support_dir().join("voice-dictate-pty.log");
+    let _ = fs::write(
+        &log_path,
+        format!(
+            "=== start {} cwd={} ===\n",
+            provider.as_str(),
+            work_dir.display()
+        ),
+    );
+
+    let shared = Arc::new(Mutex::new(SharedPtyState {
+        screen: VtScreen::new(PTY_ROWS, PTY_COLS),
+        event_log: String::new(),
+        rx_bytes_since_poll: 0,
+        log_path: log_path.clone(),
+    }));
+    let rx_stop = Arc::new(AtomicBool::new(false));
+    let prompt_ready = Arc::new(AtomicBool::new(false));
+    let warming_up = Arc::new(AtomicBool::new(false));
+    let recording_active = Arc::new(AtomicBool::new(false));
+    let processing_active = Arc::new(AtomicBool::new(false));
+    let trust_seen_at = Arc::new(Mutex::new(None));
+    let exited = Arc::new(AtomicBool::new(false));
+
+    let r_shared = shared.clone();
+    let r_stop = rx_stop.clone();
+    let r_ready = prompt_ready.clone();
+    let r_warm = warming_up.clone();
+    let r_rec = recording_active.clone();
+    let r_proc = processing_active.clone();
+    let r_trust = trust_seen_at.clone();
+    let r_exited = exited.clone();
+    let r_writer = writer.clone();
+
+    let _ = thread::Builder::new()
+        .name(format!("voice-dictate-rx-{}", provider.as_str()))
+        .spawn(move || {
+            let mut raw = [0u8; 4096];
+            while !r_stop.load(Ordering::Acquire) {
+                match reader.read(&mut raw) {
+                    Ok(0) => {
+                        r_exited.store(true, Ordering::Release);
+                        break;
+                    }
+                    Ok(n) => {
+                        let chunk = &raw[..n];
+                        let (screen_text, event_snapshot, dsr_pos) = {
+                            let mut st = r_shared.lock().unwrap_or_else(|e| e.into_inner());
+                            let clean = st.screen.feed(chunk);
+                            st.rx_bytes_since_poll = st.rx_bytes_since_poll.saturating_add(n);
+                            if !clean.is_empty() {
+                                if let Ok(mut f) = fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(&st.log_path)
+                                {
+                                    let _ = f.write_all(clean.as_bytes());
+                                }
+                                st.event_log.push_str(&clean);
+                                if st.event_log.len() > 24_576 {
+                                    let mut cut = st.event_log.len() - 12_288;
+                                    while cut < st.event_log.len() && !st.event_log.is_char_boundary(cut) {
+                                        cut += 1;
+                                    }
+                                    st.event_log.drain(..cut);
+                                }
+                            }
+                            let pos = if chunk.windows(4).any(|w| w == b"\x1b[6n") {
+                                Some(st.screen.cursor_pos_1based())
+                            } else {
+                                None
+                            };
+                            (st.screen.text(), st.event_log.clone(), pos)
+                        };
+
+                        if let Some((row, col)) = dsr_pos
+                            && let Ok(mut w) = r_writer.lock()
+                        {
+                            let _ = write!(w, "\x1b[{row};{col}R");
+                            let _ = w.flush();
+                        }
+
+                        let flags = inspect_screen(provider, &screen_text, &event_snapshot);
+                        if flags.trust_dialog {
+                            let mut ts = r_trust.lock().unwrap_or_else(|e| e.into_inner());
+                            if ts.is_none() {
+                                *ts = Some(Instant::now());
+                            }
+                        } else if flags.prompt_ready {
+                            *r_trust.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        }
+                        if flags.prompt_ready {
+                            r_ready.store(true, Ordering::Release);
+                        }
+                        r_warm.store(flags.warming_up, Ordering::Release);
+                        if flags.recording {
+                            r_rec.store(true, Ordering::Release);
+                        }
+                        r_proc.store(flags.processing, Ordering::Release);
+                    }
+                    Err(_) => {
+                        r_exited.store(true, Ordering::Release);
+                        break;
+                    }
+                }
+            }
+        });
+
+    Ok(WarmPty {
+        provider,
+        env_key: claude_env,
+        child,
+        master: pair.master,
+        writer,
+        shared,
+        rx_stop,
+        prompt_ready,
+        warming_up,
+        recording_active,
+        processing_active,
+        trust_seen_at,
+        exited,
+        last_used: Instant::now(),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Codex 0.177.1 native subscription dictation (`POST {chatgpt_base_url}/transcribe`)
+// ---------------------------------------------------------------------------
+//
+// Codex 0.177.1 TUI `/voice` only opens a conversational WebRTC/AVAS voice call that plays
+// audio and delegates spoken utterances to `background_agent` (and explicitly rejects
+// `realtime.type = "transcription"`). Meanwhile, Codex 0.177.1 itself transcribes audio over
+// the user's ChatGPT OAuth subscription via `POST {chatgpt_base_url}/transcribe` with
+// `multipart/form-data` (`name="file"; filename="audio.wav"`, `Content-Type: audio/wav`) and
+// returns `{"text": "..."}` — zero API keys, zero billable Codex LLM turns, verbatim output.
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodexTranscribeAuth {
+    pub access_token: String,
+    pub account_id: Option<String>,
+    pub exp_secs: Option<u64>,
+    pub is_fedramp: bool,
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn decode_jwt_payload(jwt: &str) -> Option<Value> {
+    let payload_b64 = jwt.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload_b64)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload_b64))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(crate) fn parse_codex_auth_json(raw: &str) -> Result<CodexTranscribeAuth, String> {
+    let val: Value = serde_json::from_str(raw).map_err(|_| {
+        "Nie udało się odczytać danych logowania Codex — uruchom `codex login`.".to_string()
+    })?;
+    let auth_mode = val
+        .get("auth_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let tokens = val.get("tokens").and_then(Value::as_object);
+    let access_token = tokens
+        .and_then(|t| t.get("access_token"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let Some(access_token) = access_token else {
+        if auth_mode == "api_key"
+            || val
+                .get("OPENAI_API_KEY")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(
+                "Dyktowanie Codex wymaga zalogowania na konto ChatGPT (nie klucza API) — uruchom `codex login`."
+                    .into(),
+            );
+        }
+        return Err(
+            "Dyktowanie Codex wymaga zalogowania na konto ChatGPT (uruchom: codex login).".into(),
+        );
+    };
+
+    let jwt_payload = decode_jwt_payload(access_token);
+    let id_payload = tokens
+        .and_then(|t| t.get("id_token"))
+        .and_then(Value::as_str)
+        .and_then(decode_jwt_payload);
+
+    let account_id = tokens
+        .and_then(|t| t.get("account_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            jwt_payload
+                .as_ref()
+                .and_then(|p| p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            id_payload
+                .as_ref()
+                .and_then(|p| p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_account_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+
+    let exp_secs = jwt_payload
+        .as_ref()
+        .and_then(|p| p.get("exp"))
+        .and_then(Value::as_u64);
+
+    let is_fedramp = [jwt_payload.as_ref(), id_payload.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|p| {
+            p.get("iss")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.to_ascii_lowercase().contains("gov."))
+                || p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_plan_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.to_ascii_lowercase().contains("fedramp"))
+        });
+
+    Ok(CodexTranscribeAuth {
+        access_token: access_token.to_string(),
+        account_id,
+        exp_secs,
+        is_fedramp,
+    })
+}
+
+pub(crate) fn resolve_codex_transcribe_url(config_toml: Option<&str>, is_fedramp: bool) -> String {
+    let configured = config_toml
+        .and_then(|raw| toml::from_str::<toml::Value>(raw).ok())
+        .and_then(|doc| {
+            doc.get("chatgpt_base_url")
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    let base = configured.unwrap_or_else(|| {
+        if is_fedramp {
+            CODEX_FEDRAMP_CHATGPT_BASE_URL.to_string()
+        } else {
+            CODEX_DEFAULT_CHATGPT_BASE_URL.to_string()
+        }
+    });
+    let trimmed = base.trim_end_matches('/');
+    if trimmed.ends_with("/transcribe") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/transcribe")
+    }
+}
+
+fn load_codex_auth(codex_home: &Path, is_default_home: bool) -> Result<CodexTranscribeAuth, String> {
+    let auth_path = codex_home.join("auth.json");
+    if let Ok(raw) = fs::read_to_string(&auth_path) {
+        return parse_codex_auth_json(&raw);
+    }
+    #[cfg(all(target_os = "macos", not(test)))]
+    if is_default_home {
+        if let Ok(out) = Command::new("/usr/bin/security")
+            .args(["find-generic-password", "-s", "Codex Auth", "-w"])
+            .output()
+            && out.status.success()
+        {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            if !raw.trim().is_empty() {
+                return parse_codex_auth_json(raw.trim());
+            }
+        }
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    let _ = is_default_home;
+    Err("Dyktowanie Codex wymaga zalogowania na konto ChatGPT (uruchom: codex login).".into())
+}
+
+pub(crate) fn encode_wav_pcm16_mono(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_bytes = (samples.len() * 2) as u32;
+    let riff_size = 36u32.saturating_add(data_bytes);
+    let byte_rate = sample_rate.saturating_mul(2);
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes()); // PCM fmt chunk size
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM audio format
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes()); // block align
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in samples {
+        let clamped = s.clamp(-1.0, 1.0);
+        let q = (clamped * i16::MAX as f32).round() as i16;
+        out.extend_from_slice(&q.to_le_bytes());
+    }
+    out
+}
+
+pub(crate) fn build_codex_transcribe_multipart(wav_bytes: &[u8], boundary: &str) -> Vec<u8> {
+    let header = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+    );
+    let footer = format!("\r\n--{boundary}--\r\n");
+    let mut body = Vec::with_capacity(header.len() + wav_bytes.len() + footer.len());
+    body.extend_from_slice(header.as_bytes());
+    body.extend_from_slice(wav_bytes);
+    body.extend_from_slice(footer.as_bytes());
+    body
+}
+
+pub(crate) fn parse_codex_transcribe_response(body: &str) -> Result<String, String> {
+    let val: Value = serde_json::from_str(body)
+        .map_err(|_| "Nieprawidłowa odpowiedź usługi transkrypcji Codex.".to_string())?;
+    let text = val
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "Usługa transkrypcji Codex nie zwróciła pola `text`.".to_string())?;
+    Ok(text.trim().to_string())
+}
+
+pub(crate) fn diagnose_codex_http_error(status: u16, body: &str) -> String {
+    let lower = body.to_ascii_lowercase();
+    match status {
+        401 => "Sesja Codex wygasła — zaloguj się ponownie przez `codex login`.".into(),
+        403 => {
+            if lower.contains("cloudflare") || lower.contains("challenge") {
+                "Usługa transkrypcji ChatGPT/Codex zablokowała żądanie — użyj lokalnego Whispera lub spróbuj ponownie."
+                    .into()
+            } else {
+                "Konto Codex nie ma uprawnień do dyktowania (sprawdź plan ChatGPT lub `codex login`)."
+                    .into()
+            }
+        }
+        429 => "Limit konta Codex został wyczerpany.".into(),
+        500..=599 => format!(
+            "Usługa transkrypcji Codex (ChatGPT) jest chwilowo niedostępna (HTTP {status})."
+        ),
+        _ => {
+            let detail = serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .or_else(|| v.get("detail"))
+                        .or_else(|| v.get("message"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            if detail.is_empty() {
+                format!("Transkrypcja Codex nie powiodła się (HTTP {status}).")
+            } else {
+                format!("Transkrypcja Codex nie powiodła się (HTTP {status}): {detail}")
+            }
+        }
+    }
+}
+
+pub(crate) fn parse_codex_account_read_response(msg: &Value) -> Result<(), String> {
+    if let Some(err) = msg.get("error").filter(|v| !v.is_null()) {
+        let message = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Błąd odświeżania sesji Codex");
+        return Err(
+            diagnose_cli_error(NativeDictateProvider::Codex, message, "", None)
+                .unwrap_or_else(|| format!("Odświeżenie sesji Codex nie powiodło się: {message}")),
+        );
+    }
+    let account_type = msg
+        .pointer("/result/account/type")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if account_type == "chatgpt" {
+        Ok(())
+    } else {
+        Err("Dyktowanie Codex wymaga zalogowania na konto ChatGPT (uruchom: codex login).".into())
+    }
+}
+
+/// Ask Codex itself (`codex app-server` `account/read` with `refreshToken: true`) to refresh
+/// its ChatGPT OAuth token on disk so Desk never rotates refresh tokens behind Codex's back.
+fn refresh_codex_auth_via_app_server(
+    codex_bin: &Path,
+    codex_env: &[(String, String)],
+    work_dir: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let mut cmd = Command::new(codex_bin);
+    cmd.args([
+        "app-server",
+        "--listen",
+        "stdio://",
+        "-c",
+        "check_for_update_on_startup=false",
+    ])
+    .current_dir(work_dir)
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    for (k, v) in codex_env {
+        cmd.env(k, v);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Nie udało się uruchomić codex app-server: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Brak stdin dla codex app-server".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Brak stdout dla codex app-server".to_string())?;
+
+    let (msg_tx, msg_rx) = mpsc::sync_channel::<Value>(32);
+    let _reader = thread::Builder::new()
+        .name("voice-dictate-codex-refresh".into())
+        .spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<Value>(trimmed)
+                    && msg_tx.send(val).is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+    let write_line = |w: &mut std::process::ChildStdin, payload: &Value| -> Result<(), String> {
+        w.write_all(payload.to_string().as_bytes())
+            .and_then(|_| w.write_all(b"\n"))
+            .and_then(|_| w.flush())
+            .map_err(|e| format!("Błąd komunikacji z codex app-server: {e}"))
+    };
+
+    let wait_id = |expected: u64, timeout: Duration| -> Result<Value, String> {
+        let deadline = Instant::now() + timeout;
+        while !cancelled.load(Ordering::Acquire) {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                return Err("Przekroczono czas odświeżania sesji Codex.".into());
+            }
+            match msg_rx.recv_timeout(rem.min(Duration::from_millis(80))) {
+                Ok(msg) => {
+                    if msg.get("id").and_then(Value::as_u64) == Some(expected) {
+                        return Ok(msg);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Proces codex app-server zakończył pracę podczas odświeżania sesji.".into());
+                }
+            }
+        }
+        Err("Anulowano odświeżanie sesji Codex.".into())
+    };
+
+    let outcome = (|| -> Result<(), String> {
+        write_line(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "clientInfo": { "name": "desk", "version": env!("CARGO_PKG_VERSION") },
+                    "capabilities": {}
+                }
+            }),
+        )?;
+        let _ = wait_id(1, Duration::from_secs(5))?;
+        write_line(&mut stdin, &json!({ "jsonrpc": "2.0", "method": "initialized" }))?;
+        write_line(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "account/read",
+                "params": { "refreshToken": true }
+            }),
+        )?;
+        let resp = wait_id(2, Duration::from_secs(8))?;
+        parse_codex_account_read_response(&resp)
+    })();
+
+    drop(stdin);
+    super::tts::kill_process_tree(child);
+    outcome
+}
+
+fn post_codex_transcribe(
+    url: &str,
+    auth: &CodexTranscribeAuth,
+    wav_bytes: &[u8],
+    cancelled: &AtomicBool,
+) -> Result<Result<String, (u16, String)>, String> {
+    use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
+
+    let parsed = url::Url::parse(url)
+        .map_err(|_| "Nieprawidłowy adres usługi transkrypcji Codex.".to_string())?;
+    let is_loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        return Err("Adres usługi transkrypcji Codex musi używać HTTPS.".into());
+    }
+    if auth.access_token.is_empty() || auth.access_token.bytes().any(|b| b.is_ascii_control()) {
+        return Err("Nieprawidłowy token sesji Codex — uruchom `codex login`.".into());
+    }
+
+    let mut auth_header = HeaderValue::from_str(&format!("Bearer {}", auth.access_token))
+        .map_err(|_| "Nieprawidłowy nagłówek autoryzacji Codex.".to_string())?;
+    auth_header.set_sensitive(true);
+
+    let boundary = format!(
+        "desk-codex-{:016x}{:016x}",
+        rand::random::<u64>(),
+        rand::random::<u64>()
+    );
+    let body = build_codex_transcribe_multipart(wav_bytes, &boundary);
+    let content_type = format!("multipart/form-data; boundary={boundary}");
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[allow(deprecated)]
+    let crypto = rustls::crypto::ring::default_provider();
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(crypto))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "Nie można skonfigurować TLS dla transkrypcji Codex.".to_string())?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Nie można uruchomić klienta sieciowego Codex.".to_string())?;
+
+    let result = rt.block_on(async {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Anulowano dyktowanie Codex.".to_string());
+        }
+        let client = reqwest::Client::builder()
+            .https_only(parsed.scheme() == "https")
+            .tls_backend_preconfigured(tls)
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(CODEX_TRANSCRIBE_TIMEOUT)
+            .build()
+            .map_err(|_| "Nie można skonfigurować klienta HTTP Codex.".to_string())?;
+
+        let mut req = client
+            .post(url)
+            .header(AUTHORIZATION, auth_header)
+            .header(USER_AGENT, CODEX_USER_AGENT)
+            .header("originator", "codex_cli_rs")
+            .header(ACCEPT, "application/json")
+            .header(CONTENT_TYPE, content_type)
+            .body(body);
+        if let Some(account_id) = auth
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty() && !id.bytes().any(|b| b.is_ascii_control()))
+        {
+            req = req.header("chatgpt-account-id", account_id);
+        }
+
+        let mut response = req.send().await.map_err(|_| {
+            "Brak połączenia z usługą transkrypcji Codex (ChatGPT) — sprawdź internet.".to_string()
+        })?;
+        let status = response.status().as_u16();
+        let mut resp_bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "Nie można odczytać odpowiedzi usługi transkrypcji Codex.".to_string())?
+        {
+            if cancelled.load(Ordering::Acquire) {
+                return Err("Anulowano dyktowanie Codex.".to_string());
+            }
+            let remaining = CODEX_TRANSCRIBE_MAX_RESPONSE_BYTES.saturating_sub(resp_bytes.len());
+            if chunk.len() > remaining {
+                resp_bytes.extend_from_slice(&chunk[..remaining]);
+                break;
+            }
+            resp_bytes.extend_from_slice(&chunk);
+        }
+        let resp_text = String::from_utf8_lossy(&resp_bytes).into_owned();
+        if (200..300).contains(&status) {
+            Ok(Ok(resp_text))
+        } else {
+            Ok(Err((status, resp_text)))
+        }
+    });
+    rt.shutdown_background();
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_codex_dictation(
+    app: &AppHandle,
+    bin: PathBuf,
+    capture_id: u64,
+    owner: Option<MicOwner>,
+    held: bool,
+    hold_id: Option<u64>,
+    stop_rx: mpsc::Receiver<StopCmd>,
+    cancelled: Arc<AtomicBool>,
+) -> CaptureOutcome {
+    let started_at = Instant::now();
+    let hub = app.state::<NativeDictateHub>();
+    let codex_env = hub.cached_codex_env();
+    let home = crate::env::home();
+    let codex_home = codex_home_dir(&home, &codex_env);
+    let is_default_home = codex_home == home.join(".codex");
+    let work_dir = resolve_work_dir(NativeDictateProvider::Codex, &home, &codex_env);
+
+    // 1. Pre-flight check: verify ChatGPT subscription auth BEFORE holding the mic,
+    // so an unauthenticated or API-key-only Codex setup seamlessly falls back to local Whisper.
+    let mut auth = match load_codex_auth(&codex_home, is_default_home) {
+        Ok(a) => a,
+        Err(err) => {
+            hub.invalidate_codex_env_cache();
+            return CaptureOutcome::FallbackToLocal(err);
+        }
+    };
+    if let Some(exp) = auth.exp_secs
+        && exp <= unix_now_secs().saturating_add(60)
+    {
+        if let Err(err) = refresh_codex_auth_via_app_server(&bin, &codex_env, &work_dir, &cancelled)
+        {
+            hub.invalidate_codex_env_cache();
+            return CaptureOutcome::FallbackToLocal(err);
+        }
+        match load_codex_auth(&codex_home, is_default_home) {
+            Ok(refreshed) => auth = refreshed,
+            Err(err) => {
+                hub.invalidate_codex_env_cache();
+                return CaptureOutcome::FallbackToLocal(err);
+            }
+        }
+    }
+
+    let config_toml = fs::read_to_string(codex_home.join("config.toml")).ok();
+    let transcribe_url = resolve_codex_transcribe_url(config_toml.as_deref(), auth.is_fedramp);
+
+    // 2. Open CoreAudio mic immediately and stream real RMS levels to the Desk waveform.
+    #[cfg(target_os = "macos")]
+    if let Err(err) = super::mic::permission() {
+        return CaptureOutcome::Failed(err);
+    }
+    if cancelled.load(Ordering::Acquire) {
+        return CaptureOutcome::Done;
+    }
+
+    let (audio_tx, audio_rx) = mpsc::sync_channel(24);
+    let (stream, rate) = match super::mic::open_input_stream(audio_tx, Arc::new(CaptureGate::default()))
+    {
+        Ok(pair) => pair,
+        Err(err) => return CaptureOutcome::Failed(err),
+    };
+    if let Err(err) = stream.play() {
+        return CaptureOutcome::Failed(format!("Nie udało się uruchomić mikrofonu: {err}"));
+    }
+
+    super::listening(app, true, held, Some(capture_id), owner, hold_id);
+
+    let max_samples = (rate as usize).saturating_mul(CODEX_MAX_RECORDING_SECS);
+    let mut captured: Vec<f32> = Vec::with_capacity((rate as usize).saturating_mul(6));
+    let mut peak: f32 = 0.0;
+    let mut speech_samples: usize = 0;
+    let mut next_level = Instant::now();
+    let mut finish_requested = false;
+
+    while !cancelled.load(Ordering::Acquire) {
+        match stop_rx.try_recv() {
+            Ok(StopCmd::Finish) | Err(mpsc::TryRecvError::Disconnected) => {
+                finish_requested = true;
+                break;
+            }
+            Ok(StopCmd::Cancel) => {
+                cancelled.store(true, Ordering::Release);
+                break;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+
+        match audio_rx.recv_timeout(Duration::from_millis(30)) {
+            Ok(Ok(frame)) => {
+                let block = frame.data;
+                let rms = (block.iter().map(|s| s * s).sum::<f32>() / VAD_BLOCK_N as f32).sqrt();
+                for &s in &block {
+                    let a = s.abs();
+                    if a > peak {
+                        peak = a;
+                    }
+                }
+                if rms > 0.006 {
+                    speech_samples = speech_samples.saturating_add(VAD_BLOCK_N);
+                }
+                if captured.len() < max_samples {
+                    let room = max_samples - captured.len();
+                    let take = room.min(block.len());
+                    captured.extend_from_slice(&block[..take]);
+                }
+                let now = Instant::now();
+                if now >= next_level {
+                    let level = (rms / 0.08).clamp(0.0, 1.0);
+                    crate::freefall::emit_ui(
+                        app,
+                        "voice://level",
+                        json!({ "level": level, "rms": rms, "muted": false }),
+                    );
+                    next_level = now + Duration::from_nanos(1_000_000_000 / 15);
+                }
+                if captured.len() >= max_samples {
+                    finish_requested = true;
+                    break;
+                }
+            }
+            Ok(Err(err)) => {
+                drop(stream);
+                return CaptureOutcome::Failed(err);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                drop(stream);
+                return CaptureOutcome::Failed("Mikrofon został rozłączony.".into());
+            }
+        }
+    }
+
+    // Release CoreAudio immediately before network transcription.
+    drop(stream);
+
+    if cancelled.load(Ordering::Acquire) || !finish_requested {
+        return CaptureOutcome::Done;
+    }
+
+    // Ignore ultra-short accidental taps or pure silence (same benign no-speech behavior as Claude).
+    let min_samples = (rate as usize) / 6; // ~165ms
+    if captured.len() < min_samples || (peak < 0.012 && speech_samples < (rate as usize) / 10) {
+        return CaptureOutcome::Done;
+    }
+
+    // 3. Resample to 16kHz mono PCM16 WAV (with high-pass + gentle AGC) and POST to Codex `/transcribe`.
+    let pcm_16k = super::mic::prepare_stt_audio(&captured, rate);
+    if pcm_16k.is_empty() {
+        return CaptureOutcome::Done;
+    }
+    let wav = encode_wav_pcm16_mono(&pcm_16k, super::stt::RATE);
+
+    let mut attempt = post_codex_transcribe(&transcribe_url, &auth, &wav, &cancelled);
+    if let Ok(Err((401, _))) = &attempt
+        && !cancelled.load(Ordering::Acquire)
+        && refresh_codex_auth_via_app_server(&bin, &codex_env, &work_dir, &cancelled).is_ok()
+        && let Ok(refreshed) = load_codex_auth(&codex_home, is_default_home)
+    {
+        auth = refreshed;
+        attempt = post_codex_transcribe(&transcribe_url, &auth, &wav, &cancelled);
+    }
+
+    if cancelled.load(Ordering::Acquire) {
+        return CaptureOutcome::Done;
+    }
+
+    match attempt {
+        Ok(Ok(body)) => match parse_codex_transcribe_response(&body) {
+            Ok(text) if !text.is_empty() => {
+                let duration_ms = started_at.elapsed().as_millis() as u64;
+                crate::freefall::emit_ui(
+                    app,
+                    "voice://final",
+                    json!({
+                        "text": text,
+                        "language": "pl",
+                        "durationMs": duration_ms,
+                        "captureId": capture_id,
+                        "owner": owner,
+                        "holdId": hold_id,
+                    }),
+                );
+                CaptureOutcome::Done
+            }
+            Ok(_) => CaptureOutcome::Done,
+            Err(err) => CaptureOutcome::Failed(err),
+        },
+        Ok(Err((status, body))) => {
+            if matches!(status, 401 | 403 | 429) {
+                hub.invalidate_codex_env_cache();
+            }
+            CaptureOutcome::Failed(diagnose_codex_http_error(status, &body))
+        }
+        Err(err) => CaptureOutcome::Failed(err),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_native_dictation(
+    app: &AppHandle,
+    provider: NativeDictateProvider,
+    bin: PathBuf,
+    capture_id: u64,
+    owner: Option<MicOwner>,
+    held: bool,
+    hold_id: Option<u64>,
+    stop_rx: mpsc::Receiver<StopCmd>,
+    cancelled: Arc<AtomicBool>,
+) -> CaptureOutcome {
+    if provider == NativeDictateProvider::Codex {
+        return run_codex_dictation(
+            app, bin, capture_id, owner, held, hold_id, stop_rx, cancelled,
+        );
+    }
+
+    let started_at = Instant::now();
+
+    // Notify frontend immediately so the composer waveform appears right away.
+    super::listening(app, true, held, Some(capture_id), owner, hold_id);
+
+    let hub = app.state::<NativeDictateHub>();
+    let claude_env = match provider {
+        NativeDictateProvider::Claude => hub.cached_claude_env(),
+        NativeDictateProvider::Antigravity | NativeDictateProvider::Codex => Vec::new(),
+    };
+
+    let (mut pty, was_warm) = match hub.take_warm(provider, &claude_env) {
+        Some(warm) => (warm, true),
+        None => match spawn_warm_pty(provider, &bin, claude_env) {
+            Ok(fresh) => (fresh, false),
+            Err(err) => return CaptureOutcome::FallbackToLocal(err),
+        },
+    };
+
+    let mut finish_requested = false;
+
+    // 1. Wait for TUI prompt to finish booting (skipped immediately on warm reuse!).
+    if !was_warm {
+        let boot_deadline = Instant::now() + Duration::from_secs(8);
+        let mut trust_attempts: u8 = 0;
+        let mut last_trust_action: Option<Instant> = None;
+        let mut boot_tick: u32 = 0;
+
+        while !cancelled.load(Ordering::Acquire)
+            && !pty.prompt_ready.load(Ordering::Acquire)
+            && Instant::now() < boot_deadline
+        {
+            match stop_rx.recv_timeout(Duration::from_millis(35)) {
+                Ok(StopCmd::Cancel) => {
+                    cancelled.store(true, Ordering::Release);
+                    break;
+                }
+                Ok(StopCmd::Finish) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    finish_requested = true;
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+
+            // Gentle connecting pulse so the UI feels alive during first cold boot.
+            boot_tick = boot_tick.wrapping_add(1);
+            if boot_tick.is_multiple_of(3) {
+                let lv = 0.06 + (((boot_tick as f32) * 0.4).sin().abs() * 0.06);
+                crate::freefall::emit_ui(
+                    app,
+                    "voice://level",
+                    json!({ "level": lv, "rms": lv * 0.05, "muted": false }),
+                );
+            }
+
+            // Handle Claude `Trust this folder?` fallback cleanly (waiting past input-refusal debounce).
+            if provider == NativeDictateProvider::Claude {
+                let seen_at = *pty.trust_seen_at.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(t) = seen_at
+                    && trust_attempts < 2
+                    && t.elapsed() >= CLAUDE_TRUST_ACCEPT_DELAY
+                    && last_trust_action.is_none_or(|la| la.elapsed() >= Duration::from_millis(900))
+                {
+                    trust_attempts += 1;
+                    last_trust_action = Some(Instant::now());
+                    let _ = pty.write_bytes(b"\x1b[B");
+                    thread::sleep(Duration::from_millis(160));
+                    let _ = pty.write_bytes(b"\r");
+                }
+            }
+
+            let exit_code = pty.exit_code();
+            let (screen_text, event_log, _) = pty.snapshot();
+            if let Some(err) = diagnose_cli_error(provider, &screen_text, &event_log, exit_code) {
+                if provider == NativeDictateProvider::Claude {
+                    hub.invalidate_claude_env_cache();
+                }
+                pty.shutdown();
+                return CaptureOutcome::FallbackToLocal(err);
+            }
+            if exit_code.is_some() || pty.exited.load(Ordering::Acquire) {
+                pty.shutdown();
+                return CaptureOutcome::FallbackToLocal(format!(
+                    "Proces dyktowania {} zakończył się podczas uruchamiania.",
+                    provider.as_str()
+                ));
+            }
+        }
+
+        if cancelled.load(Ordering::Acquire) || finish_requested {
+            pty.shutdown();
+            return CaptureOutcome::Done;
+        }
+
+        if !pty.prompt_ready.load(Ordering::Acquire) {
+            let (screen_text, event_log, _) = pty.snapshot();
+            let err = diagnose_cli_error(provider, &screen_text, &event_log, None).unwrap_or_else(
+                || {
+                    format!(
+                        "Przekroczono czas uruchamiania dyktowania {} — sprawdź logowanie lub spróbuj ponownie.",
+                        provider.as_str()
+                    )
+                },
+            );
+            pty.shutdown();
+            return CaptureOutcome::FallbackToLocal(err);
+        }
+
+        // Brief settle after first prompt render so keybinding handlers mount.
+        thread::sleep(Duration::from_millis(match provider {
+            NativeDictateProvider::Claude => 180,
+            NativeDictateProvider::Antigravity | NativeDictateProvider::Codex => 220,
+        }));
+    }
+
+    // 2. Arm dictation in the ready PTY.
+    pty.recording_active.store(false, Ordering::Release);
+    pty.processing_active.store(false, Ordering::Release);
+    pty.warming_up.store(false, Ordering::Release);
+    pty.clear_event_log();
+
+    // Clear any residual input text (and clear Claude's awaitingVoiceSubmitDoubleTap state),
+    // waiting briefly for the TUI to repaint an empty prompt so prior text never leaks into partials.
+    let _ = pty.write_bytes(b"\x15");
+    let clear_deadline = Instant::now() + Duration::from_millis(180);
+    while Instant::now() < clear_deadline {
+        let (screen_text, _, _) = pty.snapshot();
+        if extract_prompt_text(provider, &screen_text).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    let stale_before_arm = {
+        let (screen_text, _, _) = pty.snapshot();
+        extract_prompt_text(provider, &screen_text)
+    };
+
+    let mut agy_retried = false;
+    let mut claude_slash_fallback_sent = false;
+    let dictate_started_at = Instant::now();
+
+    if provider == NativeDictateProvider::Antigravity {
+        let _ = pty.write_bytes(b"/voice dictate");
+        thread::sleep(Duration::from_millis(220));
+        let _ = pty.write_bytes(b"\r");
+    } else {
+        // Kick off Claude hold-to-talk immediately with first Space pulse.
+        let _ = pty.write_bytes(b" ");
+    }
+
+    // 3. Active recording loop.
+    let mut last_partial = String::new();
+    let mut tick: u32 = 0;
+    let mut next_pulse = Instant::now() + CLAUDE_HOLD_PULSE;
+    let mut next_level_at = Instant::now();
+    let mut level_boost: f32 = 0.0;
+
+    while !cancelled.load(Ordering::Acquire) {
+        let timeout = match provider {
+            NativeDictateProvider::Claude => next_pulse.saturating_duration_since(Instant::now()),
+            NativeDictateProvider::Antigravity | NativeDictateProvider::Codex => {
+                Duration::from_millis(75)
+            }
+        };
+        match stop_rx.recv_timeout(timeout) {
+            Ok(StopCmd::Finish) => {
+                finish_requested = true;
+                break;
+            }
+            Ok(StopCmd::Cancel) => {
+                cancelled.store(true, Ordering::Release);
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                finish_requested = true;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+
+        if provider == NativeDictateProvider::Claude && Instant::now() >= next_pulse {
+            next_pulse = Instant::now() + CLAUDE_HOLD_PULSE;
+            // Safety belt: if `--settings` somehow did not enable voice mode after 950ms,
+            // run `/voice hold` once and continue pulsing Space.
+            if !claude_slash_fallback_sent
+                && !pty.recording_active.load(Ordering::Acquire)
+                && !pty.warming_up.load(Ordering::Acquire)
+                && dictate_started_at.elapsed() >= Duration::from_millis(950)
+            {
+                claude_slash_fallback_sent = true;
+                let _ = pty.write_bytes(b"\x15/voice hold");
+                thread::sleep(Duration::from_millis(240));
+                let _ = pty.write_bytes(b"\r");
+                thread::sleep(Duration::from_millis(320));
+                let _ = pty.write_bytes(b"\x15");
+                next_pulse = Instant::now() + CLAUDE_HOLD_PULSE;
+            } else {
+                let _ = pty.write_bytes(b" ");
+            }
+        }
+
+        if provider == NativeDictateProvider::Antigravity
+            && !agy_retried
+            && !pty.recording_active.load(Ordering::Acquire)
+            && !pty.warming_up.load(Ordering::Acquire)
+            && dictate_started_at.elapsed() >= Duration::from_millis(2200)
+        {
+            agy_retried = true;
+            let _ = pty.write_bytes(b"\x15/voice dictate");
+            thread::sleep(Duration::from_millis(220));
+            let _ = pty.write_bytes(b"\r");
+        }
+
+        let exit_code = pty.exit_code();
+        let (screen_text, event_log, rx_bytes) = pty.snapshot();
+        if let Some(err) = diagnose_cli_error(provider, &screen_text, &event_log, exit_code) {
+            if provider == NativeDictateProvider::Claude {
+                hub.invalidate_claude_env_cache();
+            }
+            pty.shutdown();
+            return if last_partial.is_empty() {
+                CaptureOutcome::FallbackToLocal(err)
+            } else {
+                CaptureOutcome::Failed(err)
+            };
+        }
+        if exit_code.is_some() || pty.exited.load(Ordering::Acquire) {
+            if provider == NativeDictateProvider::Claude {
+                hub.invalidate_claude_env_cache();
+            }
+            pty.shutdown();
+            let err = format!(
+                "Proces dyktowania {} zakończył się nieoczekiwanie.",
+                provider.as_str()
+            );
+            return if last_partial.is_empty() {
+                CaptureOutcome::FallbackToLocal(err)
+            } else {
+                CaptureOutcome::Failed(err)
+            };
+        }
+
+        if let Some(partial) = extract_prompt_text(provider, &screen_text)
+            && stale_before_arm.as_deref() != Some(partial.as_str())
+            && partial != last_partial
+        {
+            last_partial = partial.clone();
+            level_boost = 0.42;
+            crate::freefall::emit_ui(
+                app,
+                "voice://partial",
+                json!({
+                    "text": partial,
+                    "captureId": capture_id,
+                    "owner": owner,
+                    "holdId": hold_id,
+                }),
+            );
+        }
+
+        if Instant::now() >= next_level_at {
+            next_level_at = Instant::now() + Duration::from_millis(80);
+            tick = tick.wrapping_add(1);
+            let active_rec = pty.recording_active.load(Ordering::Acquire);
+            let rx_activity = ((rx_bytes as f32) / 900.0).min(0.24);
+            let lv = if active_rec {
+                (0.18 + (((tick as f32) * 0.65).sin().abs() * 0.16) + rx_activity + level_boost)
+                    .clamp(0.14, 0.88)
+            } else {
+                0.08 + (((tick as f32) * 0.5).sin().abs() * 0.06)
+            };
+            level_boost *= 0.65;
+            crate::freefall::emit_ui(
+                app,
+                "voice://level",
+                json!({ "level": lv, "rms": lv * 0.08, "muted": false }),
+            );
+        }
+    }
+
+    // 4. Finalize: stop recording in the CLI and collect the verbatim transcript WITHOUT submitting.
+    let mut final_error: Option<String> = None;
+    if finish_requested && !cancelled.load(Ordering::Acquire) {
+        if provider == NativeDictateProvider::Antigravity {
+            // `enter or f5 to insert` — inserts transcription into `>` without sending!
+            let _ = pty.write_bytes(b"\r");
+        }
+        // For Claude (`mode: "hold"`, `autoSubmit: false`), ceasing Space pulses automatically
+        // fires Claude's 200ms release timer and inserts the final transcript into `❯` without sending.
+
+        let finalize_start = Instant::now();
+        let min_wait = match provider {
+            NativeDictateProvider::Claude => Duration::from_millis(320),
+            NativeDictateProvider::Antigravity | NativeDictateProvider::Codex => {
+                Duration::from_millis(200)
+            }
+        };
+        let wait_limit = finalize_start + Duration::from_millis(4500);
+        let mut final_text = last_partial.clone();
+        let mut stable_since: Option<Instant> = None;
+
+        while !cancelled.load(Ordering::Acquire) && Instant::now() < wait_limit {
+            thread::sleep(Duration::from_millis(60));
+            let exit_code = pty.exit_code();
+            let (screen_text, event_log, _) = pty.snapshot();
+            let flags = inspect_screen(provider, &screen_text, &event_log);
+            let screen_lower = screen_text.to_ascii_lowercase();
+            let still_busy = flags.processing
+                || (provider == NativeDictateProvider::Antigravity && flags.recording)
+                || (provider == NativeDictateProvider::Claude
+                    && (screen_lower.contains("listening…")
+                        || screen_lower.contains("listening...")));
+
+            if let Some(found) = extract_prompt_text(provider, &screen_text)
+                && stale_before_arm.as_deref() != Some(found.as_str())
+                && found != final_text
+            {
+                final_text = found;
+                stable_since = Some(Instant::now());
+            } else if !final_text.is_empty() && stable_since.is_none() && !still_busy {
+                stable_since = Some(Instant::now());
+            }
+
+            if let Some(err) = diagnose_cli_error(provider, &screen_text, &event_log, exit_code) {
+                final_error = Some(err);
+                break;
+            }
+            if exit_code.is_some() || pty.exited.load(Ordering::Acquire) {
+                break;
+            }
+
+            if finalize_start.elapsed() >= min_wait && !still_busy {
+                if !final_text.is_empty()
+                    && stable_since.is_some_and(|t| t.elapsed() >= Duration::from_millis(280))
+                {
+                    break;
+                }
+                if final_text.is_empty()
+                    && event_log.to_ascii_lowercase().contains("no speech detected")
+                {
+                    break;
+                }
+            }
+        }
+
+        if final_text.trim().is_empty() && !last_partial.trim().is_empty() {
+            final_text = last_partial;
+        }
+        if !final_text.trim().is_empty() && !cancelled.load(Ordering::Acquire) {
+            let duration_ms = started_at.elapsed().as_millis() as u64;
+            crate::freefall::emit_ui(
+                app,
+                "voice://final",
+                json!({
+                    "text": final_text.trim(),
+                    "language": "pl",
+                    "durationMs": duration_ms,
+                    "captureId": capture_id,
+                    "owner": owner,
+                    "holdId": hold_id,
+                }),
+            );
+            final_error = None;
+        }
+    }
+
+    // 5. Reset prompt input cleanly (never send a message!) and guarantee mic is released before parking.
+    if cancelled.load(Ordering::Acquire) {
+        let _ = pty.write_bytes(b"\x1b");
+        thread::sleep(Duration::from_millis(80));
+        let _ = pty.write_bytes(b"\x15");
+    } else {
+        // If the provider is still recording/connecting (e.g. timed out), Esc discards it so CoreAudio is free.
+        let (s, e, _) = pty.snapshot();
+        let f = inspect_screen(provider, &s, &e);
+        if f.recording || f.warming_up || f.processing {
+            let _ = pty.write_bytes(b"\x1b");
+            thread::sleep(Duration::from_millis(100));
+        }
+        // Ctrl+U clears the dictated prompt text AND clears Claude's awaitingVoiceSubmitDoubleTap flag.
+        let _ = pty.write_bytes(b"\x15");
+    }
+    let reset_deadline = Instant::now() + Duration::from_millis(240);
+    while Instant::now() < reset_deadline {
+        let (screen_text, _, _) = pty.snapshot();
+        if extract_prompt_text(provider, &screen_text).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let safe_to_park = if final_error.is_none()
+        && pty.is_alive()
+        && pty.prompt_ready.load(Ordering::Acquire)
+    {
+        let (s, e, _) = pty.snapshot();
+        let f = inspect_screen(provider, &s, &e);
+        !f.recording && !f.warming_up
+    } else {
+        false
+    };
+
+    if safe_to_park {
+        hub.park_warm(pty);
+    } else {
+        if final_error.is_some() && provider == NativeDictateProvider::Claude {
+            hub.invalidate_claude_env_cache();
+        }
+        pty.shutdown();
+    }
+
+    match final_error {
+        Some(err) => CaptureOutcome::Failed(err),
+        None => CaptureOutcome::Done,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_clean_dictated_text_from_agy_and_claude_prompts() {
+        let agy_screen = "\
+────────────────────────────────────────\n\
+● Recording 00:02  enter or f5 to insert · esc to discard\n\
+> /voice dictate\n\
+> Siemano, co tam u Ciebie?  ? for shortcuts\n";
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Antigravity, agy_screen).as_deref(),
+            Some("Siemano, co tam u Ciebie?")
+        );
+
+        let claude_screen = "\
+❯\u{00a0}Try \"edit <filepath> to…\"\n\
+❯ /voice hold\n\
+❯ Zrób refactor modułu płatności w desk_2.0◉ xhigh · /effort\n";
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Claude, claude_screen).as_deref(),
+            Some("Zrób refactor modułu płatności w desk_2.0")
+        );
+
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Antigravity, "> /voice dictate\n> "),
+            None
+        );
+    }
+
+    #[test]
+    fn preserves_polish_tech_terms_and_multiline_wrapped_prompts() {
+        let claude_multiline = concat!(
+            "────────────────────────────────────────\n",
+            "❯ Zrób refactor w Claude Code z Opus oraz Google AI i dodaj testy dla\n",
+            "  obsługi polskich znaków ąćęłńóśźż\n",
+            "────────────────────────────────────────\n",
+            "  listening…\n",
+        );
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Claude, claude_multiline).as_deref(),
+            Some("Zrób refactor w Claude Code z Opus oraz Google AI i dodaj testy dla obsługi polskich znaków ąćęłńóśźż")
+        );
+
+        let agy_multiline = concat!(
+            "────────────────────────────────────────\n",
+            "> Pierwsza linia długiej wypowiedzi po polsku\n",
+            "druga linia bez wcięcia w ramce\n",
+            "────────────────────────────────────────\n",
+            "? for shortcuts\n",
+        );
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Antigravity, agy_multiline).as_deref(),
+            Some("Pierwsza linia długiej wypowiedzi po polsku druga linia bez wcięcia w ramce")
+        );
+
+        let trust_dialog = concat!(
+            "────────────────────────────────────────\n",
+            " Trust this folder?\n",
+            " ❯ No, exit\n",
+            "   Yes, I trust this folder\n",
+        );
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Claude, trust_dialog),
+            None
+        );
+    }
+
+    #[test]
+    fn resolves_claude_state_json_path_for_default_and_secondary_accounts() {
+        let home = PathBuf::from("/Users/test");
+        assert_eq!(
+            claude_state_json_path(&home, &[]),
+            PathBuf::from("/Users/test/.claude.json")
+        );
+        assert_eq!(
+            claude_state_json_path(
+                &home,
+                &[("CLAUDE_CONFIG_DIR".into(), "/Users/test/.claude-firma2".into())]
+            ),
+            PathBuf::from("/Users/test/.claude-firma2/.claude.json")
+        );
+    }
+
+    #[test]
+    fn vt_screen_preserves_csi_cuf_spaces_utf8_splits_and_in_place_updates() {
+        let mut vt = VtScreen::new(12, 80);
+        // Ink emits `\x1b[1C` instead of literal spaces; split UTF-8 `ł` (0xc5 0x82) across chunks.
+        let chunk1 = b"\x1b[2J\x1b[3;1H\xe2\x9d\xaf\x1b[1CZr\xc3\xb3b\x1b[1Crefactor\x1b[1Cmodu\xc5";
+        let chunk2 = b"\x82u\x1b[1Cp\xc5\x82atno\xc5\x9bci";
+        let s1 = vt.feed(chunk1);
+        let s2 = vt.feed(chunk2);
+        assert!(format!("{s1}{s2}").contains("Zrób refactor modułu płatności"));
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Claude, &vt.text()).as_deref(),
+            Some("Zrób refactor modułu płatności")
+        );
+
+        // In-place update overwriting the tail and erasing to EOL (`\x1b[K`).
+        vt.feed(b"\x1b[3;17Hautoryzacji\x1b[K");
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Claude, &vt.text()).as_deref(),
+            Some("Zrób refactor autoryzacji")
+        );
+    }
+
+    #[test]
+    fn resolves_trusted_claude_work_dir_from_state_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let docs = home.join("Documents");
+        let proj = home.join("projects/app");
+        let dedicated = tmp.path().join("desk-voice-dictate");
+        fs::create_dir_all(&docs).unwrap();
+        fs::create_dir_all(&proj).unwrap();
+
+        // When dedicated dir is trusted, prefer it directly (even creating it if needed).
+        let json_with_dedicated = json!({
+            "projects": {
+                proj.display().to_string(): { "hasTrustDialogAccepted": true },
+                dedicated.display().to_string(): { "hasTrustDialogAccepted": true }
+            }
+        })
+        .to_string();
+        assert_eq!(
+            resolve_claude_work_dir_from_json(Some(&json_with_dedicated), &home, &dedicated),
+            dedicated
+        );
+
+        // When dedicated dir is NOT trusted, pick an existing trusted non-TCC project folder.
+        let json_without_dedicated = json!({
+            "projects": {
+                docs.display().to_string(): { "hasTrustDialogAccepted": true },
+                proj.display().to_string(): { "hasTrustDialogAccepted": true },
+                "/nonexistent/trusted": { "hasTrustDialogAccepted": true },
+                dedicated.display().to_string(): { "hasTrustDialogAccepted": false }
+            }
+        })
+        .to_string();
+        assert_eq!(
+            resolve_claude_work_dir_from_json(Some(&json_without_dedicated), &home, &dedicated),
+            proj
+        );
+
+        // When state JSON is absent, fall back to dedicated dir.
+        assert_eq!(
+            resolve_claude_work_dir_from_json(None, &home, &dedicated),
+            dedicated
+        );
+    }
+
+    #[test]
+    fn inspects_claude_and_agy_screens_without_false_positives() {
+        // Words containing "rec" (like "recent" / "przeczytaj") must NOT falsely mark Claude recording.
+        let claude_idle = "Claude Code v2.1.325\n❯ przeczytaj recent logs\n? for shortcuts";
+        let f = inspect_screen(NativeDictateProvider::Claude, claude_idle, "");
+        assert!(f.prompt_ready);
+        assert!(!f.recording);
+        assert!(!f.processing);
+        assert!(!f.trust_dialog);
+
+        let claude_rec = "Claude Code v2.1.325\n❯ Witaj\n  listening…  ? for shortcuts";
+        let f2 = inspect_screen(NativeDictateProvider::Claude, claude_rec, "");
+        assert!(f2.prompt_ready);
+        assert!(f2.recording);
+
+        let claude_proc = "Claude Code v2.1.325\n❯ Witaj\n  Voice: processing…";
+        let f3 = inspect_screen(NativeDictateProvider::Claude, claude_proc, "");
+        assert!(f3.processing);
+
+        let claude_trust = "Trust this folder?\n ❯ No, exit\n   Yes, I trust this folder";
+        let f4 = inspect_screen(NativeDictateProvider::Claude, claude_trust, "");
+        assert!(f4.trust_dialog);
+        assert!(!f4.prompt_ready);
+
+        let agy_rec = "● Recording 00:02  enter or f5 to insert · esc to discard\n> Cześć\nGoogle AI · ? for shortcuts";
+        let fa = inspect_screen(NativeDictateProvider::Antigravity, agy_rec, "");
+        assert!(fa.prompt_ready);
+        assert!(fa.recording);
+        assert!(!fa.processing);
+
+        let agy_fin = "Finishing up...\n> Cześć\nGoogle AI · ? for shortcuts";
+        let fa2 = inspect_screen(NativeDictateProvider::Antigravity, agy_fin, "");
+        assert!(fa2.processing);
+    }
+
+    #[test]
+    fn diagnoses_cli_errors_and_ignores_benign_no_speech() {
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Claude,
+                "Claude Code didn't start because this folder isn't trusted.",
+                "",
+                Some(1)
+            )
+            .unwrap()
+            .contains("niezaufany")
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Claude,
+                "Voice mode requires a Claude.ai account. Please run /login to sign in.",
+                "",
+                None
+            )
+            .unwrap()
+            .contains("claude auth login")
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Claude,
+                "No speech detected.",
+                "",
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Antigravity,
+                "Voice dictation needs a permission your current sign-in does not carry.",
+                "",
+                None
+            )
+            .unwrap()
+            .contains("agy login")
+        );
+    }
+
+    #[test]
+    fn parses_codex_provider_and_inspects_codex_screen_prompt_and_errors() {
+        assert_eq!(
+            NativeDictateProvider::parse("codex"),
+            Some(NativeDictateProvider::Codex)
+        );
+        assert_eq!(
+            NativeDictateProvider::parse("  CODEX "),
+            Some(NativeDictateProvider::Codex)
+        );
+        assert_eq!(NativeDictateProvider::parse("local"), None);
+        assert_eq!(NativeDictateProvider::Codex.as_str(), "codex");
+
+        // Codex TUI prompt extraction (`›` marker, filtering placeholder/chrome, supporting multiline).
+        let codex_placeholder = "\
+Welcome to Codex v0.177.1\n\
+› Ask Codex to do anything\n\
+100% context left · ? for shortcuts\n";
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Codex, codex_placeholder),
+            None
+        );
+
+        let codex_prompt = concat!(
+            "────────────────────────────────────────\n",
+            "› Zrób refactor serwisu płatności w Desk 2.0 i sprawdź polskie znaki\n",
+            "  ąćęłńóśźż przed wydaniem\n",
+            "────────────────────────────────────────\n",
+            "100% context left · ? for shortcuts\n",
+        );
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Codex, codex_prompt).as_deref(),
+            Some("Zrób refactor serwisu płatności w Desk 2.0 i sprawdź polskie znaki ąćęłńóśźż przed wydaniem")
+        );
+
+        let codex_inline_chrome = "› Dodaj testy dla Codex /voice stop  100% context left";
+        assert_eq!(
+            extract_prompt_text(NativeDictateProvider::Codex, codex_inline_chrome).as_deref(),
+            Some("Dodaj testy dla Codex")
+        );
+
+        // Codex screen status inspection.
+        let idle = inspect_screen(NativeDictateProvider::Codex, codex_placeholder, "");
+        assert!(idle.prompt_ready);
+        assert!(!idle.trust_dialog);
+        assert!(!idle.recording);
+        assert!(!idle.processing);
+
+        let trust = inspect_screen(
+            NativeDictateProvider::Codex,
+            "Do you trust the contents of this directory?\n› Yes, continue\n  No, quit",
+            "",
+        );
+        assert!(trust.trust_dialog);
+        assert!(!trust.prompt_ready);
+
+        let active_voice = inspect_screen(
+            NativeDictateProvider::Codex,
+            "Voice conversation started.\nvoice  mute  /voice stop\n› Ask Codex to do anything\n? for shortcuts",
+            "",
+        );
+        assert!(active_voice.recording);
+
+        let transcribing = inspect_screen(
+            NativeDictateProvider::Codex,
+            "Transcribing...\n› Ask Codex to do anything\n? for shortcuts",
+            "",
+        );
+        assert!(transcribing.processing);
+
+        // Codex CLI error diagnosis.
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Codex,
+                "Sign in with ChatGPT to use voice chat.",
+                "",
+                None
+            )
+            .unwrap()
+            .contains("codex login")
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Codex,
+                "AVAS realtime calls require conversational realtime",
+                "",
+                None
+            )
+            .unwrap()
+            .contains("nie jest dostępny")
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Codex,
+                "Rate limit exceeded",
+                "",
+                None
+            )
+            .unwrap()
+            .contains("Limit konta Codex")
+        );
+        assert!(
+            diagnose_cli_error(
+                NativeDictateProvider::Codex,
+                "No speech detected.",
+                "",
+                None
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn parses_codex_auth_url_wav_multipart_and_transcribe_responses() {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            json!({
+                "exp": 1_900_000_000u64,
+                "https://api.openai.com/auth": {
+                    "chatgpt_account_id": "acct-jwt-123",
+                    "chatgpt_plan_type": "plus"
+                }
+            })
+            .to_string(),
+        );
+        let jwt = format!("eyJhbGciOiJub25lIn0.{payload}.sig");
+
+        let auth_json = json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "access_token": jwt,
+                "account_id": "acct-explicit-456"
+            }
+        })
+        .to_string();
+        let parsed = parse_codex_auth_json(&auth_json).unwrap();
+        assert_eq!(parsed.account_id.as_deref(), Some("acct-explicit-456"));
+        assert_eq!(parsed.exp_secs, Some(1_900_000_000));
+        assert!(!parsed.is_fedramp);
+
+        // Falls back to JWT chatgpt_account_id when top-level account_id is absent.
+        let auth_jwt_only = json!({
+            "auth_mode": "chatgpt",
+            "tokens": { "access_token": jwt }
+        })
+        .to_string();
+        let parsed2 = parse_codex_auth_json(&auth_jwt_only).unwrap();
+        assert_eq!(parsed2.account_id.as_deref(), Some("acct-jwt-123"));
+
+        // Rejects API-key-only auth clearly (subscription dictation requires ChatGPT OAuth).
+        let api_key_auth = json!({
+            "auth_mode": "api_key",
+            "OPENAI_API_KEY": "sk-test-only"
+        })
+        .to_string();
+        assert!(
+            parse_codex_auth_json(&api_key_auth)
+                .unwrap_err()
+                .contains("codex login")
+        );
+
+        // Endpoint URL resolution (default, FedRAMP, custom config.toml).
+        assert_eq!(
+            resolve_codex_transcribe_url(None, false),
+            "https://chatgpt.com/backend-api/transcribe"
+        );
+        assert_eq!(
+            resolve_codex_transcribe_url(None, true),
+            "https://gov.chatgpt.com/backend-api/transcribe"
+        );
+        assert_eq!(
+            resolve_codex_transcribe_url(
+                Some("chatgpt_base_url = \"https://chatgpt.com/backend-api/\""),
+                false
+            ),
+            "https://chatgpt.com/backend-api/transcribe"
+        );
+
+        // WAV encoding & Codex multipart wire format.
+        let wav = encode_wav_pcm16_mono(&[0.0, 0.5, -0.5, 1.0], 16_000);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(wav.len(), 44 + 8);
+
+        let multipart = build_codex_transcribe_multipart(&wav, "test-boundary");
+        let as_str = String::from_utf8_lossy(&multipart);
+        assert!(as_str.starts_with("--test-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
+        assert!(as_str.ends_with("\r\n--test-boundary--\r\n"));
+
+        // Verbatim response parsing & HTTP error diagnosis.
+        assert_eq!(
+            parse_codex_transcribe_response(r#"{"text":"  Cześć, przetestuj Desk 2.0!  "}"#)
+                .unwrap(),
+            "Cześć, przetestuj Desk 2.0!"
+        );
+        assert!(diagnose_codex_http_error(401, "").contains("codex login"));
+        assert!(diagnose_codex_http_error(429, "").contains("Limit konta Codex"));
+        assert!(diagnose_codex_http_error(503, "").contains("HTTP 503"));
+
+        // App-server account/read refresh validation.
+        assert!(
+            parse_codex_account_read_response(&json!({
+                "id": 2,
+                "result": { "account": { "type": "chatgpt", "planType": "plus" } }
+            }))
+            .is_ok()
+        );
+        assert!(
+            parse_codex_account_read_response(&json!({
+                "id": 2,
+                "result": { "account": { "type": "apiKey" } }
+            }))
+            .unwrap_err()
+            .contains("codex login")
+        );
+
+        // CODEX_HOME resolution.
+        let home = PathBuf::from("/Users/test");
+        assert_eq!(
+            codex_home_dir(
+                &home,
+                &[("CODEX_HOME".into(), "/Users/test/.codex-work".into())]
+            ),
+            PathBuf::from("/Users/test/.codex-work")
+        );
+    }
+}

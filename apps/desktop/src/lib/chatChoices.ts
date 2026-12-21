@@ -1,15 +1,45 @@
-import type {ChatAgent,ChatPermission,Usage} from "@desk2/protocol";
+import type {AccountUsage,ChatAgent,ChatPermission,Usage} from "@desk2/protocol";
 export interface DiscoveredModel {agent:ChatAgent;id:string;name:string;efforts:string[];program?:string}
 export interface Catalog {models:DiscoveredModel[];errors:string[];programs?:Record<string,string>}
 export interface SelectedModel {agent:ChatAgent;id:string;name:string;efforts:string[];effort:string|null;program?:string}
 export interface RouteDecision {agent:string;accountId:string;model:string;effort:string;reason:string;skipped:string[]}
-export interface ChatRouteOptions {permission: ChatPermission; unscoped: boolean; hasImages: boolean}
+export interface ChatRouteOptions {permission: ChatPermission; unscoped: boolean; hasImages: boolean; excluded?: string[]}
 export const modelChoiceKey=(m:DiscoveredModel)=>m.agent+":"+m.id;
-export function catalogRows(models:DiscoveredModel[],search:string,provider:string,usage:Pick<Usage,"agent"|"windows">[],programs:Record<string,string>={}){
+
+/** Maps an agent + executable program into the matching brand logo id for AgentAvatar. */
+export function brandAvatarId(agent: string, program?: string): string {
+  if (agent === "auto") return "auto";
+  if (agent === "agy" || agent === "antigravity") return "antigravity";
+  if (agent === "gemini" && (program === "agy" || program === "antigravity")) return "antigravity";
+  return agent;
+}
+
+export function catalogRows(
+  models: DiscoveredModel[],
+  search: string,
+  provider: string,
+  usage: Pick<Usage, "agent" | "windows">[],
+  programs: Record<string, string> = {},
+  selectedAccount?: string,
+  accountUsage?: Pick<AccountUsage, "accountId" | "agent" | "windows">[],
+) {
  return models
   .filter(m=>(provider==="all"||m.agent===provider)&&(m.name+" "+m.id).toLowerCase().includes(search.toLowerCase()))
   .map(m=>{
    const usageAgent=m.agent==="gemini"&&(m.program??programs.gemini)==="agy"?"agy":m.agent;
+   // If the user picked a specific account for this provider (e.g. secondary Claude profile),
+   // evaluate exhaustion strictly against THAT profile rather than locking out all profiles.
+   if (selectedAccount && accountUsage && accountUsage.length > 0) {
+     const mine = accountUsage.find(
+       (u) => u.agent === usageAgent && (u.accountId === selectedAccount || (!selectedAccount && u.accountId.endsWith("-default"))),
+     );
+     if (mine && mine.windows.length > 0) {
+       const hit = mine.windows
+         .filter((w) => w.usedPercent >= 99.5)
+         .sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0];
+       return { ...m, disabled: Boolean(hit), resetsAt: hit?.resetsAt ?? null };
+     }
+   }
    const providerEntries=usage.filter(u=>u.agent===usageAgent && u.windows.length>0);
    // Only disable if EVERY detected account for this provider has hit 100% on a window.
    const allExhausted=providerEntries.length>0 && providerEntries.every(u=>u.windows.some(w=>w.usedPercent>=99.5));
@@ -61,10 +91,13 @@ export async function chooseAuto(
  options: ChatRouteOptions | string[] = ["claude", "codex", "gemini"],
 ): Promise<RouteDecision> {
  const candidates = Array.isArray(options) ? options : ["claude", "codex", "gemini", "agy", "opencode"];
+ const routeOptions: Partial<ChatRouteOptions> = Array.isArray(options) ? {} : options;
+ const excluded = Array.isArray(routeOptions.excluded) ? routeOptions.excluded : [];
  try {
   const d = await call("routing_resolve", {
-   agent: "auto", model: "", effort: "", prompt, accountId: "", excluded: [], candidates,
-   ...(Array.isArray(options) ? {} : options),
+   agent: "auto", model: "", effort: "", prompt, accountId: "", candidates,
+   ...routeOptions,
+   excluded,
   }) as RouteDecision;
   if (d && candidates.includes(d.agent) && typeof d.model === "string" && typeof d.accountId === "string") return d;
   throw new Error("Auto zwróciło nieprawidłowy wybór agenta lub modelu.");

@@ -19,16 +19,24 @@ function blankLogin() {
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
-    this.state = { menu: null, suggest: true, dismissed: false, dialog: false, ...blankLogin() };
+    this.state = { menu: null, suggest: true, dismissed: false, dialog: false, search: '', autoSwitchLocal: undefined, ...blankLogin() };
   }
   renderVals() {
     const toast = this.props.toast || (() => {});
     const actions = this.props.actions;
     const s = this.state;
-    const rows = this.props.rows || [];
+    const allRows = this.props.rows || [];
+    const q = (s.search || '').trim().toLowerCase();
+    const rows = q
+      ? allRows.filter(a => {
+          const src = sources[sourceIndex(a.agent, a.apiProvider)];
+          return (a.name + ' ' + a.agent + ' ' + src.name + ' ' + src.plan).toLowerCase().includes(q);
+        })
+      : allRows;
+    const autoSwitch = s.autoSwitchLocal !== undefined ? s.autoSwitchLocal : !!this.props.autoSwitch;
     const nowSec = Math.floor(Date.now() / 1000);
-    const active = rows.find(a => a.isDefault && a.agent === 'claude') || rows.find(a => a.isDefault);
-    const advice = switchAdvice(rows);
+    const active = allRows.find(a => a.isDefault && a.agent === 'claude') || allRows.find(a => a.isDefault);
+    const advice = switchAdvice(allRows);
     const showAdvice = s.suggest && !s.dismissed && !!advice;
     const select = async (a) => {
       this.setState({ menu: null, dismissed: false });
@@ -73,6 +81,25 @@ export class Component extends DCLogic {
     const chartReset = chartWindow ? fmtReset(chartWindow.resetsAt, nowSec) : '';
     const week = accountWeek(this.props.history || [], active?.id, new Date());
     return {
+      autoSwitch,
+      toggleAutoSwitch: async () => {
+        const next = !autoSwitch;
+        this.setState({ autoSwitchLocal: next });
+        try {
+          await actions.setAutoSwitch?.(next);
+          this.setState({ autoSwitchLocal: undefined });
+          toast(this.tr(next ? 'Automatyczne przełączanie kont włączone.' : 'Automatyczne przełączanie kont wyłączone.'));
+        } catch (e) {
+          this.setState({ autoSwitchLocal: undefined });
+          toast(String(e));
+        }
+      },
+      search: s.search || '',
+      typeSearch: e => this.setState({ search: e.target.value }),
+      refreshAccounts: async () => {
+        try { await actions.refresh?.(); toast(this.tr('Odświeżono konta i limity.')); }
+        catch (e) { toast(String(e)); }
+      },
       usageUnavailable:!!this.props.historyError || !week.some(d => d.value !== null), usageNote:this.tr(this.props.historyError ? 'Nie udało się odczytać historii zużycia.' : 'Brak zapisanych odczytów. Historia uzupełni się po odczycie limitów.'), accounts, count: accounts.length, empty: !accounts.length,
       chartPercent: chartWindow ? chartWindow.percent + '%' : this.tr(nativePl["native.unknown"]), chartName: chartRow ? chartRow.name : '—', chartAvatar: chartRow ? sources[sourceIndex(chartRow.agent, chartRow.apiProvider)].avatar : 'claude',
       days: week.map(({label,day,value},i) => {

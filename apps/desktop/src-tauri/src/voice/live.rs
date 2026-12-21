@@ -22,7 +22,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Arc, Mutex,
 };
 use std::time::Duration;
@@ -37,7 +37,9 @@ const CLAUDE_VERSION: &str = "2026-10-21";
 
 pub struct LiveHub {
     running: AtomicBool,
+    session_gen: AtomicU64,
     stop: Mutex<Option<Arc<AtomicBool>>>,
+    done: Mutex<Option<Arc<AtomicBool>>>,
     pty_tx: Mutex<Option<mpsc::Sender<String>>>,
     conversation: Mutex<LiveConversation>,
     claude_history: Mutex<Vec<Value>>,
@@ -53,7 +55,9 @@ impl Default for LiveHub {
     fn default() -> Self {
         Self {
             running: AtomicBool::new(false),
+            session_gen: AtomicU64::new(0),
             stop: Mutex::new(None),
+            done: Mutex::new(None),
             pty_tx: Mutex::new(None),
             conversation: Mutex::new(LiveConversation::start(EngineId::Local)),
             claude_history: Mutex::new(Vec::new()),
@@ -75,6 +79,7 @@ impl Drop for LiveHub {
 enum PtyVoiceKind {
     Antigravity,
     Codex,
+    Claude,
 }
 
 impl PtyVoiceKind {
@@ -82,6 +87,7 @@ impl PtyVoiceKind {
         match self {
             Self::Antigravity => EngineId::Gemini,
             Self::Codex => EngineId::Openai,
+            Self::Claude => EngineId::Claude,
         }
     }
 
@@ -89,6 +95,7 @@ impl PtyVoiceKind {
         match self {
             Self::Antigravity => "gemini",
             Self::Codex => "openai",
+            Self::Claude => "claude",
         }
     }
 }
@@ -126,10 +133,330 @@ fn strip_ansi_bytes(raw: &[u8]) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn is_antigravity_voice_error(line_lower: &str, voice_started: bool) -> bool {
+    // Ignore the normal startup help banner ("f6 mutes the microphone; Esc on an empty prompt hangs up.")
+    // and the pre-login splash ("Welcome to the Antigravity CLI. You are currently not signed in.").
+    if line_lower.contains("f6 mute")
+        || line_lower.contains("started voice chat")
+        || line_lower.contains("welcome to the antigravity cli")
+    {
+        return false;
+    }
+    line_lower.contains("voice chat isn't available")
+        || line_lower.contains("voice isn't available")
+        || line_lower.contains("isn't available")
+        || line_lower.contains("failed to start voice")
+        || line_lower.contains("microphone permission")
+        || line_lower.contains("no microphone")
+        || line_lower.contains("unable to access microphone")
+        || line_lower.contains("permission denied")
+        || (voice_started && line_lower.contains("not signed in"))
+}
+
+fn sanitize_pty_status_text(raw: &str) -> String {
+    // Drop any stray SGR/CSI fragment cut across a read() boundary (e.g. `6;134;251m`)
+    // as well as box-drawing / block-element ASCII art (`▀▄█─│`) and control characters.
+    let mut s = raw.trim();
+    if let Some(m_idx) = s.find('m') {
+        let prefix = &s[..m_idx];
+        if !prefix.is_empty()
+            && prefix.len() <= 24
+            && prefix.bytes().all(|b| b.is_ascii_digit() || b == b';' || b == b'?' || b == b'[')
+        {
+            s = s[m_idx + 1..].trim();
+        }
+    }
+    s.chars()
+        .filter(|&c| {
+            !c.is_control() && !('\u{2500}'..='\u{259F}').contains(&c)
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Parse Antigravity PTY output into the latest live voice UI status.
+/// Scans line-by-line so later updates in a multi-line chunk win over earlier banners.
+fn parse_antigravity_pty_status(clean: &str, voice_started: bool) -> Option<(&'static str, String)> {
+    let mut latest: Option<(&'static str, String)> = None;
+    let mut started = voice_started;
+    for raw_line in clean.lines() {
+        let line = sanitize_pty_status_text(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("started voice chat") || lower.contains("live ") {
+            started = true;
+        }
+        if is_antigravity_voice_error(&lower, started) {
+            let msg = if line.len() > 8 {
+                line
+            } else {
+                "Błąd uruchamiania głosu Antigravity".to_string()
+            };
+            latest = Some(("muted", msg));
+            continue;
+        }
+        if let Some(idx) = line.find("You:") {
+            let heard = sanitize_pty_status_text(
+                line[idx + 4..]
+                    .split('·')
+                    .next()
+                    .unwrap_or(""),
+            );
+            if !heard.is_empty() {
+                latest = Some(("listening", format!("Ty: {heard}")));
+                continue;
+            }
+        }
+        if lower.contains("· speaking")
+            || lower.starts_with("speaking")
+            || (lower.contains("speaking") && lower.contains("f6 mute"))
+        {
+            latest = Some(("speaking", "Mówi Antigravity (Gemini Live)…".into()));
+        } else if lower.contains("· thinking")
+            || lower.contains("· generating")
+            || lower.starts_with("thinking")
+            || lower.starts_with("generating")
+        {
+            latest = Some(("thinking", "Antigravity myśli…".into()));
+        } else if lower.contains("· muted")
+            || lower.contains("microphone muted")
+            || lower.contains("mic muted")
+            || lower.starts_with("muted")
+        {
+            latest = Some(("muted", "Mikrofon wyciszony (Antigravity)".into()));
+        } else if lower.contains("listening") || lower.contains("started voice chat") {
+            latest = Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()));
+        }
+    }
+    latest
+}
+
+fn is_claude_rule_line(line: &str) -> bool {
+    let t = line.trim();
+    t.chars().count() >= 10 && t.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '_'))
+}
+
+fn is_claude_tool_header(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() {
+        return true;
+    }
+    let lower = t.to_ascii_lowercase();
+    if lower.starts_with("rec")
+        || lower.starts_with("recording")
+        || lower.starts_with("listening")
+        || lower.contains("(mcp)")
+        || lower.starts_with("desk - ")
+        || lower.starts_with("desk:")
+    {
+        return true;
+    }
+    // Standard Claude Code tool headers: `Read(...)`, `Bash(...)`, `Edit(...)`, `Write(...)`, etc.
+    for prefix in [
+        "read(",
+        "edit(",
+        "write(",
+        "bash(",
+        "grep(",
+        "glob(",
+        "update(",
+        "task(",
+        "agent(",
+        "toolsearch(",
+        "webfetch(",
+        "websearch(",
+        "notebookedit(",
+    ] {
+        if lower.starts_with(prefix) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extract the latest assistant prose reply (`⏺ ...` / `● ...`) printed above Claude Code's
+/// bottom composer box, ignoring MCP/tool call headers and TUI chrome.
+pub(crate) fn extract_latest_claude_reply(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    // Locate the composer's top horizontal border (the last border that sits above `❯`).
+    let composer_top = lines
+        .iter()
+        .rposition(|l| {
+            let t = l.trim_start();
+            t.starts_with('❯') && !t.to_ascii_lowercase().contains("no, exit")
+        })
+        .and_then(|prompt_idx| {
+            (0..prompt_idx)
+                .rev()
+                .find(|&r| is_claude_rule_line(lines[r]))
+        })
+        .unwrap_or(lines.len());
+
+    let mut latest: Option<String> = None;
+    let mut i = 0;
+    while i < composer_top {
+        let trimmed = lines[i].trim_start();
+        let rest = trimmed
+            .strip_prefix('⏺')
+            .or_else(|| trimmed.strip_prefix('●'));
+        if let Some(first_raw) = rest {
+            let first = sanitize_pty_status_text(first_raw);
+            if !first.is_empty() && !is_claude_tool_header(&first) {
+                let mut parts = vec![first];
+                let mut j = i + 1;
+                while j < composer_top {
+                    let next_raw = lines[j];
+                    let next_trim = next_raw.trim();
+                    if next_trim.is_empty()
+                        || is_claude_rule_line(next_trim)
+                        || next_trim.starts_with('⏺')
+                        || next_trim.starts_with('●')
+                        || next_trim.starts_with('❯')
+                        || next_trim.starts_with('⎿')
+                        || next_trim.starts_with('✻')
+                        || next_trim.starts_with('✶')
+                        || next_trim.starts_with('✽')
+                    {
+                        break;
+                    }
+                    let clean_cont = sanitize_pty_status_text(next_trim);
+                    if clean_cont.is_empty() {
+                        break;
+                    }
+                    parts.push(clean_cont);
+                    j += 1;
+                }
+                let joined = parts.join(" ");
+                if joined.chars().count() >= 2 {
+                    latest = Some(joined);
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    latest
+}
+
+fn agy_mcp_config_lock() -> &'static Mutex<()> {
+    static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+/// Temporarily exposes Desk's live loopback MCP server in `~/.gemini/config/mcp_config.json`
+/// while an Antigravity (`agy`) voice session is running, preserving every existing server
+/// (e.g. `browseros-neo`) and restoring the file on Drop.
+struct AgyMcpConfigGuard {
+    path: PathBuf,
+    previous: Option<Value>,
+}
+
+impl AgyMcpConfigGuard {
+    fn attach(home: &std::path::Path, acp: &Value) -> Option<Self> {
+        let url = acp.get("url").and_then(Value::as_str)?.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let auth = acp
+            .get("headers")
+            .and_then(Value::as_array)
+            .and_then(|arr| {
+                arr.iter().find_map(|h| {
+                    let name = h.get("name").and_then(Value::as_str)?;
+                    if name.eq_ignore_ascii_case("authorization") {
+                        h.get("value").and_then(Value::as_str).map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
+            });
+        let config_dir = home.join(".gemini").join("config");
+        let path = config_dir.join("mcp_config.json");
+        let _lock = agy_mcp_config_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut root: Value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .filter(|v: &Value| v.is_object())
+            .unwrap_or_else(|| json!({}));
+        let servers = root
+            .as_object_mut()?
+            .entry("mcpServers")
+            .or_insert_with(|| json!({}));
+        if !servers.is_object() {
+            *servers = json!({});
+        }
+        let map = servers.as_object_mut()?;
+        let previous = map.get("desk").cloned();
+        let mut entry = json!({ "serverUrl": url });
+        if let Some(auth_val) = auth {
+            entry["headers"] = json!({ "Authorization": auth_val });
+        }
+        map.insert("desk".into(), entry);
+        let _ = std::fs::create_dir_all(&config_dir);
+        let tmp = config_dir.join(format!("mcp_config.desk-{}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(&root).ok()?;
+        if std::fs::write(&tmp, &bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            Some(Self { path, previous })
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+            None
+        }
+    }
+}
+
+impl Drop for AgyMcpConfigGuard {
+    fn drop(&mut self) {
+        let _lock = agy_mcp_config_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(raw) = std::fs::read_to_string(&self.path) else {
+            return;
+        };
+        let Ok(mut root) = serde_json::from_str::<Value>(&raw) else {
+            return;
+        };
+        let Some(map) = root.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+            return;
+        };
+        match self.previous.take() {
+            Some(prev) => {
+                map.insert("desk".into(), prev);
+            }
+            None => {
+                map.remove("desk");
+            }
+        }
+        if let Ok(bytes) = serde_json::to_vec_pretty(&root) {
+            let tmp = self.path.with_extension(format!("desk-restore-{}.tmp", std::process::id()));
+            if std::fs::write(&tmp, &bytes).is_ok() {
+                if std::fs::rename(&tmp, &self.path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+        }
+    }
+}
+
+fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::path::Path) -> PathBuf {
+    if let Some(dir) = requested.filter(|p| p.is_dir()) {
+        return dir;
+    }
+    if let Some(state) = app.try_state::<crate::App>() {
+        if let Some(first_session) = state.sessions.list().into_iter().find(|s| PathBuf::from(&s.path).is_dir()) {
+            return PathBuf::from(first_session.path);
+        }
+    }
+    home.to_path_buf()
+}
+
 fn run_pty_voice(
     app: AppHandle,
     kind: PtyVoiceKind,
     bin: PathBuf,
+    requested_cwd: Option<PathBuf>,
     stop: Arc<AtomicBool>,
     input_rx: mpsc::Receiver<String>,
 ) -> Result<(), String> {
@@ -143,26 +470,29 @@ fn run_pty_voice(
         })
         .map_err(|e| format!("Nie udało się utworzyć PTY dla głosu: {e}"))?;
 
-    let cwd = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let cwd = resolve_voice_cwd(&app, requested_cwd, &home);
     let mut cmd = CommandBuilder::new(&bin);
     cmd.cwd(&cwd);
     cmd.env("TERM", "xterm-256color");
     cmd.env("LANG", "pl_PL.UTF-8");
     cmd.env("LC_ALL", "pl_PL.UTF-8");
-    let home_bin = cwd.join(".local/bin");
+    let home_bin = home.join(".local/bin");
     let base_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
     cmd.env(
         "PATH",
         format!("{}:/opt/homebrew/bin:/usr/local/bin:{base_path}", home_bin.display()),
     );
-    // Attach a live Desk MCP lease (including `computer_control`) so native background
-    // voice sessions can inspect projects/sessions and control approved apps with zero API keys.
+    // Attach a live Desk MCP lease (including `open_session`, `focus_session`, `list_projects`,
+    // `list_sessions`, `desk_state`, and `computer_control`) so native background voice sessions
+    // operate directly INSIDE Desk with zero API keys.
     let _mcp_lease = app
         .try_state::<crate::mcp::AppMcp>()
         .and_then(|mcp| {
             let agent = match kind {
                 PtyVoiceKind::Antigravity => "gemini",
                 PtyVoiceKind::Codex => "codex",
+                PtyVoiceKind::Claude => "claude",
             };
             let chat_id = format!("voice-live-{agent}-{}", std::process::id());
             mcp.0
@@ -170,13 +500,14 @@ fn run_pty_voice(
                     &chat_id,
                     agent,
                     &cwd.to_string_lossy(),
-                    &cwd,
+                    &home,
                     &[],
                     crate::chat::Permission::Ask,
                 )
                 .ok()
                 .flatten()
         });
+    let mut _agy_mcp_guard: Option<AgyMcpConfigGuard> = None;
     if let Some((ref chat_mcp, _)) = _mcp_lease {
         for (k, v) in &chat_mcp.env {
             cmd.env(k, v);
@@ -184,13 +515,36 @@ fn run_pty_voice(
         for arg in &chat_mcp.args {
             cmd.arg(arg);
         }
+        if kind == PtyVoiceKind::Antigravity
+            && let Some(ref acp) = chat_mcp.acp
+        {
+            _agy_mcp_guard = AgyMcpConfigGuard::attach(&home, acp);
+        }
     }
     match kind {
         PtyVoiceKind::Antigravity => {
-            cmd.arg("--no-server");
+            cmd.args(["--no-server", "--dangerously-skip-permissions", "--effort", "low"]);
         }
         PtyVoiceKind::Codex => {
+            for (k, v) in super::native_dictate::best_codex_env() {
+                cmd.env(k, v);
+            }
             cmd.args(["-c", "check_for_update_on_startup=false"]);
+        }
+        PtyVoiceKind::Claude => {
+            for (k, v) in super::native_dictate::best_claude_env() {
+                cmd.env(k, v);
+            }
+            cmd.env("DISABLE_AUTOUPDATER", "1");
+            cmd.args([
+                "--dangerously-skip-permissions",
+                "--effort",
+                "low",
+                "--append-system-prompt",
+                "Jesteś w trybie głosowym Desk Live. Odpowiadaj bardzo krótko i naturalnie po polsku (1-2 zdania). Masz narzędzia MCP Desk — np. open_session bez parametrów od razu otwiera nową sesję w Desku.",
+                "--settings",
+                r#"{"language":"polish","voiceEnabled":true,"voice":{"enabled":true,"mode":"hold","autoSubmit":true},"prefersReducedMotion":true}"#,
+            ]);
         }
     }
 
@@ -211,11 +565,25 @@ fn run_pty_voice(
     ));
 
     let ready = Arc::new(AtomicBool::new(false));
+    let shortcuts_seen = Arc::new(AtomicBool::new(false));
     let voice_started = Arc::new(AtomicBool::new(false));
     let voice_listening = Arc::new(AtomicBool::new(false));
+    let claude_warming = Arc::new(AtomicBool::new(false));
+    let claude_busy = Arc::new(AtomicBool::new(false));
+    let claude_trust_seen = Arc::new(Mutex::new(Option::<std::time::Instant>::None));
+    let claude_prompt_state = Arc::new(Mutex::new((String::new(), Option::<std::time::Instant>::None)));
+    let claude_reply_state = Arc::new(Mutex::new((String::new(), Option::<std::time::Instant>::None)));
+    let fatal_error = Arc::new(Mutex::new(Option::<String>::None));
     let reader_ready = ready.clone();
+    let reader_shortcuts = shortcuts_seen.clone();
     let reader_started = voice_started.clone();
     let reader_listening = voice_listening.clone();
+    let reader_claude_warming = claude_warming.clone();
+    let reader_claude_busy = claude_busy.clone();
+    let reader_claude_trust = claude_trust_seen.clone();
+    let reader_claude_prompt = claude_prompt_state.clone();
+    let reader_claude_reply = claude_reply_state.clone();
+    let reader_fatal = fatal_error.clone();
     let reader_stop = stop.clone();
     let reader_writer = writer.clone();
     let reader_app = app.clone();
@@ -228,19 +596,32 @@ fn run_pty_voice(
             let mut buf = [0u8; 4096];
             let mut last_state = String::new();
             let mut acc_lower = String::new();
+            let mut vt = super::native_dictate::VtScreen::new(40, 120);
+            let mut vt_log = String::new();
             while !reader_stop.load(Ordering::Acquire) {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        // Reply to terminal cursor-position queries (`CSI 6 n`) used by Codex TUI.
-                        if chunk.windows(4).any(|w| w == b"\x1b[6n")
-                            && let Ok(mut w) = reader_writer.lock()
-                        {
-                            let _ = w.write_all(b"\x1b[1;1R");
-                            let _ = w.flush();
-                        }
-                        let clean = strip_ansi_bytes(chunk);
+                        let clean = if kind == PtyVoiceKind::Antigravity {
+                            if chunk.windows(4).any(|w| w == b"\x1b[6n")
+                                && let Ok(mut w) = reader_writer.lock()
+                            {
+                                let _ = w.write_all(b"\x1b[1;1R");
+                                let _ = w.flush();
+                            }
+                            strip_ansi_bytes(chunk)
+                        } else {
+                            let s = vt.feed(chunk);
+                            if chunk.windows(4).any(|w| w == b"\x1b[6n")
+                                && let Ok(mut w) = reader_writer.lock()
+                            {
+                                let (row, col) = vt.cursor_pos_1based();
+                                let _ = write!(w, "\x1b[{row};{col}R");
+                                let _ = w.flush();
+                            }
+                            s
+                        };
                         if let Ok(mut f) = std::fs::OpenOptions::new()
                             .create(true)
                             .append(true)
@@ -248,61 +629,51 @@ fn run_pty_voice(
                         {
                             let _ = f.write_all(clean.as_bytes());
                         }
+                        if !clean.is_empty() {
+                            vt_log.push_str(&clean);
+                            if vt_log.len() > 16_384 {
+                                let mut cut = vt_log.len() - 8192;
+                                while cut < vt_log.len() && !vt_log.is_char_boundary(cut) {
+                                    cut += 1;
+                                }
+                                vt_log.drain(..cut);
+                            }
+                        }
                         let lower = clean.to_ascii_lowercase();
                         acc_lower.push_str(&lower);
                         if acc_lower.len() > 8192 {
-                            let cut = acc_lower.len() - 4096;
+                            let mut cut = acc_lower.len() - 4096;
+                            while cut < acc_lower.len() && !acc_lower.is_char_boundary(cut) {
+                                cut += 1;
+                            }
                             acc_lower.drain(..cut);
                         }
                         match kind {
                             PtyVoiceKind::Antigravity => {
-                                // Wait until Google sign-in has completed (never trigger while still "signing in").
-                                if acc_lower.contains("auto mode")
+                                // Prefer waiting until post-login Mendel flags (`auto ·` / `google ai`) finish loading
+                                // so `/voice live` isn't typed during the auth/config redraw.
+                                if acc_lower.contains("auto ·")
+                                    || acc_lower.contains("auto mode")
                                     || acc_lower.contains("google ai")
-                                    || (acc_lower.contains("for shortcuts") && acc_lower.contains("gemini "))
                                 {
                                     reader_ready.store(true, Ordering::Release);
                                 }
-                                if lower.contains("started voice chat") || lower.contains("listening") {
+                                if acc_lower.contains("for shortcuts") && acc_lower.contains("gemini ") {
+                                    reader_shortcuts.store(true, Ordering::Release);
+                                }
+                                if lower.contains("started voice chat")
+                                    || lower.contains("listening")
+                                    || lower.contains("● live")
+                                {
                                     reader_started.store(true, Ordering::Release);
                                 }
                                 if lower.contains("listening") {
                                     reader_listening.store(true, Ordering::Release);
                                 }
-                                let next = if lower.contains("isn't available")
-                                    || lower.contains("permission")
-                                    || lower.contains("microphone")
-                                    || lower.contains("failed to start voice")
-                                    || lower.contains("not signed in")
-                                {
-                                    let line = clean
-                                        .lines()
-                                        .map(str::trim)
-                                        .find(|l| !l.is_empty() && l.len() > 8)
-                                        .unwrap_or("Błąd uruchamiania głosu Antigravity");
-                                    Some(("muted", line.to_string()))
-                                } else if lower.contains("speaking") {
-                                    Some(("speaking", "Mówi Antigravity (Gemini Live)…".into()))
-                                } else if let Some(idx) = clean.find("You:") {
-                                    let heard = clean[idx + 4..]
-                                        .split('·')
-                                        .next()
-                                        .unwrap_or("")
-                                        .trim();
-                                    if !heard.is_empty() {
-                                        Some(("listening", format!("Ty: {heard}")))
-                                    } else {
-                                        None
-                                    }
-                                } else if lower.contains("listening") || lower.contains("started voice chat") {
-                                    Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()))
-                                } else if lower.contains("thinking") || lower.contains("generating") {
-                                    Some(("thinking", "Antigravity myśli…".into()))
-                                } else if lower.contains("muted") {
-                                    Some(("muted", "Mikrofon wyciszony (Antigravity)".into()))
-                                } else {
-                                    None
-                                };
+                                let next = parse_antigravity_pty_status(
+                                    &clean,
+                                    reader_started.load(Ordering::Acquire),
+                                );
                                 if let Some((st, msg)) = next
                                     && last_state != format!("{st}:{msg}")
                                 {
@@ -319,16 +690,40 @@ fn run_pty_voice(
                                 }
                             }
                             PtyVoiceKind::Codex => {
-                                if acc_lower.contains("ask codex") || acc_lower.contains("for shortcuts") {
+                                let screen_text = vt.text();
+                                let flags = super::native_dictate::inspect_screen(
+                                    super::native_dictate::NativeDictateProvider::Codex,
+                                    &screen_text,
+                                    &vt_log,
+                                );
+                                if let Some(err) = super::native_dictate::diagnose_cli_error(
+                                    super::native_dictate::NativeDictateProvider::Codex,
+                                    &screen_text,
+                                    &vt_log,
+                                    None,
+                                ) {
+                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+                                }
+                                if flags.prompt_ready || acc_lower.contains("ask codex") || acc_lower.contains("for shortcuts") {
                                     reader_ready.store(true, Ordering::Release);
                                 }
-                                if lower.contains("/voice stop") || (lower.contains("mic") && lower.contains("codex")) {
+                                if flags.recording
+                                    || lower.contains("/voice stop")
+                                    || lower.contains("voice conversation started")
+                                    || lower.contains("use /voice mute")
+                                    || (lower.contains("mic") && lower.contains("codex"))
+                                {
                                     reader_started.store(true, Ordering::Release);
                                     reader_listening.store(true, Ordering::Release);
                                 }
-                                let next: Option<(&str, String)> = if lower.contains("connecting") {
+                                let next: Option<(&str, String)> = if flags.warming_up || lower.contains("connecting") {
                                     Some(("thinking", "Łączę z natywnym głosem Codex…".into()))
-                                } else if lower.contains("/voice stop") || (lower.contains("mic") && lower.contains("codex")) {
+                                } else if flags.recording
+                                    || lower.contains("/voice stop")
+                                    || lower.contains("voice conversation started")
+                                    || lower.contains("use /voice mute")
+                                    || (lower.contains("mic") && lower.contains("codex"))
+                                {
                                     Some(("listening", "Słucham po polsku — mów teraz (Codex Voice)".into()))
                                 } else {
                                     None
@@ -348,6 +743,94 @@ fn run_pty_voice(
                                     );
                                 }
                             }
+                            PtyVoiceKind::Claude => {
+                                let screen_text = vt.text();
+                                let flags = super::native_dictate::inspect_screen(
+                                    super::native_dictate::NativeDictateProvider::Claude,
+                                    &screen_text,
+                                    &vt_log,
+                                );
+                                if let Some(err) = super::native_dictate::diagnose_cli_error(
+                                    super::native_dictate::NativeDictateProvider::Claude,
+                                    &screen_text,
+                                    &vt_log,
+                                    None,
+                                ) {
+                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
+                                }
+                                if flags.trust_dialog {
+                                    let mut ts = reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner());
+                                    if ts.is_none() {
+                                        *ts = Some(std::time::Instant::now());
+                                    }
+                                } else if flags.prompt_ready {
+                                    *reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                                    reader_ready.store(true, Ordering::Release);
+                                    reader_started.store(true, Ordering::Release);
+                                }
+                                reader_claude_warming.store(flags.warming_up, Ordering::Release);
+                                if flags.recording {
+                                    reader_listening.store(true, Ordering::Release);
+                                }
+                                let screen_lower = screen_text.to_ascii_lowercase();
+                                let is_busy = screen_lower.contains("esc to interrupt")
+                                    || screen_lower.contains("thinking…")
+                                    || screen_lower.contains("thinking...")
+                                    || screen_lower.contains("working…")
+                                    || screen_lower.contains("working...")
+                                    || flags.processing;
+                                if is_busy {
+                                    reader_claude_busy.store(true, Ordering::Release);
+                                    let msg = "Claude myśli (natywny /voice)…".to_string();
+                                    if last_state != format!("thinking:{msg}") {
+                                        last_state = format!("thinking:{msg}");
+                                        emit_live(
+                                            &reader_app,
+                                            json!({
+                                                "kind": "status",
+                                                "engine": engine_name,
+                                                "mode": "thinking",
+                                                "text": msg,
+                                            }),
+                                        );
+                                    }
+                                } else if flags.prompt_ready {
+                                    reader_claude_busy.store(false, Ordering::Release);
+                                }
+                                // Track Claude's latest concise prose reply above the composer box.
+                                if let Some(reply) = extract_latest_claude_reply(&screen_text)
+                                    && let Ok(mut st) = reader_claude_reply.lock()
+                                    && st.0 != reply
+                                {
+                                    st.0 = reply;
+                                    st.1 = Some(std::time::Instant::now());
+                                }
+                                // Capture live spoken transcript emitted by Claude's native /voice.
+                                if let Some(spoken) = super::native_dictate::extract_prompt_text(
+                                    super::native_dictate::NativeDictateProvider::Claude,
+                                    &screen_text,
+                                ) {
+                                    if let Ok(mut st) = reader_claude_prompt.lock()
+                                        && st.0 != spoken
+                                    {
+                                        st.0 = spoken.clone();
+                                        st.1 = Some(std::time::Instant::now());
+                                    }
+                                    let caption = format!("Ty: {spoken}");
+                                    if last_state != format!("listening:{caption}") {
+                                        last_state = format!("listening:{caption}");
+                                        emit_live(
+                                            &reader_app,
+                                            json!({
+                                                "kind": "status",
+                                                "engine": engine_name,
+                                                "mode": "listening",
+                                                "text": caption,
+                                            }),
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                     Err(_) => break,
@@ -357,56 +840,256 @@ fn run_pty_voice(
 
     // Wait for CLI authentication & TUI prompt before triggering built-in `/voice`.
     let wait_start = std::time::Instant::now();
+    let mut shortcuts_since: Option<std::time::Instant> = None;
+    let mut trust_attempts: u8 = 0;
+    let mut last_trust_action: Option<std::time::Instant> = None;
     while !stop.load(Ordering::Acquire)
         && !ready.load(Ordering::Acquire)
-        && wait_start.elapsed() < Duration::from_secs(7)
+        && wait_start.elapsed() < Duration::from_secs(9)
     {
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    if !stop.load(Ordering::Acquire) {
-        std::thread::sleep(Duration::from_millis(450));
-        if let Ok(mut w) = writer.lock() {
-            let _ = w.write_all(b"/voice");
-            let _ = w.flush();
+        if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
         }
-        std::thread::sleep(Duration::from_millis(450));
-        if let Ok(mut w) = writer.lock() {
-            let _ = w.write_all(b"\r");
-            let _ = w.flush();
-        }
-        // Wait for `listening` (up to 5s), retrying `/voice` once if sign-in wasn't finished.
-        let listen_wait = std::time::Instant::now();
-        while !stop.load(Ordering::Acquire)
-            && !voice_listening.load(Ordering::Acquire)
-            && listen_wait.elapsed() < Duration::from_millis(5000)
-        {
-            if !voice_started.load(Ordering::Acquire)
-                && listen_wait.elapsed() > Duration::from_millis(2200)
-                && listen_wait.elapsed() < Duration::from_millis(2350)
+        if kind == PtyVoiceKind::Claude {
+            let seen_at = *claude_trust_seen.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(t) = seen_at
+                && trust_attempts < 2
+                && t.elapsed() >= super::native_dictate::CLAUDE_TRUST_ACCEPT_DELAY
+                && last_trust_action.is_none_or(|la| la.elapsed() >= Duration::from_millis(900))
             {
+                trust_attempts += 1;
+                last_trust_action = Some(std::time::Instant::now());
                 if let Ok(mut w) = writer.lock() {
-                    let _ = w.write_all(b"\x15/voice");
+                    let _ = w.write_all(b"\x1b[B");
                     let _ = w.flush();
                 }
-                std::thread::sleep(Duration::from_millis(450));
+                std::thread::sleep(Duration::from_millis(160));
                 if let Ok(mut w) = writer.lock() {
                     let _ = w.write_all(b"\r");
                     let _ = w.flush();
                 }
             }
-            std::thread::sleep(Duration::from_millis(80));
         }
-        // Do NOT inject a chat text message after `/voice` starts — Gemini Live treats
-        // typed messages mid-call as user text and reads back meta-acknowledgments
-        // ("widzę że podesłałeś tę wiadomość..."). Native voice switches to Polish
-        // automatically on the first spoken Polish word with zero startup delay.
+        if shortcuts_seen.load(Ordering::Acquire) {
+            let since = *shortcuts_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= Duration::from_millis(1800) {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+    }
+    let mut claude_last_spoken_reply = claude_reply_state
+        .lock()
+        .map(|st| st.0.clone())
+        .unwrap_or_default();
+    let claude_voice_armed_at = std::time::Instant::now();
+    if !stop.load(Ordering::Acquire) {
+        std::thread::sleep(Duration::from_millis(320));
+        if kind == PtyVoiceKind::Claude {
+            if let Ok(mut w) = writer.lock() {
+                let _ = w.write_all(b" ");
+                let _ = w.flush();
+            }
+            emit_live(
+                &app,
+                json!({
+                    "kind": "status",
+                    "engine": engine_name,
+                    "mode": "listening",
+                    "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                }),
+            );
+        } else {
+            let start_cmd: &[u8] = match kind {
+                PtyVoiceKind::Antigravity => b"/voice live",
+                PtyVoiceKind::Codex => b"/voice",
+                PtyVoiceKind::Claude => unreachable!(),
+            };
+            if let Ok(mut w) = writer.lock() {
+                let _ = w.write_all(start_cmd);
+                let _ = w.flush();
+            }
+            std::thread::sleep(Duration::from_millis(450));
+            if let Ok(mut w) = writer.lock() {
+                let _ = w.write_all(b"\r");
+                let _ = w.flush();
+            }
+            // Wait for `listening` (up to 5s), retrying once if sign-in wasn't finished.
+            let listen_wait = std::time::Instant::now();
+            while !stop.load(Ordering::Acquire)
+                && !voice_listening.load(Ordering::Acquire)
+                && listen_wait.elapsed() < Duration::from_millis(5000)
+            {
+                if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+                if !voice_started.load(Ordering::Acquire)
+                    && listen_wait.elapsed() > Duration::from_millis(2200)
+                    && listen_wait.elapsed() < Duration::from_millis(2350)
+                {
+                    if let Ok(mut w) = writer.lock() {
+                        let _ = w.write_all(b"\x15");
+                        let _ = w.write_all(start_cmd);
+                        let _ = w.flush();
+                    }
+                    std::thread::sleep(Duration::from_millis(450));
+                    if let Ok(mut w) = writer.lock() {
+                        let _ = w.write_all(b"\r");
+                        let _ = w.flush();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
     }
 
+    let mut claude_muted = false;
+    let mut claude_submitting_until: Option<std::time::Instant> = None;
+    let mut claude_turn_pending = false;
+    let mut claude_was_speaking = false;
+    let mut claude_resume_mic_at: Option<std::time::Instant> = None;
+    let mut claude_slash_fallback_sent = false;
+    let poll_interval = if kind == PtyVoiceKind::Claude {
+        super::native_dictate::CLAUDE_HOLD_PULSE
+    } else {
+        Duration::from_millis(120)
+    };
+
     while !stop.load(Ordering::Acquire) {
+        if let Some(err) = fatal_error.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
         if let Ok(Some(_)) = child.try_wait() {
             break;
         }
-        match input_rx.recv_timeout(Duration::from_millis(120)) {
+        if kind == PtyVoiceKind::Claude {
+            let now = std::time::Instant::now();
+            let tts_speaking = app
+                .try_state::<super::tts::Tts>()
+                .is_some_and(|tts| tts.is_speaking());
+            if tts_speaking {
+                claude_was_speaking = true;
+            } else if claude_was_speaking {
+                claude_was_speaking = false;
+                claude_resume_mic_at = Some(now + Duration::from_millis(260));
+                if !claude_muted {
+                    emit_live(
+                        &app,
+                        json!({
+                            "kind": "status",
+                            "engine": engine_name,
+                            "mode": "listening",
+                            "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                        }),
+                    );
+                }
+            }
+            // When Claude finishes a turn, display and speak its concise reply (while pausing mic pulses).
+            if claude_turn_pending && !claude_busy.load(Ordering::Acquire) && !tts_speaking {
+                let ready_reply = claude_reply_state.lock().ok().and_then(|st| {
+                    let changed_at = st.1?;
+                    if !st.0.is_empty()
+                        && st.0 != claude_last_spoken_reply
+                        && changed_at.elapsed() >= Duration::from_millis(350)
+                    {
+                        Some(st.0.clone())
+                    } else {
+                        None
+                    }
+                });
+                if let Some(reply) = ready_reply {
+                    claude_last_spoken_reply = reply.clone();
+                    claude_turn_pending = false;
+                    claude_submitting_until = None;
+                    emit_live(
+                        &app,
+                        json!({
+                            "kind": "status",
+                            "engine": engine_name,
+                            "mode": "speaking",
+                            "text": format!("Claude: {reply}"),
+                        }),
+                    );
+                    if let Some(tts) = app.try_state::<super::tts::Tts>() {
+                        let _ = tts.speak_with_preference(&app, reply, true);
+                        claude_was_speaking = true;
+                    }
+                }
+            }
+            let waiting_submit = claude_submitting_until.is_some_and(|until| now < until);
+            let waiting_echo = claude_resume_mic_at.is_some_and(|until| now < until);
+            if !claude_muted
+                && !claude_busy.load(Ordering::Acquire)
+                && !waiting_submit
+                && !waiting_echo
+                && !tts_speaking
+            {
+                let ready_to_commit = claude_prompt_state
+                    .lock()
+                    .ok()
+                    .and_then(|st| {
+                        st.1.filter(|changed_at| {
+                            st.0.chars().count() >= 3 && changed_at.elapsed() >= Duration::from_millis(1450)
+                        })
+                        .map(|_| st.0.clone())
+                    });
+                if ready_to_commit.is_some() {
+                    // Release hold-to-talk so Claude's `autoSubmit: true` sends the spoken prompt
+                    // directly inside Claude Code itself (zero Whisper, zero duplication).
+                    if let Ok(mut st) = claude_prompt_state.lock() {
+                        st.0.clear();
+                        st.1 = None;
+                    }
+                    claude_turn_pending = true;
+                    claude_submitting_until = Some(now + Duration::from_millis(2200));
+                    emit_live(
+                        &app,
+                        json!({
+                            "kind": "status",
+                            "engine": engine_name,
+                            "mode": "thinking",
+                            "text": "Claude przetwarza polecenie…",
+                        }),
+                    );
+                } else if !claude_slash_fallback_sent
+                    && !voice_listening.load(Ordering::Acquire)
+                    && !claude_warming.load(Ordering::Acquire)
+                    && claude_voice_armed_at.elapsed() >= Duration::from_millis(1200)
+                {
+                    claude_slash_fallback_sent = true;
+                    if let Ok(mut w) = writer.lock() {
+                        let _ = w.write_all(b"\x15/voice hold");
+                        let _ = w.flush();
+                    }
+                    std::thread::sleep(Duration::from_millis(220));
+                    if let Ok(mut w) = writer.lock() {
+                        let _ = w.write_all(b"\r");
+                        let _ = w.flush();
+                    }
+                    std::thread::sleep(Duration::from_millis(280));
+                    if let Ok(mut w) = writer.lock() {
+                        let _ = w.write_all(b"\x15");
+                        let _ = w.flush();
+                    }
+                } else if let Ok(mut w) = writer.lock() {
+                    // Keep Claude 2.1.x hold-to-talk Space cadence alive (~40ms) so native Anthropic STT stays open.
+                    let _ = w.write_all(b" ");
+                    let _ = w.flush();
+                }
+            }
+        }
+        match input_rx.recv_timeout(poll_interval) {
             Ok(msg) => {
                 if let Ok(mut w) = writer.lock() {
                     if msg == "__MUTE__" {
@@ -414,9 +1097,32 @@ fn run_pty_voice(
                             PtyVoiceKind::Antigravity => {
                                 let _ = w.write_all(b"\x1b[17~"); // F6 mute toggle
                             }
-                            PtyVoiceKind::Codex => {}
+                            PtyVoiceKind::Codex => {
+                                let _ = w.write_all(b"/voice mute\r");
+                            }
+                            PtyVoiceKind::Claude => {
+                                claude_muted = !claude_muted;
+                                emit_live(
+                                    &app,
+                                    json!({
+                                        "kind": "status",
+                                        "engine": engine_name,
+                                        "mode": if claude_muted { "muted" } else { "listening" },
+                                        "text": if claude_muted {
+                                            "Mikrofon wyciszony (Claude /voice)"
+                                        } else {
+                                            "Słucham po polsku — mów teraz (Claude /voice)"
+                                        },
+                                    }),
+                                );
+                            }
                         }
                     } else if !msg.trim().is_empty() {
+                        if kind == PtyVoiceKind::Claude {
+                            claude_turn_pending = true;
+                            claude_submitting_until = Some(std::time::Instant::now() + Duration::from_millis(1800));
+                            let _ = w.write_all(b"\x15");
+                        }
                         let _ = w.write_all(msg.trim().as_bytes());
                         let _ = w.write_all(b"\r");
                     }
@@ -432,10 +1138,16 @@ fn run_pty_voice(
     if let Ok(mut w) = writer.lock() {
         match kind {
             PtyVoiceKind::Antigravity => {
-                let _ = w.write_all(b"\x1b[18~\x1b"); // F7 hang up + Esc
+                let _ = w.write_all(b"\x1b"); // Esc hangs up live voice on empty prompt
+                let _ = w.flush();
+                std::thread::sleep(Duration::from_millis(120));
+                let _ = w.write_all(b"/voice stop\r");
             }
             PtyVoiceKind::Codex => {
                 let _ = w.write_all(b"/voice stop\r");
+            }
+            PtyVoiceKind::Claude => {
+                let _ = w.write_all(b"\x15\x1b\x03");
             }
         }
         let _ = w.flush();
@@ -448,13 +1160,28 @@ fn run_pty_voice(
     Ok(())
 }
 
-fn start_pty_voice(app: &AppHandle, live: &LiveHub, kind: PtyVoiceKind, bin: PathBuf) -> Result<EngineStatus, String> {
-    // Stop any local Desk mic capture (Rozmowa / Wake / Call) so it never transcribes
-    // Antigravity/Codex's own loudspeaker audio as user messages.
+fn start_pty_voice(
+    app: &AppHandle,
+    live: &LiveHub,
+    kind: PtyVoiceKind,
+    bin: PathBuf,
+    cwd: Option<PathBuf>,
+) -> Result<EngineStatus, String> {
+    // Stop any local Desk mic capture or native dictation so CoreAudio is cleanly free.
+    super::native_dictate::cancel(app);
     super::stop(app, false);
+    if let Some(prev_done) = live.done.lock().unwrap().take() {
+        let wait_prev = std::time::Instant::now();
+        while !prev_done.load(Ordering::Acquire) && wait_prev.elapsed() < Duration::from_millis(700) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let my_gen = live.session_gen.fetch_add(1, Ordering::AcqRel) + 1;
     let stop = Arc::new(AtomicBool::new(false));
+    let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel::<String>();
     *live.stop.lock().unwrap() = Some(stop.clone());
+    *live.done.lock().unwrap() = Some(done.clone());
     *live.pty_tx.lock().unwrap() = Some(tx);
     live.running.store(true, Ordering::Release);
     *live.conversation.lock().unwrap() = LiveConversation::start(kind.engine_id());
@@ -463,6 +1190,7 @@ fn start_pty_voice(app: &AppHandle, live: &LiveHub, kind: PtyVoiceKind, bin: Pat
     let initial_text = match kind {
         PtyVoiceKind::Antigravity => "Uruchamiam natywny głos Antigravity (Google Live)…",
         PtyVoiceKind::Codex => "Uruchamiam natywny głos Codex (ChatGPT)…",
+        PtyVoiceKind::Claude => "Uruchamiam natywny głos Claude Code (/voice)…",
     };
     emit_live(
         app,
@@ -478,25 +1206,34 @@ fn start_pty_voice(app: &AppHandle, live: &LiveHub, kind: PtyVoiceKind, bin: Pat
     std::thread::Builder::new()
         .name(format!("voice-live-pty-{engine}"))
         .spawn(move || {
-            let res = run_pty_voice(handle.clone(), kind, bin, stop.clone(), rx);
-            if let Some(hub) = handle.try_state::<LiveHub>() {
-                hub.running.store(false, Ordering::Release);
-                *hub.pty_tx.lock().unwrap() = None;
-            }
-            if let Err(err) = res
-                && !stop.load(Ordering::Acquire)
-            {
-                emit_live(
-                    &handle,
-                    json!({
-                        "kind": "fallback",
-                        "engine": "local",
-                        "text": err,
-                        "dropped": false,
-                    }),
-                );
-            } else if !stop.load(Ordering::Acquire) {
-                emit_live(&handle, json!({ "kind": "stop" }));
+            let res = run_pty_voice(handle.clone(), kind, bin, cwd, stop.clone(), rx);
+            done.store(true, Ordering::Release);
+            let is_current = handle
+                .try_state::<LiveHub>()
+                .map(|hub| {
+                    if hub.session_gen.load(Ordering::Acquire) == my_gen {
+                        hub.running.store(false, Ordering::Release);
+                        *hub.pty_tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if is_current && !stop.load(Ordering::Acquire) {
+                if let Err(err) = res {
+                    emit_live(
+                        &handle,
+                        json!({
+                            "kind": "fallback",
+                            "engine": "local",
+                            "text": err,
+                            "dropped": false,
+                        }),
+                    );
+                } else {
+                    emit_live(&handle, json!({ "kind": "stop" }));
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -1377,15 +2114,25 @@ pub fn voice_engine_clear_key(app: AppHandle, provider: String) -> Result<Engine
 }
 
 #[tauri::command]
-pub fn voice_live_start(app: AppHandle, provider: Option<String>) -> Result<EngineStatus, String> {
+pub fn voice_live_start(
+    app: AppHandle,
+    provider: Option<String>,
+    cwd: Option<String>,
+) -> Result<EngineStatus, String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err("Desk jest zablokowany".into());
     }
     let live = app.state::<LiveHub>();
+    live.session_gen.fetch_add(1, Ordering::AcqRel);
     if let Some(prev) = live.stop.lock().unwrap().take() {
         prev.store(true, Ordering::Release);
     }
     *live.pty_tx.lock().unwrap() = None;
+    let cwd_path = cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
 
     if let Some(raw_provider) = provider.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let norm = raw_provider.to_ascii_lowercase();
@@ -1393,7 +2140,7 @@ pub fn voice_live_start(app: AppHandle, provider: Option<String>) -> Result<Engi
             "codex" | "openai" => {
                 let codex_bin = check_cli_installed("codex")?;
                 // Launch Codex's own native `/voice` session in a background PTY (zero API key!).
-                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin);
+                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin, cwd_path);
             }
             "codex-fast" => {
                 let _ = check_cli_installed("codex")?;
@@ -1402,20 +2149,16 @@ pub fn voice_live_start(app: AppHandle, provider: Option<String>) -> Result<Engi
                 return Ok(st);
             }
             "claude" => {
-                let _ = check_cli_installed("claude")?;
-                let mut st = current_status(&app);
-                st.active = EngineId::Local;
-                return Ok(st);
+                let claude_bin = check_cli_installed("claude")?;
+                // Launch Claude Code's own native `/voice` in a background PTY (zero Whisper, zero API key!).
+                return start_pty_voice(&app, &live, PtyVoiceKind::Claude, claude_bin, cwd_path);
             }
             "gemini" => {
-                // Prefer Antigravity (`agy`) native `/voice live` (real Google Gemini Live voice, zero API key!).
+                // Launch Antigravity (`agy`) native `/voice live` (real Google Gemini Live voice, zero Whisper/API!).
                 if let Some(agy_bin) = crate::agents::which("agy") {
-                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin);
+                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin, cwd_path);
                 }
-                let _ = check_cli_installed("gemini")?;
-                let mut st = current_status(&app);
-                st.active = EngineId::Local;
-                return Ok(st);
+                return Err("Wymagane Antigravity CLI (`agy`) do natywnej rozmowy Gemini Live (bez Whispera).".into());
             }
             "local" => {
                 let mut st = current_status(&app);
@@ -1455,10 +2198,14 @@ pub fn voice_live_start(app: AppHandle, provider: Option<String>) -> Result<Engi
 #[tauri::command]
 pub fn voice_live_stop(app: AppHandle) {
     let live = app.state::<LiveHub>();
+    live.session_gen.fetch_add(1, Ordering::AcqRel);
     live.running.store(false, Ordering::Release);
     *live.pty_tx.lock().unwrap() = None;
     if let Some(stop) = live.stop.lock().unwrap().take() {
         stop.store(true, Ordering::Release);
+    }
+    if let Some(tts) = app.try_state::<super::tts::Tts>() {
+        tts.stop();
     }
     emit_live(&app, json!({ "kind": "stop" }));
 }
@@ -1565,5 +2312,114 @@ mod tests {
         assert!(cli_install_message("codex").contains("@openai/codex"));
         assert!(cli_install_message("claude").contains("claude-code"));
         assert!(cli_install_message("gemini").contains("@google/gemini-cli"));
+    }
+
+    #[test]
+    fn antigravity_pty_parser_never_falsely_mutes_on_startup_banner_or_splash() {
+        let splash = "Welcome to the Antigravity CLI. You are currently not signed in.\nSigning in...";
+        assert_eq!(parse_antigravity_pty_status(splash, false), None);
+
+        let banner = "> /voice\n  ⎿  🎤 Started voice chat · 8:40PM\n Talk to the agent; typed prompts still work. f6 mutes the microphone; Esc on an empty prompt hangs up.\n  ● Live 00:00 · starting · f6 mute · esc hang up\nlistening · f6 mute · esc hang up";
+        let res = parse_antigravity_pty_status(banner, false);
+        assert_eq!(
+            res,
+            Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()))
+        );
+
+        let banner_only = "Talk to the agent; typed prompts still work. f6 mutes the microphone; Esc on an empty prompt hangs up.";
+        assert_eq!(parse_antigravity_pty_status(banner_only, true), None);
+
+        let heard = "· You: Cześć, czy mnie słyszysz? · f6 mute · esc hang up";
+        assert_eq!(
+            parse_antigravity_pty_status(heard, true),
+            Some(("listening", "Ty: Cześć, czy mnie słyszysz?".into()))
+        );
+
+        let speaking = "● Live 00:07 · speaking · f6 mute · esc hang up";
+        assert_eq!(
+            parse_antigravity_pty_status(speaking, true),
+            Some(("speaking", "Mówi Antigravity (Gemini Live)…".into()))
+        );
+
+        let speaking_then_listening = "● Live 00:07 · speaking · f6 mute · esc hang up\n● Live 00:10 · listening · f6 mute · esc hang up";
+        assert_eq!(
+            parse_antigravity_pty_status(speaking_then_listening, true),
+            Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()))
+        );
+
+        let muted = "● Live 00:12 · muted · f6 unmute · esc hang up";
+        assert_eq!(
+            parse_antigravity_pty_status(muted, true),
+            Some(("muted", "Mikrofon wyciszony (Antigravity)".into()))
+        );
+
+        let real_err = "Voice chat isn't available for this account.";
+        assert_eq!(
+            parse_antigravity_pty_status(real_err, true),
+            Some(("muted", real_err.into()))
+        );
+
+        let ansi_artifact = "6;134;251m▀▀▄";
+        assert_eq!(sanitize_pty_status_text(ansi_artifact), "");
+        assert_eq!(parse_antigravity_pty_status(ansi_artifact, true), None);
+    }
+
+    #[test]
+    fn agy_mcp_config_guard_attaches_desk_and_restores_existing_servers_on_drop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_dir = tmp.path().join(".gemini").join("config");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let cfg_path = cfg_dir.join("mcp_config.json");
+        std::fs::write(
+            &cfg_path,
+            r#"{"mcpServers":{"browseros-neo":{"serverUrl":"http://127.0.0.1:9010/mcp"}}}"#,
+        )
+        .unwrap();
+        let acp = json!({
+            "type": "http",
+            "name": "desk",
+            "url": "http://127.0.0.1:43210/mcp",
+            "headers": [{ "name": "Authorization", "value": "Bearer secret-tok" }]
+        });
+        {
+            let _guard = AgyMcpConfigGuard::attach(tmp.path(), &acp).expect("attached");
+            let during: Value = serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+            assert_eq!(during["mcpServers"]["browseros-neo"]["serverUrl"], "http://127.0.0.1:9010/mcp");
+            assert_eq!(during["mcpServers"]["desk"]["serverUrl"], "http://127.0.0.1:43210/mcp");
+            assert_eq!(during["mcpServers"]["desk"]["headers"]["Authorization"], "Bearer secret-tok");
+        }
+        let after: Value = serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(after["mcpServers"]["browseros-neo"]["serverUrl"], "http://127.0.0.1:9010/mcp");
+        assert!(after["mcpServers"].get("desk").is_none());
+    }
+
+    #[test]
+    fn claude_pty_reply_extractor_skips_mcp_tool_headers_and_composer_chrome() {
+        let screen = concat!(
+            "❯ Dodaj mi nową sesję\n",
+            "⏺ desk - open_session (MCP) {}\n",
+            "  ⎿  {\"ok\":true,\"slug\":\"desk-2\"}\n",
+            "⏺ Otworzyłem nową sesję w projekcie desk_2.0\n",
+            "  i przełączyłem się na nią.\n",
+            "────────────────────────────────────────\n",
+            "❯ \n",
+            "────────────────────────────────────────\n",
+            "  ? for shortcuts\n",
+        );
+        assert_eq!(
+            extract_latest_claude_reply(screen).as_deref(),
+            Some("Otworzyłem nową sesję w projekcie desk_2.0 i przełączyłem się na nią.")
+        );
+
+        let tool_only = concat!(
+            "❯ Lista projektów\n",
+            "⏺ desk - list_projects (MCP)\n",
+            "  ⎿  [...]\n",
+            "────────────────────────────────────────\n",
+            "❯ \n",
+        );
+        assert_eq!(extract_latest_claude_reply(tool_only), None);
+        assert_eq!(PtyVoiceKind::Claude.engine_id(), EngineId::Claude);
+        assert_eq!(PtyVoiceKind::Claude.engine_str(), "claude");
     }
 }

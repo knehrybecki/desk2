@@ -175,7 +175,7 @@ function lensInput(live: LiveTerminal, data: string): void {
   if (live.lens.tracker.running) setLens(live, null);
 }
 
-const TERM_QUERY_REPLY = /^\x1b(?:\[[?>=]?[0-9;]*[cRnu~]|][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\))$/;
+const TERM_QUERY_REPLY = /^\x1b(?:\[[?>=]?[0-9;]*[cRnu~]|][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\)|P>\|[^\x1b]*\x1b\\)$/;
 
 function attachPty(live: LiveTerminal): void {
   if (!isTauriRuntime() || live.ptyId !== null || live.attaching || live.disposed) return;

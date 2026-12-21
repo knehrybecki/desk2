@@ -259,4 +259,5 @@ export function terminalTheme(t: Theme): ITheme {
 export function applyTerminalTheme(t: Theme, root: HTMLElement = document.documentElement): void {
   root.style.setProperty("--terminal-bg", t.bg);
   root.style.setProperty("--terminal-fg", t.fg);
+  root.dataset.termLight = t.light ? "true" : "false";
 }

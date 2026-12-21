@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-model-benchmarks-get"
+description = "Enables the model_benchmarks_get command without any pre-configured scope."
+commands.allow = ["model_benchmarks_get"]
+
+[[permission]]
+identifier = "deny-model-benchmarks-get"
+description = "Denies the model_benchmarks_get command without any pre-configured scope."
+commands.deny = ["model_benchmarks_get"]

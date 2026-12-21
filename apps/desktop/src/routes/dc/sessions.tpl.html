@@ -45,7 +45,7 @@
 <div class="se-item-row" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
 <button class="se-item" onClick="{{entry.pick}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
 <desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar>
-<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if></span></span>
+<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
 <span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
@@ -75,7 +75,7 @@
 <span class="se-state" data-status="{{tab.status}}" aria-label="{{tab.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{tab.icon}}"/></svg></span>
 <desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut">{{tab.title}}</span>
 </button>
-<button class="icon-btn" onClick="{{tab.close}}" aria-label="Zamknij {{tab.title}}" title="Zamknij kartę"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<button class="icon-btn" onClick="{{tab.close}}" aria-label="Zamknij i zakończ {{tab.title}}" title="Zamknij i zakończ sesję"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </sc-for>
 </div>
@@ -159,7 +159,7 @@
 <span class="proj-dot" style="background: {{frame.color}}"></span><span class="cut">{{frame.name}}</span>
 </button>
 </sc-if>
-<sc-if value="{{frame.hasBranch}}" hint-placeholder-val="{{true}}">
+<sc-if value="{{frame.showHeadBranch}}" hint-placeholder-val="{{false}}">
 <button class="branch" onClick="{{frame.branches}}" title="git switch · {{frame.branch}}" aria-label="Zmień gałąź {{frame.branch}}" aria-haspopup="menu" aria-expanded="{{frame.switching}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12m-3 3a3 3 0 1 1 6 0 3 3 0 1 1-6 0M15 6a3 3 0 1 1 6 0 3 3 0 1 1-6 0M18 9q0 7-9 9"/></svg><span class="cut">{{frame.branch}}</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 </sc-if>
 <span class="{{frame.badge}}"><span class="{{frame.dot}}"></span>{{frame.stateText}}</span>
@@ -170,7 +170,7 @@
 </sc-if>
 <button class="icon-btn" onClick="{{frame.maximize}}" aria-label="{{frame.maxText}}" title="{{frame.maxText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.maxIcon}}"/></svg></button>
 <button class="icon-btn" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" title="Więcej opcji" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
-<button class="icon-btn" onClick="{{frame.close}}" aria-label="Zamknij kafelek ⌘Q" title="Zamknij kafelek ⌘Q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<button class="icon-btn" onClick="{{frame.close}}" aria-label="Zamknij i zakończ sesję ⌘Q" title="Zamknij i zakończ sesję ⌘Q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </header>
 <sc-if value="{{frame.expanded}}" hint-placeholder-val="{{true}}">

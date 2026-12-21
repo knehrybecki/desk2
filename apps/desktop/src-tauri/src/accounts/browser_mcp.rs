@@ -372,6 +372,71 @@ pub(crate) fn install_fixture(support: &Path) {
     ).unwrap();
 }
 
+fn is_legacy_global_desk_browser_entry(name: &str, cfg: &Value) -> bool {
+    if name != NAME && !name.starts_with(PROFILE_PREFIX) {
+        return false;
+    }
+    cfg.get("args")
+        .and_then(Value::as_array)
+        .is_some_and(|args| {
+            args.iter()
+                .any(|a| a.as_str() == Some("--desk-browser-mcp"))
+        })
+}
+
+fn scrub_legacy_claude_json(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok(mut root) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(servers) = root.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let stale_keys: Vec<String> = servers
+        .iter()
+        .filter(|(k, v)| is_legacy_global_desk_browser_entry(k, v))
+        .map(|(k, _)| k.clone())
+        .collect();
+    if stale_keys.is_empty() {
+        return false;
+    }
+    for k in stale_keys {
+        servers.remove(&k);
+    }
+    if let Ok(pretty) = serde_json::to_string_pretty(&root) {
+        let _ = write_atomic(path, pretty.as_bytes());
+        return true;
+    }
+    false
+}
+
+/// Remove stale global `desk-browser` MCP entries left in `~/.claude.json` (and
+/// `~/.claude-*/.claude.json`) by older Desk builds. Desk now injects browser MCP
+/// only per-session via `--mcp-config`, and legacy global entries pointing at old
+/// Desk binaries can suspend interactive terminal `claude` sessions with `SIGTTIN`.
+pub(crate) fn cleanup_legacy_global_claude_entries(home: &Path) -> usize {
+    let mut cleaned = 0usize;
+    if scrub_legacy_claude_json(&home.join(".claude.json")) {
+        cleaned += 1;
+    }
+    if let Ok(entries) = std::fs::read_dir(home) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(".claude-"))
+                && scrub_legacy_claude_json(&p.join(".claude.json"))
+            {
+                cleaned += 1;
+            }
+        }
+    }
+    cleaned
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -491,5 +556,35 @@ mod tests {
         let next = session_specs(exe, false, &[p1]);
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].name, "desk-browser-brave-work");
+    }
+
+    #[test]
+    fn cleans_legacy_global_desk_browser_mcp_entries_from_claude_json() {
+        let t = tempfile::tempdir().unwrap();
+        let main_json = t.path().join(".claude.json");
+        fs::write(
+            &main_json,
+            serde_json::to_string_pretty(&json!({
+                "mcpServers": {
+                    "desk-browser": {
+                        "type": "stdio",
+                        "command": "/Applications/Desk 2.app/Contents/MacOS/desk",
+                        "args": ["--desk-browser-mcp"]
+                    },
+                    "mm-crm": {
+                        "type": "http",
+                        "url": "http://127.0.0.1:9010/mcp"
+                    }
+                },
+                "theme": "dark"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cleanup_legacy_global_claude_entries(t.path()), 1);
+        let after: Value = serde_json::from_str(&fs::read_to_string(&main_json).unwrap()).unwrap();
+        assert!(after["mcpServers"].get("desk-browser").is_none());
+        assert!(after["mcpServers"].get("mm-crm").is_some());
+        assert_eq!(after["theme"], "dark");
     }
 }

@@ -297,6 +297,31 @@ pub fn screen_type(app: AppHandle, text: String) -> Result<(), String> {
     }
 }
 
+/// Global dictation ("Quick Write / Dictate Anywhere"):
+/// - If Desk itself is frontmost, returns `Ok(false)` so the Desk webview inserts into the focused input.
+/// - If any other macOS app is frontmost (Safari, Chrome, Slack, Mail, VS Code, Terminal, Notes...),
+///   types the cleaned Unicode Polish text directly at the cursor and returns `Ok(true)`.
+#[tauri::command]
+pub fn screen_dictate_insert(app: AppHandle, text: String) -> Result<bool, String> {
+    unlocked(&app)?;
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if input::desk_is_frontmost() {
+            return Ok(false);
+        }
+        input::type_text(&text)?;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+        Ok(false)
+    }
+}
+
 #[tauri::command]
 pub fn screen_key(app: AppHandle, combo: String) -> Result<(), String> {
     unlocked(&app)?;

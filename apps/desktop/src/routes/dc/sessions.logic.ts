@@ -353,10 +353,10 @@ export class Component extends DCLogic {
     const slugs = s.sessions.filter((x) => x.projId === projId).map((x) => x.slug);
     slugs.forEach((slug) => this.props.actions.closeTile(slug));
     this.setState({ closedStack: [...s.closedStack, { projId, name: proj.name, slugs }], branchMenuId: null, moreMenuId: null });
-    this.notify(this.tr('Zamknięto kafelek. ⌘⇧T przywraca'), this.tr('Przywróć'), () => this.restoreTile());
+    this.notify(this.tr('Zakończono sesję {name}.', { name: proj.name }));
   }
 
-  /** Close one session, whether from the shortcut or the tab's ×. */
+  /** Close and terminate one session, whether from the shortcut or the tab's ×. */
   closeSession(sess) {
     const s = this.state;
     const proj = s.projects.find((p) => p.id === sess.projId);
@@ -365,7 +365,7 @@ export class Component extends DCLogic {
     this.props.actions.closeTile(sess.slug);
     const name = proj.name + ' · ' + sess.title;
     this.setState({ closedStack: [...s.closedStack, { projId: proj.id, name, slugs: [sess.slug] }], branchMenuId: null, moreMenuId: null });
-    this.notify(this.tr('Zamknięto kartę {name}. ⌘⇧T przywraca', { name: sess.title }), this.tr('Przywróć'), () => this.restoreTile());
+    this.notify(this.tr('Zakończono sesję {name}.', { name: sess.title }));
   }
 
   closeFocused() {
@@ -849,7 +849,7 @@ export class Component extends DCLogic {
 
   canChat(sess) {
     return !!sess && this.props.persistent !== false && !this.props.unavailable?.has(sess.slug)
-      && ['claude', 'codex', 'gemini', 'agy', 'antigravity'].includes(sess.agent);
+      && ['auto', 'claude', 'codex', 'gemini', 'agy', 'antigravity', 'opencode'].includes(sess.agent);
   }
 
   setSessionView(id, view) {
@@ -1006,6 +1006,7 @@ export class Component extends DCLogic {
         rename: () => {},
         branch: proj.branch,
         hasBranch: !!proj.branch,
+        showHeadBranch: false,
         branches: () => {},
         switching: false,
         badge: 'badge se-status',
@@ -1109,6 +1110,8 @@ export class Component extends DCLogic {
       rename: () => this.setState({ renamingId: proj.id, rename: proj.name, moreMenuId: null }),
       branch: proj.branch,
       hasBranch: !!proj.branch,
+      // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
+      showHeadBranch: !!proj.branch && !(panes.length === 1 && !!panes[0].chat),
       branches: () => {
         this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, moreMenuId: null }));
         this.props.actions.loadBranches(proj.path).then((list) => this.setState((prev) => ({ branchList: { ...prev.branchList, [proj.id]: list } }))).catch(() => {});
@@ -1242,6 +1245,8 @@ export class Component extends DCLogic {
                   model: en.model,
                   age: en.age,
                   hasAge: !!en.age,
+                  cacheCountdown: en.cacheCountdown || '',
+                  hasCacheTimer: !!en.cacheCountdown,
                   status: en.status,
                   stateText: tm.stateText,
                   icon: tm.icon,
@@ -1543,7 +1548,7 @@ export class Component extends DCLogic {
       detail: s.mode !== 'grid',
       full: s.mode === 'full',
       preview: s.mode === 'preview',
-      showMinis: s.mode === 'preview',
+      showMinis: s.mode === 'preview' && minis.length > 0,
       backGrid: () => this.setState({ mode: 'grid', split: false }),
       split: s.split,
       splitText: s.split ? 'Jedna sesja' : 'Druga sesja obok',

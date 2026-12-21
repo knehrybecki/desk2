@@ -1,7 +1,6 @@
-.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:8px 12px;border:1px solid var(--hairline);border-radius:12px;background:var(--elevated-2);font-size:12px}
-.pm-bar.pm-idle{margin:6px 16px 0;padding:0;border:0;background:transparent;align-items:flex-start}
-.pm-bar.pm-idle .pm-toggle{padding:3px 9px;font-size:11px;color:var(--fg-muted);border:1px solid var(--hairline);border-radius:999px;background:transparent}
-.pm-bar.pm-idle .pm-toggle:hover:not(:disabled){color:var(--fg);border-color:var(--hairline-strong);background:var(--elevated)}
+.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:10px 14px;border:1px solid var(--hairline-strong);border-radius:14px;background:var(--elevated);font-size:12px}
+.pm-bar.pm-composer-drawer{margin:0 0 6px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.pm-bar[data-state="active"]{border-color:color-mix(in oklab,var(--accent) 45%,var(--hairline-strong));background:color-mix(in oklab,var(--accent) 6%,var(--elevated))}
 .pm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .pm-grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pm-track{height:3px;border-radius:2px;background:var(--hairline);overflow:hidden}

@@ -27,6 +27,11 @@ export interface AgentTurn {
   at: number;
   endedAt: number | null;
   error: string | null;
+  /** Snapshot of the agent & model that actually produced this turn (never changes when user switches models later). */
+  agent?: string;
+  program?: string;
+  model?: string;
+  account?: string;
 }
 export type Turn = UserTurn | AgentTurn;
 

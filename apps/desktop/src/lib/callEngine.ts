@@ -75,6 +75,26 @@ export interface CallBackend {
 const IDLE_POLL_MS = 25;
 const IDLE_POLLS = 200;
 const ECHO_GUARD_WINDOW_MS = 5500;
+const VOICE_DEDUPE_WINDOW_MS = 8000;
+
+const WHISPER_NOISE_PATTERNS = [
+  "napisy stworzone przez",
+  "napisy przygotowane przez",
+  "tłumaczenie:",
+  "subskrybuj",
+  "dziękuję za uwagę",
+  "dzięki za oglądanie",
+  "thanks for watching",
+  "thank you for watching",
+  "amara.org",
+  "mbc 뉴스",
+];
+
+function isWhisperNoise(raw: string): boolean {
+  const clean = raw.trim().toLocaleLowerCase("pl").replace(/[.,!?;:…'"()[\]]+/g, "").trim();
+  if (clean.length < 2) return true;
+  return WHISPER_NOISE_PATTERNS.some((p) => clean.includes(p));
+}
 
 function normalizeSpeechWords(text: string): string[] {
   return text
@@ -114,6 +134,8 @@ export class CallEngine {
   private localInFlight = false;
   private lastSpokenText = "";
   private lastSpokenAt = 0;
+  private lastVoiceSentNorm = "";
+  private lastVoiceSentAt = 0;
   private pendingGreetingMic: { opts: VoiceStartOptions; timer: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(
@@ -397,6 +419,8 @@ export class CallEngine {
     this.localInFlight = false;
     this.lastSpokenText = "";
     this.lastSpokenAt = 0;
+    this.lastVoiceSentNorm = "";
+    this.lastVoiceSentAt = 0;
     this.dispatch({
       type: "start_live",
       call,
@@ -473,6 +497,8 @@ export class CallEngine {
     this.localInFlight = false;
     this.lastSpokenText = "";
     this.lastSpokenAt = 0;
+    this.lastVoiceSentNorm = "";
+    this.lastVoiceSentAt = 0;
     void this.backend.voiceSpeakStop().catch(() => {});
     this.micStop();
     this.dispatch({ type: "end", at: this.now() });
@@ -498,14 +524,20 @@ export class CallEngine {
     const chatId = this.state.chatId;
     if (!text || this.state.phase !== "active" || !chatId) return;
     if (fromVoice && !this.state.call?.sessionSlug) {
-      this.chat.flush();
-      // Never kill a turn that is still thinking/starting up on consecutive VAD chunks:
-      // queue the follow-up words so the agent actually finishes replying!
-      if (this.chat.isBusy(chatId) && !this.state.speaking) {
-        this.pendingVoiceLines.push(text);
-        this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+      if (isWhisperNoise(text)) return;
+      const norm = normalizeSpeechWords(text).join(" ");
+      const now = this.now();
+      if (norm && norm === this.lastVoiceSentNorm && now - this.lastVoiceSentAt < VOICE_DEDUPE_WINDOW_MS) {
         return;
       }
+      this.chat.flush();
+      // While the agent is actively executing a turn/tool call, drop stray room-noise VAD finals
+      // instead of queuing duplicate voice chunks into an infinite feedback loop.
+      if (this.chat.isBusy(chatId) && !this.state.speaking) {
+        return;
+      }
+      this.lastVoiceSentNorm = norm;
+      this.lastVoiceSentAt = now;
     }
     if (this.state.call?.agent === "local") {
       if (this.localInFlight) {

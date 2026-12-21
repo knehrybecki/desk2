@@ -55,7 +55,8 @@ describe("ACP composer rendering", () => {
     expect(logic.props.actions.configure).toHaveBeenCalledWith({ acpModel: catalog[1].id });
     const html = renderToStaticMarkup(createElement(QueryClientProvider,{client:new QueryClient()},renderTemplate(compile(template),vals,makeTr("en"))));
     expect(html).toContain('aria-label="Model Gemini Neon (Low)"');
-    expect(html).toContain("Gemini Neon (High)");
+    expect(html).toContain("Gemini Neon");
+    expect(html).toContain('aria-label="Wysiłek modelu"');
     expect(html).not.toContain('class="eff"');
     expect(html).not.toContain("Uprawnienia agenta");
   });

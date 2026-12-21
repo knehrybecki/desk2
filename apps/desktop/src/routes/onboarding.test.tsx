@@ -39,18 +39,19 @@ describe("first-run view and real rail progress", () => {
     data.state.permissionsReviewed = false;
     expect(rail(data)).toContain("6/7");
   });
-  it("renders core agents as tiles with status badges and hides extra catalog entries by default", () => {
+  it("renders only installed available agents as tiles and hides uninstalled entries", () => {
     const data = fresh();
     data.state.ownerName = "Zofia";
     data.agents.push(
       { id: "cursor", name: "Cursor", command: "cursor-agent", installed: false, installable: true, builtin: true, acp: false, installHint: "" },
-      { id: "devin", name: "Devin", command: "devin", installed: false, installable: false, builtin: false, acp: false, installHint: "" },
+      { id: "devin", name: "Devin", command: "devin", installed: true, installable: false, builtin: false, acp: false, installHint: "" },
     );
     const html = render(data);
     expect(html).toContain('class="onboard-agent-grid"');
     expect(html).toContain('class="badge badge--emerald"');
     expect(html).toContain('data-installed="true"');
-    expect(html).toContain('data-installed="false"');
+    expect(html).not.toContain('data-installed="false"');
+    expect(html).not.toContain("Cursor");
     expect(html).not.toContain("Devin");
     expect(html).toContain("(+1)");
     expect(html).not.toContain("fixture");

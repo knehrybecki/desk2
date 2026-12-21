@@ -99,6 +99,16 @@ export interface Layout {
   chatContrast?: number;
   columns?: number;
   permDefault?: "ask" | "edits" | "auto" | "yolo";
+  /** Per-agent permission mode overrides (absent = inherit `permDefault`). */
+  agentPerms?: Record<string, "ask" | "edits" | "auto" | "yolo">;
+  /** Agent CLI update behavior: "off" | "remind" | "auto". */
+  agentCliUpdates?: "off" | "remind" | "auto";
+  /** Show a 5-minute prompt cache countdown in the sidebar when Claude goes idle. */
+  promptCacheTimer?: boolean;
+  /** Dictation provider used everywhere: `"local" | "claude" | "antigravity" | "codex"`. */
+  dictationProvider?: string;
+  /** Automatically try the next eligible account when a usage limit is reached. */
+  autoSwitchAccounts?: boolean;
   computerUse?: boolean;
   computerAsk?: boolean;
   computerPause?: boolean;
@@ -1206,6 +1216,8 @@ export interface VoiceStartOptions {
   modelId?: string;
   wakeWord?: string;
   owner?: MicOwner;
+  /** Native subscription dictation provider (`"claude" | "antigravity" | "codex" | "local"`). */
+  provider?: string;
 }
 
 export interface VoiceLevelEvent {

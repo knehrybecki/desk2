@@ -11,6 +11,18 @@ use std::io::Read;
 use std::time::Duration;
 use tokio_websockets::{ClientBuilder, Message};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EmbedSessionSummary {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub browser_name: String,
+    pub running: bool,
+    pub port: u16,
+    pub tab_count: usize,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EmbedBrowserState {
@@ -21,6 +33,8 @@ pub(crate) struct EmbedBrowserState {
     pub window_mode: &'static str,
     pub mcp_ready: bool,
     pub issue: Option<String>,
+    pub active_profile_id: Option<String>,
+    pub sessions: Vec<EmbedSessionSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -219,6 +233,28 @@ pub(crate) fn list_tabs(port: u16) -> Result<Vec<EmbedTab>, String> {
         .into_iter()
         .map(|(tab, _)| tab)
         .collect())
+}
+
+/// Fast best-effort page tab count for session switcher badges (short timeout).
+pub(crate) fn quick_tab_count(port: u16) -> usize {
+    if port == 0 {
+        return 0;
+    }
+    let url = format!("http://127.0.0.1:{port}/json/list");
+    let agent = ureq::AgentBuilder::new()
+        .try_proxy_from_env(false)
+        .redirects(0)
+        .timeout(Duration::from_millis(350))
+        .build();
+    let Ok(resp) = agent.get(&url).call() else {
+        return 0;
+    };
+    let Ok(json) = serde_json::from_reader::<_, Value>(resp.into_reader().take(512 * 1024)) else {
+        return 0;
+    };
+    json.as_array()
+        .map(|arr| arr.iter().filter_map(|item| parse_tab_entry(port, item)).count())
+        .unwrap_or(0)
 }
 
 pub(crate) fn resolve_tab_ws(port: u16, tab_id: &str) -> Result<(EmbedTab, String), String> {

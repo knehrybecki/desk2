@@ -10,11 +10,19 @@ import "./persistent.css";
 const EMPTY: StartForm = { objective: "", rounds: "", minutes: "", errors: "", agents: "", verify: "" };
 
 /**
- * "Tryb wytrwały" of one chat: the switch with its objective and budgets, and the status bar while it runs.
- * Desk itself sends the next round after every finished turn; only a click here starts or resumes it, and
- * Esc or Pause stops it at once.
+ * "Tryb wytrwały" of one chat: cross-model add-on that sends continuation rounds until the agent
+ * finishes with evidence, stops for a decision, is paused, or exhausts its budget.
+ * Renders cleanly above the composer only when opened or actively running/paused/finished.
  */
-export function PersistentBar({ threadId }: { threadId: string }) {
+export function PersistentBar({
+  threadId,
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  threadId: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const trText = useTr();
   const tr = (text: string, vars?: Record<string, string | number>) => {
     const out = trText(text);
@@ -24,7 +32,12 @@ export function PersistentBar({ threadId }: { threadId: string }) {
   const { store, threads } = useChats();
   const thread = threads.find((t) => t.meta.id === threadId);
   const status: PersistentStatus = thread?.chat.persistent ?? { status: "idle" };
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = controlledOpen !== undefined ? controlledOpen : localOpen;
+  const setOpen = (next: boolean) => {
+    setLocalOpen(next);
+    onOpenChange?.(next);
+  };
   const [form, setForm] = useState<StartForm>(EMPTY);
   const [bad, setBad] = useState<keyof StartForm | null>(null);
   const [more, setMore] = useState({ rounds: "", minutes: "" });
@@ -82,40 +95,35 @@ export function PersistentBar({ threadId }: { threadId: string }) {
   };
 
   if (status.status === "idle") {
+    if (!open) return null;
     return (
-      <div className={`pm-bar${open ? "" : " pm-idle"}`} data-testid="persistent-bar">
+      <div className="pm-bar pm-composer-drawer" data-testid="persistent-bar">
         <div className="pm-row">
-          <button
-            type="button"
-            className="btn-ghost btn-sm pm-toggle"
-            aria-expanded={open}
-            disabled={readOnly || busy}
-            title={readOnly ? tr("Tryb wytrwały wymaga czatu z narzędziami (nie tylko do odczytu).") : tr("Desk sam wysyła kolejne rundy, aż agent skończy z dowodem albo wyczerpie się budżet.")}
-            onClick={() => setOpen(!open)}
-          >
-            ↻ {tr("Tryb wytrwały")}
-          </button>
-          {open && <span className="muted pm-grow">{tr("Desk sam wysyła kolejne rundy, aż agent skończy z dowodem albo wyczerpie się budżet.")}</span>}
+          <strong>↻ {tr("Tryb wytrwały")}</strong>
+          <span className="muted pm-grow">
+            {readOnly
+              ? tr("Wymaga trybu uprawnień z narzędziami (nie „Tylko odczyt”).")
+              : tr("Dodatek dla każdego modelu — Desk sam wysyła kolejne rundy do realizacji celu.")}
+          </span>
+          <button type="button" className="icon-btn" aria-label={tr("Zamknij")} onClick={() => setOpen(false)}>×</button>
         </div>
-        {open && (
-          <div className="pm-form">
-            <label className="wide">{tr("Cel")}
-              <textarea className="field" rows={2} aria-invalid={bad === "objective"} value={form.objective} onChange={(e) => setForm({ ...form, objective: e.target.value })} placeholder={tr("Konkretny stan końcowy i dowód, że jest osiągnięty")} />
-            </label>
-            <label>{tr("Maks. rund")}<input className="field" inputMode="numeric" aria-invalid={bad === "rounds"} placeholder="50" value={form.rounds} onChange={(e) => setForm({ ...form, rounds: e.target.value })} /></label>
-            <label>{tr("Termin (min)")}<input className="field" inputMode="numeric" aria-invalid={bad === "minutes"} placeholder="120" value={form.minutes} onChange={(e) => setForm({ ...form, minutes: e.target.value })} /></label>
-            <label>{tr("Błędy z rzędu")}<input className="field" inputMode="numeric" aria-invalid={bad === "errors"} placeholder="3" value={form.errors} onChange={(e) => setForm({ ...form, errors: e.target.value })} /></label>
-            <label>{tr("Pomocnicy (próby)")}<input className="field" inputMode="numeric" aria-invalid={bad === "agents"} placeholder="0" value={form.agents} onChange={(e) => setForm({ ...form, agents: e.target.value })} /></label>
-            <label className="wide">{tr("Polecenie weryfikujące (opcjonalnie, np. pnpm test)")}
-              <input className="field mono" value={form.verify} onChange={(e) => setForm({ ...form, verify: e.target.value })} placeholder="pnpm test" />
-            </label>
-            <div className="pm-row wide">
-              <span className="muted pm-note">{tr("Polecenie musi zwrócić 0. Desk wykrywa widoczne zmiany w śledzonych plikach weryfikacji. Jeśli się zmieniły, przejrzysz różnice i potwierdzisz wynik.")}</span>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(false)}>{tr("Anuluj")}</button>
-              <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={start}>{tr("Uruchom")}</button>
-            </div>
+        <div className="pm-form">
+          <label className="wide">{tr("Cel")}
+            <textarea className="field" rows={2} aria-invalid={bad === "objective"} value={form.objective} onChange={(e) => setForm({ ...form, objective: e.target.value })} placeholder={tr("Konkretny stan końcowy i dowód, że jest osiągnięty")} />
+          </label>
+          <label>{tr("Maks. rund")}<input className="field" inputMode="numeric" aria-invalid={bad === "rounds"} placeholder="50" value={form.rounds} onChange={(e) => setForm({ ...form, rounds: e.target.value })} /></label>
+          <label>{tr("Termin (min)")}<input className="field" inputMode="numeric" aria-invalid={bad === "minutes"} placeholder="120" value={form.minutes} onChange={(e) => setForm({ ...form, minutes: e.target.value })} /></label>
+          <label>{tr("Błędy z rzędu")}<input className="field" inputMode="numeric" aria-invalid={bad === "errors"} placeholder="3" value={form.errors} onChange={(e) => setForm({ ...form, errors: e.target.value })} /></label>
+          <label>{tr("Pomocnicy (próby)")}<input className="field" inputMode="numeric" aria-invalid={bad === "agents"} placeholder="0" value={form.agents} onChange={(e) => setForm({ ...form, agents: e.target.value })} /></label>
+          <label className="wide">{tr("Polecenie weryfikujące (opcjonalnie, np. pnpm test)")}
+            <input className="field mono" value={form.verify} onChange={(e) => setForm({ ...form, verify: e.target.value })} placeholder="pnpm test" />
+          </label>
+          <div className="pm-row wide">
+            <span className="muted pm-note">{tr("Polecenie musi zwrócić 0. Desk wykrywa zmiany w plikach weryfikacji i prosi o potwierdzenie.")}</span>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(false)}>{tr("Anuluj")}</button>
+            <button type="button" className="btn-primary btn-sm" disabled={busy || readOnly} onClick={start}>{tr("Uruchom")}</button>
           </div>
-        )}
+        </div>
       </div>
     );
   }
@@ -125,7 +133,7 @@ export function PersistentBar({ threadId }: { threadId: string }) {
   const confirm = () => void run(async () => apply(await api.persistentConfirmFinish(threadId, review?.id)));
   const budget = budgetReason(status.reason);
   return (
-    <div className="pm-bar" data-testid="persistent-bar" data-state={status.status}>
+    <div className="pm-bar pm-composer-drawer" data-testid="persistent-bar" data-state={status.status}>
       <div className="pm-row">
         <strong>↻ {tr("Tryb wytrwały")}</strong>
         <span className="muted">{tr(({ active: "działa", paused: "wstrzymany", done: "zakończony", stopped: "zatrzymany", idle: "" } as const)[status.status])}</span>

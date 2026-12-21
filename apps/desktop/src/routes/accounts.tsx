@@ -50,6 +50,10 @@ export function AccountsView() {
       await refresh();
     },
     reveal: (dir: string) => void api.revealPath(dir).catch(() => {}),
+    setAutoSwitch: async (enabled: boolean) => {
+      await desk.updateLayout({ autoSwitchAccounts: enabled });
+    },
+    refresh,
     /** Creates the account, then runs the returned login command in a new terminal tile. */
     startLogin: async (agent: AccountAgent, name: string) => {
       const added = await api.accountAdd(agent, name);
@@ -65,6 +69,6 @@ export function AccountsView() {
       <button aria-pressed={!apiTab} onClick={() => setApiTab(false)}>Konta CLI</button>
       <button aria-pressed={apiTab} onClick={() => setApiTab(true)}>Boty API i czaty</button>
     </nav>
-    {apiTab ? <div className="accounts-api-content"><ApiBotsPanel /></div> : <DcView template={template} logic={Component} props={{ rows, history, historyError: !!historyError, actions, toast, tr }} tr={tr} />}
+    {apiTab ? <div className="accounts-api-content"><ApiBotsPanel /></div> : <DcView template={template} logic={Component} props={{ rows, history, historyError: !!historyError, autoSwitch: !!desk.layout?.autoSwitchAccounts, actions, toast, tr }} tr={tr} />}
   </div>;
 }

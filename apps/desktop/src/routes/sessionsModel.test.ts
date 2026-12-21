@@ -6,6 +6,7 @@ import {
   ageText,
   answerFrameApproval,
   buildSesModel,
+  claudeCacheCountdown,
   frameApproval,
   pickPreviewFile,
   pickRoleNodeId,
@@ -297,6 +298,14 @@ describe("tab status", () => {
     expect(status([], { a: prog("waiting") })).toBe("waiting");
     expect(status([], { a: prog("finished") })).toBe("finished");
     expect(status([], { a: prog("error") })).toBe("error");
+  });
+  it("computes the 5-minute Claude prompt cache countdown only when enabled and idle", () => {
+    const now = 1_000_000;
+    expect(claudeCacheCountdown(false, "claude", "idle", now - 30_000, now)).toBe("");
+    expect(claudeCacheCountdown(true, "codex", "idle", now - 30_000, now)).toBe("");
+    expect(claudeCacheCountdown(true, "claude", "working", now - 30_000, now)).toBe("");
+    expect(claudeCacheCountdown(true, "claude", "idle", now - 30_000, now)).toBe("4:30");
+    expect(claudeCacheCountdown(true, "claude", "idle", now - 301_000, now)).toBe("");
   });
   it("a hook that works or waits wins over a stale program report, idle hook does not hide an error", () => {
     expect(status([state("a", "waiting", 1)], { a: prog("working") })).toBe("waiting");

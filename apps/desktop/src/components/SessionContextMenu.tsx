@@ -1,9 +1,38 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  AppWindow,
+  Bell,
+  BellOff,
+  Bot as BotIcon,
+  CheckCheck,
+  CheckCircle2,
+  ChevronRight,
+  Circle,
+  CircleDot,
+  Code2,
+  Copy,
+  Eye,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Hash,
+  Mail,
+  Moon,
+  Pencil,
+  Pin,
+  PinOff,
+  Play,
+  Tag,
+  Terminal,
+  Trash2,
+  X,
+} from "lucide-react";
 import type { Bot, Layout } from "@desk2/protocol";
 import { PROJECT_COLORS } from "@/lib/projectView";
 import {
-  CONTEXT_STATUSES,
   contextMenuItems,
   type ContextMenuItem,
   type ContextTarget,
@@ -75,12 +104,122 @@ function itemLabel(id: string, submenu: string | undefined, layout: Layout, bots
     ?? id;
 }
 
+function ItemIcon({ id, submenu }: { id: string; submenu?: string }) {
+  const key = submenu ?? id;
+  const props = { size: 14, strokeWidth: 1.8, className: "se-ctx-ico", "aria-hidden": true as const };
+  switch (key) {
+    case "sleep": return <Moon {...props} />;
+    case "wake": return <Play {...props} />;
+    case "unread": return <Mail {...props} />;
+    case "read": return <CheckCheck {...props} />;
+    case "mute": return <BellOff {...props} />;
+    case "unmute": return <Bell {...props} />;
+    case "remove": return <Trash2 {...props} />;
+    case "edit": return <Pencil {...props} />;
+    case "pin": return <Pin {...props} />;
+    case "unpin": return <PinOff {...props} />;
+    case "status": return <Tag {...props} />;
+    case "todo": return <Circle {...props} />;
+    case "doing": return <CircleDot {...props} />;
+    case "review": return <Eye {...props} />;
+    case "done": return <CheckCircle2 {...props} />;
+    case "clearStatus": return <X {...props} />;
+    case "handToBot": return <BotIcon {...props} />;
+    case "newWindow": return <AppWindow {...props} />;
+    case "openIn": return <ExternalLink {...props} />;
+    case "openFinder": return <FolderOpen {...props} />;
+    case "openEditor": return <Code2 {...props} />;
+    case "openTerminal": return <Terminal {...props} />;
+    case "copy": return <Copy {...props} />;
+    case "copyPath": return <Folder {...props} />;
+    case "copyBranch": return <GitBranch {...props} />;
+    case "copySessionId": return <Hash {...props} />;
+    case "group": return <Folder {...props} />;
+    case "groupNew": return <FolderPlus {...props} />;
+    case "groupRemove": return <X {...props} />;
+    default: return <Folder {...props} />;
+  }
+}
+
+/** Moves destructive `remove` to the very bottom after a divider for clear macOS/Orca ergonomics. */
+function organizeForDisplay(items: ContextMenuItem[]): ContextMenuItem[] {
+  let removeItem: ContextMenuItem | null = null;
+  const out: ContextMenuItem[] = [];
+  for (const item of items) {
+    if (item.kind === "action" && item.id === "remove") {
+      removeItem = item;
+      continue;
+    }
+    if (item.kind === "separator" && (out.length === 0 || out[out.length - 1]?.kind === "separator")) {
+      continue;
+    }
+    out.push(item);
+  }
+  while (out.length && out[out.length - 1]?.kind === "separator") out.pop();
+  if (removeItem) {
+    if (out.length) out.push({ kind: "separator" });
+    out.push(removeItem);
+  }
+  return out;
+}
+
 function clamp(x: number, y: number, width: number, height: number): { left: number; top: number } {
-  const pad = 8;
+  const pad = 10;
   return {
     left: Math.max(pad, Math.min(x, window.innerWidth - width - pad)),
     top: Math.max(pad, Math.min(y, window.innerHeight - height - pad)),
   };
+}
+
+function SubmenuPopover({
+  anchorEl,
+  items,
+  layout,
+  bots,
+  t,
+  labelledBy,
+  onAction,
+}: {
+  anchorEl: HTMLElement | null;
+  items: ContextMenuItem[];
+  layout: Layout;
+  bots: Bot[];
+  t: TFn;
+  labelledBy: string;
+  onAction: (id: string) => void;
+}) {
+  const popRef = useRef<HTMLDivElement>(null);
+  const [flipLeft, setFlipLeft] = useState(false);
+  const [shiftY, setShiftY] = useState(0);
+
+  useLayoutEffect(() => {
+    const anchor = anchorEl?.getBoundingClientRect();
+    const pop = popRef.current?.getBoundingClientRect();
+    if (!anchor || !pop) return;
+    setFlipLeft(anchor.right + pop.width + 12 > window.innerWidth);
+    const overflowBottom = anchor.top + pop.height + 10 - window.innerHeight;
+    setShiftY(overflowBottom > 0 ? -Math.min(overflowBottom, anchor.top - 10) : 0);
+  }, [anchorEl, items.length]);
+
+  return (
+    <div
+      ref={popRef}
+      className="se-ctx-sub-pop"
+      data-side={flipLeft ? "left" : "right"}
+      style={shiftY ? { top: shiftY } : undefined}
+    >
+      <MenuList
+        items={items}
+        layout={layout}
+        bots={bots}
+        t={t}
+        labelledBy={labelledBy}
+        onAction={onAction}
+        autoFocus={false}
+        isSubmenu
+      />
+    </div>
+  );
 }
 
 function MenuList({
@@ -91,6 +230,8 @@ function MenuList({
   labelledBy,
   onAction,
   autoFocus,
+  header,
+  isSubmenu = false,
 }: {
   items: ContextMenuItem[];
   layout: Layout;
@@ -99,11 +240,16 @@ function MenuList({
   labelledBy: string;
   onAction: (id: string) => void;
   autoFocus: boolean;
+  header?: { name: string; meta?: string | null };
+  isSubmenu?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
+  const [subAnchor, setSubAnchor] = useState<HTMLElement | null>(null);
 
-  const buttons = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>(":scope > button") ?? [])];
+  const buttons = () => [
+    ...(ref.current?.querySelectorAll<HTMLButtonElement>(":scope > button, :scope > .se-ctx-sub > button") ?? []),
+  ];
 
   useEffect(() => {
     if (!autoFocus) return;
@@ -123,7 +269,7 @@ function MenuList({
       ref={ref}
       role="menu"
       aria-labelledby={labelledBy}
-      className="menu se-ctx-menu"
+      className={`se-ctx-menu${isSubmenu ? " is-sub" : ""}`}
       onKeyDown={(event) => {
         if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
         else if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
@@ -135,54 +281,68 @@ function MenuList({
           if (submenu) {
             event.preventDefault();
             setOpenSub(submenu);
+            setSubAnchor(current);
             queueMicrotask(() => {
-              ref.current?.querySelector<HTMLButtonElement>(`[data-submenu="${submenu}"]`)
-                ?.parentElement?.querySelector<HTMLButtonElement>(".menu button")
-                ?.focus();
+              current.parentElement?.querySelector<HTMLButtonElement>(".se-ctx-sub-pop button")?.focus();
             });
           }
-        } else if (event.key === "ArrowLeft" && openSub) {
+        } else if ((event.key === "ArrowLeft" || event.key === "Escape") && openSub) {
           event.preventDefault();
           event.stopPropagation();
           const trigger = ref.current?.querySelector<HTMLButtonElement>(`[data-submenu="${openSub}"]`);
           setOpenSub(null);
-          trigger?.focus();
-        } else if (event.key === "Escape" && openSub) {
-          event.preventDefault();
-          event.stopPropagation();
-          const trigger = ref.current?.querySelector<HTMLButtonElement>(`[data-submenu="${openSub}"]`);
-          setOpenSub(null);
+          setSubAnchor(null);
           trigger?.focus();
         }
       }}
     >
+      {header && (
+        <div className="se-ctx-head">
+          <span className="se-ctx-head-name">{header.name}</span>
+          {header.meta && <span className="se-ctx-head-meta">{header.meta}</span>}
+        </div>
+      )}
       {items.map((item, index) => {
-        if (item.kind === "separator") return <div key={`sep-${index}`} className="sep" role="separator" />;
+        if (item.kind === "separator") return <div key={`sep-${index}`} className="se-ctx-sep" role="separator" />;
         if (item.kind === "submenu") {
           const open = openSub === item.submenu;
           return (
-            <div key={item.submenu} className="se-ctx-sub">
+            <div
+              key={item.submenu}
+              className="se-ctx-sub"
+              onMouseEnter={(e) => {
+                setOpenSub(item.submenu);
+                setSubAnchor(e.currentTarget);
+              }}
+              onMouseLeave={() => {
+                setOpenSub((cur) => (cur === item.submenu ? null : cur));
+              }}
+            >
               <button
                 type="button"
                 role="menuitem"
+                className={`se-ctx-item${open ? " is-open" : ""}`}
                 aria-haspopup="menu"
                 aria-expanded={open}
                 data-submenu={item.submenu}
-                onMouseEnter={() => setOpenSub(item.submenu)}
-                onClick={() => setOpenSub(item.submenu)}
+                onClick={(e) => {
+                  setOpenSub((cur) => (cur === item.submenu ? null : item.submenu));
+                  setSubAnchor(e.currentTarget.parentElement);
+                }}
               >
-                <span>{itemLabel(item.submenu, item.submenu, layout, bots, t)}</span>
-                <span aria-hidden="true">›</span>
+                <ItemIcon id={item.submenu} submenu={item.submenu} />
+                <span className="se-ctx-label">{itemLabel(item.submenu, item.submenu, layout, bots, t)}</span>
+                <ChevronRight size={13} strokeWidth={2} className="se-ctx-chev" aria-hidden="true" />
               </button>
               {open && (
-                <MenuList
+                <SubmenuPopover
+                  anchorEl={subAnchor}
                   items={item.children}
                   layout={layout}
                   bots={bots}
                   t={t}
                   labelledBy={labelledBy}
                   onAction={onAction}
-                  autoFocus={false}
                 />
               )}
             </div>
@@ -193,11 +353,12 @@ function MenuList({
             key={item.id}
             type="button"
             role="menuitem"
-            className={item.id === "remove" ? "danger" : undefined}
+            className={`se-ctx-item${item.id === "remove" ? " is-danger" : ""}`}
             onMouseEnter={() => setOpenSub(null)}
             onClick={() => onAction(item.id)}
           >
-            {itemLabel(item.id, undefined, layout, bots, t)}
+            <ItemIcon id={item.id} />
+            <span className="se-ctx-label">{itemLabel(item.id, undefined, layout, bots, t)}</span>
           </button>
         );
       })}
@@ -208,13 +369,13 @@ function MenuList({
 export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }: Props) {
   const labelId = useId();
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: 0, top: 0 });
+  const [pos, setPos] = useState({ left: -9999, top: -9999 });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!menu) return;
     const node = box.current;
-    const width = node?.offsetWidth ?? 240;
-    const height = node?.offsetHeight ?? 320;
+    const width = node?.offsetWidth || 236;
+    const height = node?.offsetHeight || 360;
     setPos(clamp(menu.x, menu.y, width, height));
     if (!menu.fromKeyboard) node?.focus();
   }, [menu]);
@@ -240,7 +401,7 @@ export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }:
   }, [menu, onClose]);
 
   if (!menu) return null;
-  const items = contextMenuItems(menu.target, layout, bots);
+  const items = organizeForDisplay(contextMenuItems(menu.target, layout, bots));
 
   return createPortal(
     <div
@@ -252,7 +413,7 @@ export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }:
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        box.current?.querySelector<HTMLButtonElement>(".menu button")?.focus();
+        box.current?.querySelector<HTMLButtonElement>(".se-ctx-item")?.focus();
       }}
     >
       <span id={labelId} className="sr-only">{t("ctx.menu")}</span>
@@ -263,6 +424,7 @@ export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }:
         t={t}
         labelledBy={labelId}
         autoFocus={menu.fromKeyboard}
+        header={{ name: menu.target.name, meta: menu.target.branch ?? null }}
         onAction={(id) => onAction(id, menu.target)}
       />
     </div>,
