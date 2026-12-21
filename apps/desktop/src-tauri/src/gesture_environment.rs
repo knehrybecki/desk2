@@ -9,9 +9,22 @@ const SESSION: u8 = 4;
 const SCREEN_LOCK: u8 = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     sleeping: bool,
     revision: u64,
+    camera_allowed: bool,
+}
+
+fn camera_allowed_in_process() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        crate::env::running_inside_app_bundle()
+    }
+    #[cfg(any(not(target_os = "macos"), test))]
+    {
+        true
+    }
 }
 
 #[derive(Default)]
@@ -20,14 +33,14 @@ pub struct Environment(Mutex<(u8, u64)>);
 impl Environment {
     fn snapshot(&self) -> Snapshot {
         let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        Snapshot { sleeping: state.0 != 0, revision: state.1 }
+        Snapshot { sleeping: state.0 != 0, revision: state.1, camera_allowed: camera_allowed_in_process() }
     }
 
     fn update(&self, flag: u8, paused: bool) -> Snapshot {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if paused { state.0 |= flag; } else { state.0 &= !flag; }
         state.1 = state.1.wrapping_add(1);
-        Snapshot { sleeping: state.0 != 0, revision: state.1 }
+        Snapshot { sleeping: state.0 != 0, revision: state.1, camera_allowed: camera_allowed_in_process() }
     }
 }
 
@@ -56,12 +69,27 @@ pub fn open_camera_settings() -> Result<(), String> {
 
 pub fn camera_permission(label: &str, url: Option<&url::Url>) -> tauri::webview::PermissionResponse {
     use tauri::webview::PermissionResponse;
+    #[cfg(all(target_os = "macos", not(test)))]
+    if !crate::env::running_inside_app_bundle() {
+        eprintln!("camera: skipping WebKit TCC camera request outside .app bundle (dev mode)");
+        return PermissionResponse::Deny;
+    }
     let local = url.is_some_and(|url| {
         (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
             || (url.scheme() == "http" && url.host_str() == Some("tauri.localhost"))
             || (cfg!(debug_assertions) && url.scheme() == "http" && url.host_str() == Some("localhost") && url.port() == Some(1420))
     });
-    if label == "main" && local { PermissionResponse::Default } else { PermissionResponse::Deny }
+    if label == "main" && local {
+        #[cfg(all(debug_assertions, not(test)))]
+        {
+            return PermissionResponse::Allow;
+        }
+        #[cfg(not(all(debug_assertions, not(test))))]
+        {
+            return PermissionResponse::Default;
+        }
+    }
+    PermissionResponse::Deny
 }
 
 pub fn install(app: &AppHandle) {

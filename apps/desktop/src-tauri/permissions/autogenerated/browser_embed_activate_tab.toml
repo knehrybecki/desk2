@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-embed-activate-tab"
+description = "Enables the browser_embed_activate_tab command without any pre-configured scope."
+commands.allow = ["browser_embed_activate_tab"]
+
+[[permission]]
+identifier = "deny-browser-embed-activate-tab"
+description = "Denies the browser_embed_activate_tab command without any pre-configured scope."
+commands.deny = ["browser_embed_activate_tab"]

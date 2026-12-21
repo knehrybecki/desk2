@@ -1075,6 +1075,25 @@ export interface PrCheck {
   completedAt: string | null;
 }
 
+export interface GhWorkflow {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+}
+
+export interface GhWorkflowRun {
+  databaseId: number;
+  workflowName: string;
+  displayTitle: string;
+  status: string;
+  conclusion: string | null;
+  headBranch: string;
+  event: string;
+  url: string;
+  createdAt: string;
+}
+
 // ── Desk 2.0: Servers & SSH inventory (apps/desktop/src-tauri/src/servers.rs) ─
 
 export type ServerTag = "prod" | "staging" | "dev";
@@ -1154,7 +1173,7 @@ export interface VoiceModelStatus {
 }
 
 export interface VoiceEngineStatus {
-  engine: "reverb" | "system" | "unavailable";
+  engine: "reverb" | "piper-pl" | "system" | "unavailable";
   reason: "helper_missing" | "weights_missing" | "start_failed" | "unsupported_platform" | null;
 }
 
@@ -1173,10 +1192,11 @@ export interface VoiceLiveEngineStatus {
 }
 
 export interface VoiceLiveEvent {
-  kind: "start" | "stop" | "reply" | "fallback";
+  kind: "start" | "stop" | "reply" | "user" | "fallback";
   engine?: VoiceEngineId | string;
   choice?: VoiceEngineChoice | string;
   text?: string;
+  done?: boolean;
   dropped?: boolean;
   history?: string[];
 }

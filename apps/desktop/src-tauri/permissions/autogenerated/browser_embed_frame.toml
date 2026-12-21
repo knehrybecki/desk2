@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-embed-frame"
+description = "Enables the browser_embed_frame command without any pre-configured scope."
+commands.allow = ["browser_embed_frame"]
+
+[[permission]]
+identifier = "deny-browser-embed-frame"
+description = "Denies the browser_embed_frame command without any pre-configured scope."
+commands.deny = ["browser_embed_frame"]

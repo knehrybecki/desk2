@@ -10,7 +10,7 @@ import { apiBotsSnapshot, profileAgents } from "./apiBotsApi";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { AUTOMATIONS_RUN_EVENT, type BotRun, type BotSpec, type RemoteDevice } from "@desk2/protocol";
-import { botView, isJob, jobView, specOf } from "./automationsModel";
+import { botView, isJob, isPersonalBot, jobView, specOf } from "./automationsModel";
 import { totalMcpReads } from "./mcpModel";
 import { Component } from "./dc/automations.logic";
 import { AutomationChannelsPanel } from "./automationChannels";
@@ -61,8 +61,10 @@ export function AutomationsView({ page = "jobs" }: { page?: "jobs" | "bots" }) {
     const runs = runQueries[i]?.data ?? [];
     if (runQueries[i]?.error) runErrors[bot.id] = String(runQueries[i].error);
     if (runs.some((r) => r.status === "running")) running.add(bot.id);
-    if (isJob(bot)) jobs.push(jobView(bot, runs, now, tr));
-    // A bot stays in its own workspace when its trigger changes, including Manual.
+    // Keep personal chat bots strictly in Boty — never duplicate them into Automatyzacje.
+    if (!isPersonalBot(bot)) {
+      if (isJob(bot) || page === "jobs") jobs.push(jobView(bot, runs, now, tr));
+    }
     botTab.push(botView(bot, runs, now, tr));
   }
 

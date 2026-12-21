@@ -89,8 +89,19 @@
 </div>
 <footer class="content composer-wrap">
  <sc-if value="{{quotaNotice}}"><div class="muted" role="status">{{quotaNotice}}</div></sc-if>
- <div class="composer">
+ <div class="composer" data-live-state="{{liveState}}">
   <sc-if value="{{hasAttachments}}"><div class="row wrap"><sc-for list="{{attachments}}" as="a"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-for></div></sc-if>
+  <sc-if value="{{liveActive}}">
+    <div class="live-inline-bar" role="status" aria-live="polite">
+      <span class="live-inline-orb" data-state="{{liveState}}" aria-hidden="true"></span>
+      <span class="live-inline-label">{{liveStatusLabel}}</span>
+      <sc-if value="{{liveHasError}}"><span class="live-inline-err">{{liveError}}</span></sc-if>
+      <span class="grow"></span>
+      <button type="button" class="live-inline-btn" onClick="{{toggleLiveMute}}" aria-pressed="{{liveMuted}}" title="Wycisz / włącz mikrofon">{{liveMuteLabel}}</button>
+      <button type="button" class="live-inline-btn" onClick="{{expandLiveCall}}" title="Pełny ekran Live">⤢</button>
+      <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
+    </div>
+  </sc-if>
   <sc-if value="{{listening}}"><div class="row" role="status"><span class="thinking">Słucham…</span><span class="typing"><i></i><i></i><i></i></span></div></sc-if>
   <textarea aria-label="Treść wiadomości" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" placeholder="{{promptHint}}"></textarea>
   <div class="ctools">
@@ -137,16 +148,35 @@
     <span class="grow"></span>
     <sc-if value="{{canConfigureModel}}">
     <div data-popup="true" style="position:relative">
-      <button class="model-pick" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar>{{model}} <sc-if value="{{canConfigureEffort}}"><span class="eff">{{effortName}}</span></sc-if><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button class="model-pick" data-effort-tier="{{effortTier}}" aria-expanded="{{showModels}}" onClick="{{modelMenu}}" aria-label="{{modelLabel}}" title="{{routeReason}}"><desk-avatar id="{{agent}}" size="xs"></desk-avatar><span class="model-pick-name">{{model}}</span><sc-if value="{{canConfigureEffort}}"><span class="eff" data-tier="{{effortTier}}">{{effortName}}</span></sc-if><svg class="model-pick-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <sc-if value="{{showModels}}">
-        <div class="menu glass" style="right:0; bottom:48px"><sc-slot value="{{picker}}"/></div>
-
+        <div class="menu glass model-menu-pop" style="right:0; bottom:48px"><sc-slot value="{{picker}}"/></div>
       </sc-if>
     </div>
     </sc-if>
-    <sc-if value="{{mirrored}}"><span class="mono muted" style="font-size:11px; margin-right:6px">{{mirrorNote}}</span></sc-if>
-    <span class="ctx" role="img" aria-label="{{ctxTitle}}" title="{{ctxTitle}}"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8" fill="none" style="stroke: var(--hairline-strong)" stroke-width="2.5"/><circle cx="11" cy="11" r="8" fill="none" style="stroke: {{ctxColor}}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{{ctxDash}}" transform="rotate(-90 11 11)"/></svg></span>
+    <div data-popup="true" style="position:relative">
+      <button type="button" class="ctool ctx" aria-expanded="{{showCtx}}" onClick="{{ctxMenu}}" aria-label="{{ctxTitle}}" title="{{ctxTitle}}"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8" fill="none" style="stroke: var(--hairline-strong)" stroke-width="2.5"/><circle cx="11" cy="11" r="8" fill="none" style="stroke: {{ctxColor}}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{{ctxDash}}" transform="rotate(-90 11 11)"/></svg></button>
+      <sc-if value="{{showCtx}}">
+        <div class="menu glass ctx-pop" role="dialog" aria-label="Okno kontekstu">
+          <div class="between">
+            <span class="ui-strong">Okno kontekstu</span>
+            <span class="mono" style="color: {{ctxColor}}; font-weight: 600">{{ctxPct}}%</span>
+          </div>
+          <div class="ctx-bar"><i style="width: {{ctxPctWidth}}; background: {{ctxColor}}"></i></div>
+          <div class="ctx-stats">
+            <div class="between"><span class="muted">Użyto</span><span class="mono">{{ctxUsed}} / {{ctxLimit}}</span></div>
+            <div class="between"><span class="muted">Pozostało</span><span class="mono">{{ctxRemaining}}</span></div>
+            <div class="between"><span class="muted">Wejście · Wyjście</span><span class="mono">{{ctxIn}} · {{ctxOut}}</span></div>
+            <sc-if value="{{ctxHasCost}}"><div class="between"><span class="muted">Koszt sesji</span><span class="mono">{{ctxCost}}</span></div></sc-if>
+          </div>
+          <button type="button" class="btn-ghost btn-sm ctx-compact-btn" disabled="{{ctxCompactDisabled}}" onClick="{{ctxCompact}}">Skondensuj kontekst (/compact)</button>
+        </div>
+      </sc-if>
+    </div>
     <button class="ctool" onClick="{{dictate}}" aria-pressed="{{listening}}" title="Dyktuj" aria-label="Dyktuj"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
+    <sc-if value="{{hasLiveCall}}">
+      <button type="button" class="ctool live-call-btn" onClick="{{liveCall}}" aria-pressed="{{liveActive}}" title="Rozmowa głosowa na żywo" aria-label="Rozmowa na żywo"><span class="live-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button>
+    </sc-if>
     <button class="btn-round send" onClick="{{send}}" disabled="{{disabled}}" aria-label="{{sendLabel}}" title="{{sendLabel}}"><sc-if value="{{idle}}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></sc-if><sc-if value="{{working}}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></sc-if></button>
   </div>
  </div>
@@ -170,6 +200,7 @@
     </sc-if>
   </div>
   <sc-if value="{{inProject}}"><span class="meta-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg> {{branch}}</span></sc-if>
+  <sc-if value="{{mirrored}}"><span class="meta-btn mirror-meta" title="{{mirrorNote}}"><span class="dot dot--emerald" aria-hidden="true"></span>{{mirrorNote}}</span></sc-if>
   <span class="grow"></span>
   <span class="subtle extra" style="font-size:12px">Enter wysyła · Shift+Enter nowa linia</span>
  </div>

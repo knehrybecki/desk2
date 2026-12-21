@@ -1,8 +1,27 @@
 //! Local wake gating. Ambient transcripts never leave the recognition worker.
 use std::time::Duration;
 
-const COMMAND_WINDOW_MS: u64 = 5_000;
+const COMMAND_WINDOW_MS: u64 = 7_000;
 const DEFAULT_PHRASE: &str = "hej desk";
+/// Common Parakeet v3 Polish/English ASR variants for "hej desk".
+const DEFAULT_VARIANTS: &[&str] = &[
+    "hejdesk",
+    "hey desk",
+    "heydesk",
+    "hej desku",
+    "hej deska",
+    "hej dysk",
+    "hey desku",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum WakeOutcome {
+    None,
+    /// Wake phrase heard by itself — Desk should acknowledge ("Słucham?") and listen.
+    Armed,
+    /// Wake phrase + command (or follow-up utterance while armed).
+    Command(String),
+}
 
 pub(super) fn phrase(raw: Option<&str>) -> Result<String, String> {
     let value = raw.unwrap_or(DEFAULT_PHRASE).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
@@ -24,23 +43,40 @@ impl WakeGate {
     pub fn new(phrase: String) -> Self { Self { phrase, armed_until_ms: None } }
     pub fn phrase(&self) -> &str { &self.phrase }
 
-    /// Only finals enter here. A wake-only utterance arms one following VAD segment for five seconds.
-    pub fn accept(&mut self, text: &str, elapsed: Duration) -> Option<String> {
+    /// Only finals enter here. A wake-only utterance arms one following VAD segment.
+    pub fn accept_outcome(&mut self, text: &str, elapsed: Duration) -> WakeOutcome {
         let now = elapsed.as_millis().min(u64::MAX as u128) as u64;
         let addressed = strip_phrase(text, &self.phrase).or_else(|| {
-            // The local recognizer sometimes joins the default words into one token.
-            if self.phrase == DEFAULT_PHRASE { strip_phrase(text, "hejdesk") } else { None }
+            if self.phrase == DEFAULT_PHRASE {
+                DEFAULT_VARIANTS
+                    .iter()
+                    .find_map(|variant| strip_phrase(text, variant))
+            } else {
+                None
+            }
         });
         if let Some(command) = addressed {
             if command.chars().any(char::is_alphanumeric) {
                 self.armed_until_ms = None;
-                return Some(command.to_string());
+                return WakeOutcome::Command(command.to_string());
             }
             self.armed_until_ms = Some(now.saturating_add(COMMAND_WINDOW_MS));
-            return None;
+            return WakeOutcome::Armed;
         }
         let armed = self.armed_until_ms.take().is_some_and(|until| now <= until);
-        (armed && text.chars().any(char::is_alphanumeric)).then(|| text.trim().to_string())
+        if armed && text.chars().any(char::is_alphanumeric) {
+            WakeOutcome::Command(text.trim().to_string())
+        } else {
+            WakeOutcome::None
+        }
+    }
+
+    #[cfg(test)]
+    pub fn accept(&mut self, text: &str, elapsed: Duration) -> Option<String> {
+        match self.accept_outcome(text, elapsed) {
+            WakeOutcome::Command(cmd) => Some(cmd),
+            WakeOutcome::Armed | WakeOutcome::None => None,
+        }
     }
 
     pub fn reset(&mut self) { self.armed_until_ms = None; }
@@ -90,10 +126,12 @@ mod tests {
         assert_eq!(gate.accept("otwórz konta", Duration::from_secs(5)), Some("otwórz konta".into()));
         assert_eq!(gate.accept("otwórz pliki", Duration::from_secs(5)), None);
         assert_eq!(gate.accept("Hej desk!", Duration::from_secs(6)), None);
-        assert_eq!(gate.accept("otwórz konta", Duration::from_millis(11_001)), None);
-        gate.accept("hej desk", Duration::from_secs(12));
+        assert_eq!(gate.accept("otwórz konta", Duration::from_millis(13_001)), None);
+        gate.accept("hej desk", Duration::from_secs(14));
         gate.reset();
-        assert_eq!(gate.accept("kawa", Duration::from_secs(13)), None);
+        assert_eq!(gate.accept("kawa", Duration::from_secs(15)), None);
+        assert_eq!(gate.accept_outcome("Hey desk!", Duration::from_secs(16)), WakeOutcome::Armed);
+        assert_eq!(gate.accept("Hej desku, co słychać?", Duration::from_secs(17)), Some("co słychać?".into()));
     }
 
     #[test]

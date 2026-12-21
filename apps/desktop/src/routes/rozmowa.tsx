@@ -30,13 +30,13 @@ export function ConversationsView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads: all } = useChats();
-  const { projects, sessions, layout, updateLayout } = useDesk();
+  const { projects, sessions, layout, updateLayout, home } = useDesk();
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf).map((p) => ({ path: p.path, name: p.name })), [projects]);
   const [project, setProject] = useState("");
   const [activeId, setActiveId] = useState("");
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
-  const threads = useMemo(() => all.filter((t) => !t.meta.tile), [all]);
+  const threads = useMemo(() => all.filter((t) => !t.meta.tile && !t.meta.id.startsWith("bot:")), [all]);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
 
   useEffect(() => {
@@ -66,7 +66,7 @@ export function ConversationsView() {
 
   const defaultPerm = layout?.permDefault === "yolo" ? "yolo" : "ask";
   const newChat = () => {
-    const id = store.create({ cwd: cleanDir || "/tmp/desk-chat", projectPath: null, projectName: "", perm: defaultPerm });
+    const id = store.create({ cwd: cleanDir || home || "/", projectPath: null, projectName: "", perm: defaultPerm });
     setActiveId(id);
   };
   const newTempChat = () => {

@@ -12,8 +12,18 @@ describe("Auto and the real status bar", () => {
   });
   it("does not invent empty status readings or treat an available update as downloaded", () => {
     expect(statusSegments({ usage: [], active: 0, coffee: "off", ports: [], servers: 0, containers: 0, downloaded: null })).toEqual([]);
-    expect(statusSegments({ usage: [{ agent: "agy", windows: [{ label: "5h", usedPercent: 70, resetsAt: 999 }] }], active: 2, coffee: "awake", ports: [3000], servers: 1, containers: 3, downloaded: "2.1.0" }).map(s => s.id))
-      .toEqual(["usage-agy", "coffee", "active", "ports", "servers", "docker", "update"]);
+    const segs = statusSegments({
+      usage: [
+        { agent: "claude", windows: [{ label: "5h", usedPercent: 30, resetsAt: 0 }, { label: "7d", usedPercent: 45, resetsAt: 0 }] },
+        { agent: "claude", windows: [{ label: "5h", usedPercent: 82, resetsAt: 1735000000 }] },
+        { agent: "agy", windows: [{ label: "5h", usedPercent: 70, resetsAt: 999 }] },
+      ],
+      active: 2, coffee: "awake", ports: [3000], servers: 1, containers: 3, downloaded: "2.1.0",
+    });
+    expect(segs.map(s => s.id)).toEqual(["usage-claude", "usage-agy", "coffee", "active", "ports", "servers", "docker", "update"]);
+    expect(segs[0]).toMatchObject({ agent: "claude", maxPercent: 82, text: "82%" });
+    expect(segs[0].title).toContain("claude #1");
+    expect(segs[0].title).toContain("claude #2");
   });
   it("rejects malformed or option-like routing rules", () => {
     expect(() => validateRoutingRules(JSON.stringify([{ agent: "claude", model: "--bad" }]))).toThrow();

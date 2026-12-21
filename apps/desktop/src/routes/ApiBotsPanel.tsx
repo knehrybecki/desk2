@@ -76,8 +76,10 @@ export function ApiBotsPanel() {
       <strong>{p.name} · {p.provider} / {p.model}</strong>
       <p>{p.enabled ? "Włączony" : "Wyłączony"} · {used(p.credentialId).toFixed(2)} / {p.budgetUsd.toFixed(2)} USD (UTC, {month})</p>
       {budgetAlerts(used(p.credentialId), p.budgetUsd).map(n => <p role="status" key={n}>Budżet API: osiągnięto {n}%.</p>)}
-      <button disabled={busy} onClick={() => { setDraft(p); setEditing(p); setFallbackFrom(p.fallbackFrom ?? ""); setConsent(false); }}>Edytuj</button>
-      <button disabled={busy} onClick={() => void action(() => apiBotCommand("api_bots_save", { profile: { ...p, enabled: !p.enabled }, consent: true }))}>{p.enabled ? "Wyłącz" : "Włącz"}</button>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button disabled={busy} onClick={() => { setDraft(p); setEditing(p); setFallbackFrom(p.fallbackFrom ?? ""); setConsent(false); }}>Edytuj</button>
+        <button disabled={busy} onClick={() => void action(() => apiBotCommand("api_bots_save", { profile: { ...p, enabled: !p.enabled }, consent: true }))}>{p.enabled ? "Wyłącz" : "Włącz"}</button>
+      </div>
     </article>)}
     <details><summary>Historia kosztów i rezerwacji</summary>
       {(data?.costs ?? []).slice(-50).reverse().map(c => <p key={c.id}>{new Date(c.startedMs).toLocaleString("pl-PL")} · {c.profileId} · {c.status} · {(c.chargedMicro / 1e6).toFixed(5)} USD · rezerwacja {(c.reservedMicro / 1e6).toFixed(5)} USD</p>)}
@@ -107,11 +109,15 @@ export function ApiBotsPanel() {
     </fieldset>
     {data?.tickets.filter(t => t.status === "pending" || t.status === "opened").map(t => <article key={t.id} className="api-bots-card">
       <strong>{t.provider} · zgłoszenie {t.id}</strong><pre>{t.prompt}</pre>
-      <button disabled={busy} onClick={() => void action(async () => { const url = await apiBotCommand<string>("api_bots_web_open", { id: t.id }); await api.openExternal(url); })}>Otwórz widoczny czat</button>
-      <button disabled={busy} onClick={() => void action(() => writeText(t.prompt))}>Kopiuj polecenie</button>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button disabled={busy} onClick={() => void action(async () => { const url = await apiBotCommand<string>("api_bots_web_open", { id: t.id }); await api.openExternal(url); })}>Otwórz widoczny czat</button>
+        <button disabled={busy} onClick={() => void action(() => writeText(t.prompt))}>Kopiuj polecenie</button>
+      </div>
       <label>Odpowiedź do tej sesji MCP<textarea value={answers[t.id] ?? ""} onChange={e => setAnswers(a => ({ ...a, [t.id]: e.target.value }))} /></label>
-      <button disabled={busy || !answers[t.id]?.trim()} onClick={() => void action(() => apiBotCommand("api_bots_web_complete", { id: t.id, response: answers[t.id], cancel: false }))}>Przekaż odpowiedź</button>
-      <button disabled={busy} onClick={() => void action(() => apiBotCommand("api_bots_web_complete", { id: t.id, response: "", cancel: true }))}>Anuluj</button>
+      <div className="row wrap" style={{ gap: 8 }}>
+        <button disabled={busy || !answers[t.id]?.trim()} onClick={() => void action(() => apiBotCommand("api_bots_web_complete", { id: t.id, response: answers[t.id], cancel: false }))}>Przekaż odpowiedź</button>
+        <button disabled={busy} onClick={() => void action(() => apiBotCommand("api_bots_web_complete", { id: t.id, response: "", cancel: true }))}>Anuluj</button>
+      </div>
     </article>)}
   </section>;
 }

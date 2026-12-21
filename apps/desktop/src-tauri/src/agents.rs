@@ -273,7 +273,7 @@ fn script(
             claude_args(command)
         )
     } else if command.trim().is_empty() {
-        return format!("exec {shell} -l");
+        return format!("exec {shell} -li");
     } else {
         resolve_command(command, which)
     };

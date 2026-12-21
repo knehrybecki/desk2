@@ -27,6 +27,7 @@ interface LiveTerminal {
   fit: FitAddon;
   surface: TerminalSurface;
   ptyId: number | null;
+  attaching: boolean;
   keys: KeyMap | undefined;
   host: HTMLElement | null;
   observer: ResizeObserver | null;
@@ -174,8 +175,11 @@ function lensInput(live: LiveTerminal, data: string): void {
   if (live.lens.tracker.running) setLens(live, null);
 }
 
+const TERM_QUERY_REPLY = /^\x1b(?:\[[?>=]?[0-9;]*[cRnu~]|][0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\))$/;
+
 function attachPty(live: LiveTerminal): void {
-  if (!isTauriRuntime() || live.ptyId !== null || live.disposed) return;
+  if (!isTauriRuntime() || live.ptyId !== null || live.attaching || live.disposed) return;
+  live.attaching = true;
   const ch = new Channel<ArrayBuffer>();
   ch.onmessage = (buf) => {
     if (live.disposed) return;
@@ -186,6 +190,7 @@ function attachPty(live: LiveTerminal): void {
   void api
     .ptyAttach(live.slug, Math.max(live.term.cols, 40), Math.max(live.term.rows, 12), ch)
     .then((id) => {
+      live.attaching = false;
       if (live.disposed) {
         void api.ptyClose(id);
         return;
@@ -195,6 +200,7 @@ function attachPty(live: LiveTerminal): void {
       fitAndResize(live);
     })
     .catch((err) => {
+      live.attaching = false;
       live.surface.push(new TextEncoder().encode(`\r\n\x1b[31m[Desk PTY error] ${String(err)}\x1b[0m`));
     });
 }
@@ -215,6 +221,10 @@ function bindInput(live: LiveTerminal): void {
     return false;
   });
   live.dataSub = live.term.onData((data) => {
+    if (TERM_QUERY_REPLY.test(data)) {
+      if (live.ptyId !== null) void api.ptyWrite(live.ptyId, data);
+      return;
+    }
     lensInput(live, data);
     live.early.write(data);
   });
@@ -245,6 +255,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     fit,
     surface: new TerminalSurface(sinkFor(term), { capture: () => captureRestore(opts.slug) }),
     ptyId: null,
+    attaching: false,
     keys: undefined,
     host: null,
     observer: null,
@@ -412,4 +423,11 @@ export function disposeLiveTerminal(slug: string): void {
 
 export function disposeAllLiveTerminals(): void {
   for (const slug of [...lives.keys()]) disposeLiveTerminal(slug);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeunload", disposeAllLiveTerminals);
+}
+if (import.meta.hot) {
+  import.meta.hot.dispose(disposeAllLiveTerminals);
 }

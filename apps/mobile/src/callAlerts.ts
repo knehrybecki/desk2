@@ -6,6 +6,12 @@ export interface CallAlerts {
   stopRing(): Promise<void>;
   present?(id: string, title: string, body: string, channel: string): Promise<string>;
   dismiss?(id: string): Promise<void>;
+  /** iOS only: registers PushKit VoIP push token for native CallKit incoming calls. */
+  registerVoipPush?(): Promise<string | null>;
+  /** iOS only: presents a native CallKit incoming call screen. */
+  reportIncomingCall?(id: string, title: string, body: string): Promise<string>;
+  /** iOS only: dismisses an active native CallKit call. */
+  endNativeCall?(id: string): Promise<void>;
 }
 /** Optional in Expo Go; native release builds autolink modules/desk-calls. */
 export function loadCallAlerts(): CallAlerts | null {

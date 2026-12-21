@@ -20,7 +20,15 @@ export interface CallState {
   muted: boolean;
   listening: boolean;
   speaking: boolean;
+  /** True while waiting for the agent's first streaming token. */
+  thinking: boolean;
+  /** True when Live voice runs inline inside the chat composer instead of full-screen overlay. */
+  inline: boolean;
+  /** Latest normalized 0..1 microphone level for reactive Live orb animation. */
+  micLevel: number;
   bargeInEnabled: boolean;
+  /** Freefall mode: automatically captures the screen on every spoken turn. */
+  screenVision: boolean;
   startedAt: number | null;
   endedAt: number | null;
   elapsedSec: number;
@@ -33,15 +41,20 @@ export interface CallState {
 export type CallAction =
   | { type: "error"; message: string | null }
   | { type: "incoming"; call: IncomingCallEvent; at: number }
-  | { type: "start_live"; call: IncomingCallEvent; chatId: string; at: number }
+  | { type: "start_live"; call: IncomingCallEvent; chatId: string; at: number; screenVision?: boolean; inline?: boolean }
+  | { type: "set_inline"; inline: boolean }
   | { type: "answer"; chatId: string; at: number }
   | { type: "decline"; at: number }
   | { type: "end"; at: number }
   | { type: "reset" }
   | { type: "toggle_mute" }
+  | { type: "toggle_screen_vision" }
+  | { type: "set_screen_vision"; enabled: boolean }
   | { type: "set_muted"; muted: boolean }
   | { type: "set_listening"; listening: boolean }
   | { type: "set_speaking"; speaking: boolean }
+  | { type: "set_thinking"; thinking: boolean }
+  | { type: "set_mic_level"; level: number }
   | { type: "set_barge_in"; enabled: boolean }
   | { type: "set_hot_frames"; hotFrames: number }
   | { type: "append_line"; role: "u" | "a"; text: string; at: number }
@@ -58,7 +71,11 @@ export const initialCallState = (): CallState => ({
   muted: false,
   listening: false,
   speaking: false,
+  thinking: false,
+  inline: false,
+  micLevel: 0,
   bargeInEnabled: true,
+  screenVision: false,
   startedAt: null,
   endedAt: null,
   elapsedSec: 0,
@@ -84,6 +101,8 @@ export function callReducer(state: CallState, action: CallAction): CallState {
       return {
         ...initialCallState(),
         bargeInEnabled: state.bargeInEnabled,
+        screenVision: Boolean(action.screenVision),
+        inline: Boolean(action.inline),
         muted: state.muted,
         phase: "active",
         call: action.call,
@@ -91,6 +110,9 @@ export function callReducer(state: CallState, action: CallAction): CallState {
         listening: !state.muted,
         startedAt: action.at,
       };
+
+    case "set_inline":
+      return state.inline === action.inline ? state : { ...state, inline: action.inline };
 
     case "answer":
       if (state.phase !== "ringing") return state;
@@ -125,6 +147,8 @@ export function callReducer(state: CallState, action: CallAction): CallState {
         phase: "ended",
         listening: false,
         speaking: false,
+        thinking: false,
+        micLevel: 0,
         endedAt: action.at,
         hotFrames: 0,
         streamingReply: false,
@@ -143,6 +167,12 @@ export function callReducer(state: CallState, action: CallAction): CallState {
       };
     }
 
+    case "toggle_screen_vision":
+      return { ...state, screenVision: !state.screenVision };
+
+    case "set_screen_vision":
+      return state.screenVision === action.enabled ? state : { ...state, screenVision: action.enabled };
+
     case "set_muted":
       return {
         ...state,
@@ -157,7 +187,20 @@ export function callReducer(state: CallState, action: CallAction): CallState {
     case "set_speaking":
       return state.speaking === action.speaking
         ? state
-        : { ...state, speaking: action.speaking, hotFrames: action.speaking ? state.hotFrames : 0 };
+        : {
+            ...state,
+            speaking: action.speaking,
+            thinking: action.speaking ? false : state.thinking,
+            hotFrames: action.speaking ? state.hotFrames : 0,
+          };
+
+    case "set_thinking":
+      return state.thinking === action.thinking ? state : { ...state, thinking: action.thinking };
+
+    case "set_mic_level": {
+      const clamped = Number.isFinite(action.level) ? Math.max(0, Math.min(1, action.level)) : 0;
+      return Math.abs(state.micLevel - clamped) < 0.02 ? state : { ...state, micLevel: clamped };
+    }
 
     case "set_barge_in":
       return state.bargeInEnabled === action.enabled
@@ -183,18 +226,22 @@ export function callReducer(state: CallState, action: CallAction): CallState {
         const last = state.lines[state.lines.length - 1];
         return {
           ...state,
+          thinking: false,
           lines: [...state.lines.slice(0, -1), { ...last, text: last.text + action.text }],
         };
       }
       return {
         ...state,
+        thinking: false,
         streamingReply: true,
         lines: [...state.lines, { role: "a", text: action.text, at: action.at }],
       };
     }
 
     case "finish_reply_stream":
-      return state.streamingReply ? { ...state, streamingReply: false } : state;
+      return (state.streamingReply || state.thinking)
+        ? { ...state, streamingReply: false, thinking: false }
+        : state;
 
     case "tick": {
       if (state.phase !== "active" || state.startedAt === null) return state;

@@ -240,7 +240,8 @@ impl Config {
         if self.agent==Agent::Gemini&&is_agy(&self.program)&&self.env.iter().any(|(key,_)|key=="GEMINI_CLI_HOME"){
             return Err("Nie można zastosować konta Gemini CLI do Antigravity. Wybierz konto zalogowane w Antigravity.".into());
         }
-        if self.agent.acp() && self.permission != Permission::Ask {
+        let agy_gemini = self.agent == Agent::Gemini && is_agy(&self.program);
+        if self.agent.acp() && !agy_gemini && self.permission != Permission::Ask {
             return Err(policy::unavailable());
         }
         if let Some(model) = &self.model
@@ -1484,7 +1485,10 @@ fn open_chat<R: tauri::Runtime>(
 }
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
-    let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
+    let _ = app.emit_to("main", "chat://event", Payload { chat_id, event: event.clone() });
+    if app.get_webview_window(crate::freefall::LABEL).is_some() {
+        let _ = app.emit_to(crate::freefall::LABEL, "chat://event", Payload { chat_id, event });
+    }
 }
 
 #[tauri::command(async)]
@@ -1565,10 +1569,17 @@ pub fn chat_start(
     let owners = app.owners();
     unlocked(&handle.state::<crate::lock::Lock>())?;
     let resume = if let Some(slug) = chat_id.strip_prefix("tile:") {
-        let tile = owners.chats.get(slug).ok_or("Tile is not in chat view")?;
-        if app.sessions.has(slug) { return Err("Terminal still running".into()); }
-        tile.bind(&mut config, &crate::env::support_dir(), &home)?;
-        tile.session_id.clone()
+        if app.sessions.has(slug) {
+            return Err("Terminal still running".into());
+        }
+        if let Some(tile) = owners.chats.get(slug) {
+            tile.bind(&mut config, &crate::env::support_dir(), &home)?;
+            tile.session_id.clone()
+        } else {
+            // Stale persisted `tile:<slug>` thread after restart (no live terminal tile):
+            // continue seamlessly as a regular chat instead of failing with "Tile is not in chat view".
+            resume
+        }
     } else {
         resume
     };

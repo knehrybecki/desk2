@@ -137,6 +137,22 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
     retry: false,
   });
 
+  const workflowsQuery = useQuery({
+    queryKey: ["review-workflows", projectPath],
+    queryFn: () => api.reviewListWorkflows(projectPath),
+    enabled,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+
+  const runsQuery = useQuery({
+    queryKey: ["review-runs", projectPath],
+    queryFn: () => api.reviewListRuns(projectPath, 20),
+    enabled,
+    refetchInterval: 15_000,
+    retry: false,
+  });
+
   const reviewAgent = findAgentSessionForProject(
     targetSession ? [targetSession] : [], projectPath, targetSession?.slug ?? null, [...agents, ...(layout?.agents ?? [])],
   );
@@ -162,6 +178,15 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
       Promise.all([
         qc.invalidateQueries({ queryKey: ["review-prs", projectPath] }),
         qc.invalidateQueries({ queryKey: ["review-checks", projectPath] }),
+      ]),
+    [qc, projectPath],
+  );
+
+  const refreshActions = useCallback(
+    () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["review-workflows", projectPath] }),
+        qc.invalidateQueries({ queryKey: ["review-runs", projectPath] }),
       ]),
     [qc, projectPath],
   );
@@ -223,6 +248,15 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
       },
       selectPr: (prNumber: number) => setSelectedPrNumber(prNumber),
       openExternal: (url: string) => api.openExternal(url).catch(() => {}),
+      dispatchWorkflow: async (workflow: string, refName: string | null) => {
+        await api.reviewDispatchWorkflow(projectPath, workflow, refName);
+        await refreshActions();
+      },
+      rerunWorkflow: async (runId: number, failedOnly = false) => {
+        await api.reviewRerunWorkflow(projectPath, runId, failedOnly);
+        await refreshActions();
+      },
+      refreshActions,
       sendNotesToAgent: async (text: string) => {
         if (!canSend || !isTauriRuntime()) throw new Error(tr("Brak aktywnego agenta w tej sesji."));
         const prompt = tr("Popraw poniższe uwagi z przeglądu zmian.") + "\n\n" + text;
@@ -240,13 +274,17 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
         }
       },
     }),
-    [canSend, projectPath, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
+    [canSend, projectPath, refreshActions, refreshGit, refreshPrs, reviewAgent, store, targetThread, tr, undo],
   );
 
   const prsError = useMemo(() => (prsQuery.isError ? parseGhError(prsQuery.error) : null), [prsQuery.isError, prsQuery.error]);
   const checksError = useMemo(
     () => (checksQuery.isError ? parseGhError(checksQuery.error) : prsError),
     [checksQuery.isError, checksQuery.error, prsError],
+  );
+  const actionsError = useMemo(
+    () => (workflowsQuery.isError ? parseGhError(workflowsQuery.error) : runsQuery.isError ? parseGhError(runsQuery.error) : null),
+    [workflowsQuery.isError, workflowsQuery.error, runsQuery.isError, runsQuery.error],
   );
 
   return (
@@ -270,6 +308,10 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
         prsError,
         checks: checksQuery.data ?? [],
         checksError,
+        workflows: workflowsQuery.data ?? [],
+        runs: runsQuery.data ?? [],
+        actionsError,
+        actionsLoading: workflowsQuery.isPending || runsQuery.isPending,
         selectedPrNumber: activePrNumber,
         canSend,
         canUndo: undoQuery.data ?? false,

@@ -31,6 +31,9 @@ export const IconChat = (p: P) => <Svg {...p}><path d="M21 15a2 2 0 0 1-2 2H7l-4
 export const IconFolder = (p: P) => (
   <Svg {...p}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></Svg>
 );
+export const IconGlobe = (p: P) => (
+  <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></Svg>
+);
 export const IconGit = (p: P) => (
   <Svg {...p}><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></Svg>
 );

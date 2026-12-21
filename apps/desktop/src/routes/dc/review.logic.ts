@@ -32,7 +32,7 @@ export class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.state = {
-      history: false,
+      tab: "changes",
       diffMode: null,
       selectedFile: "",
       editId: "",
@@ -47,6 +47,7 @@ export class Component extends DCLogic {
       prDraft: false,
       prDialog: false,
       discardTarget: null,
+      actionBranch: "",
       busy: false,
     };
   }
@@ -330,10 +331,85 @@ export class Component extends DCLogic {
       added: totals.added,
       deleted: totals.deleted,
       addRatio: totals.addRatio,
-      changes: !s.history,
-      history: s.history,
-      showChanges: () => this.setState({ history: false }),
-      showHistory: () => this.setState({ history: true }),
+      changes: s.tab === "changes",
+      history: s.tab === "history",
+      actionsTab: s.tab === "actions",
+      showChanges: () => this.setState({ tab: "changes" }),
+      showHistory: () => this.setState({ tab: "history" }),
+      showActions: () => this.setState({ tab: "actions" }),
+      actionsBranch: s.actionBranch || currentBranch,
+      pickActionsBranch: (e) => this.setState({ actionBranch: e.target.value }),
+      refreshActions: () => void this.runAction(() => actions.refreshActions?.() ?? Promise.resolve()),
+      actionsError: ghErrText(tr, this.props.actionsError || null),
+      actionsLoading: !!this.props.actionsLoading,
+      ghWorkflows: (this.props.workflows || []).map((wf) => ({
+        id: wf.id,
+        name: wf.name,
+        path: wf.path,
+        active: wf.state === "active",
+        stateLabel: wf.state === "active" ? tr("aktywny") : wf.state,
+        dispatch: () => {
+          const ref = s.actionBranch || currentBranch || null;
+          void this.runAction(
+            () => actions.dispatchWorkflow(String(wf.id), ref),
+            tr("Uruchomiono workflow {name}.", { name: wf.name }),
+          );
+        },
+      })),
+      ghWorkflowsEmpty: !(this.props.workflows || []).length && !this.props.actionsLoading && !this.props.actionsError,
+      ghRuns: (this.props.runs || []).map((run) => {
+        const st = run.status === "completed" ? (run.conclusion || "completed") : run.status;
+        const tone =
+          st === "success"
+            ? "t-emerald"
+            : st === "failure" || st === "timed_out" || st === "cancelled"
+              ? "t-rose"
+              : st === "in_progress"
+                ? "t-accent"
+                : "t-amber";
+        const dotCls =
+          st === "success"
+            ? "dot dot--emerald"
+            : st === "failure" || st === "timed_out" || st === "cancelled"
+              ? "dot dot--rose"
+              : st === "in_progress"
+                ? "dot dot--accent live-dot"
+                : "dot dot--amber";
+        const label =
+          st === "success"
+            ? tr("sukces")
+            : st === "failure"
+              ? tr("błąd")
+              : st === "in_progress"
+                ? tr("w toku")
+                : st === "queued" || st === "waiting"
+                  ? tr("w kolejce")
+                  : st === "cancelled"
+                    ? tr("anulowany")
+                    : st;
+        return {
+          id: run.databaseId,
+          workflowName: run.workflowName,
+          title: run.displayTitle || run.workflowName,
+          branch: run.headBranch || "—",
+          event: run.event || "",
+          time: run.createdAt ? formatRelativeDate(run.createdAt, lang) : "",
+          tone,
+          dotCls,
+          label,
+          canRerun: run.status === "completed",
+          hasUrl: !!run.url,
+          rerun: () =>
+            void this.runAction(
+              () => actions.rerunWorkflow(run.databaseId, st === "failure"),
+              tr("Ponowiono uruchomienie #{id}.", { id: run.databaseId }),
+            ),
+          openUrl: () => {
+            if (run.url) void actions.openExternal(run.url);
+          },
+        };
+      }),
+      ghRunsEmpty: !(this.props.runs || []).length && !this.props.actionsLoading && !this.props.actionsError,
       statusError,
       graphError: this.props.graphError,
       graphLoading: this.props.graphLoading,

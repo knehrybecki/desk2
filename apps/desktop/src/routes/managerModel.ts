@@ -184,6 +184,104 @@ export function assignManagerTask(plan: ManagerPlan, id: string, agent: string, 
   validatePlan(next); return next;
 }
 
+const PL_ASCII: Record<string, string> = {
+  ą: "a", ć: "c", ę: "e", ł: "l", ń: "n", ó: "o", ś: "s", ź: "z", ż: "z",
+};
+
+/** Converts any Polish/English task title into a safe task id unique within existingIds. */
+export function slugifyTaskId(title: string, existingIds: Iterable<string> = []): string {
+  const taken = new Set(existingIds);
+  const ascii = title
+    .toLowerCase()
+    .replace(/[ąćęłńóśźż]/g, ch => PL_ASCII[ch] ?? ch)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  const base = /^[a-z]/.test(ascii) ? ascii : `krok-${ascii || "1"}`.slice(0, 32);
+  let candidate = base.replace(/-+$/, "") || "krok";
+  let n = 2;
+  while (taken.has(candidate) || !ID.test(candidate)) {
+    const suffix = `-${n++}`;
+    candidate = `${base.slice(0, 39 - suffix.length).replace(/-+$/, "")}${suffix}`;
+  }
+  return candidate;
+}
+
+export function createEmptyPlan(title = "Nowy plan zadań"): ManagerPlan {
+  const cleanTitle = title.trim().slice(0, 200) || "Nowy plan zadań";
+  return {
+    title: cleanTitle,
+    tasks: [
+      {
+        id: "krok-1",
+        title: "Pierwsze zadanie",
+        description: "",
+        doneWhen: ["Zmiany działają i przechodzą testy."],
+        dependsOn: [],
+        agent: "auto",
+        accountId: "",
+      },
+    ],
+  };
+}
+
+export function renameManagerPlan(plan: ManagerPlan, title: string): ManagerPlan {
+  const next = structuredClone(plan);
+  next.title = title.trim().slice(0, 200);
+  validatePlan(next);
+  return next;
+}
+
+export function addManagerTask(
+  plan: ManagerPlan,
+  draft: { title: string; description?: string; doneWhen?: string[]; agent?: ManagerAgent },
+): ManagerPlan {
+  const next = structuredClone(plan);
+  const title = draft.title.trim();
+  if (!title) throw new Error("Podaj tytuł zadania.");
+  const id = slugifyTaskId(title, next.tasks.map(t => t.id));
+  const criteria = (draft.doneWhen ?? []).map(s => s.trim()).filter(Boolean);
+  next.tasks.push({
+    id,
+    title: title.slice(0, 200),
+    description: (draft.description ?? "").trim().slice(0, 4000),
+    doneWhen: criteria.length ? criteria : ["Zmiany są gotowe i zweryfikowane."],
+    dependsOn: [],
+    agent: draft.agent ?? "auto",
+    accountId: "",
+  });
+  validatePlan(next);
+  return next;
+}
+
+export function updateManagerTask(
+  plan: ManagerPlan,
+  id: string,
+  patch: { title?: string; description?: string; doneWhen?: string[] },
+): ManagerPlan {
+  const next = structuredClone(plan);
+  const task = next.tasks.find(t => t.id === id);
+  if (!task) throw new Error("Nie ma takiego zadania.");
+  if (patch.title !== undefined) task.title = patch.title.trim().slice(0, 200);
+  if (patch.description !== undefined) task.description = patch.description.trim().slice(0, 4000);
+  if (patch.doneWhen !== undefined) {
+    const clean = patch.doneWhen.map(s => s.trim()).filter(Boolean);
+    task.doneWhen = clean.length ? clean : ["Zmiany są gotowe i zweryfikowane."];
+  }
+  validatePlan(next);
+  return next;
+}
+
+export function removeManagerTask(plan: ManagerPlan, id: string): ManagerPlan {
+  if (plan.tasks.length <= 1) throw new Error("Plan musi mieć co najmniej jedno zadanie.");
+  const next = structuredClone(plan);
+  next.tasks = next.tasks
+    .filter(t => t.id !== id)
+    .map(t => ({ ...t, dependsOn: t.dependsOn.filter(dep => dep !== id) }));
+  validatePlan(next);
+  return next;
+}
+
 export function managerUsage(accountId: string, usage: AccountUsage[]): number | null {
   const windows = usage.find(u => u.accountId === accountId)?.windows;
   if (!windows?.length || windows.some(w => !Number.isFinite(w.usedPercent) || w.usedPercent < 0 || w.usedPercent > 100)) return null;

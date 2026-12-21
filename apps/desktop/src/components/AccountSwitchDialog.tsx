@@ -33,7 +33,7 @@ export function AccountSwitchDialog({ session, accounts, title, onSwitch, onClos
             <span className="grow">{a.name}</span>{a.id === current?.id && <span className="muted">{t("account.current")}</span>}
           </button>)}
         </div>}
-      {error && <p role="alert" style={{ color: "var(--red)" }}>{error}</p>}
+      {error && <p role="alert" style={{ color: "var(--rose)" }}>{error}</p>}
     </div>
     <div className="row" style={{ justifyContent: "flex-end", gap: "var(--space-2)" }}>
       <button type="button" className="btn-ghost" disabled={busy} onClick={close}>{t("common.cancel")}</button>

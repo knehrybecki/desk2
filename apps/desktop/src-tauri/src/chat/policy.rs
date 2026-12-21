@@ -1,6 +1,6 @@
 //! Fail closed when an ACP provider cannot confirm Desk's interactive policy.
 //! This is an application permission boundary, not an operating-system sandbox.
-use super::{Agent, Config, is_agy};
+use super::{Agent, Config, Permission, is_agy};
 use serde_json::{Value, json};
 
 const OPENCODE_ASK: &str = "desk-ask";
@@ -44,7 +44,7 @@ pub(super) fn unavailable() -> String {
 
 #[derive(Clone, Copy)]
 pub(super) enum AskPolicy {
-    Config,
+    Config(&'static str),
     Mode,
     Opencode,
 }
@@ -52,6 +52,15 @@ pub(super) enum AskPolicy {
 fn mode_option(result: &Value) -> Option<&Value> {
     result["configOptions"].as_array()?.iter()
         .find(|option| option["id"] == "mode" && option["type"] == "select")
+}
+
+fn desired_agy_mode(permission: Permission) -> &'static str {
+    match permission {
+        Permission::Ask => "default",
+        Permission::Read => "plan",
+        Permission::Edit => "accept-edits",
+        Permission::Yolo => "auto",
+    }
 }
 
 impl AskPolicy {
@@ -62,13 +71,20 @@ impl AskPolicy {
             return Ok(policy);
         }
         let agy = cfg.agent == Agent::Gemini && is_agy(&cfg.program);
-        // Antigravity and a generic ACP agent offer ask as a "mode" config option; a
-        // generic one may instead advertise session modes. Anything else fails closed.
+        // Antigravity and a generic ACP agent offer permission modes as a "mode" config option;
+        // a generic one may instead advertise session modes. Anything else fails closed.
         if agy || cfg.agent == Agent::Acp {
             if let Some(option) = mode_option(result) {
-                let offers_ask = option["options"].as_array().is_some_and(|options|
-                    options.iter().any(|option| option["value"] == "default"));
-                return offers_ask.then_some(Self::Config).ok_or_else(unavailable);
+                let want = if agy { desired_agy_mode(cfg.permission) } else { "default" };
+                let options = option["options"].as_array();
+                let offers = |v: &str| options.is_some_and(|list| list.iter().any(|o| o["value"] == v));
+                if offers(want) {
+                    return Ok(Self::Config(want));
+                }
+                if agy && want != "default" && offers("default") {
+                    return Ok(Self::Config("default"));
+                }
+                return Err(unavailable());
             }
             return if agy { Err(unavailable()) } else { Self::from_modes(result) };
         }
@@ -89,8 +105,8 @@ impl AskPolicy {
 
     pub fn request(self, session: &str) -> (&'static str, Value) {
         match self {
-            Self::Config => ("session/set_config_option",
-                json!({"sessionId":session,"configId":"mode","value":"default"})),
+            Self::Config(mode) => ("session/set_config_option",
+                json!({"sessionId":session,"configId":"mode","value":mode})),
             Self::Mode => ("session/set_mode", json!({"sessionId":session,"modeId":"default"})),
             Self::Opencode => ("session/set_config_option",
                 json!({"sessionId":session,"configId":"mode","value":OPENCODE_ASK})),
@@ -99,7 +115,7 @@ impl AskPolicy {
 
     pub fn confirm(self, result: &Value) -> Result<(), String> {
         match self {
-            Self::Config if mode_option(result).is_none_or(|option| option["currentValue"] != "default") =>
+            Self::Config(mode) if mode_option(result).is_none_or(|option| option["currentValue"] != mode) =>
                 Err(unavailable()),
             Self::Opencode if mode_option(result).is_none_or(|option| option["currentValue"] != OPENCODE_ASK) =>
                 Err(unavailable()),
@@ -109,7 +125,11 @@ impl AskPolicy {
     }
 
     pub fn check_update(self, update: &Value) -> Result<(), String> {
-        let expected = if matches!(self, Self::Opencode) { OPENCODE_ASK } else { "default" };
+        let expected = match self {
+            Self::Opencode => OPENCODE_ASK,
+            Self::Config(mode) => mode,
+            Self::Mode => "default",
+        };
         match update["sessionUpdate"].as_str() {
             Some("current_mode_update") if update["currentModeId"] != expected => Err(unavailable()),
             Some("config_options_update") if mode_option(update)
@@ -138,21 +158,24 @@ mod tests {
     #[test]
     fn ask_policy_confirms_the_actual_value_and_rejects_later_downgrades() {
         let confirmed = json!({"configOptions":[{"id":"mode","type":"select","currentValue":"default"}]});
-        assert!(AskPolicy::Config.confirm(&confirmed).is_ok());
-        assert!(AskPolicy::Config.confirm(&json!({})).is_err());
-        assert!(AskPolicy::Config.confirm(&json!({"configOptions":[
+        assert!(AskPolicy::Config("default").confirm(&confirmed).is_ok());
+        assert!(AskPolicy::Config("default").confirm(&json!({})).is_err());
+        assert!(AskPolicy::Config("default").confirm(&json!({"configOptions":[
             {"id":"mode","type":"select","currentValue":"auto"}
         ]})).is_err());
-        assert!(AskPolicy::Config.check_update(&json!({
+        assert!(AskPolicy::Config("default").check_update(&json!({
             "sessionUpdate":"current_mode_update","currentModeId":"auto"
         })).is_err());
-        assert!(AskPolicy::Config.check_update(&json!({
+        assert!(AskPolicy::Config("default").check_update(&json!({
             "sessionUpdate":"config_options_update","configOptions":[
                 {"id":"mode","type":"select","currentValue":"auto"}
             ]
         })).is_err());
-        assert!(AskPolicy::Config.check_update(&json!({
+        assert!(AskPolicy::Config("default").check_update(&json!({
             "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}
         })).is_ok());
+        assert!(AskPolicy::Config("auto").confirm(&json!({"configOptions":[
+            {"id":"mode","type":"select","currentValue":"auto"}
+        ]})).is_ok());
     }
 }

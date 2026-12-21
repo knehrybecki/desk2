@@ -22,7 +22,7 @@
 .wf .wf-title option{font-size:14px;background:var(--elevated)}
 .wf .menu button{padding:9px 10px}
 .wf .wf-grid{flex:1 0 301px;display:flex;overflow:auto;background-color:transparent;border-bottom:1px solid var(--hairline)}
-.wf .wf-plane{position:relative;margin:auto;flex:none;width:768px;background:radial-gradient(ellipse at 50% 36%,color-mix(in oklab,var(--accent) 5%,transparent),transparent 65%)}
+.wf .wf-plane{position:relative;margin:auto;flex:none;width:768px;background:transparent}
 .wf .node{position:absolute;width:196px;justify-content:center;padding:0;gap:0;text-align:left;background-color:var(--elevated)}
 .wf .node[data-selected="true"]{outline:1px solid var(--hairline-strong);outline-offset:4px}
 .wf .node .wf-pick{width:100%;padding:12px 14px;display:flex;flex:1;flex-direction:column;justify-content:space-evenly;gap:7px;align-items:stretch;text-align:left;border-radius:inherit}

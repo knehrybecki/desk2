@@ -9,8 +9,9 @@ it('Android declares full-screen permission, private ringing channel and checks 
  for(const flag of ['canUseFullScreenIntent','setFullScreenIntent','USAGE_NOTIFICATION_RINGTONE','VISIBILITY_PRIVATE','IMPORTANCE_HIGH','FLAG_IMMUTABLE','POST_NOTIFICATIONS','setTimeoutAfter(60_000)'])expect(kotlin).toContain(flag);
  expect(kotlin).not.toContain('requestPermissions');
 });
-it('iPhone foreground tone respects silent mode and has no VoIP/background audio entitlement',()=>{
+it('iPhone keeps silent-aware foreground tone and wires CallKit + PushKit VoIP for Apple Developer builds',()=>{
  const swift=readFileSync(resolve(root,'ios/DeskCallsModule.swift'),'utf8');
  expect(swift).toContain('setCategory(.ambient');expect(swift).toContain('withTimeInterval: 60');
- expect(swift).not.toContain('CXProvider');expect(swift).not.toContain('PKPushRegistry');
+ expect(swift).toContain('CXProvider');expect(swift).toContain('PKPushRegistry');
+ expect(swift).toContain('reportNewIncomingCall');
 });

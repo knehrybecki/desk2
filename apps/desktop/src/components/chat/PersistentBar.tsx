@@ -83,12 +83,19 @@ export function PersistentBar({ threadId }: { threadId: string }) {
 
   if (status.status === "idle") {
     return (
-      <div className="pm-bar" data-testid="persistent-bar">
+      <div className={`pm-bar${open ? "" : " pm-idle"}`} data-testid="persistent-bar">
         <div className="pm-row">
-          <button type="button" className="btn-ghost btn-sm" aria-expanded={open} disabled={readOnly || busy} title={readOnly ? tr("Tryb wytrwały wymaga czatu z narzędziami (nie tylko do odczytu).") : undefined} onClick={() => setOpen(!open)}>
+          <button
+            type="button"
+            className="btn-ghost btn-sm pm-toggle"
+            aria-expanded={open}
+            disabled={readOnly || busy}
+            title={readOnly ? tr("Tryb wytrwały wymaga czatu z narzędziami (nie tylko do odczytu).") : tr("Desk sam wysyła kolejne rundy, aż agent skończy z dowodem albo wyczerpie się budżet.")}
+            onClick={() => setOpen(!open)}
+          >
             ↻ {tr("Tryb wytrwały")}
           </button>
-          <span className="muted pm-grow">{tr("Desk sam wysyła kolejne rundy, aż agent skończy z dowodem albo wyczerpie się budżet.")}</span>
+          {open && <span className="muted pm-grow">{tr("Desk sam wysyła kolejne rundy, aż agent skończy z dowodem albo wyczerpie się budżet.")}</span>}
         </div>
         {open && (
           <div className="pm-form">

@@ -1,6 +1,6 @@
 // Every workspace screen and its route.
 export const SCREENS = [
-  "start", "sesje", "rozmowa", "boty", "pliki", "workflow", "przeglad", "automaty",
+  "start", "sesje", "rozmowa", "boty", "pliki", "przegladarka", "workflow", "przeglad", "automaty",
   "glos", "skille", "konta", "zdalnie", "serwery", "docker", "opcje",
 ] as const;
 
@@ -12,6 +12,7 @@ export const SCREEN_ROUTE = {
   rozmowa: "/rozmowa",
   boty: "/bots",
   pliki: "/pliki",
+  przegladarka: "/browser",
   workflow: "/workflow",
   przeglad: "/przeglad",
   automaty: "/automations",

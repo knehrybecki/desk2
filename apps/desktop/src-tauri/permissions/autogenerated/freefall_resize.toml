@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-freefall-resize"
+description = "Enables the freefall_resize command without any pre-configured scope."
+commands.allow = ["freefall_resize"]
+
+[[permission]]
+identifier = "deny-freefall-resize"
+description = "Denies the freefall_resize command without any pre-configured scope."
+commands.deny = ["freefall_resize"]

@@ -141,6 +141,7 @@ impl Approval {
 #[derive(PartialEq)]
 enum Stage {
     Init,
+    Auth,
     Open,
     SetModel,
     SetPolicy,
@@ -154,6 +155,8 @@ pub(super) struct Client {
     stage: Stage,
     seq: i64,
     prompt: Option<String>,
+    init_result: Option<Value>,
+    authed: bool,
     models: Vec<ModelInfo>,
     current_model: Option<String>,
     model_config: bool,
@@ -171,6 +174,8 @@ impl Client {
             stage: Stage::Init,
             seq: 0,
             prompt: None,
+            init_result: None,
+            authed: false,
             models: vec![],
             current_model: None,
             model_config: false,
@@ -183,7 +188,7 @@ impl Client {
     }
 
     pub fn starting(&self) -> bool {
-        matches!(self.stage, Stage::Init | Stage::Open | Stage::SetModel | Stage::SetPolicy)
+        matches!(self.stage, Stage::Init | Stage::Auth | Stage::Open | Stage::SetModel | Stage::SetPolicy)
             || (!self.acp && self.stage == Stage::Prompt)
     }
 
@@ -221,6 +226,31 @@ impl Client {
         self.stage = stage;
         self.seq += 1;
         self.encode(json!({"id":self.seq,"method":method,"params":params}))
+    }
+
+    fn pick_auth_method(&self, cfg: &Config) -> Option<String> {
+        let methods = self.init_result.as_ref()?["authMethods"].as_array()?;
+        let has_api_key = cfg
+            .env
+            .iter()
+            .any(|(k, v)| k == "GEMINI_API_KEY" && !v.trim().is_empty())
+            || std::env::var("GEMINI_API_KEY")
+                .ok()
+                .is_some_and(|v| !v.trim().is_empty());
+        let preferred: &[&str] = if has_api_key {
+            &["gemini-api-key", "oauth-personal"]
+        } else {
+            &["oauth-personal", "gemini-api-key"]
+        };
+        for want in preferred {
+            if methods.iter().any(|m| m["id"].as_str() == Some(*want)) {
+                return Some((*want).to_string());
+            }
+        }
+        methods
+            .first()
+            .and_then(|m| m["id"].as_str())
+            .map(str::to_owned)
     }
 
     pub fn begin(
@@ -452,8 +482,23 @@ impl Client {
             return Ok(None);
         }
         if !msg.error.is_null() {
+            let code = msg.error["code"].as_i64();
             let text = msg.error["message"].as_str().unwrap_or("Agent protocol error");
-            let detail = match msg.error["code"].as_i64() {
+            // Antigravity (`agy acp`) requires an explicit `authenticate` call before `session/new`.
+            if self.acp
+                && self.stage == Stage::Open
+                && !self.authed
+                && (code == Some(-32000) || text.to_ascii_lowercase().contains("auth"))
+                && let Some(method_id) = self.pick_auth_method(cfg)
+            {
+                self.authed = true;
+                return Ok(Some(self.request(
+                    Stage::Auth,
+                    "authenticate",
+                    json!({ "methodId": method_id }),
+                )));
+            }
+            let detail = match code {
                 Some(code) => format!("{code}: {text}"),
                 None => text.to_owned(),
             };
@@ -463,9 +508,15 @@ impl Client {
         }
         let result = msg.result;
         match self.stage {
-            Stage::Init => self
-                .open(cfg, turn.session_id.as_deref(), &result)
-                .map(Some),
+            Stage::Init => {
+                self.init_result = Some(result.clone());
+                self.open(cfg, turn.session_id.as_deref(), &result)
+                    .map(Some)
+            }
+            Stage::Auth => {
+                let init = self.init_result.clone().unwrap_or(Value::Null);
+                self.open(cfg, turn.session_id.as_deref(), &init).map(Some)
+            }
             Stage::SetModel => {
                 if self.model_config && model_option(&result).and_then(|o| o["currentValue"].as_str()) != cfg.model.as_deref() {
                     return Err("The agent did not confirm the requested model".into());
@@ -578,7 +629,13 @@ impl Client {
                 ));
             }
         };
-        if matches!(permission, Permission::Read | Permission::Edit) {
+        if matches!(permission, Permission::Read) {
+            return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
+        }
+        if matches!(permission, Permission::Yolo) {
+            return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+        }
+        if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
         let id = format!("{}:{}", self.seq, json!(wire));

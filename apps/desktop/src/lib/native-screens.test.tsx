@@ -34,13 +34,12 @@ const render = (source: string, logic: {renderVals: () => Record<string, any>}, 
 describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
   const copy = lang === "pl" ? nativePl : nativeEn;
   const props = () => ({ tr: makeTr(lang), lang, actions: {}, toast: vi.fn() });
-  it("keeps Start sections but replaces all made-up activity with instructions", () => {
+  it("keeps clean Start landing with real summary and no made-up activity", () => {
     state.lang = lang;
     const html = renderToStaticMarkup(<NativeStartContent onNewProject={vi.fn()} />);
     expect(html).toContain(copy["native.summary"]);
-    expect(html).toContain(copy["native.quotas"]);
+    expect(html).toContain("desk-landing");
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|oauth-fix|21:38/);
-    expect(html.match(/<section /g)).toHaveLength(7);
   });
   it("greets the saved owner name and shows no name when none was saved", () => {
     state.lang = lang;

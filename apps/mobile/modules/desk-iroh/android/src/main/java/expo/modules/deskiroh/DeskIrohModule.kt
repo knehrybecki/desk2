@@ -40,6 +40,13 @@ class DeskIrohModule : Module() {
       }
     }
     AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { clientRegistry.close(handle); null } }
+    AsyncFunction("startKeepAlive") { title: String, body: String ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      DeskKeepAliveService.start(context, title, body)
+    }
+    AsyncFunction("stopKeepAlive") {
+      appContext.reactContext?.let { DeskKeepAliveService.stop(it) }
+    }
     OnDestroy {
       destroyed = true
       val idle = clientRegistry.destroy()

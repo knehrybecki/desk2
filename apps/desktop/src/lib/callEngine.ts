@@ -1,14 +1,19 @@
 // Framework-agnostic call engine connecting `callModel`, `ChatStore`, and voice/TTS commands.
 import type {
+  ChatAgent,
   ChatEvent,
   ChatPermission,
   IncomingCallEvent,
+  ScreenCapture,
   VoiceEvents,
   VoiceFinalEvent,
   VoiceLevelEvent,
   VoiceSpeakingEvent,
   VoiceStartOptions,
 } from "@desk2/protocol";
+import { CHAT_MODELS } from "./chatCatalog";
+import type { SelectedModel } from "./chatChoices";
+import type { ChatAttachment } from "./chatStore";
 import {
   callReducer,
   emptySentenceBuffer,
@@ -24,6 +29,7 @@ import {
   type SentenceBuffer,
 } from "./callModel";
 import { micLease, type MicGrant, type MicLease } from "./micLease";
+import { resolveTtsEngineForAgent } from "./voiceDefaults";
 
 export interface CallChatHandle {
   create(opts: {
@@ -32,8 +38,11 @@ export interface CallChatHandle {
     projectName: string;
     perm: ChatPermission;
     title?: string;
+    modelIdx?: number;
+    selectedModel?: SelectedModel;
+    account?: string;
   }): string;
-  send(chatId: string, text: string): Promise<void>;
+  send(chatId: string, text: string, attachments?: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   flush(): void;
   isBusy(chatId: string): boolean;
@@ -43,7 +52,7 @@ export interface CallBackend {
   homeDir(): Promise<string>;
   voiceStart(opts?: VoiceStartOptions): Promise<void>;
   voiceStop(): Promise<void>;
-  voiceSpeak(text: string): Promise<void>;
+  voiceSpeak(text: string, engine?: "reverb" | "piper"): Promise<void>;
   voiceSpeakStop(): Promise<void>;
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
@@ -52,11 +61,45 @@ export interface CallBackend {
   agentCallSay?(id: string, text: string): Promise<string>;
   agentCallEnd?(id: string): Promise<void>;
   agentCallFinish?(id: string, status: "declined" | "later" | "ended"): Promise<void>;
+  /** Captures the live screen for Freefall (voice + screen vision) mode. */
+  captureScreen?(): Promise<ScreenCapture>;
+  /** Direct turn against Desk's built-in local llama-server (zero Ollama/CLI required). */
+  localChat?(
+    history: { role: "user" | "assistant"; text: string }[],
+    text: string,
+    imagePath?: string | null,
+  ): Promise<string>;
   onError?: (message: string) => void;
 }
 
 const IDLE_POLL_MS = 25;
 const IDLE_POLLS = 200;
+const ECHO_GUARD_WINDOW_MS = 5500;
+
+function normalizeSpeechWords(text: string): string[] {
+  return text
+    .toLocaleLowerCase("pl")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .split(/\s+/u)
+    .filter((w) => w.length >= 2);
+}
+
+/** Rejects acoustic loudspeaker echo when Whisper transcribes Desk's own last TTS reply. */
+export function isLikelySelfEcho(heard: string, lastSpoken: string, elapsedMs: number): boolean {
+  if (!lastSpoken || elapsedMs < 0 || elapsedMs > ECHO_GUARD_WINDOW_MS) return false;
+  const heardWords = normalizeSpeechWords(heard);
+  const spokenWords = normalizeSpeechWords(lastSpoken);
+  if (heardWords.length === 0 || spokenWords.length === 0) return false;
+  const heardFlat = heardWords.join(" ");
+  const spokenFlat = spokenWords.join(" ");
+  if (heardFlat.length >= 4 && spokenFlat.includes(heardFlat)) return true;
+  const spokenSet = new Set(spokenWords);
+  let matches = 0;
+  for (const w of heardWords) {
+    if (spokenSet.has(w)) matches++;
+  }
+  return matches / heardWords.length >= 0.6;
+}
 
 export class CallEngine {
   private state: CallState = initialCallState();
@@ -67,6 +110,11 @@ export class CallEngine {
   private dropReply = false;
   private micGrant: MicGrant | null = null;
   private micCaptureId: number | null = null;
+  private pendingVoiceLines: string[] = [];
+  private localInFlight = false;
+  private lastSpokenText = "";
+  private lastSpokenAt = 0;
+  private pendingGreetingMic: { opts: VoiceStartOptions; timer: ReturnType<typeof setTimeout> } | null = null;
 
   constructor(
     private chat: CallChatHandle,
@@ -82,8 +130,25 @@ export class CallEngine {
     void this.backend.voiceStart({ ...opts, owner: "call" }).catch((e) => this.reportError(e));
   }
 
+  private cancelPendingGreetingMic(): void {
+    if (this.pendingGreetingMic) {
+      clearTimeout(this.pendingGreetingMic.timer);
+      this.pendingGreetingMic = null;
+    }
+  }
+
+  private flushPendingGreetingMic(): void {
+    const pending = this.pendingGreetingMic;
+    if (!pending) return;
+    this.cancelPendingGreetingMic();
+    if (this.state.phase === "active" && !this.state.muted) {
+      this.micStart(pending.opts);
+    }
+  }
+
   /** Stops the mic only when the call still owns it (a live session may have taken it over). */
   private micStop(): void {
+    this.cancelPendingGreetingMic();
     const grant = this.micGrant;
     this.micGrant = null;
     this.micCaptureId = null;
@@ -117,9 +182,32 @@ export class CallEngine {
     this.backend.onError?.(String(e));
   }
 
+  private preferredTtsEngine(): "reverb" | "piper" | null {
+    return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude");
+  }
+
+  private recordSpoken(text: string): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.lastSpokenText = this.lastSpokenText
+      ? `${this.lastSpokenText} ${clean}`.slice(-400)
+      : clean.slice(-400);
+    this.lastSpokenAt = this.now();
+  }
+
+  private speakText(text: string): void {
+    const engine = this.preferredTtsEngine();
+    if (!engine) return;
+    this.recordSpoken(text);
+    void this.backend.voiceSpeak(text, engine).catch((e) => this.reportError(e));
+  }
+
   private speakSentences(text: string): void {
+    const engine = this.preferredTtsEngine();
+    if (!engine) return;
     for (const sentence of splitSentences(text)) {
-      void this.backend.voiceSpeak(sentence).catch((e) => this.reportError(e));
+      this.recordSpoken(sentence);
+      void this.backend.voiceSpeak(sentence, engine).catch((e) => this.reportError(e));
     }
   }
 
@@ -257,26 +345,106 @@ export class CallEngine {
     }
   }
 
-  async startLive(call: IncomingCallEvent, wakeWord?: string): Promise<void> {
+  async startLive(
+    call: IncomingCallEvent,
+    wakeWord?: string,
+    opts?: {
+      chatId?: string;
+      screenVision?: boolean;
+      inline?: boolean;
+      model?: string | null;
+      account?: string | null;
+      greeting?: string;
+    },
+  ): Promise<void> {
     if (this.locked || this.isPhase("active")) return;
-    const resolved = await this.resolveCwd(call);
-    if (!resolved || this.locked || this.isPhase("active")) return;
-    const chatId = this.chat.create({
-      cwd: resolved.cwd,
-      projectPath: resolved.projectPath,
-      projectName: resolved.projectName,
-      perm: resolved.perm,
-      title: call.title || "Rozmowa na żywo",
-    });
+    let chatId = opts?.chatId;
+    if (!chatId && call.agent === "local") {
+      chatId = `desk-local-${call.id}`;
+    } else if (!chatId) {
+      const resolved = await this.resolveCwd(call);
+      if (!resolved || this.locked || this.isPhase("active")) return;
+      const targetAgent = (call.agent || "claude") as ChatAgent;
+      const exactIdx = opts?.model
+        ? CHAT_MODELS.findIndex((m) => m.agent === targetAgent && m.id === opts.model)
+        : -1;
+      const agentIdx = CHAT_MODELS.findIndex((m) => m.agent === targetAgent);
+      const modelIdx = exactIdx >= 0 ? exactIdx : agentIdx >= 0 ? agentIdx : 0;
+      const selectedModel: SelectedModel | undefined =
+        opts?.model && (targetAgent === "claude" || targetAgent === "codex" || targetAgent === "gemini" || targetAgent === "opencode")
+          ? {
+              agent: targetAgent,
+              id: opts.model,
+              name: opts.model,
+              efforts: [],
+              effort: null,
+            }
+          : undefined;
+      chatId = this.chat.create({
+        cwd: resolved.cwd,
+        projectPath: resolved.projectPath,
+        projectName: resolved.projectName,
+        perm: resolved.perm,
+        title: call.title || (opts?.screenVision ? "Freefall (Głos + Ekran)" : "Rozmowa na żywo"),
+        ...(modelIdx > 0 ? { modelIdx } : {}),
+        ...(selectedModel ? { selectedModel } : {}),
+        ...(opts?.account ? { account: opts.account } : {}),
+      });
+    }
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
-    this.dispatch({ type: "start_live", call, chatId, at: this.now() });
-    if (!this.state.muted) this.micStart({ language: "pl-PL", wakeWord });
+    this.pendingVoiceLines = [];
+    this.localInFlight = false;
+    this.lastSpokenText = "";
+    this.lastSpokenAt = 0;
+    this.dispatch({
+      type: "start_live",
+      call,
+      chatId,
+      at: this.now(),
+      screenVision: Boolean(opts?.screenVision),
+      inline: Boolean(opts?.inline),
+    });
     const initialPrompt = call.initialPrompt?.trim() ?? "";
+    const greeting = opts?.greeting?.trim() ?? "";
+    if (!this.state.muted) {
+      if (greeting && !initialPrompt && !wakeWord && this.preferredTtsEngine()) {
+        this.cancelPendingGreetingMic();
+        const micOpts: VoiceStartOptions = { language: "pl-PL" };
+        this.pendingGreetingMic = {
+          opts: micOpts,
+          timer: setTimeout(() => this.flushPendingGreetingMic(), 2800),
+        };
+        const eng = this.preferredTtsEngine()!;
+        this.recordSpoken(greeting);
+        void this.backend.voiceSpeak(greeting, eng).catch((e) => {
+          this.reportError(e);
+          this.flushPendingGreetingMic();
+        });
+      } else {
+        this.micStart({ language: "pl-PL", wakeWord });
+      }
+    }
     if (initialPrompt) {
       this.dispatch({ type: "append_line", role: "u", text: initialPrompt, at: this.now() });
-      void this.chat.send(chatId, initialPrompt).catch((e) => this.reportError(e));
+      this.dispatch({ type: "set_thinking", thinking: true });
+      void this.chat.send(chatId, initialPrompt).catch((e) => {
+        this.dispatch({ type: "set_thinking", thinking: false });
+        this.reportError(e);
+      });
     }
+  }
+
+  toggleScreenVision(): void {
+    this.dispatch({ type: "toggle_screen_vision" });
+  }
+
+  setScreenVision(enabled: boolean): void {
+    this.dispatch({ type: "set_screen_vision", enabled });
+  }
+
+  setInline(inline: boolean): void {
+    this.dispatch({ type: "set_inline", inline });
   }
 
   decline(): void {
@@ -301,6 +469,10 @@ export class CallEngine {
     if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
     this.stopTurn();
     this.sentenceBuf = emptySentenceBuffer();
+    this.pendingVoiceLines = [];
+    this.localInFlight = false;
+    this.lastSpokenText = "";
+    this.lastSpokenAt = 0;
     void this.backend.voiceSpeakStop().catch(() => {});
     this.micStop();
     this.dispatch({ type: "end", at: this.now() });
@@ -310,6 +482,10 @@ export class CallEngine {
     this.dispatch({ type: "reset" });
   }
 
+  clearError(): void {
+    this.dispatch({ type: "error", message: null });
+  }
+
   toggleMute(): void {
     this.dispatch({ type: "toggle_mute" });
     if (this.state.phase !== "active") return;
@@ -317,14 +493,79 @@ export class CallEngine {
     else this.micStart({ language: "pl-PL" });
   }
 
-  async sendUserMessage(rawText: string, speakReply = true): Promise<void> {
+  async sendUserMessage(rawText: string, speakReply = true, fromVoice = false): Promise<void> {
     const text = rawText.trim();
     const chatId = this.state.chatId;
     if (!text || this.state.phase !== "active" || !chatId) return;
+    if (fromVoice && !this.state.call?.sessionSlug) {
+      this.chat.flush();
+      // Never kill a turn that is still thinking/starting up on consecutive VAD chunks:
+      // queue the follow-up words so the agent actually finishes replying!
+      if (this.chat.isBusy(chatId) && !this.state.speaking) {
+        this.pendingVoiceLines.push(text);
+        this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+        return;
+      }
+    }
+    if (this.state.call?.agent === "local") {
+      if (this.localInFlight) {
+        if (fromVoice) {
+          this.pendingVoiceLines.push(text);
+        }
+        return;
+      }
+      this.localInFlight = true;
+      this.dispatch({ type: "error", message: null });
+      this.sentenceBuf = emptySentenceBuffer();
+      void this.backend.voiceSpeakStop().catch(() => {});
+      const history = this.state.lines.map((l) => ({
+        role: (l.role === "a" ? "assistant" : "user") as "user" | "assistant",
+        text: l.text,
+      }));
+      this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+      this.dispatch({ type: "set_thinking", thinking: true });
+      try {
+        if (!this.backend.localChat) throw new Error("Wbudowany serwer lokalny Desk nie jest dostępny.");
+        let imagePath: string | null = null;
+        if (this.state.screenVision && this.backend.captureScreen) {
+          try {
+            const cap = await this.backend.captureScreen();
+            if (cap?.path) imagePath = cap.path;
+          } catch {
+            // Continue with voice-only turn if screen capture isn't permitted.
+          }
+        }
+        const reply = await this.backend.localChat(history, text, imagePath);
+        this.dispatch({ type: "set_thinking", thinking: false });
+        if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
+          this.dispatch({ type: "append_line", role: "a", text: reply, at: this.now() });
+          if (speakReply) {
+            this.lastSpokenText = "";
+            // Pass the complete reply in one voiceSpeak call so Reverb-TTS pipelines
+            // sentence #2 while sentence #1 plays (eliminating pauses between sentences).
+            this.speakText(reply);
+          }
+        }
+      } catch (e) {
+        this.dispatch({ type: "set_thinking", thinking: false });
+        this.reportError(e);
+      } finally {
+        this.localInFlight = false;
+        if (this.pendingVoiceLines.length > 0 && this.state.phase === "active" && this.state.chatId === chatId) {
+          const queued = this.pendingVoiceLines.join(" ").trim();
+          this.pendingVoiceLines = [];
+          if (queued) {
+            void this.sendUserMessage(queued, speakReply, true);
+          }
+        }
+      }
+      return;
+    }
     this.dispatch({ type: "error", message: null });
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
+    this.dispatch({ type: "set_thinking", thinking: true });
     if (this.state.call?.sessionSlug) {
       try {
         if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
@@ -338,11 +579,15 @@ export class CallEngine {
             words = ""; // collect the same running turn, never resend the user's words
           }
         }
+        this.dispatch({ type: "set_thinking", thinking: false });
         if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
           this.dispatch({type:"append_line",role:"a",text:reply,at:this.now()});
           if (speakReply) this.speakSentences(reply);
         }
-      } catch (e) { this.reportError(e); }
+      } catch (e) {
+        this.dispatch({ type: "set_thinking", thinking: false });
+        this.reportError(e);
+      }
       return;
     }
     this.chat.flush();
@@ -350,13 +595,34 @@ export class CallEngine {
       await this.chat.interrupt(chatId).catch(() => {});
       // The chat ignores a send while the interrupted turn is still closing: wait for it, or the words are lost.
       if (!(await this.waitIdle(chatId))) {
+        this.dispatch({ type: "set_thinking", thinking: false });
         this.reportError("Agent jeszcze kończy poprzednią odpowiedź. Powiedz to jeszcze raz.");
         return;
       }
       if (this.state.phase !== "active" || this.state.chatId !== chatId) return;
     }
     this.dropReply = false;
-    await this.chat.send(chatId, text).catch((e) => this.reportError(e));
+    let wireText = text;
+    const attachments: ChatAttachment[] = [];
+    if (this.state.screenVision && this.backend.captureScreen) {
+      try {
+        const cap = await this.backend.captureScreen();
+        if (cap?.path) {
+          attachments.push({ path: cap.path, external: true, image: cap.pngBase64 || null });
+        }
+        const ctx = [cap.targetApp, cap.targetWindow].filter(Boolean).join(" — ");
+        wireText = `[Freefall · aktywny podgląd ekranu${ctx ? `: ${ctx}` : ""}]\n${wireText}`;
+      } catch {
+        // Screen Recording not granted yet — continue this turn voice-only without nagging.
+      }
+    }
+    const sendPromise = attachments.length
+      ? this.chat.send(chatId, wireText, attachments)
+      : this.chat.send(chatId, wireText);
+    await sendPromise.catch((e) => {
+      this.dispatch({ type: "set_thinking", thinking: false });
+      this.reportError(e);
+    });
   }
 
   private async waitIdle(chatId: string): Promise<boolean> {
@@ -386,11 +652,16 @@ export class CallEngine {
     if (this.state.phase !== "active" || this.state.muted) return;
     if (ev.holdId != null || !this.mic.holds("call", this.micGrant?.token)) return;
     if (!this.mic.accepts("call", ev, this.micCaptureId)) return;
-    void this.sendUserMessage(ev.text);
+    if (this.state.speaking) return;
+    if (isLikelySelfEcho(ev.text, this.lastSpokenText, this.now() - this.lastSpokenAt)) return;
+    void this.sendUserMessage(ev.text, true, true);
   };
 
   handleVoiceLevel = (ev: VoiceLevelEvent): void => {
     if (!this.mic.holds("call", this.micGrant?.token)) return;
+    if (this.state.phase === "active") {
+      this.dispatch({ type: "set_mic_level", level: this.state.muted || ev.muted ? 0 : ev.level });
+    }
     const decision = evaluateBargeIn({
       phase: this.state.phase,
       bargeInEnabled: this.state.bargeInEnabled,
@@ -415,8 +686,18 @@ export class CallEngine {
     }
   };
 
+  handleVoiceError = (ev: VoiceEvents["voice://error"]): void => {
+    if (this.state.phase !== "active") return;
+    if (ev.owner != null && ev.owner !== "call") return;
+    if (ev.message) this.reportError(ev.message);
+  };
+
   handleVoiceSpeaking = (ev: VoiceSpeakingEvent): void => {
     this.dispatch({ type: "set_speaking", speaking: ev.state === "start" });
+    if (ev.state === "end") {
+      this.lastSpokenAt = this.now();
+      this.flushPendingGreetingMic();
+    }
   };
 
   handleChatEvent = (ev: ChatEvent): void => {
@@ -429,7 +710,7 @@ export class CallEngine {
       const pushed = pushSentenceChunk(this.sentenceBuf, signal.text);
       this.sentenceBuf = pushed.rest;
       for (const sentence of pushed.sentences) {
-        void this.backend.voiceSpeak(sentence).catch((e) => this.reportError(e));
+        this.speakText(sentence);
       }
       return;
     }
@@ -437,13 +718,33 @@ export class CallEngine {
       const flushed = flushSentenceBuffer(this.sentenceBuf);
       this.sentenceBuf = flushed.rest;
       if (flushed.sentence) {
-        void this.backend.voiceSpeak(flushed.sentence).catch((e) => this.reportError(e));
+        this.speakText(flushed.sentence);
       }
       this.dispatch({ type: "finish_reply_stream" });
+      if (this.pendingVoiceLines.length > 0 && this.state.phase === "active" && this.state.chatId) {
+        const queued = this.pendingVoiceLines.join(" ").trim();
+        this.pendingVoiceLines = [];
+        if (queued) {
+          this.dispatch({ type: "set_thinking", thinking: true });
+          void this.chat.send(this.state.chatId, queued).catch((e) => {
+            this.dispatch({ type: "set_thinking", thinking: false });
+            this.reportError(e);
+          });
+        }
+      }
       return;
     }
+    this.dispatch({ type: "set_thinking", thinking: false });
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "append_line", role: "a", text: signal.message, at: this.now() });
   };
+
+  /** Surface ChatStore startup/transport errors directly inside the active Live UI. */
+  reportChatError(chatId: string, message: string): void {
+    if (this.state.phase !== "active" || this.state.chatId !== chatId || !message) return;
+    if (this.state.error === message) return;
+    this.dispatch({ type: "set_thinking", thinking: false });
+    this.reportError(message);
+  }
 }

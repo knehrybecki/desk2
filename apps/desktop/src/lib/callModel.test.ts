@@ -202,8 +202,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
       title: "Claude dzwoni",
     });
     expect(backend.voiceStart).toHaveBeenCalledWith({ language: "pl-PL", owner: "call" });
-    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(1, "Testy przeszły.");
-    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(2, "Czy uruchomić migrację?");
+    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(1, "Testy przeszły.", "piper");
+    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(2, "Czy uruchomić migrację?", "piper");
 
     engine.handleVoiceFinal({ text: "Tak, sprawdź staging.", language: "pl-PL", durationMs: 900 });
     await Promise.resolve();
@@ -212,8 +212,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Jasne. " });
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Uruchamiam" });
     engine.handleChatEvent({ chatId: "chat-live", type: "turn_end", sessionId: "s1", interrupted: false });
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.");
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.", "piper");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam", "piper");
 
     // Barge-in during TTS stops speaking and keeps listening.
     engine.handleVoiceSpeaking({ state: "start", text: "Jasne." });

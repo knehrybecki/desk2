@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-list-runs"
+description = "Enables the review_list_runs command without any pre-configured scope."
+commands.allow = ["review_list_runs"]
+
+[[permission]]
+identifier = "deny-review-list-runs"
+description = "Denies the review_list_runs command without any pre-configured scope."
+commands.deny = ["review_list_runs"]

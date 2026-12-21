@@ -9,33 +9,145 @@
 .desk-statusbar {
   flex: 0 0 var(--statusbar-height);
   height: var(--statusbar-height);
-  padding: 0 14px;
-  gap: 16px;
+  padding: 0 12px;
+  gap: 14px;
   overflow-x: auto;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--fg-muted);
 }
 .desk-statusbar .statusbar-group {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
+}
+.desk-statusbar .sbar-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--fg-subtle);
+  padding-right: 2px;
 }
 .desk-statusbar .sbar-btn,
 .desk-statusbar .sbar-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 7px;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: var(--radius-md);
   color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
   line-height: 16px;
   white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
-.desk-statusbar .sbar-btn:hover {
+.desk-statusbar .sbar-btn:hover:not(:disabled) {
   background: var(--elevated-2);
   color: var(--fg);
+}
+.desk-statusbar .sbar-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.desk-statusbar .sbar-refresh {
+  padding: 0 5px;
+  color: var(--fg-subtle);
+}
+.desk-statusbar .sbar-spin {
+  animation: sbar-rotate 0.8s linear infinite;
+}
+@keyframes sbar-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ---- Reverb model download loader ---- */
+.reverb-panel {
+  gap: 12px;
+}
+.reverb-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.reverb-copy p {
+  margin: 0;
+  line-height: 1.5;
+}
+.reverb-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--hairline);
+  background: var(--canvas);
+}
+.reverb-progress-card[data-downloading="true"] {
+  border-color: color-mix(in oklab, var(--accent) 34%, var(--hairline));
+}
+.reverb-progress-card[data-ready="true"] {
+  border-color: color-mix(in oklab, var(--emerald) 34%, var(--hairline));
+  background: color-mix(in oklab, var(--emerald) 6%, var(--canvas));
+}
+.reverb-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.reverb-sr-progress {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.reverb-track {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--elevated-2);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.reverb-fill {
+  position: relative;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 12px color-mix(in oklab, var(--accent) 55%, transparent);
+  transition: width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  overflow: hidden;
+}
+.reverb-progress-card[data-downloading="true"] .reverb-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.35) 50%, transparent 100%);
+  transform: translateX(-100%);
+  animation: reverb-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes reverb-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+.reverb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reverb-progress-card[data-downloading="true"] .reverb-fill::after {
+    animation: none;
+    display: none;
+  }
 }

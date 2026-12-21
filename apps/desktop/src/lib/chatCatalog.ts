@@ -6,7 +6,11 @@ export interface ChatModelOption { name: string; vendor: string; agent: ChatAgen
 export const CHAT_MODELS: ChatModelOption[] = [
   { name: "Opus 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "opus" },
   { name: "Sonnet 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "sonnet" },
-  { name: "gpt-6.3 astra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Codex", id: "gpt-6.3-astra" },
+  { name: "GPT-6.3-Astra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Astra", id: "gpt-6.3-astra" },
+  { name: "GPT-6.1 Terra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Terra", id: "gpt-6.1-terra" },
+  { name: "GPT-6.2-Sol", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Sol", id: "gpt-6.2-sol" },
+  { name: "Gemini", vendor: "Google", agent: "gemini", author: "Gemini", short: "Gemini", id: "" },
+  { name: "Lokalny (OpenCode)", vendor: "Lokalny", agent: "opencode", author: "Lokalny", short: "Lokalny", id: "" },
 ];
 
 export const CHAT_EFFORTS = ["Niski", "Średni", "Wysoki", "Maks"];

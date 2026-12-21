@@ -21,8 +21,10 @@ import { Component } from "./dc/glos.logic";
 import template from "./dc/glos.tpl.html?raw";
 import { VoiceEnginePanel } from "@/components/VoiceEnginePanel";
 import { useWake, WakeControls } from "@/state/wake";
+import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { WAKE_TEXT } from "@/lib/wakeText";
 import { voiceEngineView } from "@/lib/voiceEngine";
+import { selectBestAvailableAgent } from "@/lib/pickAvailableAgent";
 
 const GLOS_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
@@ -52,6 +54,8 @@ export function GlosView() {
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
   const { live, camera, hands: liveHands, mode: gestureMode } = useGestures();
   const [transcriptionHost, setTranscriptionHost] = useState<Element | null>(null);
+  const [wakeHost, setWakeHost] = useState<Element | null>(null);
+  const [engineHost, setEngineHost] = useState<Element | null>(null);
   const { engine: callEngine, state: callState } = useCall();
   const [cloudLive, setCloudLive] = useState(false);
   const cloudEngineRef = useRef<VoiceLiveEngineStatus["active"]>("local");
@@ -105,6 +109,16 @@ export function GlosView() {
     queryKey: ["voice-engine"],
     queryFn: () => api.voiceEngineStatus(),
   });
+  const { data: grounderStatus = null } = useQuery({
+    queryKey: ["local-grounder"],
+    queryFn: () => api.localGrounderStatus(),
+    refetchInterval: (q) => (q.state.data?.pulling ? 1200 : 12_000),
+  });
+  const { data: installedAgents = [] } = useQuery({
+    queryKey: ["voice-installed-agents"],
+    queryFn: () => api.listAgents().catch(() => []),
+    staleTime: 15_000,
+  });
 
   useEffect(() => {
     let alive = true;
@@ -157,14 +171,21 @@ export function GlosView() {
         if (ev.kind === "fallback") {
           cloudEngineRef.current = "local";
           setCloudLive(false);
-          toast(t("glos.engineFallback"));
-          void callEngine.startLive({
-            id: `live-${Date.now()}`,
-            agent: "claude",
-            title: t("glos.tabLive"),
-            subtitle: t("call.sub"),
-            reason: "",
-          });
+          toast(ev.text ? `Live w tle: ${ev.text} — przełączam na lokalny głos.` : t("glos.engineFallback"));
+          void (async () => {
+            const [usage, agents] = await Promise.all([
+              api.accountsUsage(["claude", "codex", "gemini"]).catch(() => []),
+              api.listAgents().catch(() => []),
+            ]);
+            const best = selectBestAvailableAgent(usage, agents);
+            await callEngine.startLive({
+              id: `live-${Date.now()}`,
+              agent: best.agent,
+              title: t("glos.tabLive"),
+              subtitle: `${best.label} · proces w tle`,
+              reason: "",
+            });
+          })();
         }
         if (ev.kind === "stop") {
           cloudEngineRef.current = "local";
@@ -316,32 +337,101 @@ export function GlosView() {
           toast(t("toast.failed", { e: String(e) }));
         }
       },
-      startLiveCall: (wakeWord?: string) => {
+      startLiveCall: (wakeWord?: string, withScreen?: boolean) => {
         void (async () => {
           try {
-            const st = await api.voiceLiveStart();
-            cloudEngineRef.current = st.active;
-            await qc.invalidateQueries({ queryKey: ["voice-engine"] });
-            if (st.active === "local") {
-              setCloudLive(false);
-              await callEngine.startLive(
-                {
-                  id: `live-${Date.now()}`,
-                  agent: "claude",
-                  title: t("glos.tabLive"),
-                  subtitle: t("call.sub"),
-                  reason: "",
-                },
-                wakeWord,
-              );
-              return;
+            let chosenProvider: string | null = getDefaultVoiceAgent();
+            let cliAgent: string | null = null;
+            let modelId: string | null = null;
+            let accountId: string | null = null;
+            let label = "";
+
+            const [usage, agents] = await Promise.all([
+              api.accountsUsage(["claude", "codex", "gemini"]).catch(() => []),
+              api.listAgents().catch(() => []),
+            ]);
+
+            if (!chosenProvider) {
+              const best = selectBestAvailableAgent(usage, agents);
+              chosenProvider = best.agent;
+              cliAgent = best.agent;
+              modelId = best.model;
+              accountId = best.accountId;
+              label = `${best.label} · proces w tle`;
             }
-            setCloudLive(true);
-            if (st.active === "claude") {
-              await api.voiceStart({ language: "pl-PL", wakeWord, owner: "call" });
+
+            // Enforce CLI/app installation AND use native provider live voice when supported.
+            if (native && chosenProvider) {
+              const liveSt = await api.voiceLiveStart(chosenProvider);
+              if (liveSt.active === "openai" || liveSt.active === "gemini") {
+                cloudEngineRef.current = liveSt.active;
+                setCloudLive(true);
+                toast(
+                  liveSt.active === "openai"
+                    ? "Codex Voice uruchomiony w tle (Twoje konto ChatGPT, bez API)."
+                    : "Antigravity Live uruchomiony w tle (natywny głos Google, bez API).",
+                );
+                return;
+              }
             }
+
+            if (chosenProvider === "local") {
+              const g = await api.localGrounderStatus().catch(() => null);
+              if (g && !g.available) {
+                if (!g.pulling) {
+                  const next = await api.localGrounderPull();
+                  qc.setQueryData(["local-grounder"], next);
+                  toast("Pobieram wbudowany serwer Desk + Qwen3-VL-2B (~1.5 GB) — zero Ollamy. Jak skończy, kliknij Rozpocznij rozmowę.");
+                } else {
+                  toast(`${g.pullStatus || "Pobieram wbudowany serwer Desk"} (${g.pullPercent}%)…`);
+                }
+                return;
+              }
+              cliAgent = "local";
+              modelId = null;
+              label = "Lokalny (Serwer Desk · Qwen3-VL-2B)";
+              // Pre-warm Desk's built-in llama-server in the background so the first reply is instant.
+              void api.localGrounderPull().catch(() => {});
+            } else if (chosenProvider === "codex") {
+              cliAgent = "codex";
+              modelId = "gpt-6.2-sol";
+              label = "Codex (GPT-6.2-Sol) · proces w tle";
+            } else if (chosenProvider === "claude") {
+              cliAgent = "claude";
+              modelId = null;
+              // Automatically pick the Claude account that still has free quota (e.g. Claude #2).
+              const claudeOnly = usage.filter((u) => u.agent === "claude");
+              const bestClaude = claudeOnly.length
+                ? selectBestAvailableAgent(claudeOnly, [{ id: "claude", installed: true }])
+                : null;
+              accountId = bestClaude?.accountId ?? null;
+              label = bestClaude ? `${bestClaude.label} · proces w tle` : "Claude CLI · proces w tle";
+            } else if (chosenProvider === "gemini") {
+              cliAgent = "gemini";
+              modelId = null;
+              label = "Gemini CLI · proces w tle";
+            }
+
+            cloudEngineRef.current = "local";
+            setCloudLive(false);
+            await callEngine.startLive(
+              {
+                id: `live-${Date.now()}`,
+                agent: cliAgent || "codex",
+                title: t("glos.tabLive"),
+                subtitle: label,
+                reason: "",
+              },
+              wakeWord,
+              {
+                model: modelId,
+                account: accountId,
+                screenVision: Boolean(withScreen),
+                greeting: wakeWord ? undefined : "Słucham.",
+              },
+            );
           } catch (e) {
-            toast(t("toast.failed", { e: String(e) }));
+            toast(String(e));
           }
         })();
       },
@@ -368,6 +458,15 @@ export function GlosView() {
               toast(t("glos.dlErrToast", { name: tr(m.name), e: String(e) }));
             });
           }
+        }
+      },
+      pullGrounder: async (model?: string) => {
+        try {
+          const next = await api.localGrounderPull(model);
+          qc.setQueryData(["local-grounder"], next);
+          toast(`Pobieram mały celownik ${model ?? next.recommendedModel} (${next.recommendedSize})…`);
+        } catch (e) {
+          toast(String(e));
         }
       },
       toggleCoffee: async () => {
@@ -400,13 +499,12 @@ export function GlosView() {
 
   return (
     <>
-    <VoiceEnginePanel status={voiceStatus?.tts} model={voiceStatus?.models.find((m) => m.id === "reverb")} refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })} />
-    <WakeControls />
     <DcView
       template={template}
       logic={Component}
       props={{
         voiceStatus,
+        installedAgents,
         engineLabel: voiceEngineView(voiceStatus?.tts, lang).label,
         voiceLevel,
         voiceSpeaking,
@@ -421,6 +519,7 @@ export function GlosView() {
         voiceTrialDisabled,
         callActive: callState.phase === "active" || cloudLive,
         engineStatus,
+        grounderStatus,
         callBargeIn: callState.bargeInEnabled,
         callStatus,
         saveCallRules,
@@ -435,9 +534,16 @@ export function GlosView() {
         gestureMode,
         screenLive,
         onTranscriptionHost: setTranscriptionHost,
+        onWakeHost: setWakeHost,
+        onEngineHost: setEngineHost,
       }}
       tr={tr}
     />
+    {wakeHost ? createPortal(<WakeControls />, wakeHost) : null}
+    {engineHost ? createPortal(
+      <VoiceEnginePanel status={voiceStatus?.tts} model={voiceStatus?.models.find((m) => m.id === "reverb")} refresh={() => qc.invalidateQueries({ queryKey: ["voice-models"] })} />,
+      engineHost,
+    ) : null}
     {!locked && transcriptionHost ? createPortal(<TranscriptionPanel />, transcriptionHost) : null}
     </>
   );

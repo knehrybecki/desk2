@@ -47,7 +47,7 @@ describe("Claude terminal model picker", () => {
     const s = screen(false, { modelIdx: 2 });
     expect(s.view().model).toBe("gpt-6.3 astra");
     expect(s.view().canConfigure).toBe(true);
-    expect(s.view().models).toHaveLength(3);
+    expect(s.view().models).toHaveLength(5);
     expect(s.view().effortName).toBe("Wysoki");
   });
 });

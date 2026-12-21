@@ -4,6 +4,7 @@ export const SCHEDULES = [
   { name: "Codziennie 8:30", label: "Codziennie o 8:30", cron: "30 8 * * *" },
   { name: "Dni robocze 9:00", label: "Dni robocze o 9:00", cron: "0 9 * * 1-5" },
   { name: "Co godzinę", label: "Co godzinę", cron: "0 * * * *" },
+  { name: "Co 15 min", label: "Co 15 minut", cron: "*/15 * * * *" },
   { name: "Własny cron", label: "Własny cron", cron: "" },
 ] as const;
 
@@ -26,6 +27,11 @@ const ACCESS = {
 export const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 type Tr = (s: string) => string;
 const identity = (s: string) => s;
+
+/** Personal chat bots created in the Boty workspace always carry a `bot-*` avatar. */
+export function isPersonalBot(bot: Pick<BotSpec, "avatar">): boolean {
+  return Boolean(bot.avatar && bot.avatar.startsWith("bot-"));
+}
 
 // Manual is an additional trigger on the repair bot. Keep its webhook accessible.
 export function isJob(bot: BotSpec): boolean {

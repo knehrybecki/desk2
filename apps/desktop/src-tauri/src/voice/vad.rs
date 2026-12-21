@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 
 pub const N: usize = 1024;
 pub type Block = [f32; N];
-const PRE_ROLL: usize = 14;
+const PRE_ROLL: usize = 24;
+const DEFAULT_SILENCE_MS: usize = 950;
 
 #[derive(Clone, Copy)]
 pub struct Level {
@@ -27,6 +28,18 @@ pub struct LevelEvent {
 }
 
 impl Level {
+    pub fn silent() -> Self {
+        Self {
+            rms: 0.0,
+            floor: 0.0015,
+            thr: 0.010,
+        }
+    }
+
+    pub fn rms(self) -> f32 {
+        self.rms
+    }
+
     pub fn event(self) -> LevelEvent {
         LevelEvent {
             level: (self.rms / 0.08).clamp(0., 1.),
@@ -44,6 +57,7 @@ struct Segment {
 
 pub struct Vad {
     rate: usize,
+    silence_ms: usize,
     floor: f32,
     pre: VecDeque<Block>,
     hot: usize,
@@ -52,8 +66,13 @@ pub struct Vad {
 
 impl Vad {
     pub fn new(rate: u32) -> Self {
+        Self::new_with_silence_ms(rate, DEFAULT_SILENCE_MS)
+    }
+
+    pub fn new_with_silence_ms(rate: u32, silence_ms: usize) -> Self {
         Self {
             rate: rate as usize,
+            silence_ms: silence_ms.max(250),
             floor: 0.004,
             pre: VecDeque::with_capacity(PRE_ROLL),
             hot: 0,
@@ -97,7 +116,7 @@ impl Vad {
         } else {
             segment.quiet += N;
         }
-        if segment.quiet * 10 >= self.rate * 7 || segment.audio.len() >= self.rate * 14 {
+        if segment.quiet * 1000 >= self.rate * self.silence_ms || segment.audio.len() >= self.rate * 14 {
             return (level, self.finish());
         }
         (level, None)
@@ -156,13 +175,13 @@ mod tests {
     }
 
     #[test]
-    fn speech_then_700_ms_silence() {
+    fn speech_then_950_ms_silence() {
         let mut vad = Vad::new(RATE);
         push(&mut vad, 20, 0.1);
-        assert!(push(&mut vad, 32, 0.).is_empty());
+        assert!(push(&mut vad, 44, 0.).is_empty());
         let output = push(&mut vad, 50, 0.);
         assert_eq!(output.len(), 1);
-        assert_eq!(output[0].len(), 53 * N);
+        assert_eq!(output[0].len(), 65 * N);
     }
 
     #[test]

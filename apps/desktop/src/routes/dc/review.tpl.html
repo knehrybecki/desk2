@@ -43,6 +43,7 @@
       <div class="tabs">
         <button type="button" aria-pressed="{{changes}}" onClick="{{showChanges}}">Zmiany</button>
         <button type="button" aria-pressed="{{history}}" onClick="{{showHistory}}">Historia</button>
+        <button type="button" aria-pressed="{{actionsTab}}" onClick="{{showActions}}">Actions</button>
         <button type="button" disabled="{{undoDisabled}}" onClick="{{undo}}" title="Cofnij operację Git (⌘Z / Ctrl+Z)">Cofnij operację Git</button>
       </div>
     </div>
@@ -286,6 +287,80 @@
                     </div>
                     <span class="rv-commit-author muted">{{entry.authorName}}</span>
                     <time class="mono caption muted">{{entry.time}}</time>
+                  </sc-if>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </section>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{actionsTab}}" hint-placeholder-val="{{false}}">
+      <div class="grow" style="overflow:auto;min-height:0">
+        <section class="rv-history rv-actions stack" style="gap:20px">
+          <div class="between wrap" style="gap:12px">
+            <div class="stack" style="gap:3px">
+              <div class="hero-title">GitHub Actions</div>
+              <span class="muted caption">Uruchamiaj workflowy i podglądaj bieżące buildy z poziomu Desk.</span>
+            </div>
+            <div class="row wrap" style="gap:8px">
+              <sc-if value="{{hasBranches}}" hint-placeholder-val="{{true}}">
+                <label class="row rv-act-ref" style="gap:6px">
+                  <span class="caption muted">Branch:</span>
+                  <select class="rv-branch" value="{{actionsBranch}}" aria-label="Branch dla uruchomienia Actions" onChange="{{pickActionsBranch}}">
+                    <sc-for list="{{branches}}" as="b" hint-placeholder-count="3">
+                      <option value="{{b.name}}">{{b.name}}</option>
+                    </sc-for>
+                  </select>
+                </label>
+              </sc-if>
+              <button type="button" class="btn-ghost btn-sm" onClick="{{refreshActions}}" disabled="{{busy}}">Odśwież</button>
+            </div>
+          </div>
+
+          <sc-if value="{{actionsError}}" hint-placeholder-val="{{false}}">
+            <div class="rv-err-box" role="alert">{{actionsError}}</div>
+          </sc-if>
+
+          <div class="stack" style="gap:8px">
+            <span class="overline">Workflowy w repozytorium</span>
+            <div class="rv-act-list surface">
+              <sc-if value="{{actionsLoading}}" hint-placeholder-val="{{false}}"><div class="rv-empty-box">Wczytuję workflowy GitHub Actions…</div></sc-if>
+              <sc-if value="{{ghWorkflowsEmpty}}" hint-placeholder-val="{{false}}"><div class="rv-empty-box">Brak plików workflow w .github/workflows.</div></sc-if>
+              <sc-for list="{{ghWorkflows}}" as="wf" hint-placeholder-count="3">
+                <div class="rv-act-row">
+                  <div class="stack grow" style="min-width:0;gap:2px">
+                    <span class="ui-strong rv-cut">{{wf.name}}</span>
+                    <span class="mono caption muted rv-cut">{{wf.path}}</span>
+                  </div>
+                  <span class="badge mono">{{wf.stateLabel}}</span>
+                  <button type="button" class="btn-primary btn-sm" disabled="{{busy}}" onClick="{{wf.dispatch}}">▶ Uruchom</button>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+
+          <div class="stack" style="gap:8px">
+            <span class="overline">Ostatnie uruchomienia</span>
+            <div class="rv-act-list surface">
+              <sc-if value="{{ghRunsEmpty}}" hint-placeholder-val="{{false}}"><div class="rv-empty-box">Brak ostatnich uruchomień Actions.</div></sc-if>
+              <sc-for list="{{ghRuns}}" as="run" hint-placeholder-count="5">
+                <div class="rv-act-row">
+                  <span class="{{run.dotCls}}" aria-hidden="true"></span>
+                  <div class="stack grow" style="min-width:0;gap:2px">
+                    <div class="row" style="gap:8px;min-width:0">
+                      <span class="ui-strong rv-cut">{{run.title}}</span>
+                      <span class="badge mono">{{run.branch}}</span>
+                    </div>
+                    <span class="caption muted rv-cut">{{run.workflowName}} · {{run.event}} · {{run.time}}</span>
+                  </div>
+                  <span class="mono caption {{run.tone}}" style="white-space:nowrap">{{run.label}}</span>
+                  <sc-if value="{{run.canRerun}}" hint-placeholder-val="{{true}}">
+                    <button type="button" class="btn-ghost btn-sm" disabled="{{busy}}" onClick="{{run.rerun}}">Ponów</button>
+                  </sc-if>
+                  <sc-if value="{{run.hasUrl}}" hint-placeholder-val="{{true}}">
+                    <button type="button" class="btn-ghost btn-sm" onClick="{{run.openUrl}}">GitHub ↗</button>
                   </sc-if>
                 </div>
               </sc-for>

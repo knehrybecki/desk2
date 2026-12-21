@@ -95,6 +95,8 @@ import type {
   DockerSnapshot,
   MapPrompt,
   PrCheck,
+  GhWorkflow,
+  GhWorkflowRun,
   PullRequest,
   RemoteInfo,
   RemotePairing,
@@ -247,6 +249,57 @@ export interface AgentBrowserOutcome {
   changed: boolean;
   message: string | null;
 }
+
+export interface EmbedBrowserState {
+  running: boolean;
+  port: number;
+  browserName: string | null;
+  profileName: string;
+  windowMode: "embedded" | "window";
+  mcpReady: boolean;
+  issue: string | null;
+}
+
+export interface EmbedTab {
+  id: string;
+  title: string;
+  url: string;
+  faviconUrl: string | null;
+}
+
+export interface EmbedFrame {
+  dataUrl: string;
+  width: number;
+  height: number;
+  title: string | null;
+  url: string | null;
+}
+
+export interface LocalGrounderStatus {
+  runtime: "desk" | "ollama" | "lmstudio" | null;
+  available: boolean;
+  activeModel: string | null;
+  installedModels: string[];
+  recommendedModel: string;
+  recommendedSize: string;
+  pulling: boolean;
+  pullPercent: number;
+  pullStatus: string | null;
+  error: string | null;
+}
+
+export interface GroundedPoint {
+  x: number;
+  y: number;
+  model: string;
+  ms: number;
+}
+
+export type EmbedInputEvent =
+  | { kind: "click"; x: number; y: number; button?: "left" | "right" | "middle"; clickCount?: number }
+  | { kind: "wheel"; x: number; y: number; deltaX: number; deltaY: number }
+  | { kind: "text"; text: string }
+  | { kind: "key"; key: string; code?: string; keyCode?: number; modifiers?: number };
 
 // The web preview has no local CLI configs or browser process.
 const browserFixtureSources: DiscoveredBrowserProfile[] = [
@@ -1175,9 +1228,9 @@ export const api = {
     if (isTauriRuntime()) await invoke("unlock_desk", { password: password ?? null });
   },
   isLocked: async (): Promise<boolean> => (isTauriRuntime() ? invoke<boolean>("is_locked") : false),
-  gestureEnvironment: async (): Promise<{ sleeping: boolean; revision: number }> =>
-    isTauriRuntime() ? invoke("gesture_environment") : { sleeping: false, revision: 0 },
-  onGestureEnvironment: async (cb: (state: { sleeping: boolean; revision: number }) => void): Promise<() => void> =>
+  gestureEnvironment: async (): Promise<{ sleeping: boolean; revision: number; cameraAllowed?: boolean }> =>
+    isTauriRuntime() ? invoke("gesture_environment") : { sleeping: false, revision: 0, cameraAllowed: true },
+  onGestureEnvironment: async (cb: (state: { sleeping: boolean; revision: number; cameraAllowed?: boolean }) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<{ sleeping: boolean; revision: number }>("gestures://environment", ev => cb(ev.payload)) : () => {},
   openCameraSettings: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_camera_settings");
@@ -1339,6 +1392,171 @@ export const api = {
       message: "Podgląd w wersji WWW: usunięto profil demonstracyjny.",
     };
   },
+  browserEmbedStatus: async (): Promise<EmbedBrowserState> =>
+    isTauriRuntime()
+      ? invoke<EmbedBrowserState>("browser_embed_status")
+      : {
+          running: false,
+          port: 0,
+          browserName: "Chrome",
+          profileName: "Profil Desk",
+          windowMode: "embedded",
+          mcpReady: true,
+          issue: null,
+        },
+  browserEmbedStart: async (visibleWindow?: boolean, initialUrl?: string): Promise<EmbedBrowserState> =>
+    isTauriRuntime()
+      ? invoke<EmbedBrowserState>("browser_embed_start", {
+          visibleWindow: visibleWindow ?? false,
+          initialUrl: initialUrl ?? null,
+        })
+      : {
+          running: true,
+          port: 43001,
+          browserName: "Chrome",
+          profileName: "Profil Desk",
+          windowMode: visibleWindow ? "window" : "embedded",
+          mcpReady: true,
+          issue: null,
+        },
+  browserEmbedStop: async (): Promise<EmbedBrowserState> =>
+    isTauriRuntime()
+      ? invoke<EmbedBrowserState>("browser_embed_stop")
+      : {
+          running: false,
+          port: 0,
+          browserName: "Chrome",
+          profileName: "Profil Desk",
+          windowMode: "embedded",
+          mcpReady: true,
+          issue: null,
+        },
+  browserEmbedTabs: async (): Promise<EmbedTab[]> =>
+    isTauriRuntime()
+      ? invoke<EmbedTab[]>("browser_embed_tabs")
+      : [{ id: "tab-1", title: "Start", url: "https://example.com", faviconUrl: null }],
+  browserEmbedNewTab: async (url?: string): Promise<EmbedTab> =>
+    isTauriRuntime()
+      ? invoke<EmbedTab>("browser_embed_new_tab", { url: url ?? null })
+      : { id: `tab-${Date.now()}`, title: "Nowa karta", url: url || "about:blank", faviconUrl: null },
+  browserEmbedCloseTab: async (tabId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_close_tab", { tabId });
+  },
+  browserEmbedActivateTab: async (tabId: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_activate_tab", { tabId });
+  },
+  browserEmbedNavigate: async (tabId: string, url: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("browser_embed_navigate", { tabId, url })
+      : url,
+  browserEmbedHistory: async (tabId: string, direction: "back" | "forward" | "reload"): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_history", { tabId, direction });
+  },
+  browserEmbedFrame: async (
+    tabId: string,
+    width?: number,
+    height?: number,
+    quality?: number,
+  ): Promise<EmbedFrame> =>
+    isTauriRuntime()
+      ? invoke<EmbedFrame>("browser_embed_frame", {
+          tabId,
+          width: width ?? null,
+          height: height ?? null,
+          quality: quality ?? null,
+        })
+      : { dataUrl: "", width: width ?? 1280, height: height ?? 820, title: "Podgląd", url: "https://example.com" },
+  browserEmbedInput: async (tabId: string, event: EmbedInputEvent): Promise<void> => {
+    if (isTauriRuntime()) await invoke("browser_embed_input", { tabId, event });
+  },
+  browserEmbedInstallMcp: async (): Promise<EmbedBrowserState> =>
+    isTauriRuntime()
+      ? invoke<EmbedBrowserState>("browser_embed_install_mcp")
+      : {
+          running: false,
+          port: 0,
+          browserName: "Chrome",
+          profileName: "Profil Desk",
+          windowMode: "embedded",
+          mcpReady: true,
+          issue: null,
+        },
+  freefallOpen: async (prompt?: string, autoListen?: boolean): Promise<void> => {
+    if (isTauriRuntime()) {
+      await invoke("freefall_open", { prompt: prompt ?? null, autoListen: autoListen ?? false });
+    }
+  },
+  freefallClose: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_close");
+  },
+  freefallToggle: async (prompt?: string, autoListen?: boolean): Promise<boolean> =>
+    isTauriRuntime()
+      ? invoke<boolean>("freefall_toggle", { prompt: prompt ?? null, autoListen: autoListen ?? false })
+      : false,
+  freefallResize: async (height: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_resize", { height });
+  },
+  freefallFocusMain: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_focus_main");
+  },
+  localGrounderStatus: async (): Promise<LocalGrounderStatus> =>
+    isTauriRuntime()
+      ? invoke<LocalGrounderStatus>("local_grounder_status")
+      : {
+          runtime: null,
+          available: false,
+          activeModel: null,
+          installedModels: [],
+          recommendedModel: "qwen3-vl:2b",
+          recommendedSize: "~1.4 GB",
+          pulling: false,
+          pullPercent: 0,
+          pullStatus: null,
+          error: null,
+        },
+  localGrounderPull: async (model?: string): Promise<LocalGrounderStatus> =>
+    isTauriRuntime()
+      ? invoke<LocalGrounderStatus>("local_grounder_pull", { model: model ?? null })
+      : {
+          runtime: "desk",
+          available: true,
+          activeModel: model ?? "qwen3-vl:2b",
+          installedModels: [model ?? "qwen3-vl:2b"],
+          recommendedModel: "Qwen3-VL-2B (Desk)",
+          recommendedSize: "~1.5 GB",
+          pulling: false,
+          pullPercent: 100,
+          pullStatus: "Gotowy",
+          error: null,
+        },
+  localLlmChat: async (
+    history: { role: "user" | "assistant"; text: string }[],
+    text: string,
+    imagePath?: string | null,
+  ): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("local_llm_chat", {
+          history,
+          text,
+          imagePath: imagePath ?? null,
+        })
+      : "Wbudowany serwer lokalny Desk działa w aplikacji desktopowej.",
+  localGrounderRefine: async (
+    imagePath: string,
+    target: string,
+    width: number,
+    height: number,
+    model?: string,
+  ): Promise<GroundedPoint | null> =>
+    isTauriRuntime()
+      ? invoke<GroundedPoint | null>("local_grounder_refine", {
+          imagePath,
+          target,
+          width,
+          height,
+          model: model ?? null,
+        })
+      : null,
   updateCheck: async (): Promise<UpdateCheckResult> =>
     isTauriRuntime()
       ? invoke<UpdateCheckResult>("update_check")
@@ -1856,6 +2074,16 @@ export const api = {
   },
   reviewPrChecks: async (path: string, pr: number | null = null): Promise<PrCheck[]> =>
     isTauriRuntime() ? invoke<PrCheck[]>("review_pr_checks", { path, pr }) : FALLBACK_CHECKS,
+  reviewListWorkflows: async (path: string): Promise<GhWorkflow[]> =>
+    isTauriRuntime() ? invoke<GhWorkflow[]>("review_list_workflows", { path }) : [],
+  reviewListRuns: async (path: string, limit = 20): Promise<GhWorkflowRun[]> =>
+    isTauriRuntime() ? invoke<GhWorkflowRun[]>("review_list_runs", { path, limit }) : [],
+  reviewDispatchWorkflow: async (path: string, workflow: string, refName: string | null = null): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("review_dispatch_workflow", { path, workflow, refName });
+  },
+  reviewRerunWorkflow: async (path: string, runId: number, failedOnly = false): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("review_rerun_workflow", { path, runId, failedOnly });
+  },
 
   // --- servers (servers.rs) ---
   serversLoad: async (): Promise<ServerInventory> =>
@@ -1956,8 +2184,10 @@ export const api = {
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_set_key", { provider, key }) : voiceFixtureEngineSetKey(provider, key),
   voiceEngineClearKey: async (provider: string): Promise<VoiceLiveEngineStatus> =>
     isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_engine_clear_key", { provider }) : voiceFixtureEngineClearKey(provider),
-  voiceLiveStart: async (): Promise<VoiceLiveEngineStatus> =>
-    isTauriRuntime() ? invoke<VoiceLiveEngineStatus>("voice_live_start") : voiceFixtureLiveStart(),
+  voiceLiveStart: async (provider?: string): Promise<VoiceLiveEngineStatus> =>
+    isTauriRuntime()
+      ? invoke<VoiceLiveEngineStatus>("voice_live_start", provider ? { provider } : {})
+      : voiceFixtureLiveStart(),
   voiceLiveStop: async (): Promise<void> => {
     if (isTauriRuntime()) {
       await invoke("voice_live_stop");
@@ -1989,6 +2219,10 @@ export const api = {
     isTauriRuntime()
       ? listen<VoiceEvents["voice://state"]>(VOICE_STATE_EVENT, (ev) => cb(ev.payload))
       : voiceFixtureListenState(cb),
+  onVoiceError: async (cb: (e: VoiceEvents["voice://error"]) => void): Promise<() => void> =>
+    isTauriRuntime()
+      ? listen<VoiceEvents["voice://error"]>("voice://error", (ev) => cb(ev.payload))
+      : () => {},
   /** Browser fixtures only: stands in for holding Fn. */
   fixtureHoldFn: (down: boolean): void => voiceFixtureHold(down),
 
@@ -2019,6 +2253,25 @@ export const api = {
     if (isTauriRuntime()) await invoke("screen_key", { combo });
     else liveFixtureDo(`key ${combo}`);
   },
+  screenOpenApp: async (name: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("screen_open_app", { name }) : name,
+  screenGroundTarget: async (
+    target: string,
+    preferLocal = true,
+  ): Promise<{
+    app: string;
+    window: string;
+    label: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    source: "ax" | "local-2b";
+    ms: number;
+  } | null> =>
+    isTauriRuntime()
+      ? invoke("screen_ground_target", { target, preferLocal })
+      : null,
   /** Esc Esc guard: while on, two Escapes within 600 ms emit live://stop. */
   liveGuard: async (active: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("live_guard", { active });
@@ -2029,9 +2282,9 @@ export const api = {
     isTauriRuntime()
       ? listen<VoiceDownloadEvent>(VOICE_DOWNLOAD_EVENT, (ev) => cb(ev.payload))
       : voiceFixtureListenDownload(cb),
-  voiceSpeak: async (text: string): Promise<void> => {
+  voiceSpeak: async (text: string, engine?: "reverb" | "piper"): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("voice_speak", { text });
+      await invoke("voice_speak", engine ? { text, engine } : { text });
       return;
     }
     voiceFixtureSpeak(text);

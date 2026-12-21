@@ -4,11 +4,14 @@ use super::{
     MicOwner, Session,
     diarize::{AudioChannel, Embedding},
     capture_error,
-    model::Model,
+    model::{Model, WhisperModel},
     transcription_flow::CaptureDrain,
 };
 use serde::Serialize;
-use sherpa_rs::transducer::{TransducerConfig, TransducerRecognizer};
+use sherpa_rs::{
+    transducer::{TransducerConfig, TransducerRecognizer},
+    whisper::{WhisperConfig, WhisperRecognizer},
+};
 use std::{
     sync::{
         Arc,
@@ -34,6 +37,27 @@ impl Recognizer for TransducerRecognizer {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActiveSttKind {
+    WhisperTurbo,
+    WhisperSmall,
+    Parakeet,
+}
+
+enum ActiveRecognizer {
+    Whisper(WhisperRecognizer),
+    Parakeet(TransducerRecognizer),
+}
+
+impl Recognizer for ActiveRecognizer {
+    fn transcribe(&mut self, sample_rate: u32, samples: &[f32]) -> String {
+        match self {
+            Self::Whisper(engine) => engine.transcribe(sample_rate, samples).text,
+            Self::Parakeet(engine) => TransducerRecognizer::transcribe(engine, sample_rate, samples),
+        }
+    }
+}
+
 struct DictJob {
     app: AppHandle,
     session: Session,
@@ -45,7 +69,10 @@ impl DictJob {
     fn stale(&self) -> bool {
         self.session.stale(self.partial)
             || self.app.state::<crate::lock::Lock>().is_locked()
-            || (self.session.owner == Some(MicOwner::Wake) && self.app.state::<super::tts::Tts>().is_speaking())
+            || (matches!(
+                self.session.owner,
+                Some(MicOwner::Wake | MicOwner::Call | MicOwner::Chat)
+            ) && self.app.state::<super::tts::Tts>().is_speaking())
     }
 }
 
@@ -83,20 +110,24 @@ impl Stt {
         thread::Builder::new()
             .name("voice-stt".into())
             .spawn(move || {
-                let mut recognizer: Option<TransducerRecognizer> = None;
+                let mut recognizer: Option<(ActiveSttKind, ActiveRecognizer)> = None;
                 for job in rx {
                     match job {
                         Job::Dictation(job) => {
                             if !job.stale() {
-                                if recognizer.is_none() {
-                                    match sherpa(&job.app.state::<Model>()) {
-                                        Ok(engine) => recognizer = Some(engine),
-                                        Err(e) => capture_error(&job.app, &job.session, e),
-                                    }
+                                if let Err(e) = ensure_recognizer(&job.app, &mut recognizer) {
+                                    capture_error(&job.app, &job.session, e);
                                 }
-                                if let Some(engine) = &mut recognizer
+                                if let Some((kind, engine)) = &mut recognizer
                                     && !job.stale()
                                 {
+                                    // Whisper Small is much heavier than Parakeet; skipping
+                                    // mid-utterance partials keeps the single STT thread free
+                                    // so final Polish turns transcribe immediately.
+                                    if job.partial && matches!(*kind, ActiveSttKind::WhisperTurbo | ActiveSttKind::WhisperSmall) {
+                                        pending.store(false, Ordering::Release);
+                                        continue;
+                                    }
                                     let raw = Recognizer::transcribe(engine, RATE, &job.samples);
                                     let text = raw.trim();
                                     if !job.stale() && !silence(text) {
@@ -124,15 +155,10 @@ impl Stt {
                             if !locked
                                 && !super::transcription::is_cancelled(&job.app, &job.session_id)
                             {
-                                if recognizer.is_none() {
-                                    match sherpa(&job.app.state::<Model>()) {
-                                        Ok(engine) => recognizer = Some(engine),
-                                        Err(e) => {
-                                            super::transcription::report_error(&job.app, &e);
-                                        }
-                                    }
+                                if let Err(e) = ensure_recognizer(&job.app, &mut recognizer) {
+                                    super::transcription::report_error(&job.app, &e);
                                 }
-                                if let Some(engine) = &mut recognizer
+                                if let Some((_, engine)) = &mut recognizer
                                     && !job.app.state::<crate::lock::Lock>().is_locked()
                                     && !super::transcription::is_cancelled(
                                         &job.app,
@@ -232,6 +258,87 @@ impl Stt {
     }
 }
 
+fn ensure_recognizer(
+    app: &AppHandle,
+    current: &mut Option<(ActiveSttKind, ActiveRecognizer)>,
+) -> Result<(), String> {
+    let whisper = app.state::<WhisperModel>();
+    let parakeet = app.state::<Model>();
+    let preferred = if whisper.turbo_installed() {
+        Some(ActiveSttKind::WhisperTurbo)
+    } else if whisper.legacy_small_paths().is_some() {
+        Some(ActiveSttKind::WhisperSmall)
+    } else if parakeet.installed() {
+        Some(ActiveSttKind::Parakeet)
+    } else {
+        None
+    };
+    if let (Some((loaded_kind, _)), Some(want)) = (current.as_ref(), preferred)
+        && *loaded_kind == want
+    {
+        return Ok(());
+    }
+    match preferred {
+        Some(ActiveSttKind::WhisperTurbo) => {
+            let engine = sherpa_whisper(&whisper)?;
+            *current = Some((ActiveSttKind::WhisperTurbo, ActiveRecognizer::Whisper(engine)));
+            Ok(())
+        }
+        Some(ActiveSttKind::WhisperSmall) => {
+            let paths = whisper
+                .legacy_small_paths()
+                .ok_or_else(|| "Brak plików Whisper Small PL".to_string())?;
+            let engine = sherpa_whisper_paths(paths, "Whisper Small PL")?;
+            *current = Some((ActiveSttKind::WhisperSmall, ActiveRecognizer::Whisper(engine)));
+            Ok(())
+        }
+        Some(ActiveSttKind::Parakeet) => {
+            let engine = sherpa(&parakeet)?;
+            *current = Some((ActiveSttKind::Parakeet, ActiveRecognizer::Parakeet(engine)));
+            Ok(())
+        }
+        None => {
+            *current = None;
+            Err(tr!(
+                "Pobierz model mowy (Whisper Large-v3-Turbo PL lub Parakeet)",
+                "Download a speech model (Whisper Large-v3-Turbo PL or Parakeet)"
+            )
+            .into())
+        }
+    }
+}
+
+fn sherpa_whisper(model: &WhisperModel) -> Result<WhisperRecognizer, String> {
+    if !model.ready() {
+        return Err(tr!(
+            "Pobierz ponownie model Whisper Large-v3-Turbo PL",
+            "Download Whisper Large-v3-Turbo PL again"
+        )
+        .into());
+    }
+    sherpa_whisper_paths(model.paths(), "Whisper Large-v3-Turbo PL")
+}
+
+fn sherpa_whisper_paths(
+    [encoder, decoder, tokens]: [String; 3],
+    label: &str,
+) -> Result<WhisperRecognizer, String> {
+    let threads = std::thread::available_parallelism()
+        .map(|n| (n.get() as i32).clamp(4, 8))
+        .unwrap_or(6);
+    WhisperRecognizer::new(WhisperConfig {
+        encoder,
+        decoder,
+        tokens,
+        language: "pl".into(),
+        tail_paddings: Some(150),
+        provider: Some("cpu".into()),
+        num_threads: Some(threads),
+        ..Default::default()
+    })
+    .map_err(|e| format!("Nie udało się wczytać {label}: {e}"))
+}
+
 fn sherpa(model: &Model) -> Result<TransducerRecognizer, String> {
     if !model.ready() {
         return Err(tr!("Pobierz ponownie model Parakeet", "Download Parakeet again").into());
@@ -299,14 +406,23 @@ struct AgentCommand<'a> {
 fn publish_session<R: tauri::Runtime>(app: &AppHandle<R>, session: &Session, text: &str, partial: bool, ms: u64) {
     if session.stale(partial) { return; }
     if let Some(wake) = &session.wake {
-        if !partial && let Some(command) = wake.lock().unwrap().accept(text, session.started.elapsed())
-            // Transcription control ("transkrypcja", "koniec transkrypcji") goes to the
-            // dictation worker only, never also to the webview as an agent request.
-            && super::transcription::parse_voice_command(&command).is_none()
-        {
-            let _ = app.emit_to("main", "voice://agent", AgentCommand {
-                text: &command, owner: session.owner, capture_id: Some(session.id),
-            });
+        if !partial {
+            match wake.lock().unwrap().accept_outcome(text, session.started.elapsed()) {
+                super::wake::WakeOutcome::Armed => {
+                    let _ = app.emit_to("main", "voice://wake", serde_json::json!({
+                        "owner": session.owner,
+                        "captureId": session.id,
+                    }));
+                }
+                super::wake::WakeOutcome::Command(command)
+                    if super::transcription::parse_voice_command(&command).is_none() =>
+                {
+                    let _ = app.emit_to("main", "voice://agent", AgentCommand {
+                        text: &command, owner: session.owner, capture_id: Some(session.id),
+                    });
+                }
+                _ => {}
+            }
         }
         // Ambient transcripts never enter the webview or a remote agent conversation.
         return;
@@ -325,8 +441,8 @@ fn publish<R: tauri::Runtime>(
 ) {
     let language = None;
     if partial {
-        let _ = app.emit_to(
-            "main",
+        crate::freefall::emit_ui(
+            app,
             "voice://partial",
             Partial {
                 text,
@@ -338,8 +454,8 @@ fn publish<R: tauri::Runtime>(
         );
         return;
     }
-    let _ = app.emit_to(
-        "main",
+    crate::freefall::emit_ui(
+        app,
         "voice://final",
         Final {
             text,
@@ -656,5 +772,55 @@ mod tests {
         }
         assert!(!silence("Dziękuję. Otwórz Notatki."));
         assert!(!silence("wyślij!"));
+    }
+
+    #[test]
+    #[ignore = "requires downloaded local Whisper Small PL + Piper PL models in desk-dev"]
+    fn live_smoke_piper_to_whisper_polish() {
+        use sherpa_rs::{
+            OnnxConfig,
+            tts::{CommonTtsConfig, VitsTts, VitsTtsConfig},
+        };
+        let home = dirs::home_dir().unwrap();
+        let support = home.join("Library/Application Support/desk-dev");
+        let piper = super::super::tts::PiperModel::new(&support);
+        assert!(piper.ready(), "Piper PL not ready");
+        let (model, tokens, data_dir) = piper.paths();
+        let mut tts = VitsTts::new(VitsTtsConfig {
+            model,
+            tokens,
+            data_dir,
+            length_scale: 1.0,
+            noise_scale: 0.667,
+            noise_scale_w: 0.8,
+            silence_scale: 0.2,
+            onnx_config: OnnxConfig {
+                provider: "cpu".into(),
+                debug: false,
+                num_threads: 4,
+            },
+            tts_config: CommonTtsConfig {
+                max_num_sentences: 1,
+                silence_scale: 0.2,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let audio = tts.create("Cześć, otwórz mój projekt.", 0, 1.0).expect("piper create");
+        eprintln!(
+            "PIPER OK: rate={} samples={} peak={}",
+            audio.sample_rate,
+            audio.samples.len(),
+            audio.samples.iter().map(|s| s.abs()).fold(0.0_f32, f32::max)
+        );
+        assert!(!audio.samples.is_empty());
+
+        let samples_16k = super::super::mic::resample(&audio.samples, audio.sample_rate);
+        let whisper = WhisperModel::new(&support);
+        assert!(whisper.ready(), "Whisper Small PL not ready");
+        let mut rec = sherpa_whisper(&whisper).expect("whisper load");
+        let res = rec.transcribe(RATE, &samples_16k);
+        eprintln!("WHISPER OK: text={:?}", res.text);
+        assert!(!res.text.trim().is_empty(), "Whisper returned empty text!");
     }
 }

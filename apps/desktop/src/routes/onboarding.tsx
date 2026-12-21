@@ -10,6 +10,7 @@ import { AGENT_HELP, ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, o
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
 import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
+import { WindowThemePreview } from "@/components/WindowThemePreview";
 import type { RemotePairing } from "@desk2/protocol";
 import { qrFor } from "./remoteModel";
 import "./onboarding.css";
@@ -135,7 +136,10 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
             <p className="muted">{t("onboard.nameHint")}</p>
           </div>}
           {step === "agents" && <div className="stack">
-            <p className="muted">{t("onboard.agentHint")}</p>
+            <div className="onboard-lead">
+              <strong>{t("onboard.defaultAgent")}</strong>
+              <p className="muted">{t("onboard.agentHint")}</p>
+            </div>
             <div className="onboard-agent-grid" role="radiogroup" aria-label={t("onboard.agents")}>
               {visibleAgents.map(agent => {
                 const selected = draft.agent === agent.id;
@@ -212,9 +216,14 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           </div>}
           {step === "theme" && <div className="stack">
             <p className="muted">{t("onboard.themeHint")}</p>
-            <div className="onboard-themes" role="radiogroup" aria-label={t("onboard.theme")}>{WINDOW_THEMES.map(theme => <button key={theme.id} type="button" className="opt-choice" role="radio" aria-checked={(draft.windowTheme || "obsidian") === theme.id} onClick={() => patchDraft({ windowTheme: theme.id })}>
-              <span className="onboard-swatch" data-theme={theme.id} /><span>{theme.name}</span>
-            </button>)}</div>
+            <div className="opt-themes onboard-themes stagger" role="radiogroup" aria-label={t("onboard.theme")}>{WINDOW_THEMES.map(theme => {
+              const selected = (draft.windowTheme || "obsidian") === theme.id;
+              return (
+                <button key={theme.id} type="button" className="opt-choice lift" role="radio" aria-checked={selected} onClick={() => patchDraft({ windowTheme: theme.id })}>
+                  <WindowThemePreview theme={theme} selected={selected} />
+                </button>
+              );
+            })}</div>
           </div>}
           {step === "phone" && <div className="stack">
             <p className="muted">{t("onboard.phoneHint")}</p>

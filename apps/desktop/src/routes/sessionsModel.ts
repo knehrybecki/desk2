@@ -45,10 +45,13 @@ export function tabStatus(hook: SessionState | undefined, program: ProgramStatus
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 export function ageText(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "teraz";
   const min = Math.max(0, Math.round(ms / 60_000));
   if (min < 1) return "teraz";
   if (min < 60) return `${min} min`;
-  return `${Math.round(min / 60)} godz.`;
+  const hrs = Math.round(min / 60);
+  if (hrs > 24 * 365) return "";
+  return `${hrs} godz.`;
 }
 
 /** Normalizes project paths across platforms, stripping Windows verbatim disk prefixes (`\\?\C:\`). */
@@ -154,7 +157,7 @@ export function buildSesModel(i: SesInput): SesModel {
       accountName: s.agent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (s.account || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? "uśpiona" : st ? ageText(i.now - st.ts) : "", elapsed: st && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
+      title, status, age: asleep ? "uśpiona" : st && st.ts > 0 ? ageText(i.now - st.ts) : "", elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),

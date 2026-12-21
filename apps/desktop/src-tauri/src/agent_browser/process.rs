@@ -38,7 +38,13 @@ pub(super) fn reserve(port: u16) -> Result<TcpListener, String> {
     ))
 }
 
-fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option<u16>) -> Command {
+fn command_with_mode(
+    browser: &Browser,
+    profile: &Path,
+    profile_folder: &str,
+    port: Option<u16>,
+    headless: bool,
+) -> Command {
     // Launch the bundle executable directly so we own the actual browser
     // process, even if a different profile is already running on macOS.
     let exe = browser::executable(browser);
@@ -52,6 +58,12 @@ fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option
             "--no-default-browser-check",
             "--disable-background-mode",
         ]);
+    if headless {
+        cmd.args([
+            "--headless=new",
+            "--window-size=1280,820",
+        ]);
+    }
     if let Some(port) = port {
         cmd.arg("--remote-debugging-address=127.0.0.1")
             .arg(format!("--remote-debugging-port={port}"));
@@ -61,6 +73,11 @@ fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     cmd
+}
+
+#[cfg(test)]
+fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option<u16>) -> Command {
+    command_with_mode(browser, profile, profile_folder, port, false)
 }
 
 pub(super) fn endpoint(port: u16) -> Option<String> {
@@ -282,6 +299,7 @@ pub(super) struct Running {
     pub browser: Browser,
     child: Child,
     debugger: Option<(u16, String)>,
+    headless: bool,
 }
 
 impl Running {
@@ -291,7 +309,26 @@ impl Running {
         profile_folder: &str,
         port: Option<u16>,
     ) -> Result<Self, String> {
-        let mut cmd = command(&browser, profile, profile_folder, port);
+        Self::start_with_mode(browser, profile, profile_folder, port, false)
+    }
+
+    pub fn start_headless(
+        browser: Browser,
+        profile: &Path,
+        profile_folder: &str,
+        port: u16,
+    ) -> Result<Self, String> {
+        Self::start_with_mode(browser, profile, profile_folder, Some(port), true)
+    }
+
+    fn start_with_mode(
+        browser: Browser,
+        profile: &Path,
+        profile_folder: &str,
+        port: Option<u16>,
+        headless: bool,
+    ) -> Result<Self, String> {
+        let mut cmd = command_with_mode(&browser, profile, profile_folder, port, headless);
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
@@ -306,6 +343,7 @@ impl Running {
             browser,
             child,
             debugger: None,
+            headless,
         };
         let start = Instant::now();
         while start.elapsed() < Duration::from_secs(12) {
@@ -387,6 +425,10 @@ impl Running {
 
     pub fn debugger_info(&self) -> Option<(u16, &str)> {
         self.debugger.as_ref().map(|(p, ws)| (*p, ws.as_str()))
+    }
+
+    pub fn is_headless(&self) -> bool {
+        self.headless
     }
 
     pub fn alive(&mut self) -> Result<bool, String> {

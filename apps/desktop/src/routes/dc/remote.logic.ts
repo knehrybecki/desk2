@@ -42,7 +42,7 @@ const REMOTE_ICONS = {
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
-    // TODO(backend): per-device push, SSH hosts, channels and push events are disabled/local until their commands exist.
+    // Browser-preview state; native Tauri uses remoteNative.tsx with real remote_* commands.
     this.alive = false;
     this.flagsGen = 0;
     this.unlistenRemote = null;
@@ -123,7 +123,7 @@ export class Component extends DCLogic {
   async switchDevice(id,field,current) {
     const toast = this.props.toast || (() => {});
     if (field !== 'terminal') {
-      this.notify(this.tr(isBrowserPreview() ? 'wkrótce' : nativePl["native.unavailable"]),toast);
+      this.notify(this.tr(nativePl["native.unavailable"]),toast);
       return;
     }
     const next = !current;
@@ -169,15 +169,15 @@ export class Component extends DCLogic {
     const notify = text => this.notify(text,toast);
     const realDevices = this.props.devices || [];
     const nowSec = s.now;
-    const comingSoon = this.tr(isBrowserPreview() ? 'wkrótce' : nativePl["native.unavailable"]);
-    const soon = () => notify(comingSoon);
+    const unavailable = this.tr(nativePl["native.unavailable"]);
+    const soon = () => notify(unavailable);
     const terminalOf = d => (s.terminalFlags[d.id] !== undefined ? !!s.terminalFlags[d.id] : !!d.terminalAccess);
     const online = realDevices.filter(d => d.route).length;
     const devices = realDevices.map(d => {
       const push = false, terminal = terminalOf(d);
       return {
         ...d, icon: REMOTE_ICONS[d.kind], push, terminal,
-        pushDisabled: true, pushTitle: comingSoon,
+        pushDisabled: true, pushTitle: unavailable,
         dot: d.route ? 'dot dot--emerald' : 'dot',
         state: (d.route ? this.tr('online · {route}',{route: d.route}) : this.tr('ostatnio {ago}',{ago: ago(d.lastSeen,nowSec,this.props.lang)})) + ' · ' + d.fingerprint,
         ask: set({dialog: d.id,notice: ''}),
@@ -190,7 +190,7 @@ export class Component extends DCLogic {
       const device = previewDevice(devices,kind);
       return {
         paired: !!device, unpaired: !device, push: false, muted: !!device,
-        pushDisabled: true, pushTitle: comingSoon,
+        pushDisabled: true, pushTitle: unavailable,
         terminal: !!device && device.terminal, noTerminal: !!device && !device.terminal,
         // Inert on purpose: a grant is changed only from a device's own row, by its node id.
         allowTerminal: () => notify(this.tr('Terminal włączysz przy konkretnym urządzeniu, w jego wierszu.')),
@@ -240,7 +240,7 @@ export class Component extends DCLogic {
       ? this.tr('węzeł {node} · przekaźnik {relay}',{node: info.nodeId ? info.nodeId.slice(0,4) + '…' + info.nodeId.slice(-4) : '—', relay: settings.relayUrl || this.tr('publiczny')})
       : id === 'cloudflare'
         ? (settings.cloudflareTunnel || this.tr('nie ustawiono nazwy tunelu')) + ' · ' + tunnelText
-        : this.tr(nativePl["native.unknown"]); // TODO(backend): Tailscale has no command yet.
+        : this.tr(nativePl["native.unknown"]);
     const msOf = id => (id === 'iroh' && fastest ? fastest.latencyMs : null);
     const route = {...NET_ROUTES.find(r => r.id === s.route), addr: addrOf(s.route), ms: msOf(s.route)};
     const reduced = this.reduced;
@@ -273,11 +273,11 @@ export class Component extends DCLogic {
       testRoute, testing: s.testStep >= 0 && s.testStep < 3, showSteps: s.testStep >= 0, routeLatency: s.testStep >= 3 && route.ms != null ? this.tr('z internetu: {ms} ms',{ms: route.ms}) : '',
       steps: NET_STEPS[s.route].map((label, i) => ({label, state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
       pushDevices: (isBrowserPreview() ? [
-        {id: 'ios', name: 'iPhone 17 Pro', detail: comingSoon},
-        {id: 'android', name: 'Pixel 10', detail: comingSoon}
-      ] : realDevices.map(d => ({id:d.id,name:d.name,detail:comingSoon}))).map(d => ({...d, on: false, disabled: true, title: comingSoon, toggle: soon})),
-      pushEvents: s.pushEvents.map(([name]) => ({name, on: false, disabled: true, title: comingSoon, toggle: soon})),
-      quiet: false, quietDisabled: true, quietTitle: comingSoon, toggleQuiet: soon,
+        {id: 'ios', name: 'iPhone 17 Pro', detail: unavailable},
+        {id: 'android', name: 'Pixel 10', detail: unavailable}
+      ] : realDevices.map(d => ({id:d.id,name:d.name,detail:unavailable}))).map(d => ({...d, on: false, disabled: true, title: unavailable, toggle: soon})),
+      pushEvents: s.pushEvents.map(([name]) => ({name, on: false, disabled: true, title: unavailable, toggle: soon})),
+      quiet: false, quietDisabled: true, quietTitle: unavailable, toggleQuiet: soon,
       sendTest, banner: s.banner, closeBanner: () => this.setState({banner: false}),
       bannerApprove: () => { this.setState({banner: false}); notify('Zatwierdzono z powiadomienia. Claude uruchamia migrację.'); },
       bannerOpen: () => { this.setState({banner: false}); go('sesje'); },
@@ -309,7 +309,7 @@ export class Component extends DCLogic {
         status: m.connected ? 'Połączono' : 'Rozłączono', action: m.connected ? 'Rozłącz' : 'Połącz'
       })),
       channels: s.channels.map(channel => ({
-        ...channel, on: false, disabled: true, title: comingSoon, icon: REMOTE_ICONS[channel.kind], toggle: soon
+        ...channel, on: false, disabled: true, title: unavailable, icon: REMOTE_ICONS[channel.kind], toggle: soon
       })),
       modal: !!s.dialog,confirming: !!target,addingSSH: s.dialog === 'ssh',
       dialogTitle: target ? 'Odłączyć ' + target.name + '?' : 'Dodaj host SSH',

@@ -130,6 +130,8 @@ export class Component extends DCLogic {
       rename: '',
       branchMenuId: null,
       moreMenuId: null,
+      moreMenuPos: null,
+      splitQuery: '',
       killTargetId: null,
       // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
       killTargetSess: null,
@@ -865,6 +867,8 @@ export class Component extends DCLogic {
     const modelObj = MODEL_CYCLE[sess.modelIdx % MODEL_CYCLE.length];
     return {
       id: sess.id,
+      isLive: true,
+      isPicker: false,
       path: sess.wtId,
       projPath: proj.path,
       active: activeFlag,
@@ -1126,7 +1130,21 @@ export class Component extends DCLogic {
       },
       maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
-      more: () => this.setState((prev) => ({ moreMenuId: prev.moreMenuId === proj.id ? null : proj.id, branchMenuId: null })),
+      more: (e) => {
+        let pos = null;
+        try {
+          const btn = e && e.currentTarget && typeof e.currentTarget.getBoundingClientRect === 'function' ? e.currentTarget.getBoundingClientRect() : null;
+          const root = this.rootEl && typeof this.rootEl.getBoundingClientRect === 'function' ? this.rootEl.getBoundingClientRect() : null;
+          if (btn && root && btn.width > 0) {
+            pos = { top: Math.max(40, Math.round(btn.bottom - root.top + 6)), right: Math.max(12, Math.round(root.right - btn.right)) };
+          }
+        } catch { /* fallback */ }
+        this.setState((prev) => ({
+          moreMenuId: prev.moreMenuId === proj.id ? null : proj.id,
+          moreMenuPos: prev.moreMenuId === proj.id ? null : pos,
+          branchMenuId: null,
+        }));
+      },
       menuOpen: s.moreMenuId === proj.id,
       close: () => this.closeTile(proj.id),
       chatSeg: panes.length === 1 && !panes[0].many && !!panes[0].canChat,
@@ -1151,6 +1169,7 @@ export class Component extends DCLogic {
       toggleApprovalRaw: () => chatPend && this.setState((prev) => ({ askOpen: { ...prev.askOpen, [chatPend.id]: !(prev.askOpen[chatPend.id] ?? true) } })),
       approvalHasAlways: !!(chatPend && chatPend.alwaysRule),
       approvalAlways: chatPend && chatPend.alwaysRule ? this.tr('„Zawsze” zezwoli w tej sesji: {rule}', { rule: chatPend.alwaysRule }) : '',
+      showRolebar: roleAccess.lead.enabled || roleAccess.worker.enabled,
       leadDisabled: !roleAccess.lead.enabled,
       workerDisabled: !roleAccess.worker.enabled,
       leadTitle: roleAccess.lead.enabled ? this.tr('Otwórz węzeł lidera w Workflow') : leadReason,
@@ -1222,6 +1241,7 @@ export class Component extends DCLogic {
                   title: en.title,
                   model: en.model,
                   age: en.age,
+                  hasAge: !!en.age,
                   status: en.status,
                   stateText: tm.stateText,
                   icon: tm.icon,
@@ -1244,6 +1264,13 @@ export class Component extends DCLogic {
             open: s.projOpen[p.id] !== false,
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
+            newSession: () => {
+              if (this.props.actions && typeof this.props.actions.launch === 'function') {
+                this.props.actions.launch(p.path, 'claude');
+              } else {
+                this.reopenProject(p.id);
+              }
+            },
             toggle: () => this.setState((prev) => ({ projOpen: { ...prev.projOpen, [p.id]: prev.projOpen[p.id] === false } })),
             nodes: pWts
           };
@@ -1263,7 +1290,10 @@ export class Component extends DCLogic {
       { label: 'Karty', icon: IC_LAY_TABS, tip: 'Sesje jako karty w kafelku', on: s.layout === 'tabs', pick: () => { this.setState({ layout: 'tabs' }); this.notify('Układ: karty'); } }
     ];
 
-    const tabs = s.sessions.map((en) => {
+    // Scope top-bar tabs strictly to the active project/session so switching projects switches tabs cleanly.
+    const activeProjId = (curSess && curSess.projId) || s.focusedProj || (s.projects[0] && s.projects[0].id) || null;
+    const scopedTabs = activeProjId ? s.sessions.filter((en) => en.projId === activeProjId) : s.sessions;
+    const tabs = scopedTabs.map((en) => {
       const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
       const tm = treeStatusMeta(en.status);
       return {
@@ -1277,8 +1307,8 @@ export class Component extends DCLogic {
         status: en.status,
         stateText: tm.stateText,
         icon: tm.icon,
-        title: p.name + ' · ' + en.title,
-        tooltip: p.name + ' · ' + en.name + ' · ' + en.title,
+        title: en.title,
+        tooltip: (p ? p.name + ' · ' : '') + en.name + ' · ' + en.title,
         pick: () => this.focusSession(en.id),
         close: () => this.closeSession(en)
       };
@@ -1325,22 +1355,112 @@ export class Component extends DCLogic {
     } else if (s.mode === 'full' && s.split) {
       const byId = (id) => s.sessions.find((x) => x.id === id);
       const lead = byId(s.pairA) || curSess;
-      const pickedB = byId(s.pairB);
-      const worker = (pickedB && pickedB.id !== (lead && lead.id) ? pickedB : null) || s.sessions.find((x) => x.id !== (lead && lead.id)) || curSess;
-      if (lead && worker) {
+      const pickedB = s.pairB && s.pairB !== '__picker__' ? byId(s.pairB) : null;
+      const worker = pickedB && pickedB.id !== (lead && lead.id) ? pickedB : null;
+      if (lead) {
         const leadProj = s.projects.find((p) => p.id === lead.projId) || curProj;
-        const workerProj = s.projects.find((p) => p.id === worker.projId) || curProj;
         const leadPane = this.buildPane(lead, leadProj, s.focusedSess === lead.id, [
           this.buildChoice(lead, leadProj, s.focusedSess === lead.id, () => this.focusSession(lead.id))
         ]);
-        const workerPane = this.buildPane(worker, workerProj, s.focusedSess === worker.id, [
-          this.buildChoice(worker, workerProj, s.focusedSess === worker.id, () => this.focusSession(worker.id))
-        ]);
-        if (leadProj.id !== workerProj.id) {
-          leadPane.choices.forEach((c) => { c.name = leadProj.name + ' · ' + c.name; });
-          workerPane.choices.forEach((c) => { c.name = workerProj.name + ' · ' + c.name; });
+        if (worker) {
+          const workerProj = s.projects.find((p) => p.id === worker.projId) || curProj;
+          const workerPane = this.buildPane(worker, workerProj, s.focusedSess === worker.id, [
+            this.buildChoice(worker, workerProj, s.focusedSess === worker.id, () => this.focusSession(worker.id))
+          ]);
+          if (leadProj.id !== workerProj.id) {
+            leadPane.choices.forEach((c) => { c.name = leadProj.name + ' · ' + c.name; });
+            workerPane.choices.forEach((c) => { c.name = workerProj.name + ' · ' + c.name; });
+          }
+          lanes = [{ frames: [this.buildFrame(leadProj, [leadPane, workerPane], 'frame-body grow se-row se-multi')] }];
+        } else {
+          const q = (s.splitQuery || '').trim().toLowerCase();
+          const allSplitActions = [
+            {
+              id: 'agent',
+              kind: 'agent',
+              agent: 'claude',
+              icon: '',
+              label: this.tr('Nowy agent Claude'),
+              key: '⌘D',
+              run: () => {
+                if (this.props.actions && typeof this.props.actions.launch === 'function') {
+                  this.props.actions.launch(leadProj.path, 'claude');
+                } else {
+                  this.addSecondSession();
+                }
+              },
+            },
+            {
+              id: 'term',
+              kind: 'icon',
+              agent: '',
+              icon: 'M4 17l6-6-6-6M12 19h8',
+              label: this.tr('Terminal'),
+              key: '⌘T',
+              run: () => this.addShellTile(),
+            },
+            {
+              id: 'browser',
+              kind: 'icon',
+              agent: '',
+              icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z',
+              label: this.tr('Przeglądarka'),
+              key: '⌘W',
+              run: () => this.enterPreview(),
+            },
+            {
+              id: 'markdown',
+              kind: 'icon',
+              agent: '',
+              icon: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4',
+              label: this.tr('Markdown'),
+              key: '⌘⇧M',
+              run: () => {
+                this.selectPreviewKind('md');
+                this.enterPreview();
+              },
+            },
+          ];
+          const otherSessions = s.sessions
+            .filter((x) => x.id !== lead.id)
+            .map((x) => {
+              const xp = s.projects.find((p) => p.id === x.projId) || leadProj;
+              return {
+                id: 'sess:' + x.id,
+                kind: 'agent',
+                agent: x.agent,
+                icon: '',
+                label: xp.name + ' · ' + x.title,
+                key: '',
+                run: () => this.setState({ pairB: x.id, splitQuery: '' }),
+              };
+            });
+          const splitItems = [...allSplitActions, ...otherSessions].filter((item) => !q || item.label.toLowerCase().includes(q));
+          const pickerPane = {
+            id: '__picker__',
+            slug: '__picker__',
+            isPicker: true,
+            isLive: false,
+            active: false,
+            path: leadProj.path,
+            projPath: leadProj.path,
+            tooltip: this.tr('Nowy panel'),
+            focus: () => {},
+            press: () => {},
+            showAccount: false,
+            many: false,
+            choices: [],
+            working: false,
+            worker: false,
+            terminal: false,
+            chat: false,
+            splitQuery: s.splitQuery || '',
+            typeSplitQuery: (e) => this.setState({ splitQuery: e.target.value }),
+            closeSplit: () => this.setState({ split: false, splitQuery: '' }),
+            splitItems: splitItems.map((it) => ({ ...it, isAgent: it.kind === 'agent', isIcon: it.kind === 'icon', hasKey: !!it.key })),
+          };
+          lanes = [{ frames: [this.buildFrame(leadProj, [leadPane, pickerPane], 'frame-body grow se-row se-multi')] }];
         }
-        lanes = [{ frames: [this.buildFrame(leadProj, [leadPane, workerPane], 'frame-body grow se-row se-multi')] }];
       }
     } else if (curSess && curProj) {
       const singlePane = this.buildPane(curSess, curProj, true, [
@@ -1408,7 +1528,7 @@ export class Component extends DCLogic {
       drawer: s.drawer,
       count: s.sessions.length,
       hideTree: () => this.setState({ showTree: false, drawer: false }),
-      unhideTree: () => this.setState((prev) => (!prev.showTree ? { showTree: true, drawer: true } : { drawer: !prev.drawer })),
+      unhideTree: () => this.setState({ showTree: true, drawer: false }),
       hosts,
       newWorktree: () => this.setState({ wtModal: true, wtProj: curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : ''), wtHost: 'local', wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null }),
       font: s.font,
@@ -1428,11 +1548,10 @@ export class Component extends DCLogic {
       split: s.split,
       splitText: s.split ? 'Jedna sesja' : 'Druga sesja obok',
       toggleSplit: () => this.setState((prev) => {
-        if (prev.split) return { split: false };
+        if (prev.split) return { split: false, splitQuery: '' };
         const a = prev.focusedSess;
-        const worker = null;
-        const b = (worker || prev.sessions.find((x) => x.id !== a && x.projId === prev.focusedProj) || prev.sessions.find((x) => x.id !== a) || {}).id || a;
-        return { split: true, pairA: a, pairB: b };
+        const b = prev.sessions.find((x) => x.id !== a && x.projId === prev.focusedProj) || prev.sessions.find((x) => x.id !== a);
+        return { split: true, pairA: a, pairB: b ? b.id : '__picker__', splitQuery: '' };
       }),
       arrange: () => this.triggerReflow(),
       second: () => this.addSecondSession(),
@@ -1659,7 +1778,9 @@ export class Component extends DCLogic {
       })) : [],
       moreMenuOpen: !!moreProj,
       moreMenuFrame: moreProj ? moreProj.name : '',
-      moreMenuStyle: moreProj && moreProj.lane === 1 ? 'position: absolute; top: 146px; right: 16px; z-index: 40' : 'position: absolute; top: 146px; left: 340px; z-index: 40',
+      moreMenuStyle: s.moreMenuPos
+        ? `position: absolute; top: ${s.moreMenuPos.top}px; right: ${s.moreMenuPos.right}px; z-index: 40`
+        : 'position: absolute; top: 86px; right: 16px; z-index: 40',
       moreAuto: !!(moreProj && moreProj.auto),
       moreAutoMark: moreProj && moreProj.auto ? '✓' : '',
       moreRename: () => {

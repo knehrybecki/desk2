@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-embed-install-mcp"
+description = "Enables the browser_embed_install_mcp command without any pre-configured scope."
+commands.allow = ["browser_embed_install_mcp"]
+
+[[permission]]
+identifier = "deny-browser-embed-install-mcp"
+description = "Denies the browser_embed_install_mcp command without any pre-configured scope."
+commands.deny = ["browser_embed_install_mcp"]

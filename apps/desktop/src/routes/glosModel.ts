@@ -47,8 +47,10 @@ export interface SpeechCatalogEntry {
 }
 
 export const SPEECH: readonly SpeechCatalogEntry[] = [
-  { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich, także polski.", size: "740 MB", rec: true },
-  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos standardowy, lokalny model i dekoder audio. Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: true },
+  { id: "whisper-pl", name: "Whisper Large-v3-Turbo PL", kind: "rozpoznawanie mowy · PL (809M)", note: "3× dokładniejszy po polsku niż Small (rozumie slang i krótkie słowa, language=\"pl\"), 4-warstwowy szybki dekoder. Licencja MIT.", size: "988 MB", rec: true },
+  { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", note: "Szybki, 25 języków europejskich (auto-wykrywanie języka).", size: "740 MB", rec: false },
+  { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", note: "Lekki lokalny polski głos (MIT, komercyjny, < 50 ms na CPU Mac i Windows).", size: "64 MB", rec: true },
+  { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", note: "Polski głos neuralny (macOS Metal). Wagi CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego.", size: "955 MB", rec: false },
 ];
 
 export const ICONS: Record<string, string> = {
@@ -302,7 +304,13 @@ export const RIPPLES = Array.from({ length: 17 }, (_, i) => {
   };
 });
 
-export const CLICK_MODELS = ["Claude Opus 5.5", "GPT-6.3"] as const;
+export const CLICK_MODELS = [
+  "Claude Opus 5.5",
+  "GPT-6.3-Astra",
+  "GPT-6.1 Terra",
+  "Gemini",
+  "Lokalny (Serwer Desk)",
+] as const;
 
 export const LIVE_HISTORY_SEED: readonly { title: string; meta: string }[] = [
   { title: "Migracja webhooków na stagingu", meta: "dziś 21:44 · 3 min 12 s · Claude" },

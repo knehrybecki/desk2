@@ -51,11 +51,57 @@ export interface StatusReadings {
   usage: Usage[]; active: number; coffee: string; ports: number[];
   servers: number; containers: number; downloaded: string | null;
 }
-export function statusSegments(r: StatusReadings, tr: (text: string) => string = s => s) {
-  const parts: { id: string; text: string; title: string }[] = [];
+export interface StatusSegment {
+  id: string;
+  text: string;
+  title: string;
+  agent?: string;
+  maxPercent?: number;
+}
+function formatResetTime(resetsAt?: number | null): string {
+  if (!resetsAt || !Number.isFinite(resetsAt)) return "";
+  const ms = resetsAt > 1_000_000_000_000 ? resetsAt : resetsAt * 1000;
+  try {
+    return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}
+export function statusSegments(r: StatusReadings, tr: (text: string) => string = s => s): StatusSegment[] {
+  const parts: StatusSegment[] = [];
+  const grouped = new Map<string, Usage[]>();
   for (const u of r.usage) {
-    const windows = u.windows.filter(w => Number.isFinite(w.usedPercent));
-    if (windows.length) parts.push({ id: `usage-${u.agent}`, text: `${u.agent}: ${windows.map(w => `${w.label} ${Math.round(w.usedPercent)}%`).join(" · ")}`, title: tr("Wykorzystany limit dostawcy") });
+    const valid = u.windows.filter(w => Number.isFinite(w.usedPercent));
+    if (!valid.length) continue;
+    const list = grouped.get(u.agent) ?? [];
+    list.push({ ...u, windows: valid });
+    grouped.set(u.agent, list);
+  }
+  for (const [agent, entries] of grouped) {
+    const sorted = [...entries].sort((a, b) => {
+      const aMax = Math.max(...a.windows.map(w => w.usedPercent));
+      const bMax = Math.max(...b.windows.map(w => w.usedPercent));
+      return bMax - aMax;
+    });
+    const worst = sorted[0];
+    const maxPercent = Math.round(Math.max(...worst.windows.map(w => w.usedPercent)));
+    const compact = agent === "agy"
+      ? worst.windows.map(w => `${w.label} ${Math.round(w.usedPercent)}%`).join(" · ")
+      : `${maxPercent}%`;
+    const tooltipLines = sorted.map((entry, idx) => {
+      const winText = entry.windows.map(w => {
+        const reset = formatResetTime(w.resetsAt);
+        return reset ? `${w.label} ${Math.round(w.usedPercent)}% (${tr("odnowienie")} ${reset})` : `${w.label} ${Math.round(w.usedPercent)}%`;
+      }).join(" · ");
+      return sorted.length > 1 ? `${agent} #${idx + 1}: ${winText}` : `${agent}: ${winText}`;
+    });
+    parts.push({
+      id: `usage-${agent}`,
+      agent,
+      maxPercent,
+      text: compact,
+      title: tooltipLines.join("\n"),
+    });
   }
   const add = (id: string, text: string, title = text) => parts.push({ id, text, title });
   if (r.coffee !== "off") add("coffee", `${tr("Kawa")}: ${tr(r.coffee === "lid" ? "z pokrywą" : "włączona")}`);

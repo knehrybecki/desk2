@@ -9,6 +9,7 @@ pub mod docker;
 pub mod review;
 pub mod agents;
 pub mod agent_calls;
+pub mod apns;
 pub mod automations;
 pub mod backend;
 pub mod browser;
@@ -16,6 +17,7 @@ pub mod chat;
 #[cfg(desk_computer)]
 pub mod computer;
 pub mod chat_mcp;
+pub mod local_grounder;
 mod local_worker;
 mod persistent;
 mod persistent_tools;
@@ -28,6 +30,7 @@ pub mod discovery;
 pub mod drag;
 pub mod dropdown;
 pub mod env;
+pub mod freefall;
 pub mod git;
 mod gesture_environment;
 pub mod github;
@@ -2334,6 +2337,49 @@ async fn review_pr_checks(
         .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
 }
 
+#[tauri::command]
+async fn review_list_workflows(path: String) -> Result<Vec<review::GhWorkflow>, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || review::list_workflows(Path::new(&path)))
+        .await
+        .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
+async fn review_list_runs(
+    path: String,
+    limit: Option<u32>,
+) -> Result<Vec<review::GhWorkflowRun>, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || review::list_runs(Path::new(&path), limit))
+        .await
+        .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
+async fn review_dispatch_workflow(
+    path: String,
+    workflow: String,
+    ref_name: Option<String>,
+) -> Result<(), review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review::dispatch_workflow(Path::new(&path), &workflow, ref_name.as_deref())
+    })
+    .await
+    .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
+async fn review_rerun_workflow(
+    path: String,
+    run_id: u64,
+    failed_only: bool,
+) -> Result<(), review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        review::rerun_workflow(Path::new(&path), run_id, failed_only)
+    })
+    .await
+    .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
 // --- Local MCP server "desk" (mcp.rs) ---
 
 struct DesktopMcpHost {
@@ -2815,7 +2861,10 @@ pub fn run() {
     env::init();
     let builder = tauri::Builder::default()
         .on_permission_request(|webview, kind| {
-            if matches!(kind, tauri::webview::PermissionKind::Camera) {
+            if matches!(
+                kind,
+                tauri::webview::PermissionKind::Camera | tauri::webview::PermissionKind::Microphone
+            ) {
                 gesture_environment::camera_permission(webview.label(), webview.url().ok().as_ref())
             } else {
                 tauri::webview::PermissionResponse::Default
@@ -3036,12 +3085,14 @@ pub fn run() {
                 Arc::new(DesktopGuardianHost::new(app.handle().clone())),
             )));
             app.manage(computer::Controller::default());
+            app.manage(local_grounder::LocalGrounder::default());
             computer::layout_changed(app.handle(), &saved);
             app.manage(dropdown::Dropdown::new(layout_path));
             // Taken by another app: desk still starts, Options shows why.
             if let Err(e) = dropdown::apply(app.handle()) {
                 eprintln!("dropdown: {e}");
             }
+            freefall::setup(app.handle());
             #[cfg(feature = "voice")]
             voice::setup(app.handle(), &support);
             Ok(())
@@ -3155,6 +3206,8 @@ pub fn run() {
             screen::screen_type,
             screen::screen_key,
             screen::screen_activity,
+            screen::screen_open_app,
+            screen::screen_ground_target,
             screen::guard::live_guard,
             call_pending_dismiss,
             agent_calls::agent_calls_status,
@@ -3235,6 +3288,18 @@ pub fn run() {
             agent_browser::agent_browser_refresh_profile,
             agent_browser::agent_browser_set_default_profile,
             agent_browser::agent_browser_remove_profile,
+            agent_browser::browser_embed_status,
+            agent_browser::browser_embed_start,
+            agent_browser::browser_embed_stop,
+            agent_browser::browser_embed_tabs,
+            agent_browser::browser_embed_new_tab,
+            agent_browser::browser_embed_close_tab,
+            agent_browser::browser_embed_activate_tab,
+            agent_browser::browser_embed_navigate,
+            agent_browser::browser_embed_history,
+            agent_browser::browser_embed_frame,
+            agent_browser::browser_embed_input,
+            agent_browser::browser_embed_install_mcp,
             update_check,
             update_install,
             open_file,
@@ -3252,6 +3317,18 @@ pub fn run() {
             is_locked,
             dropdown_apply,
             dropdown_leave,
+            freefall::freefall_open,
+            freefall::freefall_close,
+            freefall::freefall_toggle,
+            freefall::freefall_resize,
+            freefall::freefall_focus_main,
+            local_grounder::local_grounder_status,
+            local_grounder::local_grounder_pull,
+            local_grounder::local_grounder_refine,
+            local_grounder::local_llm_chat,
+            apns::apns_status,
+            apns::apns_configure,
+            apns::apns_test,
             open_preview,
             preview_bounds,
             preview_visible,
@@ -3373,6 +3450,10 @@ pub fn run() {
             review_list_prs,
             review_create_pr,
             review_pr_checks,
+            review_list_workflows,
+            review_list_runs,
+            review_dispatch_workflow,
+            review_rerun_workflow,
             mcp_status,
             mcp_pending_approvals,
             mcp_answer_approval,
@@ -3783,6 +3864,20 @@ mod acl_tests {
     #[test]
     fn only_the_main_window_can_call_desk_commands() {
         assert!(call("main", LOCAL, "is_locked").is_ok());
+        // Verify newly added embedded browser & Freefall commands are permitted for main & freefall
+        // (they fail only because mock_builder only registers is_locked, never with "not allowed").
+        for cmd in ["browser_embed_status", "browser_embed_start", "freefall_open"] {
+            let main_res = call("main", LOCAL, cmd);
+            assert!(
+                !main_res.as_ref().is_err_and(|e| e.contains("not allowed")),
+                "main must be allowed to call {cmd}: {main_res:?}"
+            );
+            let ff_res = call("freefall", LOCAL, cmd);
+            assert!(
+                !ff_res.as_ref().is_err_and(|e| e.contains("not allowed")),
+                "freefall must be allowed to call {cmd}: {ff_res:?}"
+            );
+        }
         // Granted by webview, not window: the panel shares the main window.
         assert!(call_panel(LOCAL, "is_locked").is_err());
         for url in UNTRUSTED {
@@ -3847,9 +3942,23 @@ mod acl_tests {
             "screen_type",
             "screen_key",
             "screen_activity",
+            "screen_open_app",
+            "screen_ground_target",
             "live_guard",
             "dropdown_apply",
             "dropdown_leave",
+            "freefall_open",
+            "freefall_close",
+            "freefall_toggle",
+            "freefall_resize",
+            "freefall_focus_main",
+            "local_grounder_status",
+            "local_grounder_pull",
+            "local_grounder_refine",
+            "local_llm_chat",
+            "apns_status",
+            "apns_configure",
+            "apns_test",
             "agent_browser_status",
             "agent_browser_apply",
             "agent_browser_import_cookies",
@@ -3857,6 +3966,18 @@ mod acl_tests {
             "agent_browser_refresh_profile",
             "agent_browser_set_default_profile",
             "agent_browser_remove_profile",
+            "browser_embed_status",
+            "browser_embed_start",
+            "browser_embed_stop",
+            "browser_embed_tabs",
+            "browser_embed_new_tab",
+            "browser_embed_close_tab",
+            "browser_embed_activate_tab",
+            "browser_embed_navigate",
+            "browser_embed_history",
+            "browser_embed_frame",
+            "browser_embed_input",
+            "browser_embed_install_mcp",
             "chat_start",
             "chat_send",
             "chat_pick_attachments",

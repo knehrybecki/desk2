@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MessageSquareText, Mic, MicOff, Monitor, Send, X } from "lucide-react";
 import { mapAvatarState, type SessionInfo, type Update } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { VoiceAvatar } from "@/components/VoiceAvatar";
@@ -8,6 +9,7 @@ import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlock
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
 import { Dialog } from "@/components/ui/dialog";
+import "@/styles/live-voice.css";
 
 /**
  * Lock screen (Artboard-k8x5 `.lock`). lock_desk / unlock_desk are real. With "Twarz do odblokowania" on, a face looking at
@@ -243,7 +245,70 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [nativeLive, setNativeLive] = useState<{
+    engine: string;
+    mode: "listening" | "speaking" | "thinking" | "muted";
+    text: string;
+    startedAt: number;
+    muted: boolean;
+  } | null>(null);
+  const [nativeElapsed, setNativeElapsed] = useState(0);
   const logRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | null = null;
+    void api
+      .onVoiceLive((ev) => {
+        if (!alive) return;
+        const raw = ev as unknown as { kind: string; engine?: string; mode?: string; text?: string };
+        if (raw.kind === "start" && (raw.engine === "gemini" || raw.engine === "openai")) {
+          setNativeLive({
+            engine: raw.engine,
+            mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || "thinking",
+            text:
+              raw.text ||
+              (raw.engine === "gemini"
+                ? "Uruchamiam natywny głos Antigravity (Google Live)…"
+                : "Uruchamiam natywny głos Codex (ChatGPT)…"),
+            startedAt: Date.now(),
+            muted: false,
+          });
+          setNativeElapsed(0);
+        } else if (raw.kind === "status" && (raw.engine === "gemini" || raw.engine === "openai")) {
+          setNativeLive((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || prev.mode,
+                  text: raw.text || prev.text,
+                  muted: raw.mode === "muted" ? true : raw.mode === "listening" ? false : prev.muted,
+                }
+              : prev,
+          );
+        } else if (raw.kind === "stop" || raw.kind === "fallback") {
+          setNativeLive(null);
+          setTyping(false);
+        }
+      })
+      .then((fn) => {
+        if (alive) off = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!nativeLive) return;
+    const id = window.setInterval(() => {
+      setNativeElapsed(Math.max(0, Math.floor((Date.now() - nativeLive.startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [nativeLive]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -251,7 +316,123 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
 
   useEffect(() => state.phase === "ringing" ? startCallRingtone() : undefined, [state.phase]);
   const call = state.call;
+
+  if (nativeLive && (!call || (state.phase !== "ringing" && state.phase !== "active"))) {
+    const title =
+      nativeLive.engine === "gemini" ? "Antigravity · Gemini Live" : "Codex · OpenAI Voice";
+    const modeLabel =
+      nativeLive.mode === "muted"
+        ? "Wyciszony"
+        : nativeLive.mode === "speaking"
+          ? "Mówi…"
+          : nativeLive.mode === "thinking"
+            ? "Łączę…"
+            : "Słucham";
+    const sendNative = async () => {
+      const text = draft.trim();
+      if (!text || submitting) return;
+      setSubmitting(true);
+      try {
+        await api.voiceLiveText(text);
+        setDraft("");
+      } catch (e) {
+        toast(String(e));
+      } finally {
+        setSubmitting(false);
+      }
+    };
+    const toggleNativeMute = () => {
+      if (nativeLive.engine !== "gemini") return;
+      setNativeLive((prev) =>
+        prev ? { ...prev, muted: !prev.muted, mode: !prev.muted ? "muted" : "listening" } : prev,
+      );
+      void api.voiceLiveText("__MUTE__").catch(() => {});
+    };
+    const endNative = () => {
+      setNativeLive(null);
+      setTyping(false);
+      void api.voiceLiveStop().catch(() => {});
+      toast(t("call.ended"));
+    };
+    return (
+      <div className="live-voice-floating" data-mode={nativeLive.mode} role="region" aria-label={title}>
+        {typing && (
+          <div className="live-voice-drawer">
+            <form
+              className="row"
+              style={{ width: "100%", gap: 8 }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void sendNative();
+              }}
+            >
+              <input
+                autoFocus
+                className="field grow"
+                placeholder="Wpisz wiadomość do sesji głosowej…"
+                aria-label="Wpisz wiadomość do sesji głosowej"
+                value={draft}
+                disabled={submitting}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+              <button type="submit" className="btn-primary btn-sm" disabled={submitting || !draft.trim()}>
+                <Send size={14} />
+              </button>
+            </form>
+          </div>
+        )}
+        <div className="live-voice-pill">
+          <div className="live-pill-orb" aria-hidden="true" />
+          <div className="live-pill-info" aria-live="polite">
+            <div className="live-pill-top">
+              <strong>{title}</strong>
+              <span className="live-pill-badge">{modeLabel}</span>
+              <span className="live-pill-time mono">{formatCallDuration(nativeElapsed)}</span>
+            </div>
+            <div className="live-pill-caption">{nativeLive.text}</div>
+          </div>
+          <div className="live-pill-actions">
+            {nativeLive.engine === "gemini" && (
+              <button
+                type="button"
+                className="live-pill-btn"
+                data-muted={nativeLive.muted}
+                aria-pressed={nativeLive.muted}
+                title={nativeLive.muted ? "Włącz mikrofon (F6)" : "Wycisz mikrofon (F6)"}
+                aria-label={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
+                onClick={toggleNativeMute}
+              >
+                {nativeLive.muted ? <MicOff size={16} /> : <Mic size={16} />}
+              </button>
+            )}
+            <button
+              type="button"
+              className="live-pill-btn"
+              data-active={typing}
+              aria-pressed={typing}
+              title="Wpisz wiadomość"
+              aria-label="Wpisz wiadomość"
+              onClick={() => setTyping((v) => !v)}
+            >
+              <MessageSquareText size={15} />
+            </button>
+            <button
+              type="button"
+              className="live-pill-btn is-end"
+              onClick={endNative}
+              title={t("call.end")}
+              aria-label={t("call.end")}
+            >
+              <X size={17} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!call || (state.phase !== "ringing" && state.phase !== "active")) return null;
+  if (state.phase === "active" && state.inline) return null;
 
   const isActive = state.phase === "active";
   const time = formatCallDuration(state.elapsedSec);
@@ -296,8 +477,160 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const callAvatarState = mapAvatarState({
     speaking: state.speaking,
     waitingForApproval: state.phase === "ringing",
-    busy: state.streamingReply,
+    busy: state.streamingReply || state.thinking,
   });
+
+  if (isActive) {
+    const liveMode = state.muted
+      ? "muted"
+      : state.speaking
+        ? "speaking"
+        : state.thinking || state.streamingReply
+          ? "thinking"
+          : "listening";
+    const modeLabel =
+      liveMode === "muted"
+        ? t("call.mutedStatus")
+        : liveMode === "speaking"
+          ? t("call.speakingStatus")
+          : liveMode === "thinking"
+            ? "Myślę…"
+            : t("call.listeningStatus");
+    const lastLine = state.lines[state.lines.length - 1] ?? null;
+    const orbScale = liveMode === "listening" ? 1 + state.micLevel * 0.22 : 1;
+
+    return (
+      <div
+        className="live-voice-floating"
+        data-mode={liveMode}
+        role="region"
+        aria-label={who}
+      >
+        {typing && (
+          <div className="live-voice-drawer">
+            {state.lines.length > 0 && (
+              <div className="live-voice-log" ref={logRef}>
+                {state.lines.map((l, i) => (
+                  <div key={i} className={l.role === "u" ? "ln-u" : "ln-a"}>
+                    {l.text}
+                  </div>
+                ))}
+              </div>
+            )}
+            <form
+              className="row"
+              style={{ width: "100%", gap: 8 }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void sendReply();
+              }}
+            >
+              <input
+                autoFocus
+                className="field grow"
+                placeholder="Napisz wiadomość…"
+                aria-label={t("call.reply")}
+                value={draft}
+                disabled={submitting}
+                onChange={(event) => setDraft(event.currentTarget.value)}
+              />
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={submitting || !draft.trim()}
+                aria-label={t("agentCalls.sendReply")}
+              >
+                <Send size={14} />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {state.error && (
+          <div className="live-voice-error" role="alert">
+            <span>{state.error}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 20, height: 20, color: "#fecaca" }}
+              aria-label="Zamknij błąd"
+              onClick={() => engine.clearError()}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+
+        <div className="live-voice-pill">
+          <div className="live-pill-orb" style={{ transform: `scale(${orbScale.toFixed(3)})` }} aria-hidden="true" />
+          <div className="live-pill-info" aria-live="polite">
+            <div className="live-pill-top">
+              <strong>{sub}</strong>
+              <span className="live-pill-badge">{modeLabel}</span>
+              <span className="live-pill-time mono">{time}</span>
+            </div>
+            <div className={`live-pill-caption${lastLine?.role === "u" ? " is-user" : ""}`}>
+              {lastLine ? lastLine.text : "Mów po polsku — słucham…"}
+            </div>
+          </div>
+
+          <div className="live-pill-actions">
+            <button
+              type="button"
+              className="live-pill-btn"
+              data-muted={state.muted}
+              aria-pressed={state.muted}
+              title={state.muted ? t("call.unmute") : t("call.mute")}
+              aria-label={state.muted ? t("call.unmute") : t("call.mute")}
+              onClick={() => engine.toggleMute()}
+            >
+              {state.muted ? <MicOff size={16} /> : <Mic size={16} />}
+            </button>
+
+            <button
+              type="button"
+              className="live-pill-btn"
+              data-active={state.screenVision}
+              aria-pressed={state.screenVision}
+              title="Udostępnij widok ekranu"
+              aria-label="Udostępnij widok ekranu"
+              onClick={() => engine.toggleScreenVision()}
+            >
+              <Monitor size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="live-pill-btn"
+              data-active={typing}
+              aria-pressed={typing}
+              title="Transkrypcja i wpisywanie"
+              aria-label="Transkrypcja i wpisywanie"
+              onClick={() => setTyping((v) => !v)}
+            >
+              <MessageSquareText size={15} />
+            </button>
+
+            {!call.sessionSlug && !approved && call.workflowId && (
+              <button type="button" className="btn-primary btn-sm" onClick={approve}>
+                {t("call.approve")}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="live-pill-btn is-end"
+              onClick={end}
+              title={t("call.end")}
+              aria-label={t("call.end")}
+            >
+              <X size={17} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="call" role="dialog" aria-modal="true" aria-label={who}>
@@ -398,7 +731,10 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
             <div className="row" style={{ gap: 10 }}>
               <span className={`wave wave--big${state.muted ? " is-muted" : ""}`} aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></span>
               <div className="stack" style={{ gap: 2, textAlign: "left" }}>
-                <span className="mono muted">{time}</span>
+                <div className="row" style={{ gap: 6 }}>
+                  <span className="mono muted">{time}</span>
+                  {state.screenVision && <span className="badge badge--emerald">Freefall · widzi ekran</span>}
+                </div>
                 <span className="subtle" style={{ fontSize: 11 }}>{statusLabel}</span>
               </div>
             </div>
@@ -411,20 +747,29 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               <button type="button" className="btn-ghost btn-sm" aria-pressed={state.muted} onClick={() => engine.toggleMute()}>
                 {state.muted ? t("call.unmute") : t("call.mute")}
               </button>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                aria-pressed={state.screenVision}
+                title="Tryb Freefall — wysyła bieżący zrzut ekranu przy każdej wypowiedzi"
+                onClick={() => engine.toggleScreenVision()}
+              >
+                {state.screenVision ? "● Widzi ekran" : "Freefall · ekran"}
+              </button>
+              <button type="button" className="btn-ghost btn-sm" aria-pressed={typing} onClick={() => setTyping((v) => !v)}>
+                {t("call.reply")}
+              </button>
               {!call.sessionSlug && !approved && call.workflowId && (
                 <button type="button" className="btn-primary btn-sm" onClick={approve}>{t("call.approve")}</button>
               )}
-              <button type="button" className="btn-ghost btn-sm" onClick={() => { engine.end(); onBus(); }}>
-                {t("call.toBus")}
-              </button>
               <button type="button" className="call-btn call-btn--no" style={{ width: 44, height: 44, flex: "none" }} onClick={end} aria-label={t("call.end")}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">{x}</svg>
               </button>
             </div>
-            <div className="subtle mono" style={{ fontSize: 10 }}>{call.sessionSlug ? t("agentCalls.liveSession") : t("call.model")}</div>
+            <div className="subtle mono" style={{ fontSize: 10 }}>{state.screenVision ? "Freefall · Głos + Ekran" : call.sessionSlug ? t("agentCalls.liveSession") : t("call.model")}</div>
           </>
         )}
-        {call.sessionSlug && typing && (
+        {(call.sessionSlug || isActive) && typing && (
           <form className="row" style={{ width: "100%" }} onSubmit={(event) => {
             event.preventDefault();
             void sendReply();

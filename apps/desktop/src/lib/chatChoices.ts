@@ -6,9 +6,55 @@ export interface RouteDecision {agent:string;accountId:string;model:string;effor
 export interface ChatRouteOptions {permission: ChatPermission; unscoped: boolean; hasImages: boolean}
 export const modelChoiceKey=(m:DiscoveredModel)=>m.agent+":"+m.id;
 export function catalogRows(models:DiscoveredModel[],search:string,provider:string,usage:Pick<Usage,"agent"|"windows">[],programs:Record<string,string>={}){
- return models.filter(m=>(provider==="all"||m.agent===provider)&&(m.name+" "+m.id).toLowerCase().includes(search.toLowerCase())).map(m=>({...m,disabled:usage.some(u=>u.agent===(m.agent==="gemini"&&(m.program??programs.gemini)==="agy"?"agy":m.agent)&&u.windows.some(w=>w.usedPercent>=99.5))}));
+ return models
+  .filter(m=>(provider==="all"||m.agent===provider)&&(m.name+" "+m.id).toLowerCase().includes(search.toLowerCase()))
+  .map(m=>{
+   const usageAgent=m.agent==="gemini"&&(m.program??programs.gemini)==="agy"?"agy":m.agent;
+   const providerEntries=usage.filter(u=>u.agent===usageAgent && u.windows.length>0);
+   // Only disable if EVERY detected account for this provider has hit 100% on a window.
+   const allExhausted=providerEntries.length>0 && providerEntries.every(u=>u.windows.some(w=>w.usedPercent>=99.5));
+   const exhaustedWindow=allExhausted
+    ? providerEntries.flatMap(u=>u.windows).filter(w=>w.usedPercent>=99.5).sort((a,b)=>(a.resetsAt||Infinity)-(b.resetsAt||Infinity))[0]
+    : undefined;
+   return {...m,disabled:Boolean(exhaustedWindow),resetsAt:exhaustedWindow?.resetsAt??null};
+  });
 }
 export const effortIndex=(efforts:string[],value:string)=>Math.max(0,efforts.includes(value)?efforts.indexOf(value):efforts.length-1);
+
+export type EffortTier = "low" | "mid" | "high" | "max";
+
+export function effortLabel(level: string | null | undefined): string {
+  switch ((level ?? "").toLowerCase()) {
+    case "none": return "Wył.";
+    case "minimal": return "Min";
+    case "low":
+    case "niski": return "Niski";
+    case "medium":
+    case "średni": return "Średni";
+    case "high":
+    case "wysoki": return "Wysoki";
+    case "xhigh":
+    case "bardzo wysoki": return "XHigh";
+    case "max":
+    case "maks": return "Max";
+    default: return level || "";
+  }
+}
+
+export function effortTier(level: string | null | undefined, efforts?: readonly string[]): EffortTier {
+  const v = (level ?? "").toLowerCase();
+  if (!v) return "mid";
+  if (v === "max" || v === "maks" || v === "xhigh" || v === "bardzo wysoki") return "max";
+  if (efforts && efforts.length >= 2) {
+    const idx = efforts.findIndex((e) => e.toLowerCase() === v);
+    if (idx === efforts.length - 1 && (v === "high" || v === "wysoki" || v === "max" || v === "xhigh")) return "max";
+    if (idx === 0) return "low";
+  }
+  if (v === "high" || v === "wysoki") return "high";
+  if (v === "medium" || v === "średni") return "mid";
+  if (v === "low" || v === "niski" || v === "minimal" || v === "none") return "low";
+  return "mid";
+}
 export async function chooseAuto(
  call: (name: string, args: Record<string, unknown>) => Promise<unknown>,
  prompt: string,

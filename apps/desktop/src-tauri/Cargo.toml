@@ -58,7 +58,8 @@ flate2 = "1.1"
 tar = { version = "0.4", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
 # The API-bot transport needs an async socket that can be dropped on workflow pause.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2"] }
+ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 tokio-websockets = { version = "0.13", features = ["client", "ring", "rand", "rustls-platform-verifier"] }
@@ -75,7 +76,7 @@ tauri-plugin-updater = "2"
 # Use the shared runtime on Linux (the static archive requires non-PIC)
 # and Windows. sherpa-rs copies the native libraries next to the executable.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries"], optional = true }
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "tts"], optional = true }
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]
@@ -100,7 +101,7 @@ windows-future = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
-sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "static"], optional = true }
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "static", "tts"], optional = true }
 core-graphics = { version = "0.25", features = ["elcapitan"] }
 core-foundation = "0.10"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGEventTypes", "CGImage", "CGWindow"] }

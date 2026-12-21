@@ -1,4 +1,7 @@
 .pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:8px 12px;border:1px solid var(--hairline);border-radius:12px;background:var(--elevated-2);font-size:12px}
+.pm-bar.pm-idle{margin:6px 16px 0;padding:0;border:0;background:transparent;align-items:flex-start}
+.pm-bar.pm-idle .pm-toggle{padding:3px 9px;font-size:11px;color:var(--fg-muted);border:1px solid var(--hairline);border-radius:999px;background:transparent}
+.pm-bar.pm-idle .pm-toggle:hover:not(:disabled){color:var(--fg);border-color:var(--hairline-strong);background:var(--elevated)}
 .pm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 .pm-grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pm-track{height:3px;border-radius:2px;background:var(--hairline);overflow:hidden}

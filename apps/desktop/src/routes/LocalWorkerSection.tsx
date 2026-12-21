@@ -30,19 +30,21 @@ export function LocalWorkerSection() {
     onSettled: () => void qc.invalidateQueries({ queryKey: ["local-worker"] }),
   });
   return (
-    <section className="stack" style={{ gap: 10, marginTop: 24 }} aria-label={tr("Lokalny worker")}>
+    <section className="surface card stack" style={{ gap: 12 }} aria-label={tr("Lokalny worker")}>
       <h2 className="section">{tr("Lokalny worker")}</h2>
       <span className="opt-hint">{tr("Agent prowadzący może zlecać rutynowe podzadania (szkice, streszczenia, klasyfikację, przegląd) lokalnemu modelowi. Odpowiedzi są traktowane jak niezaufane sugestie. Podaj adres serwera zgodnego z OpenAI, np. LM Studio, Ollama albo serwer w sieci lokalnej. Puste pola wyłączają workera.")}</span>
-      <label className="lbl">{tr("Adres serwera")}
-        <input className="field mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:port/v1" spellCheck={false} />
-      </label>
-      <label className="lbl">{tr("Model")}
-        <input className="field mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder={tr("nazwa modelu na serwerze")} spellCheck={false} />
-      </label>
-      <div className="row">
+      <div className="opt-fields">
+        <label className="lbl">{tr("Adres serwera")}
+          <input className="field mono" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://host:port/v1" spellCheck={false} />
+        </label>
+        <label className="lbl">{tr("Model")}
+          <input className="field mono" value={model} onChange={(e) => setModel(e.target.value)} placeholder={tr("nazwa modelu na serwerze")} spellCheck={false} />
+        </label>
+      </div>
+      <div className="row wrap" style={{ gap: 8 }}>
         <button type="button" className="btn-primary btn-sm" disabled={save.isPending} onClick={() => save.mutate()}>{tr("Zapisz")}</button>
         <button type="button" className="btn-ghost btn-sm" disabled={!data?.configured || test.isPending} onClick={() => test.mutate()}>{tr("Sprawdź połączenie")}</button>
-        <span className="muted mono">{tr("Zapytania do workera w tej sesji Desk")}: {data?.calls ?? 0}</span>
+        <span className="muted mono caption">{tr("Zapytania do workera w tej sesji Desk")}: {data?.calls ?? 0}</span>
       </div>
     </section>
   );

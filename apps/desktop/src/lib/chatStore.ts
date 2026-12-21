@@ -2,6 +2,7 @@ import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
+import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
 import { isAcp, threadModel } from "./tileChat";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
@@ -31,6 +32,8 @@ export interface ThreadMeta {
   acpModel?: string;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
+  fastMode?: boolean;
+  ultracode?: boolean;
   autoDecision?: RouteDecision;
   account?: string;
   disabledMcp?: string[];
@@ -271,7 +274,7 @@ export class ChatStore {
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
       selectedModel:o.selectedModel,autoModel:o.autoModel,account:o.account,disabledMcp:o.disabledMcp,
-      mirror: !!(o.tile || o.mirror) && !!this.mirror,
+      mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
     this.gen.set(id, ++this.nextGen);
@@ -295,6 +298,7 @@ export class ChatStore {
     this.forkContext.set(id,context);this.publish();return id;
   }
   private forkContext=new Map<string,string>();
+  private memoryInjected=new Set<string>();
 
   /** Inserts a ready thread (browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState) {
@@ -326,7 +330,7 @@ export class ChatStore {
    * (closing would kill it, and its late events would bring back the old session): returns false then.
    * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
-  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
+  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
@@ -337,7 +341,7 @@ export class ChatStore {
     if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
-    if(p.autoModel && t.meta.tile)return false;
+    if(p.autoModel && t.meta.mirror)return false;
     if (t.meta.tileAgent && ((p.cwd !== undefined && p.cwd !== t.meta.cwd)
       || (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent))) return false;
     if (t.chat.busy) return false;
@@ -376,17 +380,20 @@ export class ChatStore {
     const t = this.threads.get(id)!;
     if (!this.mirror || !t.meta.started || t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id)) return false;
     const keys = Object.keys(p);
-    if (keys.length !== 1 || !["modelIdx", "effort"].includes(keys[0])) return false;
+    if (keys.length !== 1 || !["modelIdx", "effort", "selectedModel"].includes(keys[0])) return false;
     const selected = p.modelIdx === undefined ? undefined : CHAT_MODELS[p.modelIdx];
+    const pickedModel = p.selectedModel;
     if (keys[0] === "modelIdx" && selected?.agent !== "claude") return false;
+    if (keys[0] === "selectedModel" && (pickedModel?.agent !== "claude" || !/^[a-zA-Z0-9._:/-]+$/.test(pickedModel.id))) return false;
     if (keys[0] === "effort" && (typeof p.effort !== "number" || !Number.isInteger(p.effort) || p.effort < 0 || p.effort > 3)) return false;
-    const value = selected?.id ?? effortArg("claude", p.effort!);
-    const key = selected ? "mirrorModel" : "mirrorEffort";
+    const isModel = keys[0] === "modelIdx" || keys[0] === "selectedModel";
+    const value = keys[0] === "selectedModel" ? pickedModel!.id : selected?.id ?? effortArg("claude", p.effort!);
+    const key = isModel ? "mirrorModel" : "mirrorEffort";
     if (t.meta[key] === value) return true;
     const g = this.gen.get(id) ?? 0;
     const revision = this.mirrorRevision.get(`${id}:${key}`) ?? 0;
     this.configuring.add(id);
-    return this.mirror.send(id, `/${selected ? "model" : "effort"} ${value}`, []).then(() => {
+    return this.mirror.send(id, `/${isModel ? "model" : "effort"} ${value}`, []).then(() => {
       this.flush();
       // A newer transcript/hook is stronger evidence than completion of paste.
       if (this.isCurrent(id, g) && revision === (this.mirrorRevision.get(`${id}:${key}`) ?? 0)) this.patch(id, { [key]: value });
@@ -549,8 +556,27 @@ export class ChatStore {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
-      const context=this.forkContext.get(id);
-      await this.backend.send(id, context ? "Context of the forked conversation:\n"+context+"\n\nNew user message:\n"+text : text, attachments);
+      const context = this.forkContext.get(id);
+      const prefixes: string[] = [];
+      if (cur.meta.projectPath) {
+        const explicitNote = parseExplicitMemoryNote(text);
+        if (explicitNote) addProjectMemoryItem(cur.meta.projectPath, explicitNote, "auto");
+        if (!this.memoryInjected.has(id)) {
+          const memPrompt = formatMemoryPrompt(cur.meta.projectPath);
+          if (memPrompt) prefixes.push(memPrompt);
+          this.memoryInjected.add(id);
+        }
+      }
+      if (cur.meta.ultracode) {
+        prefixes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");
+      } else if (cur.meta.fastMode) {
+        prefixes.push("[Tryb Fast: odpowiadaj możliwie zwięźle i szybko, bez zbędnych wstępów.]");
+      }
+      if (context) {
+        prefixes.push("Context of the forked conversation:\n" + context);
+      }
+      const wireText = prefixes.length ? `${prefixes.join("\n\n")}\n\n${context ? "New user message:\n" : ""}${text}` : text;
+      await this.backend.send(id, wireText, attachments);
       this.forkContext.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {

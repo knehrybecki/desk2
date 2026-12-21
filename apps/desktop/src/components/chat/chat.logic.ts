@@ -9,6 +9,7 @@ import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
+import { effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import {
   approvalSummary,
   contextPercent,
@@ -36,16 +37,26 @@ export interface ChatPaneProps {
   branch: string | null;
   /** In a Sesje tile the approval bar is the frame's, not the turn's. */
   tile: boolean;
+  /** Optional custom bot avatar/name override (used in Boty workspace). */
+  botAvatar?: string;
+  botName?: string;
   actions: {
     send: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
-    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "disabledMcp">>) => boolean | Promise<boolean>;
+    configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
     openFolder: () => void;
     workflow: () => void;
+    startLiveCall?: () => void;
+    liveActive?: boolean;
+    liveState?: "listening" | "thinking" | "speaking" | "muted" | null;
+    liveError?: string | null;
+    toggleLiveMute?: () => void;
+    expandLiveCall?: () => void;
+    stopLiveCall?: () => void;
     fork?: (turnId: string) => void;
     copy?: (text: string) => Promise<void>;
     improve?: (text: string) => Promise<string>;
@@ -318,18 +329,44 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
-    const set = async (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "disabledMcp">>, msg?: string) => {
-      this.setState({ menu: "" });
+    const set = async (
+      patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "fastMode" | "ultracode" | "disabledMcp">>,
+      msg?: string,
+      keepMenu = false,
+    ) => {
+      if (!keepMenu) this.setState({ menu: "" });
       // Headless chats restart; mirrors send a local command. Neither changes mid-turn.
       if (!await actions.configure(patch)) return this.props.toast(this.tr("Poczekaj, aż agent skończy odpowiedź"));
       if (msg) this.props.toast(msg);
     };
+    const activeEffortRaw = meta.mirror
+      ? meta.mirrorEffort
+      : meta.selectedModel?.effort ?? effortArg(model.agent, meta.effort);
+    const activeEffortTier = meta.ultracode ? "max" : meta.fastMode ? "low" : effortTier(activeEffortRaw);
+    const displayEffortName = meta.ultracode ? "Ultracode" : meta.fastMode ? "Fast" : this.tr(effortName);
+    const mirrorEfforts = ["low", "medium", "high", "max"];
+    const mirrorKnown: DiscoveredModel[] = CHAT_MODELS
+      .filter((m) => m.agent === "claude")
+      .map((m) => ({ agent: "claude", id: m.id, name: m.name, efforts: mirrorEfforts }));
+    if (meta.mirror && meta.mirrorModel && !mirrorKnown.some((m) => m.id === meta.mirrorModel)) {
+      mirrorKnown.unshift({ agent: "claude", id: meta.mirrorModel, name: modelName, efforts: mirrorEfforts });
+    }
+    const mirrorSelected: SelectedModel | undefined = meta.mirror && meta.mirrorModel
+      ? { agent: "claude", id: meta.mirrorModel, name: modelName, efforts: mirrorEfforts, effort: meta.mirrorEffort ?? null }
+      : undefined;
+    const mirrorEffortToIndex = (level: string): number => {
+      const idx = mirrorEfforts.indexOf(level.toLowerCase());
+      return idx >= 0 ? idx : 2;
+    };
     const folderFixed = !!meta.tile || chat.turns.length > 0;
+    const displayAvatar = this.props.botAvatar || tileAgent || model.agent;
+    const displayName = this.props.botName || author;
+    const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
     return {
       greeting: owner ? this.tr("Od czego zaczynamy, {name}?", { name: owner }) : this.tr("Od czego zaczynamy?"),
       ownerLabel: owner || this.tr("Ty"),
       hasTurns: turns.length > 0, stamp: this.tr("Dziś, {t}", { t: stampTime }),
-      empty: !turns.length, agent: tileAgent ?? model.agent, name: author, model: meta.mirror && !claudeMirror ? "" : modelName, thinkLabel: this.tr("{who} myśli…", { who: tileAgent ? author : model.short }),
+      empty: !turns.length, agent: displayAvatar, name: displayName, model: displaySub, thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
       suggestPlan: (e: unknown) => this.insert(this.tr("Ułóż plan pracy na dziś.") + " ", e as { currentTarget?: unknown }),
       suggestTest: (e: unknown) => this.insert(this.tr("Zaproponuj testy dla") + " ", e as { currentTarget?: unknown }),
       turns,
@@ -385,9 +422,75 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
       // codex exec has no approval channel: "Ask" is not offered for it (the backend would only make it read-only).
       perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
-      // A terminal mirror keeps the short Claude list below (one /model command); other chats use the full picker.
-      picker: s.menu==="model" && !meta.mirror ? createElement(ModelPicker,{cwd:meta.cwd,account:meta.account,agent:meta.tileAgent,selected:meta.selectedModel,allowAuto:!meta.tile,onClose:()=>this.setState({menu:""}),known:acp?chat.models.map(m=>({...m,agent:model.agent,efforts:[]})):[],onPick:m=>set(m?{selectedModel:m,autoModel:false,...(!meta.tile&&isAcp(m.agent)?{perm:"ask" as ChatPermission}:{})}:{autoModel:true})}):null,
-      effortName: this.tr(effortName), showModels: s.menu === "model", modelMenu: menu("model"),
+      picker: s.menu === "model"
+        ? meta.mirror
+          ? createElement(ModelPicker, {
+              cwd: meta.cwd,
+              account: meta.account,
+              agent: "claude",
+              selected: mirrorSelected,
+              allowAuto: false,
+              known: mirrorKnown,
+              onClose: () => this.setState({ menu: "" }),
+              onPick: (m) => {
+                if (!m) return;
+                const idx = CHAT_MODELS.findIndex((c) => c.agent === "claude" && c.id === m.id);
+                void set(idx >= 0 ? { modelIdx: idx } : { selectedModel: m });
+              },
+              onEffortChange: (level) => {
+                void set({ effort: mirrorEffortToIndex(level) }, undefined, true);
+              },
+            })
+          : createElement(ModelPicker, {
+              cwd: meta.cwd,
+              account: meta.account,
+              agent: meta.tileAgent,
+              selected: meta.selectedModel,
+              autoActive: !!meta.autoModel,
+              fastActive: !!meta.fastMode,
+              ultracodeActive: !!meta.ultracode,
+              allowAuto: true,
+              onClose: () => this.setState({ menu: "" }),
+              onManagerMode: actions.workflow,
+              onToggleFast: () => {
+                const nextFast = !meta.fastMode;
+                const nextModel = meta.selectedModel
+                  ? { ...meta.selectedModel, effort: nextFast ? "low" : meta.selectedModel.effort }
+                  : undefined;
+                void set({
+                  fastMode: nextFast,
+                  ultracode: nextFast ? false : meta.ultracode,
+                  ...(nextFast ? { effort: 0 } : {}),
+                  ...(nextModel ? { selectedModel: nextModel } : {}),
+                }, nextFast ? "Tryb: Fast" : "Wyłączono tryb Fast", true);
+              },
+              onToggleUltracode: () => {
+                const nextUltra = !meta.ultracode;
+                const maxEff = meta.selectedModel?.efforts?.at(-1) ?? "max";
+                const nextModel = meta.selectedModel
+                  ? { ...meta.selectedModel, effort: nextUltra ? maxEff : meta.selectedModel.effort }
+                  : undefined;
+                void set({
+                  ultracode: nextUltra,
+                  fastMode: nextUltra ? false : meta.fastMode,
+                  ...(nextUltra ? { effort: 3 } : {}),
+                  ...(nextModel ? { selectedModel: nextModel } : {}),
+                }, nextUltra ? "Tryb: Ultracode (Max)" : "Wyłączono tryb Ultracode", true);
+              },
+              known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, efforts: [] })) : [],
+              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: true }),
+              onEffortChange: (level, m) => {
+                if (meta.selectedModel || m) {
+                  const target = meta.selectedModel && meta.selectedModel.id === m.id ? meta.selectedModel : m;
+                  void set({ selectedModel: { ...target, effort: level }, autoModel: false, fastMode: false, ultracode: false }, undefined, true);
+                } else {
+                  const idx = mirrorEffortToIndex(level);
+                  void set({ effort: idx, fastMode: false, ultracode: false }, undefined, true);
+                }
+              },
+            })
+        : null,
+      effortName: displayEffortName, effortTier: activeEffortTier, showModels: s.menu === "model", modelMenu: menu("model"),
       models: acp
         ? chat.models.map((m) => ({ ...m, vendor: "", agent: model.agent, on: m.id === chosenModel, use: () => set({ acpModel: m.id }) }))
         : CHAT_MODELS.map((m, i) => ({ ...m, index: i }))
@@ -395,8 +498,51 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           .map(({ index: i, ...m }) => ({ ...m, on: meta.mirror ? m.id === meta.mirrorModel : i === meta.modelIdx, use: () => set({ modelIdx: i, ...(m.agent === "codex" && meta.perm === "ask" ? { perm: "read" as ChatPermission } : {}) }) })),
       efforts: CHAT_EFFORTS.map((name, i) => ({ name: this.tr(name), on: meta.mirror ? effortArg("claude", i) === meta.mirrorEffort : i === meta.effort, pick: () => set({ effort: i }) })),
       ctxTitle: this.tr("Kontekst: {p}% z {l} tys. tokenów", { p: pct, l: Math.round(limit / 1000) }),
-      ctxDash: ((pct / 100) * 50.27).toFixed(1) + " 50.3", ctxColor: pct >= 70 ? "var(--amber)" : "var(--fg-muted)",
+      ctxDash: ((pct / 100) * 50.27).toFixed(1) + " 50.3",
+      ctxColor: pct >= 90 ? "var(--rose)" : pct >= 70 ? "var(--amber)" : pct > 0 ? "var(--accent)" : "var(--fg-muted)",
+      showCtx: s.menu === "ctx",
+      ctxMenu: menu("ctx"),
+      ctxPct: pct,
+      ctxPctWidth: `${pct}%`,
+      ctxUsed: (() => {
+        const used = chat.usage ? (chat.usage.contextUsed ?? chat.usage.inputTokens) : 0;
+        return used >= 1000 ? `${(used / 1000).toFixed(1)} tys.` : String(used);
+      })(),
+      ctxLimit: `${Math.round(limit / 1000)} tys.`,
+      ctxRemaining: (() => {
+        const used = chat.usage ? (chat.usage.contextUsed ?? chat.usage.inputTokens) : 0;
+        const left = Math.max(0, limit - used);
+        return left >= 1000 ? `${Math.round(left / 1000)} tys.` : String(left);
+      })(),
+      ctxIn: chat.usage ? (chat.usage.inputTokens >= 1000 ? `${(chat.usage.inputTokens / 1000).toFixed(1)} tys.` : String(chat.usage.inputTokens)) : "0",
+      ctxOut: chat.usage ? (chat.usage.outputTokens >= 1000 ? `${(chat.usage.outputTokens / 1000).toFixed(1)} tys.` : String(chat.usage.outputTokens)) : "0",
+      ctxHasCost: Boolean(chat.usage?.costUsd),
+      ctxCost: chat.usage?.costUsd ? `$${chat.usage.costUsd}` : "",
+      ctxCompactDisabled: chat.busy || turns.length === 0,
+      ctxCompact: () => {
+        this.setState({ menu: "" });
+        if (!chat.busy && turns.length > 0) actions.send("/compact", []);
+      },
       listening: s.listening,
+      liveCall: () => actions.startLiveCall?.(),
+      hasLiveCall: Boolean(actions.startLiveCall),
+      liveActive: Boolean(actions.liveActive),
+      liveState: actions.liveState ?? "",
+      liveMuted: actions.liveState === "muted",
+      liveMuteLabel: actions.liveState === "muted" ? this.tr("Odcisz") : this.tr("Wycisz"),
+      liveStatusLabel:
+        actions.liveState === "muted"
+          ? this.tr("Wyciszony")
+          : actions.liveState === "speaking"
+            ? this.tr("Mówi…")
+            : actions.liveState === "thinking"
+              ? this.tr("Myśli…")
+              : this.tr("Rozmowa na żywo · słucham…"),
+      liveHasError: Boolean(actions.liveError),
+      liveError: actions.liveError ?? "",
+      toggleLiveMute: () => actions.toggleLiveMute?.(),
+      expandLiveCall: () => actions.expandLiveCall?.(),
+      stopLiveCall: () => actions.stopLiveCall?.(),
       dictate: () => {
         if(s.listening) { void this.dictation?.stop().catch(e=>this.props.toast(String(e))); return; }
         void (async()=>{

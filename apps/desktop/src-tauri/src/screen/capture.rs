@@ -110,6 +110,18 @@ pub fn capture_with_fence<C>(support: &Path, check_unlocked: C) -> Result<Captur
 where
     C: Fn() -> Result<(), String>,
 {
+    let denied = || {
+        tr!(
+            "Włącz Nagrywanie ekranu dla Desk w ustawieniach prywatności macOS.",
+            "Enable Screen Recording for Desk in macOS Privacy & Security."
+        )
+        .to_string()
+    };
+    // Preflight before invoking `/usr/sbin/screencapture` so macOS never spams
+    // the modal "wants to record this computer's screen" prompt on every turn.
+    if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+        return Err(denied());
+    }
     run_capture_with_fence(support, &check_unlocked, |path| {
         let target_before = super::ax::active_window();
         check_unlocked()?;
@@ -118,13 +130,6 @@ where
             .arg(path)
             .status()
             .map_err(|e| e.to_string())?;
-        let denied = || {
-            tr!(
-                "Włącz Nagrywanie ekranu dla Desk w ustawieniach prywatności macOS.",
-                "Enable Screen Recording for Desk in macOS Privacy & Security."
-            )
-            .to_string()
-        };
         if !status.success() || !path.exists() {
             return Err(denied());
         }

@@ -24,7 +24,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       new CallEngine(
         {
           create: (opts) => store.create(opts),
-          send: (chatId, text) => store.send(chatId, text),
+          send: (chatId, text, attachments) => store.send(chatId, text, attachments),
           interrupt: (chatId) => store.interrupt(chatId),
           flush: () => store.flush(),
           isBusy: (chatId) => Boolean(store.get(chatId)?.chat.busy),
@@ -41,6 +41,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           agentCallSay: agentCalls.say,
           agentCallEnd: agentCalls.end,
           agentCallFinish: agentCalls.finish,
+          captureScreen: api.screenCapture,
+          localChat: api.localLlmChat,
         },
       ),
     [store],
@@ -71,13 +73,21 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
     track(api.onVoiceFinal(engine.handleVoiceFinal));
     track(api.onVoiceLevel(engine.handleVoiceLevel));
     track(api.onVoiceSpeaking(engine.handleVoiceSpeaking));
+    track(api.onVoiceError(engine.handleVoiceError));
     track(api.onChatEvent(engine.handleChatEvent));
+    const offStore = store.subscribe(() => {
+      const snap = engine.getSnapshot();
+      if (snap.phase !== "active" || !snap.chatId) return;
+      const err = store.get(snap.chatId)?.chat.error;
+      if (err) engine.reportChatError(snap.chatId, err);
+    });
     return () => {
       alive = false;
+      offStore();
       for (const off of unlisteners) off();
       if (activeRef.current) engine.end();
     };
-  }, [engine]);
+  }, [engine, store]);
 
   useEffect(() => {
     if (state.phase !== "active") return;
@@ -93,4 +103,8 @@ export function useCall(): CallContextValue {
   const ctx = useContext(CallContext);
   if (!ctx) throw new Error("useCall outside CallProvider");
   return ctx;
+}
+
+export function useOptionalCall(): CallContextValue | null {
+  return useContext(CallContext);
 }

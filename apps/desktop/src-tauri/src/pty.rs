@@ -77,7 +77,7 @@ impl PtyManager {
         for a in base.get_args() {
             cmd.arg(a);
         }
-        cmd.args(["attach-session", "-t", &format!("={slug}")]);
+        cmd.args(["attach-session", "-d", "-t", &format!("={slug}")]);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env_remove("TMUX");

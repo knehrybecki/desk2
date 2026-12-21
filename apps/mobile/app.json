@@ -9,7 +9,16 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "app.desk2.mobile"
+      "bundleIdentifier": "app.desk2.mobile",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "remote-notification",
+          "voip"
+        ]
+      },
+      "entitlements": {
+        "aps-environment": "production"
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -29,7 +38,7 @@
       [
         "expo-notifications",
         {
-          "enableRemoteNotifications": false
+          "enableRemoteNotifications": true
         }
       ],
       [

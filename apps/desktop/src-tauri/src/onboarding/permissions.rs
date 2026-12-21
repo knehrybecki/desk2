@@ -35,7 +35,26 @@ fn open_pane(permission: Permission) -> Result<(), String> {
 }
 
 #[cfg(all(target_os = "macos", feature = "voice", not(test)))]
-fn request_av_media(media_type: Option<&objc2_av_foundation::AVMediaType>) -> Option<bool> {
+fn has_usage_description(key_name: &str) -> bool {
+    use core_foundation::{base::TCFType, string::{CFString, CFStringRef}};
+    use std::ffi::c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFBundleGetMainBundle() -> *const c_void;
+        fn CFBundleGetValueForInfoDictionaryKey(bundle: *const c_void, key: CFStringRef) -> *const c_void;
+    }
+    unsafe {
+        let bundle = CFBundleGetMainBundle();
+        if bundle.is_null() {
+            return false;
+        }
+        let key = CFString::new(key_name);
+        !CFBundleGetValueForInfoDictionaryKey(bundle, key.as_concrete_TypeRef()).is_null()
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "voice", not(test)))]
+fn request_av_media(media_type: Option<&objc2_av_foundation::AVMediaType>, plist_key: &str) -> Option<bool> {
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_av_foundation::AVCaptureDevice;
@@ -48,6 +67,11 @@ fn request_av_media(media_type: Option<&objc2_av_foundation::AVMediaType>) -> Op
         return Some(true);
     }
     if current != 0 {
+        return Some(false);
+    }
+    // Never trigger TCC SIGABRT if running outside a `.app` bundle (e.g. `tauri dev` under node)
+    // or if the running binary lacks the required usage description key.
+    if !crate::env::running_inside_app_bundle() || !has_usage_description(plist_key) {
         return Some(false);
     }
     let (tx, rx) = mpsc::channel();
@@ -92,7 +116,7 @@ pub fn open(permission: Permission) -> Result<(), String> {
                 #[cfg(feature = "voice")]
                 {
                     let audio = unsafe { objc2_av_foundation::AVMediaTypeAudio };
-                    if request_av_media(audio) == Some(true) {
+                    if request_av_media(audio, "NSMicrophoneUsageDescription") == Some(true) {
                         return Ok(());
                     }
                     // If the user just saw the native prompt and declined (or it was already denied),
@@ -110,7 +134,7 @@ pub fn open(permission: Permission) -> Result<(), String> {
                 #[cfg(feature = "voice")]
                 {
                     let video = unsafe { objc2_av_foundation::AVMediaTypeVideo };
-                    if request_av_media(video) == Some(true) {
+                    if request_av_media(video, "NSCameraUsageDescription") == Some(true) {
                         return Ok(());
                     }
                     let after = video

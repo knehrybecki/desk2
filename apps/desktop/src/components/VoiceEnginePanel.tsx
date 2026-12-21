@@ -23,10 +23,13 @@ export function VoiceEnginePanel({ status, refresh, model }: { status?: VoiceEng
     } catch (error) { toast(String(error)); }
     finally { setBusy(false); }
   };
-  return <section className="surface card stack" role="status" aria-live="polite" style={{ margin: 20 }}>
-    <strong>{view.label}</strong><span className="muted">{view.detail}</span>
-    {view.action === "download" ? <ReverbDownloadPanel initial={model} onReady={() => void refresh()} />
-      : view.action && <button className="btn-ghost" disabled={busy} onClick={() => void fix()}>{t("glos.engineRetry")}</button>}
+  return <section className="surface card stack" role="status" aria-live="polite" style={{ gap: 10 }}>
+    <div className="between wrap">
+      <strong className="section">{view.label}</strong>
+      {view.action && view.action !== "download" && <button className="btn-ghost btn-sm" disabled={busy} onClick={() => void fix()}>{t("glos.engineRetry")}</button>}
+    </div>
+    <span className="muted">{view.detail}</span>
+    {view.action === "download" ? <ReverbDownloadPanel initial={model} onReady={() => void refresh()} /> : null}
   </section>;
 }
 

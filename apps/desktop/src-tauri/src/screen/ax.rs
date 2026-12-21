@@ -121,7 +121,7 @@ fn frontmost_window() -> Result<(String, String, Node, i32), String> {
 }
 
 /// Frontmost application name and focused window title, without scanning the element tree.
-pub(super) fn active_window() -> Option<(String, String)> {
+pub(crate) fn active_window() -> Option<(String, String)> {
     let (app, window, _focused, _pid) = frontmost_window().ok()?;
     Some((app, window))
 }

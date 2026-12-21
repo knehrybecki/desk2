@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-list-workflows"
+description = "Enables the review_list_workflows command without any pre-configured scope."
+commands.allow = ["review_list_workflows"]
+
+[[permission]]
+identifier = "deny-review-list-workflows"
+description = "Denies the review_list_workflows command without any pre-configured scope."
+commands.deny = ["review_list_workflows"]

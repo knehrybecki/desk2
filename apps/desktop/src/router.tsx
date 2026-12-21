@@ -18,6 +18,8 @@ import { BotsView } from "@/routes/bots";
 import { AccountsView } from "@/routes/accounts";
 import { DockerView } from "@/routes/docker";
 import { FilesView } from "@/routes/files";
+import { BrowserView } from "@/routes/browser";
+import { FreefallView } from "@/routes/freefall";
 import { GlosView } from "@/routes/glos";
 import { ReviewView } from "@/routes/review";
 import { RemoteView } from "@/routes/remote";
@@ -60,6 +62,11 @@ const plikiRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.pliki,
   component: FilesView,
+});
+const browserRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: SCREEN_ROUTE.przegladarka,
+  component: BrowserView,
 });
 const przegladRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -134,11 +141,18 @@ const onboardingRoute = createRoute({
   component: OnboardingView,
 });
 
+const freefallRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/freefall",
+  component: FreefallView,
+});
+
 const routeTree = rootRoute.addChildren([
   startRoute,
   workspaceRoute,
   rozmowaRoute,
   plikiRoute,
+  browserRoute,
   przegladRoute,
   glosRoute,
   serweryRoute,
@@ -151,6 +165,7 @@ const routeTree = rootRoute.addChildren([
   remoteRoute,
   settingsRoute,
   onboardingRoute,
+  freefallRoute,
 ]);
 
 export const router = createRouter({

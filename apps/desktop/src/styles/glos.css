@@ -17,7 +17,7 @@
 .dv button:disabled{opacity:.5;cursor:default}
 .dv .field,.dv label.lbl{font-size:13px}
 .dv .kbd{font-size:11px;background:var(--hairline)}
-.dv .dv-hero{position:relative;overflow:hidden;border-radius:22px;border:1px solid var(--hairline-strong);background:radial-gradient(ellipse 42% 125% at 13% 38%,var(--accent-soft),transparent 74%),linear-gradient(108deg,var(--elevated),var(--panel));box-shadow:var(--specular)}
+.dv .dv-hero{position:relative;overflow:hidden;border-radius:22px;border:1px solid var(--hairline-strong);background:var(--elevated);box-shadow:var(--specular)}
 .dv .dv-center{display:grid;grid-template-columns:26% minmax(0,1fr) auto;align-items:center;gap:20px;padding:16px 26px 16px 0}
 .dv .dv-orbit{min-height:205px;display:grid;place-items:center;position:relative;isolation:isolate}
 .dv .dv-ripples{position:absolute;width:135%;height:100%;left:-24%;pointer-events:none;color:var(--accent);z-index:-1}
@@ -45,7 +45,7 @@
 .dv .dv-try{gap:6px}
 .dv .dv-try .mono{font-size:11px}
 .dv .dv-float{position:absolute;right:24px;top:24px;width:min(280px,90%);border-radius:18px;padding:14px 16px;box-shadow:var(--shadow-2xl);z-index:25;animation:pPop .22s ease-out}
-.dv .dv-bones{position:relative;border-radius:12px;background:radial-gradient(ellipse at center,var(--accent-soft),transparent 76%),radial-gradient(var(--hairline-strong) 1px,transparent 1px) var(--canvas);background-size:auto,14px 14px}
+.dv .dv-bones{position:relative;border-radius:12px;background:radial-gradient(var(--hairline-strong) 1px,transparent 1px) var(--canvas);background-size:14px 14px}
 .dv .dv-bones svg{display:block;width:100%;height:188px;padding:10px}
 .dv .dv-bones circle{transition:cx .4s ease,cy .4s ease}
 .dv .dv-bones path{transition:d .4s ease}
@@ -58,7 +58,7 @@
 .dv .sl-ib[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
 .dv .sl-stop{padding:7px 16px;border-radius:9999px;background:var(--rose);color:var(--stage);font-weight:600}
 .dv .sl-stop:disabled{opacity:.35;cursor:default}
-.dv .sl-screen{position:relative;height:280px;border-radius:14px;overflow:hidden;border:1px solid var(--hairline);background:radial-gradient(800px 300px at 70% 0%,rgba(99,102,241,.10),transparent 60%),var(--canvas)}
+.dv .sl-screen{position:relative;height:280px;border-radius:14px;overflow:hidden;border:1px solid var(--hairline);background:var(--canvas)}
 .dv .sl-shot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
 .dv .sl-win{position:absolute;left:8%;top:12%;width:58%;border-radius:10px;overflow:hidden;border:1px solid var(--hairline-strong);background:var(--terminal-bg,#0b0d12);box-shadow:0 20px 50px -20px rgba(0,0,0,.7)}
 .dv .sl-win-top{display:flex;align-items:center;gap:6px;padding:7px 10px;background:var(--elevated);font-size:11px;color:var(--fg-subtle)}

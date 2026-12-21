@@ -12,13 +12,21 @@ use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
 pub(super) fn permission() -> Result<(), String> {
     use block2::RcBlock;
     use objc2::runtime::Bool;
     use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio};
+    let audio = unsafe { AVMediaTypeAudio }.ok_or("Brak obsługi mikrofonu")?;
+    let current = unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio).0 };
+    if current == 3 {
+        return Ok(());
+    }
+    if !crate::env::running_inside_app_bundle() {
+        return Err("W trybie dev bez paczki .app przyznaj dostęp do mikrofonu dla terminala lub uruchom zbudowaną aplikację Desk 2.app.".into());
+    }
     let (tx, rx) = mpsc::channel();
     let callback = RcBlock::new(move |granted: Bool| {
         let _ = tx.send(granted.as_bool());
@@ -26,7 +34,6 @@ pub(super) fn permission() -> Result<(), String> {
     // SAFETY: the media type is AVFoundation's audio constant. The copied
     // completion block owns the sender and can run on any dispatch queue.
     unsafe {
-        let audio = AVMediaTypeAudio.ok_or("Brak obsługi mikrofonu")?;
         AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &callback);
     }
     if rx.recv_timeout(Duration::from_secs(30)) == Ok(true) {
@@ -121,9 +128,17 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         .map_err(|e| format!("Nie udało się uruchomić mikrofonu: {e}"))?;
     if !session.running() { return Ok(()); }
     super::listening(app, true, session.held, Some(session.id), session.owner, session.hold_id);
-    let mut vad = Vad::new(rate);
+    let new_vad = || {
+        if session.owner == Some(super::MicOwner::Wake) {
+            Vad::new_with_silence_ms(rate, 480)
+        } else {
+            Vad::new(rate)
+        }
+    };
+    let mut vad = new_vad();
     let stt = app.state::<Stt>();
     let mut next_level = Instant::now();
+    let mut was_speaking = false;
     while session.running() {
         let block = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(b) => b?.data,
@@ -133,23 +148,40 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         if !session.running() {
             break;
         }
-        if session.owner == Some(super::MicOwner::Wake) && app.state::<super::tts::Tts>().is_speaking() {
-            // Drop loudspeaker echo and reset the split-utterance wake window.
-            vad = Vad::new(rate);
-            if let Some(gate) = &session.wake { gate.lock().unwrap().reset(); }
+        let speaking = app.state::<super::tts::Tts>().is_speaking();
+        if matches!(
+            session.owner,
+            Some(super::MicOwner::Wake | super::MicOwner::Call | super::MicOwner::Chat)
+        ) && speaking
+        {
+            if !was_speaking {
+                vad = new_vad();
+                if let Some(gate) = &session.wake {
+                    gate.lock().unwrap().reset();
+                }
+                was_speaking = true;
+            }
+            if session.owner != Some(super::MicOwner::Wake) {
+                let now = Instant::now();
+                if now >= next_level {
+                    crate::freefall::emit_ui(app, "voice://level", super::vad::Level::silent().event());
+                    next_level = now + Duration::from_nanos(1_000_000_000 / 15);
+                }
+            }
             continue;
         }
+        was_speaking = false;
         let (level, speech) = vad.push(block);
         let now = Instant::now();
         if now >= next_level {
-            let _ = app.emit_to("main", "voice://level", level.event());
+            crate::freefall::emit_ui(app, "voice://level", level.event());
             next_level = now + Duration::from_nanos(1_000_000_000 / 15);
         }
         if !session.cancelled() && !session.displaced() {
             if let Some(audio) = speech {
-                stt.submit(app, session, resample(&audio, rate), false)?;
+                stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
             } else if session.wake.is_none() && let Some(audio) = vad.partial() {
-                stt.submit(app, session, resample(audio, rate), true)?;
+                stt.submit(app, session, prepare_stt_audio(audio, rate), true)?;
             }
         }
     }
@@ -158,9 +190,42 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
         && !session.displaced()
         && let Some(audio) = vad.finish()
     {
-        stt.submit(app, session, resample(&audio, rate), false)?;
+        stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
     }
     Ok(())
+}
+
+/// Resample to 16 kHz, remove low-frequency hum/DC offset (high-pass ~80 Hz),
+/// and gently normalize quiet laptop microphone audio so Parakeet v3 doesn't
+/// misclassify quiet Polish consonants into other European languages.
+pub(super) fn prepare_stt_audio(input: &[f32], rate: u32) -> Vec<f32> {
+    let mut out = resample(input, rate);
+    if out.len() < 4 {
+        return out;
+    }
+    // Single-pole high-pass filter (alpha ≈ 0.97 at 16 kHz -> fc ≈ 78 Hz)
+    let mut prev_x = out[0];
+    let mut prev_y = 0.0_f32;
+    let mut peak = 0.0_f32;
+    for s in &mut out {
+        let x = *s;
+        let y = 0.97 * (prev_y + x - prev_x);
+        prev_x = x;
+        prev_y = y;
+        *s = y;
+        let a = y.abs();
+        if a > peak {
+            peak = a;
+        }
+    }
+    // Gentle AGC for quiet mics (boost up to 4x, target peak 0.72, ignore near-silence).
+    if peak > 0.015 && peak < 0.65 {
+        let gain = (0.72 / peak).min(4.0);
+        for s in &mut out {
+            *s = (*s * gain).clamp(-1.0, 1.0);
+        }
+    }
+    out
 }
 
 pub(super) fn resample(input: &[f32], rate: u32) -> Vec<f32> {

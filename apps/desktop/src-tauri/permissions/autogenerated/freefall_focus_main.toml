@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-freefall-focus-main"
+description = "Enables the freefall_focus_main command without any pre-configured scope."
+commands.allow = ["freefall_focus_main"]
+
+[[permission]]
+identifier = "deny-freefall-focus-main"
+description = "Denies the freefall_focus_main command without any pre-configured scope."
+commands.deny = ["freefall_focus_main"]

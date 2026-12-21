@@ -3,7 +3,10 @@
 <aside class="se-col se-side" aria-label="Drzewo pracy" data-compact="{{preview}}" data-drawer="{{drawer}}">
 <header class="between se-heading">
 <div class="row"><span class="title">Sesje</span><span class="badge mono">{{count}}</span></div>
+<div class="row" style="gap: 2px">
+<button class="icon-btn" onClick="{{openNew}}" aria-label="Nowy projekt ⌘N" title="Nowy projekt ⌘N"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 <button class="icon-btn" onClick="{{hideTree}}" aria-label="Ukryj drzewo pracy" title="Ukryj drzewo pracy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 3v18"/></svg></button>
+</div>
 </header>
 <div class="se-tree stagger">
 <sc-for list="{{hosts}}" as="host" hint-placeholder-count="2">
@@ -23,7 +26,7 @@
 <sc-if value="{{proj.groupName}}" hint-placeholder-val="{{false}}"><span class="se-flag cut">{{proj.groupName}}</span></sc-if>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{proj.name}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
-<button class="icon-btn" title="Nowy projekt ⌘N" aria-label="Nowy projekt obok {{proj.name}}" onClick="{{openNew}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+<button class="icon-btn" title="Nowa sesja w {{proj.name}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
 </div>
 <sc-if value="{{proj.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{proj.nodes}}" as="wt" hint-placeholder-count="2">
@@ -42,7 +45,7 @@
 <div class="se-item-row" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
 <button class="se-item" onClick="{{entry.pick}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
 <desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar>
-<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><span>·</span><span>{{entry.age}}</span></span></span>
+<span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if></span></span>
 <span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
@@ -171,13 +174,30 @@
 </div>
 </header>
 <sc-if value="{{frame.expanded}}" hint-placeholder-val="{{true}}">
-<div class="se-rolebar row" role="group" aria-label="Role workflow">
-<button type="button" class="se-tool" onClick="{{frame.openLead}}" disabled="{{frame.leadDisabled}}" title="{{frame.leadTitle}}" aria-label="{{frame.leadTitle}}">Lider ↗</button>
-<button type="button" class="se-tool" onClick="{{frame.openWorker}}" disabled="{{frame.workerDisabled}}" title="{{frame.workerTitle}}" aria-label="{{frame.workerTitle}}">Worker ↗</button>
-<sc-if value="{{frame.hasRoleReason}}" hint-placeholder-val="{{false}}"><span class="muted se-small cut" title="{{frame.roleReason}}">{{frame.roleReason}}</span></sc-if>
-</div>
 <div class="{{frame.bodyClass}}">
 <sc-for list="{{frame.panes}}" as="pane" hint-placeholder-count="1">
+<sc-if value="{{pane.isPicker}}" hint-placeholder-val="{{false}}">
+<section class="sess se-split-picker" aria-label="Dodaj panel">
+  <button type="button" class="icon-btn se-split-x" onClick="{{pane.closeSplit}}" aria-label="Zamknij drugą kolumnę" title="Zamknij drugą kolumnę"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+  <div class="se-split-card">
+    <label class="se-split-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+      <input type="search" value="{{pane.splitQuery}}" onChange="{{pane.typeSplitQuery}}" placeholder="Szukaj agentów i plików…" aria-label="Szukaj agentów i plików" />
+    </label>
+    <div class="se-split-list">
+      <sc-for list="{{pane.splitItems}}" as="si" hint-placeholder-count="4">
+        <button type="button" class="se-split-item" onClick="{{si.run}}">
+          <sc-if value="{{si.isAgent}}" hint-placeholder-val="{{false}}"><desk-avatar id="{{si.agent}}" size="xs"></desk-avatar></sc-if>
+          <sc-if value="{{si.isIcon}}" hint-placeholder-val="{{true}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{si.icon}}"/></svg></sc-if>
+          <span class="grow cut">{{si.label}}</span>
+          <sc-if value="{{si.hasKey}}" hint-placeholder-val="{{true}}"><span class="se-key">{{si.key}}</span></sc-if>
+        </button>
+      </sc-for>
+    </div>
+  </div>
+</section>
+</sc-if>
+<sc-if value="{{pane.isLive}}" hint-placeholder-val="{{true}}">
 <section class="sess" data-focus="{{pane.active}}" data-sess="{{pane.id}}" aria-label="{{pane.tooltip}}" onFocus="{{pane.focus}}" onMouseDown="{{pane.press}}" data-ctx-kind="session" data-ctx-id="{{pane.id}}" data-ctx-path="{{pane.path}}" data-ctx-project="{{pane.projPath}}" data-ctx-name="{{pane.tooltip}}" data-ctx-slug="{{pane.slug}}">
 <div class="sess-head" data-account="{{pane.showAccount}}">
 <div class="row grow se-agents" data-many="{{pane.many}}">
@@ -210,6 +230,7 @@
 <div class="se-chat se-chat-host" data-chat="{{pane.slug}}"></div>
 </sc-if>
 </section>
+</sc-if>
 </sc-for>
 </div>
 <sc-if value="{{frame.approval}}" hint-placeholder-val="{{true}}">
@@ -356,8 +377,6 @@
 <sc-if value="{{moreMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu kafelka"></button>
 <div class="menu" role="menu" aria-label="Opcje kafelka" style="{{moreMenuStyle}}">
-<div class="mono muted se-small" style="padding: 5px 9px 4px">{{moreMenuFrame}}</div>
-<div class="sep"></div>
 <button role="menuitem" onClick="{{moreRename}}"><span>Zmień nazwę</span><span class="se-small muted">2×klik</span></button>
 <button role="menuitemcheckbox" aria-checked="{{moreAuto}}" onClick="{{moreToggleAuto}}"><span>Start z aplikacją</span><span>{{moreAutoMark}}</span></button>
 <button role="menuitem" onClick="{{moreFinder}}"><span>Otwórz w Finderze</span><span>↗</span></button>

@@ -122,13 +122,24 @@ describe("defensive avatar inputs", () => {
 
 describe("audio level helpers", () => {
   it("preserves actual silence and positive levels through the desktop template renderer", () => {
-    const nodes = compile('<desk-avatar id="claude" state="speaking" audio-level="{{level}}"></desk-avatar>');
+    const nodes = compile('<desk-avatar id="bot-blob-orange" state="speaking" audio-level="{{level}}"></desk-avatar>');
     const render = (level: number | null) => renderToStaticMarkup(renderTemplate(nodes, { level }));
     expect(render(0)).toContain('data-has-level="true"');
     expect(render(0)).toContain("--av-level:0.000");
     expect(render(0.25)).toContain("--av-level:0.250");
     expect(render(0.25)).toContain("desk-av__mouth");
     expect(render(null)).toContain('data-has-level="false"');
+  });
+
+  it("renders maker brand marks for provider agents and reserves character faces for bots", () => {
+    const claudeHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="claude"></desk-avatar>'), {}));
+    const codexHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="codex"></desk-avatar>'), {}));
+    const botHtml = renderToStaticMarkup(renderTemplate(compile('<desk-avatar id="bot-blob-orange"></desk-avatar>'), {}));
+    expect(claudeHtml).toContain('data-av-brand="claude"');
+    expect(claudeHtml).not.toContain("desk-av__eyes");
+    expect(codexHtml).toContain('data-av-brand="codex"');
+    expect(codexHtml).not.toContain("desk-av__eyes");
+    expect(botHtml).toContain("desk-av__eyes");
   });
 
   it("clamps audio levels cleanly into 0..1", () => {

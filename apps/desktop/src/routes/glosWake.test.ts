@@ -60,6 +60,11 @@ describe("Głos wake panel", () => {
     const html = renderToStaticMarkup(renderTemplate(compile(template), values));
     expect(html).not.toContain("Pobieraj zalecane po instalacji");
     expect(values.pipeline[3].label).toBe("Głos systemowy (zapasowy)");
-    expect(values.speechModels.map((model: { id: string }) => model.id)).toEqual(["parakeet", "reverb"]);
+    expect(values.speechModels.map((model: { id: string }) => model.id)).toEqual([
+      "whisper-pl",
+      "parakeet",
+      "piper-pl",
+      "reverb",
+    ]);
   });
 });

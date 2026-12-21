@@ -1,11 +1,12 @@
 import type { Layout } from "@desk2/protocol";
 import type { CSSProperties } from "react";
+import { supportsTileChat } from "./tileChat";
 
 export type TileView = "chat" | "term";
 type ChatLayout = Partial<Pick<Layout, "chatUi" | "launchModes" | "chatMatchTerminal" | "chatContrast">>;
 
-/** Only this agent currently mirrors the existing terminal conversation in a tile. */
-export const hasTileChat = (agent: string): boolean => agent === "claude";
+/** Agents that run a structured background chat process inside a tile (Claude, Codex, Gemini/Antigravity, OpenCode, ACP). */
+export const hasTileChat = (agent: string): boolean => supportsTileChat(agent);
 
 export function chatSettings(layout: ChatLayout = {}) {
   return {

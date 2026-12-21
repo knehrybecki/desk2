@@ -21,6 +21,40 @@ const PR_LIST_FIELDS: &str =
     "number,title,headRefName,author,isDraft,reviewDecision,statusCheckRollup,url";
 const PR_CHECKS_FIELDS: &str =
     "name,state,bucket,workflow,description,link,startedAt,completedAt";
+const WORKFLOW_LIST_FIELDS: &str = "id,name,path,state";
+const RUN_LIST_FIELDS: &str =
+    "databaseId,workflowName,displayTitle,status,conclusion,headBranch,event,url,createdAt";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GhWorkflow {
+    pub id: u64,
+    pub name: String,
+    pub path: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GhWorkflowRun {
+    pub database_id: u64,
+    #[serde(default)]
+    pub workflow_name: String,
+    #[serde(default)]
+    pub display_title: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+    #[serde(default)]
+    pub head_branch: String,
+    #[serde(default)]
+    pub event: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub created_at: String,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -448,6 +482,85 @@ pub fn pr_checks(work_tree: &Path, pr: Option<u64>) -> Result<Vec<PrCheck>, GhEr
         return parse_pr_checks(&stdout);
     }
     Err(err)
+}
+
+/// List GitHub Actions workflows defined in the repository via `gh workflow list`.
+pub fn list_workflows(work_tree: &Path) -> Result<Vec<GhWorkflow>, GhError> {
+    let out = gh_output(
+        work_tree,
+        &["workflow", "list", "--all", "--json", WORKFLOW_LIST_FIELDS],
+        None,
+    )?;
+    if !out.status.success() {
+        return Err(classify_gh_failure(&String::from_utf8_lossy(&out.stderr)));
+    }
+    parse_workflows(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// List recent GitHub Actions runs for the repository via `gh run list`.
+pub fn list_runs(work_tree: &Path, limit: Option<u32>) -> Result<Vec<GhWorkflowRun>, GhError> {
+    let lim = limit.unwrap_or(20).clamp(1, 50).to_string();
+    let out = gh_output(
+        work_tree,
+        &["run", "list", "--limit", &lim, "--json", RUN_LIST_FIELDS],
+        None,
+    )?;
+    if !out.status.success() {
+        return Err(classify_gh_failure(&String::from_utf8_lossy(&out.stderr)));
+    }
+    parse_runs(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Trigger a manual `workflow_dispatch` run via `gh workflow run <workflow> [--ref <branch>]`.
+pub fn dispatch_workflow(
+    work_tree: &Path,
+    workflow: &str,
+    ref_name: Option<&str>,
+) -> Result<(), GhError> {
+    let wf = workflow.trim();
+    if wf.is_empty() || wf.starts_with('-') || wf.contains(['\0', '\r', '\n']) {
+        return Err(GhError::CommandFailed(
+            tr!("niepoprawna nazwa workflow", "invalid workflow identifier").into(),
+        ));
+    }
+    let mut args = vec!["workflow".to_string(), "run".to_string(), wf.to_string()];
+    if let Some(r) = ref_name.map(str::trim).filter(|s| !s.is_empty()) {
+        if r.starts_with('-') || r.contains(['\0', '\r', '\n']) {
+            return Err(GhError::CommandFailed(
+                tr!("niepoprawny branch docelowy", "invalid target ref").into(),
+            ));
+        }
+        args.push("--ref".to_string());
+        args.push(r.to_string());
+    }
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = gh_output(work_tree, &refs, None)?;
+    if !out.status.success() {
+        return Err(classify_gh_failure(&String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(())
+}
+
+/// Re-run an existing GitHub Actions run (`gh run rerun <id> [--failed]`).
+pub fn rerun_workflow(work_tree: &Path, run_id: u64, failed_only: bool) -> Result<(), GhError> {
+    let id_str = run_id.to_string();
+    let mut args = vec!["run", "rerun", &id_str];
+    if failed_only {
+        args.push("--failed");
+    }
+    let out = gh_output(work_tree, &args, None)?;
+    if !out.status.success() {
+        return Err(classify_gh_failure(&String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(())
+}
+
+pub(crate) fn parse_workflows(json: &str) -> Result<Vec<GhWorkflow>, GhError> {
+    serde_json::from_str(json).map_err(|e| GhError::CommandFailed(format!("gh workflow list: {e}")))
+}
+
+pub(crate) fn parse_runs(json: &str) -> Result<Vec<GhWorkflowRun>, GhError> {
+    serde_json::from_str(json).map_err(|e| GhError::CommandFailed(format!("gh run list: {e}")))
 }
 
 // ---------------------------------------------------------------------------

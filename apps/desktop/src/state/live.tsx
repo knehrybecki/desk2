@@ -17,9 +17,10 @@ import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
 import { useDesk } from "./deskContext";
 import { CLICK_MODELS } from "@/routes/glosModel";
+import { getDefaultClickModelIdx } from "@/lib/voiceDefaults";
 
-/** Which chat model drives each CLICK_MODELS entry. */
-export const CLICK_CHAT_MODEL: readonly number[] = [0, 2];
+/** Which chat model drives each CLICK_MODELS entry (Claude, GPT-6.3-Astra, GPT-6.1 Terra, Gemini, Local fallback). */
+export const CLICK_CHAT_MODEL: readonly number[] = [0, 2, 3, 5, 0];
 
 const FN_KEY = "desk2.live.fnOn";
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
@@ -140,7 +141,24 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     const exec = async (a: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean) => {
       if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
       if (a.type === "click") {
-        const p = toScreenPoint(a, shot);
+        let clickTarget = a;
+        const hybridOn = (() => {
+          try { return localStorage.getItem("desk2.hybrid.grounder") !== "0"; } catch { return true; }
+        })();
+        if (!fixture && hybridOn && shot.path && a.why) {
+          try {
+            const refined = await api.localGrounderRefine(shot.path, a.why, shot.width, shot.height);
+            if (refined) {
+              const candidate = toScreenPoint({ ...a, x: refined.x, y: refined.y }, shot);
+              if (isInDisplay(candidate, shot)) {
+                clickTarget = { ...a, x: refined.x, y: refined.y };
+              }
+            }
+          } catch {
+            // Seamless fallback to the brain's original coordinates when local 2B grounder is absent.
+          }
+        }
+        const p = toScreenPoint(clickTarget, shot);
         if (!isInDisplay(p, shot)) throw new Error("Punkt poza ekranem");
         await api.screenClick(p.x, p.y, a.button, a.double);
       } else if (a.type === "move") {
@@ -353,7 +371,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fnQuestion.current?.drop();
       setFnHold(false);
       sessionGenRef.current++;
-      const safeIdx = CLICK_CHAT_MODEL[o.clickModel] !== undefined ? o.clickModel : 0;
+      const requestedIdx = Number.isInteger(o.clickModel) ? o.clickModel : getDefaultClickModelIdx();
+      const safeIdx = CLICK_CHAT_MODEL[requestedIdx] !== undefined ? requestedIdx : getDefaultClickModelIdx();
       const modelIdx = CLICK_CHAT_MODEL[safeIdx];
       o = {
         ...o,

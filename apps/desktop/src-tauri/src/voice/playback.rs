@@ -290,19 +290,28 @@ fn fill<T: FromSample<f32> + Copy>(
     }
 }
 
+pub(super) fn play_samples(
+    app: &AppHandle,
+    samples: &[f32],
+    rate: u32,
+    current: impl Fn() -> bool,
+) -> Result<(), String> {
+    if samples.is_empty() || rate == 0 || !current() {
+        return Ok(());
+    }
+    let player = Playback::start(app, OutputSource::Tts, Arc::default())?;
+    let samples = resample(samples, rate, player.rate);
+    player.queue.lock().unwrap().samples.extend(samples);
+    player.wait_until_played(current)
+}
+
 pub(super) fn play_wav(
     app: &AppHandle,
     path: &Path,
     current: impl Fn() -> bool,
 ) -> Result<(), String> {
     let (samples, rate) = decode_wav(path)?;
-    if !current() {
-        return Ok(());
-    }
-    let player = Playback::start(app, OutputSource::Tts, Arc::default())?;
-    let samples = resample(&samples, rate, player.rate);
-    player.queue.lock().unwrap().samples.extend(samples);
-    player.wait_until_played(current)
+    play_samples(app, &samples, rate, current)
 }
 
 fn decode_wav(path: &Path) -> Result<(Vec<f32>, u32), String> {

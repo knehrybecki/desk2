@@ -172,5 +172,16 @@ export function useDeskTransport(): DeskTransportState {
     return () => sub.remove();
   }, [pairFromUrl]);
 
+  // Keep the P2P iroh tunnel alive on Android while paired so approvals, bot replies,
+  // and full-screen calls arrive immediately in the background without Firebase/cloud push.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !native) return;
+    if (real?.host) {
+      native.startKeepAlive?.('Desk P2P', 'Połączono z komputerem przez iroh — powiadomienia aktywne').catch(() => {});
+    } else {
+      native.stopKeepAlive?.().catch(() => {});
+    }
+  }, [native, real]);
+
   return { transport: real ?? unpaired, notice, epoch, pairFromUrl };
 }

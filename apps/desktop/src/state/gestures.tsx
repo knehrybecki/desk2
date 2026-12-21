@@ -122,9 +122,10 @@ function GestureIndicator() {
   if (!enabled || locked || (!environmentError && (sleeping || camera === "off"))) return null;
   const failed = environmentError || camera === "denied" || camera === "none" || camera === "error";
   const label = environmentError ? "gestures.environmentError" : camera === "running" ? "gestures.cameraOn" : camera === "denied" ? "gestures.denied" : camera === "none" ? "glos.camNone" : camera === "error" ? "glos.camError" : "glos.camStarting";
-  return <aside className="gesture-indicator surface" aria-label={t("gestures.privacy")} data-camera={camera}>
+  return <aside className="gesture-indicator surface" style={{ zIndex: 92 }} aria-label={t("gestures.privacy")} data-camera={camera}>
     <span role="status" className="row"><i className={`dot ${failed ? "dot--rose" : camera === "running" ? "dot--emerald" : "dot--amber"}`} />{t(label)}</span>
-    {failed && <>{!environmentError && <button className="sbtn" onClick={openSettings}>{t("gestures.settings")}</button>}<button className="sbtn" onClick={retry}>{t("gestures.retry")}</button></>}
-    <button className="sbtn" onClick={() => setEnabled(false)}>{t("gestures.stop")}</button>
+    {failed && <>{!environmentError && <button type="button" className="sbtn" onClick={openSettings}>{t("gestures.settings")}</button>}<button type="button" className="sbtn" onClick={retry}>{t("gestures.retry")}</button></>}
+    <button type="button" className="sbtn" onClick={() => setEnabled(false)}>{t("gestures.stop")}</button>
+    <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} aria-label={t("common.close")} title={t("common.close")} onClick={() => setEnabled(false)}>✕</button>
   </aside>;
 }

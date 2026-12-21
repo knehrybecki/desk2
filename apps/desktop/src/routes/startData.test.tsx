@@ -41,6 +41,6 @@ describe("real Start data", () => {
     expect(html).toContain("Actual project record");
     expect(html).toContain("Saved plan item");
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|oauth-fix|21:38|74%|4,20/);
-    expect(html.match(/<section /g)).toHaveLength(7);
+    expect(html).toContain("desk-landing");
   });
 });

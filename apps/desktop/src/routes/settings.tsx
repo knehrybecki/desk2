@@ -14,6 +14,7 @@ import { Seg } from "@/components/ui/seg";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { RoutingSettings } from "@/components/RoutingSettings";
+import { WindowThemePreview } from "@/components/WindowThemePreview";
 import { IconCheck } from "@/components/icons";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
@@ -25,6 +26,21 @@ import { Component as OptionsLogic } from "./dc/options.logic";
 import { browserReport, browserSection, type BrowserRequest } from "./agentBrowser";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { ONBOARDING_ROUTE } from "@/lib/onboarding";
+import {
+  CLICK_APPROVAL_OPTIONS,
+  CLICK_GROUNDER_OPTIONS,
+  CLICK_MODEL_OPTIONS,
+  MIC_MODE_OPTIONS,
+  TTS_MODE_OPTIONS,
+  useVoiceDefaults,
+  VOICE_AGENT_OPTIONS,
+  VOICE_PRESETS,
+  type ClickApprovalMode,
+  type ClickGrounderMode,
+  type DefaultVoiceAgent,
+  type MicTriggerMode,
+  type TtsOutputMode,
+} from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
 
 type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
@@ -120,11 +136,11 @@ export function SettingsView() {
         </div>
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
-        <section className="opt-panel" aria-label={t(`opt.t.${tab}` as MessageKey)}>
+        <div className="opt-panel">
           <OtherSections tab={tab} />
-          {tab === "browser" && <ComputerPermissionsPanel />}
-          {tab === "agents" && <LocalWorkerSection />}
-        </section>
+          {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><ComputerPermissionsPanel /></div>}
+          {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
+        </div>
       )}
     </div>
   );
@@ -134,6 +150,22 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
   const t = useT();
   const navigate = useNavigate();
   const gestures = useGestures();
+  const {
+    preset,
+    applyPreset,
+    micMode,
+    setMicMode,
+    voiceAgent,
+    setVoiceAgent,
+    clickModelIdx,
+    setClickModelIdx,
+    clickGrounder,
+    setClickGrounder,
+    clickApproval,
+    setClickApproval,
+    ttsMode,
+    setTtsMode,
+  } = useVoiceDefaults();
   const tr = useTr();
   const { layout, updateLayout, sessions } = useDesk();
   const qc = useQueryClient();
@@ -185,10 +217,133 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           <div><h2 className="section">{t("gestures.option")}</h2><span className="opt-hint">{t("gestures.optionHint")}</span></div>
           <Switch checked={gestures.enabled} onChange={gestures.setEnabled} label={t("gestures.option")} />
         </div>
-        <button type="button" className="btn-ghost" onClick={() => void navigate({ to: ONBOARDING_ROUTE })}>{t("onboard.reopen")}</button>
+        <div className="between">
+          <div><h2 className="section">{t("nav.onb")}</h2></div>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: ONBOARDING_ROUTE })}>{t("onboard.reopen")}</button>
+        </div>
         <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 18 }}>
           <div><h2 className="section">{t("opt.language")}</h2><span className="opt-hint">{t("opt.languageHint")}</span></div>
           <Seg label={t("opt.language")} value={lang} onChange={pickLang} options={LANGS.map((l) => ({ id: l.id, label: l.label }))} />
+        </div>
+
+        <div className="surface card stack" style={{ gap: 14 }}>
+          <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
+            <div>
+              <h2 className="section">{tr("Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)")}</h2>
+              <span className="opt-hint">{tr("Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, Freefall (⌥Space) i „Hej Desk”.")}</span>
+            </div>
+            {preset === "custom" && <span className="badge">{tr("Własny miks")}</span>}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+            {VOICE_PRESETS.map((p) => {
+              const active = preset === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="surface lift"
+                  aria-pressed={active}
+                  onClick={() => applyPreset(p.id)}
+                  style={{
+                    textAlign: "left",
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    cursor: "pointer",
+                    border: active ? "1px solid var(--accent)" : "1px solid var(--hairline)",
+                    background: active ? "color-mix(in oklab, var(--accent) 10%, var(--canvas))" : "var(--canvas)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
+                  }}
+                >
+                  <div className="between" style={{ gap: 6 }}>
+                    <strong style={{ fontSize: 13 }}>{p.label}</strong>
+                    <span className="badge" style={{ fontSize: 10 }}>{p.badge}</span>
+                  </div>
+                  <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("1. Mikrofon / Wyzwalanie")}</span>
+              <span className="opt-hint">{MIC_MODE_OPTIONS.find((o) => o.id === micMode)?.hint}</span>
+            </div>
+            <Seg
+              label={tr("Tryb mikrofonu")}
+              value={micMode}
+              onChange={(v) => setMicMode(v as MicTriggerMode)}
+              options={MIC_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("2. Mózg rozmowy (Planner)")}</span>
+              <span className="opt-hint">{VOICE_AGENT_OPTIONS.find((o) => o.id === voiceAgent)?.hint}</span>
+            </div>
+            <Seg
+              label={tr("Domyślny model rozmowy na żywo")}
+              value={voiceAgent}
+              onChange={(v) => setVoiceAgent(v as DefaultVoiceAgent)}
+              options={VOICE_AGENT_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("3a. Celownik klikania (Grounding)")}</span>
+              <span className="opt-hint">{CLICK_GROUNDER_OPTIONS.find((o) => o.id === clickGrounder)?.hint}</span>
+            </div>
+            <Seg
+              label={tr("Celownik klikania")}
+              value={clickGrounder}
+              onChange={(v) => setClickGrounder(v as ClickGrounderMode)}
+              options={CLICK_GROUNDER_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("3b. Model wizyjny do klikania")}</span>
+              <span className="opt-hint">{CLICK_MODEL_OPTIONS.find((o) => o.idx === clickModelIdx)?.fullName}</span>
+            </div>
+            <Seg
+              label={tr("Domyślny model do klikania")}
+              value={String(clickModelIdx)}
+              onChange={(v) => setClickModelIdx(Number(v))}
+              options={CLICK_MODEL_OPTIONS.map((o) => ({ id: String(o.idx), label: o.label }))}
+            />
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("3c. Zgody klikania (Bezpieczeństwo)")}</span>
+              <span className="opt-hint">{CLICK_APPROVAL_OPTIONS.find((o) => o.id === clickApproval)?.hint}</span>
+            </div>
+            <Seg
+              label={tr("Poziom zgód klikania")}
+              value={clickApproval}
+              onChange={(v) => setClickApproval(v as ClickApprovalMode)}
+              options={CLICK_APPROVAL_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
+
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("4. Głos wyjściowy (TTS)")}</span>
+              <span className="opt-hint">{TTS_MODE_OPTIONS.find((o) => o.id === ttsMode)?.hint}</span>
+            </div>
+            <Seg
+              label={tr("Silnik głosu wyjściowego")}
+              value={ttsMode}
+              onChange={(v) => setTtsMode(v as TtsOutputMode)}
+              options={TTS_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
         </div>
 
         <div className="stack">
@@ -198,26 +353,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
               const selected = windowTheme === skin.id;
               return (
                 <button key={skin.id} type="button" className="opt-choice lift" aria-pressed={selected} onClick={() => setPrefs({ windowTheme: skin.id })}>
-                  <span className="opt-scene" data-theme={skin.id} aria-hidden="true">
-                    <span className="opt-window">
-                      <span className="opt-chrome"><i /><i /><i /><b /></span>
-                      <span className="opt-tree"><i /><i /><i /><i /><i /></span>
-                      <span className="opt-metrics">
-                        <span>
-                          <svg viewBox="0 0 72 22" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M2 19 11 15 16 17 26 9 34 12 42 5 51 9 59 7 70 2" />
-                            <path d="M2 19 11 15 16 17 26 9 34 12 42 5 51 9 59 7 70 2V22H2Z" fill="currentColor" opacity=".12" stroke="none" />
-                          </svg>
-                        </span>
-                        <span><i className="opt-gauge" /><i className="opt-bars" /></span>
-                        <span style={{ gridColumn: "1 / -1" }}><i className="dot dot--emerald" /><i className="opt-bars" style={{ maxWidth: "60%" }} /></span>
-                      </span>
-                    </span>
-                  </span>
-                  <span className="between opt-theme-name">
-                    {skin.name}
-                    <span className="opt-mark" aria-hidden="true">{selected && <IconCheck width={12} height={12} strokeWidth={2.5} />}</span>
-                  </span>
+                  <WindowThemePreview theme={skin} selected={selected} />
                 </button>
               );
             })}

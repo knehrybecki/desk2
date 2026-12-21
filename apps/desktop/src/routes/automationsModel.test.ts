@@ -48,7 +48,8 @@ describe("automations model", () => {
       dailyLimit: 3, replies: ["notification", "phonePush"],
     });
     for (const bad of ["0", "-1", "1.5", "1e2", "4294967296", "NaN"]) expect(validLimit(bad)).toBe(false);
-    expect(specFromDraft({ ...d, preset: 3, cron: "0 7 * * 1" }).triggers).toEqual([{ kind: "schedule", cron: "0 7 * * 1" }]);
+    expect(specFromDraft({ ...d, preset: 3 }).triggers).toEqual([{ kind: "schedule", cron: "*/15 * * * *" }]);
+    expect(specFromDraft({ ...d, preset: 4, cron: "0 7 * * 1" }).triggers).toEqual([{ kind: "schedule", cron: "0 7 * * 1" }]);
   });
 
   it("round trips template defaults with custom schedules, permissions, avatars and extra triggers", () => {

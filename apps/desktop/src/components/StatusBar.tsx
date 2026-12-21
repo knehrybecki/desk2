@@ -1,30 +1,36 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { RefreshCw } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/api";
-import { routingApi, statusSegments } from "@/lib/routing";
+import { routingApi, statusSegments, type StatusSegment } from "@/lib/routing";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
 import { useTr } from "@/dc/useTr";
+import { AgentAvatar } from "./AgentAvatar";
 
 function segmentRoute(id: string): Screen | null {
   if (id.startsWith("usage-")) return "konta";
+  if (id === "coffee") return "opcje";
   if (id === "active") return "sesje";
-  if (id === "servers") return "serwery";
+  if (id === "ports" || id === "servers") return "serwery";
   if (id === "docker") return "docker";
   if (id === "update") return "opcje";
   return null;
 }
 
-function segmentTone(id: string, text: string): string | undefined {
-  if (id === "coffee") return "var(--amber)";
-  if (id === "update") return "var(--accent)";
-  if (id.startsWith("usage-")) {
-    const pcts = [...text.matchAll(/(\d+)%/g)].map(m => Number(m[1]));
-    const max = pcts.length ? Math.max(...pcts) : 0;
-    if (max >= 90) return "var(--rose)";
-    if (max >= 70) return "var(--amber)";
+function segmentTone(p: StatusSegment): string | undefined {
+  if (p.id === "coffee") return "var(--amber)";
+  if (p.id === "update") return "var(--accent)";
+  if (typeof p.maxPercent === "number") {
+    if (p.maxPercent >= 90) return "var(--rose)";
+    if (p.maxPercent >= 70) return "var(--amber)";
   }
   return undefined;
+}
+
+function avatarForAgent(agent: string): string {
+  if (agent === "agy") return "gemini";
+  return agent;
 }
 
 /** Read-only live data, independent of the currently open route. No demo fallbacks. */
@@ -33,7 +39,13 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const tr = useTr();
   const navigate = useNavigate();
   const enabled = isTauriRuntime() && !locked && desk.layout?.statusBar !== false;
-  const { data: usage = [] } = useQuery({ queryKey: ["status-usage"], queryFn: () => api.usage(["claude", "codex", "gemini", "agy"]), enabled, refetchInterval: 60_000 });
+  const usageQuery = useQuery({
+    queryKey: ["status-usage"],
+    queryFn: () => api.usage(["claude", "codex", "gemini", "agy", "cursor", "opencode"]),
+    enabled,
+    refetchInterval: 60_000,
+  });
+  const usage = usageQuery.data ?? [];
   const { data: status } = useQuery({ queryKey: ["status-runtime"], queryFn: routingApi.status, enabled, refetchInterval: 30_000 });
   const { data: servers } = useQuery({ queryKey: ["status-servers"], queryFn: api.serversLoad, enabled, refetchInterval: 60_000 });
   const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
@@ -49,15 +61,16 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   }, tr);
   if (!parts.length) return null;
 
-  const left = parts.filter(p => p.id === "active" || p.id.startsWith("usage-"));
-  const right = parts.filter(p => p.id !== "active" && !p.id.startsWith("usage-"));
+  const usageParts = parts.filter(p => p.id.startsWith("usage-"));
+  const rightParts = parts.filter(p => !p.id.startsWith("usage-"));
 
-  const renderPart = (p: { id: string; text: string; title: string }) => {
+  const renderPart = (p: StatusSegment) => {
     const target = segmentRoute(p.id);
-    const tone = segmentTone(p.id, p.text);
+    const tone = segmentTone(p);
     const dotClass = p.id === "active" ? "dot dot--emerald live-dot" : p.id === "update" ? "dot dot--accent" : p.id === "coffee" ? "dot dot--amber" : "";
     const content = (
       <>
+        {p.agent && <AgentAvatar id={avatarForAgent(p.agent)} size="xs" />}
         {dotClass && <span className={dotClass} aria-hidden="true" />}
         <span style={tone ? { color: tone } : undefined}>{p.text}</span>
       </>
@@ -73,8 +86,25 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
 
   return (
     <footer aria-label={tr("Pasek stanu")} className="statusbar desk-statusbar">
-      <div className="statusbar-group">{left.map(renderPart)}</div>
-      <div className="statusbar-group">{right.map(renderPart)}</div>
+      <div className="statusbar-group">
+        {usageParts.length > 0 && (
+          <>
+            <span className="sbar-label">{tr("Zużyte")}</span>
+            {usageParts.map(renderPart)}
+            <button
+              type="button"
+              className="sbar-btn sbar-refresh"
+              aria-label={tr("Odśwież limity")}
+              title={tr("Odśwież limity")}
+              disabled={usageQuery.isFetching}
+              onClick={() => void usageQuery.refetch()}
+            >
+              <RefreshCw size={11} className={usageQuery.isFetching ? "sbar-spin" : undefined} aria-hidden="true" />
+            </button>
+          </>
+        )}
+      </div>
+      <div className="statusbar-group">{rightParts.map(renderPart)}</div>
     </footer>
   );
 }

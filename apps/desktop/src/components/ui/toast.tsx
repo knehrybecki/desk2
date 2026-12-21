@@ -34,12 +34,20 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={toast}>
       {children}
-      <ToastStack items={items} onAction={(n) => { dismiss(n.id); n.run?.(); }} />
+      <ToastStack items={items} onDismiss={dismiss} onAction={(n) => { dismiss(n.id); n.run?.(); }} />
     </ToastContext.Provider>
   );
 }
 
-function ToastStack({ items, onAction }: { items: ToastItem[]; onAction: (n: ToastItem) => void }) {
+function ToastStack({
+  items,
+  onAction,
+  onDismiss,
+}: {
+  items: ToastItem[];
+  onAction: (n: ToastItem) => void;
+  onDismiss: (id: number) => void;
+}) {
   return (
     <div className="toast-stack">
       {items.map((n) => (
@@ -50,6 +58,16 @@ function ToastStack({ items, onAction }: { items: ToastItem[]; onAction: (n: Toa
               {n.actLabel}
             </button>
           ) : null}
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 22, height: 22, marginLeft: 4 }}
+            aria-label="Zamknij powiadomienie"
+            title="Zamknij"
+            onClick={() => onDismiss(n.id)}
+          >
+            ✕
+          </button>
         </div>
       ))}
     </div>

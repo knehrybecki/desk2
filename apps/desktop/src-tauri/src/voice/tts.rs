@@ -8,10 +8,14 @@
 //!
 //! Security: text is always passed via stdin, never interpolated into a shell
 //! command or PowerShell script.
-use super::model::{DownloadEvent, ModelInfo, Progress, percent};
+use super::model::{Cancellable, DownloadEvent, ModelInfo, Progress, percent};
 use super::reverb_download::{self, Range, Response};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sherpa_rs::{
+    OnnxConfig,
+    tts::{CommonTtsConfig, VitsTts, VitsTtsConfig},
+};
 use std::{
     collections::{HashMap, VecDeque},
     fs::{self, File},
@@ -26,10 +30,16 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tempfile::NamedTempFile;
 
 pub const MODEL_ID: &str = "reverb";
 pub const MODEL_NAME: &str = "Reverb-TTS";
 pub const MODEL_KIND: &str = "głos agentów";
+pub const PIPER_MODEL_ID: &str = "piper-pl";
+pub const PIPER_MODEL_NAME: &str = "Piper PL (Gosia)";
+pub const PIPER_MODEL_KIND: &str = "głos agentów · MIT";
+const PIPER_ARCHIVE_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pl_PL-gosia-medium.tar.bz2";
+const PIPER_ARCHIVE_BYTES: u64 = 67_211_182;
 pub const REVERB_HF_REPO: &str = "ggml-org/Reverb-TTS-GGUF";
 pub const REVERB_LICENSE: &str = "CC BY-NC 4.0";
 pub const POLISH_VOICE_PRESET: &str = "pl_male_standard";
@@ -890,8 +900,268 @@ pub(crate) fn start_reverb_download(app: &AppHandle) -> Result<(), String> {
     )
 }
 
+/// Lightweight cross-platform Polish neural TTS (MIT license, sherpa-onnx VITS/Piper).
+pub struct PiperModel {
+    dir: PathBuf,
+    download: Mutex<()>,
+    downloading: AtomicBool,
+    cancel: AtomicBool,
+    inflight: AtomicU64,
+    error: Mutex<Option<String>>,
+}
+
+impl PiperModel {
+    pub fn new(support: &Path) -> Self {
+        Self {
+            dir: support.join("voice").join("vits-piper-pl_PL-gosia-medium"),
+            download: Mutex::new(()),
+            downloading: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            inflight: AtomicU64::new(0),
+            error: Mutex::default(),
+        }
+    }
+
+    pub fn paths(&self) -> (String, String, String) {
+        (
+            self.dir.join("pl_PL-gosia-medium.onnx").to_string_lossy().into_owned(),
+            self.dir.join("tokens.txt").to_string_lossy().into_owned(),
+            self.dir.join("espeak-ng-data").to_string_lossy().into_owned(),
+        )
+    }
+
+    fn files_present_in(dir: &Path) -> bool {
+        let model_ok = dir
+            .join("pl_PL-gosia-medium.onnx")
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 10_000_000);
+        let tokens_ok = dir.join("tokens.txt").is_file();
+        let data_ok = dir.join("espeak-ng-data").join("phontab").is_file();
+        model_ok && tokens_ok && data_ok
+    }
+
+    pub fn ready(&self) -> bool {
+        Self::files_present_in(&self.dir)
+    }
+
+    pub fn refresh_ready(&self) -> bool {
+        self.ready()
+    }
+
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    pub fn model_info(&self) -> ModelInfo {
+        let ready = self.ready();
+        let downloading =
+            self.downloading.load(Ordering::Acquire) || self.download.try_lock().is_err();
+        let error = self.error.lock().unwrap().clone();
+        let (state, progress) = if ready {
+            ("ready", 100)
+        } else if downloading {
+            let bytes = self.inflight.load(Ordering::Acquire);
+            ("downloading", percent(bytes, PIPER_ARCHIVE_BYTES).min(99))
+        } else if error.is_some() {
+            ("error", 0)
+        } else {
+            ("missing", 0)
+        };
+        ModelInfo {
+            id: PIPER_MODEL_ID,
+            name: PIPER_MODEL_NAME,
+            kind: PIPER_MODEL_KIND,
+            size_bytes: PIPER_ARCHIVE_BYTES,
+            recommended: true,
+            state,
+            progress,
+            error,
+        }
+    }
+
+    fn install(&self, mut emit: impl FnMut(Progress)) -> Result<(), String> {
+        let _guard = self
+            .download
+            .try_lock()
+            .map_err(|_| "Piper PL download already in progress")?;
+        self.cancel.store(false, Ordering::Release);
+        *self.error.lock().unwrap() = None;
+        let result = self.fetch_and_extract(&mut emit);
+        self.inflight.store(0, Ordering::Release);
+        if let Err(e) = &result
+            && !e.ends_with(CANCELLED)
+        {
+            *self.error.lock().unwrap() = Some(e.clone());
+        }
+        result
+    }
+
+    fn fetch_and_extract(&self, emit: &mut impl FnMut(Progress)) -> Result<(), String> {
+        if self.ready() {
+            return Ok(());
+        }
+        let parent = self
+            .dir
+            .parent()
+            .ok_or_else(|| "Nieprawidłowa ścieżka modelu Piper PL".to_string())?;
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+
+        let client = ureq::AgentBuilder::new()
+            .https_only(true)
+            .timeout_connect(Duration::from_secs(20))
+            .timeout_read(Duration::from_secs(60))
+            .build();
+        let resp = client
+            .get(PIPER_ARCHIVE_URL)
+            .call()
+            .map_err(|e| format!("Pobieranie Piper PL: {e}"))?;
+        let total_bytes = resp
+            .header("Content-Length")
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(PIPER_ARCHIVE_BYTES);
+
+        let mut tmp = NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+        let mut reader = Cancellable(resp.into_reader(), &self.cancel);
+        let mut buf = vec![0u8; 128 * 1024];
+        let mut downloaded: u64 = 0;
+        let mut reported: u64 = 0;
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("Piper PL: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            tmp.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            downloaded += n as u64;
+            if downloaded - reported >= 512 * 1024 {
+                self.inflight.store(downloaded, Ordering::Release);
+                emit(Progress {
+                    downloaded_bytes: downloaded.min(total_bytes),
+                    total_bytes,
+                });
+                reported = downloaded;
+            }
+        }
+        tmp.flush().map_err(|e| e.to_string())?;
+        if self.cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.into());
+        }
+        self.inflight.store(total_bytes, Ordering::Release);
+        emit(Progress {
+            downloaded_bytes: total_bytes.saturating_sub(1),
+            total_bytes,
+        });
+
+        let staging = parent.join(format!(
+            ".piper-staging-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+
+        let mut cmd = Command::new("tar");
+        cmd.args(["-xjf"])
+            .arg(tmp.path())
+            .arg("-C")
+            .arg(&staging)
+            .args(["--strip-components=1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let output = cmd.output().map_err(|e| {
+            let _ = fs::remove_dir_all(&staging);
+            format!("Rozpakowanie Piper PL (tar): {e}")
+        })?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("Rozpakowanie Piper PL nie powiodło się: {stderr}"));
+        }
+        if !Self::files_present_in(&staging) {
+            let _ = fs::remove_dir_all(&staging);
+            return Err("Rozpakowane archiwum Piper PL jest niekompletne".into());
+        }
+        if self.dir.exists() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+        fs::rename(&staging, &self.dir).map_err(|e| {
+            let _ = fs::remove_dir_all(&staging);
+            format!("Zapis modelu Piper PL: {e}")
+        })?;
+        Ok(())
+    }
+}
+
+pub(crate) fn start_piper_download(app: &AppHandle) -> Result<(), String> {
+    let model = app.state::<Arc<PiperModel>>().inner().clone();
+    if model
+        .downloading
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let handle = app.clone();
+    let worker_model = Arc::clone(&model);
+    thread::Builder::new()
+        .name("voice-piper-download".into())
+        .spawn(move || {
+            let result = worker_model.install(|p| {
+                super::model::emit_download(
+                    &handle,
+                    DownloadEvent {
+                        model_id: PIPER_MODEL_ID,
+                        downloaded_bytes: p.downloaded_bytes,
+                        total_bytes: p.total_bytes,
+                        percent: percent(p.downloaded_bytes, p.total_bytes).min(99),
+                        done: false,
+                        error: None,
+                    },
+                );
+            });
+            worker_model.downloading.store(false, Ordering::Release);
+            let (downloaded_bytes, error) = match result {
+                Ok(()) => (PIPER_ARCHIVE_BYTES, None),
+                Err(e) => (0, Some(e)),
+            };
+            super::model::emit_download(
+                &handle,
+                DownloadEvent {
+                    model_id: PIPER_MODEL_ID,
+                    downloaded_bytes,
+                    total_bytes: PIPER_ARCHIVE_BYTES,
+                    percent: percent(downloaded_bytes, PIPER_ARCHIVE_BYTES),
+                    done: true,
+                    error,
+                },
+            );
+            if downloaded_bytes == PIPER_ARCHIVE_BYTES {
+                let tts = handle.state::<Tts>();
+                tts.inner.piper_failed.store(false, Ordering::Release);
+                let _ = handle.emit_to("main", "voice://engine", tts.status());
+            }
+        })
+        .map_err(|e| {
+            model.downloading.store(false, Ordering::Release);
+            e.to_string()
+        })?;
+    Ok(())
+}
+
 struct QueueState {
-    queue: VecDeque<String>,
+    queue: VecDeque<(String, bool)>,
     generation: u64,
     worker_started: bool,
 }
@@ -901,8 +1171,10 @@ struct Inner {
     cv: Condvar,
     active_child: Mutex<Option<Child>>,
     reverb: ReverbEngine,
+    piper: Arc<PiperModel>,
     system: SystemEngine,
     reverb_failed: AtomicBool,
+    piper_failed: AtomicBool,
     speaking: AtomicBool,
     playback_tail: Mutex<Option<Instant>>,
     helper_control: Arc<super::reverb_session::Control>,
@@ -912,6 +1184,17 @@ struct Inner {
 impl Inner {
     fn is_current(&self, generation: u64) -> bool {
         self.state.lock().unwrap().generation == generation
+    }
+
+    fn piper_available(&self) -> bool {
+        self.piper.ready() && !self.piper_failed.load(Ordering::Acquire)
+    }
+
+    fn can_speak(&self) -> Result<(), String> {
+        if self.piper_available() {
+            return Ok(());
+        }
+        self.select().map(|_| ())
     }
 
     fn select(&self) -> Result<&dyn TtsEngine, String> {
@@ -924,13 +1207,28 @@ impl Inner {
     }
 
     fn status(&self) -> EngineStatus {
-        engine_status(cfg!(target_os = "macos"), find_reverb_helper().is_some(),
-            self.reverb.model.ready(), self.reverb_failed.load(Ordering::Acquire), self.system.available())
+        let reverb = engine_status(
+            cfg!(target_os = "macos"),
+            find_reverb_helper().is_some(),
+            self.reverb.model.ready(),
+            self.reverb_failed.load(Ordering::Acquire),
+            self.system.available(),
+        );
+        if reverb.engine == "reverb" {
+            return reverb;
+        }
+        if self.piper_available() {
+            return EngineStatus {
+                engine: PIPER_MODEL_ID,
+                reason: None,
+            };
+        }
+        reverb
     }
 
     fn playback(&self, active: bool) {
         self.speaking.store(active, Ordering::Release);
-        *self.playback_tail.lock().unwrap() = (!active).then(|| Instant::now() + Duration::from_millis(800));
+        *self.playback_tail.lock().unwrap() = (!active).then(|| Instant::now() + Duration::from_millis(320));
     }
 
     fn stop(&self) {
@@ -954,7 +1252,7 @@ pub struct Tts {
 }
 
 impl Tts {
-    pub fn new(support: &Path, reverb_model: Arc<ReverbModel>) -> Self {
+    pub fn new(support: &Path, reverb_model: Arc<ReverbModel>, piper_model: Arc<PiperModel>) -> Self {
         let _ = support;
         Self {
             inner: Arc::new(Inner {
@@ -966,8 +1264,10 @@ impl Tts {
                 cv: Condvar::new(),
                 active_child: Mutex::new(None),
                 reverb: ReverbEngine::new(reverb_model),
+                piper: piper_model,
                 system: SystemEngine::default(),
                 reverb_failed: AtomicBool::new(false),
+                piper_failed: AtomicBool::new(false),
                 speaking: AtomicBool::new(false),
                 playback_tail: Mutex::new(None),
                 helper_control: Arc::default(),
@@ -978,12 +1278,22 @@ impl Tts {
 
     /// Validates an engine is available, queues `text`, and returns immediately.
     pub fn speak(&self, app: &AppHandle, text: String) -> Result<(), String> {
+        self.speak_with_preference(app, text, false)
+    }
+
+    /// Like `speak`, optionally preferring ultra-fast Piper PL (keeping Reverb-TTS for local mode).
+    pub fn speak_with_preference(
+        &self,
+        app: &AppHandle,
+        text: String,
+        prefer_piper: bool,
+    ) -> Result<(), String> {
         let text = text.trim().to_string();
         if text.is_empty() {
             return Ok(());
         }
         if text.len() > 8000 { return Err("Tekst do przeczytania jest za długi (maksymalnie 8000 bajtów)".into()); }
-        let _ = self.inner.select()?;
+        self.inner.can_speak()?;
         let mut st = self.inner.state.lock().unwrap();
         if st.queue.len() >= 32 { return Err("Kolejka głosu jest pełna".into()); }
         if !st.worker_started {
@@ -995,7 +1305,10 @@ impl Tts {
                 .map_err(|e| e.to_string())?;
             st.worker_started = true;
         }
-        st.queue.push_back(text);
+        st.queue.push_back((text, prefer_piper));
+        // Mark speaking immediately on enqueue so the microphone capture thread never
+        // races ahead of worker_loop and records the onset of Desk's own TTS.
+        self.inner.speaking.store(true, Ordering::Release);
         self.inner.cv.notify_one();
         Ok(())
     }
@@ -1021,6 +1334,7 @@ pub fn voice_tts_retry(app: AppHandle) -> Result<EngineStatus, String> {
     }
     let tts = app.state::<Tts>();
     tts.inner.reverb_failed.store(false, Ordering::Release);
+    tts.inner.piper_failed.store(false, Ordering::Release);
     Ok(tts.status())
 }
 
@@ -1048,6 +1362,7 @@ fn process_utterance(
         Ok(cmd) => cmd,
         Err(e) => {
             if inner.is_current(my_gen) {
+                inner.playback(false);
                 on_error(e);
             }
             return;
@@ -1068,15 +1383,62 @@ fn process_utterance(
     }
 }
 
+fn speak_with_piper(
+    app: &AppHandle,
+    inner: &Inner,
+    piper_tts: &mut Option<VitsTts>,
+    my_gen: u64,
+    text: &str,
+) -> Result<(), String> {
+    if !inner.is_current(my_gen) {
+        return Ok(());
+    }
+    if piper_tts.is_none() {
+        let (model, tokens, data_dir) = inner.piper.paths();
+        let tts = VitsTts::new(VitsTtsConfig {
+            model,
+            tokens,
+            data_dir,
+            length_scale: 1.0,
+            noise_scale: 0.667,
+            noise_scale_w: 0.8,
+            silence_scale: 0.2,
+            onnx_config: OnnxConfig {
+                provider: "cpu".into(),
+                debug: false,
+                num_threads: 4,
+            },
+            tts_config: CommonTtsConfig {
+                max_num_sentences: 1,
+                silence_scale: 0.2,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        *piper_tts = Some(tts);
+    }
+    let tts = piper_tts.as_mut().unwrap();
+    let audio = tts
+        .create(text, 0, 1.0)
+        .map_err(|e| format!("Synteza Piper PL nie powiodła się: {e}"))?;
+    if !inner.is_current(my_gen) {
+        return Ok(());
+    }
+    super::playback::play_samples(app, &audio.samples, audio.sample_rate, || {
+        inner.is_current(my_gen)
+    })
+}
+
 fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
     let mut helper = super::reverb_session::Session::new(inner.helper_control.clone());
+    let mut piper_tts: Option<VitsTts> = None;
     loop {
-        let (text, my_gen) = {
+        let (text, prefer_piper, my_gen) = {
             let mut st = inner.state.lock().unwrap();
             loop {
                 if inner.shutdown.load(Ordering::Acquire) { return; }
-                if let Some(text) = st.queue.pop_front() {
-                    break (text, st.generation);
+                if let Some((text, prefer_piper)) = st.queue.pop_front() {
+                    break (text, prefer_piper, st.generation);
                 }
                 st = inner.cv.wait_timeout(st, Duration::from_secs(1)).unwrap().0;
                 helper.idle();
@@ -1084,6 +1446,28 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
         };
         let engine = inner.status();
         let _ = app.emit_to("main", "voice://engine", engine.clone());
+        let use_piper = engine.engine == PIPER_MODEL_ID || (prefer_piper && inner.piper_available());
+        if use_piper {
+            if !inner.is_current(my_gen) {
+                continue;
+            }
+            inner.playback(true);
+            emit_speaking(&app, "start", &text);
+            let outcome = speak_with_piper(&app, &inner, &mut piper_tts, my_gen, &text);
+            if inner.is_current(my_gen) {
+                inner.playback(false);
+                emit_speaking(&app, "end", &text);
+            }
+            if let Err(e) = outcome
+                && inner.is_current(my_gen)
+            {
+                piper_tts = None;
+                inner.piper_failed.store(true, Ordering::Release);
+                let _ = app.emit_to("main", "voice://engine", inner.status());
+                super::error(&app, e);
+            }
+            continue;
+        }
         process_utterance(
             &inner,
             my_gen,
@@ -1243,17 +1627,19 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
             ts: crate::remote::now(),
         });
     }
-    let _ = app.emit_to("main", CALL_INCOMING_EVENT, call);
+    let _ = app.emit_to("main", CALL_INCOMING_EVENT, call.clone());
+    crate::apns::notify_incoming_call_async(call.id, call.title, call.reason);
 }
 
 /// Queues `text` to be spoken by Reverb-TTS (if ready) or the system voice and
 /// returns immediately. Playback lifecycle arrives on `voice://speaking`.
 #[tauri::command]
-pub fn voice_speak(app: AppHandle, text: String) -> Result<(), String> {
+pub fn voice_speak(app: AppHandle, text: String, engine: Option<String>) -> Result<(), String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
     }
-    app.state::<Tts>().speak(&app, text)
+    let prefer_piper = matches!(engine.as_deref(), Some("piper" | "piper-pl"));
+    app.state::<Tts>().speak_with_preference(&app, text, prefer_piper)
 }
 
 /// Immediately stops active speech and drops all queued utterances.
@@ -1891,8 +2277,10 @@ mod tests {
             cv: Condvar::new(),
             active_child: Mutex::new(None),
             reverb: ReverbEngine::new(Arc::new(ReverbModel::new(tmp))),
+            piper: Arc::new(PiperModel::new(tmp)),
             system: SystemEngine::default(),
             reverb_failed: AtomicBool::new(false),
+            piper_failed: AtomicBool::new(false),
             speaking: AtomicBool::new(false),
             playback_tail: Mutex::new(None),
             helper_control: Arc::default(),

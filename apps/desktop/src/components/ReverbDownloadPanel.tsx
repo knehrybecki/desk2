@@ -8,12 +8,14 @@ const text = {
     license: "Reverb-TTS: CC BY-NC 4.0, wyłącznie do użytku niekomercyjnego. Dekoder audio podlega także warunkom Higgs Audio 2. Pobranie nie zmienia tych licencji.",
     contents: "Pełny lokalny model i dekoder audio (około 1 GB). Pliki pobiera Desk; nie trzeba nic instalować ręcznie.",
     download: "Pobierz pełny model Reverb", resume: "Wznów pobieranie", pause: "Wstrzymaj pobieranie", ready: "Gotowy", checking: "Sprawdzanie plików…",
+    downloading: "Pobieranie modelu Reverb-TTS…", stopped: "Pobieranie wstrzymane", missing: "Nie pobrano",
     paused: "Przerwane pobieranie zachowuje poprawną część pliku. Desk sprawdzi całą sumę SHA-256 przed użyciem.",
   },
   en: {
     license: "Reverb-TTS: CC BY-NC 4.0, for non-commercial use only. The audio decoder is also subject to Higgs Audio 2 terms. Downloading does not change these licenses.",
     contents: "Complete local model and audio decoder (about 1 GB). Desk downloads the files; no manual installation is needed.",
     download: "Download the complete Reverb model", resume: "Resume download", pause: "Pause download", ready: "Ready", checking: "Checking files…",
+    downloading: "Downloading Reverb-TTS model…", stopped: "Download paused", missing: "Not downloaded",
     paused: "An interrupted download keeps valid partial bytes. Desk verifies the full SHA-256 before use.",
   },
 };
@@ -54,18 +56,66 @@ export function ReverbDownloadPanel({ initial, onReady }: { initial?: VoiceModel
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   };
-  return <section className="stack" data-reverb-download="true">
-    <p className="muted">{copy.contents}</p>
-    <p className="muted">{copy.license}</p>
-    {model ? <div role="status" aria-live="polite">
-      {model.state === "ready" ? copy.ready : <><progress max={100} value={model.progress} aria-label="Reverb-TTS" /> {model.progress}%</>}
-    </div> : <span className="muted">{copy.checking}</span>}
-    {model?.state !== "ready" && <>
-      <button className="btn-ghost" disabled={busy || !model} onClick={() => void action()}>
-        {model?.state === "downloading" ? copy.pause : model && model.progress > 0 ? copy.resume : copy.download}
-      </button>
-      <small className="muted">{copy.paused}</small>
-    </>}
-    {(error || model?.error) && <p role="alert">{error || model?.error}</p>}
-  </section>;
+
+  const pct = Math.max(0, Math.min(100, Math.round(model?.progress ?? 0)));
+  const isDownloading = model?.state === "downloading";
+  const isReady = model?.state === "ready";
+  const statusLabel = isReady
+    ? copy.ready
+    : isDownloading
+      ? copy.downloading
+      : pct > 0
+        ? copy.stopped
+        : copy.missing;
+
+  return (
+    <section className="reverb-panel stack" data-reverb-download="true">
+      <div className="reverb-copy">
+        <p className="muted">{copy.contents}</p>
+        <p className="caption muted">{copy.license}</p>
+      </div>
+
+      {model ? (
+        <div className="reverb-progress-card" role="status" aria-live="polite" data-downloading={isDownloading ? "true" : "false"} data-ready={isReady ? "true" : "false"}>
+          <div className="between">
+            <span className="row" style={{ gap: 8 }}>
+              <span className={`dot ${isReady ? "dot--emerald" : isDownloading ? "dot--accent live-dot" : ""}`} aria-hidden="true" />
+              <span className={isReady ? "ui-strong t-emerald" : "ui-strong"}>{statusLabel}</span>
+            </span>
+            {!isReady && <span className="mono reverb-pct">{pct}%</span>}
+          </div>
+          {!isReady && (
+            <>
+              <progress max={100} value={pct} aria-label="Reverb-TTS" className="reverb-sr-progress" />
+              <div className="reverb-track" aria-hidden="true">
+                <div className="reverb-fill" style={{ width: `${pct}%` }} />
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
+        <span className="caption muted">{copy.checking}</span>
+      )}
+
+      {!isReady && (
+        <div className="reverb-actions">
+          <button
+            type="button"
+            className={isDownloading ? "btn-ghost btn-sm" : "btn-primary btn-sm"}
+            disabled={busy || !model}
+            onClick={() => void action()}
+          >
+            {isDownloading ? copy.pause : model && pct > 0 ? copy.resume : copy.download}
+          </button>
+          <small className="caption muted">{copy.paused}</small>
+        </div>
+      )}
+
+      {(error || model?.error) && (
+        <p className="caption t-rose" role="alert" style={{ margin: 0 }}>
+          {error || model?.error}
+        </p>
+      )}
+    </section>
+  );
 }

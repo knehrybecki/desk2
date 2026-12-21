@@ -1,13 +1,21 @@
 /* Rozmowy: helmet CSS of Rozmowa.dc.html, verbatim, then app additions. */
-.dc-talk { container: conversations / inline-size }
+.dc-talk { container: conversations / inline-size; flex:1; min-height:0; height:auto }
 .dc-talk * { scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
-.dc-talk .threads { flex:0 0 clamp(230px,23%,280px); padding:18px 12px; overflow:auto }
-.dc-talk .new-chat,.dc-talk .send { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
-.dc-talk .new-chat { width:100%; justify-content:flex-start; padding:10px 13px; gap:9px; font-size:13px }
+.dc-talk .threads { flex:0 0 clamp(232px,23%,272px); padding:14px 10px; overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
+.dc-talk .new-chat-actions { display:flex; flex-direction:column; gap:6px }
+.dc-talk .new-chat,.dc-talk .send,.dc-talk .rz-empty-cta { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
+.dc-talk .new-chat { width:100%; justify-content:flex-start; padding:8px 11px; gap:8px; font-size:12.5px; border-radius:10px }
 .dc-talk .new-chat .mono { margin-left:auto; opacity:.65; font-size:11px }
-.dc-talk .find { display:flex; align-items:center; position:relative; margin:12px 0 22px }
-.dc-talk .find svg { position:absolute; left:11px }
-.dc-talk .find input { padding-left:34px }
+.dc-talk .temp-chat { width:100%; justify-content:center; padding:6px 10px; font-size:12px; color:var(--fg-muted); border:1px solid var(--hairline-strong); border-radius:9px; background:transparent }
+.dc-talk .temp-chat:hover { color:var(--fg); background:var(--elevated-2) }
+.dc-talk .find { display:flex; align-items:center; position:relative; margin:10px 0 14px }
+.dc-talk .find svg { position:absolute; left:10px; pointer-events:none }
+.dc-talk .find input { padding-left:32px; font-size:12.5px; height:34px }
+.dc-talk .rz-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 18px; border-bottom:1px solid var(--hairline); font-size:11.5px; background:color-mix(in oklab, var(--rail) 45%, transparent) }
+.dc-talk .rz-empty { align-items:center; text-align:center; gap:14px }
+.dc-talk .rz-empty-cta { padding:9px 18px; border-radius:11px; font-size:13px }
+.dc-talk .rz-empty-ghost { padding:9px 16px; border-radius:11px; font-size:13px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
+.dc-talk .rz-empty-ghost:hover { color:var(--fg); background:var(--elevated-2) }
 .dc-talk .overline { font-size:11px; color:var(--fg-muted) }
 .dc-talk .thread-group { margin:20px 6px 9px; gap:6px }
 .dc-talk select { appearance:none; padding:4px 20px 4px 3px; max-width:100%; cursor:pointer; font:inherit; font-weight:600; color:var(--fg); border:none; background:transparent }
@@ -19,7 +27,7 @@
 .dc-talk .recent[aria-current="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .dc-talk .mono { font-size:11px }
-.dc-talk .sheet { display:flex; flex-direction:column; min-height:0; container: thread / inline-size }
+.dc-talk .sheet { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; container: thread / inline-size }
 .dc-talk .top { border-width:0 0 1px; padding:18px 24px 12px; position:relative; z-index:4 }
 .dc-talk .top .hero-title { margin:0; font-size:24px; line-height:31px }
 .dc-talk .tools,.dc-talk .choices { gap:7px; flex-wrap:wrap }
@@ -52,10 +60,24 @@
 .dc-talk .ctool { width:36px; height:36px; border-radius:11px; display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"],.dc-talk .ctool[aria-pressed="true"] { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
-.dc-talk .model-pick { height:36px; padding:0 10px; border-radius:11px; display:inline-flex; align-items:center; gap:8px; font-size:14px; font-weight:600; color:var(--fg) }
-.dc-talk .model-pick:hover,.dc-talk .model-pick[aria-expanded="true"] { background:var(--elevated-2) }
-.dc-talk .model-pick .eff { color:var(--fg-muted); font-weight:500 }
-.dc-talk .ctx { width:36px; height:36px; display:grid; place-items:center; flex:none }
+.dc-talk .model-pick { height:34px; padding:0 10px 0 8px; border-radius:10px; border:1px solid transparent; display:inline-flex; align-items:center; gap:7px; font-size:13.5px; font-weight:600; color:var(--fg); transition:background-color .14s ease, border-color .18s ease, box-shadow .22s ease }
+.dc-talk .model-pick:hover,.dc-talk .model-pick[aria-expanded="true"] { background:var(--elevated-2); border-color:var(--hairline-strong) }
+.dc-talk .model-pick .model-pick-name { max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.dc-talk .model-pick .model-pick-chev { color:var(--fg-muted); transition:transform .18s ease; flex:none }
+.dc-talk .model-pick[aria-expanded="true"] .model-pick-chev { transform:rotate(180deg); color:var(--fg) }
+.dc-talk .model-pick .eff { color:var(--fg-muted); font-weight:500; font-size:13px }
+.dc-talk .model-pick .eff[data-tier="high"] { color:var(--accent) }
+.dc-talk .model-pick[data-effort-tier="max"] { border-color:rgba(255, 112, 74, .32); background:linear-gradient(90deg, rgba(255, 122, 24, .08), rgba(168, 85, 247, .08), rgba(56, 189, 248, .08)); box-shadow:0 0 14px rgba(255, 77, 130, .14) }
+.dc-talk .model-pick .eff[data-tier="max"] { font-weight:600; background:linear-gradient(90deg, #ff9a3c, #ff4d82, #c084fc, #56ccf2, #ff9a3c); background-size:220% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:effort-max-flow 2.8s linear infinite }
+.dc-talk .mirror-meta { font-size:12px; opacity:.85 }
+.dc-talk .ctx { width:36px; height:36px; display:grid; place-items:center; flex:none; cursor:pointer }
+.dc-talk .ctx-pop { position:absolute; right:0; bottom:48px; width:268px; padding:12px 14px; display:flex; flex-direction:column; gap:10px; border-radius:14px; border:1px solid var(--hairline-strong); background:var(--elevated); box-shadow:0 20px 50px rgba(0,0,0,.48); font-size:12px }
+.dc-talk .ctx-bar { height:5px; border-radius:999px; background:var(--hairline-strong); overflow:hidden }
+.dc-talk .ctx-bar > i { display:block; height:100%; border-radius:999px; transition:width .25s ease }
+.dc-talk .ctx-stats { display:flex; flex-direction:column; gap:5px; font-size:11.5px }
+.dc-talk .ctx-compact-btn { width:100%; justify-content:center; padding:6px 10px; border-radius:9px; border:1px solid var(--hairline-strong); font-size:11.5px; color:var(--fg) }
+.dc-talk .ctx-compact-btn:hover:not(:disabled) { background:var(--elevated-2); border-color:var(--accent); color:var(--accent) }
+.dc-talk .ctx-compact-btn:disabled { opacity:.42; cursor:default }
 .dc-talk .send { width:40px; height:40px; border-radius:9999px }
 .dc-talk .comp-meta { display:flex; align-items:center; gap:4px; padding:0 8px; font-size:13px; color:var(--fg-muted) }
 .dc-talk .meta-btn { display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:8px; color:var(--fg-muted) }
@@ -162,8 +184,8 @@
 .dc-talk .content { width:min(calc(100% - 48px), var(--chat-w, 780px)) }
 .dc-talk .pane2 { border-left:1px solid var(--hairline) }
 .dc-talk .sheet[data-focus="true"] + .pane2[data-focus="false"] > .pane-bar, .dc-talk .sheet[data-focus="false"] > .pane-bar { opacity:.85 }
-.dc-talk .p2-models { position:absolute; right:0; bottom:calc(100% + 8px); width:220px; z-index:40; padding:6px }
-.dc-talk .p2-models .choice { display:flex; align-items:center; gap:8px; width:100% }
+.dc-talk .p2-models { position:absolute; right:0; bottom:calc(100% + 8px); width:min(440px,calc(100vw - 32px)); max-height:440px; overflow:auto; z-index:40; padding:8px }
+.dc-talk .p2-models .choice { display:flex; align-items:center; gap:10px; width:100%; min-height:42px; padding:8px 10px; font-size:14px }
 
 /* ---- Desk 2.0 app additions (not in the mockup): shared chat pane, work list, inline errors ---- */
 .dc-talk .chat-host { display:flex; flex-direction:column; flex:1; min-height:0 }
@@ -201,3 +223,144 @@
 .dc-talk .chat-appearance .composer textarea::placeholder { color:var(--chat-muted) }
 .dc-talk .chat-appearance[data-match-terminal="true"] :is(.hero-title,.ui-strong,.overline) { font-family:var(--chat-font) }
 .dc-talk .chat-appearance[data-match-terminal="true"] :is(.composer,.bubble.say) { background:color-mix(in srgb,var(--chat-bg) 92%,var(--chat-fg)) }
+
+.dc-talk .live-call-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  color: var(--fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color .18s ease, background .18s ease, box-shadow .2s ease;
+}
+.dc-talk .live-call-btn:hover {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--hairline-strong));
+  background: color-mix(in oklab, var(--accent) 12%, var(--elevated));
+  color: var(--accent);
+}
+.dc-talk .live-call-btn[aria-pressed="true"] {
+  border-color: rgba(56, 189, 248, .7);
+  background: radial-gradient(circle at 35% 30%, rgba(56, 189, 248, .28), rgba(99, 102, 241, .22));
+  color: #7dd3fc;
+  box-shadow: 0 0 16px rgba(56, 189, 248, .35);
+}
+.dc-talk .live-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2.5px;
+  height: 16px;
+}
+.dc-talk .live-bars i {
+  display: block;
+  width: 2.2px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: live-bar-idle 2.4s ease-in-out infinite;
+}
+.dc-talk .live-bars i:nth-child(1) { height: 6px; animation-delay: 0s; }
+.dc-talk .live-bars i:nth-child(2) { height: 11px; animation-delay: .18s; }
+.dc-talk .live-bars i:nth-child(3) { height: 15px; animation-delay: .36s; }
+.dc-talk .live-bars i:nth-child(4) { height: 11px; animation-delay: .54s; }
+.dc-talk .live-bars i:nth-child(5) { height: 6px; animation-delay: .72s; }
+.dc-talk .live-call-btn:hover .live-bars i,
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i {
+  animation: live-bar-dance .75s ease-in-out infinite;
+}
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(1) { animation-delay: 0s; }
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(2) { animation-delay: .12s; }
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(3) { animation-delay: .24s; }
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(4) { animation-delay: .36s; }
+.dc-talk .live-call-btn[aria-pressed="true"] .live-bars i:nth-child(5) { animation-delay: .48s; }
+
+/* Compact glowing Live mode directly inside the chat composer */
+.dc-talk .composer[data-live-state="listening"] {
+  border-color: rgba(56, 189, 248, .62);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, .22), 0 0 26px rgba(56, 189, 248, .18);
+}
+.dc-talk .composer[data-live-state="thinking"] {
+  border-color: rgba(168, 85, 247, .62);
+  box-shadow: 0 0 0 1px rgba(168, 85, 247, .24), 0 0 26px rgba(139, 92, 246, .2);
+}
+.dc-talk .composer[data-live-state="speaking"] {
+  border-color: rgba(52, 211, 153, .68);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, .24), 0 0 26px rgba(45, 212, 191, .22);
+}
+.dc-talk .composer[data-live-state="muted"] {
+  border-color: rgba(148, 163, 184, .45);
+}
+.dc-talk .live-inline-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--elevated-2) 78%, rgba(56, 189, 248, .14));
+  border: 1px solid color-mix(in oklab, var(--hairline-strong) 70%, rgba(56, 189, 248, .3));
+  font-size: 12px;
+}
+.dc-talk .live-inline-orb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  flex: none;
+  background: radial-gradient(circle at 35% 30%, #f0f9ff, #38bdf8 55%, #2563eb 100%);
+  box-shadow: 0 0 10px rgba(56, 189, 248, .65);
+  animation: live-bar-dance 1.3s ease-in-out infinite;
+}
+.dc-talk .live-inline-orb[data-state="thinking"] {
+  background: radial-gradient(circle at 35% 30%, #faf5ff, #a855f7 60%, #4338ca 100%);
+  box-shadow: 0 0 10px rgba(168, 85, 247, .7);
+}
+.dc-talk .live-inline-orb[data-state="speaking"] {
+  background: radial-gradient(circle at 35% 30%, #ecfdf5, #34d399 58%, #0284c7 100%);
+  box-shadow: 0 0 12px rgba(52, 211, 153, .75);
+}
+.dc-talk .live-inline-orb[data-state="muted"] {
+  background: #64748b;
+  box-shadow: none;
+  animation: none;
+}
+.dc-talk .live-inline-label {
+  font-weight: 500;
+  color: var(--fg);
+}
+.dc-talk .live-inline-err {
+  color: var(--rose);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+.dc-talk .live-inline-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--elevated);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.dc-talk .live-inline-btn:hover {
+  color: var(--fg);
+  background: var(--elevated-2);
+}
+.dc-talk .live-inline-btn.is-end:hover {
+  border-color: rgba(239, 68, 68, .55);
+  color: #f87171;
+}
+
+@keyframes live-bar-idle {
+  0%, 100% { transform: scaleY(1); opacity: .78; }
+  50% { transform: scaleY(.76); opacity: 1; }
+}
+@keyframes live-bar-dance {
+  0%, 100% { transform: scaleY(.55); }
+  50% { transform: scaleY(1.22); }
+}

@@ -38,6 +38,19 @@ pub fn is_dev() -> bool {
     is_dev_build(STABLE_IDENTIFIER, cfg!(debug_assertions), dev_env)
 }
 
+/// True when the current executable is running from a macOS `.app` bundle
+/// (`*.app/Contents/MacOS/*`). Unbundled `tauri dev` binaries launched under
+/// `node`/`cargo` inherit the parent process's TCC identity on macOS and crash
+/// with SIGABRT (`__TCC_CRASHING_DUE_TO_PRIVACY_VIOLATION__`) if they trigger
+/// camera/microphone TCC prompts without the parent carrying usage keys.
+#[cfg(target_os = "macos")]
+pub fn running_inside_app_bundle() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(|s| s.contains(".app/Contents/MacOS/")))
+        .unwrap_or(false)
+}
+
 pub fn data_dir_name(is_dev: bool) -> &'static str {
     if is_dev { DEV_DATA_DIR_NAME } else { STABLE_DATA_DIR_NAME }
 }
@@ -208,18 +221,37 @@ struct Probe {
 
 /// Ask an interactive login shell for PATH and `command -v claude`, with a
 /// 3 s timeout so a slow shell profile cannot block startup.
+///
+/// Detaches into its own session (`setsid`) on Unix so an interactive probe
+/// shell (`zsh -ilc`) never inherits the caller's controlling terminal (`/dev/tty`):
+/// without `setsid`, running `desk --desk-browser-mcp` as an MCP child of
+/// Claude Code causes `zsh -i` to grab `/dev/tty` and suspend `claude` with
+/// `SIGTTIN` (`zsh: suspended (tty input) claude`).
 fn probe_shell() -> Option<Probe> {
     let (tx, rx) = mpsc::channel();
     let shell = user_shell();
     std::thread::spawn(move || {
-        let out = Command::new(shell)
-            .args([
-                "-ilc",
-                "printf '__DESK_PATH__%s__DESK_CLAUDE__%s__DESK_END__' \"$PATH\" \"$(command -v claude)\"",
-            ])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        let mut cmd = Command::new(shell);
+        cmd.args([
+            "-ilc",
+            "printf '__DESK_PATH__%s__DESK_CLAUDE__%s__DESK_END__' \"$PATH\" \"$(command -v claude)\"",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: setsid() is async-signal-safe and detaches the child from
+            // any controlling terminal before exec so interactive zsh cannot
+            // touch the parent process group's tty.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::setsid();
+                    Ok(())
+                });
+            }
+        }
+        let out = cmd.output();
         let _ = tx.send(out);
     });
     let out = rx.recv_timeout(Duration::from_secs(3)).ok()?.ok()?;

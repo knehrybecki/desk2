@@ -11,6 +11,13 @@ import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
+  getDefaultClickModelIdx,
+  getDefaultVoiceAgent,
+  setDefaultClickModelIdx,
+  setDefaultVoiceAgent,
+  VOICE_DEFAULTS_EVENT,
+} from "@/lib/voiceDefaults";
+import {
   buildPipeline,
   CLICK_MODELS,
   filterGesturesByGroup,
@@ -48,7 +55,7 @@ export class Component extends DCLogic {
     try {
       if (typeof window !== "undefined" && window.sessionStorage?.getItem("desk.openTranscriptionTab") === "1") {
         window.sessionStorage.removeItem("desk.openTranscriptionTab");
-        initialTab = 5;
+        initialTab = 4;
       }
     } catch {}
     const startMode = props.gestureMode?.mode ?? loadGlosMode(typeof localStorage === "undefined" ? null : localStorage);
@@ -71,15 +78,20 @@ export class Component extends DCLogic {
       listening: false,
       command: -1,
       notice: "",
-      model: 0,
+      model: (() => {
+        const idx = ["local", "codex", "claude", "gemini"].indexOf(getDefaultVoiceAgent());
+        return idx >= 0 ? idx : 3;
+      })(),
       voice: "regular",
       speaking: false,
       barge: true,
       liveMuted: false,
-      clickModel: 0,
+      clickModel: getDefaultClickModelIdx(),
+      liveWithScreen: true,
       liveAsk: true,
       liveTakeover: true,
       liveDraw: true,
+      hybridGrounder: (() => { try { return localStorage.getItem("desk2.hybrid.grounder") !== "0"; } catch { return true; } })(),
       autoDl: true,
     };
   }
@@ -89,17 +101,42 @@ export class Component extends DCLogic {
     this.syncTranscriptionHost();
     this.onOpenTr = () => {
       try { window.sessionStorage?.removeItem("desk.openTranscriptionTab"); } catch {}
-      this.setState({ tab: 5 });
+      this.setState({ tab: 4 });
     };
-    if (typeof window !== "undefined") window.addEventListener("desk-open-transcription", this.onOpenTr);
+    this.onVoiceDefaults = () => {
+      const idx = ["local", "codex", "claude", "gemini"].indexOf(getDefaultVoiceAgent());
+      this.setState({
+        model: idx >= 0 ? idx : 3,
+        clickModel: getDefaultClickModelIdx(),
+      });
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("desk-open-transcription", this.onOpenTr);
+      window.addEventListener(VOICE_DEFAULTS_EVENT, this.onVoiceDefaults);
+    }
   }
 
   syncTranscriptionHost() {
-    if (!this.props.onTranscriptionHost) return;
-    const host = this.state.tab === 5 ? document.querySelector("[data-transcription-host]") : null;
-    if (host !== this.lastTrHost) {
-      this.lastTrHost = host;
-      this.props.onTranscriptionHost(host);
+    if (this.props.onTranscriptionHost) {
+      const host = this.state.tab === 4 ? document.querySelector("[data-transcription-host]") : null;
+      if (host !== this.lastTrHost) {
+        this.lastTrHost = host;
+        this.props.onTranscriptionHost(host);
+      }
+    }
+    if (this.props.onWakeHost) {
+      const host = this.state.tab === 1 ? document.querySelector("[data-voice-wake-host]") : null;
+      if (host !== this.lastWakeHost) {
+        this.lastWakeHost = host;
+        this.props.onWakeHost(host);
+      }
+    }
+    if (this.props.onEngineHost) {
+      const host = this.state.tab === 3 ? document.querySelector("[data-voice-engine-host]") : null;
+      if (host !== this.lastEngineHost) {
+        this.lastEngineHost = host;
+        this.props.onEngineHost(host);
+      }
     }
   }
 
@@ -157,9 +194,20 @@ export class Component extends DCLogic {
     if (this.onOpenTr && typeof window !== "undefined") {
       window.removeEventListener("desk-open-transcription", this.onOpenTr);
     }
+    if (this.onVoiceDefaults && typeof window !== "undefined") {
+      window.removeEventListener(VOICE_DEFAULTS_EVENT, this.onVoiceDefaults);
+    }
     if (this.props.onTranscriptionHost && this.lastTrHost) {
       this.lastTrHost = null;
       this.props.onTranscriptionHost(null);
+    }
+    if (this.props.onWakeHost && this.lastWakeHost) {
+      this.lastWakeHost = null;
+      this.props.onWakeHost(null);
+    }
+    if (this.props.onEngineHost && this.lastEngineHost) {
+      this.lastEngineHost = null;
+      this.props.onEngineHost(null);
     }
     if (this.state.listening && this.props.actions && this.props.actions.stopVoice) {
       this.props.actions.stopVoice();
@@ -370,8 +418,7 @@ export class Component extends DCLogic {
       "Biblioteka gestów",
       "Głos",
       "Agent dzwoni do Ciebie",
-      "Rozmowa na żywo",
-      "Ekran na żywo",
+      "Na żywo",
       "Transkrypcja",
     ].map((name, i) => ({
       name: this.tr(name),
@@ -646,7 +693,41 @@ export class Component extends DCLogic {
         if (sl) sl.deny(live.consent ? live.consent.frame : undefined);
         this.notify(this.tr("Odrzucono. Agent nie kliknie."));
       },
-      clickModels: choose(CLICK_MODELS, "clickModel"),
+      clickModels: CLICK_MODELS.map((name, i) => ({
+        name,
+        active: s.clickModel === i,
+        pick: () => {
+          this.setState({ clickModel: i });
+          setDefaultClickModelIdx(i);
+        },
+      })),
+      hybridGrounder: s.hybridGrounder,
+      toggleHybridGrounder: () => {
+        const next = !s.hybridGrounder;
+        this.setState({ hybridGrounder: next });
+        try { localStorage.setItem("desk2.hybrid.grounder", next ? "1" : "0"); } catch {}
+      },
+      grounderMeta: (() => {
+        const g = this.props.grounderStatus;
+        if (!g) return "Sprawdzam wbudowany serwer lokalny Desk (Qwen3-VL-2B, ~1.5 GB)…";
+        if (g.pulling) return `${g.pullStatus || "Pobieranie"} (${g.pullPercent}%)`;
+        if (g.error) return g.error;
+        if (g.available && g.activeModel) {
+          return `✓ Gotowy: wbudowany serwer Desk (${g.activeModel}) — działa lokalnie 100% offline bez Ollamy.`;
+        }
+        return `Wbudowany serwer Desk (${g.recommendedModel}, ${g.recommendedSize}) — kliknij Pobierz, zero Ollamy.`;
+      })(),
+      grounderCanPull: Boolean(
+        this.props.grounderStatus &&
+        !this.props.grounderStatus.available &&
+        !this.props.grounderStatus.pulling
+      ),
+      grounderPullLabel: `Pobierz ${this.props.grounderStatus?.recommendedModel ?? "Qwen3-VL-2B (Desk)"} (${this.props.grounderStatus?.recommendedSize ?? "~1.5 GB"})`,
+      grounderPulling: Boolean(this.props.grounderStatus?.pulling),
+      grounderPct: `${this.props.grounderStatus?.pullPercent ?? 0}%`,
+      pullGrounder: () => {
+        if (actions.pullGrounder) void actions.pullGrounder(this.props.grounderStatus?.recommendedModel);
+      },
       toggleLiveAsk: () => {
         const next = !liveAsk;
         this.setState({ liveAsk: next });
@@ -678,8 +759,10 @@ export class Component extends DCLogic {
       showVoice: s.tab === 1,
       showCalls: s.tab === 2,
       showLive: s.tab === 3,
-      showScreen: s.tab === 4,
-      showTranscription: s.tab === 5,
+      showScreen: false,
+      showTranscription: s.tab === 4,
+      liveWithScreen: s.liveWithScreen,
+      toggleLiveWithScreen: () => this.setState({ liveWithScreen: !s.liveWithScreen }),
       groups: choose(GROUPS, "group"),
       gestures,
       total: GESTURES.length,
@@ -800,24 +883,78 @@ export class Component extends DCLogic {
       noCallHistory:!this.props.callStatus?.history?.length,
       noCallAgents:!this.props.callStatus?.agents?.length,
       callNow:()=>this.props.call?.(s.callSession || this.props.callStatus?.sessions?.[0]?.slug || ""),
-      models: ENGINE_CHOICES.map((m, i) => {
-        const choice = this.props.engineStatus?.choice;
-        const active = choice ? m.id === choice : s.model === i;
-        return {
-          ...m,
-          ms: m.ms,
-          place: this.tr(m.place),
-          name: this.tr(m.name),
-          note: this.tr(m.note),
-          active,
-          check: active ? "✓" : "",
-          tone: m.cloud ? "t-amber" : "muted",
-          pick: () => {
-            this.setState({ model: i });
-            if (actions.setEngine) void actions.setEngine(m.id);
+      models: (() => {
+        const installed = new Set(
+          (this.props.installedAgents || [])
+            .filter((a) => a.installed)
+            .map((a) => String(a.id || "").toLowerCase()),
+        );
+        const hasInfo = (this.props.installedAgents || []).length > 0;
+        const g = this.props.grounderStatus;
+        const localReady = Boolean(g?.available);
+        const localBusy = Boolean(g?.pulling);
+        return [
+          {
+            id: "local",
+            bin: "",
+            place: "Lokalny (Serwer Desk)",
+            name: "Wbudowany serwer Desk · Qwen3-VL-2B · głos Reverb-TTS",
+            ms: 380,
+            noteOk: localReady
+              ? "✓ Gotowy · 100% offline bez API i bez Ollamy"
+              : localBusy
+                ? `${g?.pullStatus || "Pobieranie"} (${g?.pullPercent ?? 0}%)`
+                : "Kliknij Rozpocznij lub Pobierz (~1.5 GB) — zero API i Ollamy",
+            noteMissing: "Kliknij Pobierz (~1.5 GB), aby pobrać wbudowany serwer Desk",
           },
-        };
-      }),
+          {
+            id: "codex",
+            bin: "codex",
+            place: "Codex (OpenAI Voice)",
+            name: "Natywny głos Codex (/voice w tle) · konto ChatGPT",
+            ms: 250,
+            noteOk: "✓ Natywny głos OpenAI w tle · bez klucza API",
+            noteMissing: "Wymaga instalacji Codex CLI (npm i -g @openai/codex)",
+          },
+          {
+            id: "claude",
+            bin: "claude",
+            place: "Claude CLI",
+            name: "Twoje konto Claude (auto-wybór wolnego konta) · głos Piper PL",
+            ms: 600,
+            noteOk: "✓ Bez klucza API · automatycznie omija wyczerpane konto",
+            noteMissing: "Wymaga instalacji Claude Code (brew install --cask claude-code)",
+          },
+          {
+            id: "gemini",
+            bin: "gemini",
+            place: "Antigravity (Gemini Live)",
+            name: "Natywny głos Antigravity (agy /voice live w tle) · konto Google",
+            ms: 250,
+            noteOk: "✓ Natywny głos Google w tle · bez klucza API",
+            noteMissing: "Wymaga instalacji Antigravity (agy) lub Gemini CLI",
+          },
+        ].map((m, i) => {
+          const active = s.model === i;
+          const ok = !m.bin || !hasInfo || installed.has(m.bin);
+          return {
+            ...m,
+            place: this.tr(m.place),
+            name: this.tr(m.name),
+            note: this.tr(ok ? m.noteOk : m.noteMissing),
+            active,
+            check: active ? "✓" : ok ? "" : "!",
+            tone: ok ? "t-emerald" : "t-amber",
+            pick: () => {
+              this.setState({ model: i });
+              setDefaultVoiceAgent(m.id);
+              if (!ok) {
+                this.notify(this.tr(m.noteMissing));
+              }
+            },
+          };
+        });
+      })(),
       engineCost: this.tr("Koszt płatnych API: {usd} USD", { usd: (this.props.engineStatus?.costUsd ?? 0).toFixed(4) }),
       engineKeys: [
         { id: "openai", label: this.tr("Klucz OpenAI"), present: !!this.props.engineStatus?.openaiKey },
@@ -848,12 +985,15 @@ export class Component extends DCLogic {
         this.setState({ barge: next });
         if (actions.setBargeIn) actions.setBargeIn(next);
       },
-      liveCallLabel: this.props.callActive ? this.tr("Zakończ rozmowę") : this.tr("Rozpocznij rozmowę"),
+      liveCallLabel: (this.props.callActive || live.phase !== "idle") ? this.tr("Zakończ") : this.tr("Rozpocznij rozmowę"),
       liveCallToggle: () => {
-        if (this.props.callActive) {
-          if (actions.endCall) actions.endCall();
-        } else if (actions.startLiveCall) {
-          actions.startLiveCall(preview ? wake : undefined);
+        if (this.props.callActive || live.phase !== "idle") {
+          if (live.phase !== "idle" && sl) sl.stop();
+          if (this.props.callActive && actions.endCall) actions.endCall();
+          return;
+        }
+        if (actions.startLiveCall) {
+          actions.startLiveCall(preview ? wake : undefined, s.liveWithScreen);
         } else if (typeof this.props.call === "function") {
           this.props.call();
         }

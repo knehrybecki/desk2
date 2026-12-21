@@ -20,7 +20,7 @@ pub mod tts;
 mod vad;
 mod wake;
 
-use model::Model;
+use model::{Model, WhisperModel};
 use std::{
     path::Path,
     sync::{
@@ -171,15 +171,20 @@ struct Mic(Mutex<Controls>);
 
 pub fn setup(app: &AppHandle, support: &Path) {
     app.manage(Model::new(support));
+    app.manage(WhisperModel::new(support));
     let reverb = Arc::new(tts::ReverbModel::new(support));
+    let piper = Arc::new(tts::PiperModel::new(support));
     let reverb_check = reverb.clone();
+    let piper_check = piper.clone();
     let _ = thread::Builder::new()
         .name("voice-tts-check".into())
         .spawn(move || {
             let _ = reverb_check.refresh_ready();
+            let _ = piper_check.refresh_ready();
         });
     app.manage(reverb.clone());
-    app.manage(tts::Tts::new(support, reverb));
+    app.manage(piper.clone());
+    app.manage(tts::Tts::new(support, reverb, piper));
     app.manage(Mic::default());
     app.manage(stt::Stt::new());
     app.manage(engine::EngineHub::new(
@@ -224,7 +229,7 @@ fn listening(
     if let Some(hold_id) = hold_id {
         payload["holdId"] = serde_json::json!(hold_id);
     }
-    let _ = app.emit_to("main", "voice://state", payload);
+    crate::freefall::emit_ui(app, "voice://state", payload);
 }
 
 fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), String> {
@@ -234,6 +239,9 @@ fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), Str
 fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_word: Option<String>) -> Result<(), String> {
     if transcription::is_active(app) {
         return Err("Najpierw zakończ transkrypcję, aby użyć mikrofonu w innym trybie.".into());
+    }
+    if app.try_state::<live::LiveHub>().is_some_and(|l| l.is_running()) {
+        return Err("Trwa natywna rozmowa głosowa (Antigravity / Codex). Najpierw ją zakończ.".into());
     }
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
@@ -245,8 +253,12 @@ fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_wo
     }) {
         return Ok(());
     }
-    if !app.state::<Model>().installed() {
-        return Err(tr!("Najpierw pobierz model Parakeet", "Download Parakeet first").into());
+    if !app.state::<WhisperModel>().installed() && !app.state::<Model>().installed() {
+        return Err(tr!(
+            "Najpierw pobierz model mowy (Whisper Small PL lub Parakeet)",
+            "Download a speech model (Whisper Small PL or Parakeet) first"
+        )
+        .into());
     }
     // A background listener never steals a call/hold, including a start racing its ready event.
     if owner == Some(MicOwner::Wake) && controls.current.as_ref().is_some_and(|s| s.owner != Some(MicOwner::Wake)) {
@@ -347,6 +359,7 @@ pub fn voice_start(
     let _ = language; // The current local recognizer detects language itself.
     if let Some(id) = model_id
         && id != model::MODEL_ID
+        && id != model::WHISPER_PL_MODEL_ID
     {
         return Err(format!("Nieznany model: {id}"));
     }

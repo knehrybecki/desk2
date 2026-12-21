@@ -74,6 +74,8 @@ const COMMANDS: &[&str] = &[
     "screen_type",
     "screen_key",
     "screen_activity",
+    "screen_open_app",
+    "screen_ground_target",
     "live_guard",
     "call_pending_dismiss",
     "agent_calls_status",
@@ -296,6 +298,10 @@ const COMMANDS: &[&str] = &[
     "review_list_prs",
     "review_create_pr",
     "review_pr_checks",
+    "review_list_workflows",
+    "review_list_runs",
+    "review_dispatch_workflow",
+    "review_rerun_workflow",
     "mcp_status",
     "mcp_pending_approvals",
     "mcp_answer_approval",
@@ -314,6 +320,30 @@ const COMMANDS: &[&str] = &[
     "temp_chat_close",
     "temp_chat_list",
     "handoff_for_session_cmd",
+    "browser_embed_status",
+    "browser_embed_start",
+    "browser_embed_stop",
+    "browser_embed_tabs",
+    "browser_embed_new_tab",
+    "browser_embed_close_tab",
+    "browser_embed_activate_tab",
+    "browser_embed_navigate",
+    "browser_embed_history",
+    "browser_embed_frame",
+    "browser_embed_input",
+    "browser_embed_install_mcp",
+    "freefall_open",
+    "freefall_close",
+    "freefall_toggle",
+    "freefall_resize",
+    "freefall_focus_main",
+    "local_grounder_status",
+    "local_grounder_pull",
+    "local_grounder_refine",
+    "local_llm_chat",
+    "apns_status",
+    "apns_configure",
+    "apns_test",
 ];
 
 fn main() {
@@ -345,6 +375,8 @@ fn main() {
         _ => "1",
     };
     println!("cargo:rustc-env=DESK_UPDATER_SIGNING_MISSING={signing_missing}");
+    println!("cargo:rerun-if-changed=capabilities/default.json");
+    println!("cargo:rerun-if-changed=capabilities/session.json");
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

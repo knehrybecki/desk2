@@ -28,15 +28,14 @@ function sessions(agent: string, layout: Record<string, unknown> = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("chat defaults and saved options", () => {
-  it("enables chat by default and offers it only for the real terminal mirror", () => {
+  it("enables chat by default for agents with background chat support and keeps shell CLI-only", () => {
     const { c } = options();
     const v: any = c.renderVals();
     expect(v.is.chat).toBe(true);
     expect(v.chat.on).toBe(true);
     expect(v.chat.agents.map((a: any) => [a.name, a.chat, a.chatDisabled])).toEqual([
-      ["Claude Code", true, false], ["Codex", false, true], ["shell", false, true],
+      ["Claude Code", true, false], ["Codex", true, false], ["shell", false, true],
     ]);
-    expect(v.chat.agents[1].hint).toContain("osobną rozmową");
     const html = renderToStaticMarkup(renderTemplate(compile(template), v));
     expect(html).toContain("Czat i głos");
     expect(html).toContain("Nie zainstalowany.");
@@ -67,7 +66,7 @@ describe("chat defaults and saved options", () => {
 
   it("saves appearance controls and does not allow an unsupported tile chat", async () => {
     const { c, patchLayout } = options();
-    await c.renderVals().chat.agents[1].asChat();
+    await c.renderVals().chat.agents[2].asChat();
     expect(patchLayout).not.toHaveBeenCalled();
     await c.renderVals().chat.toggleMatch();
     expect(patchLayout).toHaveBeenLastCalledWith({ chatMatchTerminal: true });
@@ -94,7 +93,8 @@ describe("new and restored session view", () => {
     ["claude", {}, "chat"],
     ["claude", { chatUi: false }, "term"],
     ["claude", { launchModes: { claude: "cli" } }, "term"],
-    ["codex", { launchModes: { codex: "chat" } }, "term"],
+    ["codex", { launchModes: { codex: "chat" } }, "chat"],
+    ["codex", { launchModes: { codex: "cli" } }, "term"],
     ["shell", {}, "term"],
   ])("starts %s according to its real chat capability and saved options", (agent, layout, expected) => {
     expect(sessions(agent as string, layout as Record<string, unknown>).state.sessions[0].view).toBe(expected);

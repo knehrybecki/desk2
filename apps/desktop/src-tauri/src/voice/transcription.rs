@@ -1660,8 +1660,12 @@ fn start_session(
     let lock_epoch = lock.begin_unlocked()?;
     let st = app.state::<TranscriptionState>();
     let settings = load_settings(&st.support);
-    if !app.state::<Model>().installed() {
-        return Err(tr!("Najpierw pobierz model Parakeet", "Download Parakeet first").into());
+    if !app.state::<super::model::WhisperModel>().installed() && !app.state::<Model>().installed() {
+        return Err(tr!(
+            "Najpierw pobierz model mowy (Whisper Small PL lub Parakeet)",
+            "Download a speech model (Whisper Small PL or Parakeet) first"
+        )
+        .into());
     }
 
     let chosen_source = source.unwrap_or(settings.default_source);

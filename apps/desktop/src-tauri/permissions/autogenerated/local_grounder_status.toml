@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-local-grounder-status"
+description = "Enables the local_grounder_status command without any pre-configured scope."
+commands.allow = ["local_grounder_status"]
+
+[[permission]]
+identifier = "deny-local-grounder-status"
+description = "Denies the local_grounder_status command without any pre-configured scope."
+commands.deny = ["local_grounder_status"]

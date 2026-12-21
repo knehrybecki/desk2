@@ -59,6 +59,9 @@ interface State {
   docs: Record<string, Editor | undefined>;
   log?: JobView["history"][number];
   deleting?: { id: string; name: string };
+  showProjectPick?: boolean;
+  showTemplatePick?: boolean;
+  showAdvanced?: boolean;
 }
 
 type Input = { target: { value: string } };
@@ -153,7 +156,7 @@ export class Component extends DCLogic<Props, State> {
   renderVals() {
     const { actions, projects, toast, paired } = this.props;
     const templates = this.props.templates || [];
-    const { draft, editing, tab, expanded, error, dialog, saving, log, deleting } = this.state;
+    const { draft, editing, tab, expanded, error, dialog, saving, log, deleting, showProjectPick, showTemplatePick, showAdvanced } = this.state;
     const showJobs = (this.props.page ?? tab) === "jobs";
     const statusOf = (record: JobView["history"][number]) =>
       this.tr(record.skipped ? "Pominięto" : record.failed ? "Błąd" : "Gotowe");
@@ -221,7 +224,9 @@ export class Component extends DCLogic<Props, State> {
     }
     const change = (patch: Partial<JobDraft>) => this.setState((s) => ({ draft: { ...s.draft, ...patch }, error: "" }));
     const closeDialog = () => {
-      if (!this.state.saving) this.setState({ dialog: false, editing: undefined, log: undefined, deleting: undefined, error: "" });
+      if (!this.state.saving) {
+        this.setState({ dialog: false, editing: undefined, log: undefined, deleting: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: false });
+      }
     };
     const preset = SCHEDULES[draft.preset];
     const timed = draft.kind === "schedule";
@@ -261,10 +266,26 @@ export class Component extends DCLogic<Props, State> {
       newJob: () => {
         const next = draftFromSpec(projectList[0]?.path ?? "");
         if (!showJobs) next.kind = "manual";
-        this.setState({ draft: next, dialog: true, editing: undefined, error: "" });
+        this.setState({ draft: next, dialog: true, editing: undefined, error: "", showProjectPick: false, showTemplatePick: false, showAdvanced: showJobs });
       },
+      isBotDialog: !showJobs,
+      isJobDialog: showJobs,
+      botAvatarPreview: "bot-pet-beaver",
+      showProjectPick: !!showProjectPick,
+      toggleProjectPick: () => this.setState((s) => ({ showProjectPick: !s.showProjectPick })),
+      linkedProjectLabel: draft.project
+        ? (projectOptions.find((p) => p.id === draft.project)?.name ?? draft.project.split(/[\\/]/).pop() ?? draft.project)
+        : "",
+      hasLinkedProject: !!draft.project,
+      noLinkedProject: !draft.project,
+      showTemplatePick: !!showTemplatePick,
+      toggleTemplatePick: () => this.setState((s) => ({ showTemplatePick: !s.showTemplatePick })),
+      showAdvanced: !!showAdvanced || showJobs,
+      hideAdvanced: !(!!showAdvanced || showJobs),
+      toggleAdvanced: () => this.setState((s) => ({ showAdvanced: !s.showAdvanced })),
       dialog, draft, saving, log, deleting, modal: dialog || !!log || !!deleting, error, hasError: !!error, closeDialog,
       title: this.tr(showJobs ? (editing ? "Edytuj automatyzację" : "Nowa automatyzacja") : (editing ? "Edytuj bota" : "Nowy bot")),
+      saveBtnLabel: this.tr(editing ? "Zapisz" : "Utwórz"),
       confirmRemove: async () => {
         if (!deleting || this.state.saving) return;
         this.setState({ saving: true, error: "" });
@@ -276,7 +297,13 @@ export class Component extends DCLogic<Props, State> {
         finally { this.setState({ saving: false }); }
       },
       stop: (e: Event) => e.stopPropagation(),
-      dialogKey: (e: KeyboardEvent) => { if (e.key === "Escape") closeDialog(); },
+      dialogKey: (e: KeyboardEvent) => {
+        if (e.key === "Escape") closeDialog();
+        else if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && dialog) {
+          e.preventDefault();
+          void this.renderVals().saveJob();
+        }
+      },
       templates: templates.filter((t) => t.spec.host === "local").map((t) => ({ id: t.id, name: this.tr(t.spec.name) })),
       pickTemplate: (e: Input) => {
         const template = templates.find((t) => t.id === e.target.value);

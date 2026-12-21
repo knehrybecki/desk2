@@ -2,26 +2,40 @@ import { useEffect } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
+import { AlertTriangle, ArrowRight, AudioLines, ChevronRight, Folder, Globe, MessageSquare, Plus, SlidersHorizontal, Sparkles, Terminal } from "lucide-react";
 import { AUTOMATIONS_RUN_EVENT, type BotRun } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
+import { useGestures } from "@/state/gestures";
+import { useOptionalCall } from "@/state/call";
 import { useOnboardingStatus } from "@/state/onboarding";
-import { onboardingCoreAgents } from "@/lib/onboarding";
+import { useToast } from "@/components/ui/toast";
 import { startGreeting } from "@/lib/greeting";
-import { useT, usePrefs } from "@/state/prefs";
+import { useT } from "@/state/prefs";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
-import type { MessageKey } from "@/i18n";
-import { AgentAvatar } from "@/components/AgentAvatar";
-import * as I from "@/components/icons";
+import { displayCombo, type KeyMap } from "@/lib/keys";
+import { CLICK_MODEL_OPTIONS, useVoiceDefaults, VOICE_AGENT_OPTIONS, VOICE_PRESETS } from "@/lib/voiceDefaults";
 import { buildStartSnapshot, emptyStartInput, type StartSnapshot } from "./startModel";
+
+export interface StartFeatureToggle {
+  id: string;
+  label: string;
+  hint: string;
+  on: boolean;
+  toggle: () => void;
+}
 
 export function NativeStartView() {
   const desk = useDesk();
+  const gestures = useGestures();
+  const callCtx = useOptionalCall();
+  const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const bots = useQuery({ queryKey: ["automations"], queryFn: api.automationsList, refetchInterval: 30_000 });
   const approvals = useQuery({ queryKey: ["mcp-pending"], queryFn: api.mcpPendingApprovals, refetchInterval: 5_000 });
   const tasks = useQuery({ queryKey: ["mcp-plan"], queryFn: () => api.mcpPlan(), refetchInterval: 15_000 });
+  const browserStatus = useQuery({ queryKey: ["agent-browser-status"], queryFn: () => api.agentBrowserStatus(), staleTime: 30_000, retry: false });
   const accountAgents = [...new Set(desk.accounts.map(a => a.agent))].sort();
   const usage = useQuery({ queryKey: ["accounts-usage", accountAgents], queryFn: () => api.accountsUsage(accountAgents), enabled: accountAgents.length > 0, refetchInterval: 60_000 });
   const runs = useQueries({ queries: (bots.data ?? []).map(b => ({ queryKey: ["automation-runs", b.id], queryFn: () => api.automationsRuns(b.id) })) });
@@ -47,296 +61,412 @@ export function NativeStartView() {
     conversations: recent.flatMap((q, i) => (q.data ?? []).map(c => ({ ...c, path: recentProjects[i].path, project: recentProjects[i].name }))),
   });
   const ownerName = useOnboardingStatus().data?.state.ownerName?.trim() || desk.ownerFirstName;
-  return <NativeStartContent ownerName={ownerName} onNewProject={() => desk.setNewProjectOpen(true)} snapshot={snapshot}
-    loading={queries.some(q => q.isLoading)} failed={queries.some(q => q.isError)}
-    refresh={() => { queries.forEach(q => void q.refetch()); }}
-    openProject={path => {
-      const session = [...desk.sessions, ...desk.hiddenSessions].find(s => s.path === path);
-      if (session) {
-        desk.setActiveSlug(session.slug);
-        void desk.restoreSessionTiles([session.slug]);
-      }
-      void navigate({ to: SCREEN_ROUTE.sesje });
-    }}
-  />;
+  const keys = desk.layout?.keys;
+  const layout = desk.layout;
+  const browserOn = Boolean(browserStatus.data?.browserUse);
+  const patch = (p: Parameters<typeof desk.updateLayout>[0]) =>
+    void desk.updateLayout(p).catch(e => toast(String(e)));
+
+  const startFreefall = () => {
+    void api.freefallOpen().catch(e => toast(String(e)));
+  };
+
+  const features: StartFeatureToggle[] = layout
+    ? [
+        {
+          id: "freefall",
+          label: "Freefall · pływający HUD",
+          hint: "⌥Space z dowolnej aplikacji — widzi ekran jak Sky",
+          on: true,
+          toggle: () => {
+            void api.freefallToggle().catch(e => toast(String(e)));
+          },
+        },
+        {
+          id: "mcp",
+          label: "Serwer MCP Desk",
+          hint: "Agenci widzą zadania i narzędzia Desk",
+          on: Boolean(layout.mcpEnabled),
+          toggle: () => patch({ mcpEnabled: !layout.mcpEnabled }),
+        },
+        {
+          id: "yolo",
+          label: "Auto-zgody agentów",
+          hint: "Agenci działają bez ciągłego pytania",
+          on: layout.permDefault === "yolo",
+          toggle: () => patch({ permDefault: layout.permDefault === "yolo" ? "ask" : "yolo" }),
+        },
+        {
+          id: "browser",
+          label: "Przeglądarka agenta",
+          hint: "Dostęp agentów do przeglądarki",
+          on: browserOn,
+          toggle: () =>
+            void api
+              .agentBrowserApply(browserOn ? "disable" : "enable")
+              .then(next => qc.setQueryData(["agent-browser-status"], next))
+              .catch(e => toast(String(e))),
+        },
+        {
+          id: "computer",
+          label: "Sterowanie komputerem",
+          hint: "Klikanie i ekran (wymaga zgód macOS)",
+          on: Boolean(layout.computerUse),
+          toggle: () => patch({ computerUse: !layout.computerUse }),
+        },
+        {
+          id: "gestures",
+          label: "Gesty dłoni",
+          hint: "Sterowanie kamerą (wymaga kamery)",
+          on: gestures.enabled,
+          toggle: () => gestures.setEnabled(!gestures.enabled),
+        },
+        {
+          id: "lenses",
+          label: "Soczewki terminala",
+          hint: "Czytelne tabele i wyniki poleceń",
+          on: Boolean(layout.lenses),
+          toggle: () => patch({ lenses: !layout.lenses }),
+        },
+      ]
+    : [];
+
+  const enableAllFeatures = () => {
+    patch({
+      mcpEnabled: true,
+      permDefault: "yolo",
+      lenses: true,
+      notifications: true,
+      dropdown: true,
+    });
+    window.dispatchEvent(
+      new CustomEvent("desk2:voice-wake-settings", {
+        detail: { enabled: true, phrase: "hej desk" },
+      }),
+    );
+    if (!browserOn) {
+      void api
+        .agentBrowserApply("enable")
+        .then(next => qc.setQueryData(["agent-browser-status"], next))
+        .catch(() => {});
+    }
+    toast("Włączono funkcje Desk (w tym nasłuch „Hej desk”).");
+  };
+
+  return (
+    <NativeStartContent
+      ownerName={ownerName}
+      keys={keys}
+      features={features}
+      onEnableAllFeatures={enableAllFeatures}
+      onStartFreefall={callCtx ? startFreefall : undefined}
+      onNewProject={() => desk.setNewProjectOpen(true)}
+      snapshot={snapshot}
+      loading={queries.some(q => q.isLoading)}
+      failed={queries.some(q => q.isError)}
+      refresh={() => { queries.forEach(q => void q.refetch()); }}
+      openProject={path => {
+        const session = [...desk.sessions, ...desk.hiddenSessions].find(s => s.path === path);
+        if (session) {
+          desk.setActiveSlug(session.slug);
+          void desk.restoreSessionTiles([session.slug]);
+        }
+        void navigate({ to: SCREEN_ROUTE.sesje });
+      }}
+    />
+  );
 }
 
 const emptySnapshot = buildStartSnapshot(emptyStartInput());
 
-function projectTone(state: string | null) {
-  if (state === "waiting") return { color: "var(--amber)", dot: "dot live-dot" };
-  if (state === "working") return { color: "var(--emerald)", dot: "dot live-dot" };
-  return { color: "var(--fg-muted)", dot: "dot" };
+function projectDotClass(state: string | null): string {
+  if (state === "working") return "landing-dot is-working";
+  if (state === "waiting") return "landing-dot is-waiting";
+  return "landing-dot";
 }
 
-function quotaTone(value: number, agent: string): string {
-  if (value >= 90) return "var(--rose)";
-  if (value >= 70) return "var(--amber)";
-  if (agent === "codex") return "var(--accent)";
-  if (agent === "grok") return "var(--agent-grok)";
-  return "var(--emerald)";
-}
-
-function runTone(status?: string | null) {
-  if (status === "running") return { color: "var(--accent)", badge: "badge--accent", dot: "live-dot" };
-  if (status === "ok" || status === "completed") return { color: "var(--emerald)", badge: "badge--emerald", dot: "" };
-  if (status === "failed") return { color: "var(--rose)", badge: "badge--rose", dot: "" };
-  return { color: "var(--fg-subtle)", badge: "", dot: "" };
-}
-
-export function NativeStartContent({ onNewProject, ownerName, snapshot = emptySnapshot, loading = false, failed = false, refresh, openProject }: {
-  onNewProject: () => void; ownerName?: string; snapshot?: StartSnapshot; loading?: boolean; failed?: boolean; refresh?: () => void; openProject?: (path: string) => void;
+export function NativeStartContent({
+  onNewProject,
+  ownerName,
+  keys,
+  features = [],
+  onEnableAllFeatures,
+  onStartFreefall,
+  snapshot = emptySnapshot,
+  loading = false,
+  failed = false,
+  refresh,
+  openProject,
+}: {
+  onNewProject: () => void;
+  ownerName?: string;
+  keys?: KeyMap;
+  features?: StartFeatureToggle[];
+  onEnableAllFeatures?: () => void;
+  onStartFreefall?: () => void;
+  snapshot?: StartSnapshot;
+  loading?: boolean;
+  failed?: boolean;
+  refresh?: () => void;
+  openProject?: (path: string) => void;
 }) {
   const t = useT();
-  const { lang } = usePrefs();
   const navigate = useNavigate();
+  const { preset, applyPreset, voiceAgent, setVoiceAgent, clickModelIdx, setClickModelIdx } = useVoiceDefaults();
   const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
-  const locale = lang === "pl" ? "pl-PL" : "en-GB";
-  const formatTime = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  const formatDate = (ms: number) => new Date(ms).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
-  const status = (value: string | null) => {
-    const keys: Record<string, MessageKey> = {
-      waiting: "start.st.waiting", working: "start.st.working", idle: "start.st.idle",
-      exited: "data.noState", todo: "data.status.todo", running: "data.status.running", ok: "data.status.ok",
-      completed: "data.status.ok", failed: "data.status.failed", skipped: "data.status.skipped",
-    };
-    return value ? (keys[value] ? t(keys[value]) : value) : t("data.noState");
-  };
-
-  const { primary: coreFleet } = onboardingCoreAgents(snapshot.fleet);
-  const fleetTiles = [...(coreFleet.length ? coreFleet : snapshot.fleet)]
-    .filter(a => a.id !== "shell")
-    .sort((a, b) => Number(b.installed) - Number(a.installed) || b.sessions - a.sessions)
-    .slice(0, 4);
   const leadApproval = snapshot.approvals[0];
+  const hasProjects = snapshot.projects.length > 0;
+  const recentProjects = snapshot.projects.slice(0, 5);
+  const openTasks = snapshot.tasks.slice(0, 4);
+
+  const kNew = displayCombo("newProject", keys);
+  const kSessions = displayCombo("second", keys);
+  const kChat = displayCombo("chat", keys);
+  const kPalette = displayCombo("palette", keys);
 
   return (
-    <div className="scr stage-bg desk-start">
-      <div className="page">
-        <header className="page-head">
-          <div>
-            <h1 className="display hero-title">{startGreeting(t, ownerName)}</h1>
-            <p className="body muted" aria-live="polite">
-              {snapshot.projects.length || snapshot.totalSessions
-                ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions })
-                : t("native.summary")}
-            </p>
+    <div className="scr desk-landing">
+      <div className="landing-glow" aria-hidden="true" />
+      <div className="landing-center">
+        <div className="landing-brand">
+          <div className="landing-logo-box" aria-hidden="true">
+            <img src="/logo.png" alt="Desk" className="landing-logo-img" />
           </div>
-          <div className="row wrap">
-            <button type="button" className="btn-ghost" style={{ background: "var(--elevated-2)" }} onClick={onNewProject}>
-              <I.IconPlus width={15} height={15} />{t("start.newProject")}
+          <h1 className="landing-title">{startGreeting(t, ownerName)}</h1>
+          <p className="landing-subtitle" aria-live="polite">
+            {hasProjects || snapshot.totalSessions > 0
+              ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions })
+              : t("native.summary")}
+          </p>
+        </div>
+
+        <div className="landing-actions">
+          <button type="button" className="landing-action-btn" onClick={onNewProject}>
+            <Plus size={15} className="landing-action-icon" aria-hidden="true" />
+            <span>{t("start.newProject")}</span>
+            <span className="landing-action-kbd">{kNew}</span>
+          </button>
+          <button type="button" className="landing-action-btn" onClick={() => go("sesje")}>
+            <Terminal size={14} className="landing-action-icon" aria-hidden="true" />
+            <span>{t("start.allSessions")}</span>
+            <span className="landing-action-kbd">{kSessions}</span>
+          </button>
+          <button type="button" className="landing-action-btn" onClick={() => go("rozmowa")}>
+            <MessageSquare size={14} className="landing-action-icon" aria-hidden="true" />
+            <span>{t("start.chat")}</span>
+            <span className="landing-action-kbd">{kChat}</span>
+          </button>
+          <button type="button" className="landing-action-btn" onClick={() => go("przegladarka")} title="Otwórz wbudowaną przeglądarkę agenta (CDP + MCP)">
+            <Globe size={14} className="landing-action-icon" aria-hidden="true" />
+            <span>Przeglądarka</span>
+          </button>
+          {onStartFreefall && (
+            <button type="button" className="landing-action-btn" onClick={onStartFreefall} title="Otwórz pływający asystent Freefall nad dowolną aplikacją (⌥Space)">
+              <AudioLines size={14} className="landing-action-icon" aria-hidden="true" />
+              <span>Freefall (⌥Space)</span>
             </button>
-            <button type="button" className="btn-ghost" onClick={() => go("rozmowa")}>
-              <I.IconChat width={15} height={15} />{t("start.chat")}
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => go("workflow")}>
-              <I.IconWorkflowSmall width={15} height={15} />{t("start.runWorkflow")}
+          )}
+        </div>
+
+        {leadApproval && (
+          <div className="landing-banner amber-glow" role="status">
+            <AlertTriangle size={15} className="landing-banner-icon" aria-hidden="true" />
+            <div className="landing-banner-body">
+              <p className="landing-banner-title">{leadApproval.title}</p>
+              <p className="landing-banner-sub">{leadApproval.summary}</p>
+            </div>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => go("automaty")}>
+              {t("common.show")} <ArrowRight size={12} aria-hidden="true" />
             </button>
           </div>
-        </header>
+        )}
 
-        {loading && <p role="status" className="body muted">{t("data.loading")}</p>}
-        {failed && <div role="alert" className="row wrap"><p>{t("data.failed")}</p><button type="button" className="btn-ghost btn-sm" onClick={refresh}>{t("data.retry")}</button></div>}
-
-        <div className="home-grid stagger">
-          <section className={leadApproval ? "card approval live-border amber-glow is-amber" : "card surface panel approval approval--empty"}>
-            {leadApproval ? (
-              <>
-                <div className="stack" style={{ gap: 14 }}>
-                  <div className="row wrap" style={{ gap: 12 }}>
-                    <span className="overline row" style={{ color: "var(--amber)" }}>
-                      <span className="dot dot--lg live-dot" style={{ background: "var(--amber)" }} />
-                      {t("start.waitingLabel")}
-                    </span>
-                    <span className="badge badge--amber">{snapshot.approvals.length}</span>
-                  </div>
-                  <div className="stack" style={{ gap: 6 }}>
-                    <h2 className="heading">{leadApproval.title}</h2>
-                    <p className="body">{leadApproval.summary}</p>
-                    <p className="caption mono muted">{leadApproval.agent} · {leadApproval.sessionSlug}</p>
-                  </div>
-                  <div className="row wrap">
-                    <button type="button" className="btn-primary" onClick={() => go("automaty")}>{t("common.show")} →</button>
-                    <button type="button" className="btn-ghost" onClick={() => go("sesje")}>{t("start.allSessions")}</button>
-                  </div>
-                </div>
-                <div className="handoff">
-                  <div className="person lead">
-                    <AgentAvatar id={leadApproval.agent || "claude"} size="lg" waitingForApproval />
-                    <strong>{leadApproval.agent}</strong>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <div className="between">
-                <div className="row" style={{ gap: 10 }}>
-                  <span className="dot dot--emerald" aria-hidden="true" />
-                  <h2 className="subheading">{t("start.waitingLabel")}</h2>
-                  <span className="body muted">{t("native.approval")}</span>
-                </div>
-                <button type="button" className="jump" onClick={() => go("automaty")}>{t("common.show")} <span aria-hidden="true">→</span></button>
-              </div>
-            )}
-          </section>
-
-          <section className="wide surface card stack panel">
-            <div className="between">
-              <h2 className="subheading">{t("start.live")}{snapshot.projects.length > 0 && <span className="badge">{snapshot.projects.length}</span>}</h2>
-              <button type="button" className="jump" onClick={() => go("sesje")}>{t("start.allSessions")} <span aria-hidden="true">→</span></button>
+        {failed && (
+          <div className="landing-banner" role="alert">
+            <AlertTriangle size={15} className="landing-banner-icon" aria-hidden="true" />
+            <div className="landing-banner-body">
+              <p className="landing-banner-title">{t("data.failed")}</p>
             </div>
-            {snapshot.projects.length ? (
-              <div className="list stagger">
-                {snapshot.projects.slice(0, 6).map(p => {
-                  const tone = projectTone(p.state);
-                  return (
-                    <button key={p.path} type="button" className="project project--real" onClick={() => openProject ? openProject(p.path) : go("sesje")} title={p.path}>
-                      <span>
-                        <span className="ui-strong">{p.name}</span>
-                        <span className="branch-line mono-caption muted"><I.IconBranch width={12} height={12} />{p.branch || "—"}</span>
-                      </span>
-                      <span className="mono-caption muted fact truncate">{p.detail || t("data.sessions", { n: p.sessions })}</span>
-                      <span className="state" style={{ color: tone.color }}>
-                        <span className={tone.dot} style={{ background: tone.color }} />{status(p.state)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="body muted">{t("native.projects")}</p>
-            )}
-          </section>
+            <button type="button" className="btn-ghost btn-sm" onClick={refresh}>
+              {t("data.retry")}
+            </button>
+          </div>
+        )}
 
-          <section className="narrow surface card stack panel limits lift">
-            <div className="between">
-              <h2 className="subheading">{t("start.limits")}{snapshot.quotas.length > 0 && <span className="badge">{snapshot.quotas.length}</span>}</h2>
-              <button type="button" className="jump" onClick={() => go("konta")}>{t("start.manageAccounts")} <span aria-hidden="true">→</span></button>
-            </div>
-            {snapshot.quotas.length ? (
-              <div className="gauge-grid stagger">
-                {snapshot.quotas.slice(0, 4).map(q => {
-                  const pct = Math.max(0, Math.min(100, q.value));
-                  const color = quotaTone(pct, q.agent);
-                  const resetLabel = q.resetsAt > 0 ? formatDate(q.resetsAt * 1000) : q.label;
-                  return (
-                    <button key={q.id} type="button" className="gauge" onClick={() => go("konta")} title={`${q.name} · ${q.label}`}>
-                      <span className="ring">
-                        <svg viewBox="0 0 60 60" aria-hidden="true">
-                          <circle className="track" cx="30" cy="30" r="24" />
-                          <circle className="value" cx="30" cy="30" r="24" style={{ stroke: color, strokeDashoffset: (150.8 * (1 - pct / 100)).toFixed(2) }} />
-                        </svg>
-                        <span style={{ color }}>{Math.round(pct)}%</span>
-                      </span>
-                      <span className="stack">
-                        <span className="row ui-strong"><AgentAvatar id={q.agent} size="xs" />{q.name}</span>
-                        <span className="row muted mono-caption"><I.IconRefresh width={12} height={12} />{resetLabel}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="body muted">{t("native.quotas")}</p>
-            )}
-          </section>
-
-          <section className="wide surface card panel stack">
-            <div className="between">
-              <h2 className="subheading">{t("start.tasks")}{snapshot.tasks.length > 0 && <span className="badge">{snapshot.tasks.length}</span>}</h2>
-              <button type="button" className="jump" onClick={() => go("sesje")}>{t("common.show")} <span aria-hidden="true">→</span></button>
-            </div>
-            {snapshot.tasks.length ? (
-              <div className="list stagger">
-                {snapshot.tasks.slice(0, 6).map(task => (
-                  <div key={task.id} className="task">
-                    <span className="badge badge--square mono">{task.createdBy || "MCP"}</span>
-                    <span className="truncate">{task.title}</span>
-                    <button type="button" className="btn-ghost btn-sm" onClick={() => openProject ? openProject(task.projectPath) : go("sesje")}>
-                      <I.IconWorktree width={13} height={13} />{status(task.status)}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="body muted">{t("native.tasks")}</p>
-            )}
-          </section>
-
-          <section className="narrow surface card panel stack">
-            <div className="between">
-              <h2 className="subheading">{t("start.automations")}{snapshot.bots.length > 0 && <span className="badge">{snapshot.bots.length}</span>}</h2>
-              <button type="button" className="jump" onClick={() => go("automaty")}>{t("start.allAutomations")} <span aria-hidden="true">→</span></button>
-            </div>
-            {snapshot.bots.length ? (
-              <div className="timeline stagger">
-                {snapshot.bots.slice(0, 5).map(bot => {
-                  const run = snapshot.runs.find(r => r.botId === bot.id);
-                  const tone = runTone(run?.status);
-                  const stateText = bot.paused ? t("data.paused") : run ? status(run.status) : t("data.enabled");
-                  return (
-                    <div key={bot.id}>
-                      <span className={`tl-dot ${tone.dot}`} aria-hidden="true" style={{ background: tone.color }} />
-                      <span className="mono-caption muted">{run ? formatTime(run.startedMs) : "—"}</span>
-                      <span className="grow truncate">{bot.name}</span>
-                      <span className={`badge ${tone.badge}`}>{stateText}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="body muted">{t("native.automations")}</p>
-            )}
-          </section>
-
-          <section className="wide surface card panel stack">
-            <div className="between">
-              <h2 className="subheading">{t("start.fleet")}</h2>
-              <button type="button" className="jump" onClick={() => go("opcje")}>{t("common.show")} <span aria-hidden="true">→</span></button>
-            </div>
-            {fleetTiles.length ? (
-              <div className="fleet stagger">
-                {fleetTiles.map(agent => (
-                  <button key={agent.id} type="button" className="member tile lift" onClick={() => go("konta")}>
-                    <AgentAvatar id={agent.id} size="md" live={agent.sessions > 0} />
-                    <span className="ui-strong truncate">{agent.name || agent.id}</span>
-                    <span className={agent.installed ? "caption t-emerald" : "caption muted"}>
-                      {agent.sessions > 0 ? t("data.sessions", { n: agent.sessions }) : t(agent.installed ? "data.installed" : "data.notInstalled")}
-                    </span>
+        {features.length > 0 && (
+          <section className="landing-card" aria-label="Funkcje Desk">
+            <header className="landing-card-head">
+              <span className="landing-card-title">
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Funkcje Desk</span>
+              </span>
+              <div className="row" style={{ gap: 10 }}>
+                {onEnableAllFeatures && features.some(f => !f.on) && (
+                  <button type="button" className="landing-link landing-enable-all" onClick={onEnableAllFeatures}>
+                    <Sparkles size={12} aria-hidden="true" /> Włącz wszystkie
                   </button>
-                ))}
-                <button type="button" className="member tile lift" onClick={() => go("skille")}>
-                  <span className="skill-icon"><I.IconLayers width={24} height={24} /></span>
-                  <span className="ui-strong">{t("start.skills")}</span>
-                  <span className="caption muted">{t("start.skillsSub")}</span>
+                )}
+                <button type="button" className="landing-link" onClick={() => go("opcje")}>
+                  Opcje
                 </button>
               </div>
-            ) : (
-              <p className="body muted">{t("native.fleet")}</p>
-            )}
-          </section>
-
-          <section className="narrow surface card panel stack">
-            <div className="between">
-              <h2 className="subheading">{t("start.threads")}{snapshot.conversations.length > 0 && <span className="badge">{snapshot.conversations.length}</span>}</h2>
-              <button type="button" className="jump" onClick={() => go("rozmowa")}>{t("common.show")} <span aria-hidden="true">→</span></button>
+            </header>
+            <div className="landing-features-grid">
+              {features.map(feat => (
+                <button
+                  key={feat.id}
+                  type="button"
+                  className="landing-feat-pill"
+                  aria-pressed={feat.on}
+                  title={feat.hint}
+                  onClick={feat.toggle}
+                >
+                  <span className={`landing-feat-dot${feat.on ? " is-on" : ""}`} aria-hidden="true" />
+                  <span className="landing-feat-text">
+                    <span className="landing-feat-name clip">{feat.label}</span>
+                    <span className="landing-feat-hint clip">{feat.hint}</span>
+                  </span>
+                </button>
+              ))}
             </div>
-            {snapshot.conversations.length ? (
-              <div className="list stagger">
-                {snapshot.conversations.slice(0, 5).map(c => (
-                  <button key={c.path + c.id} type="button" className="row thread" onClick={() => openProject ? openProject(c.path) : go("rozmowa")}>
-                    <AgentAvatar id="claude" size="sm" />
-                    <span className="grow">
-                      <span className="ui-strong truncate">{c.title || c.prompt}</span>
-                      <span className="caption muted mono">{c.project}</span>
-                    </span>
-                    <span className="mono-caption muted">{formatTime(c.modifiedMs)}</span>
+          </section>
+        )}
+
+        <section className="landing-card" aria-label="Domyślne modele głosu i klikania">
+          <header className="landing-card-head">
+            <span className="landing-card-title">
+              <AudioLines size={14} aria-hidden="true" />
+              <span>Domyślny głos i klikanie</span>
+            </span>
+            <div className="row" style={{ gap: 10 }}>
+              <button type="button" className="landing-link" onClick={() => go("opcje")}>
+                4 sloty
+              </button>
+              <button type="button" className="landing-link" onClick={() => go("glos")}>
+                Głos
+              </button>
+            </div>
+          </header>
+          <div className="landing-defaults-rows">
+            <div className="landing-default-row">
+              <span className="landing-default-label">Tryb (preset)</span>
+              <div className="landing-default-pills" role="group" aria-label="Preset głosu i klikania">
+                {VOICE_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="landing-default-pill"
+                    aria-pressed={preset === p.id}
+                    title={p.desc}
+                    onClick={() => applyPreset(p.id)}
+                  >
+                    {p.label}
                   </button>
                 ))}
               </div>
-            ) : (
-              <p className="body muted">{t("native.threads")}</p>
-            )}
+            </div>
+            <div className="landing-default-row">
+              <span className="landing-default-label">Rozmowa na żywo</span>
+              <div className="landing-default-pills" role="group" aria-label="Domyślny model rozmowy na żywo">
+                {VOICE_AGENT_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="landing-default-pill"
+                    aria-pressed={voiceAgent === opt.id}
+                    title={opt.hint}
+                    onClick={() => setVoiceAgent(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="landing-default-row">
+              <span className="landing-default-label">Klikanie ekranu</span>
+              <div className="landing-default-pills" role="group" aria-label="Domyślny model do klikania">
+                {CLICK_MODEL_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.idx}
+                    type="button"
+                    className="landing-default-pill"
+                    aria-pressed={clickModelIdx === opt.idx}
+                    title={opt.fullName}
+                    onClick={() => setClickModelIdx(opt.idx)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {recentProjects.length > 0 && (
+          <section className="landing-card" aria-label={t("start.live")}>
+            <header className="landing-card-head">
+              <span className="landing-card-title">
+                <Folder size={14} aria-hidden="true" />
+                <span>{t("start.live")}</span>
+              </span>
+              <button type="button" className="landing-link" onClick={() => go("sesje")}>
+                {t("start.allSessions")}
+              </button>
+            </header>
+            <div className="landing-card-list">
+              {recentProjects.map(p => (
+                <button
+                  key={p.path}
+                  type="button"
+                  className="landing-project-row"
+                  title={p.path}
+                  onClick={() => (openProject ? openProject(p.path) : go("sesje"))}
+                >
+                  <span className="landing-project-name clip">{p.name}</span>
+                  {p.branch && <span className="landing-branch-pill mono clip">{p.branch}</span>}
+                  <span className="grow" />
+                  <span className={projectDotClass(p.state)} aria-hidden="true" />
+                  <ChevronRight size={14} className="landing-row-chev" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
           </section>
+        )}
+
+        {openTasks.length > 0 && (
+          <section className="landing-card" aria-label={t("start.tasks")}>
+            <header className="landing-card-head">
+              <span className="landing-card-title">
+                <span>{t("start.tasks")}</span>
+              </span>
+              <button type="button" className="landing-link" onClick={() => go("workflow")}>
+                {t("common.show")}
+              </button>
+            </header>
+            <div className="landing-card-list">
+              {openTasks.map(task => (
+                <button
+                  key={task.id}
+                  type="button"
+                  className="landing-project-row"
+                  onClick={() => (openProject ? openProject(task.projectPath) : go("sesje"))}
+                >
+                  <span className="landing-branch-pill mono">{task.createdBy || "MCP"}</span>
+                  <span className="landing-project-name clip">{task.title}</span>
+                  <ChevronRight size={14} className="landing-row-chev" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {loading && <p role="status" className="caption muted">{t("data.loading")}</p>}
+
+        <div className="landing-hints" aria-label={t("opt.t.shortcuts")}>
+          <span><kbd>{kNew}</kbd> {t("start.newProject")}</span>
+          <span><kbd>{kSessions}</kbd> {t("nav.sesje")}</span>
+          <span><kbd>{kChat}</kbd> {t("start.chat")}</span>
+          <span><kbd>{kPalette}</kbd> {t("nav.search")}</span>
         </div>
       </div>
     </div>

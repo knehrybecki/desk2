@@ -22,6 +22,32 @@ describe('mobile distribution contracts', () => {
     expect(config.android.allowBackup).toBe(false); expect(config.scheme).toBe('desk');
     expect(config.version).toBe(JSON.parse(read('package.json')).version);
   });
+  it('declares an unexported Android remoteMessaging Foreground Service for iroh P2P notifications', () => {
+    const manifest = read('apps/mobile/modules/desk-iroh/android/src/main/AndroidManifest.xml');
+    expect(manifest).toContain('android.permission.FOREGROUND_SERVICE');
+    expect(manifest).toContain('android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING');
+    expect(manifest).toContain('android.permission.POST_NOTIFICATIONS');
+    expect(manifest).toContain('expo.modules.deskiroh.DeskKeepAliveService');
+    expect(manifest).toContain('android:exported="false"');
+    expect(manifest).toContain('android:foregroundServiceType="remoteMessaging"');
+    const service = read('apps/mobile/modules/desk-iroh/android/src/main/java/expo/modules/deskiroh/DeskKeepAliveService.kt');
+    expect(service).toContain('FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING');
+    expect(service).toContain('IMPORTANCE_LOW');
+    expect(service).toContain('ACTION_STOP');
+    expect(service).toContain('START_STICKY');
+  });
+  it('declares iOS APNs and PushKit/CallKit VoIP support for native Apple notifications', () => {
+    const config = JSON.parse(read('apps/mobile/app.json')).expo;
+    expect(config.ios.infoPlist.UIBackgroundModes).toEqual(expect.arrayContaining(['remote-notification', 'voip']));
+    expect(config.ios.entitlements['aps-environment']).toBe('production');
+    const podspec = read('apps/mobile/modules/desk-calls/ios/DeskCalls.podspec');
+    expect(podspec).toContain('CallKit');
+    expect(podspec).toContain('PushKit');
+    const swift = read('apps/mobile/modules/desk-calls/ios/DeskCallsModule.swift');
+    expect(swift).toContain('CXProvider');
+    expect(swift).toContain('PKPushRegistry');
+    expect(swift).toContain('reportNewIncomingCall');
+  });
   it('documents free Personal Team builds and the seven-day renewal limitation', () => {
     const doc = read('docs/IPHONE.md');
     for (const text of ['Personal Team', '7 dni', 'SideStore', 'LocalDevVPN', 'build-ios.sh', 'Release', 'ntfy']) expect(doc).toContain(text);

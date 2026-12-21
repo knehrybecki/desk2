@@ -21,6 +21,36 @@ pub const MODEL_ID: &str = "parakeet";
 const MODEL: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 const REV: &str = "47ae16ffe8296c615b38407145d645adf5f9e8c0";
 
+/// Forced-Polish Whisper Large-v3-Turbo INT8 model (MIT, csukuangfj/sherpa-onnx-whisper-turbo, 809M params).
+pub const WHISPER_PL_MODEL_ID: &str = "whisper-pl";
+const WHISPER_MODEL: &str = "sherpa-onnx-whisper-turbo";
+const WHISPER_REV: &str = "2ca6ff69fc878651b770880507669577ac41c2ff";
+
+const WHISPER_FILES: [Part; 3] = [
+    Part {
+        name: "turbo-encoder.int8.onnx",
+        bytes: 674_716_297,
+        sha256: Some("b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b"),
+    },
+    Part {
+        name: "turbo-decoder.int8.onnx",
+        bytes: 361_080_764,
+        sha256: Some("20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547"),
+    },
+    Part {
+        name: "turbo-tokens.txt",
+        bytes: 816_730,
+        sha256: None,
+    },
+];
+
+const LEGACY_WHISPER_SMALL_DIR: &str = "sherpa-onnx-whisper-small";
+const LEGACY_WHISPER_SMALL_FILES: [&str; 3] = [
+    "small-encoder.int8.onnx",
+    "small-decoder.int8.onnx",
+    "small-tokens.txt",
+];
+
 struct Part {
     name: &'static str,
     bytes: u64,
@@ -113,7 +143,7 @@ pub(crate) fn percent(done: u64, total: u64) -> u8 {
 }
 
 /// Aborts a transfer between reads once the user cancels.
-pub(crate) struct Cancellable<'a, R>(R, &'a AtomicBool);
+pub(crate) struct Cancellable<'a, R>(pub(crate) R, pub(crate) &'a AtomicBool);
 
 impl<R: Read> Read for Cancellable<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -140,8 +170,12 @@ pub struct Model {
 
 impl Model {
     pub fn new(support: &Path) -> Self {
+        Self::in_dir(support.join("voice").join(MODEL))
+    }
+
+    fn in_dir(dir: PathBuf) -> Self {
         Self {
-            dir: support.join("voice").join(MODEL),
+            dir,
             download: Mutex::new(()),
             verified: Mutex::default(),
             cancel: AtomicBool::new(false),
@@ -347,16 +381,97 @@ impl Part {
     }
 }
 
+pub struct WhisperModel(Model);
+
+impl WhisperModel {
+    pub fn new(support: &Path) -> Self {
+        Self(Model::in_dir(support.join("voice").join(WHISPER_MODEL)))
+    }
+
+    pub fn paths(&self) -> [String; 3] {
+        WHISPER_FILES.map(|p| self.0.dir.join(p.name).to_string_lossy().into_owned())
+    }
+
+    pub fn legacy_small_paths(&self) -> Option<[String; 3]> {
+        let dir = self.0.dir.parent()?.join(LEGACY_WHISPER_SMALL_DIR);
+        let paths = LEGACY_WHISPER_SMALL_FILES.map(|f| dir.join(f));
+        if paths.iter().all(|p| p.is_file()) {
+            Some(paths.map(|p| p.to_string_lossy().into_owned()))
+        } else {
+            None
+        }
+    }
+
+    pub fn turbo_installed(&self) -> bool {
+        WHISPER_FILES.iter().all(|p| self.0.metadata(p).is_some())
+    }
+
+    pub fn installed(&self) -> bool {
+        self.turbo_installed() || self.legacy_small_paths().is_some()
+    }
+
+    pub fn ready(&self) -> bool {
+        WHISPER_FILES.iter().all(|p| self.0.valid(p))
+    }
+
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.cancel.load(Ordering::Acquire)
+    }
+
+    pub fn model_info(&self) -> ModelInfo {
+        let snap = self.0.status(&WHISPER_FILES);
+        let error = self.0.error.lock().unwrap().clone();
+        let (state, progress) = if snap.ready {
+            ("ready", 100)
+        } else if snap.downloading {
+            let bytes = self
+                .0
+                .inflight
+                .load(Ordering::Acquire)
+                .max(snap.downloaded_bytes);
+            ("downloading", percent(bytes, snap.total_bytes))
+        } else if error.is_some() {
+            ("error", percent(snap.downloaded_bytes, snap.total_bytes))
+        } else {
+            ("missing", percent(snap.downloaded_bytes, snap.total_bytes))
+        };
+        ModelInfo {
+            id: WHISPER_PL_MODEL_ID,
+            name: "Whisper Large-v3-Turbo PL",
+            kind: "rozpoznawanie mowy · PL (809M)",
+            size_bytes: snap.total_bytes,
+            recommended: true,
+            state,
+            progress,
+            error,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let running = super::running(&app);
         let mut status = app.state::<Model>().info(&FILES, running);
+        let whisper_info = app.state::<WhisperModel>().model_info();
+        let whisper_ready = whisper_info.state == "ready";
+        if whisper_ready {
+            status.active_stt_id = Some(WHISPER_PL_MODEL_ID);
+        }
+        let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
+        let piper_info = piper.model_info();
         let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
         let reverb_info = reverb.model_info();
         let tts = app.state::<super::tts::Tts>().status();
         status.active_tts_id = (tts.engine != "unavailable").then_some(tts.engine);
         status.tts = Some(tts);
+        status.models.insert(0, whisper_info);
+        status.models.push(piper_info);
         status.models.push(reverb_info);
         status
     })
@@ -370,6 +485,12 @@ pub async fn voice_model_status(app: AppHandle) -> Result<VoiceModelStatus, Stri
 pub fn voice_model_download(app: AppHandle, model_id: String) -> Result<(), String> {
     if model_id == super::tts::MODEL_ID {
         return super::tts::start_reverb_download(&app);
+    }
+    if model_id == super::tts::PIPER_MODEL_ID {
+        return super::tts::start_piper_download(&app);
+    }
+    if model_id == WHISPER_PL_MODEL_ID {
+        return start_whisper_download(&app);
     }
     if model_id != MODEL_ID {
         return Err(format!("Nieznany model: {model_id}"));
@@ -403,23 +524,101 @@ pub fn voice_model_download(app: AppHandle, model_id: String) -> Result<(), Stri
     Ok(())
 }
 
+fn start_whisper_download(app: &AppHandle) -> Result<(), String> {
+    if app.state::<WhisperModel>().0.download.try_lock().is_err() {
+        return Ok(());
+    }
+    let handle = app.clone();
+    std::thread::Builder::new()
+        .name("voice-whisper-download".into())
+        .spawn(move || {
+            let result = download_whisper(&handle);
+            let model = handle.state::<WhisperModel>();
+            let total_bytes = WHISPER_FILES.iter().map(|p| p.bytes).sum();
+            let (downloaded_bytes, error) = match result {
+                Ok(()) => (total_bytes, None),
+                Err(e) => (model.0.status(&WHISPER_FILES).downloaded_bytes, Some(e)),
+            };
+            emit_download(
+                &handle,
+                DownloadEvent {
+                    model_id: WHISPER_PL_MODEL_ID,
+                    downloaded_bytes,
+                    total_bytes,
+                    percent: percent(downloaded_bytes, total_bytes),
+                    done: true,
+                    error,
+                },
+            );
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn download_whisper(app: &AppHandle) -> Result<(), String> {
+    let model = app.state::<WhisperModel>();
+    let client = ureq::AgentBuilder::new()
+        .https_only(true)
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    model.0.install(
+        &WHISPER_FILES,
+        |name| {
+            let url = format!(
+                "https://huggingface.co/csukuangfj/{WHISPER_MODEL}/resolve/{WHISPER_REV}/{name}"
+            );
+            client
+                .get(&url)
+                .call()
+                .map(|r| r.into_reader())
+                .map_err(|e| format!("{name}: {e}"))
+        },
+        |p| {
+            emit_download(
+                app,
+                DownloadEvent {
+                    model_id: WHISPER_PL_MODEL_ID,
+                    downloaded_bytes: p.downloaded_bytes,
+                    total_bytes: p.total_bytes,
+                    percent: percent(p.downloaded_bytes, p.total_bytes),
+                    done: false,
+                    error: None,
+                },
+            )
+        },
+    )
+}
+
 pub(crate) fn cancel_model(
     parakeet: &Model,
+    whisper: &WhisperModel,
     reverb: &super::tts::ReverbModel,
+    piper: &super::tts::PiperModel,
     model_id: Option<&str>,
 ) -> Result<(), String> {
     match model_id {
         None => {
             parakeet.cancel();
+            whisper.cancel();
             reverb.cancel();
+            piper.cancel();
             Ok(())
         }
         Some(MODEL_ID) => {
             parakeet.cancel();
             Ok(())
         }
+        Some(WHISPER_PL_MODEL_ID) => {
+            whisper.cancel();
+            Ok(())
+        }
         Some(super::tts::MODEL_ID) => {
             reverb.cancel();
+            Ok(())
+        }
+        Some(super::tts::PIPER_MODEL_ID) => {
+            piper.cancel();
             Ok(())
         }
         Some(other) => Err(format!("Nieznany model: {other}")),
@@ -429,8 +628,16 @@ pub(crate) fn cancel_model(
 #[tauri::command]
 pub fn voice_model_cancel(app: AppHandle, model_id: Option<String>) -> Result<(), String> {
     let parakeet = app.state::<Model>();
+    let whisper = app.state::<WhisperModel>();
     let reverb = app.state::<std::sync::Arc<super::tts::ReverbModel>>();
-    cancel_model(parakeet.inner(), reverb.inner().as_ref(), model_id.as_deref())
+    let piper = app.state::<std::sync::Arc<super::tts::PiperModel>>();
+    cancel_model(
+        parakeet.inner(),
+        whisper.inner(),
+        reverb.inner().as_ref(),
+        piper.inner().as_ref(),
+        model_id.as_deref(),
+    )
 }
 
 pub(crate) fn emit_download(app: &AppHandle, event: DownloadEvent) {
@@ -624,31 +831,67 @@ mod tests {
     }
 
     #[test]
-    fn cancel_model_targets_only_requested_model_or_both_when_omitted() {
+    fn cancel_model_targets_only_requested_model_or_all_when_omitted() {
         let tmp = tempfile::tempdir().unwrap();
         let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
 
-        cancel_model(&parakeet, &reverb, Some("parakeet")).unwrap();
+        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("parakeet")).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
+        assert!(!whisper.is_cancelled());
         assert!(!reverb.is_cancelled());
+        assert!(!piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        cancel_model(&parakeet, &reverb, Some("reverb")).unwrap();
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("whisper-pl")).unwrap();
         assert!(!parakeet.cancel.load(Ordering::Acquire));
-        assert!(reverb.is_cancelled());
+        assert!(whisper.is_cancelled());
+        assert!(!reverb.is_cancelled());
+        assert!(!piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        cancel_model(&parakeet, &reverb, None).unwrap();
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("piper-pl")).unwrap();
+        assert!(!parakeet.cancel.load(Ordering::Acquire));
+        assert!(!whisper.is_cancelled());
+        assert!(!reverb.is_cancelled());
+        assert!(piper.is_cancelled());
+
+        let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
+        let reverb = super::super::tts::ReverbModel::new(tmp.path());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&parakeet, &whisper, &reverb, &piper, Some("reverb")).unwrap();
+        assert!(!parakeet.cancel.load(Ordering::Acquire));
+        assert!(!whisper.is_cancelled());
+        assert!(reverb.is_cancelled());
+        assert!(!piper.is_cancelled());
+
+        let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
+        let reverb = super::super::tts::ReverbModel::new(tmp.path());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        cancel_model(&parakeet, &whisper, &reverb, &piper, None).unwrap();
         assert!(parakeet.cancel.load(Ordering::Acquire));
+        assert!(whisper.is_cancelled());
         assert!(reverb.is_cancelled());
+        assert!(piper.is_cancelled());
 
         let parakeet = Model::new(tmp.path());
+        let whisper = WhisperModel::new(tmp.path());
         let reverb = super::super::tts::ReverbModel::new(tmp.path());
-        assert!(cancel_model(&parakeet, &reverb, Some("unknown")).is_err());
+        let piper = super::super::tts::PiperModel::new(tmp.path());
+        assert!(cancel_model(&parakeet, &whisper, &reverb, &piper, Some("unknown")).is_err());
         assert!(!parakeet.cancel.load(Ordering::Acquire));
+        assert!(!whisper.is_cancelled());
         assert!(!reverb.is_cancelled());
+        assert!(!piper.is_cancelled());
     }
 }

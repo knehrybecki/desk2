@@ -13,6 +13,10 @@ export interface DeskIrohNative {
   request(handle: number, json: string): Promise<string>;
   /** Closes only that client. */
   close(handle: number): Promise<void>;
+  /** Android only: keeps the P2P iroh tunnel alive in the background for real-time notifications. */
+  startKeepAlive?(title: string, body: string): Promise<boolean>;
+  /** Android only: stops the P2P background keep-alive service. */
+  stopKeepAlive?(): Promise<void>;
 }
 
 export const NATIVE_UNAVAILABLE_MESSAGE = 'Brak natywnego modułu połączenia. Zainstaluj pełną wersję Desk zamiast Expo Go.';

@@ -2,6 +2,7 @@
 //! Chromium browsers) and stable local DevTools ports bound only to 127.0.0.1.
 //! The webview never supplies paths, executable names or URLs.
 
+pub(crate) mod cdp;
 mod process;
 pub(crate) mod profiles;
 
@@ -303,10 +304,21 @@ fn resolve_launch_target(
         let abs = std::path::absolute(dir).map_err(|e| e.to_string())?;
         return Ok((browser, abs, stored.folder.clone(), Some(stored.id.clone())));
     }
-    let browser = browser::find(pref).ok_or_else(|| {
+    // When no specific profile or browser preference is pinned, prefer standard
+    // Chrome/Brave/Chromium for Desk's built-in headless engine so Desk never
+    // unexpectedly spawns the standalone BrowserOS desktop app.
+    let browser = if pref.is_empty() || pref == "auto" {
+        browser::find("chrome")
+            .or_else(|| browser::find("brave"))
+            .or_else(|| browser::find("chromium"))
+            .or_else(|| browser::find(pref))
+    } else {
+        browser::find(pref)
+    }
+    .ok_or_else(|| {
         tr!(
-            "Nie znaleziono wybranej przeglądarki. Zainstaluj BrowserOS, Brave lub Chrome.",
-            "Selected browser unavailable. Install BrowserOS, Brave or Chrome."
+            "Nie znaleziono wybranej przeglądarki. Zainstaluj Chrome, Brave lub BrowserOS.",
+            "Selected browser unavailable. Install Chrome, Brave or BrowserOS."
         )
         .to_string()
     })?;
@@ -715,7 +727,7 @@ impl Session {
             };
             // Stop any detached CLI browser on this profile before starting Desk's owned child.
             self.stop_profile_browsers(support, target_id.as_deref(), false)?;
-            let mut running = Running::start(browser, &profile, &folder, Some(port))?;
+            let mut running = Running::start_headless(browser, &profile, &folder, port)?;
             let ws = running
                 .debugger_info()
                 .map(|(_, ws)| ws.to_string())
@@ -1329,6 +1341,124 @@ impl Session {
             issue,
         })
     }
+
+    fn active_cdp_port(&mut self, support: &Path) -> Result<Option<u16>, String> {
+        self.reap(support)?;
+        if let Some((port, _)) = self.running.as_ref().and_then(Running::debugger_info) {
+            return Ok(Some(port));
+        }
+        let settings = load_settings_locked(support)?;
+        if let Some(entry) = settings
+            .launched
+            .iter()
+            .find(|l| l.port != 0 && !l.ws.is_empty() && process::is_tracked_alive(l))
+        {
+            return Ok(Some(entry.port));
+        }
+        Ok(None)
+    }
+
+    fn embed_status(&mut self, support: &Path, pref: &str) -> Result<cdp::EmbedBrowserState, String> {
+        let port = self.active_cdp_port(support)?;
+        let settings = load_settings_locked(support).unwrap_or_default();
+        let default_stored = settings
+            .default_profile
+            .as_deref()
+            .and_then(|id| settings.profiles.iter().find(|p| p.id == id));
+        let browser_name = if let Some(r) = self.running.as_ref() {
+            Some(name(&r.browser).to_string())
+        } else if let Some(p) = default_stored {
+            Some(browser::display_name_for_source(&p.browser, Some(&p.source_dir)).to_string())
+        } else {
+            browser::find(pref).map(|b| name(&b).to_string())
+        };
+        let profile_name = default_stored
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| tr!("Profil Desk", "Desk Profile").to_string());
+        let window_mode = match self.running.as_ref() {
+            Some(r) if r.is_headless() => "embedded",
+            Some(_) => "window",
+            None => "embedded",
+        };
+        Ok(cdp::EmbedBrowserState {
+            running: port.is_some(),
+            port: port.unwrap_or(0),
+            browser_name,
+            profile_name,
+            window_mode,
+            mcp_ready: browser_mcp::package_ready(support),
+            issue: self.issue.clone(),
+        })
+    }
+
+    fn embed_start(
+        &mut self,
+        support: &Path,
+        pref: &str,
+        visible_window: bool,
+    ) -> Result<cdp::EmbedBrowserState, String> {
+        self.reap(support)?;
+        if self.exiting {
+            return Err("Desk is exiting.".into());
+        }
+        if let Some(r) = self.running.as_ref()
+            && r.debugger_info().is_some()
+        {
+            if r.is_headless() == !visible_window {
+                return self.embed_status(support, pref);
+            }
+            // Switching between background embedded canvas and visible native window:
+            // flush cookies & close cleanly before relaunching the same profile.
+            self.stop_all_browsers(support, false, false)?;
+        } else if !visible_window
+            && let Some(_port) = self.active_cdp_port(support)?
+        {
+            return self.embed_status(support, pref);
+        } else if self.running.is_some() {
+            self.stop_all_browsers(support, false, true)?;
+        }
+
+        let (browser, profile, folder, target_id, port) = with_settings_lock(support, |settings| {
+            let (browser, profile, folder, target_id) =
+                resolve_launch_target(support, settings, pref, None)?;
+            let (port, dirty) = effective_port(settings, target_id.as_deref())?;
+            Ok(((browser, profile, folder, target_id, port), dirty))
+        })?;
+
+        self.stop_profile_browsers(support, target_id.as_deref(), false)?;
+        let mut running = if visible_window {
+            Running::start(browser, &profile, &folder, Some(port))?
+        } else {
+            Running::start_headless(browser, &profile, &folder, port)?
+        };
+        let ws = running
+            .debugger_info()
+            .map(|(_, ws)| ws.to_string())
+            .unwrap_or_default();
+        let tracked = TrackedBrowser {
+            profile_id: target_id.clone(),
+            user_data_dir: profile.clone(),
+            pid: running.pid(),
+            port,
+            ws,
+        };
+        let persist = with_settings_lock(support, |settings| {
+            if target_id.is_none() {
+                write_atomic(&marker(&profile), b"shared")?;
+            }
+            settings.enabled = true;
+            settings.upsert_launched(tracked);
+            Ok(((), true))
+        });
+        if let Err(e) = persist {
+            let _ = running.stop();
+            return Err(e);
+        }
+        self.running = Some(running);
+        self.running_profile = target_id;
+        self.issue = None;
+        self.embed_status(support, pref)
+    }
 }
 
 /// Start the selected (or default) Desk profile and return its
@@ -1503,32 +1633,27 @@ fn ensure_cli_profile_running(
 
 /// Serialize process changes, restoration, and checks off the UI thread.
 #[derive(Clone, Default)]
-pub(crate) struct AgentBrowser(Arc<Mutex<Session>>);
+pub(crate) struct AgentBrowser {
+    session: Arc<Mutex<Session>>,
+    viewports: Arc<Mutex<std::collections::HashMap<String, (u32, u32)>>>,
+}
 
 impl AgentBrowser {
-    pub fn restore(&self, support: PathBuf, pref: String) {
+    pub fn restore(&self, support: PathBuf, _pref: String) {
+        // Never auto-spawn an external browser window on Desk startup.
+        // Only reap stale tracked entries; Desk's built-in browser starts
+        // lazily in headless embedded mode when opened or requested via MCP.
         let state = self.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let mut session = state.0.lock().unwrap_or_else(|e| e.into_inner());
-            if !session.exiting
-                && session.running.is_none()
-                && let Ok(enabled) = load_settings_locked(&support).map(|s| s.enabled)
-                && enabled
-                && let Err(e) = session.apply(&support, &env::home(), &pref, Action::Enable)
-            {
-                // A failed restore leaves the switch off. Don't silently try
-                // again on a later launch when the user may not expect it.
-                let _ = with_settings_lock(&support, |settings| {
-                    settings.enabled = false;
-                    Ok(((), true))
-                });
-                session.issue = Some(e);
+            let mut session = state.session.lock().unwrap_or_else(|e| e.into_inner());
+            if !session.exiting {
+                let _ = session.reap(&support);
             }
         });
     }
 
     pub fn shutdown(&self) {
-        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         session.exiting = true;
         let support = env::support_dir();
         let _ = session.reap(&support);
@@ -1538,7 +1663,7 @@ impl AgentBrowser {
     fn status(&self, force_probe: bool) -> Result<Status, String> {
         let support = env::support_dir();
         let home = env::home();
-        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         let pref = layout::load(&layout::desk2_path(&support)).browser;
         session.status(&support, &home, &pref, force_probe)
     }
@@ -1546,7 +1671,7 @@ impl AgentBrowser {
     fn run(&self, action: Option<Action>) -> Result<Status, String> {
         let support = env::support_dir();
         let home = env::home();
-        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         let pref = layout::load(&layout::desk2_path(&support)).browser;
         if let Some(action) = action {
             session.apply(&support, &home, &pref, action)?;
@@ -1560,7 +1685,7 @@ impl AgentBrowser {
     {
         let support = env::support_dir();
         let home = env::home();
-        let mut session = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
         let pref = layout::load(&layout::desk2_path(&support)).browser;
         let message = f(&mut session, &support, &home, &pref)?;
         let status = session.status(&support, &home, &pref, true)?;
@@ -1577,6 +1702,33 @@ impl AgentBrowser {
             changed: false,
             message: None,
         })
+    }
+
+    fn active_port(&self) -> Result<u16, String> {
+        let support = env::support_dir();
+        let mut session = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.active_cdp_port(&support)?.ok_or_else(|| {
+            tr!(
+                "Przeglądarka agenta nie jest uruchomiona.",
+                "The agent browser is not running."
+            )
+            .to_string()
+        })
+    }
+
+    fn needs_viewport_update(&self, tab_id: &str, w: u32, h: u32) -> bool {
+        let mut map = self.viewports.lock().unwrap_or_else(|e| e.into_inner());
+        match map.get(tab_id).copied() {
+            Some(prev) if prev == (w, h) => false,
+            _ => {
+                map.insert(tab_id.to_string(), (w, h));
+                true
+            }
+        }
+    }
+
+    fn clear_viewports(&self) {
+        self.viewports.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
 
@@ -1737,6 +1889,203 @@ pub(crate) async fn agent_browser_remove_profile(
         browser.run_with(|session, support, home, _pref| {
             session.remove_profile(support, home, &profile_id)
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_status(
+    state: State<'_, AgentBrowser>,
+) -> Result<cdp::EmbedBrowserState, String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let support = env::support_dir();
+        let pref = layout::load(&layout::desk2_path(&support)).browser;
+        let mut session = browser.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.embed_status(&support, &pref)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_start(
+    state: State<'_, AgentBrowser>,
+    visible_window: Option<bool>,
+    initial_url: Option<String>,
+) -> Result<cdp::EmbedBrowserState, String> {
+    let browser = state.inner().clone();
+    let visible = visible_window.unwrap_or(false);
+    let st = tauri::async_runtime::spawn_blocking(move || {
+        browser.clear_viewports();
+        let support = env::support_dir();
+        let pref = layout::load(&layout::desk2_path(&support)).browser;
+        let mut session = browser.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.embed_start(&support, &pref, visible)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    if let Some(url) = initial_url.filter(|u| !u.trim().is_empty())
+        && st.running
+        && st.port != 0
+    {
+        let port = st.port;
+        if let Ok(tabs) = tauri::async_runtime::spawn_blocking(move || cdp::list_tabs(port))
+            .await
+            .map_err(|e| e.to_string())?
+            && let Some(first) = tabs.first()
+            && (first.url == "about:blank" || first.url.is_empty())
+        {
+            let _ = cdp::navigate_tab(port, &first.id, &url).await;
+        }
+    }
+    Ok(st)
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_stop(
+    state: State<'_, AgentBrowser>,
+) -> Result<cdp::EmbedBrowserState, String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        browser.clear_viewports();
+        let support = env::support_dir();
+        let pref = layout::load(&layout::desk2_path(&support)).browser;
+        let mut session = browser.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.stop_all_browsers(&support, true, true)?;
+        session.issue = None;
+        session.embed_status(&support, &pref)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_tabs(
+    state: State<'_, AgentBrowser>,
+) -> Result<Vec<cdp::EmbedTab>, String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = browser.active_port()?;
+        cdp::list_tabs(port)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_new_tab(
+    state: State<'_, AgentBrowser>,
+    url: Option<String>,
+) -> Result<cdp::EmbedTab, String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = browser.active_port()?;
+        cdp::new_tab(port, url.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_close_tab(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+) -> Result<(), String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = browser.active_port()?;
+        cdp::close_tab(port, &tab_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_activate_tab(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+) -> Result<(), String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = browser.active_port()?;
+        cdp::activate_tab(port, &tab_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_navigate(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+    url: String,
+) -> Result<String, String> {
+    let browser = state.inner().clone();
+    let port = tauri::async_runtime::spawn_blocking(move || browser.active_port())
+        .await
+        .map_err(|e| e.to_string())??;
+    cdp::navigate_tab(port, &tab_id, &url).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_history(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+    direction: String,
+) -> Result<(), String> {
+    let browser = state.inner().clone();
+    let port = tauri::async_runtime::spawn_blocking(move || browser.active_port())
+        .await
+        .map_err(|e| e.to_string())??;
+    cdp::history_tab(port, &tab_id, &direction).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_frame(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    quality: Option<u8>,
+) -> Result<cdp::EmbedFrame, String> {
+    let browser = state.inner().clone();
+    let w = width.unwrap_or(1280).clamp(360, 2560);
+    let h = height.unwrap_or(820).clamp(240, 1600);
+    let q = quality.unwrap_or(72);
+    let apply_viewport = browser.needs_viewport_update(&tab_id, w, h);
+    let port = tauri::async_runtime::spawn_blocking(move || browser.active_port())
+        .await
+        .map_err(|e| e.to_string())??;
+    cdp::capture_frame(port, &tab_id, w, h, q, apply_viewport).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_input(
+    state: State<'_, AgentBrowser>,
+    tab_id: String,
+    event: cdp::EmbedInputEvent,
+) -> Result<(), String> {
+    let browser = state.inner().clone();
+    let port = tauri::async_runtime::spawn_blocking(move || browser.active_port())
+        .await
+        .map_err(|e| e.to_string())??;
+    cdp::dispatch_input(port, &tab_id, event).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_embed_install_mcp(
+    state: State<'_, AgentBrowser>,
+) -> Result<cdp::EmbedBrowserState, String> {
+    let browser = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let support = env::support_dir();
+        browser_mcp::ensure_mcp_installed(&support)?;
+        let pref = layout::load(&layout::desk2_path(&support)).browser;
+        let mut session = browser.session.lock().unwrap_or_else(|e| e.into_inner());
+        session.embed_status(&support, &pref)
     })
     .await
     .map_err(|e| e.to_string())?

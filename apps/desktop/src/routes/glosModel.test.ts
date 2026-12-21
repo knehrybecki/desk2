@@ -16,9 +16,9 @@ import {
 } from "./glosModel";
 
 describe("glosModel", () => {
-  it("offers only the two approved local models, with no cancelled Whisper or MLX placeholders", () => {
-    expect(SPEECH.map((model) => model.id)).toEqual(["parakeet", "reverb"]);
-    expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/Whisper|MLX/);
+  it("offers the approved local STT and TTS models including Whisper PL and Piper PL", () => {
+    expect(SPEECH.map((model) => model.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
+    expect(JSON.stringify({ MODELS, pipeline: buildPipeline(0) })).not.toMatch(/MLX/);
   });
   it("contains all 6 gesture groups including Kawa i blokada (F1, F2, F3)", () => {
     expect(GROUPS).toContain("Kawa i blokada");
@@ -58,24 +58,28 @@ describe("glosModel", () => {
     const { ENGINE_CHOICES, DEFAULT_ENGINE_CHOICE, SPEECH } = await import("./glosModel");
     expect(DEFAULT_ENGINE_CHOICE).toBe("auto");
     expect(ENGINE_CHOICES.map((e) => e.id)).toEqual(["auto", "local", "openai", "gemini", "claude"]);
-    expect(SPEECH.map((s) => s.id)).toEqual(["parakeet", "reverb"]);
+    expect(SPEECH.map((s) => s.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
   });
 
   it("maps VoiceModelStatus into speech model rows and formats sizes", () => {
     expect(formatModelSize(740 * 1024 * 1024)).toBe("740 MB");
     expect(formatModelSize(Math.round(2.4 * 1024 * 1024 * 1024))).toBe("2,4 GB");
     const status: VoiceModelStatus = {
-      activeSttId: "parakeet",
-      activeTtsId: "reverb",
+      activeSttId: "whisper-pl",
+      activeTtsId: "piper-pl",
       running: false,
       models: [
-        { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
-        { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: true, state: "downloading", progress: 42, error: null },
+        { id: "whisper-pl", name: "Whisper Small PL", kind: "rozpoznawanie mowy · PL", sizeBytes: 358 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
+        { id: "parakeet", name: "Parakeet TDT v3", kind: "rozpoznawanie mowy", sizeBytes: 740 * 1024 * 1024, recommended: false, state: "ready", progress: 100, error: null },
+        { id: "piper-pl", name: "Piper PL (Gosia)", kind: "głos agentów · MIT", sizeBytes: 64 * 1024 * 1024, recommended: true, state: "ready", progress: 100, error: null },
+        { id: "reverb", name: "Reverb-TTS", kind: "głos agentów", sizeBytes: 1_001_636_896, recommended: false, state: "downloading", progress: 42, error: null },
       ],
     };
     const rows = speechModelRows(status);
-    expect(rows.map((r) => r.id)).toEqual(["parakeet", "reverb"]);
+    expect(rows.map((r) => r.id)).toEqual(["whisper-pl", "parakeet", "piper-pl", "reverb"]);
+    expect(rows.find((r) => r.id === "whisper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
     expect(rows.find((r) => r.id === "parakeet")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
+    expect(rows.find((r) => r.id === "piper-pl")).toMatchObject({ done: true, busy: false, idle: false, pct: "100%" });
     expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, pct: "42%" });
   });
 
@@ -90,6 +94,12 @@ describe("glosModel", () => {
       expect(r).not.toContain("acme-crm");
       expect(r).not.toContain("do Ani");
     }
-    expect(CLICK_MODELS).toEqual(["Claude Opus 5.5", "GPT-6.3"]);
+    expect(CLICK_MODELS).toEqual([
+      "Claude Opus 5.5",
+      "GPT-6.3-Astra",
+      "GPT-6.1 Terra",
+      "Gemini",
+      "Lokalny (Serwer Desk)",
+    ]);
   });
 });

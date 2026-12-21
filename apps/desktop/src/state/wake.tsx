@@ -8,6 +8,7 @@ import { micLease } from "@/lib/micLease";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { loadWakeSettings, parseWakeSettingsEvent, WAKE_SETTINGS_KEY, WakeController, type WakeSettings, type WakeSnapshot } from "@/lib/wakeController";
 import { WAKE_TEXT } from "@/lib/wakeText";
+import { getDefaultVoiceAgent, getMicTriggerMode } from "@/lib/voiceDefaults";
 import { useToast } from "@/components/ui/toast";
 import { useDesk } from "./deskContext";
 import { useCall } from "./call";
@@ -18,6 +19,51 @@ import "@/styles/wake.css";
 const storage = (): Storage | null => {
   try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
 };
+
+/** Instant 120 ms WebAudio wake chime (zero Reverb-TTS lag, zero speech echo into mic). */
+function playWakeChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    gain.connect(ctx.destination);
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.11);
+    osc.connect(gain);
+    osc.start(now);
+    osc.stop(now + 0.15);
+    window.setTimeout(() => { void ctx.close().catch(() => {}); }, 250);
+  } catch { /* ignore */ }
+}
+
+/** Summon the user's currently chosen voice assistant (respecting PTT vs Live mode). */
+async function summonPreferredAssistant(toast: (msg: string) => void): Promise<void> {
+  playWakeChime();
+  const chosen = getDefaultVoiceAgent();
+  const micMode = getMicTriggerMode();
+  if (micMode === "live" && (chosen === "gemini" || chosen === "codex")) {
+    try {
+      const liveSt = await api.voiceLiveStart(chosen);
+      if (liveSt.active === "gemini" || liveSt.active === "openai") {
+        toast(
+          liveSt.active === "gemini"
+            ? "Antigravity Live słucha…"
+            : "Codex Voice słucha…",
+        );
+        return;
+      }
+    } catch { /* fall through to Freefall */ }
+  }
+  toast("Słucham…");
+  await api.freefallOpen(undefined, true).catch(() => {});
+}
 interface WakeValue {
   state: WakeSnapshot;
   native: boolean;
@@ -28,14 +74,14 @@ const Ctx = createContext<WakeValue | null>(null);
 /** One opt-in listener above all routes. Calls, dictation and screen assistance always have priority. */
 export function WakeProvider({ children }: { children: React.ReactNode }) {
   const desk = useDesk();
-  const { state: call } = useCall();
+  const { engine: callEngine, state: call } = useCall();
   const live = useScreenLive();
   const navigate = useNavigate();
   const toast = useToast();
   const { lang } = usePrefs();
   const native = isTauriRuntime();
-  const latest = useRef({ desk, navigate, toast, lang });
-  latest.current = { desk, navigate, toast, lang };
+  const latest = useRef({ desk, navigate, toast, lang, callEngine });
+  latest.current = { desk, navigate, toast, lang, callEngine };
   const ready = useRef(false);
   const settings = useRef(loadWakeSettings(storage()));
   const [speaking, setSpeaking] = useState(false);
@@ -62,6 +108,8 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
         settings.current = { ...settings.current, enabled: false };
         try { storage()?.setItem(WAKE_SETTINGS_KEY, JSON.stringify(settings.current)); }
         catch { latest.current.toast(WAKE_TEXT[latest.current.lang].saved); }
+      } else if (command.type === "freefall") {
+        void summonPreferredAssistant(latest.current.toast);
       }
     },
   }, micLease));
@@ -76,6 +124,10 @@ export function WakeProvider({ children }: { children: React.ReactNode }) {
     const subscriptions = [
       listen<VoiceEvents["voice://state"]>("voice://state", ({ payload }) => controller.handleState(payload)),
       listen<VoiceEvents["voice://agent"]>("voice://agent", ({ payload }) => controller.handleCommand(payload)),
+      listen("voice://wake", () => {
+        if (latest.current.desk.locked) return;
+        void summonPreferredAssistant(latest.current.toast);
+      }),
       listen<VoiceEvents["voice://error"]>("voice://error", ({ payload }) => controller.handleError(payload)),
       listen<VoiceEvents["voice://speaking"]>("voice://speaking", ({ payload }) => {
         if (tail !== null) clearTimeout(tail);

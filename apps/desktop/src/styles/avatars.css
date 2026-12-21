@@ -54,6 +54,19 @@
   overflow: visible;
 }
 
+/* Provider agents render crisp maker's marks on a neutral elevated tile (no character face). */
+.av.desk-av.desk-av--brand {
+  background: var(--elevated-2);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  color: var(--fg);
+}
+.desk-av__brand {
+  width: 64%;
+  height: 64%;
+  display: block;
+  pointer-events: none;
+}
+
 .av.desk-av::after {
   display: none;
   content: none;

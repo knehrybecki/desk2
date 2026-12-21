@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apns-configure"
+description = "Enables the apns_configure command without any pre-configured scope."
+commands.allow = ["apns_configure"]
+
+[[permission]]
+identifier = "deny-apns-configure"
+description = "Denies the apns_configure command without any pre-configured scope."
+commands.deny = ["apns_configure"]

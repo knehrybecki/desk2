@@ -1,8 +1,10 @@
 <x-dc>
 <div class="scr stage-bg dc-talk" style="flex-direction: row; overflow: hidden" tabIndex="0" onKeyDown="{{keys}}" onMouseDown="{{outside}}">
 <aside class="threads rail-bg" aria-label="Rozmowy">
-  <button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> Nowa rozmowa <span class="mono">{{chatKey}}</span></button>
-  <button class="btn-ghost new-chat" title="Rozmowa tymczasowa: znika po zamknięciu albo po 24 h" onClick="{{newTempChat}}">Tymczasowa</button>
+  <div class="new-chat-actions">
+    <button class="btn-primary new-chat" title="Nowa rozmowa w czystym folderze" onClick="{{newChat}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nowa rozmowa</span><span class="mono">{{chatKey}}</span></button>
+    <button class="btn-ghost temp-chat" title="Rozmowa tymczasowa: znika po zamknięciu albo po 24 h" onClick="{{newTempChat}}">Tymczasowa</button>
+  </div>
   <label class="find muted"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg><input class="field" type="search" aria-label="Szukaj rozmowy" placeholder="Szukaj rozmowy…" value="{{query}}" onChange="{{search}}"></label>
   <div class="between thread-group"><span class="overline row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 7 7-3 1-5 5-1 4-8-8 4-1 5-5zM8 16l-5 5"/></svg> Zapisane</span><span class="mono muted">{{savedCount}}</span></div>
   <div class="stagger">
@@ -69,10 +71,10 @@
       </sc-if>
     </div>
   </header>
-  <sc-if value="{{withoutProject}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Rozmowa bez projektu: własna ramka i czysty folder. Zachowanie ustawisz w <code>rozmowa/CLAUDE.md</code>. <sc-if value="{{isTemp}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span> <button class="btn-ghost" onClick="{{keepTemp}}">Zachowaj</button></sc-if></div></sc-if>
-  <sc-if value="{{hasHandoff}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:10px 24px; border-bottom:1px solid var(--hairline)">Przeniesiono do projektu {{handoff.projectName}} <button class="btn-ghost" onClick="{{openHandoff}}">Przejdź</button></div></sc-if>
+  <sc-if value="{{withoutProject}}"><div class="rz-strip muted"><span>Rozmowa bez projektu · czysty folder (<code>rozmowa/CLAUDE.md</code>)</span><sc-if value="{{isTemp}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span><button class="btn-ghost btn-sm" onClick="{{keepTemp}}">Zachowaj</button></sc-if></div></sc-if>
+  <sc-if value="{{hasHandoff}}" hint-placeholder-val="{{false}}"><div class="rz-strip muted"><span>Przeniesiono do projektu {{handoff.projectName}}</span><button class="btn-ghost btn-sm" onClick="{{openHandoff}}">Przejdź</button></div></sc-if>
   <sc-if value="{{hasActive}}"><div class="chat-host" data-chat-host="main"></div></sc-if>
-  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack pop-in" style="align-items:center; text-align:center; gap:14px"><div class="hero-title">Od czego zaczynamy?</div><button class="btn-primary" onClick="{{newChat}}">Nowa rozmowa</button><button class="btn-ghost" onClick="{{newTempChat}}">Tymczasowa</button></div></div></sc-if>
+  <sc-if value="{{noActive}}"><div class="chat-host chat-none"><div class="stack pop-in rz-empty"><div class="hero-title">Od czego zaczynamy?</div><div class="row" style="gap:10px"><button class="btn-primary rz-empty-cta" onClick="{{newChat}}">Nowa rozmowa</button><button class="btn-ghost rz-empty-ghost" onClick="{{newTempChat}}">Tymczasowa</button></div></div></div></sc-if>
 </section>
 </div>
 </x-dc>

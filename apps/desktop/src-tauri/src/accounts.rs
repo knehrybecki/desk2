@@ -298,13 +298,91 @@ fn check_agent(agent: &str) -> Result<(), String> {
     AGENTS.contains(&agent).then_some(()).ok_or_else(|| format!("no accounts for agent: {agent}"))
 }
 
+fn looks_like_claude_dir(path: &Path) -> bool {
+    ["settings.json", "projects", "plans", ".credentials.json", "credentials.json", "statsig"]
+        .iter()
+        .any(|marker| path.join(marker).exists())
+}
+
+fn discovered_claude_accounts(
+    home: &Path,
+    existing_dirs: &HashSet<PathBuf>,
+    existing_ids: &HashSet<String>,
+    default: &str,
+) -> Vec<Account> {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(suffix) = file_name.strip_prefix(".claude-") else {
+            continue;
+        };
+        if suffix.is_empty() || suffix.starts_with('.') || !looks_like_claude_dir(&path) {
+            continue;
+        }
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if existing_dirs.contains(&path) || existing_dirs.contains(&canon) {
+            continue;
+        }
+        let base_id = format!("claude-{}", slug(suffix));
+        if existing_ids.contains(&base_id) || base_id == builtin_id("claude") {
+            continue;
+        }
+        let mut chars = suffix.chars();
+        let pretty = match chars.next() {
+            Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+            None => suffix.to_string(),
+        };
+        found.push(Account {
+            id: base_id.clone(),
+            agent: "claude".into(),
+            name: format!("Claude · {pretty}"),
+            dir: path.display().to_string(),
+            builtin: false,
+            is_default: default == base_id,
+            api_provider: None,
+            api_model: None,
+        });
+    }
+    found.sort_by(|a, b| a.id.cmp(&b.id));
+    found
+}
+
 fn accounts_from_store(store: &Store, support: &Path, home: &Path) -> Vec<Account> {
     let mut out = Vec::new();
     for agent in AGENTS.into_iter().chain(["opencode"]) {
+        let stored_for_agent: Vec<&Stored> = store.accounts.iter().filter(|a| a.agent == agent).collect();
+        let mut existing_dirs = HashSet::new();
+        let mut existing_ids = HashSet::new();
+        if AGENTS.contains(&agent) {
+            let bdir = builtin_dir(agent, home);
+            existing_dirs.insert(bdir.clone());
+            if let Ok(c) = std::fs::canonicalize(&bdir) { existing_dirs.insert(c); }
+            existing_ids.insert(builtin_id(agent));
+        }
+        for a in &stored_for_agent {
+            let dir_path = a.dir.as_ref().map(PathBuf::from).unwrap_or_else(|| managed_dir(support, &a.id));
+            existing_dirs.insert(dir_path.clone());
+            if let Ok(c) = std::fs::canonicalize(&dir_path) { existing_dirs.insert(c); }
+            existing_ids.insert(a.id.clone());
+        }
+        let discovered = if agent == "claude" {
+            discovered_claude_accounts(home, &existing_dirs, &existing_ids, store.defaults.get(agent).map(String::as_str).unwrap_or(""))
+        } else {
+            Vec::new()
+        };
         let default = store
             .defaults
             .get(agent)
-            .filter(|d| store.accounts.iter().any(|a| &a.id == *d))
+            .filter(|d| stored_for_agent.iter().any(|a| &a.id == *d) || discovered.iter().any(|a| &a.id == *d))
             .cloned()
             .unwrap_or_else(|| builtin_id(agent));
         if AGENTS.contains(&agent) { out.push(Account {
@@ -317,7 +395,7 @@ fn accounts_from_store(store: &Store, support: &Path, home: &Path) -> Vec<Accoun
             api_provider: None,
             api_model: None,
         }); }
-        for a in store.accounts.iter().filter(|a| a.agent == agent) {
+        for a in stored_for_agent {
             out.push(Account {
                 id: a.id.clone(),
                 agent: a.agent.clone(),
@@ -328,6 +406,10 @@ fn accounts_from_store(store: &Store, support: &Path, home: &Path) -> Vec<Accoun
                 api_provider: a.api_provider,
                 api_model: a.api_model.clone(),
             });
+        }
+        for mut d in discovered {
+            d.is_default = default == d.id;
+            out.push(d);
         }
     }
     out
@@ -478,6 +560,7 @@ pub fn remove(support: &Path, id: &str) -> Result<PathBuf, String> {
 
 /// Make `id` the account new sessions of its agent use.
 pub fn set_default(support: &Path, id: &str) -> Result<(), String> {
+    let home = crate::env::home();
     with_store_lock(support, "accounts.json", || {
         let mut store = load_strict(support)?;
         let agent = match store.accounts.iter().find(|a| a.id == id) {
@@ -486,6 +569,12 @@ pub fn set_default(support: &Path, id: &str) -> Result<(), String> {
                 .iter()
                 .find(|a| builtin_id(a) == id)
                 .map(|a| a.to_string())
+                .or_else(|| {
+                    accounts_from_store(&store, support, &home)
+                        .into_iter()
+                        .find(|a| a.id == id)
+                        .map(|a| a.agent)
+                })
                 .ok_or("unknown account")?,
         };
         if id == builtin_id(&agent) {

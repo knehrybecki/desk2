@@ -41,6 +41,10 @@ type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | { kind: "kill
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (path === "/freefall") {
+    return <Outlet />;
+  }
   return (
     <div className="app2">
       <ToastProvider>

@@ -172,32 +172,34 @@ export function SessionsView() {
     return () => mo.disconnect();
   }, [model]);
 
-  // Portals can disappear when changing tabs or routes. Only an explicit
-  // handoff or a killed session ends the agent owned by the tile.
-  // A tile only attaches to the running terminal. Standalone chats own their own processes.
+  // Each tile chat owns a real background agent process (mirror: false), matching modern agent IDEs.
+  // Switching tabs or routes never kills a running background process; only closing the tile ends it.
   const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
   useEffect(() => {
-    const followed = new Set(Object.keys(chatHosts));
-    if (tauri && sessions.some(s => s.slug === activeSlug && s.agent === "claude") && activeSlug) {
-      followed.add(activeSlug);
-    }
-    for (const slug of followed) {
+    const defaultPerm = layout?.permDefault === "yolo" ? "yolo" : "ask";
+    for (const slug of Object.keys(chatHosts)) {
       const sess = sessions.find((x) => x.slug === slug);
       const id = `tile:${slug}`;
-      if (!sess || store.get(id)) continue;
+      if (!sess) continue;
+      const existing = store.get(id);
+      if (existing && !existing.meta.mirror) continue;
+      if (existing?.meta.mirror) void store.close(id);
       const modelIdx = Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === sess.agent));
-      store.create({ id, cwd: sess.path, projectPath: sess.path, projectName: sess.path.split(/[\\/]/).filter(Boolean).pop() ?? sess.path, modelIdx, tile: slug, tileAgent: sess.agent });
-      void store.attach(id).then(() => {
-        if (store.get(id)?.chat.error === "mirror-unavailable") {
-          setUnavailable((previous) => new Set(previous).add(slug));
-        }
+      store.create({
+        id,
+        cwd: sess.path,
+        projectPath: sess.path,
+        projectName: sess.path.split(/[\\/]/).filter(Boolean).pop() ?? sess.path,
+        modelIdx,
+        perm: defaultPerm,
+        tile: slug,
+        tileAgent: sess.agent,
+        account: sess.account || undefined,
+        sessionId: sess.sessionId ?? undefined,
+        mirror: false,
       });
     }
-    // Keep the focused terminal's edit history available to the file panel.
-    for (const t of store.getSnapshot()) {
-      if (t.meta.mirror && t.meta.tile && !followed.has(t.meta.tile)) void store.close(t.meta.id);
-    }
-  }, [activeSlug, chatHosts, layout?.permDefault, sessions, store, tauri]);
+  }, [chatHosts, layout?.permDefault, sessions, store]);
 
   useEffect(() => {
     setUnavailable((prev) => {
@@ -268,7 +270,7 @@ export function SessionsView() {
       liveSlugs: new Set(sessions.map((session) => session.slug)),
     });
     const hostOf = (node: EventTarget | null) => {
-      const el = node instanceof HTMLElement ? node : null;
+      const el = node instanceof Element ? node : null;
       if (!el || el.closest(".se-xterm, .xterm")) return null;
       return el.closest<HTMLElement>("[data-ctx-kind]");
     };
@@ -285,7 +287,7 @@ export function SessionsView() {
       openAt(host, event.clientX, event.clientY, false, host);
     };
     const onClick = (event: MouseEvent) => {
-      const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-ctx-more]") : null;
+      const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-ctx-more]") : null;
       if (!button) return;
       const host = hostOf(button);
       if (!host) return;
@@ -537,9 +539,27 @@ export function SessionsView() {
        onSettings={()=>{setLauncher(null);go("opcje");}} onWorkflow={()=>{setLauncher(null);go("workflow");}}
        onTerminal={()=>{void openProjectSession(launcher.path,"shell",{view:"term"}).then(()=>setLauncher(null)).catch(e=>toast(String(e)));}}
        onLaunch={async(choice:LaunchChoice)=>{
-        // The terminal always starts; the chosen model goes to it. Czat shows that same conversation (mirror).
         const slug=await openProjectSession(launcher.path,choice.agent,{view:choice.view,account:choice.account||undefined,model:choice.model?.id,effort:choice.model?.effort??undefined});
-        if(slug&&choice.view==="chat")sessionTileViews.set(slug,"chat");
+        if(slug&&choice.view==="chat"){
+          sessionTileViews.set(slug,"chat");
+          const id=`tile:${slug}`;
+          if(!store.get(id)){
+            const modelIdx=Math.max(0,CHAT_MODELS.findIndex((m)=>m.agent===choice.agent));
+            store.create({
+              id,
+              cwd:launcher.path,
+              projectPath:launcher.path,
+              projectName:launcher.path.split(/[\\/]/).filter(Boolean).pop()??launcher.path,
+              modelIdx,
+              perm:layout.permDefault==="yolo"?"yolo":"ask",
+              tile:slug,
+              tileAgent:choice.agent,
+              account:choice.account||undefined,
+              selectedModel:choice.model,
+              mirror:false,
+            });
+          }
+        }
        }}/>}
       <DcView
         template={template}

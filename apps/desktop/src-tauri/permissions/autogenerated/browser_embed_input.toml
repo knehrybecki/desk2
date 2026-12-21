@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-embed-input"
+description = "Enables the browser_embed_input command without any pre-configured scope."
+commands.allow = ["browser_embed_input"]
+
+[[permission]]
+identifier = "deny-browser-embed-input"
+description = "Denies the browser_embed_input command without any pre-configured scope."
+commands.deny = ["browser_embed_input"]

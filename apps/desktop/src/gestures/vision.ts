@@ -1,4 +1,5 @@
 import { FaceLandmarker, FilesetResolver, GestureRecognizer } from '@mediapipe/tasks-vision';
+import { api, isTauriRuntime } from '@/lib/api';
 import { AI } from './classifier';
 import type { HandDetection } from './hands';
 import { errorText, type Size } from './shared';
@@ -31,6 +32,15 @@ export class Vision {
   async startCamera(): Promise<CameraStatus> {
     try {
       if (!navigator.mediaDevices?.getUserMedia) return 'none';
+      // In unbundled macOS `tauri dev`, calling WebKit getUserMedia triggers a host-process
+      // TCC camera access check under `node` and terminates the app with SIGABRT.
+      if (isTauriRuntime()) {
+        const env = await api.gestureEnvironment().catch(() => ({ sleeping: false, revision: 0, cameraAllowed: true }));
+        if (env.cameraAllowed === false) {
+          this.handlers.error('Kamera jest wyłączona w trybie dev bez paczki .app (zabezpieczenie macOS TCC).');
+          return 'denied';
+        }
+      }
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: { width: 1280, height: 720, facingMode: 'user' },
         audio: false,

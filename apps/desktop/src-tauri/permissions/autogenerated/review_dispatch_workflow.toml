@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-review-dispatch-workflow"
+description = "Enables the review_dispatch_workflow command without any pre-configured scope."
+commands.allow = ["review_dispatch_workflow"]
+
+[[permission]]
+identifier = "deny-review-dispatch-workflow"
+description = "Denies the review_dispatch_workflow command without any pre-configured scope."
+commands.deny = ["review_dispatch_workflow"]

@@ -6,7 +6,9 @@ export const WAKE_SETTINGS_KEY = "desk2.voice.wake";
 export interface WakeSettings { enabled: boolean; phrase: string }
 export type WakePhase = "off" | "starting" | "listening" | "paused" | "error";
 export interface WakeSnapshot extends WakeSettings { phase: WakePhase; error: string | null; lastCommand: string | null }
-export type WakeCommand = { type: "navigate"; screen: Screen } | { type: "coffee" | "lock" | "new-project" | "stop" };
+export type WakeCommand =
+  | { type: "navigate"; screen: Screen }
+  | { type: "coffee" | "lock" | "new-project" | "stop" | "freefall" };
 
 export function wakePhrase(raw: unknown): string {
   if (typeof raw !== "string") return "hej desk";
@@ -32,7 +34,9 @@ export function parseWakeSettingsEvent(raw: unknown): WakeSettings | null {
 }
 
 const ROUTES: Record<string, Screen> = {
-  start: "start", sesje: "sesje", rozmowę: "rozmowa", rozmowa: "rozmowa", pliki: "pliki", workflow: "workflow",
+  start: "start", sesje: "sesje", rozmowę: "rozmowa", rozmowa: "rozmowa", pliki: "pliki",
+  przeglądarka: "przegladarka", przeglądarkę: "przegladarka",
+  workflow: "workflow", zadania: "workflow", boty: "boty",
   przegląd: "przeglad", automatyzacje: "automaty", głos: "glos", skille: "skille", konta: "konta",
   zdalnie: "zdalnie", serwery: "serwery", docker: "docker", opcje: "opcje", ustawienia: "opcje",
 };
@@ -40,11 +44,15 @@ const ROUTES: Record<string, Screen> = {
 /** A deliberately closed local command set. Speech never becomes shell code or an implicit remote agent request. */
 export function parseWakeCommand(raw: string): WakeCommand | null {
   const text = raw.toLocaleLowerCase("pl").trim().replace(/[.!?]+$/u, "").replace(/\s+/gu, " ");
+  if (!text) return null;
   const screen = ROUTES[text.replace(/^(?:otwórz|pokaż|przejdź do) /u, "")];
   if (screen) return { type: "navigate", screen };
   if (text === "kawa") return { type: "coffee" };
   if (text === "zablokuj" || text === "zablokuj desk") return { type: "lock" };
   if (text === "nowy projekt" || text === "utwórz projekt") return { type: "new-project" };
+  if (["freefall", "asystent", "cześć", "siema", "hej", "halo", "pomóż", "rozmawiaj"].includes(text)) {
+    return { type: "freefall" };
+  }
   if (["cisza", "śpij", "wyłącz nasłuch", "stop"].includes(text)) return { type: "stop" };
   return null;
 }
