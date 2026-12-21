@@ -273,7 +273,7 @@ jobs:
         # Release includes JS. Expo's generated debug signing key is deliberately public;
         # this is not a Play release or a production signing certificate.
         run: |
-          ./gradlew :desk-iroh:testReleaseUnitTest :desk-iroh:assembleDebugAndroidTest :app:assembleRelease \
+          ./gradlew :desk-iroh:testDebugUnitTest :desk-iroh:assembleDebugAndroidTest :app:assembleRelease \
             -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon \
             -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
       - name: Verify native libraries, JS bundle and APK signature
