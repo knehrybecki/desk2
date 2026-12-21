@@ -241,61 +241,42 @@ async fn probe_with_timeout(config: Value, timeout: Duration) -> Result<ResultIn
 mod tests {
     use super::*;
 
-    #[cfg(not(windows))]
     fn stdio_fixture(dir: &std::path::Path, scenario: &str) -> Value {
-        let file = dir.join(format!("{scenario}.sh"));
+        let file = dir.join(format!("{scenario}.cjs"));
         std::fs::write(&file, r#"
-expect() {
-    IFS= read -r line || exit 2
-    case "$line" in *"\"method\":\"$1\""*) ;; *) exit 3;; esac
+const assert = require('node:assert/strict');
+const readline = require('node:readline');
+const scenario = process.argv[2];
+const expected = [
+    { method: 'initialize', id: 1, result: {
+        protocolVersion: '2024-11-05', serverInfo: {}, capabilities: { tools: {} }
+    } },
+    { method: 'notifications/initialized' },
+    { method: 'tools/list', id: 2, result: { tools: [{}, {}] } }
+];
+if (scenario === 'paged') {
+    expected[2].result = { tools: [{}], nextCursor: 'page2' };
+    expected.push({ method: 'tools/list', cursor: 'page2', id: 3, result: { tools: [{}, {}] } });
 }
-expect initialize
-case "$1" in
-    wait) read -r line; exit ;;
-    invalid) printf '%s\n' not-json; exit ;;
-esac
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{},"capabilities":{"tools":{}}}}'
-expect notifications/initialized
-expect tools/list
-if [ "$1" = paged ]; then
-    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{}],"nextCursor":"page2"}}'
-    expect tools/list
-    case "$line" in *'"cursor":"page2"'*) ;; *) exit 4;; esac
-    printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"tools":[{},{}]}}'
-else
-    printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{},{}]}}'
-fi
-"#).unwrap();
-        json!({"command":"/bin/sh","args":[file,scenario]})
-    }
 
-    #[cfg(windows)]
-    fn stdio_fixture(dir: &std::path::Path, scenario: &str) -> Value {
-        let file = dir.join(format!("{scenario}.ps1"));
-        std::fs::write(&file, r#"
-param([string]$Scenario)
-$ErrorActionPreference = 'Stop'
-function Expect-Request($Method, $Cursor) {
-    $request = [Console]::ReadLine() | ConvertFrom-Json
-    if ($request.method -cne $Method -or $request.params.cursor -cne $Cursor) { exit 3 }
-}
-Expect-Request 'initialize'
-switch ($Scenario) {
-    'wait' { [void][Console]::ReadLine(); exit }
-    'invalid' { [Console]::WriteLine('not-json'); exit }
-}
-[Console]::WriteLine('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","serverInfo":{},"capabilities":{"tools":{}}}}')
-Expect-Request 'notifications/initialized'
-Expect-Request 'tools/list'
-if ($Scenario -eq 'paged') {
-    [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"tools":[{}],"nextCursor":"page2"}}')
-    Expect-Request 'tools/list' 'page2'
-    [Console]::WriteLine('{"jsonrpc":"2.0","id":3,"result":{"tools":[{},{}]}}')
-} else {
-    [Console]::WriteLine('{"jsonrpc":"2.0","id":2,"result":{"tools":[{},{}]}}')
-}
+const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on('line', (line) => {
+    const request = JSON.parse(line);
+    const { method, cursor, id, result } = expected.shift();
+    assert.equal(request.method, method);
+    assert.equal(request.params?.cursor, cursor);
+    assert.equal(request.id, id);
+    if (scenario === 'wait') return;
+    if (scenario === 'invalid') {
+        process.stdout.write('not-json\n');
+        input.close();
+        return;
+    }
+    if (result) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
+    if (expected.length === 0) input.close();
+});
 "#).unwrap();
-        json!({"command":"powershell.exe","args":["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",file,scenario]})
+        json!({"command":"node","args":[file,scenario]})
     }
 
     #[tokio::test]
