@@ -5,3 +5,37 @@
 .news-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hairline); }
 .lock-face { display: flex; align-items: center; gap: 10px; color: #A1A1AA; font-size: 13px; max-width: 380px; text-align: left; }
 .lock-face-ring { flex: none; width: 26px; height: 26px; border-radius: 9999px; border: 2px solid #34D399; box-shadow: 0 0 0 5px rgba(52,211,153,.15); }
+
+.desk-statusbar {
+  flex: 0 0 var(--statusbar-height);
+  height: var(--statusbar-height);
+  padding: 0 14px;
+  gap: 16px;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--fg-muted);
+}
+.desk-statusbar .statusbar-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.desk-statusbar .sbar-btn,
+.desk-statusbar .sbar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.desk-statusbar .sbar-btn:hover {
+  background: var(--elevated-2);
+  color: var(--fg);
+}

@@ -70,4 +70,12 @@
 .review .rv-commit-info{min-width:0;overflow-wrap:anywhere;line-height:24px}
 .review .rv-refs{display:inline;margin-inline-start:8px;color:var(--accent);font-size:11px}
 .review .rv-commit-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.review .btn-ghost:hover,.review .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
+.review .notice{position:absolute;z-index:65;bottom:14px;right:16px;max-width:90%}
+.review .rv-branch{font:12px var(--font-mono);background:transparent;color:var(--fg);border:0;cursor:pointer;field-sizing:content}
+.review .rv-branch option{background:var(--elevated)}
+.review .diff .pane-head{padding:11px 14px;gap:8px;font-size:12px}
+.review .rv-hunk{padding:7px 12px;color:var(--fg-muted);background:var(--rail);font-size:11px}
+.review .rv-reviewer{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--hairline);padding:3px 8px 3px 4px;border-radius:20px;color:var(--fg-muted);font-size:11px}
+.review .rv-reviewer[aria-pressed="true"]{border-color:var(--hairline-strong);background:var(--elevated-2);color:var(--fg)}
 @container(max-width:620px){.review .rv-graph{grid-template-columns:max-content auto minmax(0,1fr)}.review .rv-commit-author,.review .rv-graph time{display:none}}

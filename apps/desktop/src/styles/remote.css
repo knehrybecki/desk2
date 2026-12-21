@@ -55,7 +55,8 @@
 .remote-idle { display: flex; align-items: center; text-align: center; justify-content: center; flex: 1; flex-direction: column; padding: 16px; gap: 14px }
 .remote-state { border-radius: 11px; padding: 10px 13px; margin: 0 4px; min-height: 48px; align-items: center; flex-wrap: wrap }
 .remote-lower { display: grid; grid-template-columns: minmax(0,1.8fr) minmax(310px,1fr); gap: 20px; align-items: start }
-.remote-net { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px; align-items: start; margin-bottom: 20px }
+.remote-net { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 20px; align-items: start }
+.remote-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) auto; gap: 12px; align-items: end }
 .net-opt { display: flex; gap: 12px; align-items: flex-start; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--hairline) }
 .net-opt[aria-pressed="true"] { border-color: var(--hairline-strong); background: var(--elevated-2) }
 .net-opt .radio { width: 16px; height: 16px; border-radius: 9999px; border: 1.5px solid var(--fg-subtle); flex: none; margin-top: 2px; display: grid; place-items: center }

@@ -12,8 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android CI and release workflows now cache the `apps/mobile/native/desk-iroh` Rust workspace and reuse the cached `cargo-ndk` binary.
 
 ### Fixed
-- Start screen (native): restored full mockup layout and styling (circular SVG quota rings, `.project` rows with branch and live status dots, `.task` rows, automation `.timeline`, 5-tile `.fleet` agent avatar cards, and `.thread` rows) instead of unstyled buttons and `<progress>` bars.
-- App shell & Accounts: fixed `.app2 .scr` height sizing so screens don't clip behind the bottom status bar and aligned the Accounts CLI/API tab bar with the mockup's `.tabs` style.
+- Bottom status bar: switched from an unstyled bordered `.surface-2` footer to the mockup `.statusbar` bar (`--rail` background, monospace typography, left/right grouped interactive segments with live dots and threshold colors).
+- Start screen (native), Remote screen (native), Review, Accounts API Bots, and App shell: restored full mockup layout and styling across all native views (`startData.tsx`, `remoteNative.tsx`, `review.css`, `apiBots.css`, `.app2 .scr`).
 - First-run onboarding: redesigned agent selection as a tile grid limited to core everyday agents (with expandable catalog), removed the unnecessary first-project step, added direct native macOS permission prompts (microphone, camera, screen recording, accessibility), centered step numbers inside circular indicators, and added colored status badges.
 - Release workflow now passes the supported `includeUpdaterJson` input to `tauri-apps/tauri-action` instead of the ignored `uploadUpdaterJson` and `uploadUpdaterSignatures` inputs.
 
