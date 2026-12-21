@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-pending"
+description = "Enables the restore_pending command without any pre-configured scope."
+commands.allow = ["restore_pending"]
+
+[[permission]]
+identifier = "deny-restore-pending"
+description = "Denies the restore_pending command without any pre-configured scope."
+commands.deny = ["restore_pending"]

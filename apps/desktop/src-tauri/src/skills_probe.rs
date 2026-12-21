@@ -124,6 +124,14 @@ async fn stdio(config: Value, timeout: Duration) -> Result<usize, String> {
     for key in ["PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP"] {
         if let Some(value) = std::env::var_os(key) { cmd.env(key, value); }
     }
+    // Windows programs (PowerShell, node via npx.cmd) do not start or cannot find
+    // their files without these. They carry locations, not secrets.
+    #[cfg(windows)]
+    for key in ["SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+        "PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "PSMODULEPATH", "HOMEDRIVE", "HOMEPATH",
+        "USERNAME", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS"] {
+        if let Some(value) = std::env::var_os(key) { cmd.env(key, value); }
+    }
     if let Some(env) = config.get("env").and_then(Value::as_object) {
         for (key,value) in env { cmd.env(key, env_value(value.as_str().ok_or("Niepoprawna zmienna serwera MCP.")?)?); }
     }

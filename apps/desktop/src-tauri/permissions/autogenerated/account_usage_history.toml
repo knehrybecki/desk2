@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-usage-history"
+description = "Enables the account_usage_history command without any pre-configured scope."
+commands.allow = ["account_usage_history"]
+
+[[permission]]
+identifier = "deny-account-usage-history"
+description = "Denies the account_usage_history command without any pre-configured scope."
+commands.deny = ["account_usage_history"]

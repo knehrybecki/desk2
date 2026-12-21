@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-routing-get"
+description = "Enables the routing_get command without any pre-configured scope."
+commands.allow = ["routing_get"]
+
+[[permission]]
+identifier = "deny-routing-get"
+description = "Denies the routing_get command without any pre-configured scope."
+commands.deny = ["routing_get"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-account-api-add"
+description = "Enables the account_api_add command without any pre-configured scope."
+commands.allow = ["account_api_add"]
+
+[[permission]]
+identifier = "deny-account-api-add"
+description = "Denies the account_api_add command without any pre-configured scope."
+commands.deny = ["account_api_add"]
