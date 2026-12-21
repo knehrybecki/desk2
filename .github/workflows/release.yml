@@ -222,7 +222,6 @@ jobs:
   android-apk:
     name: Android APK (debug-signed release)
     environment: release
-    needs: release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -292,6 +291,7 @@ jobs:
           NAME="desk-$VERSION-android-debug-signed.apk"
           cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "android-artifacts/$NAME"
           (cd android-artifacts && sha256sum "$NAME" > "$NAME.sha256")
+          for i in $(seq 1 60); do gh release view "$TAG" >/dev/null 2>&1 && break; echo "Waiting for the draft release ($i/60)"; sleep 30; done
           DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
           if [ "$DRAFT" != true ]; then
             echo "Refusing to change an already published release" >&2
