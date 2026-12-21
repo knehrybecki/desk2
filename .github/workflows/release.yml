@@ -259,7 +259,7 @@ jobs:
           set +o pipefail
           yes | sdkmanager --licenses
           set -o pipefail
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+          sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"
       - run: cargo install cargo-ndk --version 4.1.2 --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:versions
@@ -280,7 +280,7 @@ jobs:
         run: |
           APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
           node scripts/verify-android-apk.mjs "$APK"
-          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$APK"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --verbose "$APK"
       - name: Attach APK and checksum to the existing draft
         shell: bash
         env:
