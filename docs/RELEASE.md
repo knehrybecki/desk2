@@ -52,9 +52,14 @@ W ustawieniach repozytorium utwórz środowisko GitHub Actions `release` z wymag
 
 ## Artefakty budowania
 
-- macOS (`macos-latest`, `aarch64-apple-darwin`): `_aarch64.dmg` (oraz `.app.tar.gz` + `.sig`, gdy włączony podpis aktualizatora)
+- macOS (`macos-latest`, `aarch64-apple-darwin`): `_aarch64.dmg` (oraz `.app.tar.gz` + `.sig`, gdy włączony podpis aktualizatora). Sherpa-ONNX jest linkowana statycznie.
 - Linux (`ubuntu-22.04`): `.deb` i `.AppImage` (oraz `.sig`, gdy włączony podpis aktualizatora)
-- Windows (`windows-latest`): NSIS (`-setup.exe`) **i** MSI (`.msi`); oba trafiają do wydania, a `updaterJsonPreferNsis: true` wybiera `-setup.exe` jako cel w `latest.json`.
+- Windows (`windows-latest`): dla wersji z `-` (np. `2.0.0-alpha.2`) powstaje tylko instalator NSIS (`-setup.exe`). Wersje stabilne dostają NSIS i MSI (`.msi`). `updaterJsonPreferNsis: true` wybiera `-setup.exe` jako cel w `latest.json`.
+
+Na Linuksie i Windowsie workflow najpierw kompiluje aplikację, a potem przekazuje do `tauri bundle` biblioteki Sherpa-ONNX i ONNX Runtime skopiowane przez `sherpa-rs` do `target/release` lub `target/release/deps`.
+
+- Linux: `bundle.linux.deb.files` umieszcza biblioteki w `/usr/lib/desk2`, a `bundle.linux.appimage.files` w `usr/lib` wewnątrz AppImage. Ścieżki linkera względem `$ORIGIN` w `build.rs` pozwalają znaleźć biblioteki zarówno podczas pakowania przez `linuxdeploy`, jak i po instalacji. `NO_STRIP=true` zachowuje gotowe biblioteki w AppImage.
+- Windows: `bundle.resources` umieszcza DLL-e obok `desk.exe`, a `bundle.windows.bundleVCRuntime` dołącza biblioteki Visual C++ wymagane przez ONNX Runtime.
 
 ## Zachowanie bez sekretów podpisu
 

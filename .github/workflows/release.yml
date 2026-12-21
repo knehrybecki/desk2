@@ -143,32 +143,12 @@ jobs:
         shell: bash
         env:
           BASE_ARGS: ${{ matrix.args }}
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
           UPDATER_ENABLED: ${{ steps.updater_sign.outputs.enabled }}
           WIN_THUMBPRINT: ${{ steps.win_sign.outputs.thumbprint }}
         run: |
-          node -e '
-            const fs = require("node:fs");
-            const path = require("node:path");
-            const cfg = {
-              bundle: {
-                createUpdaterArtifacts: process.env.UPDATER_ENABLED === "true",
-              },
-            };
-            if (process.env.WIN_THUMBPRINT) {
-              cfg.bundle.windows = {
-                certificateThumbprint: process.env.WIN_THUMBPRINT,
-                digestAlgorithm: "sha256",
-                timestampUrl: "https://timestamp.digicert.com",
-              };
-            }
-            const outPath = path.join(process.env.RUNNER_TEMP, "tauri-release-config.json");
-            fs.writeFileSync(outPath, JSON.stringify(cfg, null, 2));
-            const argPath = outPath.replace(/\\/g, "/");
-            const base = (process.env.BASE_ARGS || "").trim();
-            const args = base ? `${base} --config ${argPath}` : `--config ${argPath}`;
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `args=${args}\n`);
-            console.log("Release config override:", JSON.stringify(cfg));
-          '
+          node --test scripts/release-tauri.test.mjs
+          node scripts/release-tauri.mjs config
 
       - name: Build and upload draft release
         if: steps.mac_sign.outputs.enabled != 'true'
@@ -188,6 +168,7 @@ jobs:
           uploadUpdaterJson: ${{ steps.updater_sign.outputs.enabled == 'true' }}
           uploadUpdaterSignatures: ${{ steps.updater_sign.outputs.enabled == 'true' }}
           updaterJsonPreferNsis: true
+          tauriScript: ${{ runner.os != 'macOS' && 'node ../../scripts/release-tauri.mjs' || '' }}
           args: ${{ steps.release_cfg.outputs.args }}
 
       - name: Build and upload draft release (macOS, signed)

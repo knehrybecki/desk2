@@ -24,12 +24,18 @@ vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, sto
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 
 beforeEach(() => {
+  // The Start greeting follows the local clock; pin it to the evening.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 20, 20, 0));
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { hash: "" } });
   const store = new ChatStore({} as ChatBackend);
   const id = store.create({ id: "test", cwd: "/sample", projectPath: "/sample", projectName: "sample" });
   state.threads = [store.get(id)!];
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
   const chat = () => renderToStaticMarkup(<ChatPane threadId="test" go={vi.fn()} />);

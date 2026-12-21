@@ -316,6 +316,13 @@ fn main() {
     if let Ok(target) = std::env::var("TARGET") {
         println!("cargo:rustc-env=DESK_TARGET_TRIPLE={target}");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && std::env::var_os("CARGO_FEATURE_VOICE").is_some()
+    {
+        // sherpa-rs copies the libraries next to the Cargo binaries. Release
+        // bundles place them in /usr/lib/desk2 (deb) or usr/lib (AppImage).
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/../lib/desk2:$ORIGIN/../lib");
+    }
     println!("cargo:rerun-if-env-changed=DESK_UPDATER_SIGNING_MISSING");
     // Fail closed: unless the release build explicitly sets "0" or "false"
     // (meaning TAURI_SIGNING_PRIVATE_KEY was present), treat signing as missing.
