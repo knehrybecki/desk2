@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
@@ -6,10 +6,12 @@ import { AUTOMATIONS_RUN_EVENT, type BotRun } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
 import { useOnboardingStatus } from "@/state/onboarding";
+import { onboardingCoreAgents } from "@/lib/onboarding";
 import { startGreeting } from "@/lib/greeting";
 import { useT, usePrefs } from "@/state/prefs";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import type { MessageKey } from "@/i18n";
+import { AgentAvatar } from "@/components/AgentAvatar";
 import * as I from "@/components/icons";
 import { buildStartSnapshot, emptyStartInput, type StartSnapshot } from "./startModel";
 
@@ -60,6 +62,28 @@ export function NativeStartView() {
 }
 
 const emptySnapshot = buildStartSnapshot(emptyStartInput());
+
+function projectTone(state: string | null) {
+  if (state === "waiting") return { color: "var(--amber)", dot: "dot live-dot" };
+  if (state === "working") return { color: "var(--emerald)", dot: "dot live-dot" };
+  return { color: "var(--fg-muted)", dot: "dot" };
+}
+
+function quotaTone(value: number, agent: string): string {
+  if (value >= 90) return "var(--rose)";
+  if (value >= 70) return "var(--amber)";
+  if (agent === "codex") return "var(--accent)";
+  if (agent === "grok") return "var(--agent-grok)";
+  return "var(--emerald)";
+}
+
+function runTone(status?: string | null) {
+  if (status === "running") return { color: "var(--accent)", badge: "badge--accent", dot: "live-dot" };
+  if (status === "ok" || status === "completed") return { color: "var(--emerald)", badge: "badge--emerald", dot: "" };
+  if (status === "failed") return { color: "var(--rose)", badge: "badge--rose", dot: "" };
+  return { color: "var(--fg-subtle)", badge: "", dot: "" };
+}
+
 export function NativeStartContent({ onNewProject, ownerName, snapshot = emptySnapshot, loading = false, failed = false, refresh, openProject }: {
   onNewProject: () => void; ownerName?: string; snapshot?: StartSnapshot; loading?: boolean; failed?: boolean; refresh?: () => void; openProject?: (path: string) => void;
 }) {
@@ -67,47 +91,254 @@ export function NativeStartContent({ onNewProject, ownerName, snapshot = emptySn
   const { lang } = usePrefs();
   const navigate = useNavigate();
   const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
-  const date = (ms: number) => new Date(ms).toLocaleString(lang === "pl" ? "pl-PL" : "en-GB", { dateStyle: "short", timeStyle: "short" });
+  const locale = lang === "pl" ? "pl-PL" : "en-GB";
+  const formatTime = (ms: number) => new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  const formatDate = (ms: number) => new Date(ms).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
   const status = (value: string | null) => {
-    const keys: Record<string, MessageKey> = { waiting: "start.st.waiting", working: "start.st.working", idle: "start.st.idle",
+    const keys: Record<string, MessageKey> = {
+      waiting: "start.st.waiting", working: "start.st.working", idle: "start.st.idle",
       exited: "data.noState", todo: "data.status.todo", running: "data.status.running", ok: "data.status.ok",
-      completed: "data.status.ok", failed: "data.status.failed", skipped: "data.status.skipped" };
+      completed: "data.status.ok", failed: "data.status.failed", skipped: "data.status.skipped",
+    };
     return value ? (keys[value] ? t(keys[value]) : value) : t("data.noState");
   };
-  const card = (heading: MessageKey, empty: MessageKey, screen: Screen, size: string, count: number, children: ReactNode) =>
-    <section className={size + " surface card panel stack"}>
-      <div className="between"><h2 className="subheading">{t(heading)}{count > 0 && <span className="badge">{count}</span>}</h2><button type="button" className="jump" onClick={() => go(screen)}>{t("common.show")} →</button></div>
-      {count ? children : <p className="body muted">{t(empty)}</p>}
-    </section>;
-  return <div className="scr stage-bg desk-start"><div className="page">
-    <header className="page-head">
-      <div><h1 className="display hero-title">{startGreeting(t, ownerName)}</h1><p className="body muted">{snapshot.projects.length || snapshot.totalSessions ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions }) : t("native.summary")}</p></div>
-      <div className="row wrap">
-        <button type="button" className="btn-ghost" onClick={onNewProject}><I.IconPlus width={15} height={15} />{t("start.newProject")}</button>
-        <button type="button" className="btn-ghost" onClick={() => go("rozmowa")}><I.IconChat width={15} height={15} />{t("start.chat")}</button>
-        <button type="button" className="btn-ghost" onClick={() => go("workflow")}><I.IconWorkflowSmall width={15} height={15} />{t("start.runWorkflow")}</button>
+
+  const { primary: coreFleet } = onboardingCoreAgents(snapshot.fleet);
+  const fleetTiles = [...(coreFleet.length ? coreFleet : snapshot.fleet)]
+    .filter(a => a.id !== "shell")
+    .sort((a, b) => Number(b.installed) - Number(a.installed) || b.sessions - a.sessions)
+    .slice(0, 4);
+  const leadApproval = snapshot.approvals[0];
+
+  return (
+    <div className="scr stage-bg desk-start">
+      <div className="page">
+        <header className="page-head">
+          <div>
+            <h1 className="display hero-title">{startGreeting(t, ownerName)}</h1>
+            <p className="body muted" aria-live="polite">
+              {snapshot.projects.length || snapshot.totalSessions
+                ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions })
+                : t("native.summary")}
+            </p>
+          </div>
+          <div className="row wrap">
+            <button type="button" className="btn-ghost" style={{ background: "var(--elevated-2)" }} onClick={onNewProject}>
+              <I.IconPlus width={15} height={15} />{t("start.newProject")}
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => go("rozmowa")}>
+              <I.IconChat width={15} height={15} />{t("start.chat")}
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => go("workflow")}>
+              <I.IconWorkflowSmall width={15} height={15} />{t("start.runWorkflow")}
+            </button>
+          </div>
+        </header>
+
+        {loading && <p role="status" className="body muted">{t("data.loading")}</p>}
+        {failed && <div role="alert" className="row wrap"><p>{t("data.failed")}</p><button type="button" className="btn-ghost btn-sm" onClick={refresh}>{t("data.retry")}</button></div>}
+
+        <div className="home-grid stagger">
+          <section className={leadApproval ? "card approval live-border amber-glow is-amber" : "card surface panel approval approval--empty"}>
+            {leadApproval ? (
+              <>
+                <div className="stack" style={{ gap: 14 }}>
+                  <div className="row wrap" style={{ gap: 12 }}>
+                    <span className="overline row" style={{ color: "var(--amber)" }}>
+                      <span className="dot dot--lg live-dot" style={{ background: "var(--amber)" }} />
+                      {t("start.waitingLabel")}
+                    </span>
+                    <span className="badge badge--amber">{snapshot.approvals.length}</span>
+                  </div>
+                  <div className="stack" style={{ gap: 6 }}>
+                    <h2 className="heading">{leadApproval.title}</h2>
+                    <p className="body">{leadApproval.summary}</p>
+                    <p className="caption mono muted">{leadApproval.agent} · {leadApproval.sessionSlug}</p>
+                  </div>
+                  <div className="row wrap">
+                    <button type="button" className="btn-primary" onClick={() => go("automaty")}>{t("common.show")} →</button>
+                    <button type="button" className="btn-ghost" onClick={() => go("sesje")}>{t("start.allSessions")}</button>
+                  </div>
+                </div>
+                <div className="handoff">
+                  <div className="person lead">
+                    <AgentAvatar id={leadApproval.agent || "claude"} size="lg" waitingForApproval />
+                    <strong>{leadApproval.agent}</strong>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="between">
+                <div className="row" style={{ gap: 10 }}>
+                  <span className="dot dot--emerald" aria-hidden="true" />
+                  <h2 className="subheading">{t("start.waitingLabel")}</h2>
+                  <span className="body muted">{t("native.approval")}</span>
+                </div>
+                <button type="button" className="jump" onClick={() => go("automaty")}>{t("common.show")} <span aria-hidden="true">→</span></button>
+              </div>
+            )}
+          </section>
+
+          <section className="wide surface card stack panel">
+            <div className="between">
+              <h2 className="subheading">{t("start.live")}{snapshot.projects.length > 0 && <span className="badge">{snapshot.projects.length}</span>}</h2>
+              <button type="button" className="jump" onClick={() => go("sesje")}>{t("start.allSessions")} <span aria-hidden="true">→</span></button>
+            </div>
+            {snapshot.projects.length ? (
+              <div className="list stagger">
+                {snapshot.projects.slice(0, 6).map(p => {
+                  const tone = projectTone(p.state);
+                  return (
+                    <button key={p.path} type="button" className="project project--real" onClick={() => openProject ? openProject(p.path) : go("sesje")} title={p.path}>
+                      <span>
+                        <span className="ui-strong">{p.name}</span>
+                        <span className="branch-line mono-caption muted"><I.IconBranch width={12} height={12} />{p.branch || "—"}</span>
+                      </span>
+                      <span className="mono-caption muted fact truncate">{p.detail || t("data.sessions", { n: p.sessions })}</span>
+                      <span className="state" style={{ color: tone.color }}>
+                        <span className={tone.dot} style={{ background: tone.color }} />{status(p.state)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="body muted">{t("native.projects")}</p>
+            )}
+          </section>
+
+          <section className="narrow surface card stack panel limits lift">
+            <div className="between">
+              <h2 className="subheading">{t("start.limits")}{snapshot.quotas.length > 0 && <span className="badge">{snapshot.quotas.length}</span>}</h2>
+              <button type="button" className="jump" onClick={() => go("konta")}>{t("start.manageAccounts")} <span aria-hidden="true">→</span></button>
+            </div>
+            {snapshot.quotas.length ? (
+              <div className="gauge-grid stagger">
+                {snapshot.quotas.slice(0, 4).map(q => {
+                  const pct = Math.max(0, Math.min(100, q.value));
+                  const color = quotaTone(pct, q.agent);
+                  const resetLabel = q.resetsAt > 0 ? formatDate(q.resetsAt * 1000) : q.label;
+                  return (
+                    <button key={q.id} type="button" className="gauge" onClick={() => go("konta")} title={`${q.name} · ${q.label}`}>
+                      <span className="ring">
+                        <svg viewBox="0 0 60 60" aria-hidden="true">
+                          <circle className="track" cx="30" cy="30" r="24" />
+                          <circle className="value" cx="30" cy="30" r="24" style={{ stroke: color, strokeDashoffset: (150.8 * (1 - pct / 100)).toFixed(2) }} />
+                        </svg>
+                        <span style={{ color }}>{Math.round(pct)}%</span>
+                      </span>
+                      <span className="stack">
+                        <span className="row ui-strong"><AgentAvatar id={q.agent} size="xs" />{q.name}</span>
+                        <span className="row muted mono-caption"><I.IconRefresh width={12} height={12} />{resetLabel}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="body muted">{t("native.quotas")}</p>
+            )}
+          </section>
+
+          <section className="wide surface card panel stack">
+            <div className="between">
+              <h2 className="subheading">{t("start.tasks")}{snapshot.tasks.length > 0 && <span className="badge">{snapshot.tasks.length}</span>}</h2>
+              <button type="button" className="jump" onClick={() => go("sesje")}>{t("common.show")} <span aria-hidden="true">→</span></button>
+            </div>
+            {snapshot.tasks.length ? (
+              <div className="list stagger">
+                {snapshot.tasks.slice(0, 6).map(task => (
+                  <div key={task.id} className="task">
+                    <span className="badge badge--square mono">{task.createdBy || "MCP"}</span>
+                    <span className="truncate">{task.title}</span>
+                    <button type="button" className="btn-ghost btn-sm" onClick={() => openProject ? openProject(task.projectPath) : go("sesje")}>
+                      <I.IconWorktree width={13} height={13} />{status(task.status)}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="body muted">{t("native.tasks")}</p>
+            )}
+          </section>
+
+          <section className="narrow surface card panel stack">
+            <div className="between">
+              <h2 className="subheading">{t("start.automations")}{snapshot.bots.length > 0 && <span className="badge">{snapshot.bots.length}</span>}</h2>
+              <button type="button" className="jump" onClick={() => go("automaty")}>{t("start.allAutomations")} <span aria-hidden="true">→</span></button>
+            </div>
+            {snapshot.bots.length ? (
+              <div className="timeline stagger">
+                {snapshot.bots.slice(0, 5).map(bot => {
+                  const run = snapshot.runs.find(r => r.botId === bot.id);
+                  const tone = runTone(run?.status);
+                  const stateText = bot.paused ? t("data.paused") : run ? status(run.status) : t("data.enabled");
+                  return (
+                    <div key={bot.id}>
+                      <span className={`tl-dot ${tone.dot}`} aria-hidden="true" style={{ background: tone.color }} />
+                      <span className="mono-caption muted">{run ? formatTime(run.startedMs) : "—"}</span>
+                      <span className="grow truncate">{bot.name}</span>
+                      <span className={`badge ${tone.badge}`}>{stateText}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="body muted">{t("native.automations")}</p>
+            )}
+          </section>
+
+          <section className="wide surface card panel stack">
+            <div className="between">
+              <h2 className="subheading">{t("start.fleet")}</h2>
+              <button type="button" className="jump" onClick={() => go("opcje")}>{t("common.show")} <span aria-hidden="true">→</span></button>
+            </div>
+            {fleetTiles.length ? (
+              <div className="fleet stagger">
+                {fleetTiles.map(agent => (
+                  <button key={agent.id} type="button" className="member tile lift" onClick={() => go("konta")}>
+                    <AgentAvatar id={agent.id} size="md" live={agent.sessions > 0} />
+                    <span className="ui-strong truncate">{agent.name || agent.id}</span>
+                    <span className={agent.installed ? "caption t-emerald" : "caption muted"}>
+                      {agent.sessions > 0 ? t("data.sessions", { n: agent.sessions }) : t(agent.installed ? "data.installed" : "data.notInstalled")}
+                    </span>
+                  </button>
+                ))}
+                <button type="button" className="member tile lift" onClick={() => go("skille")}>
+                  <span className="skill-icon"><I.IconLayers width={24} height={24} /></span>
+                  <span className="ui-strong">{t("start.skills")}</span>
+                  <span className="caption muted">{t("start.skillsSub")}</span>
+                </button>
+              </div>
+            ) : (
+              <p className="body muted">{t("native.fleet")}</p>
+            )}
+          </section>
+
+          <section className="narrow surface card panel stack">
+            <div className="between">
+              <h2 className="subheading">{t("start.threads")}{snapshot.conversations.length > 0 && <span className="badge">{snapshot.conversations.length}</span>}</h2>
+              <button type="button" className="jump" onClick={() => go("rozmowa")}>{t("common.show")} <span aria-hidden="true">→</span></button>
+            </div>
+            {snapshot.conversations.length ? (
+              <div className="list stagger">
+                {snapshot.conversations.slice(0, 5).map(c => (
+                  <button key={c.path + c.id} type="button" className="row thread" onClick={() => openProject ? openProject(c.path) : go("rozmowa")}>
+                    <AgentAvatar id="claude" size="sm" />
+                    <span className="grow">
+                      <span className="ui-strong truncate">{c.title || c.prompt}</span>
+                      <span className="caption muted mono">{c.project}</span>
+                    </span>
+                    <span className="mono-caption muted">{formatTime(c.modifiedMs)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="body muted">{t("native.threads")}</p>
+            )}
+          </section>
+        </div>
       </div>
-    </header>
-    {loading && <p role="status" className="body muted">{t("data.loading")}</p>}
-    {failed && <div role="alert" className="row wrap"><p>{t("data.failed")}</p><button className="btn-ghost" onClick={refresh}>{t("data.retry")}</button></div>}
-    <div className="home-grid stagger">
-      {card("start.waitingLabel", "native.approval", "automaty", "approval", snapshot.approvals.length,
-        <div className="stack">{snapshot.approvals.slice(0, 5).map(a => <div key={a.id} className="between"><div><strong>{a.title}</strong><p className="body muted">{a.agent} · {a.sessionSlug}</p><p>{a.summary}</p></div><button className="jump" onClick={() => go("automaty")}>{t("common.show")} →</button></div>)}</div>)}
-      {card("start.live", "native.projects", "sesje", "wide", snapshot.projects.length,
-        <div className="stack">{snapshot.projects.slice(0, 8).map(p => <button key={p.path} type="button" className="btn-ghost between" onClick={() => openProject ? openProject(p.path) : go("sesje")}><div className="stack"><strong>{p.name}</strong><span className="caption muted">{p.branch} · {t("data.sessions", { n: p.sessions })}</span>{p.detail && <span className="caption truncate">{p.detail}</span>}</div><span className="badge">{status(p.state)}</span></button>)}</div>)}
-      {card("start.limits", "native.quotas", "konta", "narrow", snapshot.quotas.length,
-        <div className="stack">{snapshot.quotas.map(q => <div key={q.id}><div className="between"><strong>{q.name} · {q.label}</strong><span>{q.value}%</span></div><progress max={100} value={Math.max(0, Math.min(100, q.value))} aria-label={q.name + " " + q.label} /><p className="caption muted">{t("data.reset", { date: date(q.resetsAt * 1000) })}</p></div>)}</div>)}
-      {card("start.tasks", "native.tasks", "sesje", "wide", snapshot.tasks.length,
-        <div className="stack">{snapshot.tasks.slice(0, 8).map(task => <button type="button" key={task.id} className="btn-ghost between" onClick={() => openProject?.(task.projectPath)}><span>{task.title}</span><span className="badge">{status(task.status)}</span></button>)}</div>)}
-      {card("start.automations", "native.automations", "automaty", "narrow", snapshot.bots.length,
-        <div className="stack">{snapshot.bots.slice(0, 8).map(bot => {
-          const run = snapshot.runs.find(r => r.botId === bot.id);
-          return <div key={bot.id}><div className="between"><strong>{bot.name}</strong><span className="caption">{t(bot.paused ? "data.paused" : "data.enabled")}</span></div><p className="caption muted">{run ? date(run.startedMs) + " · " + status(run.status) : t("data.noRuns")}</p>{run?.summary && <p className="caption truncate">{run.summary}</p>}</div>;
-        })}</div>)}
-      {card("start.fleet", "native.fleet", "opcje", "wide", snapshot.fleet.length,
-        <div className="stack">{snapshot.fleet.map(agent => <div key={agent.id} className="between"><strong>{agent.id}</strong><span>{t(agent.installed ? "data.installed" : "data.notInstalled")} · {t("data.sessions", { n: agent.sessions })}</span></div>)}</div>)}
-      {card("start.threads", "native.threads", "rozmowa", "narrow", snapshot.conversations.length,
-        <div className="stack">{snapshot.conversations.slice(0, 6).map(c => <button key={c.path + c.id} className="btn-ghost stack" onClick={() => openProject ? openProject(c.path) : go("sesje")}><strong className="truncate">{c.title || c.prompt}</strong><span className="caption muted">{c.project} · {date(c.modifiedMs)}</span></button>)}</div>)}
     </div>
-  </div></div>;
+  );
 }

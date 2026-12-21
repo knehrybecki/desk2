@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { onboardingProgress, shouldShowOnboarding, claimFirstRun, emptyOnboarding, onboardingAgentOptions, type OnboardingSnapshot } from "./onboarding";
+import { onboardingProgress, shouldShowOnboarding, claimFirstRun, emptyOnboarding, onboardingAgentOptions, onboardingCoreAgents, type OnboardingSnapshot } from "./onboarding";
 
 const snapshot = (): OnboardingSnapshot => ({
   state: emptyOnboarding(), systemName: null, projectExists: false,
@@ -15,16 +15,22 @@ describe("real first-run progress", () => {
     expect(onboardingAgentOptions(agents, "unknown")).toEqual(agents);
     expect(agents[0].id).toBe("claude");
   });
+  it("filters onboarding tiles to core everyday agents while counting extra catalog entries", () => {
+    const agents = ["aider", "codex", "claude", "devin", "amp", "shell"].map(id => ({ id, name: id, command: id, installed: true, installable: false, builtin: true, acp: false, installHint: "" }));
+    const { primary, extraCount } = onboardingCoreAgents(agents);
+    expect(primary.map(a => a.id)).toEqual(["claude", "codex", "shell"]);
+    expect(extraCount).toBe(3);
+    expect(onboardingCoreAgents(agents, "aider").primary.map(a => a.id)).toEqual(["claude", "codex", "shell", "aider"]);
+  });
   it("does not infer completed steps from demo fixtures or defaults", () => {
     expect(onboardingProgress(snapshot()).done).toBe(0);
     expect(shouldShowOnboarding(snapshot().state)).toBe(true);
     expect(shouldShowOnboarding(null)).toBe(false);
   });
-  it("checks the saved project and agent against current real detection", () => {
+  it("checks the saved agent against current real detection without requiring a first project", () => {
     const data = snapshot();
     data.state.ownerName = "Zofia";
     data.state.agent = "claude";
-    data.state.projectPath = "/test/project";
     data.state.permissionsReviewed = true;
     data.state.voiceEnabled = false;
     data.state.gesturesEnabled = false;
@@ -32,11 +38,8 @@ describe("real first-run progress", () => {
     data.state.phone = "skipped";
     data.state.legacy = "skipped";
     expect(onboardingProgress(data).done).toBe(6);
-    data.projectExists = true;
     data.agents = [{ id: "claude", name: "Claude Code", command: "claude", installed: true, installable: false, builtin: true, acp: false, installHint: "" }];
-    expect(onboardingProgress(data)).toMatchObject({ done: 8, complete: true });
-    data.projectExists = false;
-    expect(onboardingProgress(data).complete).toBe(false);
+    expect(onboardingProgress(data)).toMatchObject({ done: 7, complete: true });
   });
   it("requires paired device proof, never a displayed QR", () => {
     const data = snapshot();

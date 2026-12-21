@@ -16,7 +16,8 @@
 
 .accounts-with-api { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .accounts-api-content { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); }
-.accounts-api-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; background: var(--canvas); color: var(--fg); border-bottom: 1px solid var(--hairline); }
-.accounts-api-tabs button { padding: 8px 12px; border-radius: 6px; border: 1px solid var(--hairline); }
-.accounts-api-tabs button[aria-pressed=true] { color: var(--accent); background: var(--elevated); }
-.accounts-with-api > .scr { height: auto; }
+.accounts-api-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 32px 0; background: var(--canvas); color: var(--fg); border-bottom: 1px solid var(--hairline); }
+.accounts-api-tabs button { padding: 8px 12px; color: var(--fg-muted); border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 12px; font-weight: 500; transition: color 0.14s ease, border-color 0.14s ease; }
+.accounts-api-tabs button:hover { color: var(--fg); }
+.accounts-api-tabs button[aria-pressed=true] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+.accounts-with-api > .scr { flex: 1; min-height: 0; height: auto; }

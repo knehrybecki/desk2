@@ -1,4 +1,4 @@
-//! Passive permission probes. Opening the wizard never requests consent or starts capture.
+//! macOS permission probes and explicit native permission requests for onboarding.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -21,11 +21,123 @@ pub fn pane(permission: Permission) -> &'static str {
     }
 }
 
+#[cfg(all(target_os = "macos", not(test)))]
+fn open_pane(permission: Permission) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg(pane(permission))
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(tr!("Nie można otworzyć Ustawień systemowych.", "Cannot open System Settings.").into())
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "voice", not(test)))]
+fn request_av_media(media_type: Option<&objc2_av_foundation::AVMediaType>) -> Option<bool> {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_av_foundation::AVCaptureDevice;
+    use std::{sync::mpsc, time::Duration};
+
+    let media = media_type?;
+    // 0 = NotDetermined, 1 = Restricted, 2 = Denied, 3 = Authorized
+    let current = unsafe { AVCaptureDevice::authorizationStatusForMediaType(media).0 };
+    if current == 3 {
+        return Some(true);
+    }
+    if current != 0 {
+        return Some(false);
+    }
+    let (tx, rx) = mpsc::channel();
+    let callback = RcBlock::new(move |granted: Bool| {
+        let _ = tx.send(granted.as_bool());
+    });
+    // SAFETY: `media` is an AVFoundation media constant and `callback` owns `tx`.
+    unsafe {
+        AVCaptureDevice::requestAccessForMediaType_completionHandler(media, &callback);
+    }
+    Some(rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false))
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn request_accessibility() -> bool {
+    use core_foundation::{
+        base::TCFType,
+        boolean::CFBoolean,
+        dictionary::{CFDictionary, CFDictionaryRef},
+        string::{CFString, CFStringRef},
+    };
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        static kAXTrustedCheckOptionPrompt: CFStringRef;
+        fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> bool;
+    }
+    unsafe {
+        let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
+        let dict = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
+        AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef())
+    }
+}
+
+/// Triggers the native macOS permission prompt directly when possible, and falls
+/// back to the matching System Settings privacy pane if macOS already denied it
+/// or requires a manual toggle.
 pub fn open(permission: Permission) -> Result<(), String> {
     #[cfg(all(target_os = "macos", not(test)))]
     {
-        let status = std::process::Command::new("/usr/bin/open").arg(pane(permission)).status().map_err(|e| e.to_string())?;
-        return if status.success() { Ok(()) } else { Err(tr!("Nie można otworzyć Ustawień systemowych.", "Cannot open System Settings.").into()) };
+        match permission {
+            Permission::Microphone => {
+                #[cfg(feature = "voice")]
+                {
+                    let audio = unsafe { objc2_av_foundation::AVMediaTypeAudio };
+                    if request_av_media(audio) == Some(true) {
+                        return Ok(());
+                    }
+                    // If the user just saw the native prompt and declined (or it was already denied),
+                    // open System Settings only when it was already denied/restricted beforehand.
+                    let after = audio
+                        .map(|t| media_status(unsafe { objc2_av_foundation::AVCaptureDevice::authorizationStatusForMediaType(t).0 }))
+                        .unwrap_or(Status::Unknown);
+                    if after == Status::Granted {
+                        return Ok(());
+                    }
+                }
+                return open_pane(permission);
+            }
+            Permission::Camera => {
+                #[cfg(feature = "voice")]
+                {
+                    let video = unsafe { objc2_av_foundation::AVMediaTypeVideo };
+                    if request_av_media(video) == Some(true) {
+                        return Ok(());
+                    }
+                    let after = video
+                        .map(|t| media_status(unsafe { objc2_av_foundation::AVCaptureDevice::authorizationStatusForMediaType(t).0 }))
+                        .unwrap_or(Status::Unknown);
+                    if after == Status::Granted {
+                        return Ok(());
+                    }
+                }
+                return open_pane(permission);
+            }
+            Permission::Screen => {
+                if objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+                    return Ok(());
+                }
+                if objc2_core_graphics::CGRequestScreenCaptureAccess() {
+                    return Ok(());
+                }
+                return open_pane(permission);
+            }
+            Permission::Accessibility => {
+                if request_accessibility() {
+                    return Ok(());
+                }
+                return Ok(());
+            }
+        }
     }
     #[cfg(any(not(target_os = "macos"), test))]
     { let _ = permission; Err(tr!("Ta akcja jest dostępna w aplikacji na macOS.", "This action is available in the macOS app.").into()) }
@@ -43,7 +155,7 @@ pub fn statuses() -> Statuses {
         #[cfg(feature = "voice")]
         let (microphone, camera) = unsafe {
             use objc2_av_foundation::{AVCaptureDevice, AVMediaTypeAudio, AVMediaTypeVideo};
-            // These are preflight reads, not requestAccess, so no prompt or device is opened.
+            // Passive preflight reads only; prompts happen via `open`.
             (AVMediaTypeAudio.map(|t| media_status(AVCaptureDevice::authorizationStatusForMediaType(t).0)).unwrap_or(Status::Unknown),
              AVMediaTypeVideo.map(|t| media_status(AVCaptureDevice::authorizationStatusForMediaType(t).0)).unwrap_or(Status::Unknown))
         };

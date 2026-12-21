@@ -416,7 +416,7 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 
 /* screens: alone they fill the frame; inside the app they fill the main area */
 .scr { height: 100vh; }
-.app .scr, .dropdown-win .scr { height: auto; flex: 1; min-height: 0; }
+.app .scr, .app2 .scr, .dropdown-win .scr { height: auto; flex: 1; min-height: 0; }
 .main :has(.scr) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .dropdown-win { z-index: 5; background: var(--canvas); color: var(--fg); font-family: var(--font-sans); font-size: 12px; line-height: 16px; }
 :where(.dropdown-win) :where(button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }

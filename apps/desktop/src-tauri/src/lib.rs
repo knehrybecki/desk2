@@ -197,9 +197,11 @@ fn onboarding_import_legacy(app: State<App>, lock: State<lock::Lock>) -> Result<
 }
 
 #[tauri::command]
-fn onboarding_open_permission(lock: State<lock::Lock>, permission: onboarding::permissions::Permission) -> Result<(), String> {
+async fn onboarding_open_permission(lock: State<'_, lock::Lock>, permission: onboarding::permissions::Permission) -> Result<(), String> {
     if lock.is_locked() { return Err("Desk is locked".into()); }
-    onboarding::permissions::open(permission)
+    tauri::async_runtime::spawn_blocking(move || onboarding::permissions::open(permission))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Phone approvals for tmux Claude sessions. The PermissionRequest hook (see

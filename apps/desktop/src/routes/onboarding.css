@@ -41,9 +41,63 @@
 .onboard-permission > div > strong { display: block; }
 .onboard-permission > div > span { margin-top: 6px; }
 .onboard-permission p { margin-top: 6px; }
-.onboard-agent { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--hairline); padding: 12px 0; }
-.onboard-agent label { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.onboard-agent[data-installed="false"] .onboard-agent-name { color: var(--fg-muted); }
+.onboard-agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.onboard-agent-tile {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--elevated);
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+  overflow: hidden;
+}
+.onboard-agent-tile[data-installed="true"]:hover {
+  border-color: var(--hairline-strong);
+  background: var(--elevated-2);
+}
+.onboard-agent-tile[data-selected="true"] {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, var(--elevated-2));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 35%, transparent);
+}
+.onboard-agent-tile[data-installed="false"] { opacity: 0.72; }
+.onboard-agent-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.onboard-agent-btn:disabled { cursor: default; }
+.onboard-agent-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.onboard-agent-name { font-size: 14px; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.onboard-agent-tile[data-installed="false"] .onboard-agent-name { color: var(--fg-muted); }
+.onboard-agent-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--hairline-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--accent);
+}
+.onboard-agent-tile[data-selected="true"] .onboard-agent-check {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 20%, transparent);
+}
+.onboard-agent-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.onboard-agent-cmd { font-size: 11px; opacity: 0.75; }
+.onboard-agent-install { margin: 0 12px 12px; align-self: flex-start; }
 .onboard-account { display: grid; gap: 6px; }
 .onboard-account-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .onboard-account code, .onboard-path { overflow-wrap: anywhere; }
@@ -61,6 +115,7 @@
   .onboard-steps .nav-btn { flex-shrink: 0; }
   .onboard-steps > p { display: none; }
   .onboard-card { padding: 18px; }
-  .onboard-permission, .onboard-agent { gap: 12px; flex-wrap: wrap; }
+  .onboard-permission { gap: 12px; flex-wrap: wrap; }
+  .onboard-agent-grid { grid-template-columns: minmax(0, 1fr); }
   .onboard-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

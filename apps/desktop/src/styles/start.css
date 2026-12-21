@@ -16,7 +16,9 @@
 .desk-start .wide{grid-column:span 7}
 .desk-start .narrow{grid-column:span 5}
 .desk-start .panel{min-width:0;padding:19px 21px;gap:14px}
+.desk-start .subheading{display:inline-flex;align-items:center;gap:8px}
 .desk-start .approval{grid-column:1/-1;display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 30%;gap:16px;padding:23px 26px}
+.desk-start .approval--empty{grid-template-columns:minmax(0,1fr);padding:16px 21px}
 .desk-start .approval[data-approved="true"]{background:linear-gradient(120deg,var(--diff-add-bg),var(--elevated));border:1px solid color-mix(in oklab,var(--emerald) 36%,transparent)}
 .desk-start .approval .overline{font-size:11px;letter-spacing:.08em}
 .desk-start .approval .heading{font-size:21px;line-height:28px;letter-spacing:-.03em}
@@ -31,6 +33,7 @@
 .desk-start .paths path{vector-effect:non-scaling-stroke}
 .desk-start .handoff .targets{gap:34px}
 .desk-start .project{display:grid;grid-template-columns:minmax(155px,1fr) minmax(90px,1.35fr) minmax(56px,.52fr) 80px;gap:14px;align-items:center;text-align:left;padding:9px 0}
+.desk-start .project--real{grid-template-columns:minmax(160px,1fr) minmax(90px,1.5fr) auto}
 .desk-start .project + .project,.desk-start .thread + .thread{border-top:1px solid var(--hairline)}
 .desk-start .project:hover .ui-strong,.desk-start .thread:hover .ui-strong{color:var(--accent)}
 .desk-start .branch-line{display:flex;align-items:center;gap:5px;margin-top:3px}
@@ -39,7 +42,7 @@
 .desk-start .state{display:flex;gap:7px;align-items:center;font-size:11px;justify-self:end}
 .desk-start .limits{background:var(--elevated);border:1px solid var(--hairline);text-align:left}
 .desk-start .gauge-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1}
-.desk-start .gauge{display:flex;align-items:center;gap:13px;padding:12px 0}
+.desk-start .gauge{display:flex;align-items:center;gap:13px;padding:12px 0;text-align:left}
 .desk-start .gauge:nth-child(even){padding-left:18px;border-left:1px solid var(--hairline)}
 .desk-start .gauge:nth-child(n+3){border-top:1px solid var(--hairline)}
 .desk-start .ring,.desk-start .ring svg{width:66px;height:66px;flex:none}

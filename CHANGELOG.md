@@ -12,7 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android CI and release workflows now cache the `apps/mobile/native/desk-iroh` Rust workspace and reuse the cached `cargo-ndk` binary.
 
 ### Fixed
-- First-run onboarding: centered step numbers inside their circular indicators, aligned step labels, constrained the header width, and added emerald/neutral/status badges for installed agents, accounts, and permissions.
+- Start screen (native): restored full mockup layout and styling (circular SVG quota rings, `.project` rows with branch and live status dots, `.task` rows, automation `.timeline`, 5-tile `.fleet` agent avatar cards, and `.thread` rows) instead of unstyled buttons and `<progress>` bars.
+- App shell & Accounts: fixed `.app2 .scr` height sizing so screens don't clip behind the bottom status bar and aligned the Accounts CLI/API tab bar with the mockup's `.tabs` style.
+- First-run onboarding: redesigned agent selection as a tile grid limited to core everyday agents (with expandable catalog), removed the unnecessary first-project step, added direct native macOS permission prompts (microphone, camera, screen recording, accessibility), centered step numbers inside circular indicators, and added colored status badges.
 - Release workflow now passes the supported `includeUpdaterJson` input to `tauri-apps/tauri-action` instead of the ignored `uploadUpdaterJson` and `uploadUpdaterSignatures` inputs.
 
 ## [2.0.0-alpha.2] - 2026-12-21

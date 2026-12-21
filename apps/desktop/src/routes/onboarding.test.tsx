@@ -27,43 +27,47 @@ describe("first-run view and real rail progress", () => {
     expect(html).toContain("onboarding-name");
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|fixture-pairing/);
   });
-  it("the rail has real 0/8, not the fixed preview 3/8", () => {
+  it("the rail has real 0/7, not the fixed preview 3/8", () => {
     const html = rail(fresh());
-    expect(html).toContain("0/8");
+    expect(html).toContain("0/7");
     expect(html).not.toContain("3/8");
   });
   it("hides the ring only when all real choices are complete", () => {
     const data = fresh();
-    data.projectExists = true;
-    data.state = { shown: true, ownerName: "Zofia", agent: "claude", projectPath: "/test/project", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian", phone: "skipped", legacy: "skipped" };
+    data.state = { shown: true, ownerName: "Zofia", agent: "claude", projectPath: "", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian", phone: "skipped", legacy: "skipped" };
     expect(rail(data)).not.toContain("ring-mini");
-    data.projectExists = false;
-    expect(rail(data)).toContain("7/8");
+    data.state.permissionsReviewed = false;
+    expect(rail(data)).toContain("6/7");
   });
-  it("renders real agent detection and account hints without claiming a valid provider session", () => {
+  it("renders core agents as tiles with status badges and hides extra catalog entries by default", () => {
     const data = fresh();
     data.state.ownerName = "Zofia";
-    data.agents.push({ id: "aider", name: "Aider", command: "aider", installed: false, installable: true, builtin: true, acp: false, installHint: "" });
+    data.agents.push(
+      { id: "cursor", name: "Cursor", command: "cursor-agent", installed: false, installable: true, builtin: true, acp: false, installHint: "" },
+      { id: "devin", name: "Devin", command: "devin", installed: false, installable: false, builtin: false, acp: false, installHint: "" },
+    );
     const html = render(data);
-    expect(html).toContain('role="radiogroup"');
+    expect(html).toContain('class="onboard-agent-grid"');
     expect(html).toContain('class="badge badge--emerald"');
     expect(html).toContain('data-installed="true"');
     expect(html).toContain('data-installed="false"');
+    expect(html).not.toContain("Devin");
+    expect(html).toContain("(+1)");
     expect(html).not.toContain("fixture");
   });
-  it("missing OS permissions are displayed, not a checked box pretending consent", () => {
+  it("missing OS permissions are displayed with direct request actions, not a checked box pretending consent", () => {
     const data = fresh();
-    data.state.ownerName = "Zofia"; data.state.agent = "claude"; data.state.projectPath = "/test/project"; data.projectExists = true;
+    data.state.ownerName = "Zofia"; data.state.agent = "claude";
     const html = render(data);
     expect(html.match(/class="onboard-permission"/g)).toHaveLength(4);
     expect(html).toContain(onboardingEn["onboard.denied"]);
     expect(html).toContain(onboardingEn["onboard.notDetermined"]);
+    expect(html).toContain(onboardingEn["onboard.requestPermission"]);
     expect(html).not.toContain('type="checkbox"');
   });
   it("keeps capture choices off until explicitly confirmed and offers the current theme picker", () => {
     const data = fresh();
-    data.projectExists = true;
-    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", projectPath: "/test/project", permissionsReviewed: true };
+    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true };
     const features = render(data);
     expect(features.match(/role="switch"/g)).toHaveLength(2);
     expect(features.match(/aria-checked="false"/g)).toHaveLength(2);
@@ -73,15 +77,15 @@ describe("first-run view and real rail progress", () => {
     expect(theme).toContain('data-theme="obsidian"');
   });
   it("offers the shared resumable Reverb download only after voice is switched on", () => {
-    const data = fresh(); data.projectExists = true;
-    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", projectPath: "/test/project", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: null };
+    const data = fresh();
+    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: null };
     expect(render(data)).not.toContain("data-reverb-download");
     data.state.voiceEnabled = true;
     expect(render(data)).toContain("data-reverb-download");
   });
   it("offers real pairing only on action and an explicit skip, never a fictional QR", () => {
-    const data = fresh(); data.projectExists = true;
-    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", projectPath: "/test/project", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
+    const data = fresh();
+    data.state = { ...data.state, ownerName: "Zofia", agent: "claude", permissionsReviewed: true, voiceEnabled: false, gesturesEnabled: false, windowTheme: "obsidian" };
     const phone = render(data);
     expect(phone).toContain(onboardingEn["onboard.notPaired"]);
     expect(phone).toContain(onboardingEn["onboard.makeQr"]);

@@ -3,7 +3,8 @@ import { WINDOW_THEMES } from "./windowThemes";
 
 export const ONBOARDING_ROUTE = "/onboarding";
 export const ONBOARDING_QUERY = ["onboarding"] as const;
-export const ONBOARDING_STEPS = ["owner", "agents", "project", "permissions", "features", "theme", "phone", "legacy"] as const;
+export const ONBOARDING_STEPS = ["owner", "agents", "permissions", "features", "theme", "phone", "legacy"] as const;
+export const CORE_ONBOARDING_AGENTS = ["claude", "codex", "opencode", "gemini", "antigravity", "cursor", "shell"] as const;
 export type OnboardingStep = typeof ONBOARDING_STEPS[number];
 export type PermissionName = "microphone" | "camera" | "screen" | "accessibility";
 export type PermissionStatus = "granted" | "denied" | "restricted" | "notDetermined" | "unsupported" | "unknown";
@@ -53,13 +54,21 @@ export async function claimFirstRun(state: OnboardingSettings, persist: () => Pr
   return true;
 }
 
+/** Show only the primary everyday agents in the first-run grid, plus any previously selected agent. */
+export function onboardingCoreAgents<T extends Pick<AgentInfo, "id">>(agents: T[], selected?: string): { primary: T[]; extraCount: number } {
+  const rank = new Map<string, number>(CORE_ONBOARDING_AGENTS.map((id, i) => [id, i]));
+  const primary = agents
+    .filter(agent => rank.has(agent.id) || (Boolean(selected) && agent.id === selected))
+    .sort((a, b) => (rank.get(a.id) ?? 99) - (rank.get(b.id) ?? 99));
+  return { primary, extraCount: Math.max(0, agents.length - primary.length) };
+}
+
 /** Explicit opt-outs count as choices. A QR or an absent permission is never treated as consent. */
 export function onboardingProgress(snapshot: OnboardingSnapshot) {
   const { state: s } = snapshot;
   const done: Record<OnboardingStep, boolean> = {
     owner: Boolean(s.ownerName.trim()),
     agents: snapshot.agents.some(a => a.id === s.agent && a.installed),
-    project: Boolean(s.projectPath && snapshot.projectExists),
     permissions: s.permissionsReviewed,
     features: typeof s.voiceEnabled === "boolean" && typeof s.gesturesEnabled === "boolean",
     theme: WINDOW_THEMES.some(t => t.id === s.windowTheme),
