@@ -577,9 +577,12 @@ mod tests {
         let token = "cd".repeat(32);
         st.set_token("box", &token, "desk-serve 0.1.0").unwrap();
         assert_eq!(st.token("box").as_deref(), Some(token.as_str()));
-        use std::os::unix::fs::PermissionsExt;
-        for f in ["tokens.json", "hosts.json", "known_hosts"] {
-            assert_eq!(std::fs::metadata(d.path().join("serve").join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in ["tokens.json", "hosts.json", "known_hosts"] {
+                assert_eq!(std::fs::metadata(d.path().join("serve").join(f)).unwrap().permissions().mode() & 0o777, 0o600, "{f}");
+            }
         }
         // The host list, the UI view and Debug output never contain it.
         assert!(!std::fs::read_to_string(d.path().join("serve/hosts.json")).unwrap().contains(&token));

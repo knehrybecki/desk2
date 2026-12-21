@@ -415,7 +415,8 @@ fn unpack_zip(archive: File, dir: &Path, spec: BundleSpec, cancel: &AtomicBool) 
         let entry = archive.by_index(i).map_err(io::Error::other)?;
         let size = entry.size();
         count_bytes(&mut total, size)?;
-        let name = entry.name().to_owned();
+        // zip 9 returns the entry name as a Result (invalid UTF-8 is an error).
+        let name = entry.name().map_err(io::Error::other)?.into_owned();
         if name != spec.server && name != "LICENSE" && !library_name(&name) {
             continue;
         }
