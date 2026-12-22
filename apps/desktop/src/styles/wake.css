@@ -1,35 +1,8 @@
-.desk-wake-indicator {
-  position: fixed;
-  inset: auto 16px 38px auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-xl);
-  background: var(--elevated);
-  color: var(--fg);
-  box-shadow: var(--shadow-window);
-  z-index: 35;
-  max-width: calc(100vw - 32px);
+.desk-wake-chip[data-phase="listening"] svg {
+  color: var(--accent);
 }
-.desk-wake-indicator .btn-ghost {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: normal;
-  text-align: left;
-}
-.desk-wake-light {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--fg-muted);
-  flex: none;
-}
-.desk-wake-indicator[data-phase="listening"] .desk-wake-light {
-  background: var(--accent);
+.desk-wake-chip[data-phase="error"] {
+  color: var(--rose);
 }
 .desk-wake-controls {
   padding: 20px;

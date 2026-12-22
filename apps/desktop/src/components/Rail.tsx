@@ -137,6 +137,7 @@ export function Rail(p: RailProps) {
       key={id}
       type="button"
       className="dk"
+      data-screen={id}
       data-active={p.active === id}
       onClick={() => go(id)}
       aria-label={t(`nav.${id}` as MessageKey)}
@@ -259,6 +260,7 @@ export function Rail(p: RailProps) {
           type="button"
           className="dk"
           onClick={() => toggle("more")}
+          data-screen-more=""
           aria-haspopup="menu"
           aria-expanded={menu === "more"}
           aria-label={t("nav.more")}

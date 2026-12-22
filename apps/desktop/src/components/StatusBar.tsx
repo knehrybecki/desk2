@@ -6,6 +6,7 @@ import { cpuApi } from "@/lib/cpu";
 import { routingApi, statusSegments, type StatusSegment } from "@/lib/routing";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
+import { WakeChip } from "@/state/wake";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "./AgentAvatar";
 import { CpuChip } from "./CpuPanel";
@@ -63,7 +64,6 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     downloaded: status?.downloaded ?? null,
   }, tr);
   const heat = typeof celsius === "number" ? <CpuChip celsius={celsius} /> : null;
-  if (!parts.length && !heat) return null;
 
   const usageParts = parts.filter(p => p.id.startsWith("usage-"));
   const rightParts = parts.filter(p => !p.id.startsWith("usage-"));
@@ -108,7 +108,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
           </>
         )}
       </div>
-      <div className="statusbar-group">{rightParts.map(renderPart)}{heat}</div>
+      <div className="statusbar-group"><WakeChip />{rightParts.map(renderPart)}{heat}</div>
     </footer>
   );
 }

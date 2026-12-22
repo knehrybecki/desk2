@@ -1,140 +1,145 @@
-/* ── Compact Floating Bottom Live Voice Pill (never covers screen) ─────── */
-.live-voice-floating {
+/* ── A live conversation over the window: Zorza, Kula or Fala (livePaint.ts) ── */
+.live-stage {
   position: fixed;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
+  inset: 0;
   z-index: 120;
-  width: min(620px, calc(100vw - 32px));
+  pointer-events: none;
+  color: var(--fg);
+  animation: live-fade-in 260ms ease-out;
+}
+.live-stage-light {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* The words must be readable over a terminal; the rail and the bar at the bottom stay as they are. */
+.live-stage-veil {
+  position: absolute;
+  inset: auto 0 0 78px;
+  height: 300px;
+  background: linear-gradient(to top, var(--canvas) 18%, color-mix(in srgb, var(--canvas) 80%, transparent) 52%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 20%, #000 80%, transparent), linear-gradient(to top, transparent var(--statusbar-height), #000 88px);
+  mask-composite: intersect;
+}
+.live-stage[data-look="kula"] .live-stage-veil,
+.live-stage[data-look="fala"] .live-stage-veil {
+  height: 100%;
+  background: linear-gradient(to top, var(--canvas) 12%, color-mix(in srgb, var(--canvas) 84%, transparent) 44%, color-mix(in srgb, var(--canvas) 28%, transparent) 72%);
+}
+.live-stage-words {
+  position: absolute;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  width: min(800px, calc(100vw - 48px));
+  text-align: center;
+}
+.live-stage[data-look="kula"] .live-stage-words { bottom: 292px; }
+.live-stage[data-look="fala"] .live-stage-words { bottom: 204px; }
+.live-stage-status {
+  padding-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent);
+}
+.live-stage[data-mode="thinking"] .live-stage-status { color: var(--accent-2); }
+.live-stage[data-mode="speaking"] .live-stage-status { color: var(--emerald); }
+.live-stage[data-mode="muted"] .live-stage-status { color: var(--fg-muted); }
+.live-stage-caption {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-size: 25px;
+  line-height: 34px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.live-stage-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  filter: drop-shadow(0 0 10px #38bdf8);
+}
+.live-stage-cursor path {
+  fill: #38bdf8;
+  stroke: #fff;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.live-stage-side {
+  position: absolute;
+  right: 16px;
+  bottom: calc(var(--statusbar-height) + 12px);
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
-  pointer-events: none;
-  animation: live-fade-in 180ms ease-out;
+  width: min(420px, calc(100vw - 32px));
 }
-
-.live-voice-floating > * {
-  pointer-events: auto;
-}
-
-.live-voice-pill {
+.live-stage-side > * { pointer-events: auto; }
+.live-stage-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 18px;
+  gap: 6px;
+  padding: 5px 6px 5px 14px;
+  border-radius: 9999px;
   background: rgba(13, 17, 26, 0.92);
-  border: 1px solid rgba(56, 189, 248, 0.32);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 24px rgba(56, 189, 248, 0.14);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   color: #f4f7ff;
 }
-
-.live-voice-floating[data-mode="thinking"] .live-voice-pill {
-  border-color: rgba(168, 85, 247, 0.42);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 24px rgba(168, 85, 247, 0.18);
-}
-
-.live-voice-floating[data-mode="speaking"] .live-voice-pill {
-  border-color: rgba(52, 211, 153, 0.45);
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 24px rgba(52, 211, 153, 0.18);
-}
-
-.live-voice-floating[data-mode="muted"] .live-voice-pill {
-  border-color: rgba(148, 163, 184, 0.25);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
-}
-
-.live-pill-orb {
-  flex: none;
-  width: 30px;
-  height: 30px;
+.live-stage-end {
+  height: 32px;
+  padding: 0 14px;
   border-radius: 9999px;
-  background: radial-gradient(circle at 35% 32%, #e0f2fe, #38bdf8 48%, #6366f1 100%);
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
-  transition: transform 80ms ease-out;
+  background: #dc2626;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
 }
+.live-stage-end:hover { background: #b91c1c; }
 
-.live-voice-floating[data-mode="thinking"] .live-pill-orb {
-  background: radial-gradient(circle at 35% 32%, #f3e8ff, #a855f7 50%, #6366f1 100%);
-  box-shadow: 0 0 14px rgba(168, 85, 247, 0.55);
+/* ── Its look, in the settings ── */
+.live-look-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
 }
-
-.live-voice-floating[data-mode="speaking"] .live-pill-orb {
-  background: radial-gradient(circle at 35% 32%, #d1fae5, #34d399 50%, #0ea5e9 100%);
-  box-shadow: 0 0 16px rgba(52, 211, 153, 0.6);
-}
-
-.live-voice-floating[data-mode="muted"] .live-pill-orb {
-  background: radial-gradient(circle at 35% 32%, #cbd5e1, #64748b 65%, #334155 100%);
-  box-shadow: none;
-}
-
-.live-pill-info {
-  flex: 1 1 auto;
-  min-width: 0;
+.live-look {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  padding: 8px 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  background: var(--canvas);
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
 }
-
-.live-pill-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
+.live-look:hover { border-color: var(--hairline-strong); }
+.live-look[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, var(--canvas));
 }
-
-.live-pill-top strong {
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.live-look canvas {
+  width: 100%;
+  aspect-ratio: 220 / 96;
+  margin-bottom: 4px;
+  border-radius: 8px;
+  background: #08090b;
 }
-
-.live-pill-badge {
-  font-size: 11px;
-  padding: 1px 7px;
-  border-radius: 9999px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #7dd3fc;
-  white-space: nowrap;
-}
-
-.live-voice-floating[data-mode="speaking"] .live-pill-badge {
-  background: rgba(52, 211, 153, 0.16);
-  color: #6ee7b7;
-}
-
-.live-voice-floating[data-mode="thinking"] .live-pill-badge {
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
-}
+.live-look strong { font-size: 13px; padding: 0 4px; }
+.live-look .opt-hint { font-size: 11px; line-height: 15px; padding: 0 4px; }
 
 .live-pill-time {
   font-size: 11px;
-  color: rgba(244, 247, 255, 0.52);
-  margin-left: auto;
-}
-
-.live-pill-caption {
-  font-size: 12.5px;
-  color: rgba(244, 247, 255, 0.88);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.live-pill-caption.is-user {
-  color: #93c5fd;
-}
-
-.live-pill-actions {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  color: rgba(244, 247, 255, 0.72);
+  margin-right: 4px;
 }
 
 .live-pill-btn {

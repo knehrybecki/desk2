@@ -1744,6 +1744,9 @@ export const api = {
     isTauriRuntime() ? invoke("handoff_for_session_cmd", { slug }) : null,
   onFocusSession: async (cb: (ev: { slug: string; projectPath: string; fromChat: string; projectName: string }) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://focus-session", (ev) => cb(ev.payload as { slug: string; projectPath: string; fromChat: string; projectName: string })) : () => {},
+  /** An agent's tool open_screen: the name of a screen (lib/nav.ts). */
+  onOpenScreen: async (cb: (screen: string) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://open-screen", (ev) => cb(String(ev.payload))) : () => {},
   onHandoff: async (cb: (ev: { slug: string; projectPath: string; projectName: string; fromChat: string; title: string }) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://handoff", (ev) => cb(ev.payload as { slug: string; projectPath: string; projectName: string; fromChat: string; title: string })) : () => {},
   onProjectsChanged: async (cb: () => void): Promise<() => void> =>
