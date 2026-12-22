@@ -591,8 +591,10 @@ async fn remote_status(r: State<'_, remote::RemoteState>) -> Result<remote::Remo
 /// A fresh one-time code as the string for the QR code (valid 5 minutes).
 #[tauri::command]
 async fn remote_pairing(r: State<'_, remote::RemoteState>, lock: State<'_, lock::Lock>) -> Result<remote::PairingInfo, String> {
-    unlocked(&lock)?;
+    let epoch = lock.begin_unlocked()?;
     let code = r.pairing().await?;
+    // Locked while it waited for the network: nobody gets the code, so it only expires.
+    lock.still_unlocked(epoch)?;
     lock.owner_is_here();
     Ok(code)
 }
