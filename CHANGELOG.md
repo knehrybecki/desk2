@@ -13,6 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.
 - Android: the app could close by itself right after the start or after pairing.
+- Phone: notifications blocked or allowed again in the settings of the phone change the switch in the app and in Desk too.
+- Phone: approval requests are announced only to a phone that may answer them.
 
 ## [2.0.6] - 2026-12-22
 

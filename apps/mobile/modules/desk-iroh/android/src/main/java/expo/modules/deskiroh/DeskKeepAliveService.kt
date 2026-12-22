@@ -51,7 +51,14 @@ class DeskKeepAliveService : Service() {
     }
 
     /** False when the service does not run. */
-    internal fun poke(): Boolean = running?.loop?.also { it.poke() } != null
+    internal fun poke(): Boolean {
+      val service = running ?: return false
+      val loop = service.loop ?: return false
+      // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
+      service.hold(loop, true)
+      loop.poke()
+      return true
+    }
 
     /** The user is in the app and sees everything there. */
     fun clearNotices(context: Context) {
@@ -152,6 +159,13 @@ class DeskKeepAliveService : Service() {
     return START_STICKY
   }
 
+  @Synchronized private fun hold(loop: NoticeLoop, on: Boolean) {
+    if (loop !== this.loop || !loop.isAlive) return
+    val lock = awake ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "desk:notices").apply { setReferenceCounted(false) }.also { awake = it }
+    if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release()
+  }
+
   private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
   /** What the loop needs from Android. */
@@ -159,10 +173,12 @@ class DeskKeepAliveService : Service() {
     override fun canShow(): Boolean = manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
       manager.getNotificationChannel(NOTICE_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
 
-    override fun show(notice: Notice) {
+    override fun show(notice: Notice): Boolean {
       // In the app the same thing is on the screen already. A test is always shown: it was asked for.
       val process = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-      if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && notice.kind != "test") return
+      if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && notice.kind != "test") return true
+      // Switched off while the question waited: Android would drop it without a word.
+      if (!canShow()) return false
       val inbox = notice.kind == "desk-bot-reply"
       val open = if (inbox) Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
         else packageManager.getLaunchIntentForPackage(packageName)
@@ -175,7 +191,10 @@ class DeskKeepAliveService : Service() {
         // The text names nothing, so it may stand on a locked screen.
         .setVisibility(Notification.VISIBILITY_PUBLIC)
       open?.let { builder.setContentIntent(pending(it, if (inbox) 1 else 2)) }
-      manager.notify(notice.id, NOTICE_ID, builder.build())
+      // A newer one of the same kind takes the place of the older, as on the iPhone, and sounds again.
+      // Android drops everything above 50 notifications of one app.
+      manager.notify(notice.kind, NOTICE_ID, builder.build())
+      return true
     }
 
     override fun state(loop: NoticeLoop, state: LinkState) {
@@ -184,14 +203,7 @@ class DeskKeepAliveService : Service() {
       manager.notify(NOTIFICATION_ID, buildNotification(stateText()))
     }
 
-    override fun stayAwake(loop: NoticeLoop, on: Boolean) {
-      synchronized(this@DeskKeepAliveService) {
-        if (loop !== this@DeskKeepAliveService.loop) return
-        val lock = awake ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
-          .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "desk:notices").apply { setReferenceCounted(false) }.also { awake = it }
-        if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release()
-      }
-    }
+    override fun stayAwake(loop: NoticeLoop, on: Boolean) = hold(loop, on)
 
     override fun wakeLater(delay: Long) {
       val intent = Intent(this@DeskKeepAliveService, DeskWakeReceiver::class.java).setAction(DeskWakeReceiver.ACTION_POKE)

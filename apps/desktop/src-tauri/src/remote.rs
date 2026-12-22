@@ -1283,11 +1283,19 @@ impl Core {
         (self.on_status)(self.status());
     }
 
+    /// Phones that nothing can reach before their app is updated. The app names itself "Android" when
+    /// it pairs; a new one comes for its notices, an older one may use ntfy or be switched off here.
+    fn old_androids(&self) -> usize {
+        let push = self.push.view();
+        self.status().iter().map(|d| &d.device).filter(|d| d.name == "Android" && !push.direct.contains_key(&d.node_id)
+            && match push.devices.get(&d.node_id) { Some(on) => *on && push.server.is_empty(), None => true }).count()
+    }
+
     pub fn revoke(&self, node_id: &str) -> Result<bool, String> {
         let removed = self.store.lock().unwrap().revoke(node_id)?;
         if removed {
-            let _ = self.push.revoke(node_id);
             self.invalidate(node_id);
+            let _ = self.push.revoke(node_id);
             self.routes.lock().unwrap().remove(node_id);
             self.publish();
         }
@@ -1361,10 +1369,10 @@ impl Core {
             if let Err(e) = self.store.lock().unwrap().add_with(name, peer, now, rights) {
                 return error("internal", format!("could not save paired device: {e}"));
             }
-            let _ = self.push.revoke(peer);
             // Pairing again resets the device (terminal access off): calls it held and
             // work started under the old grant end here.
             self.invalidate(peer);
+            let _ = self.push.revoke(peer);
             self.publish();
             return Response::Paired;
         }
@@ -1440,12 +1448,16 @@ impl Core {
                     return error("unauthorized", "device is not paired");
                 };
                 let ask = crate::remote_delivery::Ask {
-                    node: peer, paired_at, terminal: terminal_access, allowed, english: language.as_deref() == Some("en"), ack: &ack,
+                    node: peer, paired_at, may: rights.into(), allowed, english: language.as_deref() == Some("en"), ack: &ack,
                 };
                 let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
                 let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
                 match self.push.notices(&ask, now, wait, &alive) {
-                    Ok(_) if !alive() => error("forbidden", "the phone's rights have changed"),
+                    Ok(_) if self.stopped.load(Ordering::SeqCst) => error("stopped", "remote access is switched off"),
+                    Ok(_) if !self.store.lock().unwrap().list().iter().any(|d| d.node_id == peer && d.paired_at == paired_at) =>
+                        error("unauthorized", "device is not paired"),
+                    // Its rights have changed: it asks again at once. After an error it would rest first.
+                    Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
                     Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer) }) },
                     Err(e) => error("internal", e),
                 }
@@ -2299,17 +2311,15 @@ impl RemoteState {
         self.core.push.dispatch(&self.push_targets(),now,crate::remote_delivery::PushStore::minute_now(),sender)
     }
 
-    fn push_targets(&self) -> Vec<(String, u64, bool)> {
-        self.devices().into_iter().map(|d| (d.device.node_id, d.device.paired_at, d.device.terminal_access)).collect()
+    fn push_targets(&self) -> Vec<(String, u64, crate::remote_delivery::May)> {
+        self.devices().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect()
     }
 
     pub fn test_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
         if self.core.stopped.load(Ordering::SeqCst) {
             return Err("Włącz dostęp zdalny, żeby wysłać powiadomienie.".into());
         }
-        let direct = self.core.push.view().direct;
-        // The app names itself "Android" when it pairs. One that has never come for its notices is too old.
-        let old = self.devices().iter().filter(|d| d.device.name == "Android" && !direct.contains_key(&d.device.node_id)).count();
+        let old = self.core.old_androids();
         self.core.push.test(&self.push_targets(), old as u32, now(), TEST_WAIT, sender)
     }
 
@@ -2509,8 +2519,33 @@ mod tests {
         assert!(!data.to_string().contains("app-1234"));
         let id = data["notices"][0]["id"].to_string();
         assert_eq!(come(&id, 105), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        // A right taken away while it waits: it hears no error, so it asks again at once.
+        let wait: Request = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":20,"language":"pl"}"#).unwrap();
+        std::thread::scope(|t| {
+            let waits = t.spawn(|| core.handle("a", wait, 105));
+            std::thread::sleep(Duration::from_millis(100));
+            core.set_rights("a", crate::phone::Rights { approvals: true, ..Default::default() }).unwrap();
+            core.set_rights("a", crate::phone::Rights::default()).unwrap();
+            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        });
         core.revoke("a").unwrap();
         assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn only_an_android_phone_that_nothing_reaches_is_too_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        let (token, _) = core.issue_token(100);
+        core.handle("a", Request::Pair { token, name: "Android".into() }, 101);
+        assert_eq!(core.old_androids(), 1);
+        core.push.settings(crate::remote_delivery::SettingsInput {
+            server: "https://notify.example.test".into(), token: None, preferences: Default::default(),
+        }).unwrap();
+        core.push.device("a", 101, true).unwrap();
+        assert_eq!(core.old_androids(), 0, "it gets them from ntfy");
+        core.push.device("a", 101, false).unwrap();
+        assert_eq!(core.old_androids(), 0, "switched off in Desk");
     }
 
     #[test]

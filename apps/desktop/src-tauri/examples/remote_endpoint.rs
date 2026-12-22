@@ -284,10 +284,14 @@ async fn main() {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(1));
-                let sessions: Vec<_> = bridge.sessions().into_iter().map(|s| (s.slug, s.state.unwrap_or_default(), 0)).collect();
+                // The time of the file, so that every new question is a new one and not a repeat.
+                let at = std::env::var("DEMO_STATE").ok().and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                let sessions: Vec<_> = bridge.sessions().into_iter().enumerate()
+                    .map(|(i, s)| (s.slug, s.state.unwrap_or_default(), if i == 0 { at } else { 0 })).collect();
                 core.push.observe(&sessions, &[], &[], now());
                 if std::env::var("DEMO_TEST").is_ok_and(|p| std::fs::remove_file(p).is_ok()) {
-                    let paired: Vec<_> = core.status().into_iter().map(|d| (d.device.node_id, d.device.paired_at, true)).collect();
+                    let paired: Vec<_> = core.status().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect();
                     struct Nowhere;
                     impl desk_lib::remote_delivery::Sender for Nowhere {
                         fn send(&self, _: &desk_lib::remote_delivery::Outbound) -> Result<(), String> {

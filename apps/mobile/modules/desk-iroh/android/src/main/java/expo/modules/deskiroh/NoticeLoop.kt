@@ -28,7 +28,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
   interface Host {
     /** Notifications are allowed in the phone's settings. */
     fun canShow(): Boolean
-    fun show(notice: Notice)
+    /** False when the phone did not show it, so Desk must not hear that it did. */
+    fun show(notice: Notice): Boolean
     fun state(loop: NoticeLoop, state: LinkState)
     /** The processor must stay awake, or the connection dies while the screen is off. */
     fun stayAwake(loop: NoticeLoop, on: Boolean)
@@ -66,6 +67,8 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
         host.stayAwake(this, true)
         try {
           if (pointer == 0L) pointer = DeskClients.shared.acquire(settings.link)
+          // Dialing takes long: a newer loop may have told Desk something else by now.
+          if (stopped) return
           val data = ask(pointer, ack, allowed, told == allowed)
           if (stopped) return
           failures = 0
@@ -74,23 +77,28 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
           val list = data.getJSONArray("notices")
           ack = List(list.length()) { i ->
             val item = list.getJSONObject(i)
-            val id = item.getString("id")
-            // The same notice comes again when the confirmation was lost.
-            if (isNew(id)) host.show(Notice(id, item.getString("kind"), item.getString("text")))
-            id
-          }
-        } catch (e: Refused) {
-          host.state(this, if (e.code == "bad_request") LinkState.OLD_DESK else LinkState.AWAY)
-          rest(if (e.code == "bad_request" || e.code == "unauthorized") 600_000 else 30_000)
+            Notice(item.getString("id"), item.getString("kind"), item.getString("text"))
+          }.filter { showOnce(it, host) }.map { it.id }
         } catch (e: Exception) {
           if (stopped) return
+          val code = (e as? Refused)?.code
+          if (code == "bad_request" || code == "unauthorized") {
+            host.state(this, if (code == "bad_request") LinkState.OLD_DESK else LinkState.AWAY)
+            told = null
+            rest(600_000)
+            continue
+          }
           failures++
           // A few tries on the same client first: it dials again by itself.
           if (pointer != 0L && failures % 3 == 0) {
             DeskClients.shared.release(pointer)
             pointer = 0L
           }
-          if (failures >= 3) host.state(this, LinkState.AWAY)
+          if (failures >= 3) {
+            host.state(this, LinkState.AWAY)
+            // The next answer comes at once then, and with it the news that the computer is back.
+            told = null
+          }
           if (failures < LONG_AWAY) pause(retryDelay(failures)) else rest(retryDelay(failures))
         }
       }
@@ -102,12 +110,17 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
     }
   }
 
-  private companion object {
+  internal companion object {
     /** Of all loops: a changed setting starts a new one, before the old one confirmed its last notice. */
-    val shown = LinkedHashSet<String>()
+    private val shown = LinkedHashSet<String>()
 
-    fun isNew(id: String): Boolean = synchronized(shown) {
-      shown.add(id).also { if (shown.size > 200) shown.remove(shown.first()) }
+    /** True when the phone has shown it, now or before: it comes again when the confirmation was lost. */
+    fun showOnce(notice: Notice, host: Host): Boolean = synchronized(shown) {
+      if (notice.id in shown) return true
+      if (!host.show(notice)) return false
+      shown.add(notice.id)
+      if (shown.size > 200) shown.remove(shown.first())
+      true
     }
   }
 

@@ -31,7 +31,15 @@ Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk, z pominięciem se
 - Wyłączenie powiadomień w telefonie albo rozłączenie komputera cofa adres. Jeśli komputer jest wtedy niedostępny, odłącz telefon w Desku.
 - „Agent dzwoni” przychodzi jako zwykłe powiadomienie, ważne 60 s. Dzwonienie na pełnym ekranie przy zamkniętej aplikacji (PushKit) nie jest podłączone.
 
-Android nie potrzebuje niczego z tej strony: aplikacja utrzymuje połączenie z Deskiem w tle.
+## Android
+
+Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) utrzymuje połączenie z Deskiem i sama pyta go o powiadomienia (`notices`), także w tle, przy zgaszonym ekranie i po restarcie telefonu.
+
+- Telefon potwierdza powiadomienie dopiero, gdy je pokazał. Nieodebrane potwierdzenie nie dubluje powiadomienia.
+- Nowsze powiadomienie tego samego rodzaju zastępuje starsze, jak na iPhonie.
+- Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
+- O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.
+- Po dłuższej niedostępności komputera telefon próbuje co 10 minut, a po otwarciu aplikacji od razu.
 
 ## Co jest rzeczywiste
 
@@ -47,7 +55,7 @@ W Tauri ekran Zdalnie korzysta z osobnego widoku `NativeRemoteView`, a nie ze sk
 
 Domyślnie zaznaczone są prośby o zgodę, koniec pracy i raporty botów; nie ma serwera ntfy ani kanału. iPhone dostaje powiadomienia od chwili, gdy sam poda swój adres, a wyłączenie go w Desku zostaje w mocy. Zapis serwera ntfy oraz kanału wymaga jawnego potwierdzenia w UI. Zmiana serwera unieważnia tematy i zgody telefonów; token starego serwera nie przechodzi do nowego.
 
-Każde urządzenie dostaje losowy, niezgadywalny temat ntfy związany także z czasem parowania. RPC `pushSubscription` oddaje wyłącznie temat wywołującego, sparowanego urządzenia; zablokowany Desk go nie ujawnia. Token publikowania nigdy nie trafia do telefonu. Cofnięcie parowania usuwa przyszłe cele wysyłki. Cofnięcie uprawnienia terminala uniemożliwia nowe alerty o zgodach i rozmowach na tym urządzeniu.
+Każde urządzenie dostaje losowy, niezgadywalny temat ntfy związany także z czasem parowania. RPC `pushSubscription` oddaje wyłącznie temat wywołującego, sparowanego urządzenia; zablokowany Desk go nie ujawnia. Token publikowania nigdy nie trafia do telefonu. Cofnięcie parowania usuwa przyszłe cele wysyłki. Cofnięcie prawa do zgód albo do sesji uniemożliwia nowe alerty o zgodach albo o rozmowach na tym urządzeniu.
 
 Powiadomienia mają wyłącznie stałe, ogólne teksty. Nie zawierają nazwy projektu, zadania, ścieżki, promptu, transkryptu ani parametrów prośby. Kliknięcie otwiera skrzynkę powiadomień. Nie ma przycisku pozwalającego zatwierdzić polecenie przez ntfy ani bramkę e-mail. Istniejące zgody w telefonie nadal wymagają sprawdzenia aktualnej prośby i uwierzytelnienia.
 

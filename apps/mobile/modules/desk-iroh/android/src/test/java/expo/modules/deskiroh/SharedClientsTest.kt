@@ -42,6 +42,24 @@ class SharedClientsTest {
     repeat(2) { assertThrows(IllegalStateException::class.java) { broken.acquire(home) } }
   }
 
+  @Test fun confirmsOnlyWhatThePhoneHasShownAndShowsItOnce() {
+    var allowed = false
+    val seen = mutableListOf<String>()
+    val host = object : NoticeLoop.Host {
+      override fun canShow() = allowed
+      override fun show(notice: Notice) = allowed.also { if (it) seen += notice.id }
+      override fun state(loop: NoticeLoop, state: LinkState) {}
+      override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
+      override fun wakeLater(delay: Long) {}
+    }
+    val notice = Notice("only-here", "test", "x")
+    assertEquals("not shown, so not confirmed", false, NoticeLoop.showOnce(notice, host))
+    allowed = true
+    assertTrue(NoticeLoop.showOnce(notice, host))
+    assertTrue("a lost confirmation is given again", NoticeLoop.showOnce(notice, host))
+    assertEquals(listOf("only-here"), seen)
+  }
+
   @Test fun waitsLongerAfterEachFailure() {
     val delays = (1..LONG_AWAY).map(::retryDelay)
     assertEquals(delays.sorted(), delays)

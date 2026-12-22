@@ -26,7 +26,7 @@ cargo install cargo-ndk --version 4.1.2 --locked
 cd apps/mobile
 pnpm exec expo prebuild --platform android --no-install
 cd android
-./gradlew :desk-iroh:testReleaseUnitTest :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
+./gradlew :desk-iroh:testDebugUnitTest :app:assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64
 cd ../../..
 node scripts/verify-android-apk.mjs apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 ```
