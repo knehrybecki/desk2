@@ -1,9 +1,9 @@
-import type { FlowDef, FlowLink } from "@desk2/protocol";
+import type { FlowDef, FlowLink, FlowRun } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
-import { flowDef, flowRunning } from "@/lib/flowFixture";
-import { CARD, busRows, layout, liveLinks, roleStatus, rules, runTitle } from "./flowModel";
+import { flowDef, flowRunning, flowSaved } from "@/lib/flowFixture";
+import { CARD, allFlows, busRows, layout, layoutIn, liveLinks, newer, roleStatus, rules, runOf, runTitle } from "./flowModel";
 
 const tr = makeTr("pl");
 const link = (from: string, to: string, more: Partial<FlowLink> = {}): FlowLink => ({ from, to, on: "ok", label: "", split: false, ...more });
@@ -84,6 +84,25 @@ describe("layout", () => {
     expect(at(d, "a").x).toBe(at(d, "b").x);
   });
 
+  it("keeps the last session last when the next round and a shortcut lead around it", () => {
+    const d = layout(make(["plan", "a", "test", "all"], [link("plan", "a"), link("a", "test"), link("test", "a", { on: "zle" }), link("test", "all"), link("plan", "all", { on: "plan" }), link("all", "plan")]));
+    expect(d.edges.filter((e) => e.back).map((e) => `${e.from}>${e.to}`).sort()).toEqual(["all>plan", "test>a"]);
+    expect(at(d, "test").x).toBeLessThan(at(d, "all").x);
+  });
+
+  it("moves closer together to fit, and leaves room for the names once it has to scroll", () => {
+    const room = 680;
+    const three = layoutIn(flowDef(), room);
+    expect(three.w).toBeLessThanOrEqual(room);
+    expectNoOverlap(three);
+    expect(layoutIn(flowDef(), 2000).w).toBe(layout(flowDef()).w);
+    expect(layoutIn(flowDef(), 0).w).toBe(layout(flowDef()).w);
+    const ids = ["a", "b", "c", "d", "e"];
+    const five = layoutIn(make(ids, ids.slice(1).map((to, i) => link(ids[i], to, { label: "lista błędów" }))), room);
+    expect(five.w).toBeGreaterThan(room);
+    for (const e of five.edges) expect(e.lw).toBeGreaterThan(80);
+  });
+
   it("never lets 24 sessions overlap", () => {
     const ids = Array.from({ length: 24 }, (_, i) => `s${i}`);
     const every = ids.flatMap((from, i) => ids.filter((_, j) => (i * 7 + j * 3) % 11 === 0).map((to) => link(from, to)));
@@ -142,8 +161,11 @@ describe("a run", () => {
     expect(of("naprawia")).toEqual({ tone: "work", text: "Otwiera się" });
     run.roles.naprawia = { ...run.roles.naprawia, phase: "idle", job: null };
     expect(of("naprawia")).toEqual({ tone: "idle", text: "W kolejce" });
-    run.state = "stopped";
+    run.state = "done";
     expect(of("naprawia")).toEqual({ tone: "done", text: "Gotowe" });
+    // A run stopped halfway did not finish anything.
+    run.state = "stopped";
+    expect(of("naprawia")).toEqual({ tone: "idle", text: "Zatrzymana" });
     run.roles.naprawia.done = 0;
     expect(of("naprawia")).toEqual({ tone: "idle", text: "Bez pracy" });
     expect(of("nie-ma-takiej")).toEqual({ tone: "idle", text: "Bez pracy" });
@@ -165,6 +187,38 @@ describe("a run", () => {
     run.jobs.find((j) => j.state === "active")!.from = [{ role: "sprawdza", result: "nie-przeszlo", text: "", items: [] }];
     expect([...liveLinks(run)]).toEqual(["sprawdza>naprawia>nie-przeszlo"]);
     expect([...liveLinks({ ...run, state: "paused" })]).toEqual([]);
+  });
+});
+
+describe("which workflow and which run", () => {
+  const now = flowRunning().startedMs;
+  const run = (id: string, more: Partial<FlowRun>): FlowRun => ({ ...flowRunning(), id, ...more });
+
+  it("keeps the newest snapshot of a run", () => {
+    const [old, late] = [run("r", { seq: 4 }), run("r", { seq: 9 })];
+    expect(newer([late, run("x", {})], old).find((r) => r.id === "r")!.seq).toBe(9);
+    expect(newer([old], late)).toEqual([late]);
+    expect(newer(undefined, old)).toEqual([old]);
+  });
+
+  it("shows the run that goes on, else the last one, and never one of another project", () => {
+    const view = flowSaved();
+    const [first, last] = [run("first", { state: "done", startedMs: now - 5 }), run("last", { state: "stopped", startedMs: now })];
+    expect(runOf({ ...view, run: null }, [first, last])!.id).toBe("last");
+    expect(runOf(view, [last, run("live", { startedMs: now - 9 })])!.id).toBe("live");
+    expect(runOf(view, [run("live", { project: "/inny" })])).toBeUndefined();
+  });
+
+  it("puts what goes on first", () => {
+    const [night, tidy] = [{ ...flowSaved(), updatedMs: 1 }, { ...flowSaved(), id: "porzadki", updatedMs: 9 }];
+    expect(allFlows([tidy, night], [flowRunning()], tr).map((f) => f.id)).toEqual(["nocne-bledy", "porzadki"]);
+    expect(allFlows([night, tidy], [], tr).map((f) => f.id)).toEqual(["porzadki", "nocne-bledy"]);
+  });
+
+  it("does not lose a run whose file is gone from the project", () => {
+    const [orphan] = allFlows([], [flowRunning()], tr);
+    expect(orphan).toMatchObject({ id: "nocne-bledy", project: flowRunning().project, projectName: "sklep", def: null, error: "nie ma już jego pliku w projekcie." });
+    expect(allFlows([], [run("old", { state: "done" })], tr)).toEqual([]);
   });
 });
 

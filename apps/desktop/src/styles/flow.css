@@ -1,0 +1,122 @@
+/* The custom workflow: its diagram (also in a conversation) and the Workflow screen. */
+
+/* ── The diagram ─────────────────────────────────────────────────────────── */
+.fl-scroll{display:flex;overflow:auto;min-width:0}
+.fl-plane{position:relative;flex:none;margin:auto}
+.fl-plane>svg{position:absolute;inset:0;overflow:visible}
+.fl-line path{fill:none;stroke:var(--hairline-strong);stroke-width:2}
+.fl-line circle{fill:var(--fg-subtle)}
+.fl-line[data-back="true"] path{stroke:var(--fg-subtle);stroke-width:1.5}
+.fl-line[data-back="true"] path:not(.fl-head):not(.edge-flow){stroke-dasharray:4 5}
+.fl-line[data-live="true"] path{stroke:var(--accent)}
+.fl-line[data-live="true"] path:not(.edge-flow):not(.fl-head){stroke-opacity:.25}
+.fl-line[data-live="true"] circle{fill:var(--accent)}
+.fl-label{position:absolute;z-index:2;transform:translate(-50%,-50%);width:max-content;padding:3px 9px;border-radius:var(--radius-full);border:1px solid var(--hairline-strong);background:var(--canvas);color:var(--fg-muted);font-size:11px;line-height:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fl-label[data-live="true"]{color:var(--fg)}
+.fl-node{position:absolute;z-index:1;display:flex;flex-direction:column;justify-content:center;gap:9px;padding:12px 14px;border-radius:var(--radius-2xl);text-align:left;color:var(--fg)}
+button.fl-node{cursor:pointer;transition:border-color .14s ease}
+button.fl-node:hover{border-color:var(--hairline-strong)}
+.fl-node[data-tone="done"]{border-color:color-mix(in oklab,var(--emerald) 35%,transparent)}
+.fl-node[data-tone="work"]{border-color:color-mix(in oklab,var(--accent) 55%,transparent)}
+.fl-node[data-tone="wait"]{border-color:color-mix(in oklab,var(--amber) 45%,transparent)}
+.fl-node[aria-pressed="true"]{outline:1px solid var(--hairline-strong);outline-offset:4px}
+.fl-node .node-kind{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono);font-size:11px;font-weight:600}
+.fl-top{gap:8px}
+.fl-who{display:flex;align-items:center;gap:10px;min-width:0}
+.fl-text{display:flex;flex-direction:column;min-width:0}
+.fl-text .caption{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl-status{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:11px;line-height:16px;color:var(--fg-muted);white-space:nowrap}
+.fl-status[data-tone="done"]{color:var(--emerald)}
+.fl-status[data-tone="work"]{color:var(--accent)}
+.fl-status[data-tone="wait"]{color:var(--amber)}
+
+/* ── The rules (also in a conversation) ──────────────────────────────────── */
+.fl-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px 22px}
+.fl-rules>div{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+
+/* ── The screen ──────────────────────────────────────────────────────────── */
+.scr.fl{flex-direction:row;overflow:hidden}
+/* The shell resets buttons: bring the shared ones back. */
+.fl .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
+.fl .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
+.fl .btn-sm{font-size:11px;padding:5px 10px}
+.fl .btn-ghost:hover,.fl .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
+.fl .btn-ghost.fl-stop{color:var(--rose)}
+.fl button:disabled{opacity:.48;cursor:default;transform:none}
+.fl h1,.fl h2,.fl p{margin:0}
+.fl-main{display:flex;flex:1;flex-direction:column;min-width:0;overflow:auto}
+.fl-header{display:flex;flex:none;flex-direction:column;gap:8px;padding:14px 22px;border-bottom:1px solid var(--hairline)}
+.fl .overline{gap:8px;font-size:11px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--fg-muted)}
+.fl-name{gap:14px;min-width:0}
+.fl-pick{position:relative;min-width:0}
+.fl-pick h1{font-size:inherit}
+.fl-pick h1 button{display:inline-flex;align-items:center;gap:8px;max-width:100%;font-size:23px;font-weight:600;line-height:32px;letter-spacing:-.03em;text-align:left;color:var(--fg)}
+.fl-pick h1 svg{flex:none}
+.fl-pick .menu{top:40px;left:0;width:max-content;min-width:310px;max-width:min(460px,80vw);max-height:60vh;overflow:auto}
+.fl-pick .menu button{padding:9px 10px}
+.fl-note{padding:8px 12px;border:1px solid var(--hairline);border-radius:var(--radius-lg);background:var(--elevated);font-size:12px}
+.fl-error{color:var(--rose);font-size:12px;line-height:18px;overflow-wrap:anywhere;user-select:text}
+.fl-main>.fl-error{padding:22px}
+.fl-stage{display:flex;flex:1 0 auto;flex-direction:column;min-height:300px;border-bottom:1px solid var(--hairline);background-color:transparent}
+.fl-stage .fl-scroll{flex:1;padding:22px 24px 26px}
+.fl-progress{align-items:flex-start;gap:24px;padding:18px 34px 0}
+.fl-progress .stack{flex:none;gap:8px;width:170px}
+.fl-progress .stack .row{gap:4px}
+.fl-progress i{flex:1;height:3px;border-radius:3px}
+.fl-end{max-width:300px;text-align:right}
+.fl-panel{display:flex;flex:none;flex-direction:column;gap:12px;margin:16px 20px 0;padding:13px 16px;border-radius:var(--radius-xl)}
+.fl-title{min-width:0;font-size:12px}
+/* The same height for most sessions, so the diagram stays put as another one is picked. */
+.fl-panel-body{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;min-height:84px}
+.fl-panel-body[data-screen="true"]{grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)}
+.fl-now{gap:9px;font-size:12px;line-height:18px}
+.fl-task{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.fl-tags{gap:6px}
+.fl-terminal{max-height:140px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--radius-lg);background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.fl-cases{flex:none;gap:10px;padding:16px 20px 20px}
+.fl-cases ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(168px,100%),1fr));gap:10px;margin:0;padding:0;list-style:none}
+.fl-cases li{display:flex;flex-direction:column;justify-content:space-between;gap:7px;min-width:0;padding:10px 12px;border-radius:var(--radius-xl);font-size:12px;line-height:16px}
+.fl-cases li>span:first-child{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.fl-cases li[data-tone="work"]{border-color:color-mix(in oklab,var(--accent) 45%,transparent)}
+.fl-saved{flex-wrap:wrap;gap:6px 10px}
+.fl-saved .mono{user-select:text}
+.fl-main>.fl-rules{flex:none;padding:18px 22px 22px}
+.fl-empty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:520px;margin:auto;padding:24px;font-size:13px;line-height:20px}
+.fl-empty>.row{gap:14px;margin-top:4px}
+.fl-empty .field{max-width:230px}
+
+/* ── The Bus ─────────────────────────────────────────────────────────────── */
+.fl-bus{display:flex;flex:none;flex-direction:column;width:clamp(316px,28%,390px);border-left:1px solid var(--hairline)}
+.fl-bus>header{flex:none;gap:14px;padding:22px 20px 16px;border-bottom:1px solid var(--hairline)}
+.fl-bus h2{gap:8px}
+.fl-bus .seg{display:flex}
+.fl-bus .seg button{flex:1;padding:6px 8px;font-size:11px;font-weight:500;color:var(--fg-muted)}
+.fl-bus .seg button[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
+/* Turned upside down, so the newest message stays in view as they come. */
+.fl-log{display:flex;flex:1;flex-direction:column-reverse;min-height:0;overflow:auto;padding:0 20px}
+.fl-log>div{margin-bottom:auto}
+.fl .bus-msg{overflow-wrap:anywhere}
+.fl .bus-msg p{white-space:pre-wrap;user-select:text}
+.fl .bus-msg[data-kind="error"] p{color:var(--rose)}
+.fl-sides{flex-wrap:wrap;gap:4px 6px;min-width:0}
+.fl-side{gap:6px}
+.fl-list{margin:0;padding-left:18px;font-size:12px;line-height:19px;color:var(--fg-muted);list-style:decimal}
+.fl-answers{gap:6px;padding-top:2px}
+.fl-round{display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--hairline)}
+.fl-none{padding:18px 0;font-size:12px}
+.fl-bus>footer{flex:none;padding:14px 16px;border-top:1px solid var(--hairline)}
+.fl-composer{gap:8px;padding:8px 8px 8px 14px}
+.fl-composer:focus-within{border-color:color-mix(in oklab,var(--accent) 55%,transparent)}
+.fl .fl-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--fg);font-size:12px}
+.fl-composer input::placeholder{color:var(--fg-subtle)}
+.fl-send{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;border-radius:50%;background:var(--accent);color:var(--canvas)}
+.fl .fl-send:disabled{background:var(--hairline-strong);color:var(--fg)}
+
+@media (max-width:1180px){
+  .fl-panel-body[data-screen="true"]{grid-template-columns:minmax(0,1fr)}
+  .fl-progress{padding:16px 22px 0}
+  .fl-stage .fl-scroll{padding:18px 12px 22px}
+}
+@media (prefers-reduced-motion:reduce){
+  .fl *,.fl *::before,.fl *::after,.fl-scroll *{animation:none!important;transition:none!important}
+}

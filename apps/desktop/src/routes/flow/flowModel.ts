@@ -1,4 +1,4 @@
-import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRun } from "@desk2/protocol";
+import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRun, FlowView } from "@desk2/protocol";
 
 export type Tr = (text: string) => string;
 
@@ -6,10 +6,10 @@ export type Tr = (text: string) => string;
 
 /** Size of a session's card on the diagram. */
 export const CARD = { w: 196, h: 96 };
-/** Space between two columns: on the Workflow screen, and in the narrower card of a conversation. */
-export const GAP = { screen: 150, card: 72 };
+/** Space between two columns: with enough room, at least, and in a diagram too wide to be seen whole. */
+export const GAP = { screen: 150, least: 36, scroll: 112 };
 const ROW = 32;
-const EDGE = 24;
+const EDGE = 8;
 /** Distance between two lines that run beside each other. */
 const LANE = 30;
 
@@ -41,10 +41,12 @@ export const linkKey = (l: Pick<FlowLink, "from" | "to" | "on">): string => `${l
 
 /** Links that lead back: to a starting session (the next round) or to one the work has already been to. */
 function backLinks(def: FlowDef): Set<string> {
-  /** Steps from `from` to every session the work can reach. */
+  // The next round leads everywhere: only the circles inside one round tell what is a way back.
+  const round = def.links.filter((l) => !def.start.includes(l.to));
+  /** Steps from `from` to every session the work can reach within a round. */
   const steps = (from: string[]) => {
     const far = new Map(from.map((id) => [id, 0]));
-    for (const id of far.keys()) for (const l of def.links) if (l.from === id && !far.has(l.to)) far.set(l.to, far.get(id)! + 1);
+    for (const id of far.keys()) for (const l of round) if (l.from === id && !far.has(l.to)) far.set(l.to, far.get(id)! + 1);
     return far;
   };
   const far = steps(def.start);
@@ -189,9 +191,18 @@ export function layout(def: FlowDef, gap: number = GAP.screen): { nodes: FlowNod
   return { nodes, edges, w: x(Math.max(0, cols.length - 1)) + CARD.w + EDGE, h: top + high + count(below) * LANE + EDGE };
 }
 
+/** The same diagram with its columns closer together, when that makes it fit. */
+export function layoutIn(def: FlowDef, room: number): ReturnType<typeof layout> {
+  const wide = layout(def);
+  const gaps = new Set(wide.nodes.map((n) => n.x)).size - 1;
+  if (!room || wide.w <= room || gaps < 1) return wide;
+  const gap = Math.floor(GAP.screen - (wide.w - room) / gaps);
+  return layout(def, gap >= GAP.least ? gap : GAP.scroll);
+}
+
 // ── The rules ────────────────────────────────────────────────────────────────
 
-const fill = (text: string, n: string | number) => text.replace("{n}", String(n));
+export const fill = (text: string, n: string | number): string => text.replace("{n}", () => String(n));
 const clockText = (at: string) => at.replace(/^0(?=\d)/, "");
 
 /** What Desk will do with this workflow, in the owner's words. */
@@ -228,7 +239,9 @@ export function roleStatus(run: FlowRun, role: string): { tone: Tone; text: stri
   const say = (text: string) => text;
   const r = run.roles[role];
   if (!r) return { tone: "idle", text: say("Bez pracy") };
-  if (isOver(run)) return r.done > 0 ? { tone: "done", text: say("Gotowe") } : { tone: "idle", text: say("Bez pracy") };
+  if (isOver(run) && !r.done) return { tone: "idle", text: say("Bez pracy") };
+  if (run.state === "stopped") return { tone: "idle", text: say("Zatrzymana") };
+  if (run.state === "done") return { tone: "done", text: say("Gotowe") };
   if (r.phase === "approval") return { tone: "wait", text: say("Pyta o zgodę") };
   if (r.phase === "opening") return { tone: "work", text: say("Otwiera się") };
   if (r.phase === "sending") return { tone: "work", text: say("Dostaje zadanie") };
@@ -289,8 +302,8 @@ export function busRows(run: FlowRun, filter: "all" | "handover" | "question"): 
     return { id, name: role?.name ?? id, agent: role?.agent ?? "" };
   };
   const rows = run.bus
-    // An answer is shown under its question.
-    .filter((m) => m.kind !== "answer" && (filter === "all" || m.kind === filter))
+    // The owner's answer is shown under its question.
+    .filter((m) => !(m.kind === "answer" && m.question != null) && (filter === "all" || m.kind === filter))
     .map((m) => ({ seq: m.seq, at: m.at, kind: m.kind, from: side(m.from), to: side(m.to), text: m.text, items: m.items, question: run.questions.find((q) => q.id === m.question) ?? null }));
   if (filter !== "question") return rows;
   const answered = (r: BusRow) => Number(r.question?.answer != null);
@@ -303,4 +316,79 @@ export const openQuestions = (run: FlowRun): FlowQuestion[] => run.questions.fil
 export function roundItems(run: FlowRun): { round: number; items: FlowItem[] } {
   const round = Math.max(0, ...run.items.map((i) => i.round));
   return { round, items: run.items.filter((i) => i.round === round) };
+}
+
+/** `text` is a Polish literal: pass it through `tr`. */
+export function itemStatus(run: FlowRun, item: FlowItem): { tone: Tone; text: string } {
+  const say = (text: string) => text;
+  if (item.state === "done") return { tone: "done", text: say("Zrobiona") };
+  const jobs = run.jobs.filter((j) => j.item === item.id);
+  if (item.state === "aside") {
+    const asked = openQuestions(run).some((q) => jobs.some((j) => j.id === q.job));
+    return { tone: "wait", text: asked ? say("Czeka na Ciebie") : say("Odłożona") };
+  }
+  if (isOver(run)) return { tone: "idle", text: say("Niezrobiona") };
+  if (jobs.some((j) => j.state === "active" || j.state === "split" || j.state === "saving")) return { tone: "work", text: say("Na żywo") };
+  return { tone: "idle", text: say("W kolejce") };
+}
+
+/** What a session has in hand, in a few words. */
+export function doing(run: FlowRun, role: string, tr: Tr): string {
+  const r = run.roles[role];
+  const job = r?.job != null && !isOver(run) ? run.jobs.find((j) => j.id === r.job) : undefined;
+  if (job) return run.items.find((i) => i.id === job.item)?.title ?? fill(tr("Runda {n}"), job.round);
+  const queued = isOver(run) ? 0 : run.jobs.filter((j) => j.role === role && j.state === "queued").length;
+  if (queued > 0) return fill(tr("czekają sprawy: {n}"), queued);
+  return r && r.done > 0 ? fill(tr("oddane sprawy: {n}"), r.done) : tr("jeszcze nic nie dostała");
+}
+
+/** `pracuje od 6 min`, or how the session stands when it does not work. */
+export function workingFor(run: FlowRun, role: string, now: number, tr: Tr): string {
+  const status = roleStatus(run, role);
+  const minutes = Math.floor((now - (run.roles[role]?.sinceMs ?? now)) / 60_000);
+  if (status.tone !== "work" || run.roles[role].phase !== "working") return tr(status.text).toLowerCase();
+  if (minutes < 1) return tr("pracuje od chwili");
+  return minutes < 60 ? fill(tr("pracuje od {n} min"), minutes) : fill(tr("pracuje od {n} godz."), Math.floor(minutes / 60));
+}
+
+/** The session worth looking at first: one that works, else one that waits for the owner. */
+export function roleToShow(run: FlowRun | undefined, def: FlowDef): string {
+  const by = (tone: Tone) => run && def.roles.find((r) => roleStatus(run, r.id).tone === tone);
+  return (by("work") ?? by("wait") ?? def.roles[0])?.id ?? "";
+}
+
+/** Snapshots may come out of order: the one with the higher `seq` stays. */
+export function newer(runs: FlowRun[] | undefined, run: FlowRun): FlowRun[] {
+  const rest = (runs ?? []).filter((r) => r.id !== run.id);
+  const known = runs?.find((r) => r.id === run.id);
+  return [...rest, known && known.seq > run.seq ? known : run];
+}
+
+export const flowKey = (f: { project: string; id: string }): string => `${f.project}\n${f.id}`;
+
+export function runOf(view: FlowView, runs: FlowRun[]): FlowRun | undefined {
+  const own = runs.filter((r) => r.flowId === view.id && r.project === view.project);
+  return own.find((r) => !isOver(r)) ?? own.find((r) => r.id === view.run) ?? own.sort((a, b) => b.startedMs - a.startedMs)[0];
+}
+
+/** What goes on now comes first, also when its file is gone from the project; then the one changed last. */
+export function allFlows(flows: FlowView[], runs: FlowRun[], tr: Tr): FlowView[] {
+  const known = new Set(flows.map(flowKey));
+  const going = runs.filter((r) => !isOver(r));
+  const lost = going
+    .filter((r) => !known.has(flowKey({ project: r.project, id: r.flowId })))
+    .map((r): FlowView => ({
+      project: r.project,
+      projectName: r.project.split(/[\\/]/).filter(Boolean).pop() ?? r.project,
+      id: r.flowId,
+      def: null,
+      hash: "",
+      author: null,
+      updatedMs: r.startedMs,
+      warnings: [],
+      error: tr("nie ma już jego pliku w projekcie."),
+      run: r.id,
+    }));
+  const active = (f: FlowView) => Number(going.some((r) => r.flowId === f.id && r.project === f.project));
+  return [...flows, ...lost].sort((a, b) => active(b) - active(a) || b.updatedMs - a.updatedMs);
 }
