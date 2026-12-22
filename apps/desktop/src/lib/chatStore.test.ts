@@ -57,6 +57,22 @@ describe("the title of a conversation", () => {
     expect(s.get(id)!.meta.title).toBe("Moja nazwa");
   });
 
+  it("is not asked for when the message did not reach its agent", async () => {
+    const title = vi.fn(async () => "Tytuł");
+    const failed = named(title);
+    vi.mocked(failed.b.send).mockRejectedValueOnce(new Error("Agent exited"));
+    await failed.s.send(failed.id, first);
+    const auto = named(title);
+    auto.b.resolveAuto = async () => { throw new Error("no model"); };
+    await auto.s.configure(auto.id, { autoModel: true });
+    await auto.s.send(auto.id, first);
+    const stopped = named(title);
+    vi.mocked(stopped.b.start).mockImplementationOnce(async () => { await stopped.s.interrupt(stopped.id); });
+    await stopped.s.send(stopped.id, first);
+    expect(stopped.b.send).not.toHaveBeenCalled();
+    expect(title).not.toHaveBeenCalled();
+  });
+
   it("stays the beginning of the message when the model fails", async () => {
     const { s, id } = named(async () => { throw new Error("limit"); });
     await s.send(id, first);

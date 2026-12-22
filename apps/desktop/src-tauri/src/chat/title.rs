@@ -22,6 +22,11 @@ fn clean(answer: &str) -> Option<String> {
     if lines.next().is_some() {
         return None;
     }
+    // Control and text-direction characters could make the name look like something else.
+    let line: String = line
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        .collect();
     let title = line
         .trim_matches(|c: char| c.is_whitespace() || "\"'`*#„”“«»".contains(c))
         .trim_end_matches('.')
@@ -58,6 +63,7 @@ mod tests {
     fn a_title_is_one_short_line_without_marks() {
         assert_eq!(clean("\n„Brak sesji mmcad w palecie”\n").as_deref(), Some("Brak sesji mmcad w palecie"));
         assert_eq!(clean("**Naprawa koszyka.**").as_deref(), Some("Naprawa koszyka"));
+        assert_eq!(clean("Na\u{202e}prawa\u{7} koszyka").as_deref(), Some("Naprawa koszyka"));
         assert_eq!(clean(" \n"), None);
         assert_eq!(clean("Oto tytuł:\nNaprawa koszyka"), None);
         assert_eq!(clean(&"a".repeat(61)), None);

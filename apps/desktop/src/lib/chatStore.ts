@@ -948,17 +948,27 @@ export class ChatStore {
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
     const draft = t.meta.title ? "" : titleOf(text);
+    if (draft) this.unnamed.set(id, { draft, text });
+    else this.unnamed.delete(id);
     this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);
-    // Only now is the agent known when Auto chose it.
-    if (draft) void this.nameByAi(id, draft, text);
   }
 
-  /** Replaces the beginning of the first message with a real title, unless the name changed in the meantime. */
-  private async nameByAi(id: string, draft: string, text: string) {
+  /** First messages whose conversation has no real title yet. */
+  private unnamed = new Map<string, { draft: string; text: string }>();
+
+  /**
+   * Replaces the beginning of the first message with a real title, unless the name changed in the meantime. Only for a
+   * message its agent has already got: a message that was stopped or refused goes to no other model either.
+   */
+  private async nameByAi(id: string, g: number, interrupted: boolean) {
+    const first = this.unnamed.get(id);
+    this.unnamed.delete(id);
     const meta = this.threads.get(id)?.meta;
-    if (!meta || !this.backend.title || meta.title !== draft) return;
+    if (!first || !meta || !this.backend.title || interrupted || !this.isCurrent(id, g)) return;
+    const { draft, text } = first;
+    if (meta.title !== draft || (meta.autoModel && !meta.autoDecision)) return;
     const m = threadModel(meta);
     const agent = meta.selectedModel?.program === "agy" ? "agy" : m.agent;
     const title = await this.backend.title(agent, meta.account ?? meta.autoDecision?.accountId, text).catch(() => null);
@@ -1081,6 +1091,7 @@ export class ChatStore {
       // Without tools Claude has no commands, and Codex only this one.
       if (m.agent === "claude" ? cur.meta.perm !== "read" && parseCommand(text) : m.agent === "codex" && text.trim() === "/compact") {
         await this.backend.send(id, text, attachments);
+        void this.nameByAi(id, g, mySend.interrupted);
         return;
       }
       const context = this.forkContext.get(id);
@@ -1094,6 +1105,7 @@ export class ChatStore {
       }
       if (context) notes.push("Context of the forked conversation:\n" + context);
       await this.backend.send(id, withNotes(notes, text), attachments);
+      void this.nameByAi(id, g, mySend.interrupted);
       if (this.later.has(id)) void this.adjust(id);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
       if (this.notes.get(id) === note) this.notes.delete(id);

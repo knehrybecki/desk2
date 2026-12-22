@@ -190,7 +190,9 @@ fn run_cli(
     let env = crate::accounts::env_for(support, &crate::env::home(), agent.id(), account)?;
     let mut cmd = Command::new(bin);
     // Keep transcript text out of argv and out of any project workspace.
-    cmd.args(args).current_dir(workspace.path()).envs(env);
+    cmd.args(args).current_dir(workspace.path());
+    // As in a chat: with an API account no other key inherited by Desk may win over the chosen one.
+    crate::accounts::api_keys::apply_process_env(&mut cmd, &env);
     if agent == SummaryAgent::Antigravity {
         cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     }
