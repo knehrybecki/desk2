@@ -3,7 +3,9 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.1] - 2026-12-22
+## [2.0.2] - 2026-12-22
+
+On computers version 2.0.1 was not published; its changes are in this one. The phone app stays at 2.0.1.
 
 ### Added
 - Claude speaks with its own voice in a live conversation, in a chat, on the Voice screen, in Desk bar, after "Hej Desk" and when you answer its call on the Mac.
