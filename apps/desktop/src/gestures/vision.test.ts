@@ -26,7 +26,7 @@ beforeEach(() => {
   const stream = Object.assign(new MediaStream(), { getTracks: () => [track], getVideoTracks: () => [track] });
   media = vi.fn(async () => stream);
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: media } });
-  fetchModel = vi.fn(async () => new Response(new Uint8Array([0x50, 0x4b, 3, 4])));
+  fetchModel = vi.fn(async () => new Response(new Uint8Array([0, 0, 0x50, 0x4b, 3, 4, 0x14, 0])));
   vi.stubGlobal("fetch", fetchModel);
   fake.createHand.mockResolvedValue(fake.hand);
   vision = new Vision(video, hooks, false, true);

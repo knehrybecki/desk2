@@ -99,6 +99,8 @@ export function handSegments(landmarks: readonly Point[], width: number, height:
 export function modelProblem(res: { ok: boolean; status: number; contentType: string | null }, head: Uint8Array): string | null {
   if (!res.ok) return "HTTP " + res.status;
   if ((res.contentType ?? "").toLowerCase().includes("text/html")) return "odpowiedź HTML zamiast modelu";
-  const zip = head.length >= 4 && head[0] === 0x50 && head[1] === 0x4b && head[2] === 0x03 && head[3] === 0x04;
+  // Google's models carry two zero bytes of padding before the zip header.
+  const start = head.findIndex((byte) => byte !== 0);
+  const zip = start >= 0 && [0x50, 0x4b, 0x03, 0x04].every((byte, i) => head[start + i] === byte);
   return zip ? null : "to nie jest plik modelu (brak nagłówka zip)";
 }

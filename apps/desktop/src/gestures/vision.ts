@@ -73,7 +73,7 @@ export class Vision {
       const load = async (name: string) => {
         const res = await fetch(assets + 'models/' + name + '.task');
         const bytes = new Uint8Array(await res.arrayBuffer());
-        const problem = modelProblem({ ok: res.ok, status: res.status, contentType: res.headers.get('content-type') }, bytes.subarray(0, 4));
+        const problem = modelProblem({ ok: res.ok, status: res.status, contentType: res.headers.get('content-type') }, bytes.subarray(0, 16));
         if (problem) throw new Error(name + ': ' + problem);
         return bytes;
       };

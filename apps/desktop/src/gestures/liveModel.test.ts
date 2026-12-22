@@ -101,6 +101,9 @@ describe("live gestures on the Głos screen", () => {
   it("accepts only real model files", () => {
     const zip = new Uint8Array([0x50, 0x4b, 3, 4]);
     expect(modelProblem({ ok: true, status: 200, contentType: "application/octet-stream" }, zip)).toBeNull();
+    // The first bytes of Google's real gesture_recognizer.task.
+    expect(modelProblem({ ok: true, status: 200, contentType: null }, new Uint8Array([0, 0, 0x50, 0x4b, 3, 4, 0x14, 0]))).toBeNull();
+    expect(modelProblem({ ok: true, status: 200, contentType: null }, new Uint8Array(16))).toMatch("zip");
     expect(modelProblem({ ok: false, status: 404, contentType: null }, zip)).toMatch("404");
     expect(modelProblem({ ok: true, status: 200, contentType: "text/html; charset=utf-8" }, zip)).toMatch("HTML");
     expect(modelProblem({ ok: true, status: 200, contentType: null }, new TextEncoder().encode("<!DOC"))).toMatch("zip");
