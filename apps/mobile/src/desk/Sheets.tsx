@@ -3,7 +3,8 @@ import { StyleSheet, TextInput, View } from 'react-native';
 import type { PhoneAction, PhoneBot, PhoneChoices, PhoneModels } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { branchName } from './logic';
-import { BotFace, botLine } from './ListScreens';
+import { BotFace } from './BotFace';
+import { botLine, botWorks } from './ListScreens';
 import { Button, C, Card, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
 import type { Words } from './words';
 
@@ -256,7 +257,7 @@ export function BotSheet({ w, bot, busy, onRun, onClose }: { w: Words; bot: Phon
     <Sheet title={bot.name} closeLabel={w.close} onClose={onClose}>
       <View style={{ paddingHorizontal: 20, gap: 16 }}>
         <View style={{ flexDirection: 'row', gap: 12 }}>
-          <BotFace bot={bot} />
+          <BotFace bot={bot} busy={botWorks(bot)} />
           <T selectable muted style={{ flex: 1 }}>{botLine(bot, w)}</T>
         </View>
         <Button kind="main" label={w.runNow} disabled={busy || bot.last?.status === 'running'} onPress={onRun} />

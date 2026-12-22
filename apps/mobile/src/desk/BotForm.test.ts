@@ -4,7 +4,7 @@ import type { PhoneBotChoices, PhoneBotForm } from '@desk2/protocol';
 // Only the logic of the form is tested here.
 vi.mock('react-native', () => ({ StyleSheet: { create: (s: unknown) => s } }));
 vi.mock('./ui', () => ({ C: {}, ICON: {} }));
-vi.mock('./ListScreens', () => ({}));
+vi.mock('./BotFace', () => ({}));
 vi.mock('./Sheets', () => ({}));
 vi.mock('../theme', () => ({ FONTS: {} }));
 

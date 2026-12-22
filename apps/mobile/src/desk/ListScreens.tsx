@@ -3,6 +3,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
 import { FONTS } from '../theme';
+import { BotFace } from './BotFace';
 import { ago, agentName, type Place, type TalkRow } from './logic';
 import { C, Card, Empty, Icon, IconButton, ICON, Mark, MEDIUM, Page, Row, Section, STRONG, T, Top } from './ui';
 import type { Words } from './words';
@@ -133,25 +134,7 @@ export function HomeScreen({ w, locale, now, status, online, part, onPart, loadi
   );
 }
 
-const BOT_COLORS: Record<string, string> = {
-  yellow: '#E8CF9C', blue: '#A9C6E8', green: '#A8D3B8', orange: '#E9BC97', pink: '#E6B4C6', teal: '#9FD0CF', violet: '#C9B8E4', grey: '#B9B9C0',
-};
-
-/** The bot's own colour, or always the same one from its name when it has an animal. */
-export function botColor(bot: Pick<PhoneBot, 'avatar' | 'name'>): string {
-  const named = BOT_COLORS[/^bot-blob-(\w+)$/.exec(bot.avatar)?.[1] ?? ''];
-  const all = Object.values(BOT_COLORS);
-  return named ?? all[[...bot.name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % all.length];
-}
-
-export function BotFace({ bot, big }: { bot: Pick<PhoneBot, 'avatar' | 'name'>; big?: boolean }) {
-  const eye = [s.eye, big && { width: 6, height: 13 }];
-  return (
-    <View style={[s.face, big && { width: 56, height: 56, borderRadius: 28 }, { backgroundColor: botColor(bot) }]}>
-      <View style={eye} /><View style={eye} />
-    </View>
-  );
-}
+export const botWorks = (bot: PhoneBot) => bot.state === 'working' || bot.last?.status === 'running';
 
 export function botLine(bot: PhoneBot, w: Words): string {
   if (bot.state === 'waiting') return w.isWaiting;
@@ -186,7 +169,7 @@ export function BotsScreen({ w, locale, now, data, message, onOpen, onTeam, onDo
         {bots.length ? <Section name={w.yourBots} count={bots.length} /> : <Empty text={message ?? (data ? w.noBots : w.loading)} />}
         {bots.map((bot) => (
           <Row
-            key={bot.id} min={76} left={<BotFace bot={bot} />} title={bot.name} note={botLine(bot, w)}
+            key={bot.id} min={76} left={<BotFace bot={bot} busy={botWorks(bot)} />} title={bot.name} note={botLine(bot, w)}
             noteColor={bot.state === 'waiting' ? C.waiting : !bot.paused && bot.last?.status === 'failed' ? C.minus : undefined} onPress={() => onOpen(bot)}
             right={bot.last ? <T look="xs" muted>{bot.last.status === 'running' ? w.now : ago(bot.last.ended ?? bot.last.started, now, w, locale)}</T> : null}
           />
@@ -255,6 +238,5 @@ const s = StyleSheet.create({
   branch: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 4, paddingBottom: 2, paddingLeft: 36, paddingRight: 16 },
   when: { alignSelf: 'flex-start', paddingTop: 3 },
   fab: { position: 'absolute', right: 16, bottom: 16, width: 56, height: 56, borderRadius: 20, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center' },
-  face: { width: 44, height: 44, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  eye: { width: 5, height: 10, borderRadius: 3, backgroundColor: C.bg },
+  face: { width: 44, height: 44, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
 });

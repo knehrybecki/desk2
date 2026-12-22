@@ -1,9 +1,9 @@
 import { useId, useSyncExternalStore, type CSSProperties } from "react";
 import {
+  AVATAR_PATHS,
   clampAudioLevel,
   mapAvatarState,
   resolveAvatarSpec,
-  type AvatarShape,
   type AvatarState,
 } from "@desk2/protocol";
 
@@ -196,33 +196,6 @@ function BrandMark({ brand, uid }: { brand: BrandAgent; uid: string }) {
   }
 }
 
-/**
- * Original matte silhouettes reserved exclusively for Desk bots (viewBox 0 0 100 100).
- * Coordinates leave safe breathing room so animated scaling and rings stay unclipped.
- */
-const SHAPE_PATHS: Record<AvatarShape, string> = {
-  clover:
-    "M50 14C61 14 68 23 70 31C78 33 86 40 86 50C86 61 78 68 70 70C68 79 60 86 50 86C39 86 32 79 30 70C21 68 14 60 14 50C14 39 22 32 30 30C32 21 39 14 50 14Z",
-  drop:
-    "M50 13C57 13 69 31 76 45C81 55 83 62 81 70C77 82 65 87 50 87C35 87 23 82 19 70C17 62 19 55 24 45C31 31 43 13 50 13Z",
-  cloud:
-    "M32 28C39 21 51 19 60 25C68 23 79 29 81 40C87 46 88 58 82 67C77 75 68 78 58 78H36C24 78 14 70 14 57C14 48 19 41 26 39C27 35 29 31 32 28Z",
-  pebble:
-    "M47 16C64 14 82 27 85 45C88 64 76 82 56 85C37 88 18 76 15 58C12 40 27 18 47 16Z",
-  star:
-    "M50 12C57 12 61 28 67 34C73 40 88 43 88 50C88 57 73 61 67 67C61 73 57 88 50 88C43 88 39 73 33 67C27 61 12 57 12 50C12 43 27 40 33 34C39 28 43 12 50 12Z",
-  bloom:
-    "M50 15C58 15 63 22 65 27C71 25 80 28 83 36C86 43 83 50 79 54C82 60 83 69 76 75C70 81 62 80 57 77C54 83 47 86 39 84C31 82 26 76 26 69C19 67 14 60 15 52C16 44 21 39 26 37C24 31 27 23 35 20C40 18 46 15 50 15Z",
-  squircle:
-    "M50 16C74 16 84 26 84 50C84 74 74 84 50 84C26 84 16 74 16 50C16 26 26 16 50 16Z",
-  pill:
-    "M34 22H66C78 22 87 34 87 50C87 66 78 78 66 78H34C22 78 13 66 13 50C13 34 22 22 34 22Z",
-  shield:
-    "M50 14C63 14 78 20 82 28C86 36 86 52 79 65C72 78 61 86 50 87C39 86 28 78 21 65C14 52 14 36 18 28C22 20 37 14 50 14Z",
-  sprout:
-    "M36 18C42 18 47 23 48 29C51 28 55 28 59 29C61 23 66 18 72 18C77 18 81 24 78 32C77 35 76 37 74 39C81 45 84 53 82 63C79 77 67 85 50 85C33 85 21 77 18 63C16 53 19 45 26 39C24 37 23 35 22 32C19 24 23 18 28 18C31 18 34 18 36 18Z",
-};
-
 const hiddenListeners = new Set<() => void>();
 let visibilityAttached = false;
 
@@ -353,7 +326,7 @@ export function AgentAvatar({
   const baseGradId = `dav-base-${uid}`;
   const sheenGradId = `dav-sheen-${uid}`;
   const sheenAltGradId = `dav-sheen-alt-${uid}`;
-  const path = SHAPE_PATHS[spec.shape];
+  const path = AVATAR_PATHS[spec.shape];
   const { e1x, e2x, ey, ew, eh } = spec.eyeLayout;
 
   const eyeBaseStyle = (cx: number): CSSProperties => ({

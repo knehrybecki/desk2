@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { BotTrigger, PhoneAction, PhoneBotChoices, PhoneBotForm } from '@desk2/protocol';
 import { FONTS } from '../theme';
-import { BotFace } from './ListScreens';
+import { BotFace } from './BotFace';
 import { readCron, whenText, writeCron } from './logic';
 import { ListSheet, type Item } from './Sheets';
 import { Button, C, Card, Icon, IconButton, ICON, Page, Row, Sheet, T, Top } from './ui';
@@ -149,8 +149,7 @@ export function BotFormScreen({ w, id, start, act, explain, onSaved, onBack }: {
       setBusy(false);
     }
   };
-  // Only the looks that the phone can draw.
-  const looks = (choices?.avatars ?? []).filter((a) => a.startsWith('bot-blob-'));
+  const looks = choices?.avatars ?? [];
   const cards: [keyof typeof fields, string][][] = [
     [['agent', w.agent], ['model', w.modelRow], ['permission', w.permissionRow], ['projectPath', w.folderRow]],
     [['when', w.whenRow], ['replies', w.repliesRow]],

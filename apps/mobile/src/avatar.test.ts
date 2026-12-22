@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  AVATAR_PATHS,
+  AVATAR_SHAPES,
   clampAudioLevel,
   computeSpeakingScale,
   mapAvatarState,
@@ -34,5 +36,11 @@ describe("mobile shared avatar state mapping", () => {
     expect(resolveAvatarSpec("gemini").shape).toBe("star");
     expect(resolveAvatarSpec("grok").shape).toBe("shield");
     expect(resolveAvatarSpec("bot-blob-orange").shape).toBe("drop");
+  });
+
+  it("draws every bot of the desktop, an animal too, with its own shape", () => {
+    expect(Object.keys(AVATAR_PATHS).sort()).toEqual([...AVATAR_SHAPES].sort());
+    expect(resolveAvatarSpec("bot-pet-owl").shape).toBe("pebble");
+    expect(resolveAvatarSpec("bot-pet-owl").baseColor).toBe(resolveAvatarSpec("bot-blob-violet").baseColor);
   });
 });
