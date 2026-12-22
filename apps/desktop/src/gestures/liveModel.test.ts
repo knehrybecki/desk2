@@ -105,7 +105,9 @@ describe("live gestures on the Głos screen", () => {
     expect(modelProblem({ ok: true, status: 200, contentType: null }, new Uint8Array([0, 0, 0x50, 0x4b, 3, 4, 0x14, 0]))).toBeNull();
     expect(modelProblem({ ok: true, status: 200, contentType: null }, new Uint8Array(16))).toMatch("zip");
     expect(modelProblem({ ok: false, status: 404, contentType: null }, zip)).toMatch("404");
-    expect(modelProblem({ ok: true, status: 200, contentType: "text/html; charset=utf-8" }, zip)).toMatch("HTML");
+    // The built app labels every extension it does not know, so also .task, as text/html.
+    expect(modelProblem({ ok: true, status: 200, contentType: "text/html" }, new Uint8Array([0, 0, 0x50, 0x4b, 3, 4, 0x14, 0]))).toBeNull();
+    expect(modelProblem({ ok: true, status: 200, contentType: "text/html; charset=utf-8" }, new TextEncoder().encode("<!doctype html>"))).toMatch("HTML");
     expect(modelProblem({ ok: true, status: 200, contentType: null }, new TextEncoder().encode("<!DOC"))).toMatch("zip");
     expect(modelProblem({ ok: true, status: 200, contentType: null }, new Uint8Array([0x50]))).toMatch("zip");
   });

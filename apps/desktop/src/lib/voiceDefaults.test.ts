@@ -7,6 +7,7 @@ import {
   setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
   getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
+  getLiveModel, LIVE_MODEL_OPTIONS, LIVE_MODEL_STORAGE_KEY, setLiveModel,
 } from "./voiceDefaults";
 
 const glos = () => new Glos({ tr: (s: string) => s }).renderVals() as unknown as {
@@ -138,4 +139,13 @@ it("recommends one set, and one press sets all of it: Claude hears, looks and cl
   // The other sets leave the dictation as it is.
   applyVoicePreset("local");
   expect(getDictationProvider()).toBe("claude");
+});
+
+it("a live conversation runs on Opus until the person picks another Claude model", () => {
+  expect(getLiveModel()).toBe("opus");
+  setLiveModel("sonnet");
+  expect(getLiveModel()).toBe("sonnet");
+  localStorage.setItem(LIVE_MODEL_STORAGE_KEY, "gpt-6.3-astra");
+  expect(getLiveModel()).toBe("opus");
+  expect(LIVE_MODEL_OPTIONS.map((o) => o.id)).toEqual(["opus", "sonnet"]);
 });

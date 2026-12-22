@@ -276,6 +276,21 @@ export function setTtsOutputMode(mode: TtsOutputMode): void {
   writeStorage(TTS_MODE_STORAGE_KEY, mode);
 }
 
+/** The model of the Claude session behind a live conversation. The voice on a call is a separate model, which this does not change. */
+export const LIVE_MODEL_STORAGE_KEY = "desk2.voice.liveModel";
+export const LIVE_MODEL_OPTIONS: readonly { id: string; label: string }[] = CHAT_MODELS
+  .filter((m) => m.agent === "claude")
+  .map((m) => ({ id: m.id, label: m.name }));
+
+export function getLiveModel(): string {
+  const raw = readStorage(LIVE_MODEL_STORAGE_KEY);
+  return LIVE_MODEL_OPTIONS.find((o) => o.id === raw)?.id ?? LIVE_MODEL_OPTIONS[0].id;
+}
+
+export function setLiveModel(model: string): void {
+  writeStorage(LIVE_MODEL_STORAGE_KEY, model);
+}
+
 /** How a live conversation looks over the window (livePaint.ts). */
 export type LiveLook = "zorza" | "kula" | "fala";
 export const LIVE_LOOK_STORAGE_KEY = "desk2.voice.liveLook";
@@ -306,6 +321,10 @@ const watchDefaults = (fn: () => void) => {
 
 export function useLiveLook(): LiveLook {
   return useSyncExternalStore(watchDefaults, getLiveLook, getLiveLook);
+}
+
+export function useLiveModel(): string {
+  return useSyncExternalStore(watchDefaults, getLiveModel, getLiveModel);
 }
 
 export function getGlobalDictationEnabled(): boolean {

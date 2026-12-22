@@ -33,6 +33,9 @@ import {
   TTS_MODE_OPTIONS,
   useVoiceDefaults,
   VOICE_AGENT_OPTIONS,
+  LIVE_MODEL_OPTIONS,
+  setLiveModel,
+  useLiveModel,
   VOICE_PRESETS,
   type ClickApprovalMode,
   type ClickGrounderMode,
@@ -212,6 +215,7 @@ function VoiceAndDictationSettings() {
     ttsMode,
     setTtsMode,
   } = useVoiceDefaults();
+  const liveModel = useLiveModel();
   const marked = <T extends string>(o: { id: T; label: string; recommended?: true }) => ({
     id: o.id,
     label: o.recommended ? `${o.label} (${tr("zalecane")})` : o.label,
@@ -285,6 +289,21 @@ function VoiceAndDictationSettings() {
             options={VOICE_AGENT_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
           />
         </div>
+
+        {voiceAgent === "claude" && (
+          <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <span>{tr("2a. Model Claude w rozmowie")}</span>
+              <span className="opt-hint">{tr("Myśli i wykonuje polecenia w rozmowie na żywo i po „Hej Desk”. Sam głos to osobny model Claude i na niego ten wybór nie działa.")}</span>
+            </div>
+            <Seg
+              label={tr("Model Claude w rozmowie na żywo")}
+              value={liveModel}
+              onChange={setLiveModel}
+              options={LIVE_MODEL_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            />
+          </div>
+        )}
 
         <div className="between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>

@@ -2,6 +2,7 @@ import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
+import { getLiveModel } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -2337,6 +2338,7 @@ export const api = {
       ? invoke<VoiceLiveEngineStatus>("voice_live_start", {
           ...(provider ? { provider } : {}),
           ...(cwd ? { cwd } : {}),
+          ...(provider === "claude" ? { model: getLiveModel() } : {}),
         })
       : voiceFixtureLiveStart(),
   voiceLiveStop: async (): Promise<void> => {

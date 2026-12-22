@@ -2,7 +2,7 @@
 //! Claude hears and speaks by itself; Desk says only that one can begin, and reads aloud answers to typed questions.
 
 use crate::claude_call::{self as call, Phase, Said};
-use super::live::{emit_live, resolve_voice_cwd, VoiceMeter};
+use super::live::{claude_blocked_by_hook, claude_model_args, emit_live, refused_by_hook, resolve_voice_cwd, VoiceMeter};
 use super::native_dictate::{self, NativeDictateProvider, VtScreen};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use serde_json::json;
@@ -122,6 +122,7 @@ pub fn run(
     app: &AppHandle,
     bin: &std::path::Path,
     requested: Option<PathBuf>,
+    model: Option<&str>,
     stop: &AtomicBool,
     input: &mpsc::Receiver<String>,
 ) -> Result<(), Failed> {
@@ -163,6 +164,7 @@ pub fn run(
     env.iter().for_each(|(k, v)| cmd.env(k, v));
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.args(crate::agents::claude_full().split(' '));
+    cmd.args(claude_model_args(model));
     cmd.args([
         "--session-id",
         &id,
@@ -253,6 +255,11 @@ pub fn run(
             return Err(Failed::Lost("Claude Code zakończył pracę.".into()));
         }
         let screen = term.screen();
+        // The voice would go on talking by itself, while the session behind it does nothing.
+        if let Some(reason) = claude_blocked_by_hook(&screen) {
+            hang_up(&term);
+            return Err(Failed::Lost(refused_by_hook(&reason, &cwd)));
+        }
         match call::phase(&screen) {
             Some(phase) => {
                 missing = None;

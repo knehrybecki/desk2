@@ -98,9 +98,11 @@ export function handSegments(landmarks: readonly Point[], width: number, height:
 /** Why a fetched file is not a MediaPipe .task model (a zip archive), or null when it looks fine. */
 export function modelProblem(res: { ok: boolean; status: number; contentType: string | null }, head: Uint8Array): string | null {
   if (!res.ok) return "HTTP " + res.status;
-  if ((res.contentType ?? "").toLowerCase().includes("text/html")) return "odpowiedź HTML zamiast modelu";
   // Google's models carry two zero bytes of padding before the zip header.
   const start = head.findIndex((byte) => byte !== 0);
-  const zip = start >= 0 && [0x50, 0x4b, 0x03, 0x04].every((byte, i) => head[start + i] === byte);
-  return zip ? null : "to nie jest plik modelu (brak nagłówka zip)";
+  if (start >= 0 && [0x50, 0x4b, 0x03, 0x04].every((byte, i) => head[start + i] === byte)) return null;
+  // The label only explains a bad body: the built app calls every file with an unknown extension, also .task, HTML.
+  return (res.contentType ?? "").toLowerCase().includes("text/html")
+    ? "odpowiedź HTML zamiast modelu"
+    : "to nie jest plik modelu (brak nagłówka zip)";
 }

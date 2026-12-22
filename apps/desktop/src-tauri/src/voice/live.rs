@@ -290,7 +290,7 @@ fn is_claude_progress(text: &str) -> bool {
 
 /// A hook of the person or their company refused the question: the first sentence of its reason.
 /// Claude Code puts the question back into the box, so sending it again would only go round in circles.
-fn claude_blocked_by_hook(screen: &str) -> Option<String> {
+pub(super) fn claude_blocked_by_hook(screen: &str) -> Option<String> {
     let mut lines = screen.lines().map(str::trim);
     lines.find(|l| l.ends_with("UserPromptSubmit operation blocked by hook:"))?;
     let mut reason = String::new();
@@ -313,6 +313,20 @@ fn claude_blocked_by_hook(screen: &str) -> Option<String> {
         }
     }
     Some(reason.trim_end_matches(':').to_string())
+}
+
+pub(super) fn refused_by_hook(reason: &str, folder: &std::path::Path) -> String {
+    let folder = folder.display();
+    tr!(
+        format!("Zabezpieczenie Claude Code nie przepuściło pytania. {reason}. Folder: {folder}"),
+        format!("A Claude Code hook refused the question. {reason}. Folder: {folder}")
+    )
+}
+
+/// `--model` for the session behind a conversation; without a usable name Claude Code decides, as before.
+pub(super) fn claude_model_args(model: Option<&str>) -> Vec<String> {
+    let model = model.map(str::trim).filter(|m| crate::chat::valid_model(m));
+    model.map(|m| vec!["--model".into(), m.into()]).unwrap_or_default()
 }
 
 /// Extract the latest assistant prose reply (`⏺ ...` / `● ...`) printed above Claude Code's
@@ -605,6 +619,7 @@ fn run_pty_voice(
     kind: PtyVoiceKind,
     bin: PathBuf,
     requested_cwd: Option<PathBuf>,
+    model: Option<String>,
     stop: Arc<AtomicBool>,
     input_rx: mpsc::Receiver<String>,
 ) -> Result<(), String> {
@@ -686,6 +701,7 @@ fn run_pty_voice(
             cmd.env("DISABLE_AUTOUPDATER", "1");
             // Full access where the company's policy allows it, otherwise "auto", as for every session.
             cmd.args(crate::agents::claude_full().split(' '));
+            cmd.args(claude_model_args(model.as_deref()));
             cmd.args([
                 "--effort",
                 "low",
@@ -910,11 +926,7 @@ fn run_pty_voice(
                                     *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
                                 }
                                 if let Some(reason) = claude_blocked_by_hook(&screen_text) {
-                                    let folder = cwd.display();
-                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(tr!(
-                                        format!("Zabezpieczenie Claude Code nie przepuściło pytania. {reason}. Folder: {folder}"),
-                                        format!("A Claude Code hook refused the question. {reason}. Folder: {folder}")
-                                    ));
+                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(refused_by_hook(&reason, &cwd));
                                 }
                                 if flags.trust_dialog {
                                     let mut ts = reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner());
@@ -1365,6 +1377,7 @@ fn start_pty_voice(
     kind: PtyVoiceKind,
     bin: PathBuf,
     cwd: Option<PathBuf>,
+    model: Option<String>,
 ) -> Result<EngineStatus, String> {
     // Stop any local Desk mic capture or native dictation so CoreAudio is cleanly free.
     super::native_dictate::cancel(app);
@@ -1406,7 +1419,7 @@ fn start_pty_voice(
         .name(format!("voice-live-pty-{engine}"))
         .spawn(move || {
             let called = if kind == PtyVoiceKind::Claude {
-                super::claude_live::run(&handle, &bin, cwd.clone(), &stop, &rx)
+                super::claude_live::run(&handle, &bin, cwd.clone(), model.as_deref(), &stop, &rx)
             } else {
                 Err(super::claude_live::Failed::NotStarted(String::new()))
             };
@@ -1418,7 +1431,7 @@ fn start_pty_voice(
                     if !reason.is_empty() {
                         eprintln!("voice call: {reason}");
                     }
-                    run_pty_voice(handle.clone(), kind, bin, cwd, stop.clone(), rx)
+                    run_pty_voice(handle.clone(), kind, bin, cwd, model, stop.clone(), rx)
                 }
             };
             done.store(true, Ordering::Release);
@@ -2332,6 +2345,7 @@ pub fn voice_live_start(
     app: AppHandle,
     provider: Option<String>,
     cwd: Option<String>,
+    model: Option<String>,
 ) -> Result<EngineStatus, String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err("Desk jest zablokowany".into());
@@ -2354,7 +2368,7 @@ pub fn voice_live_start(
             "codex" | "openai" => {
                 let codex_bin = check_cli_installed("codex")?;
                 // Launch Codex's own native `/voice` session in a background PTY (zero API key!).
-                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin, cwd_path);
+                return start_pty_voice(&app, &live, PtyVoiceKind::Codex, codex_bin, cwd_path, None);
             }
             "codex-fast" => {
                 let _ = check_cli_installed("codex")?;
@@ -2365,12 +2379,12 @@ pub fn voice_live_start(
             "claude" => {
                 let claude_bin = check_cli_installed("claude")?;
                 // Launch Claude Code's own native `/voice` in a background PTY (zero Whisper, zero API key!).
-                return start_pty_voice(&app, &live, PtyVoiceKind::Claude, claude_bin, cwd_path);
+                return start_pty_voice(&app, &live, PtyVoiceKind::Claude, claude_bin, cwd_path, model);
             }
             "gemini" => {
                 // Launch Antigravity (`agy`) native `/voice live` (real Google Gemini Live voice, zero Whisper/API!).
                 if let Some(agy_bin) = crate::agents::which("agy") {
-                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin, cwd_path);
+                    return start_pty_voice(&app, &live, PtyVoiceKind::Antigravity, agy_bin, cwd_path, None);
                 }
                 return Err("Wymagane Antigravity CLI (`agy`) do natywnej rozmowy Gemini Live (bez Whispera).".into());
             }
@@ -2644,6 +2658,14 @@ mod tests {
         }
         for answer in ["Jestem Opus 5.6.", "Hmm… sprawdzę to.", "Już otwieram…"] {
             assert_eq!(extract_latest_claude_reply(&screen(&format!("● {answer}"))).as_deref(), Some(answer));
+        }
+    }
+
+    #[test]
+    fn the_chosen_model_reaches_claude_only_when_it_is_a_model_name() {
+        assert_eq!(claude_model_args(Some("opus")), ["--model", "opus"]);
+        for none in [None, Some(""), Some("  "), Some("--resume"), Some("a b")] {
+            assert!(claude_model_args(none).is_empty(), "{none:?}");
         }
     }
 
