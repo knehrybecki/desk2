@@ -3,6 +3,29 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-22
+
+### Added
+- Claude speaks with its own voice in a live conversation, in a chat, on the Voice screen, in Desk bar, after "Hej Desk" and when you answer its call on the Mac.
+- An agent or a bot that calls introduces itself and says what it is calling about. You can give it more work, and it calls back with the result.
+- Phone: sessions by project, conversations, chat with bots, the team channel, Dot and making new bots.
+- Phone: unlocks the Mac with its password.
+- Messages between sessions are visible in the chat and on the phone.
+- Full Disk Access can be turned on at the first start and in Settings.
+
+### Changed
+- The phone and the tile on the computer share one conversation.
+- Desk starts with the recommended voice and with clicking on the computer turned on.
+- A side conversation keeps its thread and is passed on to the main one when the agent finishes.
+- Dictation: the round button always sends, also while the agent works, and the wave fills the whole field.
+
+### Fixed
+- Stopping an agent no longer shows a technical message as an error.
+- Hand and face recognition accept the camera models again.
+- Phone: zooming while controlling the computer, and the picture no longer flickers.
+- A status line of Claude is no longer read aloud as an answer.
+- Bot pictures have no background or frame.
+
 ## [2.0.0] - 2026-12-22
 
 The first stable version of Desk 2.
