@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Artifacts: an agent saves a mockup, a document or a picture in Desk, and a card with a small picture of it appears in the conversation. A click opens it with all its versions; an older one can be brought back. Other agents in the project can find it, read it and correct it.
+- A mockup waits for your review: accept it, or write what should change. The agent reads your decision, but only you can make it.
+- Agents without Desk's tools save artifacts as files in `.desk/artifacts/` of the project.
+- A page made by an agent opens closed off from Desk, your files and the network.
 - Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
 - Manager mode: the lead can change the model and effort of the sessions it opened, also while they work: Claude takes a new model at once, and a new effort with the next message. The list of sessions shows the effort next to their model.
 - Manager mode: a session opened by the lead starts with low effort, in every agent whose model has a choice of effort. The lead can ask for more when the work is hard, and you change the usual level in Settings, Orchestration.
@@ -20,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Manager mode: a session opened by the lead works on the account of the lead, or on the account of the project. Before, it could get the account of a session closed long ago, even one with its limit used up. The question for your approval names the account.
 - Manager mode: work can be given to Antigravity together with a chosen model.
 - When the window of Desk does not answer, an agent that reads another session gets an error instead of an empty conversation.
+- The effort slider changes only the effort. Before, it could also change the model: to the one under the pointer, or to the first on the list.
+- A bot that answers in its own conversation is shown as working in the list of bots.
+- The address of a file on your disk is no longer sent to Google as a search by Desk's browser; the browser says that it does not open files.
 
 ## [2.0.6] - 2026-12-22
 

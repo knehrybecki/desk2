@@ -111,6 +111,28 @@ fn git_dir(path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The main folder of the repository, when `git` is the git folder of a linked worktree.
+fn main_folder(git: &Path) -> Option<PathBuf> {
+    let worktrees = git.parent()?;
+    let dot_git = worktrees.parent()?;
+    if worktrees.file_name()? != "worktrees" || dot_git.file_name()? != ".git" {
+        return None;
+    }
+    dot_git.parent()?.canonicalize().ok().map(strip_verbatim_on_windows)
+}
+
+/// The project a folder belongs to: a linked worktree is the same project as its main folder.
+pub(crate) fn project_of(folder: &Path) -> PathBuf {
+    let folder = folder.canonicalize().map(strip_verbatim_on_windows).unwrap_or_else(|_| folder.into());
+    // The repository has to know the worktree too: any folder can say it belongs to somebody else's project.
+    let known = |git: &PathBuf| {
+        let back = fs::read_to_string(git.join("gitdir")).unwrap_or_default();
+        let own = folder.join(".git").canonicalize();
+        own.is_ok() && git.join(back.trim()).canonicalize().ok() == own.ok()
+    };
+    git_dir(&folder).filter(known).as_deref().and_then(main_folder).unwrap_or(folder)
+}
+
 fn is_repo(path: &Path) -> bool {
     fs::symlink_metadata(path.join(".git"))
         .is_ok_and(|metadata| metadata.is_dir() || metadata.is_file())
@@ -183,22 +205,7 @@ fn add_project(
     }
     let project = projects.entry(path.clone()).or_insert_with(|| {
         let git = git_dir(&path);
-        let worktree_of = git.as_ref().and_then(|git| {
-            let worktrees = git.parent()?;
-            let dot_git = worktrees.parent()?;
-            if worktrees.file_name()? != "worktrees" || dot_git.file_name()? != ".git" {
-                return None;
-            }
-            Some(
-                dot_git
-                    .parent()?
-                    .canonicalize()
-                    .ok()
-                    .map(strip_verbatim_on_windows)?
-                    .to_string_lossy()
-                    .into_owned(),
-            )
-        });
+        let worktree_of = git.as_deref().and_then(main_folder).map(|main| main.to_string_lossy().into_owned());
         let last_active_ms = git.as_ref().map_or(0, |git| {
             ["HEAD", "index"]
                 .iter()

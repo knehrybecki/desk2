@@ -436,6 +436,61 @@ Na macOS czyta schowek drag.
 Inaczej zwraca pustą listę.
 Funkcja `paths`.
 
+### 3.10 Artefakty (`artifacts/`)
+
+Artefakt to makieta, dokument albo obraz, który agent zapisał, żeby właściciel mógł go obejrzeć.
+Formaty: HTML (jeden samodzielny plik), Markdown, SVG, PNG, JPEG, GIF i WebP.
+Wszystko zostaje na tym komputerze: nic nie jest wysyłane i nie ma publicznych linków.
+
+**`store.rs`** — Dane w `<support>/artifacts/<id>/`: `meta.json` i jeden plik na wersję (`<n>.<rozszerzenie>`).
+Każda zmiana to nowa wersja; starsze zostają, a przywrócenie zapisuje starszą treść jako najnowszą.
+Ta sama treść nie tworzy wersji.
+`baseVersion` odrzuca zapis na podstawie wersji, która nie jest już najnowsza.
+Limity: 5 MB na tekst, 15 MB i 16384 px na obraz, 200 wersji, 2 GB na wszystko razem.
+Przed zapisem `automations::redact_markup` zakrywa klucze i hasła (`[REDACTED]`), nie psując HTML.
+
+**Stan makiety** (`review`, `accepted`, `changes` z uwagą) to decyzja właściciela o najnowszej wersji.
+Ustawia go tylko komenda okna `artifact_decide`; żadne narzędzie ani plik agenta tego nie potrafi.
+Nowa wersja zawsze znowu czeka na ocenę.
+To granica narzędzi, nie systemu: agent bez piaskownicy działa na koncie właściciela i mógłby zmienić pliki Deska na dysku.
+
+**`tools.rs`** — Narzędzia MCP serwera `desk`: `save_artifact`, `list_artifacts`, `read_artifact`, `restore_artifact`.
+Agent widzi tylko artefakty swojego projektu; worktree to ten sam projekt (`discovery::project_of`).
+Pole `file` przyjmuje pliki tylko z folderu sesji, po rozwinięciu dowiązań.
+
+**`folder.rs`** — Droga dla agentów bez narzędzi: `.desk/artifacts/` w projekcie, z podfolderami `makiety/`, `dokumenty/` i `inne/`.
+Desk sprawdza foldery co 3 sekundy; nowy plik staje się artefaktem, a zmieniony nową wersją.
+Najnowsze wersje innych agentów Desk wpisuje do folderu, a stany i uwagi właściciela do `README.md`.
+Folder ma własny `.gitignore`, więc nic z niego nie trafia do repozytorium.
+
+| Agent | Droga |
+| --- | --- |
+| Claude, Codex, Gemini (terminal i czat), Antigravity (czat) | narzędzia MCP |
+| OpenCode (terminal i czat), inne czaty ACP | narzędzia MCP, ale tylko te cztery |
+| Pi, Grok (terminal) | folder; Desk mówi o nim agentowi przy starcie |
+| Antigravity, Aider, Cursor i pozostałe (terminal) | folder; agent dowiaduje się o nim od właściciela |
+
+**`page.rs`** — Podgląd idzie własnym schematem `deskartifact://localhost/<id>/<wersja>/<live|still>` do ramki z `sandbox="allow-scripts"` (miniatury: bez skryptów).
+CSP strony nie pozwala na żaden adres, a brak własnego originu odbiera ciasteczka, pamięć przeglądarki i dostęp do okna Deska.
+Tauri uznaje każdy zarejestrowany schemat za lokalny, więc uprawnienia (`capabilities`) nie zatrzymałyby polecenia z ramki.
+Zatrzymuje je klucz IPC, którego ramka na macOS nie dostaje, a most i WebRTC są zabierane skryptem w każdej ramce (`page::plugin`).
+W WebView2 skrypty startowe z kluczem trafiają do wszystkich ramek, dlatego poza macOS skrypty stron HTML są wyłączone (`LIVE_SCRIPTS`).
+`<link rel="preconnect">` i `dns-prefetch` nie podlegają CSP; zamyka je reguła treści WebKita, która blokuje w oknach Deska wszystkie pingi (`hints.rs`).
+Schemat odpowiada tylko oknom `main` i `session-*` i tylko odblokowanemu Deskowi.
+
+Sprawdzenie izolacji w prawdziwym oknie, po każdej zmianie `page.rs`, `hints.rs`, CSP albo wersji `tauri`/`wry`:
+
+1. Uruchom `nc -lk 127.0.0.1 47999`.
+2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku.
+3. Każda linia listy ma zaczynać się od `closed`, nikt nie może połączyć się z portem, a makieta, która próbuje sama się zaakceptować, ma dalej czekać na ocenę.
+
+**`host.rs`** — Łączy to z aplikacją: komendy `artifact_list`, `artifact_decide`, `artifact_restore` i zdarzenie `artifact://changed`.
+
+Interfejs jest w `src/routes/artifacts/`: `found.ts` znajduje zapisy w turach rozmowy, `ArtifactCard` to karta, a `ArtifactViewer` okno z wersjami i oceną.
+Decyzja dotyczy wersji, którą właściciel ma przed oczami; nowsza nie podmienia jej sama.
+Strona działa w tym samym procesie co okno, więc nieskończona pętla w jej skrypcie zatrzyma Deska.
+Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`).
+
 ## 4. Frontend
 
 Punkt wejścia to `src/main.tsx`.

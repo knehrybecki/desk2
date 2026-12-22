@@ -2,11 +2,13 @@ import { nativePl } from "./native";
 import { chatUiPl } from "./chatUi";
 import { routingPl } from "./routing";
 import { flowPl } from "./flow";
+import { artifactsPl } from "./artifacts";
 // Polish literals of the ported mockup screens (Rozmowy: components/chat, routes/dc/rozmowa = rz.NNN; Workflow = wf.NNN; Automatyzacje = au.NNN).
 export const tplPl = {
   "manager.title": "Tryb kierownika",
   ...routingPl,
   ...flowPl,
+  ...artifactsPl,
   "native.voiceSample": "To jest próbka głosu Desk.",
   "native.layout": "Podgląd układu",
   "native.conversationStart": "Od czego zaczynamy?",

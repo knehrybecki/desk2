@@ -1,0 +1,265 @@
+//! Artifacts in the running Desk: the tools of the sessions, the folders of agents
+//! without tools, the window that shows them and the owner's commands.
+use super::folder::{FOLDER, Folders};
+use super::store::Store;
+use super::tools::{self, Caller};
+use super::{Artifact, Author, Decision, Format, Kind, Verdict, Version, Via, page};
+use crate::{App, chat, lock, tiles, unlocked};
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::http::Response;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// A new version, or a decision of the owner.
+pub const EVENT: &str = "artifact://changed";
+const LOOK_EVERY: Duration = Duration::from_secs(3);
+
+pub struct AppArtifacts(pub Arc<Artifacts>);
+
+pub struct Artifacts {
+    pub store: Store,
+    pub folders: Folders,
+}
+
+/// An artifact as Desk's window gets it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactView {
+    id: String,
+    name: String,
+    kind: Kind,
+    format: Format,
+    project: String,
+    project_name: String,
+    created_ms: i64,
+    updated_ms: i64,
+    version: u32,
+    state: Option<&'static str>,
+    decision: Option<Decision>,
+    versions: Vec<Version>,
+}
+
+impl From<Artifact> for ArtifactView {
+    fn from(a: Artifact) -> Self {
+        let latest = a.latest();
+        Self {
+            project_name: Path::new(&a.project).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            updated_ms: latest.at_ms,
+            version: latest.n,
+            state: a.state(),
+            decision: latest.decision.clone(),
+            created_ms: a.created_ms,
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            format: a.format,
+            project: a.project,
+            versions: a.versions,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Changed {
+    #[serde(flatten)]
+    artifact: ArtifactView,
+    /// Somebody saved a version, so there is something to look at.
+    saved: bool,
+}
+
+pub fn setup(app: &AppHandle, support: &Path) {
+    let dir = support.join("artifacts");
+    let artifacts = Arc::new(Artifacts { folders: Folders::new(support.join("artifact-folders.json")), store: Store::new(dir) });
+    app.manage(AppArtifacts(artifacts.clone()));
+    let app = app.clone();
+    let _ = std::thread::Builder::new().name("artifact-folders".into()).spawn(move || {
+        loop {
+            std::thread::sleep(LOOK_EVERY);
+            look(&app, &artifacts);
+        }
+    });
+}
+
+/// The project whose artifacts a session in `folder` sees. Loose conversations share a folder that is none.
+fn project_of(folder: &Path) -> String {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+    if real(folder) == real(&crate::env::support_dir().join("rozmowa")) {
+        return String::new();
+    }
+    crate::discovery::project_of(folder).to_string_lossy().into_owned()
+}
+
+fn look(app: &AppHandle, artifacts: &Artifacts) {
+    let open: Vec<tiles::Tile> = app.state::<App>().tiles(&app.state::<chat::Chats>());
+    let mut roots: BTreeSet<PathBuf> = artifacts.folders.roots().into_iter().collect();
+    roots.extend(open.iter().map(|t| PathBuf::from(&t.info.path)).filter(|p| p.join(FOLDER).is_dir()));
+    for root in roots {
+        let here: Vec<(&str, &str)> = open.iter().filter(|t| Path::new(&t.info.path) == root).map(|t| (t.info.agent.as_str(), t.info.slug.as_str())).collect();
+        let author = author(&here);
+        let now = chrono::Utc::now().timestamp_millis();
+        for artifact in artifacts.folders.sync(&artifacts.store, &root, &project_of(&root), author, now) {
+            tell(app, artifact, true);
+        }
+    }
+}
+
+/// Whose file it is: known only when one session could have written it.
+fn author(here: &[(&str, &str)]) -> Option<Author> {
+    let agents: Vec<_> = here.iter().filter(|(agent, _)| *agent != "shell").collect();
+    let without: Vec<_> = agents.iter().filter(|(agent, _)| !crate::mcp::has_artifact_tools(agent)).collect();
+    let (agent, slug) = match (&without[..], &agents[..]) {
+        ([one], _) => ***one,
+        ([], [one]) => **one,
+        _ => return None,
+    };
+    Some(Author { agent: agent.into(), session: slug.into(), tile: Some(slug.into()), via: Via::File })
+}
+
+fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
+    let waits = saved && artifact.kind == Kind::Mockup;
+    let name = artifact.name.clone();
+    let changed = Changed { artifact: artifact.into(), saved };
+    let _ = app.emit_filter(EVENT, changed, |to| {
+        matches!(to, tauri::EventTarget::Webview { label } | tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::AnyLabel { label } if page::may_ask(label))
+    });
+    // The window says it inside; the owner may be looking at another one.
+    if waits && crate::main_window(app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
+        use tauri_plugin_notification::NotificationExt;
+        if crate::layout::load(&app.state::<App>().layout_path).notifications {
+            let _ = app.notification().builder().title(name).body(tr!("Ta makieta czeka na Twoją ocenę.", "This mockup is waiting for your review.")).show();
+        }
+    }
+}
+
+fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
+    let state = app.try_state::<AppArtifacts>();
+    state.map(|s| s.0.clone()).ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into())
+}
+
+/// A tool used by a session.
+pub fn tool(app: &AppHandle, mut who: Caller, tool: &str, args: &Value) -> Result<Value, String> {
+    let artifacts = of(app)?;
+    who.project = project_of(&who.folder);
+    tools::call(&artifacts.store, &who, tool, args, &|a| tell(app, a.clone(), true))
+}
+
+/// The folder for a terminal whose agent has no tools of Desk, and how to tell the agent about it.
+pub fn prepare(app: &AppHandle, agent: &str, folder: &Path) -> Vec<String> {
+    let home = crate::env::home();
+    if agent == "shell" || crate::mcp::has_artifact_tools(agent) || home.starts_with(folder) {
+        return vec![];
+    }
+    let made = of(app).and_then(|a| a.folders.prepare(&a.store, folder, &project_of(folder)));
+    match made {
+        Ok(_) => introduce(agent),
+        Err(e) => {
+            eprintln!("artifacts: no folder in {}: {e}", folder.display());
+            vec![]
+        }
+    }
+}
+
+/// Only for agents whose command line takes additional instructions.
+fn introduce(agent: &str) -> Vec<String> {
+    let flag = match agent {
+        "pi" => "--append-system-prompt",
+        "grok" => "--rules",
+        _ => return vec![],
+    };
+    let text = format!(
+        "You work inside the Desk app. Mockups (\"makieta\"), documents and pictures that the owner should see go into the folder {FOLDER} of this project. Read {FOLDER}/README.md before you save one, look for one or build from one."
+    );
+    vec![flag.into(), text]
+}
+
+/// What the window's frame gets. Nothing while Desk is locked.
+pub fn serve(app: &AppHandle, webview: &str, path: &str) -> Response<Vec<u8>> {
+    let locked = app.try_state::<lock::Lock>().is_none_or(|l| l.is_locked());
+    match of(app) {
+        Ok(artifacts) if !locked && page::may_ask(webview) => page::serve(&artifacts.store, path),
+        _ => page::not_found(),
+    }
+}
+
+#[tauri::command(async)]
+pub fn artifact_list(lock: State<lock::Lock>, artifacts: State<AppArtifacts>) -> Result<Vec<ArtifactView>, String> {
+    unlocked(&lock)?;
+    Ok(artifacts.0.store.list().into_iter().map(Into::into).collect())
+}
+
+/// The owner's decision about version `version`; `verdict` null takes it back.
+#[tauri::command(async)]
+pub fn artifact_decide(app: AppHandle, lock: State<lock::Lock>, artifacts: State<AppArtifacts>, id: String, version: u32, verdict: Option<Verdict>, note: String) -> Result<ArtifactView, String> {
+    unlocked(&lock)?;
+    let artifact = artifacts.0.store.decide(&id, version, verdict, &note)?;
+    tell(&app, artifact.clone(), false);
+    Ok(artifact.into())
+}
+
+#[tauri::command(async)]
+pub fn artifact_restore(app: AppHandle, lock: State<lock::Lock>, artifacts: State<AppArtifacts>, id: String, version: u32) -> Result<ArtifactView, String> {
+    unlocked(&lock)?;
+    let artifact = artifacts.0.store.restore(&id, version, Author { via: Via::Owner, ..Author::default() })?;
+    tell(&app, artifact.clone(), false);
+    Ok(artifact.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_belongs_to_the_only_session_that_could_write_it() {
+        let who = |here: &[(&str, &str)]| author(here).map(|a| a.session);
+        assert_eq!(who(&[("pi", "p-pi-1")]).as_deref(), Some("p-pi-1"));
+        assert_eq!(who(&[("claude", "p-claude-1"), ("pi", "p-pi-1"), ("shell", "p-shell-1")]).as_deref(), Some("p-pi-1"));
+        assert_eq!(who(&[("claude", "p-claude-1")]).as_deref(), Some("p-claude-1"));
+        assert_eq!(who(&[("pi", "p-pi-1"), ("aider", "p-aider-1")]), None);
+        assert_eq!(who(&[("claude", "p-claude-1"), ("codex", "p-codex-1")]), None);
+        assert_eq!(who(&[("shell", "p-shell-1")]), None);
+    }
+
+    #[test]
+    fn a_worktree_is_the_same_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("app");
+        let copy = tmp.path().join("app-worktrees/x");
+        std::fs::create_dir_all(&main).unwrap();
+        let git = |args: &[&str]| crate::orchestrator::git(&main, args).unwrap();
+        git(&["init", "-q"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", copy.to_str().unwrap()]);
+        assert_eq!(project_of(&copy), project_of(&main));
+        assert_eq!(project_of(&main), crate::discovery::strip_verbatim_on_windows(main.canonicalize().unwrap()).to_string_lossy());
+        assert_ne!(project_of(tmp.path()), project_of(&main));
+        // A folder that only says it is a worktree of the project is another project.
+        let fake = tmp.path().join("obcy");
+        std::fs::create_dir(&fake).unwrap();
+        std::fs::copy(copy.join(".git"), fake.join(".git")).unwrap();
+        assert_ne!(project_of(&fake), project_of(&main));
+    }
+
+    #[test]
+    fn only_agents_that_take_instructions_get_them() {
+        assert_eq!(introduce("pi")[0], "--append-system-prompt");
+        assert!(introduce("grok")[1].contains(".desk/artifacts/README.md"));
+        assert!(introduce("antigravity").is_empty() && introduce("aider").is_empty());
+    }
+
+    #[test]
+    fn the_window_gets_the_state_and_no_path_of_the_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().into());
+        let a = store.create("/p/sklep", "A", Kind::Mockup, super::super::store::tests::html("<p>x</p>")).unwrap();
+        store.decide(&a.id, 1, Some(Verdict::Changes), "Popraw").unwrap();
+        let view = serde_json::to_value(ArtifactView::from(store.get(&a.id).unwrap())).unwrap();
+        assert_eq!((&view["state"], &view["projectName"], &view["decision"]["note"], &view["version"]), (&"changes".into(), &"sklep".into(), &"Popraw".into(), &1.into()));
+        assert_eq!(view["versions"][0]["author"]["via"], "tool");
+        assert!(!view.to_string().contains(&*tmp.path().to_string_lossy()));
+    }
+}

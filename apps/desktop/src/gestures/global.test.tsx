@@ -28,7 +28,7 @@ vi.mock("@/lib/api", () => ({ isTauriRuntime: () => true, api: {
   coffeeStatus: async () => ({ level: "off" }), coffeeSet: fake.coffeeSet, lockDesk: fake.lock,
   gestureEnvironment: async () => { if (fake.environmentFailure) throw new Error("fixture"); return fake.snapshot ?? fake.environment; },
   onGestureEnvironment: async (cb: typeof fake.environmentListener) => { fake.environmentListener = cb; return () => { fake.environmentListener = null; }; },
-  openCameraSettings: fake.settings, updateCheck: async () => null, onFlowDraft: async () => () => {},
+  openCameraSettings: fake.settings, updateCheck: async () => null, onFlowDraft: async () => () => {}, onArtifact: async () => () => {},
 }}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 vi.mock("@tanstack/react-router", () => ({

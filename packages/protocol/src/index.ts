@@ -809,6 +809,57 @@ export const FLOW_RUN_EVENT = "flow://run";
 export const FLOW_DRAFT_EVENT = "flow://draft";
 export const FLOW_PLAN_EVENT = "flow://plan";
 
+// ── Desk 2.0: artifacts (apps/desktop/src-tauri/src/artifacts/) ─────────────
+
+export type ArtifactKind = "mockup" | "document" | "other";
+export type ArtifactFormat = "html" | "markdown" | "svg" | "png" | "jpeg" | "gif" | "webp";
+export type ArtifactVerdict = "accepted" | "changes";
+/** Mockups only; `review`: waits for the owner. */
+export type ArtifactState = "review" | ArtifactVerdict;
+
+export interface ArtifactDecision {
+  verdict: ArtifactVerdict;
+  note: string;
+  atMs: number;
+}
+
+export interface ArtifactVersion {
+  n: number;
+  atMs: number;
+  /** `agent` and `session` are empty when nobody knows who wrote the file. */
+  author: { agent: string; session: string; tile: string | null; via: "tool" | "file" | "owner" };
+  size: number;
+  sha: string;
+  /** What the author says is new. */
+  note: string;
+  restoredFrom: number | null;
+  /** Something that looked like a password or a key was covered. */
+  masked: boolean;
+  decision: ArtifactDecision | null;
+}
+
+export interface Artifact {
+  id: string;
+  name: string;
+  kind: ArtifactKind;
+  format: ArtifactFormat;
+  /** The main folder of the project; empty: a loose conversation. */
+  project: string;
+  projectName: string;
+  createdMs: number;
+  updatedMs: number;
+  /** The newest one. */
+  version: number;
+  state: ArtifactState | null;
+  decision: ArtifactDecision | null;
+  /** From the oldest; never empty. */
+  versions: ArtifactVersion[];
+}
+
+/** Payload of `artifact://changed`. `saved`: a new version, not a decision of the owner. */
+export type ArtifactEvent = Artifact & { saved: boolean };
+export const ARTIFACT_EVENT = "artifact://changed";
+
 // ── Desk 2.0: Bots & Automations (apps/desktop/src-tauri/src/automations.rs) ─
 
 export type BotPermissionMode = "read" | "ask" | "yolo";
