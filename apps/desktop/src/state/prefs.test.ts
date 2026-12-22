@@ -36,14 +36,14 @@ describe("prefs", () => {
     const first = await freshPrefs();
     first.setPrefs({ windowTheme: "las", term: "nord", lang: "pl" });
     const second = await freshPrefs();
-    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false, gesturesEnabled: false });
+    expect(second.getPrefs()).toEqual({ lang: "pl", windowTheme: "las", term: "nord", faceUnlock: false, gesturesEnabled: false, autocorrect: true });
     expect(second.hasStored("term")).toBe(true);
   });
 
   it("falls back to defaults for unknown stored ids", async () => {
     vi.stubGlobal("navigator", { language: "pl" });
     localStorage.setItem("desk2.prefs", JSON.stringify({ lang: "xx", windowTheme: "nope", term: "nope" }));
-    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false, gesturesEnabled: false });
+    expect((await freshPrefs()).getPrefs()).toEqual({ lang: "pl", windowTheme: "obsidian", term: "desk", faceUnlock: false, gesturesEnabled: false, autocorrect: true });
   });
 
   it("face unlock is off by default and the choice persists", async () => {

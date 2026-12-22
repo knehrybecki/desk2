@@ -9,6 +9,7 @@ pub mod docker;
 pub mod review;
 pub mod agents;
 pub mod agent_calls;
+mod autocorrect;
 mod bot_calls;
 pub mod apns;
 pub mod automations;
@@ -3321,6 +3322,7 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
+            autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,
             #[cfg(feature = "voice")]

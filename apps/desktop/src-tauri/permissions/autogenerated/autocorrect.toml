@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-autocorrect"
+description = "Enables the autocorrect command without any pre-configured scope."
+commands.allow = ["autocorrect"]
+
+[[permission]]
+identifier = "deny-autocorrect"
+description = "Denies the autocorrect command without any pre-configured scope."
+commands.deny = ["autocorrect"]

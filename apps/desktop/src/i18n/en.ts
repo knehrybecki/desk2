@@ -459,6 +459,7 @@ export const en: Record<MessageKey, string> = {
   "opt.fontUp": "Increase font size",
   "opt.fontInput": "Terminal font size in pixels",
   "opt.layout": "Layout and behaviour",
+  "opt.autocorrect": "Correct typos while writing",
   "opt.autoPlace": "Place new projects in a free spot",
   "opt.columns": "Columns",
   "opt.columnsHint": "⌘L rearranges everything.",
