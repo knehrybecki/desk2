@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HistorySession, PastEvent, Project } from "@desk2/protocol";
 import { CHAT_MODELS } from "./chatCatalog";
-import { findSessions, groupSessions, modelName, pastChat, projectRoot, resumeModel } from "./sessionHistory";
+import { findSessions, folderNames, groupSessions, modelName, pastChat, projectRoot, resumeModel } from "./sessionHistory";
 
 const project = (path: string, worktreeOf: string | null = null): Project => ({ path, name: path.split("/").pop()!, lastActiveMs: 0, isGit: true, worktreeOf, claudeSessions: 0 });
 const projects = [project("/p/crm"), project("/p/crm-wt", "/p/crm"), project("/p/crm-tools"), project("/p/shop")];
@@ -40,6 +40,14 @@ describe("session history", () => {
   it("groups by folder in the order of the list", () => {
     const all = [session("a", "/p/shop"), session("b", "/p/crm"), session("c", "/p/shop")];
     expect(groupSessions(all).map((g) => [g.path, g.sessions.map((s) => s.id)])).toEqual([["/p/shop", ["a", "c"]], ["/p/crm", ["b"]]]);
+  });
+
+  it("names the folders so that two of them never look the same", () => {
+    const paths = ["/p/crm", "/p/crm-wt", "/p/crm/apps/web", "/p/crm-wt/apps/web", "/x/notes", "/y/notes", "/z/shop"];
+    expect([...folderNames(paths, projects)]).toEqual([
+      ["/p/crm", "crm"], ["/p/crm-wt", "crm / crm-wt"], ["/p/crm/apps/web", "crm / apps/web"], ["/p/crm-wt/apps/web", "crm / web"],
+      ["/x/notes", "x/notes"], ["/y/notes", "y/notes"], ["/z/shop", "shop"],
+    ]);
   });
 
   it("names models as the chat does", () => {

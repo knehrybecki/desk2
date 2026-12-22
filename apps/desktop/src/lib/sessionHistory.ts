@@ -31,12 +31,12 @@ export const useHistory = () =>
     return () => void listeners.delete(fn);
   }, () => request);
 
+const isWithin = (folder: string, root: string) => folder === root || folder.startsWith(root + "/") || folder.startsWith(root + "\\");
+
 /** The project a folder is in, also from a subfolder or a worktree. */
 export function projectRoot(path: string, projects: Project[]): string {
   const folder = normalizeProjectPath(path);
-  const inside = projects
-    .map((p) => normalizeProjectPath(p.path))
-    .filter((p) => folder === p || folder.startsWith(p + "/") || folder.startsWith(p + "\\"));
+  const inside = projects.map((p) => normalizeProjectPath(p.path)).filter((p) => isWithin(folder, p));
   return rootPathOf(inside.reduce((a, b) => (b.length > a.length ? b : a), "") || folder, projects);
 }
 
@@ -71,6 +71,20 @@ export function groupSessions(sessions: HistorySession[]): HistoryGroup[] {
     else groups.set(s.path, [s]);
   }
   return [...groups].map(([path, list]) => ({ path, sessions: list }));
+}
+
+/** What the groups are called: "crm", "crm / apps/web" for a subfolder or a worktree. Folders of one name show their parent instead. */
+export function folderNames(paths: string[], projects: Project[]): Map<string, string> {
+  const last = (path: string, count = 1) => path.split(/[\\/]/).filter(Boolean).slice(-count).join("/") || path;
+  const named = (path: string) => projects.find((p) => normalizeProjectPath(p.path) === normalizeProjectPath(path))?.name ?? last(path);
+  const names = paths.map((path) => {
+    const folder = normalizeProjectPath(path);
+    const root = projectRoot(path, projects);
+    if (root === folder) return named(path);
+    return `${named(root)} / ${isWithin(folder, root) ? folder.slice(root.length + 1) : named(path)}`;
+  });
+  const twice = (name: string) => names.indexOf(name) !== names.lastIndexOf(name);
+  return new Map(paths.map((path, i) => [path, twice(names[i]) ? last(path, 2) : names[i]]));
 }
 
 /** "claude-opus-5-6" → "Opus 5.6". */

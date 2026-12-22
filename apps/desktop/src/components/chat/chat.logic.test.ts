@@ -103,6 +103,38 @@ describe("attachments in the composer", () => {
   });
 });
 
+describe("/resume", () => {
+  const composer = (id: string, busy = false) => {
+    const s = screen(false, { id });
+    const openHistory = vi.fn();
+    Object.assign(s.logic.props.actions, { openHistory, enqueue: vi.fn(), queue: {} });
+    s.logic.props.thread.chat.busy = busy;
+    const send = (text: string) => {
+      s.logic.setState({ drafts: { [id]: text } });
+      (s.logic as unknown as { submit: () => void }).submit();
+      return s.logic.state.drafts[id];
+    };
+    return { ...s, openHistory, send };
+  };
+
+  it("opens the history of sessions instead of sending, also while the agent works", () => {
+    const c = composer("resume-1", true);
+    expect(c.send("/resume")).toBe("");
+    expect(c.openHistory).toHaveBeenLastCalledWith("");
+    c.send(" /resume  filtr zamówień ");
+    expect(c.openHistory).toHaveBeenLastCalledWith("filtr zamówień");
+    expect(c.actions.send).not.toHaveBeenCalled();
+    expect(c.logic.props.actions.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("sends everything else", () => {
+    const c = composer("resume-2");
+    for (const text of ["/resumes", "napisz /resume", "/compact", "/resume\nale to jest treść"]) c.send(text);
+    expect(c.actions.send).toHaveBeenCalledTimes(4);
+    expect(c.openHistory).not.toHaveBeenCalled();
+  });
+});
+
 describe("Claude terminal model picker", () => {
   it("shows the regular composer controls for a mirror, but never permissions or Codex", () => {
     const s = screen();

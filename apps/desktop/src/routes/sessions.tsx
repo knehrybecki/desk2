@@ -42,7 +42,7 @@ import { useChats } from "@/state/chats";
 import { brandAvatarId } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { approvalLine } from "@/lib/chatModel";
-import { useHistory } from "@/lib/sessionHistory";
+import { openHistory, useHistory } from "@/lib/sessionHistory";
 import { threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { joinProjectPath } from "./filesModel";
 import { buildSesModel, type ChatPendingEntry, type SessionThreadOverride, type WorkflowLoadStatus } from "./sessionsModel";
@@ -626,6 +626,7 @@ export function SessionsView() {
             setNewProjectOpen(true);
           },
           openRun: () => setRunOpen(true),
+          openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
         }}
         tr={tr}
       />

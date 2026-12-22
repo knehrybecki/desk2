@@ -59,11 +59,14 @@ export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) 
   return { cards, dismiss, peek };
 }
 
-/** The one top-right column: the MCP approval banner first, then the attention cards, so neither covers the other. */
-export function TopRightStack({ children }: { children: ReactNode }) {
+/**
+ * The one top-right column: the MCP approval banner first, then the attention cards, so neither covers the other.
+ * `behind`: under the window the person has just opened to choose something, which it would cover.
+ */
+export function TopRightStack({ behind = false, children }: { behind?: boolean; children: ReactNode }) {
   return (
     <div
-      style={{ position: "fixed", top: 16, right: 16, zIndex: 80, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 8, maxHeight: "calc(100vh - 32px)", overflow: "auto", pointerEvents: "none" }}
+      style={{ position: "fixed", top: 16, right: 16, zIndex: behind ? 45 : 80, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 8, maxHeight: "calc(100vh - 32px)", overflow: "auto", pointerEvents: "none" }}
       data-top-right-stack=""
     >
       {children}

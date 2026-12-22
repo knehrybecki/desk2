@@ -25,6 +25,8 @@ import { RestoredSessions } from "./RestoredSessions";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
 import { LinkMenu } from "./links/LinkMenu";
+import { SessionHistory } from "./history/SessionHistory";
+import { closeHistory, openHistory, useHistory } from "@/lib/sessionHistory";
 import { TranscriptionIndicator } from "./TranscriptionIndicator";
 import { Palette, type PaletteAction } from "./Palette";
 import { StatusBar } from "./StatusBar";
@@ -95,6 +97,7 @@ function ShellInner() {
   const [update, setUpdate] = useState<Update | null>(null);
   const timers = useRef<number[]>([]);
   const callOpen = callState.phase === "ringing" || callState.phase === "active";
+  const historyOpen = !!useHistory();
 
   useEffect(() => {
     if (ov === "call") void callEngine.triggerIncoming(newSimulatedCall());
@@ -134,6 +137,7 @@ function ShellInner() {
 
   const go = useCallback(
     (s: Screen) => {
+      closeHistory();
       setPaletteOpen(false);
       setNewProjectOpen(false);
       setDlg(null);
@@ -403,7 +407,8 @@ function ShellInner() {
       else if (matchesKeyEvent(e, "recent", keys)) { e.preventDefault(); go("rozmowa"); }
       else if (matchesKeyEvent(e, "bots", keys)) { e.preventDefault(); go("boty"); }
       else if (matchesKeyEvent(e, "close", keys) && paletteOpen) { e.preventDefault(); setPaletteOpen(false); }
-      else if (active !== "sesje" && !desk.accountSwitchSlug && !desk.accountAsk && !paletteOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
+      else if (matchesKeyEvent(e, "close", keys) && historyOpen) { e.preventDefault(); closeHistory(); }
+      else if (active !== "sesje" && !desk.accountSwitchSlug && !desk.accountAsk && !paletteOpen && !historyOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
         if (matchesKeyEvent(e, "account", keys)) { e.preventDefault(); requestAccountSwitch(); }
         else if (matchesKeyEvent(e, "terminal", keys)) { e.preventDefault(); openTerminal(); }
         else if (matchesKeyEvent(e, "preview", keys)) { e.preventDefault(); openPreview(); }
@@ -415,14 +420,15 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, attention, callOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, attention, callOpen, historyOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
     locked,
     paletteOpen,
+    historyOpen,
     active,
-    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
+    overlayOpen: paletteOpen || historyOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -446,8 +452,9 @@ function ShellInner() {
   shortcutCtxRef.current = {
     locked,
     paletteOpen,
+    historyOpen,
     active,
-    overlayOpen: paletteOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
+    overlayOpen: paletteOpen || historyOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -478,6 +485,10 @@ function ShellInner() {
       const id = ev.payload;
       if (id === "close" && ctx.paletteOpen) {
         ctx.setPaletteOpen(false);
+        return;
+      }
+      if (id === "close" && ctx.historyOpen) {
+        closeHistory();
         return;
       }
       if (ctx.overlayOpen && ["close", "kill", "terminal", "preview", "restore", "account"].includes(id)) return;
@@ -534,6 +545,7 @@ function ShellInner() {
       ["newp", displayCombo("newProject", keys), () => openNew()],
       ["conv", displayCombo("chat", keys), () => go("rozmowa")],
       ["recent", displayCombo("recent", keys), () => go("rozmowa")],
+      ["history", "/resume", () => { closeAll(); openHistory(desk.sessions.find((s) => s.slug === desk.activeSlug)?.path ?? ""); }],
       ["files", displayCombo("files", keys), () => go("pliki")],
       ["run", displayCombo("run", keys), openRun],
       ["prev", displayCombo("preview", keys), openPreview],
@@ -557,6 +569,7 @@ function ShellInner() {
   ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: t(`act.${id}` as MessageKey) }));
 
   const closeAll = () => {
+    closeHistory();
     setPaletteOpen(false);
     setRunOpen(false);
     setNewProjectOpen(false);
@@ -572,7 +585,7 @@ function ShellInner() {
 
   return (
     <>
-      <div className="body2" inert={locked || Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
+      <div className="body2" inert={locked || historyOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
         <Rail
           active={active}
           onboarding={onboarding.data}
@@ -703,9 +716,10 @@ function ShellInner() {
       />}
       <SendSelection locked={locked} />
       <LinkMenu locked={locked} />
+      <SessionHistory locked={locked} />
       <RestoredSessions locked={locked} />
       <ComputerControl locked={locked} />
-      <TopRightStack>
+      <TopRightStack behind={historyOpen || paletteOpen}>
         <McpApprovalBanner locked={locked} stacked />
         <AttentionCards cards={attention.cards} dismiss={attention.dismiss} open={openAttention} locked={locked} />
       </TopRightStack>

@@ -1,0 +1,8 @@
+/* The pieces of the new chat (`cx-*` of Czat.dc.html on the canvas). */
+.cx-chev { flex:none; color:var(--fg-subtle); transition:transform .16s ease }
+[aria-expanded="true"] > .cx-chev { transform:rotate(90deg) }
+.cx-tag { flex:none; font-size:11px; line-height:18px; padding:0 7px; border-radius:6px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-chev { transition:none }
+}

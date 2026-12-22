@@ -13,6 +13,7 @@ import { useChats } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
 import { useToast } from "@/components/ui/toast";
 import { isAcp, threadModel } from "@/lib/tileChat";
+import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
@@ -223,6 +224,7 @@ export function ChatPane({
           return attachments;
         },
         openFolder: () => go("pliki"),
+        openHistory: (search) => openHistory(cwd, search),
         workflow: () => go("workflow"),
         openAccounts: () => void navigate({ to: SCREEN_ROUTE.konta }),
         togglePersistent: () => setPersistentOpen((v) => !v),

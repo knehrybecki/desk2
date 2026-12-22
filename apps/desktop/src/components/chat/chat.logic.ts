@@ -70,6 +70,8 @@ export interface ChatPaneProps {
     /** Pasted or dropped files, ready to send. */
     attachFiles?: (files: File[], from: "paste" | "drop") => Promise<PickedAttachment[]>;
     openFolder: () => void;
+    /** `/resume [search]`: the conversations to go back to. */
+    openHistory?: (search: string) => void;
     workflow: () => void;
     openAccounts?: () => void;
     togglePersistent?: () => void;
@@ -281,6 +283,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private submit() {
     const { chat } = this.props.thread;
     const { actions } = this.props;
+    const resume = /^\/resume( .*)?$/.exec(this.draft.trim());
+    if (resume && actions.openHistory) {
+      this.setDraft("", { menu: "" });
+      return actions.openHistory(resume[1]?.trim() ?? "");
+    }
     if (this.reading) return void this.reading.then(() => this.submit());
     if (chat.busy && !actions.queue) return;
     const combined = (this.state.partialDraft
