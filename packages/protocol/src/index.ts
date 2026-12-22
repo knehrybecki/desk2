@@ -813,7 +813,8 @@ export type BotTrigger =
   | { kind: "fileChange"; glob: string }
   | { kind: "manual" };
 
-export type BotReply = "inApp" | "notification" | "phonePush" | "email";
+/** `call`: the bot calls and says the result. */
+export type BotReply = "inApp" | "notification" | "phonePush" | "email" | "call";
 
 export interface BotSpec {
   model?: string;
@@ -1356,7 +1357,7 @@ export interface PhoneBotForm {
   /** "" = the bot's own folder. */
   projectPath: string;
   when: BotTrigger;
-  replies: "phone" | "desk" | "email";
+  replies: "phone" | "desk" | "email" | "call";
   emailTo: string;
   /** Agent that takes over at a limit; "" = chosen by Desk, "off" = none. */
   fallback: string;
@@ -1853,6 +1854,10 @@ export interface IncomingCallEvent {
   title: string;
   subtitle?: string | null;
   reason: string;
+  /** What the caller says first: who it is, what goes on and why it calls. Without it: the reason. */
+  greeting?: string;
+  /** A bot calls: the call goes on in its own conversation. */
+  botId?: string;
   cwd?: string | null;
   initialPrompt?: string | null;
   workflowId?: string | null;

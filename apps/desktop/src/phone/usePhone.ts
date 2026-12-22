@@ -57,4 +57,5 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
       off?.();
     };
   }, [bridge]);
+  return bridge;
 }

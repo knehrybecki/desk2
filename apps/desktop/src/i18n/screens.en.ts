@@ -1225,6 +1225,7 @@ export const screensEn: Record<string, string> = {
   "Inspektor bota": "Bot inspector",
   "Instrukcje (Persona)": "Instructions (Persona)",
   "Kanały dostawy wyników": "Where results are delivered",
+  "Dzwoni": "Calls you",
   "Kliknij „Teraz”, aby przetestować uruchomienie bota w tle i zobaczyć pełny log.": "Click “Now” to try a background run of the bot and see the full log.",
   "Kliknij, aby przypiąć bota do odpowiedzi w kanale": "Click to pin the bot to answer in the channel",
   "Kopiuj curl z tokenem": "Copy curl with the token",

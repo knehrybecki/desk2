@@ -194,6 +194,7 @@ export const en: Record<MessageKey, string> = {
   "queue.choose": "What to do with this message",
   "queue.now": "Answer now",
   "queue.nowHint": "A separate answer beside the chat. The agent keeps working.",
+  "queue.joins": "The agent gets this conversation when it finishes its work.",
   "queue.after": "When done",
   "queue.afterHint": "The agent takes it after the current work.",
   "queue.later": "For later",

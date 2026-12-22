@@ -18,7 +18,7 @@ export const EVENTS = {
 } as const;
 
 export const AGENTS = { auto: "Auto", agy: "Antigravity (agy)", claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "OpenCode" } as const;
-export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon", email: "E-mail" } as const;
+export const REPLIES = { inApp: "Desk", notification: "Powiadomienie systemowe", phonePush: "Telefon", email: "E-mail", call: "Dzwoni" } as const;
 export const MEMORY_MAX_BYTES = 64 * 1024;
 const ACCESS = {
   read: ["Tylko odczyt", "badge--emerald"],

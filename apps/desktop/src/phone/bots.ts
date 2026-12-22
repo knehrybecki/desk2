@@ -23,11 +23,12 @@ export function phoneAgents(agents: readonly AgentInfo[], catalog: Catalog | und
 }
 
 const replyKind = (replies: readonly BotReply[]): PhoneBotForm["replies"] =>
-  replies.includes("email") ? "email" : replies.includes("phonePush") ? "phone" : "desk";
+  replies.includes("call") ? "call" : replies.includes("email") ? "email" : replies.includes("phonePush") ? "phone" : "desk";
 const REPLIES: Record<PhoneBotForm["replies"], BotReply[]> = {
   phone: ["inApp", "phonePush"],
   desk: ["inApp"],
   email: ["inApp", "email"],
+  call: ["inApp", "call"],
 };
 
 export function formOf(spec: BotSpec, catalog?: Catalog, geminiProgram?: string): PhoneBotForm {

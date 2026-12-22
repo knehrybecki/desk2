@@ -804,6 +804,7 @@ export function BotInspector({
                       ["notification", "macOS"],
                       ["phonePush", "Telefon"],
                       ["email", "E-mail"],
+                      ["call", tr("Dzwoni")],
                     ] as [BotReply, string][]
                   ).map(([id, label]) => (
                     <button

@@ -9,6 +9,7 @@ import { KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { keepBotThreads } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
+import type { PhoneBridge } from "@/phone/bridge";
 import { usePhone } from "@/phone/usePhone";
 import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
@@ -23,6 +24,7 @@ interface ChatsValue {
   kept: KeptChats;
   /** The channel shared by the bots. */
   team: TeamChannel;
+  phone: PhoneBridge;
 }
 
 const agentChats: ChatBackend = {
@@ -78,7 +80,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       stop.forEach((fn) => fn());
     };
   }, [store, queue, kept, team]);
-  usePhone({ store, queue, kept, team });
+  const phone = usePhone({ store, queue, kept, team });
   const { sessions, hiddenSessions } = useDesk();
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -111,7 +113,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc]);
-  const value = useMemo(() => ({ store, threads, queue, kept, team }), [store, threads, queue, kept, team]);
+  const value = useMemo(() => ({ store, threads, queue, kept, team, phone }), [store, threads, queue, kept, team, phone]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }
 

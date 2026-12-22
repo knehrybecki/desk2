@@ -43,6 +43,8 @@ export interface CallChatHandle {
     selectedModel?: SelectedModel;
     account?: string;
   }): string;
+  /** The own conversation of a bot that called and said `greeting`. */
+  openBot?(botId: string, greeting: string): Promise<string>;
   send(chatId: string, text: string, attachments?: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   flush(): void;
@@ -347,21 +349,23 @@ export class CallEngine {
         }
         if (writtenReply) this.dispatch({ type: "set_muted", muted: true });
         this.dispatch({type:"answer",chatId,at:this.now()});
-        this.dispatch({type:"append_line",role:"a",text:call.reason,at:this.now()});
+        const greeting = call.greeting?.trim() || call.reason;
+        this.dispatch({type:"append_line",role:"a",text:greeting,at:this.now()});
         if (writtenReply) {
           await this.sendUserMessage(writtenReply, false);
         } else if (call.agent === "claude" && this.backend.agentCallTalk) {
-          this.speakSentences(call.reason);
+          this.speakSentences(greeting);
           await this.startTalk(call.id);
         } else {
           if (!this.state.muted) this.micStart({language:"pl-PL"});
-          this.speakSentences(call.reason);
+          this.speakSentences(greeting);
         }
       } catch (e) { this.reportError(e); }
       return;
     }
-    const resolved = await this.resolveCwd(call);
-    if (!resolved || this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
+    // A bot has its own folder and rights.
+    const resolved = call.botId ? null : await this.resolveCwd(call);
+    if ((!resolved && !call.botId) || this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
     // One atomic claim decides who has the call: a phone that picked up first wins, and then
     // nothing happens here (no chat, no microphone, no first prompt).
     if (this.backend.callPendingDismiss) {
@@ -377,13 +381,21 @@ export class CallEngine {
         return;
       }
     }
-    const chatId = this.chat.create({
-      cwd: resolved.cwd,
-      projectPath: resolved.projectPath,
-      projectName: resolved.projectName,
-      perm: resolved.perm,
-      title: call.title || "Rozmowa głosowa",
-    });
+    const greeting = call.greeting?.trim() || call.reason.trim();
+    let chatId: string;
+    if (resolved) {
+      chatId = this.chat.create({ ...resolved, title: call.title || "Rozmowa głosowa" });
+    } else {
+      try {
+        if (!call.botId || !this.chat.openBot) throw new Error("Brak obsługi rozmowy z botem.");
+        chatId = await this.chat.openBot(call.botId, greeting);
+      } catch (e) {
+        if (this.state.call === call) this.dispatch({ type: "decline", at: this.now() });
+        this.reportError(e);
+        return;
+      }
+      if (this.locked || !this.isPhase("ringing") || this.state.call !== call) return;
+    }
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
     this.dispatch({ type: "answer", chatId, at: this.now() });
@@ -392,9 +404,9 @@ export class CallEngine {
     if (initialPrompt) {
       this.dispatch({ type: "append_line", role: "u", text: initialPrompt, at: this.now() });
     }
-    if (call.reason.trim()) {
-      this.dispatch({ type: "append_line", role: "a", text: call.reason, at: this.now() });
-      this.speakSentences(call.reason);
+    if (greeting) {
+      this.dispatch({ type: "append_line", role: "a", text: greeting, at: this.now() });
+      this.speakSentences(greeting);
     }
     if (initialPrompt) {
       void this.chat.send(chatId, initialPrompt).catch((e) => this.reportError(e));

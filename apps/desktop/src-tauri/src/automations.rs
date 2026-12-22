@@ -80,6 +80,8 @@ pub enum Reply {
     Notification,
     PhonePush,
     Email,
+    /// The bot calls and says the result (`bot_calls.rs`).
+    Call,
 }
 
 /// Everything the user edits about a bot.
@@ -435,10 +437,9 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
     Ok((program, args))
 }
 
-/// Returns true when a proactive routine reports that nothing requires the owner's attention.
-pub fn is_no_action_summary(summary: &str) -> bool {
-    // Only the start of the answer counts: later the marker may be a quote. Before the answer `execute_with_progress`
-    // writes the chosen model ("agent / model / effort: why") and the tokens.
+/// The bot's own words. Before them `execute_with_progress` writes the chosen model ("agent / model / effort: why")
+/// and the tokens.
+fn answer_of(summary: &str) -> &str {
     let mut answer = summary;
     if summary.lines().next().is_some_and(|line| line.contains(" / ")) {
         if let Some((_, rest)) = summary.split_once("\nTokeny: ") {
@@ -448,7 +449,13 @@ pub fn is_no_action_summary(summary: &str) -> bool {
             }
         }
     }
-    let start = answer.trim_start().to_ascii_uppercase();
+    answer
+}
+
+/// Returns true when a proactive routine reports that nothing requires the owner's attention.
+pub fn is_no_action_summary(summary: &str) -> bool {
+    // Only the start of the answer counts: later the marker may be a quote.
+    let start = answer_of(summary).trim_start().to_ascii_uppercase();
     start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")
 }
 
@@ -2527,6 +2534,19 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
                     let _ = handle.emit_to("main", "automations://error", err.to_string());
                 }
             }
+        }
+        if bot.spec.replies.contains(&Reply::Call) {
+            let failed = run.status == RunStatus::Failed;
+            crate::bot_calls::call(
+                handle.clone(),
+                crate::bot_calls::Caller {
+                    id: bot.id.clone(),
+                    name: bot.spec.name.chars().take(80).collect(),
+                    agent: bot.spec.agent.clone(),
+                    project: bot.spec.project_path.clone(),
+                },
+                crate::bot_calls::about_run(&bot.spec.name, &run.trigger, failed, answer_of(&run.summary)),
+            );
         }
         if bot.spec.replies.contains(&Reply::PhonePush) {
             let reply = crate::remote::BotReply {

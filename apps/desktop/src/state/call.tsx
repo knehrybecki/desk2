@@ -15,7 +15,7 @@ const CallContext = createContext<CallContextValue | null>(null);
 
 /** Owns the live voice call lifecycle and bridges `call://incoming`, `voice://*`, and `chat://event`. */
 export function CallProvider({ children }: { children: React.ReactNode }) {
-  const { store } = useChats();
+  const { store, phone } = useChats();
   const { home } = useDesk();
   const homeRef = useRef(home);
   homeRef.current = home;
@@ -24,6 +24,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       new CallEngine(
         {
           create: (opts) => store.create(opts),
+          openBot: (id, greeting) => phone.openBotCall(id, greeting),
           send: (chatId, text, attachments) => store.send(chatId, text, attachments),
           interrupt: (chatId) => store.interrupt(chatId),
           flush: () => store.flush(),
@@ -48,7 +49,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           localChat: api.localLlmChat,
         },
       ),
-    [store],
+    [store, phone],
   );
 
   const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot);

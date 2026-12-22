@@ -55,7 +55,7 @@ export function botFields(form: PhoneBotForm, choices: PhoneBotChoices | null, w
       options: [option(w.ownFolder, { projectPath: '' }), ...(choices?.projects ?? []).map((p) => option(p.name, { projectPath: p.path }, p.path))],
     },
     when: { value: whenText(form.when, w), options: whens.map((t) => option(whenText(t, w), { when: t })) },
-    replies: { value: w.repliesTo[form.replies], options: (['phone', 'desk', 'email'] as const).map((r) => option(w.repliesTo[r], { replies: r })) },
+    replies: { value: w.repliesTo[form.replies], options: (['phone', 'call', 'desk', 'email'] as const).map((r) => option(w.repliesTo[r], { replies: r })) },
     effort: {
       value: form.effort ? big(w.effort[form.effort] ?? form.effort) : w.autoEffort, off: auto || !model?.efforts.length,
       options: [option(w.autoEffort, { effort: '' }), ...(model?.efforts ?? []).map((e) => option(big(w.effort[e] ?? e), { effort: e }))],

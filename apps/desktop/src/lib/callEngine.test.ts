@@ -14,6 +14,10 @@ function make(opts: { mic?: MicLease; interruptClears?: boolean; backend?: Parti
   const engine = new CallEngine(
     {
       create: () => (created.push("chat-1"), "chat-1"),
+      openBot: async (id) => {
+        if (id === "gone") throw new Error("Tego bota już nie ma.");
+        return `bot:${id}`;
+      },
       send: async (_id, text) => {
         // The real store drops a send while a turn is still running.
         if (busy) return;
@@ -253,6 +257,37 @@ describe("CallEngine answer needs the one atomic claim", () => {
   });
 });
 
+describe("a bot that calls", () => {
+  const greeting = "Siema, tu Naprawy. Dzwonię z wynikiem zaplanowanej pracy.";
+
+  it("introduces itself and goes on in its own conversation", async () => {
+    const a = make();
+    a.engine.handleIncoming(incoming({ id: "bot-call-1", botId: "b1", reason: "Bot ma wynik.", greeting }));
+    await a.engine.answer();
+    expect(a.dismissed).toEqual(["bot-call-1"]);
+    expect(a.created).toEqual([]);
+    expect(a.spoken.join(" ")).toContain(greeting);
+    expect(a.engine.getSnapshot()).toMatchObject({ phase: "active", chatId: "bot:b1", lines: [{ role: "a", text: greeting }] });
+    await a.engine.sendUserMessage("Popraw to.");
+    expect(a.sent).toEqual(["Popraw to."]);
+  });
+
+  it("is silent when the phone was first or the bot is gone", async () => {
+    const taken = make({ claim: false });
+    taken.engine.handleIncoming(incoming({ botId: "b1", greeting }));
+    await taken.engine.answer();
+    const gone = make();
+    gone.engine.handleIncoming(incoming({ botId: "gone", greeting }));
+    await gone.engine.answer();
+    for (const { engine, spoken, calls } of [taken, gone]) {
+      expect(engine.getSnapshot().phase).toBe("declined");
+      expect(spoken).toEqual([]);
+      expect(calls).not.toContain("voiceStart");
+    }
+    expect(gone.engine.getSnapshot().error).toContain("już nie ma");
+  });
+});
+
 describe("Claude talks in the session that called", () => {
   const ring = (talk: (id: string) => Promise<void>, agent = "claude") => {
     const did: string[] = [];
@@ -265,6 +300,15 @@ describe("Claude talks in the session that called", () => {
     a.engine.handleIncoming(incoming({ agent, sessionSlug: "p", reason: "Testy przeszły." }));
     return { ...a, did };
   };
+
+  it.each(["claude", "codex"])("%s says who it is before why it calls", async (agent) => {
+    const a = make({ backend: { agentCallAnswer: async (id) => id, agentCallTalk: async () => {} } });
+    const greeting = "Siema, tu bot z projektu sklep. Dzwonię, bo testy nie przeszły.";
+    a.engine.handleIncoming(incoming({ agent, sessionSlug: "p", reason: "Testy nie przeszły.", greeting }));
+    await a.engine.answer();
+    expect(a.spoken.join(" ")).toContain(greeting);
+    expect(a.engine.getSnapshot().lines[0].text).toBe(greeting);
+  });
 
   it("says why it calls and, once it listens, that one can speak; Desk opens no microphone", async () => {
     const a = ring(async () => {});

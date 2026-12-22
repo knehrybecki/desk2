@@ -190,6 +190,27 @@ describe("bots", () => {
     expect(store.get("bot:b1")?.meta).toMatchObject({ cwd: "/bots/b1", perm: "yolo", title: "Naprawy" });
   });
 
+  it("answers a call in the bot's conversation, which knows why the bot called", async () => {
+    const { bridge, backend, store } = setup();
+    const said = bridge.answer({ kind: "botCallSay", id: "b1", text: "Popraw to", greeting: "Siema, tu Naprawy." });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("bot:b1", expect.stringMatching(/Siema, tu Naprawy\.[\s\S]*Popraw to/), []));
+    store.handleEvent({ chatId: "bot:b1", type: "text_delta", text: "Już poprawione." });
+    store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    expect(await said).toEqual({ text: "Już poprawione." });
+    const next = bridge.answer({ kind: "botCallSay", id: "b1", text: "A testy?", greeting: null });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(2));
+    store.handleEvent({ chatId: "bot:b1", type: "error", message: "Brak sieci" } as never);
+    store.handleEvent({ chatId: "bot:b1", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    await expect(next).rejects.toThrow("Brak sieci");
+  });
+
+  it("sets a bot to call", async () => {
+    const { bridge } = setup();
+    const saved = await bridge.answer({ kind: "saveBot", id: "b1", bot: { ...await form(bridge), replies: "call" } });
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({ replies: ["inApp", "call"] }));
+    expect(saved).toMatchObject({ form: { replies: "call" } });
+  });
+
   it("changes only what the form shows", async () => {
     const { bridge } = setup();
     const shown = await form(bridge);

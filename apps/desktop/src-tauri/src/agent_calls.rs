@@ -95,9 +95,38 @@ impl Reason {
             Self::Done => "Zlecona praca jest skończona.",
         }
     }
+    /// The same, as the agent says it itself.
+    fn told(self) -> &'static str {
+        match self {
+            Self::Approval => "Dzwonię, bo czekam na Twoją decyzję.",
+            Self::Tests => "Dzwonię, bo testy nie przeszły trzy razy z rzędu.",
+            Self::Deploy => "Dzwonię, bo wdrożenie zakończyło się pomyślnie.",
+            Self::Limit => "Dzwonię, bo konto ma już wykorzystane co najmniej 90% limitu.",
+            Self::Test => "To tylko połączenie próbne.",
+            Self::Done => "Dzwonię, bo zlecona praca jest skończona.",
+        }
+    }
+}
+/// What the session is busy with when it calls. Told only to the person who answers.
+#[derive(Debug, Default)]
+struct Situation {
+    /// The title of its conversation.
+    topic: Option<String>,
+    /// What it asks consent for.
+    ask: Option<String>,
+}
+/// One sentence to say: a single line of at most 200 characters, with a full stop.
+fn sentence(words: &str) -> Option<String> {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(200).collect();
+    let short = short.trim_end_matches(['.', ',', ':', ';', ' ']);
+    (!short.is_empty()).then(|| {
+        let stop = if short.ends_with(['!', '?', '…']) { "" } else { "." };
+        format!("{short}{stop}")
+    })
 }
 /// Enough of the result to hear it: whole sentences, at most 600 characters.
-fn in_short(words: &str) -> String {
+pub(crate) fn in_short(words: &str) -> String {
     let words = words.trim();
     let Some((end, _)) = words.char_indices().nth(600) else {
         return words.into();
@@ -132,9 +161,33 @@ pub struct Ring {
     words: String,
 }
 impl Ring {
-    /// What the agent says first.
-    pub fn spoken(&self) -> String {
-        format!("{} {}", self.reason.text(), self.words).trim().into()
+    /// The agent's name, as people say it.
+    fn name(&self) -> &str {
+        terminal::Agent::from_id(&self.session.agent).map_or(&self.session.agent, |a| a.name())
+    }
+    fn title(&self) -> String {
+        format!("{} dzwoni", self.name())
+    }
+    /// What the agent says first: who it is, what it is busy with and why it calls.
+    fn spoken(&self, now: &Situation) -> String {
+        let project = std::path::Path::new(&self.session.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().replace(['_', '-'], " "));
+        let who = match project {
+            Some(project) => format!("Siema, tu {} z projektu {project}.", self.name()),
+            None => format!("Siema, tu {}.", self.name()),
+        };
+        let mut said = vec![who];
+        said.extend(now.topic.as_deref().and_then(sentence).map(|t| format!("Temat rozmowy: {t}")));
+        said.push(self.reason.told().into());
+        if self.reason == Reason::Approval {
+            said.extend(now.ask.as_deref().and_then(sentence).map(|a| format!("Chodzi o: {a}")));
+            said.push("Samo odebranie niczego nie zatwierdza.".into());
+        }
+        if !self.words.is_empty() {
+            said.push(self.words.clone());
+        }
+        said.join(" ")
     }
 }
 #[derive(Debug, Clone)]
@@ -605,11 +658,49 @@ mod tests {
         assert!(e.observe(&session(), done("Gotowe."), 203, 1380).is_none(), "not at night");
         let ring = e.observe(&session(), done("Testy przechodzą."), 204, 600).unwrap();
         assert_eq!(ring.reason, Reason::Done);
-        assert_eq!(ring.spoken(), "Zlecona praca jest skończona. Testy przechodzą.");
+        let quiet = Situation::default();
+        assert_eq!(
+            ring.spoken(&quiet),
+            "Siema, tu Claude z projektu unit. Dzwonię, bo zlecona praca jest skończona. Testy przechodzą."
+        );
         // The result stays out of the file, and comes again after "in 5 minutes".
         assert!(!serde_json::to_string(&ring).unwrap().contains("przechodzą"));
         e.finish(&ring.id, "later", 205);
-        assert_eq!(e.tick(505, 600)[0].spoken(), ring.spoken());
+        assert_eq!(e.tick(505, 600)[0].spoken(&quiet), ring.spoken(&quiet));
+    }
+    #[test]
+    fn a_caller_says_who_it_is_what_goes_on_and_why_it_calls() {
+        let caller = |agent: &str, path: &str| Session {
+            slug: "unit".into(),
+            agent: agent.into(),
+            path: path.into(),
+        };
+        let now = Situation {
+            topic: Some("Koszyk w sklepie".into()),
+            ask: Some("Uruchom\n testy.".into()),
+        };
+        let mut e = engine();
+        e.rules.agents.insert("agy".into());
+        let ring = e
+            .observe(&caller("agy", "/projects/desk_2.0"), Event::Approval { since: 0 }, 200, 600)
+            .unwrap();
+        assert_eq!(ring.title(), "Antigravity dzwoni");
+        assert_eq!(
+            ring.spoken(&now),
+            "Siema, tu Antigravity z projektu desk 2.0. Temat rozmowy: Koszyk w sklepie. \
+             Dzwonię, bo czekam na Twoją decyzję. Chodzi o: Uruchom testy. \
+             Samo odebranie niczego nie zatwierdza."
+        );
+        e.finish(&ring.id, "declined", 201);
+        // Only a call about a consent speaks of one.
+        let test = e.observe(&caller("codex", "/"), Event::Test, 202, 600).unwrap();
+        assert_eq!(
+            test.spoken(&now),
+            "Siema, tu Codex. Temat rozmowy: Koszyk w sklepie. To tylko połączenie próbne."
+        );
+        assert_eq!(sentence(" \n "), None);
+        assert_eq!(sentence("Co dalej?").as_deref(), Some("Co dalej?"));
+        assert_eq!(sentence(&"ż".repeat(900)).unwrap().chars().count(), 201);
     }
     #[test]
     fn a_long_result_is_told_in_short() {

@@ -111,6 +111,56 @@ describe("MessageQueue", () => {
     expect(s.getSnapshot()).toHaveLength(1);
   });
 
+  it("keeps one conversation beside the work and hands it to the agent afterwards", async () => {
+    const { s, q, id, b, calls, emit, end, sideId, storage } = mk();
+    const says = async (text: string) => {
+      emit(sideId(), { type: "text_delta", text });
+      emit(sideId(), { type: "turn_end", sessionId: "x", interrupted: false });
+      await tick();
+    };
+    await s.send(id, "first");
+    q.add(id, "fix my typos", []);
+    q.setMode(id, q.list(id)[0].id, "now");
+    await tick();
+    // Written before the answer: it waits for it, because it belongs to the same conversation.
+    q.add(id, "like autocorrect", []);
+    await tick();
+    expect(calls.filter((c) => c === "send side …")).toHaveLength(1);
+    await says("Where?");
+    await says("Everywhere?");
+    q.add(id, "everywhere", []);
+    await tick();
+    expect(q.list(id).map((m) => m.mode)).toEqual(["now", "now", "now"]);
+    const prompt = vi.mocked(b.send).mock.calls.at(-1)![1];
+    for (const part of ["fix my typos", "Where?", "like autocorrect", "Everywhere?"]) expect(prompt).toContain(part);
+
+    // A restart keeps what was answered, and does not send it by itself.
+    const again = mk(storage, { id: "c1" });
+    expect(again.q.list("c1")).toMatchObject([{ mode: "after", held: true, text: expect.stringContaining("Where?") }]);
+
+    // The work ends first: the last answer is waited for.
+    await end();
+    expect(calls.at(-1)).not.toContain("send c1 Rozmawialiśmy");
+    await says("Right.");
+    const sent = vi.mocked(b.send).mock.calls.filter((c) => c[0] === id).map((c) => c[1]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatch(/fix my typos[\s\S]*Where\?[\s\S]*like autocorrect[\s\S]*Everywhere\?[\s\S]*everywhere[\s\S]*Right\./);
+    expect(q.list(id)).toEqual([]);
+  });
+
+  it("does not hand over a side answer that the owner closed", async () => {
+    const { s, q, id, calls, emit, end, sideId } = mk();
+    await s.send(id, "first");
+    q.add(id, "what time is it?", []);
+    q.setMode(id, q.list(id)[0].id, "now");
+    await tick();
+    emit(sideId(), { type: "text_delta", text: "Noon." });
+    emit(sideId(), { type: "turn_end", sessionId: "x", interrupted: false });
+    q.take(id, q.list(id)[0].id);
+    await end();
+    expect(calls.filter((c) => c.startsWith("send c1"))).toEqual(["send c1 first"]);
+  });
+
   it("shows why a side answer failed and lets the message wait instead", async () => {
     const { s, q, id, b, calls, end } = mk();
     await s.send(id, "first");
