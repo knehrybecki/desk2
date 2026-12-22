@@ -4,7 +4,7 @@ Apple przyjmuje powiadomienia tylko podpisane kluczem zespołu, który wydał ap
 
 - **Co przez niego idzie:** adres telefonu u Apple, rodzaj zdarzenia i język. Tekst układa serwer (`src/notices.js`), więc treść rozmowy, nazwa projektu ani kod nie mają jak tędy przejść.
 - **Kto może wysłać:** telefon rejestruje się sam i nadaje klucz swojemu komputerowi przez sparowane połączenie. Bez tego klucza serwer odmawia. Sparowanie z innym komputerem albo wyłączenie powiadomień unieważnia stary klucz.
-- **Limity:** 30 powiadomień na minutę i 500 na dobę na telefon, do tego 10 rejestracji i 120 wysyłek na minutę z jednego adresu sieciowego.
+- **Limity:** 30 powiadomień na minutę i 500 na dobę na telefon, do tego 60 rejestracji i 120 wysyłek na minutę z jednego adresu sieciowego (w IPv6 z jednej sieci /64).
 - **Co zapisuje:** same skróty SHA-256 adresu i kluczy, liczniki i datę ostatniego użycia. Nieużywany telefon znika po 180 dniach.
 - **Logi Cloudflare:** włączone, żeby dało się znaleźć błąd. Cloudflare zapisuje w nich przez kilka dni dane zapytań, w tym adresy IP, ale nie ich treść. Wyłącza się je w `wrangler.jsonc` (`observability`).
 - **Koszt:** mieści się w darmowym planie Cloudflare. Jedna wysyłka to 1 zapytanie do Workera i 2 do Durable Objects, a dzienny limit to 100 000 każdego rodzaju, czyli około 50 000 powiadomień na dobę.

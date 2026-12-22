@@ -86,6 +86,14 @@ export class Signer extends DurableObject {
 
 const answer = (status, code, more) => Response.json({ code, ...more }, { status, headers: { "cache-control": "no-store" } });
 
+/** Who the limit counts. One IPv6 connection has a whole /64 of addresses, so it is counted as one. */
+function origin(ip) {
+  if (!ip?.includes(":") || ip.includes(".")) return ip ?? "unknown";
+  const [left, right] = ip.split("::").map((side) => (side ? side.split(":") : []));
+  const all = right ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  return all.slice(0, 4).map((part) => parseInt(part, 16).toString(16)).join(":");
+}
+
 async function read(request) {
   const size = Number(request.headers.get("content-length"));
   if (!(size > 0 && size <= MAX_BODY)) return null;
@@ -141,7 +149,7 @@ export default {
     if (request.method !== "POST") return answer(405, "METHOD");
     const [run, limit] = ROUTES[path];
     try {
-      const { success } = await env[limit].limit({ key: request.headers.get("cf-connecting-ip") ?? "unknown" });
+      const { success } = await env[limit].limit({ key: origin(request.headers.get("cf-connecting-ip")) });
       if (!success) return answer(429, "LIMIT");
       const body = await read(request);
       return body ? await run(env, body) : answer(400, "BAD_REQUEST");

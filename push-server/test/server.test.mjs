@@ -24,8 +24,12 @@ apple.on("stream", (stream, headers) => {
     seen.push({ headers, body: JSON.parse(body) });
     const answer = reply(seen.length, headers);
     if (!answer) return stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR);
-    stream.respond({ ":status": answer[0], "apns-id": "x".repeat(200) });
-    stream.end(answer[1]);
+    const [status, text, more = {}] = answer;
+    if (more.goodbye !== undefined) stream.session.goaway(0, more.goodbye);
+    // "~" gets longer in the code of HPACK, so these headers need a second frame.
+    if (more.long) return stream.respond({ ":status": status, "apns-id": "~".repeat(20000) }, { endStream: true });
+    stream.respond({ ":status": status, "apns-id": "x".repeat(200) });
+    stream.end(text);
   });
 });
 
@@ -110,9 +114,23 @@ test("a phone gets at most 30 a minute and 500 a day", async () => {
 });
 
 test("many requests from one address are stopped before any phone is asked", async () => {
-  const codes = [];
-  for (let i = 0; i < 12; i++) codes.push((await post("/v1/phone", { token: hex(), owner: hex(), key: hex() })).code);
-  assert.deepEqual([codes[0], codes[11]], ["OK", "LIMIT"]);
+  const ask = async (from) => (await post("/v1/phone", { token: hex(), owner: hex(), key: hex() }, from)).code;
+  // One home has a whole /64 of IPv6 addresses, written in more than one way.
+  await Promise.all([["10.1.0.1", "10.1.0.1", "10.1.0.2"], ["2001:db8:0:7::1", "2001:0db8:0000:0007:9:9:9:9", "2001:db8:0:8::1"]].map(async ([one, same, other]) => {
+    const codes = await Promise.all(Array.from({ length: 65 }, () => ask(one)));
+    assert.equal(codes.filter((c) => c === "OK").length, 60);
+    assert.equal(codes.filter((c) => c === "LIMIT").length, 5);
+    assert.equal(await ask(same), "LIMIT");
+    assert.equal(await ask(other), "OK");
+  }));
+});
+
+test("understands an answer with a goodbye and one with long headers", async () => {
+  const p = await phone();
+  reply = () => [200, "", { goodbye: 1 }];
+  assert.equal((await send(p)).code, "OK");
+  reply = () => [200, "", { long: true }];
+  assert.equal((await send(p)).code, "OK");
 });
 
 test("finds the Apple server of the token and forgets a phone Apple no longer knows", async () => {

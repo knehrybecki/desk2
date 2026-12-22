@@ -97,6 +97,7 @@ async function exchange(socket, host, path, headers, body) {
 
   let buffer = new Uint8Array(), received = 0;
   const head = [], answer = [];
+  let ended = false, whole = false;
   for (;;) {
     while (buffer.length < 9 || buffer.length < 9 + ((buffer[0] << 16) | (buffer[1] << 8) | buffer[2])) {
       const { value, done } = await reader.read();
@@ -112,15 +113,20 @@ async function exchange(socket, host, path, headers, body) {
     buffer = buffer.slice(9 + size);
     if (type === SETTINGS && !(flags & ACK)) await writer.write(frame(SETTINGS, ACK, 0));
     else if (type === PING && !(flags & ACK)) await writer.write(frame(PING, ACK, 0, part));
-    else if (type === GOAWAY) throw new Error("connection refused");
-    else if (stream !== 1) continue;
+    else if (type === GOAWAY) {
+      // It names the last request it still answers. Ours may be that one: Apple says goodbye this way
+      // to a connection it will not use again, and trying once more would show the notice twice.
+      if ((((part[0] & 127) << 24) | (part[1] << 16) | (part[2] << 8) | part[3]) < 1) throw new Error("connection refused");
+    } else if (stream !== 1) continue;
     else if (type === RESET) throw new Error("request refused");
     else if (type === HEADERS) head.push(content(type, flags, part));
     else if (type === CONTINUATION) head.push(part);
     else if (type === DATA) answer.push(content(type, flags, part));
-    if ((type === HEADERS || type === DATA) && flags & END_STREAM) {
-      return { status: statusOf(join(head)), body: new TextDecoder().decode(join(answer)) };
-    }
+    if (stream !== 1) continue;
+    // Long headers come in several frames, and the first of them may already end the stream.
+    if ((type === HEADERS || type === DATA) && flags & END_STREAM) ended = true;
+    if ((type === HEADERS || type === CONTINUATION) && flags & END_HEADERS) whole = true;
+    if (ended && whole) return { status: statusOf(join(head)), body: new TextDecoder().decode(join(answer)) };
   }
 }
 
