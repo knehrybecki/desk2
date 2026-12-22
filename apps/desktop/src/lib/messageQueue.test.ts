@@ -14,6 +14,7 @@ const mk = (storage = memory(), create: Partial<Parameters<ChatStore["create"]>[
     start: vi.fn(async (id, agent, _cwd, _model, _effort, perm) => void calls.push(`start ${id.replace(/-.*/, "")} ${agent} ${perm}`)),
     send: vi.fn(async (id, text) => void calls.push(`send ${id.replace(/-.*/, "")} ${id.startsWith("side-") ? "…" : text}`)),
     interrupt: vi.fn(async () => {}),
+    unsteer: vi.fn(async () => true),
     // Like an agent that reads messages only between turns.
     steer: vi.fn(async () => { throw new Error("This agent takes messages only between turns"); }),
     answer: vi.fn(async (id, rid, allow) => void calls.push(`answer ${id.replace(/-.*/, "")} ${rid} ${allow}`)),
@@ -78,6 +79,45 @@ describe("MessageQueue", () => {
     expect(turns.map((t) => t.role === "agent" && t.running)).toEqual([false, false, false, true]);
     await end();
     expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
+  });
+
+  it("takes a given message back before the owner's choice is applied", async () => {
+    const { s, q, b, id, calls, end, reads } = mk();
+    const given = reads();
+    await s.send(id, "first");
+    q.add(id, "second", []);
+    await tick();
+    let answer!: (back: boolean) => void;
+    vi.mocked(b.unsteer!).mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    const chosen = q.setMode(id, q.list(id)[0].id, "after");
+    expect(b.unsteer).toHaveBeenCalledWith(id, given[0]);
+    expect(q.list(id)).toMatchObject([{ mode: "during", state: "sent" }]);
+    answer(true);
+    await chosen;
+    expect(q.list(id)).toMatchObject([{ mode: "after", held: false }]);
+    expect(q.list(id)[0].state).toBeUndefined();
+    await tick();
+    expect(calls.filter((c) => c.startsWith("steer"))).toHaveLength(1);
+    await end();
+    expect(calls.at(-1)).toBe("send c1 second");
+  });
+
+  it("does not change or send again a message the agent has read already", async () => {
+    const { s, q, b, id, calls, emit, end, reads } = mk();
+    const given = reads();
+    await s.send(id, "first");
+    q.add(id, "second", []);
+    await tick();
+    vi.mocked(b.unsteer!).mockResolvedValue(false);
+    const [m] = q.list(id);
+    await q.setMode(id, m.id, "later");
+    expect(await q.release(id, m.id)).toBe(false);
+    expect(q.list(id)).toMatchObject([{ mode: "during", state: "sent" }]);
+    emit(id, { type: "message_taken", id: given[0], text: "second", attachments: [] });
+    expect(q.list(id)).toEqual([]);
+    await q.setMode(id, m.id, "after");
+    await end();
+    expect(calls).toEqual(["start c1 claude yolo", "send c1 first", "steer c1 second"]);
   });
 
   it("lets the agent go on by itself with a message given at the last moment", async () => {

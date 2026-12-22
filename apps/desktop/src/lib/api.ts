@@ -1672,6 +1672,9 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments });
     else throw new Error("No turn is running");
   },
+  /** Takes a given message back. False: the agent has read it. */
+  chatUnsteer: async (chatId: string, id: string): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("chat_unsteer", { chatId, id }) : false,
   chatInterrupt: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_interrupt", { chatId });
     else fixtureInterrupt(chatId);

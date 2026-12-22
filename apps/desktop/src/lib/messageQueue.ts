@@ -103,6 +103,7 @@ export class MessageQueue {
   /** Turns that just ended: nothing is sent until it is known how. */
   private settling = new Set<string>();
   private steering = new Set<string>();
+  private releasing = new Set<string>();
   private listeners = new Set<() => void>();
   private scheduled = false;
   private n = 0;
@@ -141,14 +142,39 @@ export class MessageQueue {
     }
   }
 
-  setMode(threadId: string, itemId: string, mode: QueueMode) {
+  /** `release` first: what the agent was given can only be changed after it is taken back. */
+  async setMode(threadId: string, itemId: string, mode: QueueMode) {
     const item = this.list(threadId).find((m) => m.id === itemId);
     if (!item || (item.mode === mode && item.state !== "failed")) return;
+    if (item.state === "sent" && !(await this.release(threadId, itemId))) return;
     this.endSide(itemId);
     this.patch(threadId, itemId, { mode, held: false, state: mode === "now" ? "running" : undefined, answer: undefined, error: undefined });
     this.askNext(threadId);
     if (mode === "during") this.steerSoon(threadId);
     if (mode !== "now") this.pumpSoon(threadId);
+  }
+
+  /**
+   * Takes back a message the agent was given, so that the owner can change it. False: the agent read it, and the
+   * chat shows it there. It is never sent again.
+   */
+  async release(threadId: string, itemId: string): Promise<boolean> {
+    const given = this.list(threadId).find((m) => m.id === itemId);
+    if (!given) return false;
+    if (given.state !== "sent") return true;
+    if (!given.givenId || this.releasing.has(given.givenId)) return false;
+    this.releasing.add(given.givenId);
+    try {
+      const back = await this.store.unsteer(threadId, given.givenId);
+      const now = this.list(threadId).find((m) => m.id === itemId);
+      // Stop, or the end of the agent, can give it back meanwhile.
+      if (!now || (!back && now.state === "sent")) return false;
+      // Held: it must not go out again before the owner's choice is applied.
+      if (now.state === "sent") this.patch(threadId, itemId, { state: undefined, givenId: undefined, held: true });
+      return true;
+    } finally {
+      this.releasing.delete(given.givenId);
+    }
   }
 
   private steerSoon = (threadId: string) => queueMicrotask(() => void this.steer(threadId));

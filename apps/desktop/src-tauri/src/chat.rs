@@ -1967,6 +1967,12 @@ pub fn chat_steer(
 }
 
 #[tauri::command(async)]
+pub fn chat_unsteer(chats: State<Chats>, lock: State<crate::lock::Lock>, chat_id: String, id: String) -> Result<bool, String> {
+    unlocked(&lock)?;
+    Chat::unsteer(&chats.get(&chat_id)?, &id)
+}
+
+#[tauri::command(async)]
 pub fn chat_interrupt(handle: AppHandle, chats: State<Chats>, chat_id: String) -> Result<(), String> {
     // Esc and the stop button pause persistent mode first, so no next round follows the stopped turn.
     handle.state::<crate::persistent::Persistent>().pause(&chat_id, "cancelled");
@@ -2592,6 +2598,14 @@ mod tests {
             say(text("one"));
             repeat(read());
             say(text("two"));
+            // Taken back by the owner; the next one was read a moment before.
+            for cancelled in [true, false] {
+                let given = read();
+                let cancel = read();
+                assert_eq!(cancel["request"], json!({"subtype":"cancel_async_message","message_uuid":given["uuid"]}));
+                if !cancelled { repeat(given); }
+                say(json!({"type":"control_response","response":{"subtype":"success","request_id":cancel["request_id"],"response":{"cancelled":cancelled}}}));
+            }
             // Not read before Stop: it is taken back first.
             let unread = read();
             let cancel = read();
@@ -2677,6 +2691,13 @@ mod tests {
         Chat::steer(&chat, id(1), "also this".into(), vec![]).unwrap();
         assert!(!until(taken(1, "also this")).iter().any(|e| matches!(e, TurnEnd { .. })));
         until(said("two"));
+
+        Chat::steer(&chat, id(4), "changed my mind".into(), vec![]).unwrap();
+        assert_eq!(Chat::unsteer(&chat, &id(4)), Ok(true));
+        assert_eq!(Chat::unsteer(&chat, &id(4)), Ok(false));
+        Chat::steer(&chat, id(5), "too late".into(), vec![]).unwrap();
+        assert_eq!(Chat::unsteer(&chat, &id(5)), Ok(false));
+        assert_eq!(next(&rx), taken(5, "too late"));
 
         Chat::steer(&chat, id(2), "never read".into(), vec![]).unwrap();
         Chat::interrupt(&chat).unwrap();

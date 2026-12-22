@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-unsteer"
+description = "Enables the chat_unsteer command without any pre-configured scope."
+commands.allow = ["chat_unsteer"]
+
+[[permission]]
+identifier = "deny-chat-unsteer"
+description = "Denies the chat_unsteer command without any pre-configured scope."
+commands.deny = ["chat_unsteer"]

@@ -68,6 +68,8 @@ export interface ChatBackend {
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   /** A message for the running turn; rejects when the agent cannot take it now. */
+  /** Takes back a message given with `steer`. False: the agent has read it. */
+  unsteer?(chatId: string, messageId: string): Promise<boolean>;
   steer?(chatId: string, messageId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
@@ -919,6 +921,11 @@ export class ChatStore {
     } catch {
       return false;
     }
+  }
+
+  /** Takes a given message back. False: the agent read it, or nobody knows. */
+  async unsteer(id: string, messageId: string): Promise<boolean> {
+    return (await this.backend.unsteer?.(id, messageId).catch(() => false)) ?? false;
   }
 
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {

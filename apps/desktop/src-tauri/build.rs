@@ -218,6 +218,7 @@ const COMMANDS: &[&str] = &[
     "chat_keep_image",
     "chat_interrupt",
     "chat_steer",
+    "chat_unsteer",
     "chat_adjust",
     "chat_answer_permission",
     "chat_answer_question",

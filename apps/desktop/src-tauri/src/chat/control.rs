@@ -195,6 +195,21 @@ impl Chat {
         Ok(true)
     }
 
+    /// Takes back a message the agent was given and has not read. False: it is too late, `MessageTaken` tells or told
+    /// about it. An error leaves it unknown.
+    pub(super) fn unsteer(shared: &Shared, id: &str) -> Result<bool, String> {
+        if !shared.lock().unwrap().given.contains_key(id) {
+            return Ok(false);
+        }
+        let request = json!({"subtype": "cancel_async_message", "message_uuid": id});
+        let answer = Self::request(shared, request, Duration::from_secs(5))?.ok_or_else(no_answer)?;
+        let back = answer["cancelled"] == true;
+        if back {
+            shared.lock().unwrap().given.remove(id);
+        }
+        Ok(back)
+    }
+
     /// Takes the answer to `ask`. It may come between two turns, when every other line is skipped.
     pub(super) fn answered(&mut self, line: &str) -> bool {
         if self.asked.is_empty() || !line.contains("control_response") {

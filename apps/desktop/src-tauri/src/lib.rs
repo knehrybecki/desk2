@@ -3650,6 +3650,7 @@ pub fn run() {
             chat::chat_keep_image,
             chat::chat_interrupt,
             chat::chat_steer,
+            chat::chat_unsteer,
             chat::control::chat_adjust,
             chat::chat_answer_permission,
             chat::chat_answer_question,

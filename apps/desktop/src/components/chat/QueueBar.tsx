@@ -32,10 +32,10 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
       m={m}
       root={root}
       busy={busy}
-      onMode={(mode) => queue.setMode(threadId, m.id, mode)}
+      onMode={(mode) => void queue.setMode(threadId, m.id, mode)}
       onSend={() => queue.sendNow(threadId, m.id)}
-      onEdit={() => { if (queue.take(threadId, m.id)) onEdit(m); }}
-      onRemove={() => queue.take(threadId, m.id)}
+      onEdit={() => void queue.release(threadId, m.id).then((free) => { if (free && queue.take(threadId, m.id)) onEdit(m); })}
+      onRemove={() => void queue.release(threadId, m.id).then((free) => { if (free) queue.take(threadId, m.id); })}
     />
   );
   return (
@@ -66,16 +66,6 @@ function QueueItem({ m, root, busy, onMode, onSend, onEdit, onRemove }: {
   const t = useT();
   const answering = m.state === "running";
   const answered = m.state === "done";
-  if (m.state === "sent") {
-    return (
-      <li className="queue-item" data-mode={m.mode} data-state={m.state}>
-        <div className="queue-head">
-          <p className="queue-text" title={m.text}>{m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ")}</p>
-        </div>
-        <p className="queue-note muted" role="status">{t("queue.duringSent")}</p>
-      </li>
-    );
-  }
   return (
     <li className="queue-item" data-mode={m.mode} data-state={m.state}>
       <div className="queue-head">
@@ -99,7 +89,8 @@ function QueueItem({ m, root, busy, onMode, onSend, onEdit, onRemove }: {
             ))}
           </div>
           {m.held && <span className="muted">{t("queue.held")}</span>}
-          {!busy && !answering && <button type="button" className="queue-send" onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.send")}</button>}
+          {m.state === "sent" && <span className="muted" role="status">{t("queue.duringSent")}</span>}
+          {!busy && !answering && m.state !== "sent" && <button type="button" className="queue-send" onClick={onSend}><SendHorizontal size={13} aria-hidden="true" /> {t("queue.send")}</button>}
         </div>
       )}
     </li>

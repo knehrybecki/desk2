@@ -33,6 +33,7 @@ const agentChats: ChatBackend = {
   send: api.chatSend,
   interrupt: api.chatInterrupt,
   steer: api.chatSteer,
+  unsteer: api.chatUnsteer,
   adjust: api.chatAdjust,
   answer: api.chatAnswerPermission,
   answerQuestion: api.chatAnswerQuestion,
