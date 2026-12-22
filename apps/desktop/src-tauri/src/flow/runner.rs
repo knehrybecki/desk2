@@ -2,7 +2,7 @@
 //! what they ask for through a [`Host`].
 use super::def::{Definition, End, Role, minute_of_day, slug as slug_of};
 use super::prompt::writes_results;
-use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Phase, Run, RunState, Turn, TurnState};
+use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::{Handed, written};
 use chrono::{Days, Local, TimeZone};
@@ -12,6 +12,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const TICK: Duration = Duration::from_secs(2);
+/// How often the limits of the accounts are read.
+const LIMITS_MS: i64 = 60_000;
 /// A host's answer when Desk got locked in the meantime: do it after the lock is gone.
 pub const LOCKED: &str = "locked";
 
@@ -35,6 +37,8 @@ pub struct AccountName {
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
     fn accounts(&self) -> Vec<AccountName>;
+    /// What is known about the limits of the accounts of this run, by `Seat::key`.
+    fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
     fn locked(&self) -> bool;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String>;
@@ -91,6 +95,8 @@ pub struct Flows {
     wake: Condvar,
     /// Runs that already said they wait for the lock to go.
     told_locked: Mutex<BTreeSet<String>>,
+    /// When the limits were last read, for each run.
+    limits_ms: Mutex<BTreeMap<String, i64>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -121,6 +127,7 @@ impl Flows {
             news: Mutex::default(),
             wake: Condvar::new(),
             told_locked: Mutex::default(),
+            limits_ms: Mutex::default(),
         })
     }
 
@@ -312,10 +319,24 @@ impl Flows {
             if self.host.locked() {
                 let _ = self.event(&run, Event::Locked);
             }
+            self.read_limits(&run);
             let turns = self.host.turns(&slugs);
             self.read_answers(&run, &turns);
             let _ = self.event(&run, Event::Tick(turns));
             self.do_queued();
+        }
+    }
+
+    fn read_limits(&self, id: &str) {
+        let now = self.host.now_ms();
+        if lock(&self.limits_ms).get(id).is_some_and(|last| now - last < LIMITS_MS) {
+            return;
+        }
+        lock(&self.limits_ms).insert(id.into(), now);
+        let run = lock(&self.slots).iter().find(|s| s.run.id == id).map(|s| s.run.clone());
+        let limits = run.map(|run| self.host.limits(&run)).unwrap_or_default();
+        if !limits.is_empty() {
+            let _ = self.event(id, Event::Limits(limits));
         }
     }
 
@@ -494,6 +515,7 @@ pub(super) mod fake {
         pub changes: Mutex<u32>,
         pub answers: Mutex<BTreeMap<String, String>>,
         pub accounts: Mutex<Vec<AccountName>>,
+        pub limits: Mutex<BTreeMap<String, Limit>>,
     }
 
     impl Fake {
@@ -572,6 +594,10 @@ pub(super) mod fake {
         }
         fn accounts(&self) -> Vec<AccountName> {
             self.accounts.lock().unwrap().clone()
+        }
+        fn limits(&self, _: &Run) -> BTreeMap<String, Limit> {
+            self.log("limits");
+            self.limits.lock().unwrap().clone()
         }
         fn brief(&self, slug: &str, dir: &Path) -> String {
             self.log(format!("brief {slug}"));
@@ -683,6 +709,20 @@ mod tests {
         let before = *d.host.changes.lock().unwrap();
         d.ticks(20);
         assert_eq!(*d.host.changes.lock().unwrap(), before);
+    }
+
+    #[test]
+    fn limits_are_read_once_a_minute() {
+        let (d, id) = Desk::started(&sample());
+        assert_eq!(d.host.count("limits"), 1);
+        let limit = Limit { used: 42.0, resets_ms: 1_800_009_000_000 };
+        d.host.limits.lock().unwrap().insert("claude/".into(), limit);
+        d.ticks(35);
+        assert_eq!(d.host.count("limits"), 2);
+        assert_eq!(d.run(&id).accounts["claude/"].limit, Some(limit));
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.ticks(60);
+        assert_eq!(d.host.count("limits"), 2, "nobody needs them after the end");
     }
 
     #[test]

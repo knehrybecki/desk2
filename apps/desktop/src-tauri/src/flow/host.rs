@@ -1,9 +1,9 @@
 //! The real Desk behind the runs: agents in tmux sessions, code copies, and the
 //! commands of the Workflow screen.
-use super::copies;
-use super::def::{Definition, Role};
+use super::def::{Definition, Role, Seat};
 use super::prompt::writes_results;
-use super::run::{BUSY, CopyRun, Event, Run, Turn, TurnState};
+use super::{brief, copies, limits};
+use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
 use super::runner::{AccountName, Flows, Host, LOCKED, Opened};
 use super::store::{FlowView, Store};
 use super::tools;
@@ -98,8 +98,35 @@ impl Host for DeskHost {
         self.app.state::<lock::Lock>().is_locked()
     }
 
-    fn brief(&self, _slug: &str, _dir: &std::path::Path) -> String {
-        String::new()
+    fn brief(&self, slug: &str, dir: &Path) -> String {
+        let said = self.seen().get(slug).map(|s| s.watch.said().to_string()).unwrap_or_default();
+        brief::describe(dir, &said)
+    }
+
+    /// Only from what the agents themselves wrote on this Mac: nobody is asked and no sign-in is read.
+    fn limits(&self, run: &Run) -> BTreeMap<String, Limit> {
+        let (support, home, layout) = (crate::env::support_dir(), crate::env::home(), self.layout());
+        let app = self.app.state::<App>();
+        let (sessions, all) = (app.sessions.list(), accounts::list(&support, &home));
+        let now_s = u64::try_from(self.now_ms() / 1000).unwrap_or_default();
+        let seats: BTreeMap<String, Seat> = run.def.roles.iter().flat_map(Role::seats).map(|s| (s.key(), s)).collect();
+        let read = |seat: &Seat| {
+            let wanted = account_of(&seat.agent, seat.account.as_ref(), &run.project, &layout.project_accounts);
+            let account = all.iter().find(|a| a.agent == seat.agent && wanted.as_ref().map_or(a.is_default, |id| a.id == *id))?;
+            match seat.agent.as_str() {
+                "claude" => {
+                    let own = |s: &&crate::tmux::SessionInfo| s.agent == "claude" && (s.account == account.id || s.account.is_empty() && account.is_default);
+                    let slugs: Vec<String> = sessions.iter().filter(own).map(|s| s.slug.clone()).collect();
+                    limits::claude(&app.hooks.state_dir, &slugs, now_s)
+                }
+                "codex" => {
+                    let windows = crate::usage::usage_for_account("codex", Path::new(&account.dir), account.builtin, &app.hooks.state_dir, &home)?;
+                    limits::worst(&windows, now_s)
+                }
+                _ => None,
+            }
+        };
+        seats.iter().filter_map(|(key, seat)| Some((key.clone(), read(seat)?))).collect()
     }
 
     fn accounts(&self) -> Vec<AccountName> {
@@ -121,12 +148,7 @@ impl Host for DeskHost {
         let (home, layout) = (crate::env::home(), self.layout());
         let agent = installed(&role.agent, &agents::list(&layout.agents))?;
         let project = Path::new(&run.project);
-        // The project may have an account of its own; a copy of it is another folder.
-        let account = match agent {
-            "antigravity" => None,
-            "claude" => role.account.clone().or_else(|| layout.project_accounts.get(&run.project).cloned()),
-            _ => role.account.clone(),
-        };
+        let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
         let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
         let (dir, branch) = if run.git {
             let c = copies::make(project, &run.id, &role.copy)?;
@@ -147,7 +169,7 @@ impl Host for DeskHost {
         send(&self.app, pane, slug, text)?;
         // Whatever the agent wrote before this prompt is no answer to it.
         if let Some(s) = self.seen().get_mut(slug) {
-            let _ = s.watch.take_answer();
+            s.watch.sent();
         }
         Ok(())
     }
@@ -202,6 +224,16 @@ impl Host for DeskHost {
         if crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
             self.notify(name, tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."));
         }
+    }
+}
+
+/// The account a session is opened on. The project may have one of its own, and a
+/// copy of the project is another folder, so the project itself is asked.
+fn account_of<'a>(agent: &str, named: Option<&String>, project: &str, own: impl IntoIterator<Item = (&'a String, &'a String)>) -> Option<String> {
+    match agent {
+        "antigravity" => None,
+        "claude" => named.or_else(|| own.into_iter().find(|(p, _)| *p == project).map(|(_, a)| a)).cloned(),
+        _ => named.cloned(),
     }
 }
 
@@ -460,6 +492,18 @@ mod tests {
         let def = |agent: &str| parse(&json!({ "name": "Nocne", "roles": [{ "id": "a", "agent": agent, "task": "Szukaj." }], "links": [] })).unwrap();
         assert!(can_hand_in(&def("claude"), true).is_ok() && can_hand_in(&def("gemini"), false).is_ok());
         assert!(can_hand_in(&def("claude"), false).unwrap_err().contains("Serwer MCP „desk”"));
+    }
+
+    /// Its limit is read from the same account the session is opened on.
+    #[test]
+    fn a_project_with_its_own_claude_account_uses_it() {
+        let own = HashMap::from([("/sklep".to_string(), "firma2".to_string())]);
+        let named = "k3".to_string();
+        assert_eq!(account_of("claude", None, "/sklep", &own).as_deref(), Some("firma2"));
+        assert_eq!(account_of("claude", Some(&named), "/sklep", &own).as_deref(), Some("k3"));
+        assert_eq!(account_of("claude", None, "/inny", &own), None);
+        assert_eq!(account_of("codex", None, "/sklep", &own), None);
+        assert_eq!(account_of("antigravity", Some(&named), "/sklep", &own), None);
     }
 
     #[test]

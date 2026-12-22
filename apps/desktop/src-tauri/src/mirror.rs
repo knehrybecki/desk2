@@ -7,6 +7,7 @@ mod dialog;
 mod files;
 pub(crate) mod launch;
 mod stream;
+mod tail;
 pub(crate) mod turn;
 
 pub(crate) use files::codex_rollout_in_dir;
