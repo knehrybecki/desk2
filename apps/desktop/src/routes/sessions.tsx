@@ -42,8 +42,9 @@ import { useChats } from "@/state/chats";
 import { brandAvatarId } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { approvalLine } from "@/lib/chatModel";
+import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
-import { threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { threadModel, tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
@@ -84,6 +85,8 @@ export function SessionsView() {
   } = useDesk();
   const tauri = isTauriRuntime();
   const browserOpen = useLinks().open.has(DESK_SESSION);
+  const activeChat = tileChatId(activeSlug ?? "");
+  const changesOpen = useChangesPane(activeChat).open;
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
   const [launcher,setLauncher]=useState<{path:string;agent:string}|null>(null);
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
@@ -356,10 +359,10 @@ export function SessionsView() {
   if (!layout || !model) return null;
 
   const chatPending: Record<string, ChatPendingEntry> = {};
-  for (const t of threads) {
-    const p = t.meta.tile && chatHosts[t.meta.tile] && t.chat.pending;
-    if (p && t.meta.tile) {
-      chatPending[t.meta.tile] = {
+  for (const slug of Object.keys(chatHosts)) {
+    const p = tileQuestion(threads, slug);
+    if (p) {
+      chatPending[slug] = {
         id: p.id,
         text: approvalLine(p.tool, p.summary, tr),
         cwd: p.cwd,
@@ -631,6 +634,8 @@ export function SessionsView() {
           },
           openRun: () => setRunOpen(true),
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
+          changesOpen,
+          toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,
         }}
         tr={tr}
       />

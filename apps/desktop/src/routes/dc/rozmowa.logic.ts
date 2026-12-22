@@ -39,6 +39,9 @@ export interface RozmowaProps {
     resumeInTile: () => void;
     canResume: boolean;
   };
+  /** The files the agent changed are open beside the active conversation. */
+  changesOpen?: boolean;
+  toggleChanges?: () => void;
   tr: (text: string) => string;
   toast: (text: string) => void;
   handoff?: { projectName: string; slug: string } | null;
@@ -129,6 +132,7 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       list, noList: !list.length, listHint: q ? this.tr("Brak pasujących rozmów.") : this.tr("Tu pojawią się Twoje rozmowy."),
       tabs, hasActive: !!active, noActive: !active,
       withoutProject: !!active && !active.meta.projectPath,
+      changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
       showGear: s.menu === "gear", gearMenu: menu("gear"),
       fsLabel: s.fs + " px", fsDefault: s.fs === 15, fsUp: () => setFs(s.fs + 1), fsDown: () => setFs(s.fs - 1), fsReset: () => setFs(15),
       chatZoom: (s.fs / 15).toFixed(3), chatW: widthsPx[s.width],

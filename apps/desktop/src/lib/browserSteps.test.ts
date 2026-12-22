@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { tplEn } from "@/i18n/tpl.en";
 import { makeTr } from "@/i18n/tpl";
+import { answerParts } from "./answerParts";
 import { browserStep, isBrowserRule } from "./browserSteps";
-import { alwaysText, approvalText, describeTool, summarizeTools, type Block } from "./chatModel";
+import { alwaysText, approvalText, describeTool, type Block } from "./chatModel";
 
 const step = (args: object) => browserStep(JSON.stringify(args));
 const tr = (text: string) => text;
@@ -53,15 +54,15 @@ describe("steps of the browser beside the chat", () => {
 describe("where the steps show", () => {
   const input = JSON.stringify({ action: "click", ref: "1-1", desk: { name: "Kup", site: "allegro.pl" } });
 
-  it("in the list of work and the chips, one chip for a site", () => {
-    expect(describeTool("mcp__desk__browser", input)).toMatchObject({ kind: "web", verb: "Kliknął", target: "„Kup”" });
+  it("in one line of the answer, which names each site and tool once", () => {
+    expect(describeTool("mcp__desk__browser", input)).toMatchObject({ kind: "browser", verb: "Kliknął", target: "„Kup”" });
     const tool = (id: string, args: string, name = "mcp__desk__browser"): Block => ({ kind: "tool", id, name, input: args, status: "ok" });
-    const sum = summarizeTools([
+    const [part, ...rest] = answerParts([
       tool("1", '{"action":"open","url":"https://allegro.pl/"}'), tool("2", input), tool("3", input),
       tool("4", "{}", "mcp__crm__get_task"), tool("5", "{}", "mcp__crm__get_task"),
-    ]);
-    expect(sum.web).toEqual(["allegro.pl"]);
-    expect(sum.mcp).toEqual(["crm · get_task"]);
+    ], { view: "normal", root: "/p", running: false, tr });
+    expect(rest).toEqual([]);
+    expect(part).toMatchObject({ kind: "quiet", line: "Użył przeglądarki: allegro.pl, użył crm · get_task", steps: [{ verb: "Otworzył", what: "allegro.pl" }, { verb: "Kliknął" }, {}, {}, {}] });
   });
 
   it("in the question and in the offer of Always", () => {

@@ -64,6 +64,20 @@ if mode == "claude":
     while True:
         prompt = next_message()["message"]["content"]
         send(type="system", subtype="init", session_id=session)
+        if prompt == "background":
+            helper = {"parent_tool_use_id": "helper"}
+            send(type="assistant", message={"content": [{"type": "tool_use", "name": "Agent", "id": "helper", "input": {"subagent_type": "Explore"}}]})
+            send(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "helper", "content": "started"}]}, tool_use_result={"isAsync": True})
+            send(type="result", subtype="success", result="")
+            # The helper works on after the answer. When it is done, the CLI answers without a message.
+            send(type="assistant", message={"content": [{"type": "tool_use", "name": "Read", "id": "step", "input": {}}]}, **helper)
+            send(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "step", "content": "ok"}]}, **helper)
+            send(type="system", subtype="task_notification", tool_use_id="helper")
+            send(type="system", subtype="init", session_id=session)
+            send(type="stream_event", event={"type": "message_start"})
+            send(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "found"}})
+            send(type="result", subtype="success", result="found", origin={"kind": "task-notification"})
+            continue
         send(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": prompt}})
         send(type="assistant", message={"content": [{"type": "text", "text": prompt}, {"type": "tool_use", "name": "Read", "id": "tool", "input": {}}]})
         send(type="control_request", request_id="q", request={"subtype": "can_use_tool", "tool_name": "Read", "input": {}})

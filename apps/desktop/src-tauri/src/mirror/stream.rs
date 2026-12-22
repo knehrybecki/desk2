@@ -119,7 +119,7 @@ impl Stream {
     /// Most agents keep their thoughts to themselves: then this only marks when they ended.
     fn thought(&mut self, text: String, out: &mut Vec<ChatEvent>) {
         self.start(out);
-        out.push(ThinkingDelta { text });
+        out.extend(ChatEvent::thought(text));
     }
 
     fn plan(&mut self, steps: &Value, out: &mut Vec<ChatEvent>) {
@@ -522,7 +522,7 @@ mod tests {
             answer(6, json!({"status":"ERROR","error":"server not found","content":"Encountered error"})),
             json!({"step_index":7,"type":"PLANNER_RESPONSE","content":"Done.","status":"DONE"}),
         ]);
-        let [UserMessage { .. }, TurnStart, ThinkingDelta { text: thought }, Plan { steps },
+        let [UserMessage { .. }, TurnStart, ThinkingDelta { text: thought }, ThinkingDelta { .. }, Plan { steps },
             ToolCall { file_paths, .. }, ToolCall { input: command, .. }, ToolCall { name: tool, .. },
             ToolResult { ok: true, changes, .. }, ToolResult { ok: false, output, ms: Some(3000), .. }, ToolResult { ok: false, output: error, .. },
             TextDelta { text }, TurnEnd { interrupted: false, .. }] = ev.as_slice() else { panic!("{ev:?}") };

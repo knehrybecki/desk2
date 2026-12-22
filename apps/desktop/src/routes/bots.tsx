@@ -39,7 +39,7 @@ import {
   readCachedCatalog,
   readCachedCatalogTimestamp,
 } from "@/lib/modelCatalogCache";
-import { emptyChat } from "@/lib/chatModel";
+import { keptTurns, reopened } from "@/lib/keptChats";
 import { describeCron } from "@/lib/routineParser";
 import { addRoutine, applyRoutineRequest, removeRoutine as withoutRoutine, routineNote, routineRequest, type RoutineResult } from "@/lib/botRoutines";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
@@ -673,19 +673,18 @@ export function BotsView() {
   const activeThread = threads.find((t) => t.meta.id === threadId);
 
   // Persist bot sessionId + turns in localStorage so every bot keeps its conversation history across restarts.
+  const activeChat = activeThread?.chat;
   useEffect(() => {
-    if (!activeBot || !activeThread) return;
+    if (!activeBot || !activeChat) return;
     const key = `desk2.bot.chat.${activeBot.id}`;
     try {
-      const payload = {
-        sessionId: activeThread.chat.sessionId,
-        turns: activeThread.chat.turns.slice(-60),
-      };
-      localStorage.setItem(key, JSON.stringify(payload));
+      localStorage.setItem(key, JSON.stringify({ sessionId: activeChat.sessionId, turns: keptTurns(activeChat.turns) }));
     } catch {
       // Ignore quota errors
     }
-  }, [activeBot, activeThread]);
+    // Streamed text changes the turns many times a second: written when a message is added or an answer ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBot, activeChat?.sessionId, activeChat?.turns.length, activeChat?.busy]);
 
   useEffect(() => {
     if (!activeBot || activeThread) return;
@@ -724,11 +723,7 @@ export function BotsView() {
           mirror: false,
           disabledMcp: [],
         },
-        {
-          ...emptyChat(),
-          turns: savedTurns,
-          sessionId: savedSessionId,
-        },
+        { ...reopened(id, savedTurns), sessionId: savedSessionId },
       );
     } else {
       store.create({

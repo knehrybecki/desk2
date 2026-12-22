@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { HistorySession, PastEvent, Project } from "@desk2/protocol";
 import { normalizeProjectPath, rootPathOf } from "@/routes/sessionsModel";
 import { CHAT_MODELS } from "./chatCatalog";
-import { emptyChat, reduceEvent, type ChatState } from "./chatModel";
+import { emptyChat, ended, reduceEvent, type ChatState } from "./chatModel";
 import type { CreateOptions } from "./chatStore";
 import { normalizeSearch } from "./transcriptionModel";
 
@@ -116,5 +116,5 @@ export function pastChat(events: PastEvent[], session: Pick<HistorySession, "id"
       chat = { ...chat, turns: [...chat.turns.slice(0, -1), { ...last, ...by }] };
     }
   }
-  return { ...chat, busy: false, pending: null, sessionId: session.id };
+  return { ...ended(chat), busy: false, pending: null, sessionId: session.id };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
-import { approvalSummary, chatReducer, contextPercent, describeTool, emptyChat, lastFailedCommand, subagentCards, summarizeTools, turnDiffs, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
+import { approvalSummary, approvalText, chatReducer, contextPercent, describeTool, editedPaths, emptyChat, lastFailedCommand, subagentCards, workedLabel, type AgentTurn, type ChatState } from "./chatModel";
 
 type Ev = ChatEvent extends infer E ? (E extends { chatId: string } ? Omit<E, "chatId"> : never) : never;
 const run = (events: Ev[], from: ChatState = emptyChat()) =>
@@ -9,17 +9,29 @@ const sent = (text = "hej", at = 900) => chatReducer(emptyChat(), { type: "user_
 const agent = (s: ChatState) => s.turns.find((t): t is AgentTurn => t.role === "agent")!;
 
 describe("chat reducer", () => {
-  it("shows all files of a rollout patch, command arguments and reported cost", () => {
-    const patch = "*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n*** Add File: b\n+hello\n*** End Patch";
-    const state = run([
-      { type: "turn_start" },
-      { type: "tool_call", id: "t", name: "apply_patch", input: patch },
-      { type: "tool_result", id: "t", ok: true, output: "" },
-      { type: "usage", inputTokens: 10, outputTokens: 3, contextUsed: 13, contextLimit: null, costUsd: "0.017" },
-    ]);
-    expect(turnDiffs(agent(state).blocks)).toMatchObject([{ path: "a", add: 1, del: 1 }, { path: "b", add: 1, del: 0 }]);
-    expect(describeTool("exec_command", '{"cmd":"pwd"}')).toMatchObject({ kind: "shell", target: "pwd" });
+  it("keeps the reported cost", () => {
+    const state = run([{ type: "turn_start" }, { type: "usage", inputTokens: 10, outputTokens: 3, contextUsed: 13, contextLimit: null, costUsd: "0.017" }]);
     expect(state.usage?.costUsd).toBe("0.017");
+  });
+
+  it("lets an agent in the background work on after the answer, until the program closes", () => {
+    const card = (s: ChatState) => agent(s).blocks.find((b) => b.kind === "subagent");
+    const started: Ev[] = [
+      { type: "turn_start" },
+      { type: "tool_call", id: "t", name: "Agent", input: '{"description":"Tests"}' },
+      { type: "subagent_start", parentToolId: "t", agent: "Explore" },
+      { type: "tool_call", id: "s", name: "Bash", input: '{"command":"pnpm test"}', parent: "t" },
+    ];
+    const end: Ev = { type: "turn_end", sessionId: "s", interrupted: false };
+    const background = run([...started, { type: "tool_result", id: "t", ok: true, output: "" }, end], sent());
+    expect(card(background)).toMatchObject({ status: "running", children: [{ status: "running" }] });
+    const after = run([{ type: "tool_result", id: "s", ok: true, output: "ok" }, { type: "subagent_text", parentToolId: "t", text: "All pass" }, { type: "subagent_end", parentToolId: "t", agent: "Explore" }], background);
+    expect(card(after)).toMatchObject({ status: "done", children: [{ status: "ok" }, { text: "All pass" }] });
+    expect(subagentCards(agent(after).blocks)[0].result).toBe("All pass");
+    expect(after.turns).toHaveLength(2);
+    expect(card(chatReducer(background, { type: "closed" }))).toMatchObject({ status: "done", children: [{ status: "error" }] });
+    // Without an answer to its call it belonged to the answer, and that is over.
+    expect(card(run([...started, end], sent()))).toMatchObject({ status: "done", children: [{ status: "error" }] });
   });
   it("D09 approval displays multiline input accurately", () => {
     const entry = { command: "first line\nsecond line" };
@@ -278,19 +290,26 @@ describe("tool description", () => {
     expect(describeTool("Read", "not json")).toMatchObject({ kind: "read" });
   });
 
-  it("summarizes a turn including sub-agent tools", () => {
-    const s = run(
-      [
-        { type: "turn_start" },
-        { type: "tool_call", id: "1", name: "Read", input: '{"file_path":"a"}' },
-        { type: "subagent_start", parentToolId: "t", agent: "x" },
-        { type: "tool_call", id: "2", name: "Grep", input: '{"pattern":"q"}', parent: "t" },
-        { type: "tool_call", id: "3", name: "Edit", input: '{"file_path":"/q.ts"}', parent: "t" },
-        { type: "subagent_end", parentToolId: "t", agent: "x" },
-      ],
-      sent(),
-    );
-    expect(summarizeTools(agent(s).blocks)).toMatchObject({ read: 2, edited: ["q.ts"] });
+  it("knows the names that the other agents have for the same tools", () => {
+    expect(describeTool("read_file", '{"Path":"/p/a.ts"}')).toEqual({ kind: "read", label: "read_file", target: "a.ts", path: "/p/a.ts" });
+    expect(describeTool("Grep", '{"pattern":"q","path":"src"}')).toMatchObject({ kind: "search", target: "q" });
+    expect(describeTool("LS", '{"path":"/p/src"}')).toMatchObject({ kind: "list", target: "/p/src" });
+    expect(describeTool("search_web", '{"query":"tauri"}')).toMatchObject({ kind: "web", target: "tauri" });
+    for (const [name, input] of [["exec_command", '{"cmd":"pwd"}'], ["run_command", '{"CommandLine":"pwd"}'], ["commandExecution", "pwd"], ["Bash", '{"command":"pwd"}']]) {
+      expect(describeTool(name, input), name).toMatchObject({ kind: "shell", target: "pwd" });
+    }
+    expect(describeTool("invoke_subagent", '{"Prompt":"Find it\\nnow","Role":""}')).toMatchObject({ kind: "task", target: "Find it" });
+    expect(describeTool("TaskUpdate", '{"taskId":"1"}')).toMatchObject({ kind: "plan" });
+    expect(describeTool("Task", '{"description":"d"}')).toMatchObject({ kind: "task" });
+    expect(describeTool("manage_task", '{"title":"t"}')).toMatchObject({ kind: "other", target: "t" });
+  });
+
+  it("finds every file that an edit names", () => {
+    expect(editedPaths('{"file_path":"/p/a.ts"}')).toEqual(["/p/a.ts"]);
+    expect(editedPaths('{"Path":"/p/a.ts","Edits":[]}')).toEqual(["/p/a.ts"]);
+    expect(editedPaths('[{"path":"a.ts"},{"path":"b.ts"},{"path":"a.ts"}]')).toEqual(["a.ts", "b.ts"]);
+    expect(editedPaths("*** Begin Patch\n*** Update File: a\n*** Move to: c\n@@\n-old\n+new\n*** Add File: b\n+hello\n*** End Patch")).toEqual(["a", "c", "b"]);
+    expect(editedPaths("{}")).toEqual([]);
   });
 
   it("formats worked time", () => {
@@ -299,14 +318,29 @@ describe("tool description", () => {
   });
 });
 
-describe("edit diffs", () => {
-  it("builds + and - lines from Edit and Write inputs", async () => {
-    const { editDiff } = await import("./chatModel");
-    const d = editDiff("Edit", JSON.stringify({ file_path: "/p/queue.ts", old_string: "a();", new_string: "b(1,\n  2);" }));
-    expect(d).toMatchObject({ path: "/p/queue.ts", add: 2, del: 1 });
-    expect(d!.lines.map((l) => l.sign + l.text)).toEqual(["-a();", "+b(1,", "+  2);"]);
-    expect(editDiff("Write", JSON.stringify({ file_path: "n.md", content: "x" }))).toMatchObject({ add: 1, del: 0 });
-    expect(editDiff("Read", "{}")).toBeNull();
+describe("questions of the agents", () => {
+  const same = (text: string) => text;
+  const asked = (tool: string, request: object) => approvalText(tool, JSON.stringify(request), same);
+  const codex = { threadId: "t", turnId: "u", itemId: "i", startedAtMs: 1, cwd: "/p" };
+
+  it("tells what Codex asks for without the numbers it carries for the program", () => {
+    expect(asked("commandExecution", { ...codex, command: "rm -r build", reason: "Clean build" })).toEqual({ title: "Zezwolić: polecenie?", text: "rm -r build\nPowód: Clean build" });
+    expect(asked("commandExecution", { ...codex, item: { command: "curl x" }, networkApprovalContext: { host: "acme.test", protocol: "https" } }).text)
+      .toBe("curl x\nDostęp do sieci: https://acme.test");
+    expect(asked("fileChange", { ...codex, item: { changes: [{ path: "/p/a.ts", kind: { type: "add" } }, { path: "/p/b.ts", kind: { type: "update", move_path: "/p/c.ts" } }, { path: "/p/d.ts", kind: { type: "delete" } }] } }))
+      .toEqual({ title: "Zezwolić: zmiany w plikach?", text: "/p/a.ts · nowy\n/p/b.ts → /p/c.ts\n/p/d.ts · do usunięcia" });
+  });
+
+  it("shows the whole request when something in it is not known here, or it says nothing", () => {
+    for (const request of [{ ...codex, command: "ls", grantRoot: "/" }, { ...codex }]) expect(asked("commandExecution", request).text).toBe(JSON.stringify(request));
+  });
+
+  it("tells what an ACP agent asks for", () => {
+    const acp = (toolCall: object) => asked("Run it", { sessionId: "s", options: [{ optionId: "once" }], toolCall: { toolCallId: "1", title: "Run it", ...toolCall } });
+    expect(acp({ rawInput: { command: ["pnpm", "test"] } })).toEqual({ title: "Zezwolić: Run it?", text: "pnpm test" });
+    expect(acp({ content: [{ type: "diff", path: "/p/a.ts" }], locations: [{ path: "/p/a.ts" }, { path: "/p/b.ts" }] }).text).toBe("/p/a.ts\n/p/b.ts");
+    expect(acp({ rawInput: { region: "eu" } }).text).toBe('{"region":"eu"}');
+    expect(acp({}).text).toBe("");
   });
 });
 

@@ -1,5 +1,6 @@
 import { isTauriRuntime } from "./runtime";
 import type { ChatEvent } from "@desk2/protocol";
+import { DEMO_ANSWER, demoWork } from "./chatDemo";
 import { chatReducer, emptyChat, type ChatState } from "./chatModel";
 import type { ChatStore, ThreadMeta } from "./chatStore";
 
@@ -19,25 +20,27 @@ const meta = (id: string, title: string, projectName: string, projectPath: strin
 export function seedFixtureThreads(store: ChatStore) {
   if (isTauriRuntime()) return;
   const at = Date.now() - 4 * 60_000;
-  const edit = JSON.stringify({ file_path: "src/webhooks/queue.ts", old_string: "await queue.add('order', event);", new_string: "await queue.add('order', event, {\n  jobId: event.id,\n});" });
-  const crm = play(
+  const answered = play(
     "crm-427",
-    "Webhooki czasem zapisują to samo zamówienie dwa razy. Sprawdź kolejkę i zaproponuj poprawkę.",
+    "Webhooki czasem zapisują to samo zamówienie dwa razy. Znajdź przyczynę i popraw.",
     [
       { type: "turn_start" },
-      { type: "tool_call", id: "r1", name: "Read", input: '{"file_path":"src/webhooks/queue.ts"}' },
-      { type: "tool_result", id: "r1", ok: true, output: "" },
-      { type: "tool_call", id: "r2", name: "Read", input: '{"file_path":"tests/queue.test.ts"}' },
-      { type: "tool_result", id: "r2", ok: true, output: "" },
-      { type: "tool_call", id: "r3", name: "Read", input: '{"file_path":"docs/plan.md"}' },
-      { type: "tool_result", id: "r3", ok: true, output: "" },
-      { type: "tool_call", id: "s1", name: "Skill", input: '{"skill":"crm-db-rules"}' },
+      ...demoWork("crm"),
+      { type: "text_delta", text: DEMO_ANSWER },
+      { type: "turn_end", sessionId: "crm-427", interrupted: false },
+    ],
+    at - 15 * 60_000,
+  );
+  const crm = play(
+    "crm-427",
+    "Uruchom testy całej kolejki, a potem migrację na stagingu.",
+    [
+      { type: "turn_start" },
+      { type: "tool_call", id: "s1", name: "Skill", input: '{"skill":"order-rules"}' },
       { type: "tool_result", id: "s1", ok: true, output: "" },
       { type: "tool_call", id: "m1", name: "mcp__acme-crm__get_task", input: "{}" },
       { type: "tool_result", id: "m1", ok: true, output: "" },
-      { type: "tool_call", id: "e1", name: "Edit", input: edit },
-      { type: "tool_result", id: "e1", ok: true, output: "" },
-      { type: "text_delta", text: "Po ponownej dostawie kolejka tworzyła nowe zadanie. Ustawiłem identyfikator zdarzenia jako klucz, więc druga dostawa trafi do tego samego zadania." },
+      { type: "text_delta", text: "Zlecam testy osobnemu agentowi, a sam przygotuję migrację." },
       { type: "tool_call", id: "t1", name: "Task", input: '{"description":"Testy kolejki"}' },
       { type: "subagent_start", parentToolId: "t1", agent: "Codex · testy" },
       { type: "tool_call", id: "g1", name: "Grep", input: '{"pattern":"queue.add"}', parent: "t1" },
@@ -45,6 +48,7 @@ export function seedFixtureThreads(store: ChatStore) {
       { type: "usage", inputTokens: 52_000, outputTokens: 1_100, contextUsed: 52_000, contextLimit: 200_000 },
     ],
     at,
+    answered,
   );
   const filters = play(
     "crm-419",
@@ -65,10 +69,7 @@ export function seedFixtureThreads(store: ChatStore) {
     "Sprawdź, czy kolejka po piątej próbie odkłada webhook do osobnej tabeli.",
     [
       { type: "turn_start" },
-      { type: "tool_call", id: "a1", name: "Read", input: '{"file_path":"src/webhooks/queue.ts"}' },
-      { type: "tool_result", id: "a1", ok: true, output: "" },
-      { type: "tool_call", id: "a2", name: "Edit", input: edit },
-      { type: "tool_result", id: "a2", ok: true, output: "" },
+      ...demoWork("tile"),
       { type: "text_delta", text: "Po piątej próbie webhook trafia do tabeli webhook_dead_letter. Dodałem test i migrację, czekam na zgodę na uruchomienie jej na stagingu." },
       { type: "tool_call", id: "w1", name: "Task", input: '{"description":"Testy kolejki"}' },
       { type: "subagent_start", parentToolId: "w1", agent: "Codex · testy" },

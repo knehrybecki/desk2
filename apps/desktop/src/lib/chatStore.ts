@@ -243,6 +243,7 @@ export class ChatStore {
 
   /** Ends the agent of a chat. The next message waits for that (`dispatchTurn`). */
   private closeProcess(id: string): Promise<void> {
+    this.enqueue(id, { type: "closed" });
     const closing: Promise<void> = this.backend
       .close(id)
       .catch(() => {})

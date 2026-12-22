@@ -13,6 +13,8 @@ import { useChats } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
 import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
+import { useChangesPane, useChatView } from "@/lib/chatView";
+import { copyText } from "@/lib/clipboard";
 import { isLoose } from "@/lib/keptChats";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory } from "@/lib/sessionHistory";
@@ -58,6 +60,8 @@ export function ChatPane({
   const { store, threads, queue } = useChats();
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
+  const view = useChatView();
+  const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
     engine: string;
@@ -203,6 +207,8 @@ export function ChatPane({
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
       flowCard,
+      view,
+      changesOpen,
       tile,
       botAvatar,
       botName,
@@ -413,12 +419,7 @@ export function ChatPane({
           callCtx?.engine.end();
         },
         improve: (text) => invoke<string>("chat_rewrite", { text }),
-        copy: async (text) => {
-          if (isTauriRuntime()) {
-            const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-            await writeText(text);
-          } else await navigator.clipboard.writeText(text);
-        },
+        copy: copyText,
         fork: (turnId) => {
           if (store.fork(id, turnId)) void navigate({ to: SCREEN_ROUTE.rozmowa });
         },
@@ -431,7 +432,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

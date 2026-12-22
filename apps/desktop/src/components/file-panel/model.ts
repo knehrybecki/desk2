@@ -1,4 +1,4 @@
-import type { Block, Turn } from "@/lib/chatModel";
+import { describeTool, editedPaths, type Block, type Turn } from "@/lib/chatModel";
 export interface FileEntry { path: string; status: string; size: number; modified: string }
 export interface FileSnapshot {
   files: FileEntry[];
@@ -64,28 +64,15 @@ export function fileEdits(root: string, turns: Turn[]): { paths: string[]; edits
   const paths = new Map<string, number>();
   const walk = (blocks: Block[]) => { for (const b of blocks) {
     if (b.kind === "subagent") walk(b.children);
-    if (b.kind !== "tool" || b.status !== "ok" || !/^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|file_change|write_file|edit_file)$/i.test(b.name)) continue;
-    const add = (p: unknown, at = 0) => {
-      const path = typeof p === "string" && filePath(root, p);
-      if (path) paths.set(path, Math.max(at, paths.get(path) ?? 0));
-    };
-    if (b.filePaths?.length) {
-      for (const path of b.filePaths) add(path, b.recordedAt);
-      continue;
-    }
-    let input: unknown;
-    try { input = JSON.parse(b.input); } catch { /* apply_patch may be plain text */ }
-    if (b.name === "file_change") {
-      // The completed event carries the final list, even when the call began with no paths.
-      try { input = JSON.parse(b.output || b.input); } catch { /* use the call when it has a full list */ }
-    }
-    const info = input && typeof input === "object" ? input as Record<string, unknown> : {};
-    for (const key of ["file_path", "path", "notebook_path", "file"]) add(info[key]);
-    const changes = Array.isArray(input) ? input : info.changes;
-    if (Array.isArray(changes)) for (const change of changes) if (change && typeof change === "object") add(change.path);
-    if (b.name.toLowerCase() === "apply_patch") {
-      const patch = typeof info.patch === "string" ? info.patch : typeof info.input === "string" ? info.input : b.input;
-      for (const match of patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)) add(match[1]);
+    if (b.kind !== "tool" || b.status !== "ok" || describeTool(b.name, b.input).kind !== "edit") continue;
+    // The answer to Codex's file_change carries the final list, even when the call began with no paths.
+    const told = b.name === "file_change" ? editedPaths(b.output ?? "") : [];
+    const touched = b.filePaths?.length ? b.filePaths
+      : b.changes?.length ? b.changes.flatMap((change) => [change.path, change.moved ?? ""])
+      : told.length ? told : editedPaths(b.input);
+    for (const value of touched) {
+      const path = filePath(root, value);
+      if (path) paths.set(path, Math.max(b.recordedAt ?? 0, paths.get(path) ?? 0));
     }
   } };
   for (const turn of turns) if (turn.role === "agent") walk(turn.blocks);

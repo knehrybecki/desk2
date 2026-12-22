@@ -56,8 +56,6 @@
 .dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:13.5px; line-height:1.56; color:var(--fg) }
 .dc-talk .bubble.say { font-size:13.5px; line-height:1.48; max-width:34rem; padding:7px 12px; border-radius:13px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
 .dc-talk .work-line { font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
-.dc-talk .work-toggle { display:inline-flex; align-items:center; gap:5px; width:fit-content; padding:2px 0; border:0; background:transparent; color:var(--fg-subtle); font-size:12px; cursor:pointer; transition:color .14s ease }
-.dc-talk .work-toggle:hover { color:var(--fg-muted) }
 .dc-talk .msg-actions { display:flex; align-items:center; gap:2px; min-height:22px; color:var(--fg-subtle); opacity:.76; transition:opacity .15s ease }
 .dc-talk .user-turn:hover .msg-actions, .dc-talk .agent-turn:hover .msg-actions, .dc-talk .msg-actions:focus-within { opacity:1 }
 .dc-talk .msg-actions.is-user { justify-content:flex-end; padding-right:2px }
@@ -79,7 +77,6 @@
 .dc-talk .quota-card-btn { padding:4px 10px; border-radius:8px; border:1px solid var(--hairline-strong); background:var(--elevated); color:var(--fg); font-size:11.5px; font-weight:500; cursor:pointer; flex:none }
 .dc-talk .quota-card-btn:hover { background:color-mix(in oklab, var(--fg) 12%, var(--elevated-2)) }
 .dc-talk .chip { font-size:11px; align-items:center; gap:6px; padding:3px 7px; border:1px solid var(--hairline) }
-.dc-talk .diff pre { padding:8px 14px; line-height:20px }
 .dc-talk .approve-bar { margin:0; padding:10px 13px; flex-wrap:wrap }
 .dc-talk .allow { padding:5px 11px; border-radius:var(--radius-lg); color:var(--stage); background:var(--amber); font-weight:600 }
 .dc-talk .composer-wrap { display:flex; flex-direction:column; gap:6px; margin-bottom:10px; position:relative; z-index:3 }
@@ -116,8 +113,8 @@
 .dc-talk .model-pick[aria-expanded="true"] .model-pick-chev { transform:rotate(180deg); color:var(--fg) }
 .dc-talk .model-pick .eff { color:var(--fg-muted); font-weight:500; font-size:12px }
 .dc-talk .model-pick .eff[data-tier="high"] { color:var(--accent) }
-.dc-talk .model-pick[data-effort-tier="max"] { border-color:rgba(255, 112, 74, .32); background:linear-gradient(90deg, rgba(255, 122, 24, .08), rgba(168, 85, 247, .08), rgba(56, 189, 248, .08)); box-shadow:0 0 14px rgba(255, 77, 130, .14) }
-.dc-talk .model-pick .eff[data-tier="max"] { font-weight:600; background:linear-gradient(90deg, #ff9a3c, #ff4d82, #c084fc, #56ccf2, #ff9a3c); background-size:220% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:effort-max-flow 2.8s linear infinite }
+.dc-talk .model-pick[data-effort-tier="max"] { border-color:color-mix(in oklab, var(--amber) 34%, transparent) }
+.dc-talk .model-pick .eff[data-tier="max"] { font-weight:600; color:var(--amber) }
 .dc-talk .mirror-meta { font-size:11.5px; opacity:.85 }
 .dc-talk .ctx { width:30px; height:30px; display:grid; place-items:center; flex:none; cursor:pointer }
 .dc-talk .send { width:32px; height:32px; border-radius:9999px }
@@ -150,7 +147,6 @@
   .dc-talk .turns { gap:12px }
   .dc-talk .turn-body { gap:9px }
   .dc-talk .say { font-size:13px }
-  .dc-talk .diff pre { line-height:20px; padding-block:8px }
   .dc-talk .composer-wrap { margin-bottom:10px }
   .dc-talk .plus-menu { width:340px; grid-template-columns:1fr }
   .dc-talk .approve-bar { padding:10px 12px }
@@ -246,14 +242,6 @@
 .dc-talk .se-small { font-size:11px; line-height:16px }
 .dc-talk .cut { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .dc-talk .chev { width:12px; height:12px; color:var(--fg-muted) }
-.dc-talk .se-worker { border-radius:11px; overflow:hidden; flex:none }
-.dc-talk .se-detail { display:flex; justify-content:flex-start; align-items:center; gap:7px; padding:10px 12px; font-size:13px; width:100%; text-align:left; white-space:normal; line-height:19px }
-.dc-talk .se-detail:hover { background:var(--hairline) }
-.dc-talk .se-result { font-size:13px; line-height:20px; color:var(--fg-muted); padding:0 12px 12px; overflow-wrap:anywhere; white-space:pre-wrap }
-.dc-talk .se-meta-toggle { padding-bottom:8px; color:var(--fg-muted); border-bottom:1px solid var(--hairline); font-size:13px; text-align:left; width:100%; gap:8px }
-.dc-talk .se-tools-list { color:var(--fg-muted); gap:5px; line-height:18px; font-size:13px }
-.dc-talk .se-tools-list > button { white-space:normal; text-align:left; display:flex; align-items:center; justify-content:flex-start; gap:8px; width:100% }
-.dc-talk .se-tools-list > button:hover, .dc-talk .se-meta-toggle:hover { color:var(--fg) }
 .dc-talk .chat-err { display:flex; gap:10px; align-items:flex-start; padding:11px 14px; border-radius:12px; border:1px solid color-mix(in oklab,var(--rose) 40%,transparent); background:var(--elevated); color:var(--rose); font-size:13px; line-height:19px; overflow-wrap:anywhere }
 .dc-talk .meta-btn[disabled], .dc-talk .choice:disabled { opacity:.45; cursor:default }
 .dc-talk .composer-wrap { flex:none }
@@ -266,24 +254,27 @@
 .dc-talk.chat-tile .say, .dc-talk.chat-tile .bubble.say { font-size:13px; line-height:1.52 }
 .se .se-chat.se-chat-host { overflow:hidden; display:flex; flex-direction:column; padding:0 }
 .se .chat-tile .chev { width:12px; height:12px }
-.dc-talk .se-work, .dc-talk .se-tools-list, .dc-talk .turn-body > .stack { align-items:stretch }
+.dc-talk .turn-body > .stack { align-items:stretch }
 
 /* Chat-only appearance: follows every window theme — lifted Orca charcoal on dark themes, crisp paper canvas on light themes. */
-.dc-talk .chat-appearance { display:flex; flex-direction:column; flex:1; min-height:0; color:var(--chat-fg); background:var(--chat-bg); font-family:var(--chat-font) }
+.dc-talk .chat-appearance { display:flex; flex-direction:column; flex:1; min-height:0; color:var(--chat-fg); background:var(--chat-bg); font-family:var(--chat-font); --cx-card:var(--elevated); --cx-well:var(--canvas); --cx-hover:color-mix(in oklab,var(--fg) 7%,transparent) }
 .dc-talk .chat-appearance :is(.say,.composer textarea) { color:var(--chat-fg); font-family:var(--chat-font) }
 .dc-talk .chat-appearance[data-match-terminal="true"] :is(.say,.bubble.say,.composer textarea) { font-size:13px; line-height:1.52 }
-.dc-talk .chat-appearance :is(.muted,.stamp,.se-result,.se-meta-toggle,.se-tools-list,.comp-meta,.work-line,.work-toggle,.chat-origin,.msg-time) { color:var(--chat-muted) }
+.dc-talk .chat-appearance :is(.muted,.stamp,.comp-meta,.work-line,.chat-origin,.msg-time) { color:var(--chat-muted) }
 .dc-talk .chat-appearance .composer textarea::placeholder { color:var(--chat-muted) }
 .dc-talk .chat-appearance[data-match-terminal="true"] :is(.hero-title,.ui-strong,.overline) { font-family:var(--chat-font) }
 /* Dark window themes (all except high-contrast pure black): lift chat off pitch-black terminal/canvas to balanced Orca charcoal tinted by the active theme. */
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance {
   background: color-mix(in oklab, var(--elevated) 55%, var(--elevated-2) 45%);
   color: var(--fg);
+  /* The ground is lighter here, so a card is lighter still and what is in it a little darker. */
+  --cx-card: color-mix(in oklab, var(--elevated-2) 94%, var(--fg) 3%);
+  --cx-well: var(--elevated);
 }
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.say, .composer textarea) {
   color: var(--fg);
 }
-:root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.muted, .stamp, .se-result, .se-meta-toggle, .se-tools-list, .comp-meta, .work-line, .work-toggle, .chat-origin, .msg-time, .composer textarea::placeholder) {
+:root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
 :root:not([data-theme="light"]):not([data-theme="mgla"]):not([data-theme="sakura"]):not([data-theme="kontrast"]) .dc-talk .chat-appearance :is(.composer, .bubble.say) {
@@ -298,7 +289,7 @@
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.say, .composer textarea) {
   color: var(--fg);
 }
-:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.muted, .stamp, .se-result, .se-meta-toggle, .se-tools-list, .comp-meta, .work-line, .work-toggle, .chat-origin, .msg-time, .composer textarea::placeholder) {
+:is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance :is(.muted, .stamp, .comp-meta, .work-line, .chat-origin, .msg-time, .composer textarea::placeholder) {
   color: var(--fg-muted);
 }
 :is([data-theme="light"], [data-theme="mgla"], [data-theme="sakura"]) .dc-talk .chat-appearance .composer {

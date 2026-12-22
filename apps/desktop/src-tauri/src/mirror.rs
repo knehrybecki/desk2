@@ -386,7 +386,7 @@ impl Replay {
                 }
                 // Mostly without a text: it still marks when the agent stopped thinking.
                 Some("thinking" | "redacted_thinking") => {
-                    out.push(ChatEvent::ThinkingDelta { text: b["thinking"].as_str().unwrap_or_default().trim().to_string() });
+                    out.extend(ChatEvent::thought(b["thinking"].as_str().unwrap_or_default().trim().to_string()));
                 }
                 Some("tool_use") => {
                     let id = b["id"].as_str().unwrap_or_default().to_string();
@@ -1386,8 +1386,9 @@ mod tests {
                 _ => "other",
             })
             .collect();
-        assert_eq!(kinds, ["user", "start", "think", "call", "result", "text", "usage", "end"]);
-        assert!(matches!(&ev[7], ChatEvent::TurnEnd { session_id: Some(s), interrupted: false } if s == "s1"));
+        // The second one, without a text, ends the thought.
+        assert_eq!(kinds, ["user", "start", "think", "think", "call", "result", "text", "usage", "end"]);
+        assert!(matches!(&ev[8], ChatEvent::TurnEnd { session_id: Some(s), interrupted: false } if s == "s1"));
     }
 
     #[test]

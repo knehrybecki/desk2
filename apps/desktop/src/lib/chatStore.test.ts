@@ -241,6 +241,26 @@ describe("ChatStore", () => {
     expect(s.clear("nothing")).toBe(false);
   });
 
+  it("ends the agents in the background together with the program they run in", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "zadanie");
+    for (const e of [
+      { type: "turn_start" },
+      { type: "tool_call", id: "t", name: "Agent", input: '{"description":"Testy"}' },
+      { type: "subagent_start", parentToolId: "t", agent: "Explore" },
+      { type: "tool_result", id: "t", ok: true, output: "" },
+      { type: "turn_end", sessionId: "sess-1", interrupted: false },
+    ]) s.handleEvent(ev(id, e));
+    s.flush();
+    const card = () => s.get(id)!.chat.turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).find((b) => b.kind === "subagent");
+    expect(card()).toMatchObject({ status: "running" });
+    // Another account needs another program.
+    expect(s.configure(id, { account: "claude-work" })).toBe(true);
+    s.flush();
+    expect(calls).toContain("close c1");
+    expect(card()).toMatchObject({ status: "done" });
+  });
+
   it("lets the paused persistent mode through to a chat whose agent is not running", async () => {
     const { s, id } = mk();
     s.handleEvent(ev(id, { type: "text_delta", text: "late" }));

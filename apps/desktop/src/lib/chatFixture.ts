@@ -1,3 +1,4 @@
+import { demoWork } from "./chatDemo";
 import { assertBrowserPreview } from "./runtime";
 import type { ChatEvent, ContextReport, SlashCommand } from "@desk2/protocol";
 
@@ -25,28 +26,25 @@ export function fixtureSend(chatId: string, text: string, ask: boolean) {
     /test/i.test(text)
       ? "Dodam test w tests/queue.test.ts. Wyślę równolegle dwa webhooki z tym samym event.id i sprawdzę, czy kolejka zawiera jedno zadanie."
       : "Kluczem zadania powinien być identyfikator zdarzenia. Warto też zachować zakończone zadania przez cały okres ponowień, żeby spóźniona kopia nie utworzyła nowego wpisu.";
-  const steps: (() => void)[] = [
-    () => emit(chatId, { type: "turn_start" }),
-    () => emit(chatId, { type: "thinking_delta", text: "Sprawdzam kolejkę." }),
-    () => emit(chatId, { type: "tool_call", id: `${chatId}-r`, name: "Read", input: '{"file_path":"src/webhooks/queue.ts"}' }),
-    () => emit(chatId, { type: "tool_result", id: `${chatId}-r`, ok: true, output: "export async function enqueue(event) { ... }" }),
-    () => emit(chatId, { type: "tool_call", id: `${chatId}-t`, name: "Task", input: '{"description":"Testy kolejki","subagent_type":"Codex"}' }),
-    () => emit(chatId, { type: "subagent_start", parentToolId: `${chatId}-t`, agent: "Codex · testy" }),
-    () => emit(chatId, { type: "tool_call", id: `${chatId}-g`, name: "Grep", input: '{"pattern":"queue.add"}', parent: `${chatId}-t` }),
-    () => emit(chatId, { type: "tool_result", id: `${chatId}-g`, ok: true, output: "src/webhooks/queue.ts:14" }),
-    () => emit(chatId, { type: "tool_result", id: `${chatId}-t`, ok: true, output: "3 testy" }),
-    () => emit(chatId, { type: "subagent_end", parentToolId: `${chatId}-t`, agent: "Codex · testy" }),
+  const turn = `${chatId}-${Date.now().toString(36)}`;
+  const task = `${turn}-t`;
+  const steps: Record<string, unknown>[] = [
+    { type: "turn_start" },
+    ...demoWork(turn),
+    { type: "tool_call", id: task, name: "Task", input: '{"description":"Testy kolejki","subagent_type":"Codex"}' },
+    { type: "subagent_start", parentToolId: task, agent: "Codex · testy" },
+    { type: "tool_call", id: `${turn}-g`, name: "Grep", input: '{"pattern":"queue.add"}', parent: task },
+    { type: "tool_result", id: `${turn}-g`, ok: true, output: "src/webhooks/queue.ts:14" },
+    { type: "tool_result", id: task, ok: true, output: "3 testy" },
+    { type: "subagent_end", parentToolId: task, agent: "Codex · testy" },
   ];
-  const edit = () => {
-    emit(chatId, { type: "tool_call", id: `${chatId}-e`, name: "Edit", input: JSON.stringify({ file_path: "src/webhooks/queue.ts", old_string: "await queue.add('order', event);", new_string: "await queue.add('order', event, {\n  jobId: event.id,\n});" }) });
-    emit(chatId, { type: "tool_result", id: `${chatId}-e`, ok: true, output: "ok" });
-  };
+  /** The first step that asks: the change of a file. */
+  const asks = steps.findIndex((step) => step.type === "tool_call" && step.name === "Edit");
   const words = reply.split(" ");
   const run = (i: number) => {
     const list = timers.get(chatId) ?? [];
     timers.set(chatId, list);
     if (i >= steps.length) {
-      edit();
       words.forEach((w, k) => list.push(window.setTimeout(() => emit(chatId, { type: "text_delta", text: (k ? " " : "") + w }), 40 * (k + 1))));
       list.push(
         window.setTimeout(() => {
@@ -58,9 +56,9 @@ export function fixtureSend(chatId: string, text: string, ask: boolean) {
     }
     list.push(
       window.setTimeout(() => {
-        steps[i]();
-        if (ask && i === 2) {
-          emit(chatId, { type: "permission_request", id: `${chatId}-p`, tool: "Read", summary: '{"file_path":"src/webhooks/queue.ts"}', alwaysRule: "Read(src/webhooks/queue.ts)" });
+        emit(chatId, steps[i]);
+        if (ask && i === asks) {
+          emit(chatId, { type: "permission_request", id: `${turn}-p`, tool: "Edit", summary: '{"file_path":"src/webhooks/queue.ts"}', alwaysRule: "Edit(src/webhooks/queue.ts)" });
           waiting.set(chatId, () => run(i + 1));
           return;
         }

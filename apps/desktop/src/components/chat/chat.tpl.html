@@ -1,4 +1,6 @@
 <x-dc>
+<div class="cx-split" onKeyDown="{{paneKeys}}">
+<div class="cx-talk">
 <div class="history grow" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
   <div class="content stack turns">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
@@ -26,49 +28,9 @@
       <sc-if value="{{t.agentTurn}}">
         <article class="agent-turn">
           <div class="turn-body">
-            <sc-if value="{{t.thinking}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span class="thinking">{{thinkLabel}}</span><span class="typing"><i></i><i></i><i></i></span></div></sc-if>
-            <sc-if value="{{t.showDuration}}"><div class="work-line muted">{{t.durationLabel}}</div></sc-if>
-            <sc-if value="{{t.hasWork}}">
-              <div class="stack" style="gap:6px">
-                <button class="row work-toggle" onClick="{{t.toggleWork}}" aria-expanded="{{t.workOpen}}"><span class="work-label">{{t.workLabel}}</span><svg class="chev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.workIcon}}"/></svg></button>
-                <sc-if value="{{t.workOpen}}">
-                  <div class="stack se-work" style="gap:6px">
-                    <sc-for list="{{t.rows}}" as="row">
-                      <sc-if value="{{row.isSub}}">
-                        <article class="surface se-worker" style="margin-left: {{row.pad}}">
-                          <button class="se-detail" onClick="{{row.toggle}}" aria-expanded="{{row.open}}"><desk-avatar id="{{row.av}}" size="xs" state="{{row.avatarState}}" working="{{row.running}}"></desk-avatar><span class="grow">{{row.text}} <b>{{row.agent}}</b></span><span class="se-small mono muted">{{row.state}}</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{row.chev}}"/></svg></button>
-                          <sc-if value="{{row.hasTask}}"><div class="se-small muted" style="padding:0 12px">{{row.task}}</div></sc-if>
-                          <sc-if value="{{row.hasStep}}"><div class="se-small mono" style="padding:2px 12px" aria-live="polite">→ {{row.step}}</div></sc-if>
-                          <sc-if value="{{row.hasDetail}}"><div class="se-result">{{row.detail}}</div></sc-if>
-                          <sc-if value="{{row.hasResult}}"><div class="se-result" data-failed="{{row.failed}}">{{row.result}}</div></sc-if>
-                        </article>
-                      </sc-if>
-                      <sc-if value="{{row.isTool}}">
-                        <div class="stack se-tools-list" style="margin-left: {{row.pad}}; gap:4px">
-                          <button class="row" onClick="{{row.toggle}}" aria-expanded="{{row.open}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{row.icon}}"/></svg>{{row.verb}} <span class="mono cut">{{row.target}}</span><span class="grow"></span><sc-if value="{{row.running}}"><span class="typing" aria-label="W toku"><i></i><i></i><i></i></span></sc-if><sc-if value="{{row.failed}}"><span class="mono t-rose">błąd</span></sc-if></button>
-                          <sc-if value="{{row.open}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:18px; margin:0; max-height:220px; overflow:auto">{{row.detail}}</pre></sc-if>
-                        </div>
-                      </sc-if>
-                    </sc-for>
-                  </div>
-                </sc-if>
-              </div>
-            </sc-if>
-            <sc-if value="{{t.hasChips}}">
-              <div class="row wrap" style="gap:6px">
-                <sc-for list="{{t.chips}}" as="chip"><span class="chip surface {{chip.tone}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{chip.icon}}"/></svg> {{chip.text}}</span></sc-for>
-              </div>
-            </sc-if>
-            <sc-for list="{{t.compactions}}" as="cp"><div class="cx-steps" role="status"><div class="cx-step"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-6M12 8V2M4 12H2M10 12H8M16 12h-2M22 12h-2M15 19l-3-3-3 3M15 5l-3 3-3-3"/></svg><span>{{cp.text}}</span><sc-if value="{{cp.running}}"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></sc-if></div></div></sc-for>
-            <sc-if value="{{t.hasText}}">
-              <div class="say"><sc-slot value="{{t.richText}}"></sc-slot></div>
-            </sc-if>
-            <sc-for list="{{t.diffs}}" as="d">
-              <div class="diff surface">
-                <div class="pane-head"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h6"/></svg> {{d.path}}</span><span class="row"><span class="t-emerald">+{{d.add}}</span><span class="t-rose">−{{d.del}}</span></span></div>
-                <pre><sc-for list="{{d.lines}}" as="line"><span class="{{line.cls}}"><span class="ln">{{line.n}}</span>{{line.sign}} {{line.text}}</span></sc-for></pre>
-              </div>
-            </sc-for>
+            <sc-slot value="{{t.parts}}"></sc-slot>
+            <sc-if value="{{t.thinking}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span>{{thinkLabel}}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></sc-if>
+            <sc-if value="{{t.working}}"><div class="row work-line"><desk-avatar id="{{t.agent}}" size="xs" state="{{t.avatarState}}" working="{{t.running}}"></desk-avatar><span>{{t.workLabel}}</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div></sc-if>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>
             <sc-for list="{{t.flowCards}}" as="fc">
               <sc-if value="{{fc.full}}"><sc-slot value="{{fc.card}}"></sc-slot></sc-if>
@@ -91,10 +53,13 @@
             <sc-if value="{{t.error}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{t.errorText}}</span></div></sc-if>
             <sc-if value="{{t.showMetaActions}}">
               <div class="msg-actions is-agent">
+                <sc-if value="{{t.hasCopy}}">
                 <button type="button" class="msg-icon-btn" onClick="{{t.copy}}" title="Kopiuj" aria-label="Kopiuj"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>
                 <button type="button" class="msg-icon-btn" onClick="{{t.quote}}" title="Odpowiedz cytatem" aria-label="Odpowiedz cytatem"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
-                <button type="button" class="msg-icon-btn" onClick="{{t.fork}}" disabled="{{t.running}}" title="Nowa rozmowa stąd" aria-label="Nowa rozmowa stąd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
+                </sc-if>
+                <button type="button" class="msg-icon-btn" onClick="{{t.fork}}" title="Nowa rozmowa stąd" aria-label="Nowa rozmowa stąd"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg></button>
                 <time class="msg-time">{{t.time}}</time>
+                <sc-if value="{{t.durationLabel}}"><span class="msg-time">{{t.durationLabel}}</span></sc-if>
                 <sc-if value="{{t.hasModelTag}}"><span class="msg-model-tag"><desk-avatar id="{{t.agent}}" size="xs"></desk-avatar><span>{{t.model}}</span></span></sc-if>
               </div>
             </sc-if>
@@ -216,7 +181,7 @@
     <sc-if value="{{showFolders}}">
       <div class="menu glass" style="left:0; bottom:34px; width:280px; max-height:300px; overflow:auto">
         <div class="overline" style="padding:6px 10px">Folder rozmowy</div>
-        <sc-for list="{{folders}}" as="fo"><button class="choice" aria-pressed="{{fo.on}}" onClick="{{fo.pick}}" style="display:flex; justify-content:space-between; align-items:center; width:100%"><span class="stack" style="gap:1px; align-items:flex-start; min-width:0"><span class="clip">{{fo.name}}</span><span class="muted mono clip" style="font-size:10px">{{fo.note}}</span></span><sc-if value="{{fo.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button></sc-for>
+        <sc-for list="{{folders}}" as="fo"><button class="choice" aria-pressed="{{fo.on}}" onClick="{{fo.pick}}" style="display:flex; justify-content:space-between; align-items:center; width:100%"><span class="stack" style="gap:1px; align-items:flex-start; min-width:0"><span class="clip">{{fo.name}}</span><span class="muted mono clip">{{fo.note}}</span></span><sc-if value="{{fo.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button></sc-for>
       </div>
     </sc-if>
   </div>
@@ -242,7 +207,17 @@
   <sc-if value="{{staticBranch}}"><span class="meta-btn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg> {{branch}}</span></sc-if>
   <sc-if value="{{mirrored}}"><span class="meta-btn mirror-meta" title="{{mirrorNote}}"><span class="dot dot--emerald" aria-hidden="true"></span>{{mirrorNote}}</span></sc-if>
   <span class="grow"></span>
-  <span class="subtle extra" style="font-size:12px">Enter wysyła · Shift+Enter nowa linia</span>
+  <div data-popup="true" class="cx-view">
+    <button type="button" class="meta-btn" aria-haspopup="menu" aria-expanded="{{showViews}}" onClick="{{viewMenu}}" title="Ile kroków agenta widać (Ctrl+O)"><span class="cut">{{viewLabel}}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <sc-if value="{{showViews}}">
+      <div class="menu glass" role="menu" aria-label="Widok rozmowy" style="right:0; bottom:32px; width:290px">
+        <sc-for list="{{views}}" as="v"><button type="button" class="choice cx-view-item" role="menuitemradio" aria-checked="{{v.on}}" onClick="{{v.pick}}"><span class="stack"><span>{{v.name}}</span><span class="muted">{{v.note}}</span></span><sc-if value="{{v.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button></sc-for>
+      </div>
+    </sc-if>
+  </div>
  </div>
 </footer>
+</div>
+<sc-slot value="{{changesPane}}"></sc-slot>
+</div>
 </x-dc>

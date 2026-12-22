@@ -242,6 +242,24 @@ pub(crate) fn plain_lines(text: &str) -> String {
     text.lines().map(str::trim_end).collect::<Vec<_>>().join("  \n")
 }
 
+impl ChatEvent {
+    /// A thought that came whole. The mark after it keeps the next one apart.
+    pub(crate) fn thought(text: String) -> impl Iterator<Item = Self> {
+        let end = (!text.is_empty()).then(String::new);
+        std::iter::once(text).chain(end).map(|text| Self::ThinkingDelta { text })
+    }
+
+    /// The agent itself says or asks something: this belongs to an answer.
+    fn speaks(&self) -> bool {
+        matches!(self, Self::TextDelta { .. } | Self::ThinkingDelta { .. } | Self::ToolCall { parent: None, .. } | Self::PermissionRequest { .. })
+    }
+
+    /// The work of an agent in the background, which goes on between answers.
+    fn background(&self) -> bool {
+        matches!(self, Self::ToolCall { .. } | Self::ToolResult { .. } | Self::SubagentText { .. } | Self::SubagentEnd { .. })
+    }
+}
+
 impl From<CompactionState> for ChatEvent {
     fn from(state: CompactionState) -> Self {
         Self::Compaction { state, before: None, after: None }
@@ -951,6 +969,10 @@ struct Chat {
     process: Option<Process>,
     generation: u64,
     turn: Option<Turn>,
+    /// What goes on between two answers.
+    rest: Turn,
+    /// Another module counts the answers: each belongs to one message, and Claude starts none by itself.
+    headless: bool,
     turn_id: Option<u64>,
     last_turn_id: u64,
     cancelled_turn: u64,
@@ -1072,7 +1094,17 @@ impl Chat {
         if self.answered(line) {
             return Ok(None);
         }
-        let Some(turn) = self.turn.as_mut() else { return Ok(None) };
+        // Claude also answers without a message, when a command or an agent in the background is done.
+        let resting = self.turn.is_none();
+        if resting {
+            if self.headless || self.config.agent != Agent::Claude {
+                return Ok(None);
+            }
+            let mut turn = std::mem::take(&mut self.rest);
+            turn.session_id = self.session_id.clone();
+            self.turn = Some(turn);
+        }
+        let turn = self.turn.as_mut().unwrap();
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let response = if let Some(rpc) = &mut process.rpc {
@@ -1082,6 +1114,19 @@ impl Chat {
             turn.allow_looking(&mut events)
         };
         self.session_id = turn.session_id.clone();
+        if resting && !events.iter().any(ChatEvent::speaks) {
+            let turn = self.turn.take().unwrap();
+            self.rest = if turn.done { turn.rest() } else { turn };
+            for event in events.into_iter().filter(ChatEvent::background) {
+                (self.emit)(event);
+            }
+            return Ok(response);
+        }
+        if resting {
+            self.turn_serial += 1;
+            self.interrupting = false;
+            (self.emit)(ChatEvent::TurnStart);
+        }
         for event in &mut events {
             match event {
                 ChatEvent::Error { message } => *message = redact(message),
@@ -1095,6 +1140,7 @@ impl Chat {
             }
         }
         if turn.done {
+            self.rest = std::mem::take(turn).rest();
             self.turn = None;
             self.turn_id = None;
             process.images.clear();
@@ -1114,6 +1160,7 @@ impl Chat {
 
     fn stop(&mut self, interrupted: bool) {
         self.process.take();
+        self.rest = Turn::default();
         self.asked.clear();
         self.turn_id = None;
         if let Some(turn) = self.turn.take() {
@@ -1171,7 +1218,9 @@ impl Chat {
                 chat.process.take();
             }
             (chat.emit)(ChatEvent::TurnStart);
-            chat.turn = Some(Turn::new(chat.session_id.clone()));
+            let mut turn = if chat.config.agent == Agent::Claude { std::mem::take(&mut chat.rest).rest() } else { Turn::default() };
+            turn.session_id = chat.session_id.clone();
+            chat.turn = Some(turn);
             chat.turn_id = turn_id;
             if let Some(id) = turn_id {
                 chat.last_turn_id = chat.last_turn_id.max(id);
@@ -1449,6 +1498,8 @@ impl Chats {
                 process: None,
                 generation: 0,
                 turn: None,
+                rest: Turn::default(),
+                headless: false,
                 turn_id: None,
                 last_turn_id: 0,
                 cancelled_turn: 0,
@@ -1477,7 +1528,9 @@ impl Chats {
         config: Config,
         emit: impl Fn(ChatEvent) + Send + 'static,
     ) -> Result<(), String> {
-        self.start(id, config, None, emit)
+        self.start(id.clone(), config, None, emit)?;
+        self.get(&id)?.lock().unwrap().headless = true;
+        Ok(())
     }
 
     pub(crate) fn send_text(&self, id: &str, text: String) -> Result<(), String> {

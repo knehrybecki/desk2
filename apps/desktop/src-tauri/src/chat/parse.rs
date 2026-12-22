@@ -42,6 +42,11 @@ impl Turn {
         }
     }
 
+    /// What outlives an answer: the agents that Claude left working in the background, and their steps.
+    pub fn rest(self) -> Self {
+        Self { session_id: self.session_id, agents: self.agents, asked: self.asked, model: self.model, ..Self::default() }
+    }
+
     fn finish(&mut self, out: &mut Vec<ChatEvent>) {
         self.done = true;
         out.push(TurnEnd {
@@ -435,7 +440,7 @@ fn claude_block(turn: &mut Turn, v: &Value, b: &Value, out: &mut Vec<ChatEvent>)
         "thinking" if own => {
             let text = remaining(&mut turn.partial_thinking, field(b, "thinking"));
             if !text.is_empty() {
-                out.push(ThinkingDelta { text });
+                out.extend(ChatEvent::thought(text));
             }
         }
         "tool_use" => {
@@ -524,12 +529,16 @@ fn codex_text(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent
     let full = field(item, "text");
     let previous = turn.snapshots.remove(id).unwrap_or_default();
     let text = full.strip_prefix(&previous).unwrap_or(full);
+    let thought = item["type"] == "reasoning";
     if !text.is_empty() {
-        out.push(if item["type"] == "reasoning" {
+        out.push(if thought {
             ThinkingDelta { text: text.into() }
         } else {
             TextDelta { text: text.into() }
         });
+    }
+    if thought && done {
+        out.push(ThinkingDelta { text: String::new() });
     }
     if !done {
         turn.snapshots.insert(id.into(), full.into());
@@ -814,8 +823,9 @@ mod tests {
     fn claude_complete_messages_and_result_fallback() {
         let fixture = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"why"},{"type":"text","text":"yes"}]}}
 {"type":"result","subtype":"success","result":"yes"}"#;
-        let events = replay(Agent::Claude, fixture);
-        assert_eq!(events.len(), 3);
+        let mut events = replay(Agent::Claude, fixture);
+        assert_eq!(events.len(), 4);
+        assert_eq!(events.remove(1), json!({"type":"thinking_delta","text":""}), "the thought ended");
         assert_eq!(events[0], json!({"type":"thinking_delta","text":"why"}));
         assert_eq!(events[1], json!({"type":"text_delta","text":"yes"}));
         let result = replay(Agent::Claude, fixture.lines().last().unwrap());
@@ -955,8 +965,9 @@ mod tests {
 
     #[test]
     fn codex_spawn_and_later_wait_have_the_same_parent() {
-        let events = replay(Agent::Codex, CODEX);
-        assert_eq!(events.len(), 12);
+        let mut events = replay(Agent::Codex, CODEX);
+        assert_eq!(events.len(), 13);
+        assert_eq!(events.remove(1), json!({"type":"thinking_delta","text":""}), "the thought ended");
         assert_eq!(
             events[0],
             json!({"type":"thinking_delta","text":"Look for a guide."})

@@ -1,6 +1,6 @@
 import type { AgentBusMessage, Workflow, WorkflowEdge, WorkflowNode, WorkflowNodeStatus, WorkflowRunState } from "@desk2/protocol";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
-import type { Block, SubagentBlock } from "@/lib/chatModel";
+import { describeTool, type Block, type SubagentBlock } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 
 /** Pure model of the Workflow screen (Workflow.dc.html): graph layout, statuses, templates, step editing, bus view. */
@@ -353,8 +353,9 @@ function summarizeBlocks(blocks: readonly Block[]): {
   for (const b of blocks) {
     if (b.kind === "tool") {
       counts.set(b.name, (counts.get(b.name) ?? 0) + 1);
-      if (b.status === "running") currentTool = b.input ? `${b.name} ${b.input}` : b.name;
-      lines.push(`> ${b.name}${b.input ? ` ${b.input.slice(0, 120)}` : ""}`);
+      const step = [b.name, describeTool(b.name, b.input).target.slice(0, 120)].filter(Boolean).join(" ");
+      if (b.status === "running") currentTool = step;
+      lines.push(`> ${step}`);
     } else if (b.kind === "text" && b.text.trim()) {
       const trimmed = b.text.trim();
       result = trimmed;

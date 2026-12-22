@@ -1,5 +1,5 @@
-import type { HistorySession } from "@desk2/protocol";
-import { chatReducer, emptyChat, type Block, type ChatUsage, type Turn } from "./chatModel";
+import type { FileChange, HistorySession } from "@desk2/protocol";
+import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
 import { tileChatId } from "./tileChat";
 
@@ -33,6 +33,8 @@ const PREFIX = "desk2.loose.";
 const OPEN_KEY = "desk2.loose-open";
 const MAX_TURNS = 60;
 const MAX_OUTPUT = 4_000;
+/** Characters of changed lines in one conversation. */
+const MAX_CHANGES = 100_000;
 
 /** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat. */
 export const isLoose = (t: Thread) => !t.meta.tile && !t.meta.id.startsWith("bot:");
@@ -41,13 +43,39 @@ const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id 
 
 const lastAt = (turns: Turn[], fallback: number) => turns.at(-1)?.at ?? fallback;
 
-/** Tool output is only a preview in a reopened conversation; the agent keeps its own full transcript. */
-const slim = (blocks: Block[]): Block[] =>
-  blocks.map((b) => {
-    if (b.kind === "subagent") return { ...b, children: slim(b.children) };
-    if (b.kind === "tool" && (b.output?.length ?? 0) > MAX_OUTPUT) return { ...b, output: b.output!.slice(0, MAX_OUTPUT) + "\n…" };
-    return b;
-  });
+/**
+ * The last turns, short enough to keep. Tool output is only a preview in a reopened conversation (the agent has its own
+ * full transcript), and the lines of file changes stay in the newest answers; the older ones keep their counts.
+ */
+export function keptTurns(turns: Turn[]): Turn[] {
+  let left = MAX_CHANGES;
+  const shorter = (change: FileChange): FileChange => {
+    const size = change.hunks.reduce((sum, hunk) => sum + hunk.lines.reduce((n, line) => n + line.length, 0), 0);
+    if (size > left) return { ...change, hunks: [], cut: true };
+    left -= size;
+    return change;
+  };
+  const slim = (b: Block): Block => {
+    if (b.kind === "subagent") return { ...b, children: newestFirst(b.children, slim) };
+    if (b.kind !== "tool") return b;
+    const long = (b.output?.length ?? 0) > MAX_OUTPUT;
+    return { ...b, ...(long && { output: b.output!.slice(0, MAX_OUTPUT) + "\n…" }), ...(b.changes && { changes: b.changes.map(shorter) }) };
+  };
+  return newestFirst(turns.slice(-MAX_TURNS), (t) => (t.role === "agent" ? { ...t, blocks: newestFirst(t.blocks, slim) } : t));
+}
+/** `map` that starts at the end of the list. */
+const newestFirst = <T>(list: T[], fn: (item: T) => T): T[] => [...list].reverse().map(fn).reverse();
+
+/** Kept turns as a conversation. The app ended while the agent was at work: neither that answer nor its agents go on. */
+export function reopened(id: string, turns: Turn[]): ChatState {
+  const chat = { ...emptyChat(), turns };
+  const last = turns.at(-1);
+  return ended(
+    last?.role === "agent" && last.running
+      ? chatReducer(chat, { type: "event", event: { chatId: id, type: "turn_end", sessionId: null, interrupted: true }, at: last.at })
+      : chat,
+  );
+}
 
 let wanted: string | null = null;
 /** Rozmowy shows this conversation: now, or as soon as the person is there. */
@@ -136,18 +164,7 @@ export class KeptChats {
   }
 
   private seed(id: string, { meta, turns, usage, sessionId }: Stored) {
-    const last = turns.at(-1);
-    const chat = { ...emptyChat(), turns, usage };
-    this.store.seed(
-      { ...meta, id, started: false, tile: meta.tile ?? null, mirror: false },
-      {
-        // The app ended while the agent was answering: that answer will not go on.
-        ...(last?.role === "agent" && last.running
-          ? chatReducer(chat, { type: "event", event: { chatId: id, type: "turn_end", sessionId: null, interrupted: true }, at: last.at })
-          : chat),
-        sessionId,
-      },
-    );
+    this.store.seed({ ...meta, id, started: false, tile: meta.tile ?? null, mirror: false }, { ...reopened(id, turns), usage, sessionId });
   }
 
   private onStore = () => {
@@ -177,8 +194,7 @@ export class KeptChats {
 
   private write({ meta, chat }: Thread) {
     const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
-    const turns = chat.turns.slice(-MAX_TURNS).map((t) => (t.role === "agent" ? { ...t, blocks: slim(t.blocks) } : t));
-    const stored: Stored = { meta: kept, sessionId: chat.sessionId, usage: chat.usage, turns };
+    const stored: Stored = { meta: kept, sessionId: chat.sessionId, usage: chat.usage, turns: keptTurns(chat.turns) };
     this.records.set(meta.id, record(meta.id, stored));
     this.set(PREFIX + meta.id, JSON.stringify(stored));
   }

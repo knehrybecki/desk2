@@ -1516,6 +1516,7 @@ export class Component extends DCLogic {
       openNew,
       openRun,
       openHistory: this.props.openHistory,
+      hasChanges: !!this.props.toggleChanges, changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
       tabs,
       minis,
       barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),

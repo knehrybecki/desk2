@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatEvent } from "@desk2/protocol";
+import type { ChatEvent, FileChange } from "@desk2/protocol";
+import type { AgentTurn, Block, ToolBlock, Turn } from "./chatModel";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { forgetTileChat, KeptChats, looseRows } from "./keptChats";
+import { forgetTileChat, keptTurns, KeptChats, looseRows, reopened } from "./keptChats";
 
 const memory = (limit = Infinity) => {
   const data = new Map<string, string>();
@@ -190,6 +191,34 @@ describe("KeptChats", () => {
     expect(store.get("c3")!.chat.turns).toHaveLength(2);
     kept.open("c1");
     expect(store.get("c1")!.chat).toMatchObject({ turns: [], sessionId: "s-c1" });
+  });
+});
+
+describe("what is kept of a conversation", () => {
+  const change = (path: string, size: number): FileChange => ({ path, kind: "update", added: 1, removed: 0, hunks: [{ old: 1, new: 1, lines: ["+" + "x".repeat(size - 1)] }] });
+  const edit = (id: string, size: number, more: Partial<ToolBlock> = {}): ToolBlock => ({ kind: "tool", id, name: "Edit", input: "{}", status: "ok", changes: [change(`${id}.ts`, size)], ...more });
+  const answer = (id: string, blocks: Block[], more: Partial<AgentTurn> = {}): AgentTurn => ({ id, role: "agent", blocks, running: false, interrupted: false, at: 1, endedAt: 2, error: null, ...more });
+  const lines = (turns: Turn[]) => turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).flatMap((b) => (b.kind === "subagent" ? b.children : [b]))
+    .flatMap((b) => (b.kind === "tool" ? b.changes ?? [] : [])).map((c) => [c.path, c.hunks.length, !!c.cut]);
+
+  it("is the last turns, with the changed lines of the newest answers and the counts of all", () => {
+    const turns = [answer("1", [edit("old", 60_000)]), answer("2", [edit("first", 30_000), { kind: "subagent", id: "s", agent: "a", status: "done", children: [edit("inner", 30_000)] }, edit("last", 30_000)])];
+    const kept = keptTurns(turns);
+    expect(lines(kept)).toEqual([["old.ts", 0, true], ["first.ts", 1, false], ["inner.ts", 1, false], ["last.ts", 1, false]]);
+    expect((kept[0] as AgentTurn).blocks[0]).toMatchObject({ changes: [{ added: 1 }] });
+    expect(lines(turns)[0]).toEqual(["old.ts", 1, false]);
+
+    const [long] = keptTurns([answer("1", [edit("a", 10, { output: "y".repeat(5_000) })])]) as AgentTurn[];
+    expect((long.blocks[0] as ToolBlock).output).toHaveLength(4_002);
+    expect(keptTurns(Array.from({ length: 70 }, (_, i) => answer(String(i), []))).map((t) => t.id)).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 10)));
+  });
+
+  it("opens again with nothing at work", () => {
+    const card: Block = { kind: "subagent", id: "t", agent: "Explore", status: "running", children: [edit("b", 5, { status: "running" })] };
+    const call: Block = { kind: "tool", id: "t", name: "Agent", input: "{}", status: "ok" };
+    expect(reopened("c", [answer("1", [call, card])]).turns[0]).toMatchObject({ blocks: [{}, { status: "done", children: [{ status: "error" }] }] });
+    expect(reopened("c", [answer("1", [call, card], { running: true, endedAt: null })])).toMatchObject({ busy: false, turns: [{ running: false, interrupted: true, blocks: [{}, { status: "done" }] }] });
+    expect(reopened("c", [])).toMatchObject({ busy: false, turns: [] });
   });
 });
 

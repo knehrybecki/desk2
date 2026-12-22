@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
+import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
@@ -36,6 +37,7 @@ export function ConversationsView() {
   const { store, threads: all, kept } = useChats();
   const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
   const [activeId, setActiveId] = useState("");
+  const changesOpen = useChangesPane(activeId).open;
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
   const threads = useMemo(() => all.filter(isLoose), [all]);
@@ -216,7 +218,7 @@ export function ConversationsView() {
       <DcView
         template={template}
         logic={Component}
-        props={{ threads, activeId, ...rz, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff }}
+        props={{ threads, activeId, ...rz, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
         tr={tr}
       />
       {host && active && createPortal(<ChatPane threadId={active.meta.id} go={(to) => go(to === "pliki" ? "pliki" : "workflow")} />, host)}

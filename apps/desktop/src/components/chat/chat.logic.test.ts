@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { setPrefs } from "@/state/prefs";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { makeTr } from "@/i18n/tpl";
@@ -337,6 +338,8 @@ describe("the \"/\" list", () => {
 });
 
 describe("a condensed conversation", () => {
+  // The parts of an answer read the language themselves.
+  beforeAll(() => setPrefs({ lang: "pl" }));
   const html = (blocks: Block[], running = false) => {
     const s = screen(false);
     s.logic.props.thread.chat.turns = [{ id: "a1", role: "agent", blocks, running, interrupted: false, at: 1, endedAt: 2, error: null }];

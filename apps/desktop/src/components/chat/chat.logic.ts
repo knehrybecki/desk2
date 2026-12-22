@@ -2,7 +2,8 @@ import { createElement, type ReactNode } from "react";
 import { CommandMenu, commandId } from "./CommandMenu";
 import { ContextPanel } from "./ContextPanel";
 import { ModelPicker } from "./ModelPicker";
-import { RichMarkdown } from "./RichMarkdown";
+import { AnswerParts } from "./AnswerParts";
+import { ChangesPane } from "./ChangesPane";
 import { DictationWaveform } from "./DictationWaveform";
 import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
@@ -16,21 +17,10 @@ import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
-import {
-  alwaysText,
-  approvalText,
-  contextPercent,
-  describeTool,
-  subagentCards,
-  summarizeTools,
-  turnDiffs,
-  workedLabel,
-  type AgentTurn,
-  type Block,
-  type CompactionBlock,
-  type ToolKind,
-} from "@/lib/chatModel";
-import { tokenCount } from "@/lib/contextReport";
+import type { ChatView } from "@/lib/answerParts";
+import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
+import { CHAT_VIEWS, nextChatView, setChatView, toggleChanges } from "@/lib/chatView";
+import { hasDeskModifier } from "@/lib/platform";
 import { commandRows, deskCommands, findCommand, matching, parseCommand, typedCommand, type CommandRow } from "@/lib/slashCommands";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
 import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
@@ -61,6 +51,10 @@ export interface ChatPaneProps {
   persistentBar?: ReactNode;
   /** The card of a workflow put together in this conversation. */
   flowCard?: (draft: FlowDraft) => ReactNode;
+  /** How much of the agent's work is shown; the same in every chat. */
+  view?: ChatView;
+  /** The files the agent changed are open beside the conversation. */
+  changesOpen?: boolean;
   /** In a Sesje tile the approval bar is the frame's, not the turn's. */
   tile: boolean;
   /** Optional custom bot avatar/name override (used in Boty workspace). */
@@ -112,33 +106,19 @@ export interface ChatPaneProps {
   toast: (text: string) => void;
 }
 
-const D = {
-  chevUp: "m18 15-6-6-6 6",
-  chevDown: "m6 9 6 6 6-6",
-  chevRight: "m9 6 6 6-6 6",
-  read: "M12 6C8 3 5 4 2 4v14c3 0 6-1 10 2 4-3 7-2 10-2V4c-3 0-6-1-10 2v14",
-  edit: "m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z",
-  skill: "M10 3c0 6 3 9 8 9-5 0-8 3-8 9 0-6-3-9-8-9 5 0 8-3 8-9zM19 2v6M16 5h6",
-  mcp: "m12 6 6 6M15 9l4-4M9 10l5 5-4 4a3.54 3.54 0 0 1-5-5zM5 19l-3 3M7 12l-2-2M12 17l2 2M11 5l1-1a5.66 5.66 0 0 1 8 8l-1 1",
-  web: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c2.500 2.700 3.800 5.700 3.800 9s-1.300 6.300-3.800 9c-2.500-2.700-3.800-5.700-3.800-9S9.500 5.700 12 3",
-  shell: "m4 5 7 7-7 7M12 19h8",
-  task: "M12 5v14M5 12h14",
-  shield: "M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z",
-  other: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
+const VIEW_TEXT: Record<ChatView, { name: string; note: string }> = {
+  normal: { name: "Zwykły", note: "Odpowiedzi, zmiany w plikach i krótkie podsumowanie kroków" },
+  thinking: { name: "Z myśleniem", note: "Dodatkowo to, nad czym agent się zastanawia" },
+  full: { name: "Pełny", note: "Każdy krok osobno, z poleceniami i wynikami" },
 };
-
-const ICON: Record<ToolKind, string> = { read: D.read, edit: D.edit, skill: D.skill, mcp: D.mcp, web: D.web, shell: D.shell, task: D.task, other: D.other };
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);
   return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
 };
 const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-const plural = (n: number, one: string, few: string, many: string) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
 /** `@file` or `/skill` being typed at the end of the message; a path is neither. */
 const MENTION = /(^|\s)(@\S*|\/[\w:.-]*)$/;
-/** What Claude says when there is nothing to condense yet. */
-const TOO_SHORT = "Not enough messages to compact.";
 
 /** Free height over an element, up to the top of the conversation: a tile cuts off what does not fit. */
 function roomOver(el: Element | null | undefined): number {
@@ -153,9 +133,7 @@ const QUOTA_COPY: Record<ClaudeQuotaStatus, string> = {
   wait_ended: "Zakończono oczekiwanie po limicie subskrypcji.",
 };
 
-const hasWorkBlock = (blocks: Block[]): boolean => blocks.some((b) => b.kind === "tool" || b.kind === "subagent" || b.kind === "permission");
 const textOf = (blocks: Block[]) => blocks.filter((b) => b.kind === "text").map((b) => (b as { text: string }).text).join("\n\n");
-const subText = (b: Extract<Block, { kind: "subagent" }>): string => textOf(b.children);
 
 interface PaneState {
   drafts: Record<string, string>;
@@ -163,9 +141,6 @@ interface PaneState {
   menu: string;
   branches: string[];
   branchesLoading: boolean;
-  work: Record<string, boolean>;
-  sub: Record<string, boolean>;
-  toolOpen: Record<string, boolean>;
   askOpen: Record<string, boolean>;
   listening: boolean;
   partialDraft: string;
@@ -213,9 +188,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       menu: "",
       branches: [],
       branchesLoading: false,
-      work: {},
-      sub: {},
-      toolOpen: {},
       askOpen: {},
       listening: false,
       partialDraft: "",
@@ -269,6 +241,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       void this.dictation?.dispose();
       this.setState({ listening: false, partialDraft: "" });
     }
+    // The button that closed the pane is gone, and the focus with it: the keys of the chat would stop working.
+    if (prev.changesOpen && !this.props.changesOpen && document.activeElement === document.body) this.field?.focus();
   }
 
   private get id() {
@@ -493,77 +467,19 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     }
   };
 
-  /** Rows of the "Pracował…" list: tool calls and sub-agent cards, children indented under their sub-agent. */
-  private rows(blocks: Block[], depth: number, out: Vals[], cards = subagentCards(blocks)) {
-    const s = this.state;
-    blocks.forEach((b, i) => {
-      const pad = depth * 18 + "px";
-      if (b.kind === "tool") {
-        const info = describeTool(b.name, b.input, (text) => this.tr(text));
-        const next = blocks[i + 1];
-        if (info.kind === "task" && next && next.kind === "subagent" && next.id === b.id) return;
-        const verb = info.verb ?? { read: this.tr("Przeczytał"), edit: this.tr("Zmienił"), skill: "Skill:", mcp: "MCP:", web: this.tr("Przeglądarka"), shell: this.tr("Uruchomił"), task: this.tr("Zadanie"), other: b.name }[info.kind];
-        const open = !!s.toolOpen[b.id];
-        const input = b.input.length > 600 ? b.input.slice(0, 600) + "…" : b.input;
-        out.push({
-          isTool: true, isSub: false, pad, icon: ICON[info.kind], verb, target: info.target || (info.kind === "other" || info.verb ? "" : b.name),
-          running: b.status === "running", failed: b.status === "error", open,
-          detail: open ? input + (b.output ? "\n\n" + (b.output.length > 1200 ? b.output.slice(0, 1200) + "…" : b.output) : "") : "",
-          toggle: () => this.setState((p) => ({ toolOpen: { ...p.toolOpen, [b.id]: !p.toolOpen[b.id] } })),
-        });
-      } else if (b.kind === "permission" && b.state !== "pending") {
-        const asked = describeTool(b.tool, b.summary, (text) => this.tr(text));
-        out.push({
-          isTool: true, isSub: false, pad, icon: D.shield, verb: b.state === "allowed" ? this.tr("Zezwolono") : b.state === "cancelled" ? this.tr("Anulowano") : this.tr("Odrzucono"), target: asked.kind === "web" || asked.kind === "mcp" ? asked.target : b.tool,
-          running: false, failed: b.state === "denied", open: false, detail: "", toggle: () => {},
-        });
-      } else if (b.kind === "subagent") {
-        const open = s.sub[b.id] ?? true;
-        const detail = open ? subText(b) : "";
-        const card = cards.find((c) => c.id === b.id);
-        const failed = card?.status === "failed";
-        const result = open && card ? card.result : "";
-        out.push({
-          task: card?.task ?? "", hasTask: !!card?.task, step: card?.step ?? "", hasStep: !!card?.step,
-          result: result.length > 1200 ? result.slice(0, 1200) + "…" : result, hasResult: !!result, failed,
-          isSub: true, isTool: false, pad, av: /gemini|antigravity|agy/i.test(b.agent) ? "antigravity" : /codex|gpt/i.test(b.agent) ? "codex" : "claude",
-          avatarState: mapAvatarState({ status: b.status, working: b.status === "running" }),
-          text: b.status === "running" ? this.tr("Sub-agent pracuje") : this.tr("Sub-agent zakończył"), agent: b.agent,
-          running: b.status === "running", state: b.status === "running" ? this.tr("w toku") : failed ? this.tr("błąd") : this.tr("gotowe"), open, chev: open ? D.chevUp : D.chevDown,
-          detail, hasDetail: !!detail,
-          toggle: () => this.setState((p) => ({ sub: { ...p.sub, [b.id]: !(p.sub[b.id] ?? true) } })),
-        });
-        if (open) this.rows(b.children, depth + 1, out, cards);
-      }
-    });
-  }
-
-  private compactionText({ state, before, after }: CompactionBlock, said: string): string {
-    if (state === "running") return this.tr("Kondensuję rozmowę…");
-    if (state === "failed") return this.tr(said === TOO_SHORT ? "Rozmowa jest jeszcze za krótka, żeby ją skondensować." : "Nie udało się skondensować rozmowy.");
-    if (!before || after === undefined) return this.tr("Rozmowa skondensowana");
-    const { lang } = this.props;
-    return this.tr("Rozmowa skondensowana: {before} → {after} tokenów", { before: tokenCount(before, lang), after: tokenCount(after, lang) });
-  }
+  /** Remarks on the changes of files go into the message that is being written. */
+  private addRemarks = (text: string) => {
+    this.setDraft([this.draft.trimEnd(), text].filter(Boolean).join("\n\n"));
+    this.field?.focus();
+  };
 
   private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
-    const rows: Vals[] = [];
-    this.rows(t.blocks, 0, rows);
-    const sum = summarizeTools(t.blocks);
-    const chips: Vals[] = [];
-    if (sum.read) chips.push({ tone: "", icon: D.read, text: this.tr("Przeczytał {n} {w}", { n: sum.read, w: plural(sum.read, this.tr("plik"), this.tr("pliki"), this.tr("plików")) }) });
-    for (const k of sum.skills) chips.push({ tone: "t-accent", icon: D.skill, text: "Skill: " + k });
-    for (const k of sum.mcp) chips.push({ tone: "t-accent", icon: D.mcp, text: "MCP: " + k });
-    if (sum.web.length) chips.push({ tone: "", icon: D.web, text: sum.web.slice(0, 3).join(", ") + (sum.web.length > 3 ? ` +${sum.web.length - 3}` : "") });
-    if (sum.shell) chips.push({ tone: "", icon: D.shell, text: this.tr("Polecenia: {n}", { n: sum.shell }) });
-    if (sum.edited.length) chips.push({ tone: "t-emerald", icon: D.edit, text: this.tr("Zmienił") + " " + sum.edited.slice(0, 2).join(", ") + (sum.edited.length > 2 ? ` +${sum.edited.length - 2}` : "") });
     const text = textOf(t.blocks);
     const usage = thread.meta.mirror && t.usage;
     const tokens = usage ? this.tr("Tokeny wejścia {input} · wyjścia {output}", { input: usage.inputTokens, output: usage.outputTokens }) : "";
     const running = t.running;
-    const workOpen = s.work[t.id] ?? (running && !/[?&]work=0/.test(window.location.hash));
     const elapsed = (running ? Date.now() : t.endedAt ?? t.at) - t.at;
     const pend = thread.chat.pending;
     const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text));
@@ -572,13 +488,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     // A step of the browser is told whole in words.
     const askDefaultOpen = !!pend?.summary && pend.tool !== BROWSER_TOOL && (pend.summary.length > 160 || pend.summary.includes("\n"));
     const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
-    const hasWork = hasWorkBlock(t.blocks);
-    const showDuration = !hasWork && !running && !t.blocks.some((b) => b.kind === "compaction") && (!!text || !!t.error);
     const sameAsError = !!t.error && !!text && text.trim() === t.error.trim();
-    const compactions = t.blocks.filter((b): b is CompactionBlock => b.kind === "compaction")
-      .map((b) => ({ text: this.compactionText(b, text.trim()), running: b.state === "running" }));
-    const hasText = !!text && !sameAsError && !(compactions.length && text.trim() === TOO_SHORT);
-    const showMetaActions = hasText || (!!t.error && !running);
+    const hasText = !!text && !sameAsError;
+    const lastBlock = t.blocks.at(-1);
+    // Nothing to say while the person has to answer, or while the line of the compaction says it.
+    const live = running && !(last && pend) && !(lastBlock?.kind === "compaction" && lastBlock.state === "running");
+    const showMetaActions = !running && (!!t.error || t.blocks.some((b) => b.kind !== "compaction"));
     const copyText = text || t.error || "";
     const turnProg = t.program ?? (t.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
     const turnAvatar = this.props.botAvatar || (t.agent ? brandAvatarId(t.agent, turnProg) : fallbackAvatar);
@@ -589,20 +504,20 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       model: turnModel,
       hasModelTag: Boolean(turnModel),
       avatarState: mapAvatarState({ error: t.error, waitingForApproval: ask, working: running }),
-      thinking: running && !text && !rows.length && !compactions.some((c) => c.running),
-      compactions,
-      hasWork,
-      showDuration,
-      durationLabel: this.tr("Pracował {t}", { t: workedLabel(elapsed) }),
-      rows, workOpen, workIcon: workOpen ? D.chevDown : D.chevRight,
-      workLabel: running ? this.tr("Pracuje · {t}", { t: workedLabel(elapsed) }) : this.tr("Pracował {t}", { t: workedLabel(elapsed) }),
-      toggleWork: () => this.setState((p) => ({ work: { ...p.work, [t.id]: !(p.work[t.id] ?? workOpen) } })),
-      chips, hasChips: chips.length > 0, hasText, showMetaActions, text,
-      richText: hasText ? createElement(RichMarkdown, { text, root: thread.meta.cwd }) : null,
+      thinking: live && (!lastBlock || lastBlock.kind === "thinking"),
+      working: live && !!lastBlock && lastBlock.kind !== "thinking",
+      workLabel: this.tr("Pracuje · {t}", { t: workedLabel(elapsed) }),
+      durationLabel: elapsed >= 1000 ? this.tr("Pracował {t}", { t: workedLabel(elapsed) }) : "",
+      hasText, showMetaActions, hasCopy: !!copyText,
+      parts: t.blocks.length
+        ? createElement(AnswerParts, {
+            chatId: thread.meta.id, turnId: t.id, blocks: t.blocks, view: this.props.view ?? "normal", root: thread.meta.cwd, running, noText: sameAsError,
+          })
+        : null,
       copy: () => void this.props.actions.copy?.(copyText).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
-      diffs: turnDiffs(t.blocks), usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
+      usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
       ask, askTitle: asks?.title ?? "",
       askHasCwd: !!pend?.cwd,
       askCwd: pend?.cwd ? this.tr("Katalog: {cwd}", { cwd: pend.cwd }) : "",
@@ -1057,6 +972,23 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           })
         : null,
       send: () => this.submit(),
+      changesPane: this.props.changesOpen
+        ? createElement(ChangesPane, { chatId: meta.id, turns: chat.turns, root: meta.cwd, onRemarks: this.addRemarks })
+        : null,
+      paneKeys: (e: KeyboardEvent) => {
+        if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.code === "KeyO") nextChatView();
+        else if (hasDeskModifier(e) && e.shiftKey && !e.altKey && e.code === "KeyD") toggleChanges(meta.id);
+        else return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      viewLabel: this.tr("Widok: {name}", { name: this.tr(VIEW_TEXT[this.props.view ?? "normal"].name).toLowerCase() }),
+      showViews: s.menu === "view",
+      viewMenu: menu("view"),
+      views: CHAT_VIEWS.map((id) => ({
+        name: this.tr(VIEW_TEXT[id].name), note: this.tr(VIEW_TEXT[id].note), on: id === (this.props.view ?? "normal"),
+        pick: () => { setChatView(id); this.setState({ menu: "" }); },
+      })),
       // meta line
       host: this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
       hosts: [

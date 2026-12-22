@@ -25,24 +25,26 @@
 .rich-markdown th, .rich-markdown td { border: 1px solid var(--hairline-strong); padding: 6px 10px; }
 .rich-markdown th { font-weight: 600; text-align: left; }
 .rich-code {
-  background: var(--elevated-2);
+  background: var(--cx-card, var(--elevated));
   border: 1px solid var(--hairline);
-  border-radius: 8px;
-  overflow: auto;
+  border-radius: 10px;
+  overflow: hidden;
   margin: 12px 0;
 }
+.rich-code-head { display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 6px 0 12px; font: 12px var(--font-sans); color: var(--fg-muted); }
+.rich-code-head .icon-btn { width: 24px; height: 24px; }
 .rich-code > code {
   display: block;
+  overflow: auto;
   white-space: pre;
-  padding: 12px;
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
+  padding: 2px 14px 12px;
+  font: 12.5px/20px var(--font-mono, monospace);
 }
 .rich-markdown img { max-width: 100%; max-height: 480px; object-fit: contain; }
-.rich-markdown blockquote { margin: 0 0 12px; border-left: 3px solid var(--hairline-strong); padding-left: 12px; color: var(--fg-muted); }
+.rich-markdown blockquote { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in oklab, var(--fg) 5%, transparent); color: var(--fg-muted); }
 .rich-markdown .hljs-keyword, .rich-markdown .hljs-selector-tag { color: var(--accent); }
-.rich-markdown .hljs-string, .rich-markdown .hljs-title { color: var(--emerald); }
-.rich-markdown .hljs-comment { color: var(--fg-muted); }
+.rich-markdown .hljs-string { color: color-mix(in oklab, var(--emerald) 72%, var(--fg)); }
+.rich-markdown .hljs-comment { color: var(--fg-subtle); }
 
 .chat-visual iframe { border: 0; width: 100%; height: 280px; background: white; color-scheme: light; border-radius: 0 0 8px 8px; }
 .chat-visual summary { padding: 8px; cursor: pointer; font-size: 12px; color: var(--fg-muted); }
@@ -601,14 +603,7 @@
 .effort-readout[data-tier="max"] {
   animation: effort-max-pop 380ms cubic-bezier(.34, 1.56, .64, 1);
 }
-.effort-readout[data-tier="max"] .effort-name {
-  background: linear-gradient(90deg, #ff9a3c, #ff4d82, #c084fc, #56ccf2, #ff9a3c);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: effort-max-flow 2.8s linear infinite;
-}
+.effort-readout[data-tier="max"] .effort-name { color: var(--amber); }
 .effort-flame {
   color: #ff7a18;
   filter: drop-shadow(0 0 6px rgba(255, 122, 24, 0.7));

@@ -24,7 +24,7 @@ describe("rich agent replies", () => {
   it("does not fetch remote images automatically or allow script URLs", () => {
     const html = renderToStaticMarkup(<RichMarkdown text={"![obraz](https://example.test/a.png)"} />);
     expect(html).not.toContain('<img src="https:');
-    expect(html).toContain("Pokaż obraz");
+    expect(html).toContain("Show the image: obraz</button>");
     expect(safeImage("javascript:alert(1)")).toBeNull();
     expect(safeImage("data:image/svg+xml;base64,YQ==")).toBeNull();
   });
