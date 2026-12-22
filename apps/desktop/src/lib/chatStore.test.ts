@@ -170,6 +170,87 @@ describe("ChatStore", () => {
     expect(await say("dalej")).toBe("<desk-note>\nKoniec <\\/desk-note> w środku.\n</desk-note>\n\ndalej");
   });
 
+  it("knows which agent has commands: Codex only the one that condenses, Claude without tools none", async () => {
+    const sent = async (patch: Parameters<ChatStore["configure"]>[1], text: string) => {
+      const { s, id, b } = mk();
+      s.configure(id, patch);
+      s.note(id, "Nowe zasady.");
+      await s.send(id, text);
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    const noted = (text: string) => `<desk-note>\nNowe zasady.\n</desk-note>\n\n${text}`;
+    const codex = { modelIdx: 2 };
+    expect(await sent(codex, "/compact")).toBe("/compact");
+    expect(await sent(codex, "/compact zostaw plan")).toBe(noted("/compact zostaw plan"));
+    expect(await sent({ perm: "read" }, "/compact")).toBe(noted("/compact"));
+  });
+
+  it("names a conversation after its first message, not after a command alone", async () => {
+    const title = async (...texts: string[]) => {
+      const { s, id } = mk();
+      for (const text of texts) {
+        await s.send(id, text);
+        s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+        s.flush();
+      }
+      return s.get(id)!.meta.title;
+    };
+    expect(await title("/init")).toBe("");
+    expect(await title("/init", "Popraw koszyk")).toBe("Popraw koszyk");
+    expect(await title("/order-rules zamówienie 12")).toBe("/order-rules zamówienie 12");
+  });
+
+  it("clears a conversation in its place: the next message starts a new agent with the same settings", async () => {
+    const { s, id, b, calls } = mk(["old-base", "new-base"]);
+    s.configure(id, { perm: "ask", effort: 0 });
+    s.rename(id, "Koszyk");
+    await answered(s, id);
+    s.handleEvent(ev(id, { type: "models", models: [{ id: "opus", name: "Opus" }], current: "opus" }));
+    s.handleEvent(ev(id, { type: "usage", inputTokens: 5, outputTokens: 5, contextUsed: 900, contextLimit: 1000 }));
+    s.note(id, "Ze starej rozmowy.");
+    s.flush();
+
+    expect(s.clear(id)).toBe(true);
+    expect(calls.at(-1)).toBe("close c1");
+    expect(s.get(id)!.chat).toMatchObject({ turns: [], sessionId: null, usage: null, busy: false, currentModel: "opus" });
+    expect(s.get(id)!.meta).toMatchObject({ title: "Koszyk", perm: "ask", effort: 0, started: false });
+    // The closed agent says goodbye late.
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: true }));
+    s.flush();
+    expect(s.get(id)!.chat.sessionId).toBeNull();
+
+    await s.send(id, "od nowa");
+    expect(calls.slice(-2)).toEqual(["start c1 claude opus low ask", "send c1 od nowa"]);
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("od nowa");
+    expect(s.get(id)!.meta.fileBase).toBe("new-base");
+  });
+
+  it("clears neither while the agent works nor while it waits for an answer, and names the chat of a tile anew", async () => {
+    const { s, id } = mk();
+    await s.send(id, "zadanie");
+    expect(s.clear(id)).toBe(false);
+    s.handleEvent(ev(id, { type: "permission_request", id: "p1", tool: "Bash", summary: "ls" }));
+    expect(s.clear(id)).toBe(false);
+    expect(s.get(id)!.chat.turns).not.toHaveLength(0);
+
+    const tile = s.create({ id: "seschat:a", cwd: "/p", projectPath: "/p", projectName: "p", tile: "a", mirror: false });
+    await answered(s, tile);
+    expect(s.get(tile)!.meta.title).toBe("first");
+    expect(s.clear(tile)).toBe(true);
+    expect(s.get(tile)!.meta).toMatchObject({ title: "", tile: "a" });
+    expect(s.clear("nothing")).toBe(false);
+  });
+
+  it("lets the paused persistent mode through to a chat whose agent is not running", async () => {
+    const { s, id } = mk();
+    s.handleEvent(ev(id, { type: "text_delta", text: "late" }));
+    s.handleEvent(ev(id, { type: "persistent", status: { status: "paused", objective: "Testy" } }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ turns: [], persistent: { status: "paused" } });
+    expect(s.clear(id)).toBe(true);
+    expect(s.get(id)!.chat.persistent).toMatchObject({ status: "paused" });
+  });
+
   it("goes on with a conversation from the history, in place of the empty chat of the tile", async () => {
     const { s, b } = mk();
     const tile = { id: "seschat:a", cwd: "/p", projectPath: "/p", projectName: "p", tile: "a", mirror: false };

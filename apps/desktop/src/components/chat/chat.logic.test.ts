@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
 import { makeTr } from "@/i18n/tpl";
-import { emptyChat } from "@/lib/chatModel";
+import type { SlashCommand } from "@desk2/protocol";
+import { emptyChat, type Block } from "@/lib/chatModel";
 import type { ThreadMeta } from "@/lib/chatStore";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
@@ -14,8 +15,8 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   const tr = makeTr("pl");
   const actions: ChatPaneProps["actions"] = { send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), configure: vi.fn(() => true), setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn() };
   const toast = vi.fn();
-  const logic = new Component({ thread: { meta: { id: "tile:p-claude-0", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: true, createdAt: 0, tile: "p-claude-0", mirror, ...patch }, chat: emptyChat() }, files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: true, actions, tr, toast });
-  const view = () => logic.renderVals() as { models: { id: string; on: boolean; use: () => Promise<void> }[]; efforts: { on: boolean }[]; model: string; effortName: string; canConfigure: boolean };
+  const logic = new Component({ thread: { meta: { id: "tile:p-claude-0", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: true, createdAt: 0, tile: "p-claude-0", mirror, ...patch }, chat: emptyChat() }, files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: true, actions, tr, lang: "pl", toast });
+  const view =() => logic.renderVals() as { models: { id: string; on: boolean; use: () => Promise<void> }[]; efforts: { on: boolean }[]; model: string; effortName: string; canConfigure: boolean };
   const html = () => renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), view(), tr)));
   return { logic, view, html, actions, toast };
 }
@@ -129,9 +130,229 @@ describe("/resume", () => {
 
   it("sends everything else", () => {
     const c = composer("resume-2");
-    for (const text of ["/resumes", "napisz /resume", "/compact", "/resume\nale to jest treść"]) c.send(text);
+    for (const text of ["/resumes", "napisz /resume", "/Users/adam/plik.txt", "/resume\nale to jest treść"]) c.send(text);
     expect(c.actions.send).toHaveBeenCalledTimes(4);
     expect(c.openHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe("the \"/\" list", () => {
+  const CLAUDE: SlashCommand[] = [
+    { name: "compact", aliases: [], text: "Free up context", hint: "<instructions>", builtin: true },
+    { name: "code-review", aliases: ["review"], text: "Review the diff", hint: "", builtin: true },
+    { name: "init", aliases: [], text: "Set up the project", hint: "", builtin: true },
+    { name: "acme:invoice", aliases: [], text: "Writes an invoice", hint: "[numer]", builtin: false },
+  ];
+  type Vals = { draft: string; showModels: boolean; commandMenu: { props: { rows: { name: string }[]; at: number; note: string } } | null; typeDraft: (e: unknown) => void; composerKey: (e: unknown) => void };
+  let n = 0;
+  function composer(patch: Partial<ThreadMeta> = {}, loadCommands: (() => Promise<SlashCommand[]>) | undefined = async () => CLAUDE, mirror = false) {
+    const s = screen(mirror, { id: `cmds-${++n}`, ...patch });
+    const own = { openHistory: vi.fn(), clear: vi.fn(() => true), rename: vi.fn(), enqueue: vi.fn(), queue: {} as never, loadCommands };
+    Object.assign(s.logic.props.actions, own);
+    const vals = () => s.logic.renderVals() as unknown as Vals;
+    const type = (value: string) => vals().typeDraft({ target: { value } });
+    const key = (name: string) => {
+      const e = { key: name, preventDefault: vi.fn() };
+      vals().composerKey(e);
+      return e.preventDefault.mock.calls.length > 0;
+    };
+    const names = () => vals().commandMenu?.props.rows.map((r) => r.name) ?? [];
+    const chosen = () => names()[vals().commandMenu!.props.at];
+    const enter = (text: string) => { type(text); key("Enter"); };
+    return { ...s, own, vals, type, key, names, chosen, enter, chat: s.logic.props.thread.chat };
+  }
+  const loaded = async (c: ReturnType<typeof composer>) => {
+    c.type("/");
+    await vi.waitFor(() => expect(c.names()).toContain("init"));
+    c.type("");
+  };
+
+  it("shows Desk's commands at once and Claude's as soon as it tells them", async () => {
+    const c = composer();
+    c.type("/");
+    expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "model"]);
+    expect(c.vals().commandMenu!.props.note).toBe("Wczytuję polecenia…");
+    await vi.waitFor(() => expect(c.names()).toEqual(["resume", "clear", "compact", "rename", "model", "code-review", "init", "acme:invoice"]));
+    expect(c.vals().commandMenu!.props.note).toBe("");
+    c.type("/re");
+    // "clear" answers to "reset" and "code-review" to "review".
+    expect(c.names()).toEqual(["resume", "rename", "clear", "code-review"]);
+    for (const text of ["/re x", "napisz /re", "/Users/adam", ""]) {
+      c.type(text);
+      expect(c.names(), text).toEqual([]);
+    }
+  });
+
+  it("moves with the arrows and writes the chosen command out", async () => {
+    const c = composer();
+    await loaded(c);
+    c.type("/c");
+    expect(c.names()).toEqual(["clear", "compact", "code-review", "resume", "acme:invoice"]);
+    expect(c.key("ArrowDown")).toBe(true);
+    expect(c.chosen()).toBe("compact");
+    c.key("ArrowUp");
+    c.key("ArrowUp");
+    expect(c.chosen()).toBe("acme:invoice");
+    c.key("Tab");
+    expect(c.vals().draft).toBe("/acme:invoice ");
+    expect(c.names()).toEqual([]);
+    expect(c.key("ArrowDown")).toBe(false);
+    // The beginning of a name and Enter only write the command: nothing is lost by a mistake.
+    c.enter("/c");
+    expect(c.vals().draft).toBe("/clear ");
+    expect(c.own.clear).not.toHaveBeenCalled();
+    expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("closes on Escape, which goes no further while a list is open", () => {
+    const c = composer();
+    c.logic.componentDidMount();
+    const beyond = vi.fn();
+    window.addEventListener("keydown", beyond);
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    c.type("/");
+    escape();
+    expect(c.vals()).toMatchObject({ commandMenu: null, draft: "/" });
+    expect(beyond).not.toHaveBeenCalled();
+    escape();
+    expect(beyond).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", beyond);
+    c.logic.componentWillUnmount();
+  });
+
+  it("offers files and skills inside a message, but not for a path", () => {
+    const c = composer();
+    const offered = (text: string) => {
+      c.type(text);
+      return (c.vals() as unknown as { showPlus: boolean }).showPlus;
+    };
+    for (const text of ["zrób /rev", "@", "popraw @src/kolejka.ts"]) expect(offered(text), text).toBe(true);
+    for (const text of ["zobacz /Users/adam", "1/2", "a@b.pl", ""]) expect(offered(text), text).toBe(false);
+  });
+
+  it("opens the history and the choice of a model at once", () => {
+    const c = composer();
+    c.enter("/res");
+    expect(c.own.openHistory).toHaveBeenCalledWith("");
+    c.enter("/mod");
+    expect(c.vals()).toMatchObject({ draft: "", showModels: true });
+    c.enter("/effort");
+    expect(c.vals()).toMatchObject({ draft: "", showModels: true });
+    expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("does Desk's own commands here and says why when it cannot", () => {
+    const c = composer();
+    c.enter("/clear");
+    expect(c.own.clear).toHaveBeenCalledTimes(1);
+    expect(c.vals().draft).toBe("");
+    c.own.clear.mockReturnValue(false);
+    c.enter("/new");
+    expect(c.toast).toHaveBeenLastCalledWith("Poczekaj, aż agent skończy odpowiedź");
+    expect(c.vals().draft).toBe("/new");
+    c.enter("/rename  Koszyk i dostawa ");
+    expect(c.own.rename).toHaveBeenCalledWith("Koszyk i dostawa");
+    c.enter("/rename");
+    expect(c.vals().draft).toBe("/rename ");
+    expect(c.toast).toHaveBeenLastCalledWith("Dopisz nazwę po poleceniu /rename.");
+    expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("condenses only a conversation that exists, after the answer that is being written", () => {
+    const c = composer();
+    c.enter("/compact");
+    expect(c.toast).toHaveBeenLastCalledWith("Nie ma jeszcze rozmowy do skondensowania.");
+    c.chat.sessionId = "sess-1";
+    c.enter("/compact zostaw plan");
+    expect(c.actions.send).toHaveBeenLastCalledWith("/compact zostaw plan", []);
+    c.chat.busy = true;
+    c.enter("/compact");
+    expect(c.own.enqueue).toHaveBeenLastCalledWith("/compact", []);
+  });
+
+  it("keeps a mistyped command in the field instead of sending it to the model", async () => {
+    const c = composer();
+    await loaded(c);
+    c.enter("/inti");
+    expect(c.toast).toHaveBeenLastCalledWith("Desk nie zna polecenia „/inti”.");
+    expect(c.vals().draft).toBe("/inti");
+    expect(c.actions.send).not.toHaveBeenCalled();
+    c.enter("/init");
+    c.enter("/review");
+    c.enter("/inti i coś jeszcze");
+    expect(vi.mocked(c.actions.send).mock.calls.map(([text]) => text)).toEqual(["/init", "/review", "/inti i coś jeszcze"]);
+  });
+
+  it("waits for Claude's list before it judges a command, and sends it when there is no list", async () => {
+    let tell!: (commands: SlashCommand[]) => void;
+    const c = composer({}, () => new Promise((resolve) => (tell = resolve)));
+    c.enter("/init");
+    expect(c.actions.send).not.toHaveBeenCalled();
+    tell(CLAUDE);
+    await vi.waitFor(() => expect(c.actions.send).toHaveBeenCalledWith("/init", []));
+
+    const changed = composer({}, () => new Promise((resolve) => (tell = resolve)));
+    changed.enter("/init");
+    changed.type("/init nie teraz");
+    tell(CLAUDE);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(changed.actions.send).not.toHaveBeenCalled();
+
+    const broken = composer({}, async () => { throw new Error("no CLI"); });
+    broken.enter("/cokolwiek");
+    await vi.waitFor(() => expect(broken.actions.send).toHaveBeenCalledWith("/cokolwiek", []));
+    expect(broken.vals().commandMenu).toBeNull();
+  });
+
+  it("knows what the agent of the conversation can do", async () => {
+    const list = vi.fn(async () => CLAUDE);
+    const codex = composer({ modelIdx: 2 }, list);
+    codex.type("/");
+    expect(codex.names()).toEqual(["resume", "clear", "compact", "rename", "model"]);
+    codex.enter("/init");
+    expect(codex.toast).toHaveBeenLastCalledWith("Desk nie zna polecenia „/init”.");
+
+    const read = composer({ perm: "read" }, list);
+    read.type("/");
+    expect(read.names()).toEqual(["resume", "clear", "rename", "model"]);
+    expect(read.vals().commandMenu!.props.note).toBe("W trybie „Tylko odczyt” Claude nie ma innych poleceń.");
+    read.enter("/compact");
+    expect(read.toast).toHaveBeenLastCalledWith("W „Tylko odczyt” Claude nie ma polecenia „/compact”.");
+
+    const auto = composer({ autoModel: true }, list);
+    auto.type("/");
+    expect(auto.names()).toEqual(["resume", "clear", "rename", "model"]);
+    expect(list).not.toHaveBeenCalled();
+    for (const c of [codex, read, auto]) expect(c.actions.send).not.toHaveBeenCalled();
+  });
+
+  it("leaves the commands of a mirrored terminal to the terminal", () => {
+    const c = composer({}, undefined, true);
+    for (const text of ["/clear", "/compact", "/config"]) c.enter(text);
+    expect(vi.mocked(c.actions.send).mock.calls.map(([text]) => text)).toEqual(["/clear", "/compact", "/config"]);
+    expect(c.own.clear).not.toHaveBeenCalled();
+    c.enter("/resume");
+    expect(c.own.openHistory).toHaveBeenCalled();
+  });
+});
+
+describe("a condensed conversation", () => {
+  const html = (blocks: Block[], running = false) => {
+    const s = screen(false);
+    s.logic.props.thread.chat.turns = [{ id: "a1", role: "agent", blocks, running, interrupted: false, at: 1, endedAt: 2, error: null }];
+    return s.html();
+  };
+  it("tells what happened to it instead of an empty answer", () => {
+    expect(html([{ kind: "compaction", state: "running" }], true)).toContain("Kondensuję rozmowę…");
+    expect(html([{ kind: "compaction", state: "running" }], true)).not.toContain("class=\"thinking\"");
+    expect(html([{ kind: "compaction", state: "done", before: 31_900, after: 10_400 }])).toContain("Rozmowa skondensowana: 31,9 tys. → 10,4 tys. tokenów");
+    expect(html([{ kind: "compaction", state: "done" }])).toContain("Rozmowa skondensowana<");
+    expect(html([{ kind: "compaction", state: "failed" }])).toContain("Nie udało się skondensować rozmowy.");
+  });
+  it("says in the owner's language that there is too little to condense", () => {
+    const out = html([{ kind: "compaction", state: "failed" }, { kind: "text", text: "Not enough messages to compact." }]);
+    expect(out).toContain("Rozmowa jest jeszcze za krótka, żeby ją skondensować.");
+    expect(out).not.toContain("Not enough messages");
   });
 });
 
@@ -151,7 +372,7 @@ describe("Claude terminal model picker", () => {
     expect(s.view().model).toBe("claude-opus-4-6");
     expect(s.view().effortName).toBe("Bardzo wysoki");
     expect(s.view().efforts.every((e: { on: boolean }) => !e.on)).toBe(true);
-    expect(screen(true, { mirrorModel: "sonnet", mirrorEffort: "max" }).view().model).toBe("Sonnet 5.5");
+    expect(screen(true, { mirrorModel: "sonnet", mirrorEffort: "max" }).view().model).toBe("Sonnet 5.6");
   });
   it("uses the existing refusal toast on a busy turn", async () => {
     const s = screen();
@@ -176,7 +397,7 @@ describe("Claude terminal model picker", () => {
     };
     const logic = new Component({
       thread: { meta: { id: "c1", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0, tile: null, mirror: false }, chat: emptyChat() },
-      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, toast: vi.fn(),
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, lang: "pl", toast: vi.fn(),
     });
     const vals = logic.renderVals() as { liveStatusLabel: string };
     expect(vals.liveStatusLabel).toBe("Słucham po polsku — mów teraz (Antigravity Live)");
@@ -221,7 +442,7 @@ describe("Claude terminal model picker", () => {
         chat,
       },
       files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, agyInstalled: true,
-      actions, tr, toast: vi.fn(),
+      actions, tr, lang: "pl", toast: vi.fn(),
     });
     const vals = logic.renderVals() as { turns: { agentTurn: boolean; agent?: string; model?: string; hasText?: boolean; showMetaActions?: boolean }[] };
     const agentTurns = vals.turns.filter((t) => t.agentTurn);

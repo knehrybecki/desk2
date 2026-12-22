@@ -18,7 +18,7 @@ import {
   workflowFixtureApprove, workflowFixtureBus, workflowFixtureDelete, workflowFixtureList, workflowFixtureOnBus, workflowFixtureOnStatus,
   workflowFixturePause, workflowFixtureReassign, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
 } from "./workflowFixture";
-import { fixtureAnswer, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
+import { fixtureAnswer, fixtureCommands, fixtureContext, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
 import {
   voiceFixtureListenDownload,
   voiceFixtureListenFinal,
@@ -122,6 +122,7 @@ import type {
   ClaudeImportSummary,
   CoffeeLevel,
   CoffeeStatus,
+  ContextReport,
   Conversation,
   GithubRepo,
   HistorySession,
@@ -132,6 +133,7 @@ import type {
   RunTarget,
   SessionInfo,
   SessionState,
+  SlashCommand,
   TileInfo,
   UpdateCheckResult,
   Usage,
@@ -1710,6 +1712,12 @@ export const api = {
   /** Subscribes to the normalized chat event stream; returns the unsubscribe function. */
   onChatEvent: async (cb: (e: ChatEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listenLocal<ChatEvent>("chat://event", cb) : fixtureListen(cb),
+  /** What the Claude CLI of this account lists after "/". About a second, no tokens. */
+  chatCommands: async (account: string | null): Promise<SlashCommand[]> =>
+    isTauriRuntime() ? invoke<SlashCommand[]>("chat_commands", { account }) : fixtureCommands(),
+  /** What fills the context of a Claude chat, also before its process starts. No tokens. */
+  chatContext: async (chat: { chatId: string; cwd: string; account: string | null; model: string | null; permission: ChatPermission; session: string | null }): Promise<ContextReport> =>
+    isTauriRuntime() ? invoke<ContextReport>("chat_context", chat) : fixtureContext(),
   chatDir: async (): Promise<string> => (isTauriRuntime() ? invoke<string>("chat_dir") : "/tmp/desk-chat"),
   tempChatCreate: async (id: string): Promise<{ id: string; cwd: string }> =>
     isTauriRuntime() ? invoke("temp_chat_create", { id }) : { id, cwd: `/tmp/desk-chat-temp/${id}` },

@@ -366,6 +366,35 @@ export type ChatEventBody =
   | { type: "error"; message: string }
   | { type: "persistent"; status: PersistentStatus };
 
+/** A "/" command as the agent's own CLI lists it (`chat_commands`). */
+export interface SlashCommand {
+  name: string;
+  /** Other names the CLI takes for it. */
+  aliases: string[];
+  /** What it does and its arguments, in the CLI's words. */
+  text: string;
+  hint: string;
+  /** false: a skill, or a command of a plugin or of the person. */
+  builtin: boolean;
+}
+
+/** What fills the context, counted by the agent's CLI (`chat_context`). */
+export interface ContextPart {
+  id: string;
+  /** The CLI's own name, for a part the page does not know. */
+  name: string;
+  tokens: number;
+  /** `deferred` is loaded only when the agent needs it, so it is not in `used`. */
+  kind: "used" | "deferred" | "buffer" | "free";
+}
+export interface ContextReport {
+  used: number;
+  limit: number;
+  parts: ContextPart[];
+  /** false: without the MCP servers, which start with the next message. */
+  live: boolean;
+}
+
 // ── Desk 2.0: Auto-Import from Claude (MCP Servers & Skills) ────────────────
 
 export type McpTransport = "stdio" | "http" | "sse";

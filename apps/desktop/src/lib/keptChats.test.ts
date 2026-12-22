@@ -123,6 +123,30 @@ describe("KeptChats", () => {
     expect(kept.find("sess-1")).toBeUndefined();
   });
 
+  it("does not bring back what was there before \"/clear\"", async () => {
+    const { store, kept, createTile, talk, storage } = mk();
+    createTile("p-1");
+    await talk("seschat:p-1", "Popraw koszyk", "Gotowe.", "sess-1", 2000);
+    expect(store.clear("seschat:p-1")).toBe(true);
+    expect(mk(storage).kept.open("seschat:p-1")).toBe(false);
+    expect(kept.find("sess-1")).toBeUndefined();
+
+    await talk("seschat:p-1", "Popraw stopkę", "Gotowe.", "sess-2", 3000);
+    expect(mk(storage).kept.find("sess-2")).toMatchObject({ title: "Popraw stopkę" });
+  });
+
+  it("leaves a conversation whose history had to go, but not its session", async () => {
+    const { store, kept, create, talk, storage } = mk();
+    create("c1");
+    await talk("c1", "Plan", "ok", "s1", 2000);
+    await store.close("c1");
+    const stored = JSON.parse(storage.getItem("desk2.loose.c1")!);
+    storage.setItem("desk2.loose.c1", JSON.stringify({ ...stored, turns: [] }));
+    kept.open("c1");
+    store.rename("c1", "Plan urlopu");
+    expect(mk(storage).kept.open("c1")).toBe(true);
+  });
+
   it("never writes views of a terminal, bots and temporary conversations", async () => {
     const { create, talk, storage, kept } = mk();
     create("tile:a", { tile: "a", mirror: false });

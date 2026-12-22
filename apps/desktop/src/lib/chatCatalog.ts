@@ -4,8 +4,8 @@ import type { ChatAgent, ChatPermission } from "@desk2/protocol";
 export interface ChatModelOption { name: string; vendor: string; agent: ChatAgent; author: string; short: string; id: string }
 
 export const CHAT_MODELS: ChatModelOption[] = [
-  { name: "Opus 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "opus" },
-  { name: "Sonnet 5.5", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "sonnet" },
+  { name: "Opus 5.6", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "opus" },
+  { name: "Sonnet 5.6", vendor: "Anthropic", agent: "claude", author: "Claude", short: "Claude", id: "sonnet" },
   { name: "GPT-6.3-Astra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Astra", id: "gpt-6.3-astra" },
   { name: "GPT-6.1 Terra", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Terra", id: "gpt-6.1-terra" },
   { name: "GPT-6.2-Sol", vendor: "OpenAI", agent: "codex", author: "Codex", short: "Sol", id: "gpt-6.2-sol" },

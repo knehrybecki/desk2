@@ -11,7 +11,9 @@ import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
+import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
+import { isLoose } from "@/lib/keptChats";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { openHistory } from "@/lib/sessionHistory";
 import { watchVisibleChat } from "@/lib/visibleChats";
@@ -47,13 +49,14 @@ export function ChatPane({
   go: (to: "pliki" | "workflow") => void;
 }) {
   const tr = useTr();
+  const { lang } = usePrefs();
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads, queue } = useChats();
-  const { projects, layout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
+  const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
   const [persistentOpen, setPersistentOpen] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
@@ -166,7 +169,9 @@ export function ChatPane({
 
   const props = useMemo<ChatPaneProps | null>(() => {
     if (!thread) return null;
-    const id = thread.meta.id;
+    const { meta, chat } = thread;
+    const id = meta.id;
+    const account = meta.account ?? null;
     /** What the screen did about the message goes to the agent together with it. */
     const told = (text: string, deliver: () => unknown) => {
       const done = onUserMessage?.(text);
@@ -230,6 +235,25 @@ export function ChatPane({
         },
         openFolder: () => go("pliki"),
         openHistory: (search) => openHistory(cwd, search),
+        loadCommands: () => qc.fetchQuery({ queryKey: ["chat-commands", account], queryFn: () => api.chatCommands(account), staleTime: 5 * 60_000 }),
+        loadContext: () => api.chatContext({
+          chatId: id, cwd: meta.cwd, account, permission: meta.perm, session: chat.sessionId,
+          model: (meta.mirror ? meta.mirrorModel : threadModel(meta).id) || null,
+        }),
+        // The terminal that a chat mirrors does these two itself.
+        ...(!meta.mirror && {
+          clear: () => {
+            // The chat of a tile or a bot has one place; a conversation of Rozmowy stays on the list and a new one opens.
+            if (!isLoose(thread) || meta.temporary || !chat.turns.length) return store.clear(id);
+            if (!store.accepts(id)) return false;
+            store.create({ ...meta, id: undefined, title: "" });
+            void store.close(id);
+            return true;
+          },
+          rename: meta.tile
+            ? (name: string) => updateLayout({ titles: { ...layout?.titles, [meta.tile!]: name } })
+            : isLoose(thread) ? (name: string) => store.rename(id, name) : undefined,
+        }),
         workflow: () => go("workflow"),
         openAccounts: () => void navigate({ to: SCREEN_ROUTE.konta }),
         togglePersistent: () => setPersistentOpen((v) => !v),
@@ -403,10 +427,11 @@ export function ChatPane({
         const out = tr(text);
         return vars ? out.replace(/\{(\w+)\}/g, (m, k: string) => (vars[k] !== undefined ? String(vars[k]) : m)) : out;
       },
+      lang,
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

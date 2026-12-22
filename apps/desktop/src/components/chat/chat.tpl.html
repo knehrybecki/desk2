@@ -59,6 +59,7 @@
                 <sc-for list="{{t.chips}}" as="chip"><span class="chip surface {{chip.tone}}"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{chip.icon}}"/></svg> {{chip.text}}</span></sc-for>
               </div>
             </sc-if>
+            <sc-for list="{{t.compactions}}" as="cp"><div class="cx-steps" role="status"><div class="cx-step"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-6M12 8V2M4 12H2M10 12H8M16 12h-2M22 12h-2M15 19l-3-3-3 3M15 5l-3 3-3-3"/></svg><span>{{cp.text}}</span><sc-if value="{{cp.running}}"><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></sc-if></div></div></sc-for>
             <sc-if value="{{t.hasText}}">
               <div class="say"><sc-slot value="{{t.richText}}"></sc-slot></div>
             </sc-if>
@@ -115,6 +116,7 @@
   </div>
  </sc-if>
  <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}">
+  <sc-slot value="{{commandMenu}}"></sc-slot>
   <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>
   <sc-if value="{{hasAttachments}}"><div class="row wrap attached"><sc-for list="{{attachments}}" as="a"><sc-if value="{{a.src}}"><span class="attached-image" title="{{a.path}}"><img src="{{a.src}}" alt="{{a.name}}"/><span class="attached-mark" aria-hidden="true">{{a.mark}}</span><button type="button" onClick="{{a.remove}}" aria-label="Usuń załącznik" title="Usuń załącznik"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if><sc-if value="{{a.file}}"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if></sc-for><sc-for list="{{loadingTiles}}" as="tile"><span class="attached-image is-loading" role="status" aria-label="Wczytuję plik"></span></sc-for></div></sc-if>
   <sc-if value="{{liveActive}}">
@@ -127,7 +129,7 @@
       <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
     </div>
   </sc-if>
-  <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>
+  <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" aria-autocomplete="list" aria-controls="{{cmdsId}}" aria-activedescendant="{{cmdsChosen}}" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>
   <div class="ctools">
     <div data-popup="true" style="position:relative">
       <button class="ctool" aria-expanded="{{showPlus}}" onClick="{{plusMenu}}" aria-label="Dodaj plik, skill albo narzędzie" title="Dodaj plik, skill albo narzędzie"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -188,22 +190,7 @@
     </sc-if>
     <div data-popup="true" style="position:relative">
       <button type="button" class="ctool ctx" aria-expanded="{{showCtx}}" onClick="{{ctxMenu}}" aria-label="{{ctxTitle}}" title="{{ctxTitle}}"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="8" fill="none" style="stroke: var(--hairline-strong)" stroke-width="2.5"/><circle cx="11" cy="11" r="8" fill="none" style="stroke: {{ctxColor}}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="{{ctxDash}}" transform="rotate(-90 11 11)"/></svg></button>
-      <sc-if value="{{showCtx}}">
-        <div class="menu glass ctx-pop" role="dialog" aria-label="Okno kontekstu">
-          <div class="between">
-            <span class="ui-strong">Okno kontekstu</span>
-            <span class="mono" style="color: {{ctxColor}}; font-weight: 600">{{ctxPct}}%</span>
-          </div>
-          <div class="ctx-bar"><i style="width: {{ctxPctWidth}}; background: {{ctxColor}}"></i></div>
-          <div class="ctx-stats">
-            <div class="between"><span class="muted">Użyto</span><span class="mono">{{ctxUsed}} / {{ctxLimit}}</span></div>
-            <div class="between"><span class="muted">Pozostało</span><span class="mono">{{ctxRemaining}}</span></div>
-            <div class="between"><span class="muted">Wejście · Wyjście</span><span class="mono">{{ctxIn}} · {{ctxOut}}</span></div>
-            <sc-if value="{{ctxHasCost}}"><div class="between"><span class="muted">Koszt sesji</span><span class="mono">{{ctxCost}}</span></div></sc-if>
-          </div>
-          <button type="button" class="btn-ghost btn-sm ctx-compact-btn" disabled="{{ctxCompactDisabled}}" onClick="{{ctxCompact}}">Skondensuj kontekst (/compact)</button>
-        </div>
-      </sc-if>
+      <sc-slot value="{{contextPanel}}"></sc-slot>
     </div>
     <button class="ctool" onClick="{{dictate}}" aria-pressed="{{listening}}" title="Dyktuj" aria-label="Dyktuj"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3"/></svg></button>
     <sc-if value="{{hasLiveCall}}">

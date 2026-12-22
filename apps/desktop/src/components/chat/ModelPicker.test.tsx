@@ -88,7 +88,7 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
     const profiles = [...host.querySelectorAll<HTMLButtonElement>(".model-profile-pill")];
     expect(profiles[0].textContent).toContain("Domyślne");
     expect(profiles[1].textContent).toContain("Firma 2");
-    const opusBtn = [...host.querySelectorAll<HTMLButtonElement>(".model-row")].find((b) => b.textContent?.includes("Opus 5.5"));
+    const opusBtn = [...host.querySelectorAll<HTMLButtonElement>(".model-row")].find((b) => b.textContent?.includes("Opus 5.6"));
     expect(opusBtn).toBeDefined();
     expect(opusBtn?.disabled).toBe(false);
 

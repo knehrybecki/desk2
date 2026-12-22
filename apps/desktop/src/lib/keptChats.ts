@@ -154,8 +154,16 @@ export class KeptChats {
     const threads = this.store.getSnapshot().filter((t) => (isLoose(t) || isTileChat(t)) && !t.meta.temporary);
     let changed = false;
     for (const t of threads) {
-      if (!t.chat.turns.length) continue;
       const w = this.written.get(t.meta.id);
+      if (!t.chat.turns.length) {
+        // Nothing was said here yet, or "/clear" ended what is written: the old conversation must not come back.
+        if (!w || t.chat.sessionId) continue;
+        this.storage?.removeItem(PREFIX + t.meta.id);
+        this.records.delete(t.meta.id);
+        this.written.delete(t.meta.id);
+        changed = true;
+        continue;
+      }
       // Streamed text changes the turns many times a second: written when a message is added or a turn ends.
       if (w && w.meta === t.meta && w.length === t.chat.turns.length && w.busy === t.chat.busy && w.sessionId === t.chat.sessionId) continue;
       this.written.set(t.meta.id, { meta: t.meta, length: t.chat.turns.length, busy: t.chat.busy, sessionId: t.chat.sessionId });

@@ -12,7 +12,7 @@ import "./links.css";
 
 const WIDTH_KEY = "desk.session-browser.width";
 const MIN = 320;
-const LAYERS = "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [role='menu'], .menu, .cmdk, .scrim, .lock, .lock-screen, .listen-pop";
+const LAYERS = "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [role='menu'], .menu, .cx-cmds, .cmdk, .scrim, .lock, .lock-screen, .listen-pop";
 const NOTICES = "[data-top-right-stack] > *, .toast-stack > *";
 
 const boxes = (selector: string) =>

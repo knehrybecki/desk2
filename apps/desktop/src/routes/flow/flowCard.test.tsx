@@ -83,7 +83,7 @@ describe("cards in the conversation", () => {
     const flowCard = (d: { project: string; id: string }): ReactNode => createElement("b", null, `KARTA ${d.id}`);
     const logic = new Component({
       thread: { meta: { id: "c", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: true, createdAt: 0, tile: null, mirror: false }, chat: { ...emptyChat(), turns } },
-      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, toast: vi.fn(), flowCard,
+      files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, lang: "pl", toast: vi.fn(), flowCard,
     });
     return renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), logic.renderVals(), tr)));
   };

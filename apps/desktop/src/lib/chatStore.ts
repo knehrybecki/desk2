@@ -3,6 +3,7 @@ import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
+import { parseCommand } from "./slashCommands";
 import { isAcp, threadModel } from "./tileChat";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
@@ -145,6 +146,8 @@ export interface CreateOptions {
   autoModel?: boolean;
   managerMode?: boolean;
   availableAgents?: string[];
+  fastMode?: boolean;
+  ultracode?: boolean;
   account?: string;
   disabledMcp?: string[];
   /** Show the tile terminal's own conversation instead of starting an agent (call `attach`). */
@@ -152,8 +155,9 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
-/** `/name` or `/plugin:name` at the start, not a path. */
-const COMMAND = /^\/[\w:.-]+(\s|$)/;
+/** The name of a conversation that starts with this message. "/init" alone says nothing about it: the next one names it. */
+const titleOf = (text: string, attachments: string[] = []) =>
+  (parseCommand(text)?.args === "" ? "" : text || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>
@@ -235,6 +239,23 @@ export class ChatStore {
 
   private isCurrent(id: string, g: number): boolean {
     return this.threads.has(id) && this.gen.get(id) === g;
+  }
+
+  /** Ends the agent of a chat. The next message waits for that (`dispatchTurn`). */
+  private closeProcess(id: string): Promise<void> {
+    const closing: Promise<void> = this.backend
+      .close(id)
+      .catch(() => {})
+      .then(() => {
+        if (this.closing.get(id) === closing) this.closing.delete(id);
+      });
+    this.closing.set(id, closing);
+    return closing;
+  }
+
+  /** What the agent was to be told belongs to the conversation that was here. */
+  private forgetNotes(id: string) {
+    for (const kept of [this.memoryInjected, this.forkContext, this.notes]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -341,9 +362,10 @@ export class ChatStore {
 
   /** Feed for the `chat://event` stream. */
   handleEvent = (e: ChatEvent) => {
-    // No process runs for a thread that is not started: the event is a late one of a closed process.
+    // No process runs for a thread that is not started: the event is a late one of a closed process. The persistent
+    // mode is Desk's own: it is paused exactly when the process is closed, and waits for the owner after a restart.
     const t = this.threads.get(e.chatId);
-    if (t?.meta.started === false) return;
+    if (t?.meta.started === false && e.type !== "persistent") return;
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
     if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel) {
       void this.activateFallback(e.chatId, e.resetsAt);
@@ -424,15 +446,7 @@ export class ChatStore {
 
     const g = ++this.nextGen;
     this.gen.set(id, g);
-    if (t.meta.started) {
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
-    }
+    if (t.meta.started) void this.closeProcess(id);
 
     const turns = turnIndex >= 0 ? t.chat.turns.slice(0, turnIndex) : t.chat.turns;
     const priorTurns = turns.filter((turn) => turn.id !== attempt.userTurnId);
@@ -480,7 +494,7 @@ export class ChatStore {
   private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number) {
     const t = this.threads.get(id)!;
     const at = this.now();
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || text.slice(0, 52) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
+    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
     this.publish();
     const fail = (message: string) => {
       if (!this.isCurrent(id, g)) return;
@@ -522,12 +536,13 @@ export class ChatStore {
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
       selectedModel:o.selectedModel,autoModel:o.autoModel,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
+      fastMode: o.fastMode, ultracode: o.ultracode,
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
     this.gen.set(id, ++this.nextGen);
     // A tile opened again has the id of the last one there.
-    for (const kept of [this.memoryInjected, this.forkContext, this.notes]) kept.delete(id);
+    this.forgetNotes(id);
     this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null, turns: o.turns ?? [], usage: o.usage ?? null } });
     this.order = [id, ...this.order.filter((x) => x !== id)];
     this.publish();
@@ -580,6 +595,31 @@ export class ChatStore {
   }
 
   /**
+   * "/clear": an empty conversation in the place of this one, with the same settings; the next message starts a new
+   * agent. Not while the agent works or waits for an answer: returns false then.
+   */
+  clear(id: string): boolean {
+    this.flush();
+    if (!this.accepts(id)) return false;
+    const { meta, chat } = this.threads.get(id)!;
+    this.gen.set(id, ++this.nextGen);
+    if (meta.started) void this.closeProcess(id);
+    this.forgetNotes(id);
+    this.autoAttempt.delete(id);
+    this.threadAutoExcluded.delete(id);
+    this.threads.set(id, {
+      meta: {
+        ...meta, started: false, fileBase: undefined, autoDecision: undefined, apiFallback: null, createdAt: this.now(),
+        // A tile's chat is named after its first message; a bot and a temporary chat have a name of their own.
+        title: meta.tile ? "" : meta.title,
+      },
+      chat: { ...emptyChat(), models: chat.models, currentModel: chat.currentModel, persistent: chat.persistent },
+    });
+    this.publish();
+    return true;
+  }
+
+  /**
    * Changes model / effort / permission. A running agent process keeps its flags, so it is closed and the next
    * message starts a new process that resumes the same agent session (`send` waits for the close). A session
    * cannot move to another agent or folder: then the next message starts a fresh one. Not while a turn runs
@@ -610,13 +650,7 @@ export class ChatStore {
     }
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
+      void this.closeProcess(id);
     }
     const meta = { ...t.meta, ...p, started: false };
     if (p.selectedModel && (p.selectedModel.agent !== threadModel(t.meta).agent
@@ -755,7 +789,7 @@ export class ChatStore {
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || (text || paths[0] || "").slice(0, 52) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
+    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);
   }
@@ -864,8 +898,9 @@ export class ChatStore {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
-      // The CLI knows a command only at the start of a message: what Desk adds waits for the next one.
-      if (m.agent === "claude" && COMMAND.test(text)) {
+      // An agent knows a command only at the start of a message: what Desk adds waits for the next one.
+      // Without tools Claude has no commands, and Codex only this one.
+      if (m.agent === "claude" ? cur.meta.perm !== "read" && parseCommand(text) : m.agent === "codex" && text.trim() === "/compact") {
         await this.backend.send(id, text, attachments);
         return;
       }
@@ -1077,14 +1112,7 @@ export class ChatStore {
     }
     this.publish();
     if (started) {
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
-      await closing;
+      await this.closeProcess(id);
     } else if (wasStarting) {
       // Do not block close() on a pending start: send() closes the late process
       // once start resolves, and any new thread reusing this id waits for it.

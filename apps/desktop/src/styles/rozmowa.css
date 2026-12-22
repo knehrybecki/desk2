@@ -120,13 +120,6 @@
 .dc-talk .model-pick .eff[data-tier="max"] { font-weight:600; background:linear-gradient(90deg, #ff9a3c, #ff4d82, #c084fc, #56ccf2, #ff9a3c); background-size:220% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:effort-max-flow 2.8s linear infinite }
 .dc-talk .mirror-meta { font-size:11.5px; opacity:.85 }
 .dc-talk .ctx { width:30px; height:30px; display:grid; place-items:center; flex:none; cursor:pointer }
-.dc-talk .ctx-pop { position:absolute; right:0; bottom:40px; width:260px; padding:11px 13px; display:flex; flex-direction:column; gap:9px; border-radius:12px; border:1px solid var(--hairline-strong); background:var(--elevated); box-shadow:0 20px 50px rgba(0,0,0,.48); font-size:12px }
-.dc-talk .ctx-bar { height:5px; border-radius:999px; background:var(--hairline-strong); overflow:hidden }
-.dc-talk .ctx-bar > i { display:block; height:100%; border-radius:999px; transition:width .25s ease }
-.dc-talk .ctx-stats { display:flex; flex-direction:column; gap:4px; font-size:11.5px }
-.dc-talk .ctx-compact-btn { width:100%; justify-content:center; padding:5px 10px; border-radius:8px; border:1px solid var(--hairline-strong); font-size:11.5px; color:var(--fg) }
-.dc-talk .ctx-compact-btn:hover:not(:disabled) { background:var(--elevated-2); border-color:var(--accent); color:var(--accent) }
-.dc-talk .ctx-compact-btn:disabled { opacity:.42; cursor:default }
 .dc-talk .send { width:32px; height:32px; border-radius:9999px }
 .dc-talk .comp-meta { display:flex; align-items:center; gap:3px; padding:0 4px; font-size:12px; color:var(--fg-muted) }
 .dc-talk .meta-btn { display:inline-flex; align-items:center; gap:5px; padding:3px 7px; border-radius:7px; color:var(--fg-muted) }

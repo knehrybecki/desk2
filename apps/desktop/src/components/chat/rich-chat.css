@@ -69,14 +69,6 @@
 .dc-talk .menu.model-menu-pop button {
   min-height: 0;
 }
-.se .menu.ctx-pop,
-.dc-talk .menu.ctx-pop,
-.menu.ctx-pop {
-  width: 268px !important;
-  max-width: calc(100vw - 32px) !important;
-  max-height: none !important;
-  overflow: visible !important;
-}
 .model-browser {
   width: min(444px, calc(100vw - 24px));
   max-height: min(476px, calc(100vh - 88px));
