@@ -50,6 +50,17 @@ Wydanie na telefony jest zawsze oznaczone jako prerelease i tak ma zostać: aktu
 - Android: własny podpis włącza się po dodaniu sekretów (`docs/ANDROID.md`).
 - iPhone: plik trzeba podpisać swoim kontem Apple (`docs/IPHONE.md`).
 
+### Test wewnętrzny w Google Play i TestFlight
+
+```bash
+bash scripts/release-mobile.sh play        # apps/mobile/build/store/desk-<wersja>-<numer>.aab
+bash scripts/release-mobile.sh testflight  # apps/mobile/build/store/desk-<wersja>-<numer>.ipa
+```
+
+Skrypt tylko buduje pliki. Do sklepu wgrywa je właściciel: AAB w Play Console → Testy → Test wewnętrzny, IPA programem Transporter.
+Numer buildu to liczba commitów, bo sklep nie przyjmie drugi raz tego samego numeru. Przy drugim buildzie z tego samego commita ustaw większy `DESK_BUILD_NUMBER`.
+Plików z `build/store` nie dodawaj do wydania na GitHubie. Aplikacja ze sklepu może mieć inny podpis niż APK z GitHuba, więc przejście między nimi wymaga odinstalowania i ponownego parowania.
+
 ## Jednorazowa konfiguracja kluczy aktualizatora (Tauri updater)
 
 1. Wygeneruj parę kluczy minisign:
