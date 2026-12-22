@@ -10,7 +10,7 @@ mod stream;
 pub(crate) mod turn;
 
 pub(crate) use files::codex_rollout_in_dir;
-use crate::chat::ChatEvent;
+use crate::chat::{ChatEvent, changes, short};
 use crate::tmux::ChatPane;
 use serde::Serialize;
 use serde_json::Value;
@@ -27,12 +27,14 @@ pub const PREFIX: &str = "tile:";
 /// Opening a chat shows this many of the last messages the owner wrote, with
 /// everything the agent did after each.
 const HISTORY_PROMPTS: usize = 40;
-/// Tool output in the chat is a preview; the terminal keeps all of it.
-const OUTPUT_CHARS: usize = 4000;
+/// What a command of the program printed is a preview; the terminal keeps all of it.
+const SAID_CHARS: usize = 4000;
 const POLL: Duration = Duration::from_millis(250);
 /// A message sent from the chat that never showed up in the transcript stops
 /// hiding the next equal one after this long.
 const ECHO_TTL: Duration = Duration::from_secs(60);
+/// How Claude Code marks a note about a task that worked beside the conversation.
+const TASK_NOTE: &str = "task-notification";
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,37 +119,6 @@ pub fn parse_hook_state(text: &str) -> Option<HookState> {
     })
 }
 
-fn clip(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_string(),
-    }
-}
-
-fn content_text(content: &Value) -> String {
-    match content {
-        Value::String(s) => s.clone(),
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|b| match b["type"].as_str() {
-                Some("text") => b["text"].as_str().map(str::to_string),
-                Some("image") => Some("[obraz]".to_string()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Null => String::new(),
-        other => other.to_string(),
-    }
-}
-
-fn tool_input(input: &Value) -> String {
-    match input {
-        Value::String(s) => clip(s, 500),
-        _ => clip(&input.to_string(), 500),
-    }
-}
-
 /// What Claude Code stores between `<name>` and `</name>`.
 fn tagged<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let open = format!("<{name}>");
@@ -210,8 +181,8 @@ pub struct Replay {
     running: bool,
     /// The open turn is a slash command, and nothing came for it yet.
     command: bool,
-    /// Tool calls without a result yet: id -> (name, input).
-    open_tools: Vec<(String, String, String)>,
+    /// Tool calls without a result yet: id, name, the whole input.
+    open_tools: Vec<(String, String, Value)>,
     agents: HashMap<String, String>,
     /// The permission request shown in the chat (its tool id).
     asked: Option<String>,
@@ -252,7 +223,7 @@ impl Replay {
     /// Claude Code answered the command by itself: no model works on it and no Stop hook will come.
     fn command_done(&mut self, said: &str, out: &mut Vec<ChatEvent>) {
         if !(self.running && self.command) { return; }
-        if !said.is_empty() { out.push(ChatEvent::TextDelta { text: clip(said, OUTPUT_CHARS) }); }
+        if !said.is_empty() { out.push(ChatEvent::TextDelta { text: short::clip(said, SAID_CHARS) }); }
         self.end_turn(false, out);
     }
 
@@ -274,6 +245,7 @@ impl Replay {
         }
         match v["type"].as_str() {
             Some("user") => self.user(&v, echo, out),
+            Some("attachment") if v["attachment"]["type"] == "queued_command" => self.queued(&v["attachment"], echo, out),
             Some("assistant") => self.assistant(&v, out),
             Some("system") if v["subtype"] == "compact_boundary" => out.push(ChatEvent::compacted(&v["compactMetadata"])),
             Some("system") if v["subtype"] == "local_command" => {
@@ -294,20 +266,26 @@ impl Replay {
                     self.asked = None;
                     out.push(ChatEvent::PermissionCancelled { id: perm_id(&id) });
                 }
+                let ok = b["is_error"] != true;
+                let told = &v["toolUseResult"];
+                // An agent that works beside the conversation has only just begun: a note tells later that it is done.
+                let begun = told["isAsync"] == true;
                 self.open_tools.retain(|(t, _, _)| *t != id);
                 out.push(ChatEvent::ToolResult {
                     id: id.clone(),
-                    ok: b["is_error"] != true,
-                    output: clip(&content_text(&b["content"]), OUTPUT_CHARS),
+                    ok,
+                    output: if begun { String::new() } else { short::answer(&b["content"]) },
                     file_paths: Vec::new(),
+                    changes: if ok { changes::claude(told) } else { Vec::new() },
+                    ms: None,
                 });
-                if let Some(agent) = self.agents.remove(&id) {
+                if !begun && let Some(agent) = self.agents.remove(&id) {
                     out.push(ChatEvent::SubagentEnd { parent_tool_id: id, agent });
                 }
             }
             return;
         }
-        let text = content_text(content);
+        let text = short::text(content);
         let trimmed = crate::conversations::without_note(&text);
         if trimmed.starts_with("[Request interrupted by user") {
             if self.running {
@@ -322,13 +300,16 @@ impl Replay {
             return self.command_done(&said, out);
         }
         let origin = v["origin"]["kind"].as_str();
+        if origin == Some(TASK_NOTE) {
+            return self.task_done(trimmed, out);
+        }
         let command = slash_command(trimmed);
         let is_command = command.is_some();
         let shown = match origin {
             Some("human") | None if is_command => command,
             Some("human") => Some(trimmed.to_string()),
             None if !trimmed.starts_with('<') && !trimmed.is_empty() => Some(trimmed.to_string()),
-            _ => None, // task notifications, system reminders
+            _ => None, // messages of other sessions, system reminders
         };
         let Some(text) = shown.filter(|t| !t.is_empty()) else { return };
         if text.starts_with("/mcp enable ") || text.starts_with("/mcp disable ") {
@@ -347,16 +328,43 @@ impl Replay {
             if !self.running { self.end_turn(false, out); }
             return;
         }
+        self.prompt(text, is_command, echo, out);
+    }
+
+    fn prompt(&mut self, text: String, command: bool, echo: &mut dyn FnMut(&str) -> bool, out: &mut Vec<ChatEvent>) {
         if self.running {
             // A new prompt while a turn ran (queued message): close the old one.
             self.end_turn(false, out);
         }
         self.running = true;
-        self.command = is_command;
+        self.command = command;
         if !echo(&text) {
             out.push(ChatEvent::UserMessage { text });
         }
         out.push(ChatEvent::TurnStart);
+    }
+
+    /// What came while Claude worked and what it read between two steps, without a new turn.
+    fn queued(&mut self, item: &Value, echo: &mut dyn FnMut(&str) -> bool, out: &mut Vec<ChatEvent>) {
+        let text = short::text(&item["prompt"]);
+        let text = crate::conversations::without_note(&text);
+        match (item["commandMode"].as_str(), item["origin"]["kind"].as_str()) {
+            (Some(TASK_NOTE), _) => self.task_done(text, out),
+            (Some("prompt"), Some("human") | None) if item["isMeta"] != true && !text.is_empty() && !text.starts_with('<') => {
+                self.prompt(text.to_string(), false, echo, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// The note Claude gets when something that worked beside the conversation is done. Other notes only tell how it goes.
+    fn task_done(&mut self, note: &str, out: &mut Vec<ChatEvent>) {
+        let (Some(id), Some(_)) = (tagged(note, "tool-use-id"), tagged(note, "status")) else { return };
+        let Some(agent) = self.agents.remove(id) else { return };
+        if let Some(said) = tagged(note, "result").filter(|said| !said.is_empty()) {
+            out.push(ChatEvent::SubagentText { parent_tool_id: id.into(), text: said.into() });
+        }
+        out.push(ChatEvent::SubagentEnd { parent_tool_id: id.into(), agent });
     }
 
     fn assistant(&mut self, v: &Value, out: &mut Vec<ChatEvent>) {
@@ -376,17 +384,14 @@ impl Replay {
                         out.push(ChatEvent::TextDelta { text: text.to_string() });
                     }
                 }
-                Some("thinking") => {
-                    let text = b["thinking"].as_str().unwrap_or_default();
-                    if !text.trim().is_empty() {
-                        out.push(ChatEvent::ThinkingDelta { text: text.to_string() });
-                    }
+                // Mostly without a text: it still marks when the agent stopped thinking.
+                Some("thinking" | "redacted_thinking") => {
+                    out.push(ChatEvent::ThinkingDelta { text: b["thinking"].as_str().unwrap_or_default().trim().to_string() });
                 }
                 Some("tool_use") => {
                     let id = b["id"].as_str().unwrap_or_default().to_string();
                     let name = b["name"].as_str().unwrap_or_default().to_string();
-                    let input = tool_input(&b["input"]);
-                    self.open_tools.push((id.clone(), name.clone(), input.clone()));
+                    self.open_tools.push((id.clone(), name.clone(), b["input"].clone()));
                     let file_paths = crate::file_panel::tool_paths(&name, &b["input"]);
                     let recorded_at = if file_paths.is_empty() { None } else {
                         v["timestamp"].as_str()
@@ -396,9 +401,11 @@ impl Replay {
                     out.push(ChatEvent::ToolCall {
                         id: id.clone(),
                         name: name.clone(),
-                        input,
+                        input: short::input(&b["input"]),
                         file_paths,
                         recorded_at,
+                        parent: None,
+                        changes: changes::asked(&name, &b["input"], ""),
                     });
                     if matches!(name.as_str(), "Task" | "Agent") {
                         let agent = b["input"]["subagent_type"]
@@ -445,22 +452,25 @@ impl Replay {
         }
         if st.is_permission() {
             let open = self.open_tools.last().cloned();
-            let (key, tool, summary) = match (&st.tool_name, &st.tool_use_id) {
-                (Some(name), Some(id)) => (id.clone(), name.clone(), st.tool_input.as_ref().map(tool_input).unwrap_or_default()),
+            let input = st.tool_input.clone();
+            let (key, tool, input) = match (&st.tool_name, &st.tool_use_id) {
+                (Some(name), Some(id)) => (id.clone(), name.clone(), input),
                 (Some(name), None) => {
                     // Same tool as the last open call: that call is what the dialog is about.
                     match open.filter(|(_, n, _)| n == name) {
-                        Some((id, _, input)) => (id, name.clone(), st.tool_input.as_ref().map(tool_input).unwrap_or(input)),
-                        None => (format!("{}-{}", st.ts, name), name.clone(), st.tool_input.as_ref().map(tool_input).unwrap_or_default()),
+                        Some((id, _, asked)) => (id, name.clone(), input.or(Some(asked))),
+                        None => (format!("{}-{}", st.ts, name), name.clone(), input),
                     }
                 }
                 // Notification without tool details: keep a request already shown.
                 (None, _) if self.asked.is_some() => return,
                 (None, _) => match open {
-                    Some((id, name, input)) => (id, name, input),
+                    Some((id, name, asked)) => (id, name, Some(asked)),
                     None => return,
                 },
             };
+            // Whole, never shortened: it is what the person agrees to.
+            let summary = input.map(|input| input.as_str().map_or_else(|| input.to_string(), str::to_owned)).unwrap_or_default();
             if self.asked.as_deref() == Some(key.as_str()) {
                 return;
             }
@@ -552,11 +562,16 @@ pub fn past(agent: &str, id: &str, text: &str, cut: bool) -> Vec<Past> {
     times.into_iter().zip(events).skip(from).map(|(at, event)| Past { at, event }).collect()
 }
 
-/// The time of a transcript line, from its own `timestamp` and not one inside a tool's answer.
+/// The time of a transcript line, from its own field and not one inside a tool's answer.
 fn line_time(line: &str) -> Option<i64> {
     #[derive(serde::Deserialize)]
-    struct Stamped { timestamp: Option<String> }
-    let at = serde_json::from_str::<Stamped>(line).ok()?.timestamp?;
+    struct Stamped {
+        timestamp: Option<String>,
+        /// Antigravity.
+        created_at: Option<String>,
+    }
+    let line = serde_json::from_str::<Stamped>(line).ok()?;
+    let at = line.timestamp.or(line.created_at)?;
     Some(chrono::DateTime::parse_from_rfc3339(&at).ok()?.timestamp_millis())
 }
 
@@ -1431,6 +1446,64 @@ mod tests {
         assert_eq!(serde_json::to_value(&ev[2]).unwrap(), serde_json::json!({"type":"compaction","state":"done","before":967000,"after":21000}));
         assert!(!ev.iter().any(|e| matches!(e, ChatEvent::Usage { .. })), "words of the program itself use nothing");
         assert_eq!(ev.len(), 5, "{ev:?}");
+    }
+
+    /// Lines of Claude 2.1.354. What the person writes while it works is never a "user" line.
+    #[test]
+    fn a_message_written_during_the_work_stands_where_claude_read_it() {
+        let queued = |mode: &str, origin: &str, text: &str| serde_json::json!({"type":"attachment","uuid":text,"attachment":{"type":"queued_command","commandMode":mode,"origin":{"kind":origin},"prompt":text}});
+        let ev = run(&[
+            human("napraw testy", "u1"),
+            serde_json::json!({"type":"assistant","uuid":"a1","message":{"content":[{"type":"text","text":"Patrzę."}],"stop_reason":"tool_use"}}),
+            queued("prompt", "human", "tylko te od czatu"),
+            queued("prompt", "peer", "a message of another session"),
+            queued("task-notification", "task-notification", "<task-notification>\n<status>completed</status>\n</task-notification>"),
+            serde_json::json!({"type":"assistant","uuid":"a2","message":{"content":[{"type":"text","text":"Gotowe."}],"stop_reason":"end_turn"}}),
+        ]);
+        assert!(matches!(ev.as_slice(), [
+            ChatEvent::UserMessage { .. }, ChatEvent::TurnStart, ChatEvent::TextDelta { .. }, ChatEvent::TurnEnd { interrupted: false, .. },
+            ChatEvent::UserMessage { text }, ChatEvent::TurnStart, ChatEvent::TextDelta { .. }, ChatEvent::TurnEnd { .. },
+        ] if text == "tylko te od czatu"), "{ev:?}");
+    }
+
+    #[test]
+    fn an_agent_beside_the_conversation_ends_with_the_note_about_it() {
+        let note = |status: &str| format!("<task-notification>\n<task-id>x</task-id>\n<tool-use-id>t1</tool-use-id>\n{status}<summary>Agent \"Notes\"</summary>\n<result>The note is ready.</result>\n</task-notification>");
+        let from_task = |id: &str, text: String| serde_json::json!({"type":"user","uuid":id,"origin":{"kind":"task-notification"},"message":{"content":text}});
+        let ev = run(&[
+            human("notatka", "u1"),
+            serde_json::json!({"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","id":"t1","name":"Agent","input":{"prompt":"Write it","subagent_type":"Explore"}}],"stop_reason":"tool_use"}}),
+            serde_json::json!({"type":"user","uuid":"r1","toolUseResult":{"isAsync":true,"agentId":"x"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Async agent launched."}]}}),
+            serde_json::json!({"type":"assistant","uuid":"a2","message":{"content":[{"type":"text","text":"Pracuje."}],"stop_reason":"end_turn"}}),
+            from_task("n1", note("")),
+            from_task("n2", note("<status>completed</status>\n")),
+            from_task("n3", note("<status>completed</status>\n")),
+        ]);
+        let end = ev.iter().position(|e| matches!(e, ChatEvent::TurnEnd { .. })).unwrap();
+        assert!(ev[..end].iter().any(|e| matches!(e, ChatEvent::ToolResult { output, .. } if output.is_empty())), "{ev:?}");
+        assert!(matches!(&ev[end + 1..], [ChatEvent::SubagentText { text, .. }, ChatEvent::SubagentEnd { parent_tool_id, .. }]
+            if text == "The note is ready." && parent_tool_id == "t1"), "{ev:?}");
+    }
+
+    /// The transcript tells what Edit did beside its answer.
+    #[test]
+    fn a_step_read_back_tells_its_change_and_an_approval_shows_all_of_it() {
+        let long = "x".repeat(20_000);
+        let mut r = Replay::new(None);
+        let (mut out, mut no) = (Vec::new(), |_: &str| false);
+        for line in [
+            human("zmień", "u1"),
+            serde_json::json!({"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/app/a.ts","old_string":"a","new_string":long}}],"stop_reason":"tool_use"}}),
+        ] {
+            r.line(&line.to_string(), &mut no, &mut out);
+        }
+        assert!(matches!(out.last(), Some(ChatEvent::ToolCall { changes, input, .. }) if changes[0].added == 1 && input.len() < 10_000), "{out:?}");
+        out.clear();
+        r.hook(&HookState { event: "PermissionRequest".into(), tool_name: Some("Edit".into()), ..HookState::default() }, &mut out);
+        assert!(matches!(&out[0], ChatEvent::PermissionRequest { summary, .. } if summary.contains(&long)), "never shortened: the person agrees to it");
+        r.line(&serde_json::json!({"type":"user","uuid":"r1","toolUseResult":{"filePath":"/app/a.ts","structuredPatch":[{"oldStart":5,"oldLines":1,"newStart":5,"newLines":1,"lines":["-a","+b"]}]},
+            "message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"updated"}]}}).to_string(), &mut no, &mut out);
+        assert!(matches!(out.last(), Some(ChatEvent::ToolResult { changes, .. }) if changes[0].hunks[0].old == 5), "{out:?}");
     }
 
     #[test]

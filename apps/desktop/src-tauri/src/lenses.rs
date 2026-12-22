@@ -180,6 +180,10 @@ pub fn strip_output(output: &str) -> String {
                     i += 1;
                 }
             }
+            // Anything can follow ESC: step over the whole letter, not one byte of it.
+            while !output.is_char_boundary(i) {
+                i += 1;
+            }
             continue;
         }
         if b == b'\r' {
@@ -1402,6 +1406,8 @@ mod tests {
         assert_eq!(strip_output("hello\n"), "hello\n");
         assert_eq!(strip_output("aaa\rbbb\n"), "bbb\n");
         assert_eq!(strip_output("\x1b[32mok\x1b[0m\n"), "ok\n");
+        // A letter of more than one byte right after ESC is not cut in half.
+        assert_eq!(strip_output("a\x1bżb\x1b(żc\x1b[ż1md\x1bż"), "abcd");
     }
 
     #[test]

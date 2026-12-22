@@ -103,14 +103,15 @@ pub fn tool_paths(name: &str, input: &serde_json::Value) -> Vec<String> {
         }
     };
     match name.to_ascii_lowercase().as_str() {
-        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "edit_file" => {
-            for key in ["file_path", "path", "notebook_path", "file"] {
+        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "edit_file" | "replace" => {
+            for key in ["file_path", "path", "Path", "notebook_path", "file"] {
                 if let Some(path) = input[key].as_str() {
                     add(path);
                 }
             }
         }
-        "file_change" => {
+        // Codex: the older output, its app server.
+        "file_change" | "filechange" => {
             if let Some(changes) = input.as_array().or_else(|| input["changes"].as_array()) {
                 for path in changes.iter().filter_map(|change| change["path"].as_str()) {
                     add(path);

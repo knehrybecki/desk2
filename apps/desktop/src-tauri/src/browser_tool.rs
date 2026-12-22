@@ -653,7 +653,7 @@ mod tests {
         assert!(memory.seen("t1", 4).names.is_empty());
 
         // Another tool, or a chat without a page: as it was.
-        let call = |name: &str| ChatEvent::ToolCall { id: "a".into(), name: name.into(), input: r#"{"ref":"3-12"}"#.into(), file_paths: vec![], recorded_at: None };
+        let call = |name: &str| ChatEvent::ToolCall { id: "a".into(), name: name.into(), input: r#"{"ref":"3-12"}"#.into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![] };
         for name in ["mcp__files__write", CLI_NAME] {
             assert!(matches!(readable("chat-without-a-page", call(name)), ChatEvent::ToolCall { input, .. } if input == r#"{"ref":"3-12"}"#));
         }

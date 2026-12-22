@@ -3,13 +3,16 @@
 //! for the conversation. Only the legacy exec fallback consumes it to EOF.
 
 pub(crate) mod catalog;
+pub(crate) mod changes;
 pub(crate) mod control;
 mod generic;
 pub(crate) mod connectors;
 mod parse;
+pub(crate) use parse::{mcp_name, web_step};
 mod policy;
 pub(crate) use policy::opencode_version_supported;
 mod rpc;
+pub(crate) mod short;
 #[cfg(all(test, unix))]
 mod fake_tests;
 
@@ -86,17 +89,25 @@ pub enum ChatEvent {
     TextDelta {
         text: String,
     },
+    /// Most agents keep their thoughts to themselves: an empty text still marks when they begin and end.
     ThinkingDelta {
         text: String,
     },
     ToolCall {
         id: String,
         name: String,
+        /// JSON, or the plain text of a command.
         input: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         file_paths: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recorded_at: Option<u64>,
+        /// The step of a sub-agent: the call that started it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        /// What it is about to change. The result tells what it did change.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<changes::FileChange>,
     },
     ToolResult {
         id: String,
@@ -104,6 +115,20 @@ pub enum ChatEvent {
         output: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         file_paths: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<changes::FileChange>,
+        /// How long it took, when the agent tells it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ms: Option<u64>,
+    },
+    /// The whole list of steps the agent works by, every time it changes.
+    Plan {
+        steps: Vec<PlanStep>,
+    },
+    /// What a sub-agent says, which is not the answer of the conversation.
+    SubagentText {
+        parent_tool_id: String,
+        text: String,
     },
     SubagentStart {
         parent_tool_id: String,
@@ -166,6 +191,36 @@ pub enum ChatEvent {
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlanStep {
+    pub text: String,
+    pub status: StepStatus,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StepStatus {
+    Pending,
+    Running,
+    Done,
+}
+
+impl PlanStep {
+    /// The list as Codex tells it (`step`), an ACP agent (`content`) or Antigravity (`title`).
+    pub(crate) fn list(steps: &serde_json::Value) -> Vec<Self> {
+        let steps = steps.as_array().map(Vec::as_slice).unwrap_or_default();
+        steps.iter().filter_map(|step| {
+            let text = ["step", "content", "title"].iter().find_map(|key| step[*key].as_str())?;
+            let status = match step["status"].as_str() {
+                Some("inProgress" | "in_progress") => StepStatus::Running,
+                Some("completed" | "done" | "skipped") => StepStatus::Done,
+                _ => StepStatus::Pending,
+            };
+            Some(Self { text: short::clip(text, 400), status })
+        }).take(100).collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
