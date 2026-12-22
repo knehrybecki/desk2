@@ -315,6 +315,59 @@ fn a_new_version_with_other_accounts_starts_from_the_first() {
     assert!(s.run.roles["naprawia"].parked.is_empty());
 }
 
+/// Its account rests, but Claude may still go on by itself next to whoever has the copy.
+#[test]
+fn a_session_let_go_by_a_new_version_is_stopped_when_it_wakes_up() {
+    let changed = |s: &mut Sim, def: serde_json::Value| {
+        let def = crate::flow::def::parse(&def).unwrap();
+        s.ev(Event::Apply { def: Box::new(def), end_at_ms: None }).unwrap();
+        s.report("naprawia", "ok");
+    };
+    // Other accounts, or no such session at all.
+    for removed in [false, true] {
+        let mut s = fixing(relay());
+        let first = s.slug("naprawia");
+        s.runs_out("naprawia");
+        let mut def = relay();
+        if removed {
+            def["roles"].as_array_mut().unwrap().remove(1);
+            def["links"] = json!([{"from": "szuka", "to": "sprawdza"}, {"from": "sprawdza", "to": "szuka"}]);
+        } else {
+            def["roles"][1]["relay"] = json!([{"agent": "gemini"}]);
+        }
+        changed(&mut s, def);
+        s.settle();
+        if !removed {
+            s.report("sprawdza", "nie-przeszlo");
+        }
+        assert!(s.run.roles.get("naprawia").is_none_or(|r| r.sessions().all(|x| *x != first)), "removed: {removed}");
+        assert!(s.run.slugs().contains(&first), "Desk still looks at it, removed: {removed}");
+        s.wait(MIN);
+        s.interrupted.clear();
+        s.turn(&first, TurnState::Woke);
+        s.tick();
+        assert_eq!(s.interrupted, std::slice::from_ref(&first), "removed: {removed}");
+        s.turn(&first, TurnState::Gone);
+        s.tick();
+        assert!(!s.run.slugs().contains(&first));
+    }
+}
+
+/// Nobody may remind it any more, but what it changed must not be lost in the copy.
+#[test]
+fn a_turn_that_ends_without_a_result_after_the_hour_is_set_aside() {
+    let mut s = Sim::until(bugs(), Some(60 * MIN));
+    s.found("szuka", &["Zły VAT"]);
+    s.wait(60 * MIN - s.now + 1);
+    s.tick();
+    let sent = s.sent.len();
+    let slug = s.slug("naprawia");
+    s.turn(&slug, TurnState::Idle);
+    s.wait(2 * MIN);
+    s.settle();
+    assert_eq!((s.run.state, s.aside.len(), s.sent.len()), (RunState::Done, 1, sent));
+}
+
 #[test]
 fn the_end_hour_comes_while_asleep() {
     let mut s = Sim::until(bugs(), Some(60 * MIN));

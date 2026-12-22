@@ -1665,17 +1665,20 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
     Ok(worktrees_dir(project)?.join(format!("{workflow}-{node}")))
 }
 
+/// A huge project takes minutes; longer than this git is stuck.
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(project)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
+        .args(args);
+    let out = crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

@@ -186,7 +186,10 @@ impl End {
         let len = std::fs::metadata(file).map_or(0, |m| m.len());
         if len != self.len && now_ms - self.looked_ms >= SEARCH_MS {
             (self.len, self.looked_ms) = (len, now_ms);
+            let woke = self.tail.woke;
             self.tail = tail::read(file, self.since, tail::END).unwrap_or_default();
+            // The same turn, only so long that its beginning was not read any more.
+            self.tail.woke |= woke && self.tail.prompt.is_empty() && !self.tail.limit;
         }
     }
 }
@@ -349,6 +352,12 @@ impl Watch {
         let Some(h) = hook else {
             return if says_working(&look.screen) { TurnState::Working } else { TurnState::Idle };
         };
+        // Told in the same way as a question, but nobody is asked for anything.
+        match h.notification_type.as_deref() {
+            Some("quota_auto_resume_fired") => return TurnState::Working,
+            Some("quota_auto_resume_stale" | "quota_auto_resume_disabled") => return TurnState::Idle,
+            _ => {}
+        }
         match state_for(&h.event, h.notification_type.as_deref()) {
             // Answered: the tool runs now, and the next hook comes only after it.
             Some(State::Waiting) if h.is_permission() && !shows_permission_dialog(&look.screen) => TurnState::Working,
@@ -560,6 +569,43 @@ mod tests {
         assert_eq!(e.titled(asks), TurnState::Approval);
         // Before any work the same place on the screen belongs to the questions of the start.
         assert_eq!(Eye::new("codex").see(CODEX_UPDATE, None), TurnState::Starting);
+    }
+
+    /// Claude tells about its wait for the limit in the same way it asks for a permission.
+    #[test]
+    fn a_notice_about_the_limit_is_no_question() {
+        let notice = |kind: &str| Some(HookState { notification_type: Some(kind.into()), ..hook("Notification", 1_004).unwrap() });
+        for (kind, state) in [
+            ("quota_auto_resume_fired", TurnState::Working),
+            ("quota_auto_resume_stale", TurnState::Idle),
+            ("quota_auto_resume_disabled", TurnState::Idle),
+            ("permission_prompt", TurnState::Working),
+            ("elicitation_dialog", TurnState::Approval),
+        ] {
+            assert_eq!(Eye::new("claude").see(&claude_idle(), notice(kind)), state, "{kind}");
+        }
+    }
+
+    /// The note that Claude went on by itself lies far back after a long turn.
+    #[test]
+    fn a_long_turn_after_the_reset_is_still_claudes_own() {
+        let t = tempfile::NamedTempFile::new().unwrap();
+        let asked = json!({"type":"user","origin":{"kind":"human"},"message":{"content":"Napraw VAT"}});
+        let goes_on = json!({"type":"user","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"content":"Continue."}});
+        let start = format!("{asked}\n{goes_on}\n");
+        std::fs::write(t.path(), &start).unwrap();
+        let mut end = End::default();
+        end.look(t.path(), 10_000);
+        assert!(end.tail.woke);
+        let says = json!({"type":"assistant","message":{"content":[{"type":"text","text":"x".repeat(1000)}]}}).to_string() + "\n";
+        let long = start + &says.repeat(600);
+        std::fs::write(t.path(), &long).unwrap();
+        end.look(t.path(), 20_000);
+        assert!(end.tail.prompt.is_empty() && end.tail.woke);
+        // The next message starts a turn that somebody asked for.
+        std::fs::write(t.path(), format!("{long}{asked}\n")).unwrap();
+        end.look(t.path(), 30_000);
+        assert!(!end.tail.woke);
     }
 
     #[test]

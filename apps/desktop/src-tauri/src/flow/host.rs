@@ -141,7 +141,8 @@ impl Host for DeskHost {
     }
 
     fn can_run(&self, def: &Definition) -> Result<(), String> {
-        can_hand_in(def, self.app.state::<crate::mcp::AppMcp>().0.status().running)
+        let tmux = self.app.state::<App>().sessions.chat_tmux().is_ok();
+        can_hand_in(def, self.app.state::<crate::mcp::AppMcp>().0.status().running, tmux)
     }
 
     fn planned(&self) {
@@ -413,7 +414,14 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
 }
 
 /// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
-fn can_hand_in(def: &Definition, tools: bool) -> Result<(), String> {
+fn can_hand_in(def: &Definition, tools: bool, tmux: bool) -> Result<(), String> {
+    if !tmux {
+        return Err(tr!(
+            "Workflow działa tylko z tmuxem: bez niego Desk nie widzi, kiedy sesja skończyła.",
+            "A workflow needs tmux: without it Desk cannot see when a session has finished."
+        )
+        .into());
+    }
     if tools || def.roles.iter().all(has_no_tools) {
         return Ok(());
     }
@@ -562,8 +570,10 @@ mod tests {
     #[test]
     fn a_workflow_whose_sessions_could_not_hand_work_in_does_not_start() {
         let def = |agent: &str| parse(&json!({ "name": "Nocne", "roles": [{ "id": "a", "agent": agent, "task": "Szukaj." }], "links": [] })).unwrap();
-        assert!(can_hand_in(&def("claude"), true).is_ok() && can_hand_in(&def("gemini"), false).is_ok());
-        assert!(can_hand_in(&def("claude"), false).unwrap_err().contains("Serwer MCP „desk”"));
+        assert!(can_hand_in(&def("claude"), true, true).is_ok() && can_hand_in(&def("gemini"), false, true).is_ok());
+        assert!(can_hand_in(&def("claude"), false, true).unwrap_err().contains("Serwer MCP „desk”"));
+        // Without tmux Desk cannot see when a session has finished: the run would stand still.
+        assert!(can_hand_in(&def("gemini"), true, false).unwrap_err().contains("tmux"));
     }
 
     /// Its limit is read from the same account the session is opened on.

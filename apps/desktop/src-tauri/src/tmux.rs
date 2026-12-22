@@ -242,10 +242,7 @@ impl Tmux {
     }
 
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = self
-            .command()
-            .args(args)
-            .output()
+        let out = crate::within::output(self.command().args(args), std::time::Duration::from_secs(30))
             .map_err(|e| format!("tmux: {e}"))?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
