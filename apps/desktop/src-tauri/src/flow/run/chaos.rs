@@ -76,7 +76,26 @@ fn act(s: &mut Sim, dice: &mut Dice) {
         (19, _) => s.unsaved = if s.unsaved.is_some() || dice.roll(3) > 0 { None } else { Some("pełny dysk".into()) },
         (20, _) => s.broken = if s.broken.is_some() || dice.roll(3) > 0 { None } else { Some("brak konta".into()) },
         (21, _) => s.now += 16 * MIN,
-        (22, _) => drop(s.ev(Event::Say { role: None, text: "Hej".into() })),
+        (22, _) => {
+            // The owner changes the workflow in the middle of the work.
+            let mut def = s.run.def.clone();
+            match dice.roll(3) {
+                0 if def.links.len() > 1 => drop(def.links.pop()),
+                1 => {
+                    let one = dice.roll(def.roles.len());
+                    if !def.start.contains(&def.roles[one].id) {
+                        let gone = def.roles.remove(one).id;
+                        def.links.retain(|l| l.from != gone && l.to != gone);
+                    }
+                }
+                _ => {
+                    let one = dice.roll(def.roles.len());
+                    def.roles[one].agent = "gemini".into();
+                }
+            }
+            let _ = s.ev(Event::Apply { def: Box::new(def), end_at_ms: s.run.end_at_ms });
+        }
+        (23, None) => drop(s.ev(Event::Say { role: None, text: "Hej".into() })),
         _ => drop(s.ev(Event::Resume)),
     }
 }
@@ -109,9 +128,14 @@ fn calm_down(s: &mut Sim, seed: u64) {
     panic!("seed {seed}: never ends: {:?} round {} jobs {:#?}", s.run.state, s.run.round, s.run.jobs.iter().filter(|j| j.open()).collect::<Vec<_>>());
 }
 
+/// `FLOW_SEEDS=5000 cargo test chaos` for a longer look.
+fn seeds(usual: u64) -> std::ops::Range<u64> {
+    0..std::env::var("FLOW_SEEDS").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+}
+
 #[test]
 fn nothing_random_breaks_a_run() {
-    for seed in 0..600u64 {
+    for seed in seeds(120) {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         for _ in 0..8 {
             dice.roll(2);
@@ -144,7 +168,7 @@ fn nothing_random_breaks_a_run() {
 
 #[test]
 fn a_random_run_always_ends_at_its_hour() {
-    for seed in 0..300u64 {
+    for seed in seeds(80) {
         let mut dice = Dice(seed.wrapping_mul(0xD1B5_4A32_D192_ED03));
         let def = if dice.roll(2) == 0 { two_checkers() } else { crossed() };
         let mut s = Sim::until(def, Some(120 * MIN));

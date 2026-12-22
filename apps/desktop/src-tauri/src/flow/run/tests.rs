@@ -111,7 +111,8 @@ impl Sim {
                 }
                 Effect::SetAside { job, copy, branch, message: _ } => {
                     self.aside.push(branch.clone());
-                    self.ev(Event::Saved { job, copy, commit: Some("a1".into()) })?;
+                    let commit = (!self.nothing_changed).then(|| "a1".to_string());
+                    self.ev(Event::Saved { job, copy, commit })?;
                 }
                 Effect::Notify { title, .. } => self.notices.push(title),
             }

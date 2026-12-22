@@ -374,6 +374,29 @@ fn a_question_from_a_session_closed_right_after_goes_to_the_owner() {
 }
 
 #[test]
+fn a_question_from_a_session_that_hangs_goes_to_the_owner() {
+    let mut s = fixing(with(bugs(), "stuck", json!("zdecyduj")));
+    s.ev(Event::Reported { role: "naprawia".into(), report: ask("Usunąć?") }).unwrap();
+    s.now += 16 * MIN;
+    s.settle();
+    assert_eq!(s.run.questions.len(), 1);
+}
+
+#[test]
+fn a_removed_session_is_not_opened_again() {
+    let mut s = fixing(bugs());
+    let mut v = bugs();
+    v["roles"].as_array_mut().unwrap().remove(1);
+    v["links"] = json!([{"from": "szuka", "to": "sprawdza"}, {"from": "sprawdza", "to": "szuka"}]);
+    s.ev(Event::Apply { def: Box::new(crate::flow::def::parse(&v).unwrap()), end_at_ms: None }).unwrap();
+    let slug = s.slug("naprawia");
+    s.turn(&slug, TurnState::Gone);
+    s.settle();
+    assert_eq!(s.opened.iter().filter(|r| *r == "naprawia").count(), 1);
+    assert_eq!(s.run.questions.len(), 2, "both cases wait for the owner");
+}
+
+#[test]
 fn fifteen_quiet_minutes_count_as_stuck() {
     let mut s = fixing(bugs());
     let old = s.slug("naprawia");
@@ -618,6 +641,46 @@ fn apply_changes_the_next_step_only() {
     s.report("testuje", "ok");
     assert!(s.last("szuka").contains("Szukaj tylko w koszyku."));
     assert!(!s.run.roles.contains_key("sprawdza"));
+}
+
+#[test]
+fn nothing_changed_means_no_branch_to_speak_of() {
+    let mut s = Sim::new(bugs());
+    s.found("szuka", &["A"]);
+    s.nothing_changed = true;
+    s.give("naprawia", ask("Usunąć?"));
+    let id = s.run.questions[0].id;
+    s.ev(Event::Answer { question: id, text: "Tak.".into() }).unwrap();
+    s.found("szuka", &[]);
+    assert_eq!(s.working(), ["naprawia"]);
+    assert!(!s.last("naprawia").contains("cherry-pick"), "{}", s.last("naprawia"));
+    assert!(!s.run.bus.iter().any(|m| m.text.contains("odlozone")));
+}
+
+#[test]
+fn a_session_removed_while_it_opens_leaves_its_case_to_the_owner() {
+    let mut s = Sim::new(bugs());
+    s.broken = Some("chwilowo".into());
+    s.found("szuka", &["A"]);
+    let mut v = bugs();
+    v["roles"].as_array_mut().unwrap().remove(1);
+    v["links"] = json!([{"from": "szuka", "to": "sprawdza"}, {"from": "sprawdza", "to": "szuka"}]);
+    s.ev(Event::Apply { def: Box::new(crate::flow::def::parse(&v).unwrap()), end_at_ms: None }).unwrap();
+    s.broken = None;
+    s.settle();
+    assert_eq!(s.run.questions.len(), 1);
+    assert_eq!(s.working(), ["szuka"], "the next round goes on");
+}
+
+#[test]
+fn only_effects_that_still_matter_are_wanted() {
+    let mut s = Sim::unstarted(bugs(), None);
+    let fx = s.run.on(Event::Tick(BTreeMap::new()), 0).unwrap();
+    assert!(matches!(&fx[0], Effect::Open { role } if role == "szuka"));
+    assert!(s.run.wants(&fx[0]));
+    s.run.on(Event::Stop, 0).unwrap();
+    assert!(!s.run.wants(&fx[0]));
+    assert!(s.run.wants(&Effect::Commit { job: 1, copy: "wspolna".into(), message: "x".into() }), "accepted work is saved anyway");
 }
 
 #[test]

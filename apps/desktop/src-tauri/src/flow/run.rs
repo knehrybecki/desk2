@@ -419,6 +419,8 @@ pub enum Event {
     Resume,
     Stop,
     Apply { def: Box<Definition>, end_at_ms: Option<i64> },
+    /// Something the owner should read in the Bus.
+    Note { kind: BusKind, text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -501,6 +503,21 @@ impl Run {
         }
     }
 
+    /// Is it still time to do this? Opening and pasting may have waited in a queue.
+    pub fn wants(&self, effect: &Effect) -> bool {
+        let role = |id: &str| self.roles.get(id).filter(|r| r.job.is_some());
+        match effect {
+            Effect::Open { role: id } => role(id).is_some_and(|r| r.phase == Phase::Opening && r.slug.is_none()),
+            Effect::Send { role: id, slug, .. } => role(id).is_some_and(|r| r.phase == Phase::Sending && r.slug.as_ref() == Some(slug)),
+            _ => true,
+        }
+    }
+
+    /// Desk was closed in the middle of the run.
+    pub fn interrupted(&mut self, now: i64) {
+        self.end(RunState::Stopped, tr!("Desk został zamknięty w trakcie pracy.", "Desk was closed in the middle of the work.").into(), now);
+    }
+
     pub fn active(&self) -> bool {
         !matches!(self.state, RunState::Done | RunState::Stopped)
     }
@@ -558,7 +575,8 @@ impl Run {
                 }
             }
             Event::Reported { role, report } => self.reported(&role, report)?,
-            Event::Saved { job, copy, commit } => self.saved(job, &copy, commit),
+            Event::Saved { job, copy, commit } => self.saved(job, &copy, commit, now),
+            Event::Note { kind, text } => drop(self.say(now, kind, None, None, text)),
             Event::SaveFailed { job, copy, error } => self.save_failed(job, &copy, &error, now, &mut fx),
             Event::Answer { question, text } => self.answer(question, &text, now)?,
             Event::Say { role, text } => self.owner_says(role.as_deref(), &text, now, &mut fx)?,
@@ -713,7 +731,7 @@ impl Run {
             return self.finish(id, report, now, fx);
         }
         let Some(job) = r.job else { return r.forget_session() };
-        if self.closing.is_some() {
+        if self.closing.is_some() || self.def.role(id).is_none() {
             r.forget_session();
             r.phase = Phase::Idle;
             r.job = None;
@@ -786,7 +804,7 @@ impl Run {
 
     fn finish(&mut self, id: &str, mut report: Report, now: i64, fx: &mut Vec<Effect>) {
         if let Some(ask) = report.question.take() {
-            let listens = self.roles.get(id).is_some_and(|r| r.slug.is_some());
+            let listens = self.roles.get(id).is_some_and(|r| r.slug.is_some() && r.turn == TurnState::Idle);
             let decides = self.def.stuck == Stuck::Zdecyduj && self.closing.is_none() && listens;
             let case = self.roles.get(id).and_then(|r| r.job).map(|j| self.case_of(j));
             if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == case).filter(|j| decides && !j.decided) {
@@ -857,7 +875,7 @@ impl Run {
             j.halted = true;
         }
         if !self.parts_at_work(case) {
-            self.set_aside(case, now, fx);
+            self.set_aside(case, fx);
         }
         if self.def.stuck == Stuck::Zapytaj {
             let who = self.role_name(id);
@@ -954,6 +972,14 @@ impl Run {
         }
         (self.hash, self.name, self.end_at_ms) = (def.hash(), def.name.clone(), end_at_ms);
         self.def = def;
+        // Not told anything yet and not part of it any more: the case goes to someone else.
+        for (_, r) in self.roles.iter_mut().filter(|(id, r)| r.phase == Phase::Opening && self.def.role(id).is_none()) {
+            r.phase = Phase::Idle;
+            let job = r.job.take();
+            if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
+                j.state = JobState::Queued;
+            }
+        }
         self.note(now, tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.").into());
         Ok(())
     }
@@ -1066,7 +1092,7 @@ impl Run {
         }
         let Some(j) = self.job_mut(case) else { return };
         let (halted, steps) = (j.halted, std::mem::take(&mut j.parts));
-        if halted { self.set_aside(case, now, fx) } else { self.go_on(case, steps, now, fx) }
+        if halted { self.set_aside(case, fx) } else { self.go_on(case, steps, now, fx) }
     }
 
     fn go_on(&mut self, case: u32, mut steps: Vec<Step>, now: i64, fx: &mut Vec<Effect>) {
@@ -1248,8 +1274,22 @@ impl Run {
         }
     }
 
-    fn saved(&mut self, job: u32, copy: &str, commit: Option<String>) {
+    fn saved(&mut self, job: u32, copy: &str, commit: Option<String>, now: i64) {
+        let aside = self.saving.iter().find(|e| e.saves(job, copy)).and_then(|e| match e {
+            Effect::SetAside { branch, .. } => Some(branch.clone()),
+            _ => None,
+        });
         self.saving.retain(|e| !e.saves(job, copy));
+        if let Some(branch) = aside.filter(|_| commit.is_some()) {
+            let title = self.case_title(self.jobs.iter().find(|j| j.id == job).and_then(|j| j.item));
+            self.note(now, tr!(
+                format!("Niesprawdzone zmiany do „{title}” są na gałęzi {branch}."),
+                format!("Unchecked changes for \"{title}\" are on the branch {branch}.")
+            ));
+            if let Some(j) = self.job_mut(job) {
+                j.branches.push(branch);
+            }
+        }
         self.release(job, copy);
         self.revive(job);
         let Some(j) = self.jobs.iter().find(|j| j.id == job) else { return };
@@ -1326,18 +1366,22 @@ impl Run {
         let unchecked: Vec<u32> =
             self.jobs.iter().filter(|j| matches!(j.state, JobState::Queued | JobState::Split) && !j.copies.is_empty()).map(|j| j.id).collect();
         for job in unchecked {
-            self.set_aside(job, now, fx);
+            self.set_aside(job, fx);
         }
         if !self.jobs.iter().any(|j| !j.copies.is_empty()) {
             self.end(RunState::Done, reason, now);
         }
     }
 
+    fn case_title(&self, item: Option<u32>) -> String {
+        self.item(item).map_or_else(|| tr!(format!("Runda {}", self.round), format!("Round {}", self.round)), |i| i.title.clone())
+    }
+
     /// Puts the case's uncommitted changes on a branch of their own, so the copy is clean again.
-    fn set_aside(&mut self, job: u32, now: i64, fx: &mut Vec<Effect>) {
+    fn set_aside(&mut self, job: u32, fx: &mut Vec<Effect>) {
         let Some(j) = self.jobs.iter().find(|j| j.id == job) else { return };
         let (copies, item) = (j.copies.clone(), j.item);
-        let title = self.item(item).map_or_else(|| tr!(format!("Runda {}", self.round), format!("Round {}", self.round)), |i| i.title.clone());
+        let title = self.case_title(item);
         for j in self.jobs.iter_mut().filter(|j| j.parent == Some(job)) {
             j.state = JobState::Done;
         }
@@ -1357,13 +1401,6 @@ impl Run {
             }
             self.asides += 1;
             let branch = format!("wf/{}/odlozone-{}", self.id, self.asides);
-            self.note(now, tr!(
-                format!("Niesprawdzone zmiany do „{title}” są na gałęzi {branch}."),
-                format!("Unchecked changes for \"{title}\" are on the branch {branch}.")
-            ));
-            if let Some(j) = self.job_mut(job) {
-                j.branches.push(branch.clone());
-            }
             let message = tr!(format!("Odłożone: {}", clip(&title, 60)), format!("Set aside: {}", clip(&title, 60)));
             self.save(Effect::SetAside { job, copy, branch, message }, fx);
         }
