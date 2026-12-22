@@ -1524,7 +1524,7 @@ export const pl = {
   "mcp.approvalTitle": "Zgoda: {tool}",
   "mcp.approvalFrom": "Agent: {agent} · sesja: {session}",
   "mcp.approvalFromChat": "Agent: {agent} · z czatu",
-  "mcp.approvalTruncated": "Opis jest długi — zatwierdzenie możliwe tylko na komputerze.",
+  "mcp.approvalTruncated": "Nie widać całej treści: jest za długa albo ukryto w niej klucz. Zatwierdzić można tylko na komputerze.",
   "mcp.approve": "Zatwierdź",
   "mcp.deny": "Odrzuć",
   "glos.engineChecking": "Sprawdzanie silnika głosu…",

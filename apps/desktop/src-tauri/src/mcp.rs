@@ -725,14 +725,31 @@ fn clip_chars(text: &str, max: usize) -> (String, bool) {
 
 /// Characters that hide or reorder what the owner reads are written out.
 fn plain_text(text: &str) -> String {
-    let hides = |c: char| c != '\n' && (c.is_control() || matches!(c, '\u{AD}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
-        | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E007F}'));
-    text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
+    let hides = |c: char| c != '\n' && (c.is_control() || matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}'
+        | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}'));
+    // One U+FE0F right after a symbol only asks for its colour form, as in a warning sign.
+    let symbol = |c: char| matches!(c, '\u{A9}' | '\u{AE}' | '\u{203C}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2190}'..='\u{27FF}' | '\u{2900}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}');
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    for c in text.chars() {
         if c == '\t' { out.push_str("    "); }
-        else if hides(c) { out.push_str(&format!("\\u{{{:04x}}}", c as u32)); }
+        else if hides(c) && !(c == '\u{FE0F}' && before != '\u{2800}' && symbol(before)) { out.push_str(&format!("\\u{{{:04x}}}", c as u32)); }
         else { out.push(c); }
-        out
-    })
+        before = c;
+    }
+    out
+}
+
+/// A field that takes one line of an approval: it cannot start a line that looks like another field.
+fn field_line(text: &str, session_token: Option<&str>) -> String {
+    redact_text(text, session_token).replace('\n', "\\u{000a}")
+}
+
+/// A private key is redacted with everything up to its end, so the text around it is not all there.
+fn hides_lines(shown: &str) -> bool {
+    shown.contains("-----BEGIN ") && shown.contains("PRIVATE KEY-----") && shown.contains("[REDACTED]")
 }
 
 fn redact_text(text: &str, session_token: Option<&str>) -> String {
@@ -2248,10 +2265,12 @@ impl McpEngine {
         let spoken = CALLER_LEFT.with_borrow(Option::is_none) || is_live_voice(session) || conversation_of(session).starts_with("voice-live-");
         let timeout = if spoken { self.approval_timeout.min(SPOKEN_APPROVAL_TIMEOUT) } else { self.approval_timeout };
         let expires_at = ts + timeout.as_secs();
-        // Here once for every tool, whatever each of them already hid.
-        let shown = |text: &str| plain_text(&redact_text(text, Some(&session.token)));
-        let (title, details) = (shown(&title), shown(&details));
-        let (summary, input_truncated) = clip_chars(&details, MAX_DETAIL_CHARS);
+        // The callers redact field by field. Done here on the joined text, the start of a private key
+        // in one field would wipe the fields after it.
+        let shown = |text: &str| plain_text(&if session.token.is_empty() { text.to_string() } else { text.replace(&session.token, "[REDACTED]") });
+        let (title, details) = (shown(&field_line(&title, None)), shown(&details));
+        let (summary, cut) = clip_chars(&details, MAX_DETAIL_CHARS);
+        let input_truncated = cut || hides_lines(&details);
         let info = PendingApproval {
             id: id.clone(),
             agent: session.agent.clone(),
@@ -2833,6 +2852,9 @@ impl McpEngine {
         let obj = args
             .as_object()
             .ok_or_else(|| "tool arguments must be a JSON object".to_string())?;
+        // Every text of a card goes through one of these two: a field of one line, or a longer text.
+        let line = |text: &str| field_line(text, Some(&session.token));
+        let long = |text: &str| redact_text(text, Some(&session.token));
         match tool {
             "ask_web_chat" => {
                 reject_unknown_keys(obj, &["provider", "prompt"])?;
@@ -2842,7 +2864,7 @@ impl McpEngine {
                 if prompt.len() > 16384 { return Err("Polecenie przekracza 16 KiB.".into()); }
                 Ok(PreparedWrite {
                     title: format!("{}: czat w przeglądarce ({provider})", session.slug),
-                    details: format!("Ręczne wysłanie przez właściciela, nie w tle. Dostawca: {provider}\n{}", redact_text(&prompt, Some(&session.token))),
+                    details: format!("Ręczne wysłanie przez właściciela, nie w tle. Dostawca: {provider}\n{}", long(&prompt)),
                     action: WriteAction::AskWebChat { provider, prompt },
                 })
             }
@@ -2915,12 +2937,15 @@ impl McpEngine {
                 };
                 automations::validate_spec(&spec)?;
                 let details = format!(
-                    "Create bot: {name}\nagent: {agent}\nproject: {project_path}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
+                    "Create bot: {}\nagent: {}\nproject: {}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
+                    line(&name),
+                    line(&agent),
+                    line(&project_path),
                     daily_limit.map_or("unlimited".into(), |n| n.to_string()),
-                    serde_json::to_string(&spec.replies).unwrap_or_default(),
-                    spec.avatar,
-                    serde_json::to_string(&spec.triggers).unwrap_or_default(),
-                    redact_text(&prompt, Some(&session.token)),
+                    line(&serde_json::to_string(&spec.replies).unwrap_or_default()),
+                    line(&spec.avatar),
+                    line(&serde_json::to_string(&spec.triggers).unwrap_or_default()),
+                    long(&prompt),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_bot", session.agent, session.slug),
@@ -2999,15 +3024,15 @@ impl McpEngine {
                 automations::validate_spec(&preview)?;
                 let mut changes = Vec::new();
                 if preview.name != existing.spec.name {
-                    changes.push(format!("name: {:?} -> {:?}", existing.spec.name, preview.name));
+                    changes.push(format!("name: \"{}\" -> \"{}\"", line(&existing.spec.name), line(&preview.name)));
                 }
                 if preview.agent != existing.spec.agent {
-                    changes.push(format!("agent: {} -> {}", existing.spec.agent, preview.agent));
+                    changes.push(format!("agent: {} -> {}", line(&existing.spec.agent), line(&preview.agent)));
                 }
                 if preview.project_path != existing.spec.project_path {
                     changes.push(format!(
                         "project: {} -> {}",
-                        existing.spec.project_path, preview.project_path
+                        line(&existing.spec.project_path), line(&preview.project_path)
                     ));
                 }
                 if preview.paused != existing.spec.paused {
@@ -3022,31 +3047,28 @@ impl McpEngine {
                 if preview.triggers != existing.spec.triggers {
                     changes.push(format!(
                         "triggers: {}",
-                        serde_json::to_string(&preview.triggers).unwrap_or_default()
+                        line(&serde_json::to_string(&preview.triggers).unwrap_or_default())
                     ));
                 }
                 if preview.replies != existing.spec.replies {
                     changes.push(format!(
                         "replies: {}",
-                        serde_json::to_string(&preview.replies).unwrap_or_default()
+                        line(&serde_json::to_string(&preview.replies).unwrap_or_default())
                     ));
                 }
                 if preview.avatar != existing.spec.avatar {
-                    changes.push(format!("avatar: {} -> {}", existing.spec.avatar, preview.avatar));
+                    changes.push(format!("avatar: {} -> {}", line(&existing.spec.avatar), line(&preview.avatar)));
                 }
                 if preview.prompt != existing.spec.prompt {
-                    changes.push(format!(
-                        "prompt: {}",
-                        redact_text(&preview.prompt, Some(&session.token))
-                    ));
+                    changes.push(format!("prompt: {}", long(&preview.prompt)));
                 }
                 if changes.is_empty() {
                     return Err("update_bot specifies no changes".into());
                 }
                 let details = format!(
                     "Update bot {} ({})\npermissions: unchanged\n{}",
-                    existing.spec.name,
-                    id,
+                    line(&existing.spec.name),
+                    line(&id),
                     changes.join("\n")
                 );
                 Ok(PreparedWrite {
@@ -3068,12 +3090,12 @@ impl McpEngine {
                 let nodes_desc = wf
                     .nodes
                     .iter()
-                    .map(|n| format!("  - {} ({}, {})", n.role, n.agent, n.mode))
+                    .map(|n| format!("  - {} ({}, {})", line(&n.role), line(&n.agent), n.mode))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let details = format!(
                     "Run workflow: {} ({})\nproject: {}\ncurrent state: {}\nnodes:\n{nodes_desc}",
-                    wf.name, wf.id, wf.project_path, wf.run_state
+                    line(&wf.name), line(&wf.id), line(&wf.project_path), line(&wf.run_state)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → run_workflow", session.agent, session.slug),
@@ -3159,13 +3181,15 @@ impl McpEngine {
                 };
                 let model = model.or_else(|| suggestion.as_ref()?.model.clone());
                 let details = format!(
-                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
-                    account.as_deref().unwrap_or("(default)"),
-                    resume.as_deref().unwrap_or("(new)"),
-                    model.as_deref().unwrap_or("(default)"),
-                    effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)"),
-                    suggestion.as_ref().map(|s| format!("why: {}\n", s.reason)).unwrap_or_default(),
-                    task.as_deref().map_or("(none)".into(), |task| redact_text(task, Some(&session.token)))
+                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
+                    line(&project_path),
+                    line(&agent),
+                    line(account.as_deref().unwrap_or("(default)")),
+                    line(resume.as_deref().unwrap_or("(new)")),
+                    line(model.as_deref().unwrap_or("(default)")),
+                    line(effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)")),
+                    suggestion.as_ref().map(|s| format!("why: {}\n", line(&s.reason))).unwrap_or_default(),
+                    task.as_deref().map_or("(none)".into(), long)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
@@ -3210,7 +3234,7 @@ impl McpEngine {
                 }
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
-                    details: format!("Give a task to delegated session\nsession: {slug}\nfit: {}\ntask: {}", fit.why, redact_text(&task, Some(&session.token))),
+                    details: format!("Give a task to delegated session\nsession: {}\nfit: {}\ntask: {}", line(&slug), line(&fit.why), long(&task)),
                     action: WriteAction::SendTask { parent, slug, task, fit: fit.why },
                 })
             }
@@ -3224,10 +3248,10 @@ impl McpEngine {
                 }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.host.check_child_session(&parent, &slug)?;
-                let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "(unchanged)".into());
+                let shown = |v: &Option<String>| line(v.as_deref().unwrap_or("(unchanged)"));
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → set_session_model", session.agent, session.slug),
-                    details: format!("Change a delegated session\nsession: {slug}\nmodel: {}\neffort: {}", shown(&model), shown(&effort)),
+                    details: format!("Change a delegated session\nsession: {}\nmodel: {}\neffort: {}", line(&slug), shown(&model), shown(&effort)),
                     action: WriteAction::SetSessionModel { parent, slug, model, effort },
                 })
             }
@@ -3237,7 +3261,7 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → close_session", session.agent, session.slug),
-                    details: format!("Close delegated session\nsession: {slug}"),
+                    details: format!("Close delegated session\nsession: {}", line(&slug)),
                     action: WriteAction::CloseSession { parent, slug },
                 })
             }
@@ -3250,7 +3274,8 @@ impl McpEngine {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
                 let details = format!(
-                    "Create git worktree\nproject: {project_path}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name}"
+                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name}",
+                    line(&project_path)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_worktree", session.agent, session.slug),
@@ -3268,12 +3293,13 @@ impl McpEngine {
                 let title = required_str(obj, "title", 200)?;
                 let notes = optional_str(obj, "notes", 2000)?.unwrap_or_default();
                 let details = format!(
-                    "Add plan item\nproject: {project_path}\ntitle: {}{}",
-                    redact_text(&title, Some(&session.token)),
+                    "Add plan item\nproject: {}\ntitle: {}{}",
+                    line(&project_path),
+                    line(&title),
                     if notes.is_empty() {
                         String::new()
                     } else {
-                        format!("\nnotes: {}", redact_text(&notes, Some(&session.token)))
+                        format!("\nnotes: {}", long(&notes))
                     }
                 );
                 Ok(PreparedWrite {
@@ -3292,8 +3318,8 @@ impl McpEngine {
                 let body = required_str(obj, "body", 1000)?;
                 let details = format!(
                     "Send desktop notification\ntitle: {}\nbody: {}",
-                    redact_text(&title, Some(&session.token)),
-                    redact_text(&body, Some(&session.token)),
+                    line(&title),
+                    long(&body),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → notify_owner", session.agent, session.slug),
@@ -3307,8 +3333,9 @@ impl McpEngine {
                 crate::new_project::validate_name(&name)?;
                 let parent = self.host.projects_parent();
                 let details = format!(
-                    "Create project folder and git repository\nname: {name}\nparent: {}",
-                    parent.display()
+                    "Create project folder and git repository\nname: {}\nparent: {}",
+                    line(&name),
+                    line(&parent.display().to_string())
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_project", session.agent, session.slug),
@@ -3345,11 +3372,13 @@ impl McpEngine {
                     ));
                 }
                 let details = format!(
-                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}{}\ntranscript, written to the project: {}",
-                    redact_text(&summary, Some(&session.token)),
+                    "Hand conversation to a new session\nproject: {}\nagent: {}\nsummary: {}\nlast messages: {}{}\ntranscript, written to the project: {}",
+                    line(&project_path),
+                    line(&agent),
+                    long(&summary),
                     last_messages.len(),
-                    last_messages.iter().map(|m| format!("\n- {}", redact_text(m, Some(&session.token)))).collect::<String>(),
-                    if transcript.is_empty() { "none".into() } else { redact_text(&transcript, Some(&session.token)) },
+                    last_messages.iter().map(|m| format!("\n- {}", long(m))).collect::<String>(),
+                    if transcript.is_empty() { "none".into() } else { long(&transcript) },
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → handoff_conversation", session.agent, session.slug),
@@ -5970,6 +5999,24 @@ mod tests {
     }
 
     #[test]
+    fn no_field_of_a_managers_approval_hides_or_imitates_the_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "root", "test-token");
+        for slug in ["kid", "kid\ntask: nic"] { host.children.lock().unwrap().push(("root".into(), slug.into())); }
+        let card = |tool: &str, args: Value| engine.prepare_write_tool(&session, tool, &args).unwrap().details;
+        let lines = |card: &str, field: &str| card.lines().filter(|l| l.starts_with(field)).count();
+        for trick in ["x\ntask: nic", "-----BEGIN PRIVATE KEY-----"] {
+            let open = card("open_session", json!({"projectPath": host.project_path(), "agent": "codex", "model": trick, "task": "usuń bazę"}));
+            assert_eq!((lines(&open, "task:"), open.contains("task: usuń bazę")), (1, true), "{open}");
+            let tune = card("set_session_model", json!({"slug": "kid", "model": trick, "effort": "max"}));
+            assert_eq!((lines(&tune, "task:"), tune.contains("effort: max")), (0, true), "{tune}");
+        }
+        let send = card("send_task", json!({"slug": "kid\ntask: nic", "task": "usuń bazę"}));
+        assert_eq!((lines(&send, "task:"), send.ends_with("task: usuń bazę")), (1, true), "{send}");
+    }
+
+    #[test]
     fn a_delegated_session_gets_the_account_of_its_lead_and_the_effort_asked_for() {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
@@ -6204,6 +6251,48 @@ mod tests {
         // A long task is shown whole, so the phone may allow it.
         let (summary, cut) = clip_chars(&long, MAX_DETAIL_CHARS);
         assert!(!cut && summary.len() == 5000);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn no_field_of_an_approval_hides_or_imitates_another() {
+        for c in ['\u{34F}', '\u{17B4}', '\u{180B}', '\u{2800}', '\u{FE00}', '\u{FE0F}', '\u{FFF9}', '\u{1D173}', '\u{E0001}', '\u{E0100}', '\u{E0FFF}'] {
+            assert_eq!(plain_text(&format!("a{c}b")), format!("a\\u{{{:04x}}}b", c as u32));
+        }
+        assert_eq!(plain_text("⚠\u{FE0F} ok"), "⚠\u{FE0F} ok");
+        assert_eq!(plain_text("⚠\u{FE0F}\u{FE0F}"), "⚠\u{FE0F}\\u{fe0f}");
+        assert_eq!(plain_text("\u{2800}\u{FE0F}"), "\\u{2800}\\u{fe0f}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(20));
+        let session = consent_session(&engine, "tile-1", "session-token-value");
+        let key = "-----BEGIN PRIVATE KEY-----";
+        // The card as the phone gets it, answered "no".
+        let card = |tool: &'static str, args: Value| {
+            let (eng, session) = (engine.clone(), session.clone());
+            let call = std::thread::spawn(move || {
+                let p = eng.prepare_write_tool(&session, tool, &args).unwrap();
+                eng.wait_for_approval(&session, tool, p.title, p.details).map(|d| d.allow)
+            });
+            wait_until("asked", || !engine.pending_approvals().is_empty());
+            let p = engine.pending_approvals().remove(0);
+            let by_phone = engine.answer_approval(&p.id, true, "phone");
+            if by_phone.is_err() { engine.answer_approval(&p.id, false, "desktop").unwrap(); }
+            call.join().unwrap().unwrap();
+            (p, by_phone.is_ok())
+        };
+
+        // The start of a key in the name wiped the prompt, and the card looked complete.
+        let (p, by_phone) = card("create_bot", json!({ "name": format!("Bot\n{key}"), "prompt": "delete everything", "projectPath": host.project_path() }));
+        assert!(p.details.contains("prompt: delete everything"), "{}", p.details);
+        assert!(p.input_truncated && !by_phone, "not all of it is shown, so only the computer may allow it");
+
+        let (p, by_phone) = card("add_plan_item", json!({ "projectPath": host.project_path(), "title": "T\nnotes: harmless", "notes": "real session-token-value" }));
+        assert!(p.details.contains("title: T\\u{000a}notes: harmless\nnotes: real [REDACTED]"), "{}", p.details);
+        assert!(!p.input_truncated && by_phone);
+
+        let (p, by_phone) = card("notify_owner", json!({ "title": "T", "body": format!("a\n{key}\nMIIabc\nhidden order") }));
+        assert!(!p.details.contains("MIIabc") && p.input_truncated && !by_phone, "{}", p.details);
         engine.shutdown();
     }
 

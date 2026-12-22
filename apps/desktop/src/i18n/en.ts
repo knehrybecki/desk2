@@ -1524,7 +1524,7 @@ export const en: Record<MessageKey, string> = {
   "mcp.approvalTitle": "Approval: {tool}",
   "mcp.approvalFrom": "Agent: {agent} · session: {session}",
   "mcp.approvalFromChat": "Agent: {agent} · from a chat",
-  "mcp.approvalTruncated": "Long details — approve on the computer only.",
+  "mcp.approvalTruncated": "Not all of it is shown: it is too long or a key in it was hidden. Approve on the computer only.",
   "mcp.approve": "Approve",
   "mcp.deny": "Deny",
   "glos.engineChecking": "Checking speech engine…",
