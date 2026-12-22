@@ -1,6 +1,6 @@
 //! Code copies: git worktrees next to the project, each on its own branch
 //! `wf/<run>/<copy>`. Desk alone turns the work in them into commits.
-use crate::orchestrator::{create_worktree, git, identity_args, node_branch, remove_worktree, worktree_folder};
+use crate::orchestrator::{create_worktree, git, identity_args, node_branch, remove_worktree, verify_worktree_link, worktree_folder};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ pub fn make(project: &Path, run: &str, copy: &str) -> Result<CodeCopy, String> {
         ));
     }
     // A session may have left it on another branch.
-    if path.is_dir() && root(&path, &branch).is_ok() {
+    if path.is_dir() && root(&top, &path, &branch).is_ok() {
         stand_on(&path, &branch)?;
     }
     let path = create_worktree(&top, run, copy)?;
@@ -43,9 +43,9 @@ pub fn make(project: &Path, run: &str, copy: &str) -> Result<CodeCopy, String> {
 
 /// Everything that changed since the last commit of Desk, as one commit;
 /// commits the agent made on the way become part of it.
-pub fn commit(dir: &Path, branch: &str, message: &str) -> Result<Option<String>, String> {
+pub fn commit(project: &Path, dir: &Path, branch: &str, message: &str) -> Result<Option<String>, String> {
     patiently(|| {
-        let root = root(dir, branch)?;
+        let root = root(project, dir, branch)?;
         let last = last(&root, branch)?;
         let tree = tree(&root)?;
         let new = if tree == tree_of(&root, &last)? { None } else { Some(write(&root, &tree, &last, message)?) };
@@ -55,9 +55,9 @@ pub fn commit(dir: &Path, branch: &str, message: &str) -> Result<Option<String>,
 }
 
 /// The same, but on the branch `to`, and the copy goes back to its last good commit.
-pub fn set_aside(dir: &Path, branch: &str, to: &str, message: &str) -> Result<Option<String>, String> {
+pub fn set_aside(project: &Path, dir: &Path, branch: &str, to: &str, message: &str) -> Result<Option<String>, String> {
     patiently(|| {
-        let root = root(dir, branch)?;
+        let root = root(project, dir, branch)?;
         let last = last(&root, branch)?;
         let tree = tree(&root)?;
         let mut saved = None;
@@ -84,7 +84,7 @@ pub fn drop_empty(project: &Path, run: &str, copy: &str) -> Result<(), String> {
     let (top, _) = place(project)?;
     let (path, branch) = (worktree_folder(&top, run, copy)?, node_branch(run, copy));
     if path.is_dir() {
-        let root = root(&path, &branch)?;
+        let root = root(&top, &path, &branch)?;
         let start = at(&root, START).ok_or("the start of the copy is not known")?;
         let head = format!("refs/heads/{branch}");
         if [at(&root, "HEAD"), at(&root, &head)] != [Some(start.clone()), Some(start.clone())] {
@@ -111,13 +111,14 @@ fn place(project: &Path) -> Result<(PathBuf, String), String> {
     Ok((path_of(project, "--show-toplevel")?, inner.trim_end_matches(['\r', '\n', '/']).to_string()))
 }
 
-/// The top folder of the copy on `branch`, or an error when `dir` is anything else.
-/// Without a `.git` of its own git would go on to the repository around it.
-fn root(dir: &Path, branch: &str) -> Result<PathBuf, String> {
+/// The top folder of the project's copy on `branch`, or an error when `dir` is anything else.
+/// Without a `.git` of its own git would go on to the repository around it, and with a
+/// changed one to a repository whose settings name programs for git to run.
+fn root(project: &Path, dir: &Path, branch: &str) -> Result<PathBuf, String> {
     let dir = dir.ancestors().find(|d| d.is_dir()).unwrap_or(dir);
     let top = path_of(dir, "--show-toplevel")?;
     let named = branch.strip_prefix("wf/").is_some_and(|name| top.ends_with(name));
-    if !named || path_of(dir, "--absolute-git-dir")? == path_of(dir, "--git-common-dir")? {
+    if !named || verify_worktree_link(project, &top).is_err() {
         return Err(tr!(format!("{} nie jest kopią kodu tego workflow.", dir.display()), format!("{} is not a code copy of this workflow.", dir.display())));
     }
     Ok(top)
@@ -131,7 +132,8 @@ fn last(root: &Path, branch: &str) -> Result<String, String> {
     at(root, LAST).or_else(|| at(root, &format!("refs/heads/{branch}"))).ok_or_else(|| "the copy has no commit".into())
 }
 
-/// Everything in the copy except what git ignores.
+/// Everything in the copy except what git ignores. The project's own filters run here, as
+/// they do for any commit in it: without them git-crypt would save secrets in the open.
 fn tree(root: &Path) -> Result<String, String> {
     git(root, &["add", "-A"])?;
     git(root, &["write-tree"]).map(|s| s.trim().to_string())
@@ -240,7 +242,7 @@ mod tests {
         assert_eq!(fs::read_to_string(c.dir.join("b.txt")).unwrap(), "b\n");
         // A change next to that folder belongs to the work too.
         fs::write(c.dir.join("../a.txt"), "dwa\n").unwrap();
-        assert!(commit(&c.dir, &c.branch, "Zmiana").unwrap().is_some());
+        assert!(commit(&p, &c.dir,&c.branch, "Zmiana").unwrap().is_some());
         assert_eq!(run_git(&p, &["show", &format!("{}:a.txt", c.branch)]), "dwa");
         fs::create_dir(p.join("nowy")).unwrap();
         assert!(make(&p.join("nowy"), RUN, "druga").unwrap_err().contains("nowy"), "not in the last commit yet");
@@ -250,21 +252,21 @@ mod tests {
     fn one_case_becomes_one_commit() {
         let (_t, p) = repo();
         let c = make(&p, RUN, "wspolna").unwrap();
-        assert_eq!(commit(&c.dir, &c.branch, "Nic").unwrap(), None);
+        assert_eq!(commit(&p, &c.dir,&c.branch, "Nic").unwrap(), None);
         // The agent commits on its own along the way, and leaves something unfinished.
         fs::write(c.dir.join("a.txt"), "dwa\n").unwrap();
         run_git(&c.dir, &["commit", "-qam", "wip"]);
         fs::write(c.dir.join("nowy.txt"), "n\n").unwrap();
         fs::create_dir(c.dir.join("build")).unwrap();
         fs::write(c.dir.join("build/out"), "x").unwrap();
-        let done = commit(&c.dir, &c.branch, "Popraw a\n\n# tytuł w treści\nWorkflow: Nocne").unwrap().unwrap();
+        let done = commit(&p, &c.dir,&c.branch, "Popraw a\n\n# tytuł w treści\nWorkflow: Nocne").unwrap().unwrap();
         assert_eq!(done, run_git(&p, &["rev-parse", &c.branch]));
         assert_eq!(log(&p, &format!("main..{}", c.branch)), ["Popraw a"]);
         assert!(run_git(&p, &["log", "-1", "--format=%b", &c.branch]).contains("# tytuł w treści"));
         assert_eq!(run_git(&p, &["diff", "--name-only", "main", &c.branch]), "a.txt\nnowy.txt");
-        assert_eq!(commit(&c.dir, &c.branch, "Drugi raz").unwrap(), None);
+        assert_eq!(commit(&p, &c.dir,&c.branch, "Drugi raz").unwrap(), None);
         fs::write(c.dir.join("a.txt"), "trzy\n").unwrap();
-        assert!(commit(&c.dir, &c.branch, "Druga").unwrap().is_some());
+        assert!(commit(&p, &c.dir,&c.branch, "Druga").unwrap().is_some());
         assert_eq!(log(&p, &format!("main..{}", c.branch)), ["Druga", "Popraw a"]);
     }
 
@@ -275,7 +277,7 @@ mod tests {
         run_git(&c.dir, &["switch", "-qc", "fix/inna"]);
         fs::write(c.dir.join("a.txt"), "dwa\n").unwrap();
         run_git(&c.dir, &["commit", "-qam", "na innej"]);
-        assert!(commit(&c.dir, &c.branch, "Popraw").unwrap().is_some());
+        assert!(commit(&p, &c.dir,&c.branch, "Popraw").unwrap().is_some());
         assert_eq!(run_git(&c.dir, &["rev-parse", "--abbrev-ref", "HEAD"]), c.branch);
         assert_eq!(run_git(&p, &["show", &format!("{}:a.txt", c.branch)]), "dwa");
         assert_eq!(log(&p, "main..fix/inna"), ["na innej"], "the branch of the agent stays as it was");
@@ -290,14 +292,14 @@ mod tests {
         let (_t, p) = repo();
         let c = make(&p, RUN, "wspolna").unwrap();
         fs::write(c.dir.join("a.txt"), "dobre\n").unwrap();
-        commit(&c.dir, &c.branch, "Dobre").unwrap().unwrap();
+        commit(&p, &c.dir,&c.branch, "Dobre").unwrap().unwrap();
         fs::write(c.dir.join("a.txt"), "zepsute\n").unwrap();
         run_git(&c.dir, &["commit", "-qam", "wip"]);
         fs::write(c.dir.join("nowy.txt"), "n\n").unwrap();
         fs::create_dir(c.dir.join("build")).unwrap();
         fs::write(c.dir.join("build/out"), "x").unwrap();
         let aside = format!("wf/{RUN}/odlozone-3");
-        let saved = set_aside(&c.dir, &c.branch, &aside, "Odłożone").unwrap().unwrap();
+        let saved = set_aside(&p, &c.dir,&c.branch, &aside, "Odłożone").unwrap().unwrap();
         assert_eq!(saved, run_git(&p, &["rev-parse", &aside]));
         assert_eq!(log(&p, &format!("{}..{aside}", c.branch)), ["Odłożone"]);
         assert_eq!(run_git(&p, &["show", &format!("{aside}:a.txt")]), "zepsute");
@@ -307,10 +309,10 @@ mod tests {
         assert_eq!(run_git(&c.dir, &["status", "--porcelain"]), "");
         assert!(c.dir.join("build/out").is_file());
         assert_eq!(log(&p, &format!("main..{}", c.branch)), ["Dobre"]);
-        assert_eq!(set_aside(&c.dir, &c.branch, &format!("wf/{RUN}/odlozone-4"), "Nic").unwrap(), None);
+        assert_eq!(set_aside(&p, &c.dir,&c.branch, &format!("wf/{RUN}/odlozone-4"), "Nic").unwrap(), None);
         // A second try after a failure in the middle adds to the branch, never replaces it.
         fs::write(c.dir.join("a.txt"), "jeszcze\n").unwrap();
-        set_aside(&c.dir, &c.branch, &aside, "Odłożone znowu").unwrap().unwrap();
+        set_aside(&p, &c.dir,&c.branch, &aside, "Odłożone znowu").unwrap().unwrap();
         assert_eq!(log(&p, &format!("{}..{aside}", c.branch)), ["Odłożone znowu", "Odłożone"]);
     }
 
@@ -348,15 +350,36 @@ mod tests {
         fs::write(p.join("a.txt"), "praca właściciela\n").unwrap();
         for dir in [&inside, &p] {
             let branch = format!("wf/{RUN}/wspolna");
-            assert!(commit(dir, &branch, "Nie").is_err());
-            assert!(set_aside(dir, &branch, "wf/x/odlozone-1", "Nie").is_err());
+            assert!(commit(&p, dir, &branch, "Nie").is_err());
+            assert!(set_aside(&p, dir, &branch, "wf/x/odlozone-1", "Nie").is_err());
         }
         assert_eq!(fs::read_to_string(p.join("a.txt")).unwrap(), "praca właściciela\n");
         assert_eq!(log(&p, "HEAD"), ["start"]);
         // Another copy of the same project is somebody else's too.
         let other = make(&p, RUN, "druga").unwrap();
         fs::write(other.dir.join("a.txt"), "x\n").unwrap();
-        assert!(commit(&other.dir, &format!("wf/{RUN}/wspolna"), "Nie").is_err());
+        assert!(commit(&p, &other.dir, &format!("wf/{RUN}/wspolna"), "Nie").is_err());
+    }
+
+    /// An agent may write its own `.git` file into the copy. The settings of the
+    /// repository it leads to can name programs, which git would run for Desk.
+    #[test]
+    fn a_copy_that_leads_to_another_repository_is_refused() {
+        let (_t, p) = repo();
+        let (_other, alien) = repo();
+        let ran = alien.join("uruchomione");
+        run_git(&alien, &["config", "filter.x.clean", &format!("touch '{}'; cat", ran.display())]);
+        let theirs = make(&alien, RUN, "wspolna").unwrap();
+        fs::write(theirs.dir.join(".gitattributes"), "* filter=x\n").unwrap();
+        let c = make(&p, RUN, "wspolna").unwrap();
+        fs::write(c.dir.join(".gitattributes"), "* filter=x\n").unwrap();
+        fs::copy(theirs.dir.join(".git"), c.dir.join(".git")).unwrap();
+        fs::write(c.dir.join("a.txt"), "dwa\n").unwrap();
+        assert!(commit(&p, &c.dir, &c.branch, "Nie").is_err());
+        assert!(set_aside(&p, &c.dir, &c.branch, "wf/x/odlozone-1", "Nie").is_err());
+        assert!(make(&p, RUN, "wspolna").is_err() && drop_empty(&p, RUN, "wspolna").is_err());
+        assert!(!ran.exists(), "the program of the other repository ran");
+        assert_eq!(log(&alien, "--branches"), ["start"]);
     }
 
     #[test]
@@ -371,7 +394,7 @@ mod tests {
         run_git(&c.dir, &["commit", "-qam", "moja"]);
         assert!(git(&c.dir, &["merge", "inna"]).is_err(), "a conflict");
         fs::write(c.dir.join("a.txt"), "razem\n").unwrap();
-        commit(&c.dir, &c.branch, "Razem").unwrap().unwrap();
+        commit(&p, &c.dir,&c.branch, "Razem").unwrap().unwrap();
         assert_eq!(run_git(&c.dir, &["status", "--porcelain"]), "");
         assert!(git(&c.dir, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).is_err());
         assert_eq!(log(&p, &format!("main..{}", c.branch)), ["Razem"]);
@@ -379,7 +402,7 @@ mod tests {
         run_git(&c.dir, &["switch", "-q", "--detach"]);
         run_git(&c.dir, &["branch", "-qD", &c.branch]);
         fs::write(c.dir.join("a.txt"), "dalej\n").unwrap();
-        commit(&c.dir, &c.branch, "Dalej").unwrap().unwrap();
+        commit(&p, &c.dir,&c.branch, "Dalej").unwrap().unwrap();
         assert_eq!(log(&p, &format!("main..{}", c.branch)), ["Dalej", "Razem"]);
     }
 
@@ -395,10 +418,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             fs::remove_file(later).unwrap();
         });
-        assert!(commit(&c.dir, &c.branch, "Po chwili").unwrap().is_some());
+        assert!(commit(&p, &c.dir,&c.branch, "Po chwili").unwrap().is_some());
         t.join().unwrap();
         fs::write(c.dir.join("a.txt"), "trzy\n").unwrap();
         fs::write(&lock, "").unwrap();
-        assert!(commit(&c.dir, &c.branch, "Nigdy").unwrap_err().contains("index.lock"));
+        assert!(commit(&p, &c.dir,&c.branch, "Nigdy").unwrap_err().contains("index.lock"));
     }
 }

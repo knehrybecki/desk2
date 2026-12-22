@@ -59,6 +59,9 @@ pub(crate) fn trust_key(screen: &str) -> Option<&'static str> {
     let rows: Vec<&str> = screen.lines().map(str::trim).collect();
     let option = |text: &str| rows.iter().position(|r| r.trim_start_matches(['❯', '>', ' ']).starts_with(text));
     let (yes, no) = (option("Yes, I trust")?, option("No, exit")?);
+    if yes.abs_diff(no) != 1 {
+        return None;
+    }
     let chosen = [yes, no].into_iter().find(|i| rows[*i].starts_with(['❯', '>']))?;
     Some(match chosen.cmp(&yes) {
         std::cmp::Ordering::Less => "Down",
@@ -154,7 +157,8 @@ impl Watch {
         self.pane.as_ref()
     }
 
-    /// The last look found the question whether to trust the folder.
+    /// The last look found the question whether to trust the folder. Agents ask it only
+    /// before their first input field; the same words later are just text on the screen.
     pub fn asks_trust(&self) -> bool {
         self.asks_trust
     }
@@ -198,8 +202,8 @@ impl Watch {
         }
 
         let field = screen(&pane.agent, look);
-        self.asks_trust = field == Screen::Trust;
         self.ready |= matches!(field, Screen::Ready { .. });
+        self.asks_trust = !self.ready && field == Screen::Trust;
         if !self.ready {
             return TurnState::Starting;
         }
@@ -349,6 +353,20 @@ mod tests {
         assert_eq!(trust_key(GEMINI_TRUST), None);
         assert_eq!(trust_key(&claude_idle()), None);
         assert_eq!(trust_key("Yes, I trust this folder\n❯ "), None);
+        assert_eq!(trust_key("Yes, I trust this folder\nDelete everything?\n❯ No, exit"), None);
+    }
+
+    /// Later the same words can only come from the conversation: an agent printing
+    /// them must not get a key pressed for it.
+    #[test]
+    fn the_trust_question_counts_only_before_the_session_is_ready() {
+        let mut e = Eye::new("claude");
+        e.see(CLAUDE_TRUST, None);
+        assert!(e.w.asks_trust());
+        e.see(&claude_idle(), None);
+        assert!(!e.w.asks_trust());
+        e.see(CLAUDE_TRUST, None);
+        assert!(!e.w.asks_trust());
     }
 
     /// A pasted prompt ends with Enter: here it would start an update.

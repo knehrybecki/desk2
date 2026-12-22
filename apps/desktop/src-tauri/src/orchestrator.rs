@@ -1761,13 +1761,21 @@ fn verify_worktree_at(project: &Path, path: &Path, branch: &str, depth: usize) -
             .is_some_and(|p| canon(Path::new(p)).is_ok_and(|p| p == path))
             && fields.any(|s| s.strip_prefix("branch ") == Some(expected.as_str()))
     });
+    if !registered || git(path, &["symbolic-ref", "HEAD"])?.trim_end() != expected {
+        return Err(format!("Expected a registered worktree for {branch} at {}", path.display()));
+    }
+    verify_worktree_link(project, path)
+}
+
+/// `path` is the top of a linked worktree of the project's own repository,
+/// whatever branch it stands on.
+pub(crate) fn verify_worktree_link(project: &Path, path: &Path) -> Result<(), String> {
     let dot_git = path.join(".git");
-    if !registered || !dot_git.symlink_metadata().is_ok_and(|m| m.is_file())
+    if !dot_git.symlink_metadata().is_ok_and(|m| m.is_file())
         || git_path(path, "--show-toplevel")? != path
         || git_path(path, "--git-common-dir")? != git_path(project, "--git-common-dir")?
-        || git(path, &["symbolic-ref", "HEAD"])?.trim_end() != expected
     {
-        return Err(format!("Expected a registered worktree for {branch} at {}", path.display()));
+        return Err(format!("Expected a worktree of {} at {}", project.display(), path.display()));
     }
     // A forged .git file can point into a different worktree of the same repo.
     let admin = git_path(path, "--absolute-git-dir")?;

@@ -31,9 +31,9 @@ pub trait Host: Send + Sync + 'static {
     fn send(&self, slug: &str, text: &str) -> Result<(), String>;
     fn interrupt(&self, slug: &str);
     /// One commit with everything that changed in the copy; `None` when nothing did.
-    fn commit(&self, copy: &CopyRun, message: &str) -> Result<Option<String>, String>;
+    fn commit(&self, project: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String>;
     /// The same on a branch of its own, and the copy is clean again.
-    fn set_aside(&self, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String>;
+    fn set_aside(&self, project: &Path, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String>;
     /// Removes a copy nobody uses and that has no work in it.
     fn drop_empty_copy(&self, run: &Run, copy: &str);
     fn notify(&self, title: &str, body: &str);
@@ -281,12 +281,12 @@ impl Flows {
                 self.host.interrupt(&slug);
                 return true;
             }
-            Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(c, &message)) {
+            Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(Path::new(&run.project), c, &message)) {
                 Ok(commit) => Event::Saved { job, copy, commit },
                 Err(error) => Event::SaveFailed { job, copy, error },
             },
             Effect::SetAside { job, copy, branch, message } => {
-                match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.set_aside(c, &branch, &message)) {
+                match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.set_aside(Path::new(&run.project), c, &branch, &message)) {
                     Ok(commit) => Event::Saved { job, copy, commit },
                     Err(error) => Event::SaveFailed { job, copy, error },
                 }
@@ -437,12 +437,12 @@ mod tests {
         fn interrupt(&self, slug: &str) {
             self.log(format!("interrupt {slug}"));
         }
-        fn commit(&self, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
+        fn commit(&self, _: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
             assert!(copy.path.is_some() && copy.branch.is_some());
             self.log(format!("commit {}", message.lines().next().unwrap()));
             Ok(Some("abc1234".into()))
         }
-        fn set_aside(&self, _: &CopyRun, branch: &str, _: &str) -> Result<Option<String>, String> {
+        fn set_aside(&self, _: &Path, _: &CopyRun, branch: &str, _: &str) -> Result<Option<String>, String> {
             self.log(format!("aside {branch}"));
             Ok(Some("def5678".into()))
         }

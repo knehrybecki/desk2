@@ -145,14 +145,14 @@ impl Host for DeskHost {
         }
     }
 
-    fn commit(&self, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
+    fn commit(&self, project: &Path, copy: &CopyRun, message: &str) -> Result<Option<String>, String> {
         let (Some(dir), Some(branch)) = (&copy.path, &copy.branch) else { return Ok(None) };
-        copies::commit(Path::new(dir), branch, message)
+        copies::commit(project, Path::new(dir), branch, message)
     }
 
-    fn set_aside(&self, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String> {
+    fn set_aside(&self, project: &Path, copy: &CopyRun, branch: &str, message: &str) -> Result<Option<String>, String> {
         let (Some(dir), Some(own)) = (&copy.path, &copy.branch) else { return Ok(None) };
-        copies::set_aside(Path::new(dir), own, branch, message)
+        copies::set_aside(project, Path::new(dir), own, branch, message)
     }
 
     fn drop_empty_copy(&self, run: &Run, copy: &str) {
