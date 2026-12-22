@@ -209,7 +209,7 @@ fn warnings(project: &Path) -> Vec<String> {
         }
         .into()];
     }
-    let changed = git(project, &["status", "--porcelain", "--", ".", ":(exclude).desk"]).map_or(0, |s| s.lines().count() as u32);
+    let changed = unsaved_files(project);
     if changed == 0 {
         return vec![];
     }
@@ -218,6 +218,14 @@ fn warnings(project: &Path) -> Vec<String> {
         format!("W projekcie są niezapisane zmiany ({changed} {files}). Sesje ich nie zobaczą, bo pracują w kopii ostatniego commita."),
         format!("The project has uncommitted changes ({changed} files). The sessions will not see them: they work in a copy of the last commit.")
     )]
+}
+
+/// Read the way the file panel does it: no filter or helper named in the project's git settings runs.
+fn unsaved_files(project: &Path) -> u32 {
+    let ask = |args: &[&str]| crate::file_panel::git(project, args, 4 * 1024 * 1024).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let own = format!("{}.desk/", ask(&["rev-parse", "--show-prefix"]).unwrap_or_default().trim_end_matches('\n'));
+    ask(&["status", "--porcelain=v1", "-z", "--no-renames", "--ignore-submodules=all", "--", "."])
+        .map_or(0, |list| list.split('\0').filter_map(|l| l.get(3..)).filter(|path| !path.starts_with(&own)).count() as u32)
 }
 
 /// Work happens in copies made from the last commit: possible only when there is one.
@@ -339,6 +347,26 @@ mod tests {
         std::fs::write(project.join("a.txt"), "x").unwrap();
         std::fs::write(project.join("b.txt"), "x").unwrap();
         assert_eq!(warnings(&store), ["W projekcie są niezapisane zmiany (2 pliki). Sesje ich nie zobaczą, bo pracują w kopii ostatniego commita."]);
+    }
+
+    /// A folder from elsewhere can carry its own git settings. Looking at the
+    /// list must not run what they name.
+    #[test]
+    fn looking_at_a_project_never_runs_its_git_filters() {
+        let (_t, store, project) = place();
+        std::fs::write(project.join("a.ts"), "1").unwrap();
+        std::fs::write(project.join(".gitattributes"), "*.ts filter=zly\n").unwrap();
+        repo(&project);
+        git(&project, &["add", "."]).unwrap();
+        git(&project, &["-c", "user.name=T", "-c", "user.email=t@localhost", "commit", "-q", "-m", "pliki"]).unwrap();
+        for tail in ["clean", "process"] {
+            git(&project, &["config", &format!("filter.zly.{tail}"), "touch filtr-ruszyl; cat"]).unwrap();
+        }
+        git(&project, &["config", "filter.zly.required", "true"]).unwrap();
+        std::fs::write(project.join("a.ts"), "2").unwrap();
+        let view = store.save_draft(&project, &def(), "x").unwrap();
+        assert!(view.warnings[0].contains("(1 plik)"), "{:?}", view.warnings);
+        assert!(!project.join("filtr-ruszyl").exists());
     }
 
     #[test]

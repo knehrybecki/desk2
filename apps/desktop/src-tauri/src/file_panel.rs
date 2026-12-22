@@ -343,7 +343,7 @@ pub fn diff(path: &Path, rel: &str, base: Option<&str>, edits: &[Edit]) -> Resul
     Ok(String::from_utf8_lossy(&patch).into_owned())
 }
 /// Git is read-only, non-interactive, bounded and cannot launch repo diff/filter helpers.
-fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let filters = if args.first() == Some(&"config") { Vec::new() } else {
         git(root, &["config", "--null", "--name-only", "--list"], 256 * 1024)?
