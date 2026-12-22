@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Resolves release version, prerelease flag, and changelog body for release.yml.
+// Resolves release version, prerelease flag, and changelog body for release.yml and mobile-release.yml.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export function resolveReleaseMeta({ manifestVersion, ref = "", refName = "" }) {
   const cleanManifest = String(manifestVersion || "").trim().replace(/^v/, "");
   const cleanTag = ref.startsWith("refs/tags/")
-    ? String(refName || "").trim().replace(/^v/, "")
+    ? String(refName || "").trim().replace(/^(mobile-)?v/, "")
     : "";
   const version = cleanTag || cleanManifest;
   if (!version) {

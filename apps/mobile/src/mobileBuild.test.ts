@@ -9,12 +9,14 @@ describe('mobile distribution contracts', () => {
     expect(script).toContain('arm64-v8a'); expect(script).toContain('x86_64'); expect(script).toContain('--locked');
     const gradle = read('apps/mobile/modules/desk-iroh/android/build.gradle');
     expect(gradle).toContain('externalNativeBuild'); expect(gradle).toContain('buildRustIroh');
-    const release = read('.github/workflows/release.yml');
-    for (const text of ['android-apk:', 'sdkmanager --licenses', 'assembleRelease', 'verify-android-apk.mjs', 'gh release upload']) expect(release).toContain(text);
-    const androidJob = release.split('  android-apk:')[1];
-    expect(androidJob).toContain('environment: release');
-    expect(androidJob).toContain('--json isDraft --jq');
-    expect(androidJob).toContain('Refusing to change an already published release');
+    const release = read('.github/workflows/mobile-release.yml');
+    for (const text of ['sdkmanager --licenses', 'assembleRelease', 'verify-android-apk.mjs', 'environment: release']) expect(release).toContain(text);
+  });
+  it('releases the phone apps apart from the desktop app', () => {
+    const mobile = read('.github/workflows/mobile-release.yml');
+    expect(mobile).toContain("- 'mobile-v*.*.*'");
+    for (const text of ['build-ios.sh', 'expo prebuild --platform ios', 'build-ipa.sh', 'publish-mobile.sh']) expect(mobile).toContain(text);
+    expect(read('.github/workflows/release.yml')).not.toMatch(/android|ios/i);
   });
   it('keeps secure storage out of Android backups and supports explicit desk pairing links', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;

@@ -37,12 +37,19 @@ Expo Go nie zawiera tego modułu.
 
 ## APK z wydania
 
-Job `android-apk` w `.github/workflows/release.yml` akceptuje licencje SDK nieinteraktywnie, buduje natywny moduł, uruchamia testy rejestru klientów i tworzy `assembleRelease`.
-Sprawdza obecność kodu JS (bez serwera Metro), obu bibliotek JNI i podpisu.
-Po powodzeniu desktopowych jobów dołącza APK i SHA-256 do tego samego **szkicu** wydania. Nie publikuje szkicu. Obowiązuje to samo chronione środowisko `release` co na desktopie, a próba dodania pliku do już opublikowanego wydania kończy się odmową.
-Nie potrzeba sekretu podpisu: to wariant Release podpisany **publicznym kluczem debug z szablonu Expo**, nie podpis produkcyjny ani paczka Google Play.
-Nie traktuj tego podpisu jako dowodu pochodzenia. Pobieraj APK tylko z zaufanego wydania i sprawdzaj SHA-256.
-Przed dystrybucją produkcyjną należy ustalić prywatny klucz, jego przechowywanie i plan aktualizacji; zmiana klucza może wymagać odinstalowania aplikacji oraz ponownego parowania.
+Telefony mają osobne wydanie: `.github/workflows/mobile-release.yml` (opis w `docs/RELEASE.md`).
+Job `android` akceptuje licencje SDK nieinteraktywnie, buduje natywny moduł, uruchamia testy rejestru klientów i tworzy `assembleRelease`.
+Sprawdza obecność kodu JS (bez serwera Metro), obu bibliotek JNI i podpisu, a gotowy APK z SHA-256 trafia do **szkicu** wydania `mobile-v…`. Workflow nie publikuje szkicu i nie zmienia wydania już opublikowanego.
+
+Bez sekretów podpisu APK ma **publiczny klucz debug z szablonu Expo** i nazwę `…-android-debug-signed.apk`. Nie traktuj tego podpisu jako dowodu pochodzenia: pobieraj APK tylko z zaufanego wydania i sprawdzaj SHA-256.
+
+Własny klucz tworzysz raz, na swoim komputerze:
+```sh
+keytool -genkeypair -v -keystore desk.keystore -alias desk -keyalg RSA -keysize 4096 -validity 10000
+base64 -i desk.keystore | pbcopy
+```
+W środowisku `release` na GitHubie dodaj cztery sekrety: `ANDROID_KEYSTORE_BASE64` (skopiowany tekst), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`desk`) i `ANDROID_KEY_PASSWORD`.
+Pliku i haseł nie dodawaj do repo i zachowaj ich kopię: bez nich nie wydasz aktualizacji tej samej aplikacji. Przejście z klucza debug na własny wymaga odinstalowania aplikacji i ponownego parowania.
 
 ## Kontrola na emulatorze i urządzeniu (osobny, jawny krok)
 

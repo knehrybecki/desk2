@@ -25,6 +25,16 @@ Workflow można też uruchomić ręcznie przez `workflow_dispatch`.
 
 W ustawieniach repozytorium utwórz środowisko GitHub Actions `release` z wymaganymi recenzentami i przechowuj w nim sekrety podpisu.
 
+## Wydanie na telefony
+
+Android i iPhone mają osobną akcję: `.github/workflows/mobile-release.yml`. Uruchamia ją tag `mobile-vX.Y.Z` (wersja taka jak w `apps/mobile/app.json`) albo ręczne „Run workflow”, gdzie można wybrać jeden system.
+
+Akcja sprawdza wersję, typy i testy, buduje APK i niepodpisany plik IPA i odkłada je z sumami SHA-256 do **szkicu** wydania `mobile-vX.Y.Z`. Publikuje właściciel.
+Wydanie na telefony jest zawsze oznaczone jako prerelease i tak ma zostać: aktualizator na komputerze czyta wydanie „latest”, więc nie może się nim stać wydanie bez `latest.json`.
+
+- Android: własny podpis włącza się po dodaniu sekretów (`docs/ANDROID.md`).
+- iPhone: plik trzeba podpisać swoim kontem Apple (`docs/IPHONE.md`).
+
 ## Jednorazowa konfiguracja kluczy aktualizatora (Tauri updater)
 
 1. Wygeneruj parę kluczy minisign:

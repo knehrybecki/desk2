@@ -1,0 +1,210 @@
+name: Mobile release
+
+# The phone apps have a release of their own: a tag like mobile-v2.0.0, or "Run workflow".
+on:
+  push:
+    tags:
+      - 'mobile-v*.*.*'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which app to build
+        type: choice
+        options: [all, android, ios]
+        default: all
+
+permissions: {}
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+
+env:
+  CI: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  check:
+    name: Version, types and tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      body: ${{ steps.meta.outputs.body }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Resolve release metadata and changelog
+        id: meta
+        run: node scripts/release-meta.mjs
+      - name: The tag names the version of the app
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: test "$VERSION" = "$(node -p "require('./apps/mobile/app.json').expo.version")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:versions
+      - run: pnpm --filter @desk2/mobile typecheck
+      - run: pnpm --filter @desk2/mobile test
+
+  android:
+    name: Android APK
+    needs: check
+    if: inputs.platform != 'ios'
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: '2'
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          # The default list still asks for the removed 'tools' package and fails.
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/mobile/native/desk-iroh
+          prefix-key: v2-rust-android
+          cache-on-failure: true
+      - name: Accept Android SDK licences and install the pinned toolchain
+        shell: bash
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
+          sdkmanager "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Install cargo-ndk (cached)
+        shell: bash
+        run: |
+          if cargo ndk --version 2>/dev/null | grep -q '4.1.2'; then
+            echo "Reusing cached cargo-ndk 4.1.2."
+          else
+            cargo install cargo-ndk --version 4.1.2 --locked
+          fi
+      - run: pnpm install --frozen-lockfile
+      - name: Generate the Android project (no native sources edited by hand)
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Native unit tests and self-contained APK
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew :desk-iroh:testDebugUnitTest :desk-iroh:assembleDebugAndroidTest :app:assembleRelease \
+            -PreactNativeArchitectures=arm64-v8a,x86_64 --no-daemon \
+            -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Sign the APK with the private key, when there is one
+        # Without the secrets the APK keeps the public debug key of the Expo template, and its name says so.
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          SIGNER="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          NAME="desk-$VERSION-android-debug-signed.apk"
+          if [ -n "$KEYSTORE" ]; then
+            STORE="$RUNNER_TEMP/desk.keystore"
+            trap 'rm -f "$STORE"' EXIT
+            printf '%s' "$KEYSTORE" | base64 --decode > "$STORE"
+            "$SIGNER" sign --ks "$STORE" --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD "$APK"
+            NAME="desk-$VERSION-android.apk"
+          fi
+          node scripts/verify-android-apk.mjs "$APK"
+          "$SIGNER" verify --verbose "$APK"
+          mkdir out
+          cp "$APK" "out/$NAME"
+          cd out && sha256sum "$NAME" > "$NAME.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mobile-android
+          path: out/
+          if-no-files-found: error
+
+  ios:
+    name: iPhone IPA (unsigned)
+    needs: check
+    if: inputs.platform != 'android'
+    # Expo SDK 58 needs Xcode 26.4 and is made for Xcode 27.
+    runs-on: xcode-27
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/mobile/native/desk-iroh
+          prefix-key: v2-rust-ios
+          cache-on-failure: true
+      - run: pnpm install --frozen-lockfile
+      - name: Rust client for the iPhone
+        run: bash apps/mobile/native/build-ios.sh
+      - name: Generate the iOS project (no native sources edited by hand)
+        working-directory: apps/mobile
+        run: pnpm exec expo prebuild --platform ios --no-install
+      - name: Build the app and pack it, without a signature
+        # Apple lets an app on a phone only when it is signed: the owner does that with their own account (docs/IPHONE.md).
+        run: |
+          mkdir out
+          bash apps/mobile/native/build-ipa.sh "out/desk-$VERSION-ios-unsigned.ipa"
+          cd out && shasum -a 256 *.ipa > "desk-$VERSION-ios-unsigned.ipa.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mobile-ios
+          path: out/
+          if-no-files-found: error
+
+  draft:
+    name: Draft release
+    needs: [check, android, ios]
+    # A platform that was not asked for is skipped; one that failed stops the release.
+    if: ${{ !cancelled() && needs.check.result == 'success' && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: mobile-*
+          path: out
+          merge-multiple: true
+      - name: Attach the apps to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: mobile-v${{ needs.check.outputs.version }}
+          BODY: ${{ needs.check.outputs.body }}
+        run: |
+          printf '%s\n' "$BODY" > "$RUNNER_TEMP/notes.md"
+          bash scripts/publish-mobile.sh "$TAG" out "$RUNNER_TEMP/notes.md"
