@@ -12,7 +12,7 @@ export interface PushView {
   direct?: Record<string, boolean>;
   channels: { kind: string; enabled: boolean; configured: boolean }[]; lastDelivery: PushDelivery | null;
 }
-export interface AppleKey { configured: boolean; teamId: string; keyId: string; bundleId: string }
+export interface AppleKey { configured: boolean; teamId: string; keyId: string; bundleId: string; /** iPhones are reached without a key too. */ server: boolean }
 export interface TailscaleStatus { state: string; name: string | null; addresses: string[] }
 export const remoteNative = {
   push: () => invoke<PushView>("remote_push_settings"),
@@ -47,6 +47,11 @@ const DELIVERY_HELP: Record<string, string> = {
   APPLE_KEY_FILE: "Zapisany klucz Apple jest uszkodzony. Dodaj go jeszcze raz.",
   APPLE_GONE: "Apple nie zna już tego iPhone’a. Otwórz na nim Desk, a zgłosi się od nowa.",
   APPLE_NETWORK: "Brak połączenia z Apple. Desk spróbuje ponownie.",
+  RELAY_OLD_APP: "Zaktualizuj Desk na iPhonie i otwórz go, a powiadomienia włączą się same.",
+  RELAY_PHONE: "Serwer powiadomień nie zna jeszcze tego iPhone’a. Otwórz na nim Desk przy działającym internecie.",
+  RELAY_LIMIT: "Za dużo powiadomień naraz na ten telefon. Spróbuj za chwilę.",
+  RELAY_APPLE: "Serwer powiadomień nie może teraz wysyłać przez Apple. Spróbuj później. Zwykłe powiadomienia Desk ponowi sam.",
+  RELAY_DOWN: "Serwer powiadomień nie odpowiada. Sprawdź internet i spróbuj później. Zwykłe powiadomienia Desk ponowi sam.",
   APPLE_InvalidProviderToken: "Apple odrzuca ten klucz. Sprawdź, czy nie jest usunięty i czy pochodzi z tego samego konta co aplikacja.",
   APPLE_BadEnvironmentKeyIdInToken: "Ten klucz nie działa z tą wersją aplikacji. Utwórz w Apple klucz dla Sandbox i Production.",
 };

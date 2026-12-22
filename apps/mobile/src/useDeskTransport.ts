@@ -5,6 +5,7 @@ import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/s
 import { ALL_RIGHTS } from './desk/logic';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
+import { stopSending } from './pushServer';
 import { forgetPairedHost, getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
 
 export interface DeskTransportState {
@@ -77,7 +78,9 @@ function describeError(e: unknown, w: typeof pl): string {
 /** A computer this iPhone leaves must not go on sending it notifications. One that is off keeps its list. */
 async function leave(old: IrohTransport, next: string | undefined): Promise<void> {
   if (Platform.OS !== 'ios' || !old.host || old.host.node === next) return;
-  await Promise.race([old.pushToken(null, 'pl').catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+  // The next computer gets a key of its own, which ends the old one.
+  if (!next) void stopSending().catch(() => {});
+  await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }
 
 /**

@@ -29,6 +29,8 @@ vi.mock('react-native', () => ({
   },
 }));
 vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NATIVE_UNAVAILABLE_MESSAGE: 'native unavailable' }));
+const server = vi.hoisted(() => ({ stopped: 0 }));
+vi.mock('./pushServer', () => ({ stopSending: async () => { server.stopped += 1; return true; } }));
 vi.mock('./pairingStore', () => ({
   loadPairedHost: async () => env.saved,
   getOrCreateSecretKey: async () => 'key',

@@ -63,6 +63,7 @@ pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
+pub mod push_server;
 pub mod phone;
 mod phone_host;
 mod phone_window;

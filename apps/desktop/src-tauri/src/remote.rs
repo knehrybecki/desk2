@@ -334,7 +334,7 @@ pub enum Request {
     PendingCalls,
     PushSubscription,
     /// The address that Apple gave the app on this iPhone; none when the phone wants no notifications.
-    PushToken { token: Option<String>, language: Option<String> },
+    PushToken { token: Option<String>, language: Option<String>, key: Option<String> },
     /// An Android phone comes for its notices: `ack` are the ones it has shown, `allowed` whether it
     /// may show any, `wait` how many seconds to hold the answer when there is nothing.
     Notices { ack: Vec<String>, allowed: bool, wait: u32, language: Option<String> },
@@ -1423,13 +1423,13 @@ impl Core {
                     .and_then(|d| self.push.subscription(peer, d.paired_at));
                 Response::PushSubscription { subscription }
             }
-            Request::PushToken { token, language } => {
+            Request::PushToken { token, language, key } => {
                 // Not under the lock of the devices: a notice on its way to Apple holds the other one.
                 let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
                 let Some(paired_at) = paired else {
                     return error("unauthorized", "device is not paired");
                 };
-                match self.push.apple_token(peer, paired_at, token.as_deref(), language.as_deref() == Some("en")) {
+                match self.push.apple_token(peer, paired_at, token.as_deref(), language.as_deref() == Some("en"), key.as_deref()) {
                     Ok(()) => Response::Done { data: serde_json::json!({}) },
                     Err(e) => error("bad_request", e),
                 }
@@ -2527,7 +2527,7 @@ mod tests {
         pair(101);
         assert_eq!(core.handle("i", request(), 102), Response::Done { data: serde_json::json!({}) });
         assert_eq!(core.push.view().apple, ["i"]);
-        let bad = Request::PushToken { token: Some("no".into()), language: None };
+        let bad = Request::PushToken { token: Some("no".into()), language: None, key: None };
         assert!(matches!(core.handle("i", bad, 103), Response::Error { code, .. } if code == "bad_request"));
         pair(200);
         assert!(core.push.view().apple.is_empty(), "a new pairing starts clean");

@@ -3,6 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { readApplePushToken } from './approvalNotificationService';
 import { loadNotices } from './desk/memory';
 import { DeskRemoteError } from './irohTransport';
+import { allowSending, stopSending } from './pushServer';
 import type { DeskTransport } from './transport';
 
 const RETRY_MS = 15000;
@@ -28,16 +29,21 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
           const token = await readApplePushToken();
           if (!alive) return;
           if (!token) { done = true; return; }
-          await transport.pushToken!(token, language);
+          const right = await allowSending(token, host);
+          if (!alive) return;
+          await transport.pushToken!(token, language, right.key);
           given.current = transport;
           if (alive) setOn(true);
+          if (!(await right.registered)) return;
         } else {
           setOn(false);
           // Also off when the switch is still being read; only a real "off" is told to Desk.
           if (given.current !== transport && (await loadNotices()) !== false) { done = true; return; }
           if (!alive) return;
-          await transport.pushToken!(null, language);
+          const stopped = stopSending();
+          await transport.pushToken!(null, language, null);
           given.current = null;
+          if (!(await stopped)) return;
         }
         done = true;
       } catch (e) {

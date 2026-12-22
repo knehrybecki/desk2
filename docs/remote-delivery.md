@@ -1,8 +1,21 @@
 # Zdalnie i powiadomienia
 
-## iPhone: prosto przez Apple
+## iPhone: przez serwer Deska
 
-Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk. Nie ma pośredniego serwera ani osobnej aplikacji.
+Droga: komputer z Deskiem → serwer Deska (`push-server/`) → Apple → aplikacja Desk. Użytkownik niczego nie ustawia: paruje telefon i zezwala na powiadomienia. Działa od chwili, gdy serwer jest wdrożony, a jego adres wpisany w `packages/protocol/push-server.json`. Z pustym adresem zostaje tylko droga z własnym kluczem, opisana niżej.
+
+1. Telefon rejestruje na serwerze swój adres od Apple, własny sekret i losowy klucz dla komputera (`apps/mobile/src/pushServer.ts`).
+2. Ten sam klucz podaje komputerowi przez sparowane połączenie (`pushToken`).
+3. Desk bez własnego klucza Apple wysyła na serwer adres, klucz, rodzaj zdarzenia i język (`push_server.rs`). Tekst układa serwer.
+
+- Nowe sparowanie z innym komputerem, wyłączenie powiadomień i rozłączenie unieważniają stary klucz, także gdy tamten komputer jest wyłączony.
+- Telefon rejestruje się także wtedy, gdy Desk ma własny klucz Apple; serwer zapisuje tylko skróty.
+- Gdy serwer nie działa, powiadomienie czeka w kolejce i Desk ponawia je sam. „Wyślij próbne” podaje powód.
+- Limity, wdrożenie i wymiana klucza: `push-server/README.md`.
+
+## iPhone: z własnym kluczem, prosto przez Apple
+
+Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk, z pominięciem serwera. Klucz dodany w Desku ma pierwszeństwo.
 
 1. W Apple Developer: Certificates, Identifiers & Profiles → Keys → „+”. Zaznacz Apple Push Notifications service (APNs), w Configure wybierz **Sandbox & Production**, jeśli jest taka opcja, i **Team Scoped**. Plik `.p8` można pobrać tylko raz.
 2. W Desku: Zdalnie i telefon → Powiadomienia na telefon → **Dodaj klucz Apple** i wskaż plik. Key ID jest w nazwie pliku; po zmianie nazwy Desk o niego zapyta.

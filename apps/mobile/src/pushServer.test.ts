@@ -1,0 +1,64 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), n: 0, server: { url: 'https://push.test' } }));
+vi.mock('expo-secure-store', () => ({
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
+  getItemAsync: async (k: string) => phone.saved.get(k) ?? null,
+  setItemAsync: async (k: string, v: string) => { phone.saved.set(k, v); },
+}));
+vi.mock('expo-crypto', () => ({ getRandomValues: (b: Uint8Array) => b.fill(++phone.n) }));
+vi.mock('@desk2/protocol/push-server.json', () => ({ default: phone.server }));
+import { allowSending, stopSending } from './pushServer';
+
+const sent: { token: string; owner: string; key: string | null }[] = [];
+let status = 200;
+beforeEach(() => {
+  phone.saved.clear();
+  phone.server.url = 'https://push.test';
+  sent.length = 0;
+  status = 200;
+  vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
+    expect(url).toBe('https://push.test/v1/phone');
+    if (!status) throw new Error('offline');
+    sent.push(JSON.parse(init.body));
+    return { ok: status === 200, status };
+  });
+});
+const allow = async (token: string, host: string) => {
+  const right = await allowSending(token, host);
+  return { key: right.key, registered: await right.registered };
+};
+
+it('gives one computer a lasting key and the next one another, under the same owner', async () => {
+  const first = await allow('AB', 'a');
+  expect(first.key).toMatch(/^[0-9a-f]{64}$/);
+  expect(first.registered).toBe(true);
+  expect(await allow('AB', 'a')).toEqual(first);
+  const second = await allow('AB', 'b');
+  expect(second.key).not.toBe(first.key);
+  expect(sent.map((s) => s.key)).toEqual([first.key, first.key, second.key]);
+  expect(new Set(sent.map((s) => s.owner)).size).toBe(1);
+  expect(sent[0]).toMatchObject({ token: 'ab' });
+  expect(sent[0]!.owner).not.toBe(first.key);
+});
+
+it('ends the right when notifications go off, and pairing right after is not undone', async () => {
+  const first = await allow('ab', 'a');
+  const [, second] = await Promise.all([stopSending(), allow('ab', 'a')]);
+  expect(sent.map((s) => s.key)).toEqual([first.key, null, second.key]);
+  expect(second.key).not.toBe(first.key);
+});
+
+it('says when to try again', async () => {
+  for (const [answer, done] of [[0, false], [500, false], [429, false], [403, true], [400, true]] as const) {
+    status = answer;
+    expect((await allow('ab', 'a')).registered).toBe(done);
+  }
+});
+
+it('does nothing without a server or before any registration', async () => {
+  expect(await stopSending()).toBe(true);
+  phone.server.url = '';
+  expect(await allow('ab', 'a')).toEqual({ key: null, registered: true });
+  expect(sent).toEqual([]);
+  expect(phone.saved.size).toBe(0);
+});

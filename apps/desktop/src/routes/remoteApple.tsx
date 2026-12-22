@@ -8,7 +8,7 @@ import { remoteNative } from "./remoteNativeApi";
 const KEYS_PAGE = "https://developer.apple.com/account/resources/authkeys/list";
 export const useAppleKey = () => useQuery({ queryKey: ["apple-key"], queryFn: remoteNative.appleKey });
 
-/** Notifications for the iPhone: one key file from Apple, then nothing more to set. */
+/** Notifications for the iPhone: one key file from Apple. With the shared server it is only an option. */
 export function ApplePush({ phones, run }: { phones: number; run: (action: () => Promise<unknown>) => Promise<void> }) {
   const tr = useTr();
   const qc = useQueryClient();
@@ -39,12 +39,14 @@ export function ApplePush({ phones, run }: { phones: number; run: (action: () =>
   return (
     <div className="stack" style={{ gap: 8 }}>
       <div className="between wrap">
-        <span className="ui-strong">iPhone</span>
+        <span className="ui-strong">{key.data?.server ? tr("Własny klucz Apple") : "iPhone"}</span>
         {ready && <span className="mono-caption muted">{tr("Klucz")} {key.data?.keyId}</span>}
       </div>
       <p className="caption muted">
         {tr(
-          !ready
+          !ready && key.data?.server
+            ? "Z własnym kluczem Desk wysyła prosto przez Apple, bez serwera Deska. Klucz musi być z zespołu, który podpisał aplikację."
+            : !ready
             ? "Dodaj raz klucz Apple (plik .p8). Potem Desk wysyła powiadomienia prosto przez Apple, także poza domem."
             : phones
               ? "Powiadomienia idą prosto przez Apple, także poza domem."
@@ -72,7 +74,7 @@ export function ApplePush({ phones, run }: { phones: number; run: (action: () =>
         </form>
       )}
       <div className="row wrap" style={{ gap: 8 }}>
-        <button type="button" className={ready ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => void pick()}>
+        <button type="button" className={ready || key.data?.server ? "btn-ghost btn-sm" : "btn-primary btn-sm"} onClick={() => void pick()}>
           {tr(ready ? "Zmień klucz" : "Dodaj klucz Apple")}
         </button>
         {!ready && (

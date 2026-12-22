@@ -1,0 +1,179 @@
+// The whole server in the Workers runtime, with a pretend Apple on this computer and a key made here.
+import assert from "node:assert/strict";
+import { createHash, createVerify, generateKeyPairSync, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import http2 from "node:http2";
+import { after, before, beforeEach, test } from "node:test";
+import wrangler from "wrangler";
+import { NOTICES } from "../src/notices.js";
+
+const root = new URL("..", import.meta.url).pathname;
+const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const pem = pair.privateKey.export({ type: "pkcs8", format: "pem" });
+const hex = () => randomBytes(32).toString("hex");
+const sha = (v) => createHash("sha256").update(v).digest("hex");
+
+const seen = [];
+let reply = () => [200, ""];
+const apple = http2.createServer();
+apple.on("stream", (stream, headers) => {
+  stream.on("error", () => {});
+  let body = "";
+  stream.on("data", (d) => (body += d));
+  stream.on("end", () => {
+    seen.push({ headers, body: JSON.parse(body) });
+    const answer = reply(seen.length, headers);
+    if (!answer) return stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR);
+    stream.respond({ ":status": answer[0], "apns-id": "x".repeat(200) });
+    stream.end(answer[1]);
+  });
+});
+
+let server, options, ip = 0;
+before(async () => {
+  await new Promise((done) => apple.listen(0, "127.0.0.1", done));
+  options = (secrets, port = apple.address().port) => ({
+    root,
+    workers: [{ configPath: "./wrangler.jsonc", vars: { TEST_APPLE: String(port) }, secrets: { APNS_KEY: pem, APNS_KEY_ID: "ABC1234567", ...secrets } }],
+  });
+  server = wrangler.createTestHarness(options());
+  await server.listen();
+});
+after(async () => {
+  await server?.close();
+  apple.close();
+});
+beforeEach(() => {
+  seen.length = 0;
+  reply = () => [200, ""];
+  ip += 1;
+});
+
+const post = async (path, body, from = `10.0.0.${ip}`) => {
+  const res = await server.fetch(path, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": from }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  return { status: res.status, ...(await res.json()) };
+};
+const phone = async () => {
+  const p = { token: hex(), owner: hex(), key: hex() };
+  assert.equal((await post("/v1/phone", p)).status, 200);
+  return p;
+};
+const send = (p, more = {}) => post("/v1/send", { token: p.token, key: p.key, kind: "finished", language: "pl", sandbox: false, ...more });
+
+test("a paired computer reaches its phone with a generic text and a valid signature", async () => {
+  const p = await phone();
+  assert.deepEqual(await send(p, { text: "tajny projekt", kind: "approval", language: "en" }), { status: 200, code: "OK", sandbox: false });
+  const { headers, body } = seen[0];
+  assert.equal(headers[":path"], `/3/device/${p.token}`);
+  assert.equal(headers["apns-topic"], "app.desk2.mobile");
+  assert.equal(headers["apns-collapse-id"], "desk-approval");
+  assert.ok(Math.abs(Number(headers["apns-expiration"]) - Date.now() / 1000 - 86400) < 30);
+  assert.deepEqual(body, {
+    aps: { alert: { title: "Desk", body: NOTICES.approval.en }, sound: "default", "interruption-level": "time-sensitive" },
+    body: { kind: "desk_push" },
+  });
+  const [head, claims, signature] = headers.authorization.replace("bearer ", "").split(".");
+  assert.deepEqual(JSON.parse(Buffer.from(head, "base64url")), { alg: "ES256", kid: "ABC1234567" });
+  assert.equal(JSON.parse(Buffer.from(claims, "base64url")).iss, "A2DCXJLSYL");
+  const check = createVerify("SHA256").update(`${head}.${claims}`);
+  assert.ok(check.verify({ key: pair.publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
+  // Apple refuses signatures that change often: everyone gets the same one.
+  await Promise.all([send(p), send(await phone())]);
+  assert.equal(new Set(seen.map((s) => s.headers.authorization)).size, 1);
+});
+
+test("nobody else can send, and a new computer or switching off ends the old right", async () => {
+  const p = await phone();
+  assert.equal((await send({ ...p, key: hex() })).code, "NOT_PAIRED");
+  assert.equal((await send({ token: hex(), key: p.key })).code, "NOT_PAIRED");
+  // Someone who learned the token, for example the computer itself, cannot take the phone over.
+  assert.equal((await post("/v1/phone", { ...p, owner: hex() })).code, "OTHER_PHONE");
+  const next = { ...p, key: hex() };
+  await post("/v1/phone", next);
+  assert.equal((await send(p)).code, "NOT_PAIRED");
+  assert.equal((await send(next)).status, 200);
+  await post("/v1/phone", { ...p, key: null });
+  assert.equal((await send(next)).code, "NOT_PAIRED");
+  assert.equal(seen.length, 1);
+});
+
+test("a phone gets at most 30 a minute and 500 a day", async () => {
+  // Not across the change of a minute.
+  const left = 60000 - (Date.now() % 60000);
+  if (left < 15000) await new Promise((done) => setTimeout(done, left + 100));
+  const p = await phone();
+  const all = await Promise.all(Array.from({ length: 35 }, () => send(p)));
+  assert.equal(all.filter((r) => r.status === 200).length, 30);
+  assert.equal(all.filter((r) => r.code === "LIMIT").length, 5);
+  assert.equal(seen.length, 30);
+  assert.equal((await send(await phone())).status, 200, "another phone is not held up");
+});
+
+test("many requests from one address are stopped before any phone is asked", async () => {
+  const codes = [];
+  for (let i = 0; i < 12; i++) codes.push((await post("/v1/phone", { token: hex(), owner: hex(), key: hex() })).code);
+  assert.deepEqual([codes[0], codes[11]], ["OK", "LIMIT"]);
+});
+
+test("finds the Apple server of the token and forgets a phone Apple no longer knows", async () => {
+  const p = await phone();
+  reply = (n) => (n === 1 ? [400, '{"reason":"BadDeviceToken"}'] : [200, ""]);
+  assert.equal((await send(p)).sandbox, true);
+  reply = () => [410, '{"reason":"Unregistered"}'];
+  assert.equal((await send(p)).code, "GONE");
+  assert.equal((await send(p)).code, "NOT_PAIRED");
+  await post("/v1/phone", p);
+  reply = () => [400, '{"reason":"BadDeviceToken"}'];
+  assert.equal((await send(p)).code, "GONE");
+});
+
+test("trouble on Apple's side keeps the phone", async () => {
+  const p = await phone();
+  for (const trouble of [[403, '{"reason":"InvalidProviderToken"}'], [503, "<html>"], [429, '{"reason":"TooManyRequests"}'], null]) {
+    reply = () => trouble;
+    assert.equal((await send(p)).code, "APPLE");
+  }
+  // A key for one server only: the phone must stay registered.
+  reply = (n, h) => (seen.length % 2 ? [400, '{"reason":"BadDeviceToken"}'] : [403, '{"reason":"BadEnvironmentKeyIdInToken"}']);
+  assert.equal((await send(p)).code, "APPLE");
+  reply = () => [200, ""];
+  assert.equal((await send(p)).status, 200);
+});
+
+test("refuses what it does not understand", async () => {
+  const p = await phone();
+  for (const more of [{ kind: "constructor" }, { kind: "x" }, { language: "de" }, { token: "../x" }, { key: "" }]) {
+    assert.equal((await send(p, more)).code, "BAD_REQUEST");
+  }
+  for (const body of ["{", "null", "[]", JSON.stringify({ ...p, pad: "x".repeat(3000) })]) {
+    assert.equal((await post("/v1/phone", body)).code, "BAD_REQUEST");
+  }
+  assert.equal((await server.fetch("/v1/send")).status, 405);
+  assert.equal((await server.fetch("/")).status, 404);
+  assert.equal(seen.length, 0);
+});
+
+test("keeps digests only, and an unused phone goes away by itself", async () => {
+  const p = await phone();
+  await send(p);
+  const { PHONES } = await server.getWorker().getEnv();
+  const stored = PHONES.getByName(sha(p.token));
+  assert.equal(await stored.spend(p.key), "stranger");
+  assert.equal(await stored.spend(sha(p.key)), "ok");
+  await stored.forget(); // what the alarm does
+  assert.equal((await send(p)).code, "NOT_PAIRED");
+  assert.ok(!JSON.stringify(server.getLogs()).includes(p.token));
+});
+
+test("says when its own key is wrong", async () => {
+  await server.update(options({ APNS_KEY: "not a key" }));
+  const p = await phone();
+  assert.equal((await send(p)).code, "SERVER_KEY");
+  assert.ok(!JSON.stringify(server.getLogs()).includes("not a key"));
+  await server.update(options());
+});
+
+test("its texts are the ones Desk uses", () => {
+  const rust = readFileSync(new URL("../../apps/desktop/src-tauri/src/remote_delivery.rs", import.meta.url), "utf8");
+  for (const n of Object.values(NOTICES)) for (const text of [n.pl, n.en, n.group]) assert.ok(rust.includes(`"${text}"`), text);
+});

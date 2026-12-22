@@ -1438,8 +1438,11 @@ export type RemoteRequest =
   | { type: "callEnd"; callId: string }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
-  /** The address Apple gave the app on this iPhone; null when the phone wants no notifications. */
-  | { type: "pushToken"; token: string | null; language: "pl" | "en" }
+  /**
+   * The address Apple gave the app on this iPhone; null when the phone wants no notifications.
+   * `key` is the right to send to it through the server in `push-server/`; null when there is no server.
+   */
+  | { type: "pushToken"; token: string | null; language: "pl" | "en"; key?: string | null }
   /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
   | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
 

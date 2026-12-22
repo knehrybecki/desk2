@@ -6,15 +6,20 @@ const phone = vi.hoisted(() => ({ os: 'ios', token: 'ab'.repeat(32) as string | 
 vi.mock('react-native', () => ({ AppState: app, Platform: { get OS() { return phone.os; } } }));
 vi.mock('./approvalNotificationService', () => ({ readApplePushToken: async () => phone.token }));
 vi.mock('./desk/memory', () => ({ loadNotices: async () => phone.saved }));
+const server = vi.hoisted(() => ({ up: true, allowed: [] as string[], stopped: 0 }));
+vi.mock('./pushServer', () => ({
+  allowSending: async (token: string, host: string) => { server.allowed.push(`${token}@${host}`); return { key: 'k', registered: Promise.resolve(server.up) }; },
+  stopSending: async () => { server.stopped += 1; return server.up; },
+}));
 vi.mock('./irohTransport', () => ({ DeskRemoteError: class extends Error { constructor(readonly code: string) { super(code); } } }));
 import { DeskRemoteError } from './irohTransport';
 import type { DeskTransport } from './transport';
 import { useApplePush } from './useApplePush';
 
 let runtime: Runtime;
-beforeEach(() => { vi.useFakeTimers(); Object.assign(phone, { os: 'ios', token: 'ab'.repeat(32), saved: null }); app.currentState = 'active'; });
+beforeEach(() => { vi.useFakeTimers(); Object.assign(server, { up: true, allowed: [], stopped: 0 }); Object.assign(phone, { os: 'ios', token: 'ab'.repeat(32), saved: null }); app.currentState = 'active'; });
 afterEach(() => { runtime?.unmount(); vi.useRealTimers(); });
-const mount = (pushToken = vi.fn(async (_token: string | null, _language: string) => {})) => {
+const mount = (pushToken = vi.fn(async (_token: string | null, _language: string, _key: string | null) => {})) => {
   const transport = { kind: 'iroh', pushHostId: 'desk', pushToken } as unknown as DeskTransport;
   runtime = createRuntime();
   return { pushToken, show: (enabled: boolean) => runtime.render(() => useApplePush(transport, enabled, 'pl')) };
@@ -26,7 +31,8 @@ it('gives Desk the address once notifications are on, and again at every return 
   expect(pushToken).not.toHaveBeenCalled();
   show(true); await flush();
   expect(show(true)).toBe(true);
-  expect(pushToken.mock.calls).toEqual([[phone.token, 'pl']]);
+  expect(pushToken.mock.calls).toEqual([[phone.token, 'pl', 'k']]);
+  expect(server.allowed).toEqual([`${phone.token}@desk`]);
   await vi.advanceTimersByTimeAsync(60000);
   expect(pushToken).toHaveBeenCalledTimes(1);
   app.wake(); await flush();
@@ -36,13 +42,14 @@ it('gives Desk the address once notifications are on, and again at every return 
 it('takes the address back when notifications are switched off, also when that was in an earlier run', async () => {
   const first = mount();
   first.show(true); await flush(); first.show(false); await flush();
-  expect(first.pushToken).toHaveBeenLastCalledWith(null, 'pl');
+  expect(first.pushToken).toHaveBeenLastCalledWith(null, 'pl', null);
+  expect(server.stopped).toBe(1);
   expect(first.show(false)).toBe(false);
   runtime.unmount();
   phone.saved = false;
   const second = mount();
   second.show(false); await flush();
-  expect(second.pushToken.mock.calls).toEqual([[null, 'pl']]);
+  expect(second.pushToken.mock.calls).toEqual([[null, 'pl', null]]);
 });
 
 it('tries again when the computer does not answer, but not with an older Desk', async () => {
@@ -55,6 +62,19 @@ it('tries again when the computer does not answer, but not with an older Desk', 
   const old = mount(vi.fn().mockRejectedValue(new DeskRemoteError('bad_request', '')));
   old.show(true); await flush(); await vi.advanceTimersByTimeAsync(60000);
   expect(old.pushToken).toHaveBeenCalledTimes(1);
+});
+
+it('does not hold Desk up when the notification server is down, and registers later', async () => {
+  server.up = false;
+  const { pushToken, show } = mount();
+  show(true); await flush();
+  expect(show(true)).toBe(true);
+  expect(pushToken).toHaveBeenCalledTimes(1);
+  server.up = true;
+  await vi.advanceTimersByTimeAsync(15000); await flush();
+  expect(server.allowed).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(server.allowed).toHaveLength(2);
 });
 
 it('stays quiet on Android and in an app signed without notifications', async () => {

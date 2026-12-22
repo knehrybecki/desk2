@@ -1,6 +1,6 @@
 //! Notifications for the iPhone: straight from this computer to Apple (APNs, HTTP/2, `.p8` key).
 //!
-//! There is no server of ours in between. Apple gets only a generic text; what an agent
+//! This is the way with a key of one's own. Without it they go through `push_server.rs`. Apple gets only a generic text; what an agent
 //! asks or writes goes over the paired, encrypted iroh connection when the app opens.
 
 use base64::Engine as _;
@@ -53,6 +53,8 @@ pub struct ApnsStatus {
     pub team_id: String,
     pub key_id: String,
     pub bundle_id: String,
+    /// There is a shared server, so iPhones are reached without a key too.
+    pub server: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -99,6 +101,7 @@ pub fn status_in(support: &Path) -> ApnsStatus {
         team_id: cfg.team_id,
         key_id: cfg.key_id,
         bundle_id: cfg.bundle_id,
+        server: !crate::push_server::address().is_empty(),
     }
 }
 
@@ -243,6 +246,11 @@ pub struct Alert {
     /// Where this token worked last: a build from Xcode uses Apple's test server.
     pub sandbox: bool,
     pub text: String,
+    /// The shared server makes the text itself, from these two.
+    pub kind: &'static str,
+    pub english: bool,
+    /// The right to send through that server.
+    pub key: Option<String>,
     /// A newer notification with the same id replaces the one on the screen.
     pub group: &'static str,
     pub expires_at: u64,
@@ -254,6 +262,8 @@ pub enum AlertError {
     NoKey,
     /// Apple no longer knows this token: the app is gone or got a new one.
     Gone,
+    /// Another try would end the same way until the phone does something.
+    Refused(&'static str),
     /// Worth another try later; the code is for the screen.
     Failed(String),
 }
@@ -468,7 +478,7 @@ mod tests {
         let support = tempfile::tempdir().unwrap();
         fs::write(key_path(support.path()), key_file()).unwrap();
         fs::write(config_path(support.path()), r#"{"teamId":"TESTTEAM01","keyId":"TESTKEY001"}"#).unwrap();
-        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), group: "desk-test", expires_at: 0 };
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, group: "desk-test", expires_at: 0 };
         // Also from a runtime thread, as the command does.
         let sent = tauri::async_runtime::block_on(async { send_alert(support.path(), &alert) });
         assert_eq!(sent, Err(AlertError::Failed("APPLE_InvalidProviderToken".into())));
@@ -477,7 +487,7 @@ mod tests {
     #[test]
     fn sends_nothing_without_a_key() {
         let support = tempfile::tempdir().unwrap();
-        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), group: "desk-test", expires_at: 0 };
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), kind: "test", english: false, key: None, group: "desk-test", expires_at: 0 };
         assert_eq!(send_alert(support.path(), &alert), Err(AlertError::NoKey));
     }
 }
