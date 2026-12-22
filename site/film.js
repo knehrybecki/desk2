@@ -2,7 +2,9 @@
 // Every shape has one animation over the whole film, so any moment can be shown (seek) and resizing keeps the time.
 (() => {
   // When the scenes begin, in seconds. The tour shows one feature per beat.
-  const ASK = 1.5, NIGHT = 3.5, DESK = 6.5, TOUR = 9.8, BEAT = 0.95, END = TOUR + 9 * BEAT, LENGTH = END + 1.9;
+  const ASK = 1.5, NIGHT = 3.5, DESK = 6.5, TOUR = 9.8, BEAT = 1.8, END = TOUR + 9 * BEAT, LENGTH = END + 1.9;
+  // Real seconds for one second of the film: how fast the whole of it is watched.
+  const PACE = 1.25;
   const $ = (q) => document.querySelector(q), $$ = (q) => [...document.querySelectorAll(q)];
   const film = $(".film"), skip = $("#skip");
   const OUT = "cubic-bezier(.2,.8,.2,1)", MOVE = "cubic-bezier(.7,0,.2,1)";
@@ -177,7 +179,7 @@
     skip.textContent = over ? skip.dataset.again : skip.dataset.skip;
   }
   function tick(now) {
-    seek((now - started) / 1000);
+    seek((now - started) / 1000 / PACE);
     if (time < LENGTH) frame = requestAnimationFrame(tick);
   }
   function play() {
@@ -203,7 +205,7 @@
   document.addEventListener("visibilitychange", () => {
     if (time >= LENGTH) return;
     if (document.hidden) cancelAnimationFrame(frame);
-    else { started = performance.now() - time * 1000; frame = requestAnimationFrame(tick); }
+    else { started = performance.now() - time * PACE * 1000; frame = requestAnimationFrame(tick); }
   });
   window.film = { stop, play, length: LENGTH };
 
