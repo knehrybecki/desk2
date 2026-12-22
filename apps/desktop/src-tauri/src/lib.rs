@@ -3157,6 +3157,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .register_uri_scheme_protocol(preview::SCHEME, |_ctx, req| preview::serve(&req))
+        .plugin(artifacts::page::plugin())
         .register_uri_scheme_protocol(artifacts::page::SCHEME, |ctx, req| artifacts::host::serve(ctx.app_handle(), ctx.webview_label(), req.uri().path()));
     // A menu only on macOS: on Windows and Linux it is a bar in the window whose
     // Edit > Copy (Ctrl+C) would take Ctrl+C away from the terminals.

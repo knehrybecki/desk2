@@ -1,0 +1,39 @@
+/* Artifacts of agents: the card in a conversation and the window that shows one. */
+
+/* A page 1280 px wide, scaled down to the width of the thumbnail. */
+.art-thumb{--art-w:176;position:relative;flex:none;display:block;width:calc(var(--art-w) * 1px);height:calc(var(--art-w) * .625px);overflow:hidden;border:1px solid var(--hairline);border-radius:var(--radius-lg);background:#fff;pointer-events:none}
+.art-thumb iframe{position:absolute;inset:0 auto auto 0;width:1280px;height:800px;border:0;transform:scale(calc(var(--art-w) / 1280));transform-origin:0 0}
+
+/* ── The card in a conversation ──────────────────────────────────────────── */
+.art-card{display:flex;align-items:stretch;gap:16px;width:100%;max-width:560px;min-width:0;padding:12px;border-radius:var(--radius-2xl);color:var(--fg);text-align:left}
+button.art-card{cursor:pointer;transition:border-color .14s ease}
+button.art-card:hover{border-color:var(--hairline-strong)}
+button.art-card:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.art-card--note{align-items:center;gap:9px;padding:14px 16px;font-size:12px;line-height:18px}
+.art-card svg{flex:none}
+.art-card-text{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1;padding:2px 4px 2px 0}
+.art-card-name{gap:9px;min-width:0;overflow-wrap:anywhere}
+.art-card-more{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.art-card-open{margin-top:auto;font-size:12px;line-height:18px;font-weight:600}
+@container (max-width:420px){.art-card{flex-direction:column}}
+
+/* ── The window ──────────────────────────────────────────────────────────── */
+.scrim:has(>.art-view){align-items:center;padding:20px}
+.dialog.art-view{display:flex;flex-direction:column;gap:10px;width:1240px;max-width:100%;height:100%;max-height:100%;padding:14px 16px 16px;overflow:hidden}
+.art-view>header,.art-view>p,.art-view>footer,.art-view>form{flex:none}
+.art-view-name{min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.art-view-name svg{flex:none}
+.art-versions{width:auto;max-width:340px;padding:5px 9px;font-size:12px}
+.art-note{min-width:0;overflow-wrap:anywhere;color:var(--fg)}
+.art-page{flex:1;min-height:0;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:var(--radius-lg);background:#fff}
+.art-page iframe{display:block;width:100%;height:100%;border:0}
+.art-held{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:12px;line-height:18px;color:var(--amber)}
+.art-verdict{display:flex;flex-direction:column;gap:8px}
+.art-verdict .row{gap:10px}
+.art-said{padding-left:10px;border-left:2px solid var(--rose);font-size:12px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:90px;overflow:auto;user-select:text}
+.art-error{color:var(--rose);font-size:12px;line-height:18px;overflow-wrap:anywhere;user-select:text}
+/* The shell resets buttons: bring the shared ones back. */
+.art-view .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
+.art-view .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
+.art-view .btn-sm{font-size:11px;padding:5px 10px}
+.art-view .btn-ghost:hover{color:var(--fg);background:var(--elevated-2)}

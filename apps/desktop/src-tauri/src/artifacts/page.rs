@@ -3,7 +3,10 @@
 //! it can load and send nothing:
 //! - no address is allowed for anything, so no network, no files and no other artifact,
 //! - no origin, so no cookies and no storage, and Desk's window is a stranger to it,
-//! - Desk's commands answer only the origin of Desk itself (capabilities/default.json).
+//! - no way to Desk's commands. The permissions do not stop it: Tauri takes every scheme
+//!   the app registers for the app's own. What stops it is that the frame never gets the
+//!   key every command needs, and that the bridge is taken away from it and from the
+//!   frames it makes (`plugin`).
 //!
 //! `/<id>/<version>/live` runs the page's own scripts under these rules, `still`
 //! (thumbnails, cards) runs none.
@@ -15,15 +18,39 @@ use tauri::http::{Response, header};
 pub const SCHEME: &str = "deskartifact";
 const MERMAID: &str = "/_desk/mermaid.js";
 
+/// Only where a page was seen to stay inside with its scripts on. In WebView2 the scripts
+/// Desk starts with, and the key of its commands in them, get into every frame.
+const LIVE_SCRIPTS: bool = cfg!(target_os = "macos");
+
 /// The policy covers what loads an address; calls between computers (WebRTC) are not
-/// among them, so they are taken away before the page's first script.
-const GUARD: &str = r#"<!doctype html><script>(() => {
-  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "WebTransport", "webkit"]) {
+/// among them, and neither is the bridge to Desk's commands.
+macro_rules! take_away {
+    () => {
+        r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "WebTransport", "webkit", "ipc"]) {
     try { delete window[name]; } catch {}
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch {}
-  }
-  document.currentScript.remove();
-})();</script>"#;
+  }"#
+    };
+}
+
+/// Before the page's first script.
+const GUARD: &str = concat!("<!doctype html><script>(() => {\n  ", take_away!(), "\n  document.currentScript.remove();\n})();</script>");
+
+/// A page can make frames of its own, with new objects in them. The webview runs this in every
+/// frame before anything else; it acts in those inside Desk's window, not on the sites of the browser.
+const FRAME_GUARD: &str = concat!(
+    r#"(() => {
+  if (window === window.top) return;
+  const above = location.ancestorOrigins;
+  if (above?.length && !/^(tauri:\/\/localhost|https?:\/\/(tauri\.)?localhost(:\d+)?)$/.test(above[above.length - 1])) return;
+  "#,
+    take_away!(),
+    "\n})();"
+);
+
+pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("artifact-frames").js_init_script_on_all_frames(FRAME_GUARD).build()
+}
 
 /// Only the windows that show conversations; a page in the browser panel gets nothing.
 pub fn may_ask(webview: &str) -> bool {
@@ -58,7 +85,7 @@ fn page(artifact: &Artifact, bytes: Vec<u8>, live: bool) -> Response<Vec<u8>> {
     let mut scripts = "'none'".to_string();
     let body = match artifact.format {
         Format::Html => {
-            if live {
+            if live && LIVE_SCRIPTS {
                 scripts = "'unsafe-inline'".into();
             }
             [GUARD.as_bytes(), &bytes].concat()
@@ -135,13 +162,16 @@ mod tests {
         for name in ["default-src", "connect-src", "frame-src", "child-src", "worker-src", "object-src", "manifest-src", "form-action", "base-uri"] {
             assert_eq!(rule(&live.policy, name), "'none'", "{name}");
         }
-        assert_eq!(rule(&live.policy, "script-src"), "'unsafe-inline'", "no address and no eval");
+        assert_eq!(rule(&live.policy, "script-src"), if LIVE_SCRIPTS { "'unsafe-inline'" } else { "'none'" }, "no address and no eval");
         assert_eq!(rule(&live.policy, "sandbox"), "allow-scripts", "no origin, no windows, no forms, no way to the top");
         for name in ["img-src", "media-src", "font-src", "style-src"] {
             assert!(rule(&live.policy, name).split(' ').all(|s| ["data:", "blob:", "'unsafe-inline'"].contains(&s)), "{name}");
         }
         // The guard comes before anything of the page.
         assert!(live.body.starts_with(GUARD) && live.body.ends_with(hostile));
+        for guard in [GUARD, FRAME_GUARD] {
+            assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("\"webkit\""));
+        }
 
         let still = show(&store, &format!("/{}/1/still", a.id));
         assert_eq!((rule(&still.policy, "script-src"), rule(&still.policy, "sandbox")), ("'none'", ""));

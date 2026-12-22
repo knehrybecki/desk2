@@ -237,6 +237,11 @@ mod tests {
         assert_eq!(project_of(&copy), project_of(&main));
         assert_eq!(project_of(&main), crate::discovery::strip_verbatim_on_windows(main.canonicalize().unwrap()).to_string_lossy());
         assert_ne!(project_of(tmp.path()), project_of(&main));
+        // A folder that only says it is a worktree of the project is another project.
+        let fake = tmp.path().join("obcy");
+        std::fs::create_dir(&fake).unwrap();
+        std::fs::copy(copy.join(".git"), fake.join(".git")).unwrap();
+        assert_ne!(project_of(&fake), project_of(&main));
     }
 
     #[test]

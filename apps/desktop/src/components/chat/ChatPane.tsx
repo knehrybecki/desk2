@@ -27,9 +27,12 @@ import { ChatAppearance } from "./ChatAppearance";
 import { PersistentBar } from "./PersistentBar";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
+import { ArtifactCard } from "@/routes/artifacts/ArtifactCard";
+import { useArtifacts } from "@/routes/artifacts/artifactData";
 import "./attachments.css";
 
 const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
+const artifactCard = (id: string) => createElement(ArtifactCard, { id });
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -62,6 +65,7 @@ export function ChatPane({
   const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
   const view = useChatView();
+  const { artifacts } = useArtifacts();
   const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
@@ -203,6 +207,8 @@ export function ChatPane({
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
       flowCard,
+      artifactCard,
+      artifacts,
       view,
       changesOpen,
       tile,
@@ -428,7 +434,7 @@ export function ChatPane({
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, artifacts, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const ready = !!props;

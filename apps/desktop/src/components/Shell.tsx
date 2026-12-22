@@ -36,6 +36,7 @@ import { Rail } from "./Rail";
 import { AccountSwitchDialog } from "./AccountSwitchDialog";
 import { AccountPickDialog } from "./AccountPickDialog";
 import { useDraftNotice } from "@/routes/flow/flowData";
+import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
 import { useFirstRun } from "@/state/onboarding";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
@@ -721,6 +722,7 @@ function ShellInner() {
       <SendSelection locked={locked} />
       <LinkMenu locked={locked} />
       <SessionHistory locked={locked} />
+      <ArtifactViewer locked={locked} />
       <RestoredSessions locked={locked} />
       <ComputerControl locked={locked} />
       <TopRightStack behind={historyOpen || paletteOpen}>

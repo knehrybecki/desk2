@@ -15,7 +15,7 @@ const FLOWS = ["flows"] as const;
 const RUNS = ["flow-runs"] as const;
 
 /** Listens to the app for as long as the component is there. */
-function useAppEvent<T>(on: (handler: (e: T) => void) => Promise<() => void>, handler: (e: T) => void): void {
+export function useAppEvent<T>(on: (handler: (e: T) => void) => Promise<() => void>, handler: (e: T) => void): void {
   const latest = useRef(handler);
   latest.current = handler;
   useEffect(() => {

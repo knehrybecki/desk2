@@ -75,6 +75,8 @@ import {
 } from "./callFixture";
 import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
+import { ARTIFACT_EVENT, type Artifact, type ArtifactEvent, type ArtifactVerdict } from "@desk2/protocol";
+import { artifactFixture } from "./artifactFixture";
 import type {
   ScreenActivity,
   ScreenFront,
@@ -1943,6 +1945,17 @@ export const api = {
   onFlowPlan: (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listen(FLOW_PLAN_EVENT, () => cb()) : flowFixture.onPlan(cb)),
   onFlowDraft: (cb: (e: FlowDraftEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<FlowDraftEvent>(FLOW_DRAFT_EVENT, (ev) => cb(ev.payload)) : flowFixture.onDraft(cb),
+
+  // --- artifacts (artifacts/) ---
+  artifactList: async (): Promise<Artifact[]> => (isTauriRuntime() ? invoke<Artifact[]>("artifact_list") : artifactFixture.list()),
+  /** What the owner thinks of the version they saw; null takes it back. Refused when there is a newer one. */
+  artifactDecide: async (id: string, version: number, verdict: ArtifactVerdict | null, note: string): Promise<Artifact> =>
+    isTauriRuntime() ? invoke<Artifact>("artifact_decide", { id, version, verdict, note }) : artifactFixture.decide(id, verdict, note),
+  /** Saves an older version again, as the newest one. */
+  artifactRestore: async (id: string, version: number): Promise<Artifact> =>
+    isTauriRuntime() ? invoke<Artifact>("artifact_restore", { id, version }) : artifactFixture.restore(id, version),
+  onArtifact: (cb: (e: ArtifactEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<ArtifactEvent>(ARTIFACT_EVENT, (ev) => cb(ev.payload)) : artifactFixture.onChange(cb),
 
   // --- automations (automations.rs) ---
   automationsChannels: async (): Promise<AutomationChannelsStatus> => isTauriRuntime()

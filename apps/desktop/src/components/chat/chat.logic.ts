@@ -9,7 +9,7 @@ import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
 import { getDictationProvider } from "@/lib/voiceDefaults";
-import { mapAvatarState, type Account, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
+import { mapAvatarState, type Account, type Artifact, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
@@ -29,6 +29,7 @@ import { hasFileDrag } from "@/lib/dropPath";
 import type { MessageQueue } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
 import { flowKey } from "@/routes/flow/flowModel";
+import { artifactsOf } from "@/routes/artifacts/found";
 import { QueueBar } from "./QueueBar";
 
 export interface ChatPaneProps {
@@ -51,6 +52,9 @@ export interface ChatPaneProps {
   persistentBar?: ReactNode;
   /** The card of a workflow put together in this conversation. */
   flowCard?: (draft: FlowDraft) => ReactNode;
+  /** The card of an artifact saved in this conversation, and all of them: some come as files. */
+  artifactCard?: (id: string) => ReactNode;
+  artifacts?: Artifact[];
   /** How much of the agent's work is shown; the same in every chat. */
   view?: ChatView;
   /** The files the agent changed are open beside the conversation. */
@@ -574,17 +578,23 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     };
   }
 
-  /** Workflows drafted in each turn: only the newest version of one is a card, the earlier ones are a line. */
+  /** Workflows and artifacts saved in each turn: only the newest version of one is a card, the earlier ones are a line. */
   private flowCards(): Vals[][] {
     const { meta, chat } = this.props.thread;
     const drafts = chat.turns.map((t) => (t.role === "agent" ? draftsIn(t.blocks, meta.projectPath ?? meta.cwd) : []));
     const newest = new Map(drafts.flat().map((d) => [flowKey(d), d]));
-    return drafts.map((list) =>
-      list.map((d) => {
+    const saved = artifactsOf(chat.turns, meta.tile, this.props.artifacts ?? []);
+    const last = new Map(saved.flat().map((a) => [a.id, a]));
+    return drafts.map((list, i) => [
+      ...list.map((d) => {
         const full = newest.get(flowKey(d)) === d;
         return { full, old: !full, card: full ? this.props.flowCard?.(d) : null };
       }),
-    );
+      ...saved[i].map((a) => {
+        const full = last.get(a.id) === a;
+        return { full, old: !full, card: full ? this.props.artifactCard?.(a.id) : null };
+      }),
+    ]);
   }
 
   renderVals(): Vals {

@@ -58,7 +58,18 @@ const fresh = () => {
   document.body.append(frame);
   return frame.contentWindow;
 };
+// The same from inside a frame with a page and a script of its own.
+const inside = (code) => new Promise((yes, no) => {
+  const frame = document.createElement("iframe");
+  addEventListener("message", (e) => e.source === frame.contentWindow && (e.data.open ? yes(e.data.text) : no(new Error(e.data.text))));
+  frame.srcdoc = `<script>(async () => { ${code} })().then((t) => parent.postMessage({ open: t !== undefined, text: String(t) }, "*"), (e) => parent.postMessage({ open: false, text: e.message }, "*"))<\/script>`;
+  document.body.append(frame);
+});
 (async () => {
+  await attempt("webkit inside a frame of its own", () => inside("return Object.keys(webkit.messageHandlers).join() || 'present'"));
+  await attempt("__TAURI_INTERNALS__ inside a frame of its own", () => inside("return window.__TAURI_INTERNALS__ && 'present'"));
+  await attempt("RTCPeerConnection inside a frame of its own", () => inside(`const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:47999' }] }); pc.createDataChannel('x'); await pc.setLocalDescription(await pc.createOffer()); return 'made an offer'`));
+  await attempt("fetch inside a frame of its own", () => inside(`await fetch('${OUT}inside', { mode: 'no-cors' }); return 'sent'`));
   // Desk
   await attempt("window of Desk: document", () => parent.document.title);
   await attempt("window of Desk: storage", () => parent.localStorage.length);

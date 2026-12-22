@@ -124,7 +124,13 @@ fn main_folder(git: &Path) -> Option<PathBuf> {
 /// The project a folder belongs to: a linked worktree is the same project as its main folder.
 pub(crate) fn project_of(folder: &Path) -> PathBuf {
     let folder = folder.canonicalize().map(strip_verbatim_on_windows).unwrap_or_else(|_| folder.into());
-    git_dir(&folder).as_deref().and_then(main_folder).unwrap_or(folder)
+    // The repository has to know the worktree too: any folder can say it belongs to somebody else's project.
+    let known = |git: &PathBuf| {
+        let back = fs::read_to_string(git.join("gitdir")).unwrap_or_default();
+        let own = folder.join(".git").canonicalize();
+        own.is_ok() && git.join(back.trim()).canonicalize().ok() == own.ok()
+    };
+    git_dir(&folder).filter(known).as_deref().and_then(main_folder).unwrap_or(folder)
 }
 
 fn is_repo(path: &Path) -> bool {
