@@ -188,7 +188,7 @@ impl Run {
 
     pub(super) fn ask_handoff(&mut self, id: &str, now: i64, fx: &mut Vec<Effect>) {
         let Some(role) = self.to_open(id) else { return };
-        let text = prompt::handoff(&role);
+        let text = prompt::handoff(self, &role);
         if let Some(r) = self.roles.get_mut(id) {
             r.handing = Some(Handing::Writing(now));
         }
@@ -266,7 +266,7 @@ impl Run {
     }
 
     /// The case waits for the next account, with what is known about it.
-    fn relieve(&mut self, id: &str, text: String, now: i64) {
+    pub(super) fn relieve(&mut self, id: &str, text: String, now: i64) {
         let Some(job) = self.roles.get_mut(id).and_then(|r| r.leave(now)) else { return };
         if let Some(j) = self.job_mut(job) {
             (j.state, j.reopened, j.brief) = (JobState::Queued, 0, Some(clip(&text, MAX_TEXT)));

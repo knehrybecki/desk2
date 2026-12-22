@@ -11,7 +11,7 @@ use super::prompt;
 use seats::Handing;
 pub use seats::{AccountRun, Limit, Parked};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[path = "run/seats.rs"]
 mod seats;
@@ -188,7 +188,7 @@ pub struct Job {
     /// Where its unfinished changes were put.
     pub branches: Vec<String>,
     /// The same from the time before, while the newest ones are being put away.
-    #[serde(skip)]
+    #[serde(default)]
     earlier: Vec<String>,
     /// Questions it waits with, and once answered the ones to show in the next prompt.
     pub asked: Vec<u32>,
@@ -299,28 +299,37 @@ pub struct RoleRun {
     woke_ms: i64,
     /// The definition changed so much that the next case needs a new session.
     renew: bool,
-    #[serde(skip)]
+    #[serde(default)]
     watch: Watch,
-    #[serde(skip)]
+    #[serde(default)]
     report: Option<Report>,
     /// The results its prompt named, also when the definition has changed since.
-    #[serde(skip)]
+    #[serde(default)]
     results: Vec<String>,
 }
 
-/// Signs of life of the current turn.
-#[derive(Debug, Clone, Default)]
+/// Signs of life of the current turn. Most of it changes with every look and says
+/// nothing after a restart: only the reminders are written down.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Watch {
+    #[serde(skip)]
     mark: u64,
     /// When `mark` last changed.
+    #[serde(skip)]
     alive_ms: i64,
     /// The turn has been seen running since the last paste.
+    #[serde(skip)]
     busy: bool,
+    #[serde(skip)]
     idle_since: Option<i64>,
+    #[serde(default)]
     reminders: u8,
+    #[serde(skip)]
     errors: u8,
+    #[serde(skip)]
     retry_ms: i64,
     /// Since when the session has been refusing its prompt (a message left unsent in it).
+    #[serde(skip)]
     refused_ms: Option<i64>,
 }
 
@@ -459,10 +468,22 @@ pub struct Run {
     returns: Vec<Handover>,
     closing: Option<(String, i64)>,
     /// Commits on their way, and the ones that failed and wait for "resume".
-    #[serde(skip)]
+    #[serde(default)]
     saving: Vec<Effect>,
-    #[serde(skip)]
+    #[serde(default)]
     unsaved: Vec<Effect>,
+    /// What it asked for and Desk has not done yet, in order.
+    #[serde(default)]
+    pub pending: VecDeque<Effect>,
+    /// The first of them is being done to a session right now.
+    #[serde(default)]
+    pub doing: bool,
+    /// Sessions from before a restart of Desk: its tools do not reach them any more.
+    #[serde(default)]
+    pub cut: BTreeSet<String>,
+    /// The start of the computer it was last seen in.
+    #[serde(default)]
+    pub boot: String,
 }
 
 pub enum Event {
@@ -471,6 +492,8 @@ pub enum Event {
     Opened { role: String, slug: String, dir: String, branch: Option<String> },
     OpenFailed { role: String, error: String },
     Sent { role: String },
+    /// Pasted before Desk went down: the session has it, and may even be done with it.
+    Heard { role: String },
     SendFailed { role: String, error: String },
     Reported { role: String, report: Report },
     /// What the accounts show as used, by [`Seat::key`].
@@ -491,7 +514,8 @@ pub enum Event {
     Note { kind: BusKind, text: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Effect {
     Open { role: String },
     Send { role: String, slug: String, text: String },
@@ -506,6 +530,11 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Doing it a second time could be seen in a session.
+    pub fn reaches_a_session(&self) -> bool {
+        matches!(self, Self::Open { .. } | Self::Send { .. } | Self::Say { .. } | Self::Interrupt { .. })
+    }
+
     fn saves(&self, id: u32, name: &str) -> bool {
         matches!(self, Self::Commit { job, copy, .. } | Self::SetAside { job, copy, .. } if *job == id && copy == name)
     }
@@ -571,6 +600,10 @@ impl Run {
             closing: None,
             saving: vec![],
             unsaved: vec![],
+            pending: VecDeque::new(),
+            doing: false,
+            cut: BTreeSet::new(),
+            boot: String::new(),
         }
     }
 
@@ -597,9 +630,86 @@ impl Run {
         self.roles.values().flat_map(RoleRun::sessions).cloned().collect()
     }
 
-    /// Desk was closed in the middle of the run.
+    /// Desk was closed in the middle of the run, and its file does not say enough to go on.
     pub fn interrupted(&mut self, now: i64) {
         self.end(RunState::Stopped, tr!("Desk został zamknięty w trakcie pracy.", "Desk was closed in the middle of the work.").into(), now);
+    }
+
+    /// Desk has started again and read this run from its file.
+    pub fn reattach(&mut self, boot: &str, now: i64) {
+        // Where the system does not say, a session that is gone shows it by itself.
+        let same = boot.is_empty() || self.boot == boot;
+        if !same {
+            // The sessions went down together with the computer; git and the owner are still there.
+            self.pending.retain(|e| !e.reaches_a_session() && !matches!(e, Effect::Brief { .. }));
+        }
+        let old = !same && self.boot.is_empty();
+        self.boot = boot.into();
+        if !self.active() {
+            return;
+        }
+        if old {
+            return self.interrupted(now);
+        }
+        for (id, r) in &mut self.roles {
+            self.cut.extend(r.sessions().cloned());
+            r.since_ms = now;
+            // What was pasted counts as begun: the turn may have ended while Desk was closed.
+            let begun = matches!(r.phase, Phase::Working | Phase::Approval | Phase::Handing);
+            let asked = self.pending.iter().any(|e| matches!(e, Effect::Open { role } if role == id));
+            let again = r.phase == Phase::Opening && r.slug.is_none() && !asked;
+            let reminders = r.watch.reminders;
+            r.watch = Watch { alive_ms: now, busy: begun, reminders, retry_ms: if again { now.max(1) } else { 0 }, ..Watch::default() };
+            r.handing = r.handing.map(|h| match h {
+                Handing::Stopping(_) => Handing::Stopping(now),
+                Handing::Writing(_) => Handing::Writing(now),
+                Handing::Collecting => Handing::Collecting,
+            });
+        }
+        if !same {
+            self.lost_sessions(now);
+        }
+        self.doing &= same;
+    }
+
+    /// The computer was started again: every case waits for a new session, and all of
+    /// them for the owner.
+    fn lost_sessions(&mut self, now: i64) {
+        for id in self.roles.keys().cloned().collect::<Vec<_>>() {
+            let Some(r) = self.roles.get_mut(&id) else { continue };
+            r.parked.clear();
+            r.turn = TurnState::Gone;
+            let told = match r.phase {
+                Phase::Idle | Phase::Opening => false,
+                Phase::Sending => self.doing || r.watch.reminders > 0 || r.handing.is_some(),
+                Phase::Working | Phase::Approval | Phase::Handing => true,
+            };
+            if r.report.is_some() {
+                // The next look finds the session gone and hands its result on.
+                r.phase = Phase::Working;
+                r.handing = None;
+                continue;
+            }
+            let text = r.handoff.take().unwrap_or_default();
+            if told {
+                self.relieve(&id, text, now);
+            } else {
+                self.take_back(&id);
+            }
+            if let Some(r) = self.roles.get_mut(&id) {
+                r.forget_session();
+            }
+        }
+        if self.closing.is_none() {
+            self.state = RunState::Paused;
+            self.reason = tr!(
+                "Mac został uruchomiony ponownie. Kliknij „Wznów”, a workflow ruszy dalej.",
+                "The Mac was restarted. Click \"Resume\" and the workflow goes on."
+            )
+            .into();
+            self.note(now, self.reason.clone());
+            self.pending.push_back(Effect::Notify { title: self.name.clone(), body: self.reason.clone() });
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -625,6 +735,7 @@ impl Run {
             Event::Tick(turns) => self.tick(&turns, now, &mut fx),
             Event::Opened { role, slug, dir, branch } => {
                 if let Some(r) = self.roles.get_mut(&role) {
+                    self.cut.remove(&slug);
                     r.slug = Some(slug);
                     r.turn = TurnState::Starting;
                     r.since_ms = now;
@@ -635,19 +746,8 @@ impl Run {
                     }
                 }
             }
-            Event::Sent { role } => {
-                if let Some(r) = self.roles.get_mut(&role).filter(|r| r.phase == Phase::Sending) {
-                    if r.handing.is_some() {
-                        (r.phase, r.handing) = (Phase::Handing, Some(Handing::Writing(now)));
-                    } else {
-                        r.phase = Phase::Working;
-                        r.notes.clear();
-                    }
-                    r.since_ms = now;
-                    let w = &mut r.watch;
-                    (w.alive_ms, w.busy, w.idle_since, w.errors, w.refused_ms) = (now, false, None, 0, None);
-                }
-            }
+            Event::Sent { role } => self.sent(&role, false, now),
+            Event::Heard { role } => self.sent(&role, true, now),
             Event::OpenFailed { role, error } => {
                 let text = tr!(format!("Nie udało się otworzyć sesji: {error}"), format!("The session could not be opened: {error}"));
                 self.failed(&role, text, now, &mut fx);
@@ -715,6 +815,19 @@ impl Run {
     }
 
     // ── Sessions ────────────────────────────────────────────────────────────
+
+    fn sent(&mut self, id: &str, busy: bool, now: i64) {
+        let Some(r) = self.roles.get_mut(id).filter(|r| r.phase == Phase::Sending) else { return };
+        if r.handing.is_some() {
+            (r.phase, r.handing) = (Phase::Handing, Some(Handing::Writing(now)));
+        } else {
+            r.phase = Phase::Working;
+            r.notes.clear();
+        }
+        r.since_ms = now;
+        let w = &mut r.watch;
+        (w.alive_ms, w.busy, w.idle_since, w.errors, w.refused_ms) = (now, busy, None, 0, None);
+    }
 
     fn tick(&mut self, turns: &BTreeMap<String, Turn>, now: i64, fx: &mut Vec<Effect>) {
         let ids: Vec<String> = self.roles.keys().cloned().collect();

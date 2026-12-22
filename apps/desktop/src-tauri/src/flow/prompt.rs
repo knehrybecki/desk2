@@ -15,10 +15,16 @@ fn fence(tag: &str, text: &str) -> String {
     format!("<dane-{tag}>\n{}\n</dane-{tag}>", scrub_tag(text.trim(), tag))
 }
 
-/// Antigravity takes tools only from its global settings, which Desk leaves alone:
-/// such a session writes its result down and Desk reads it from the conversation.
-pub fn writes_results(role: &Role) -> bool {
+/// Antigravity takes tools only from its global settings, which Desk leaves alone.
+pub fn has_no_tools(role: &Role) -> bool {
     role.agent == "gemini"
+}
+
+/// Without Desk's tools, or cut off from them by a restart of Desk, a session writes
+/// its result down and Desk reads it from the conversation.
+pub fn writes_results(run: &Run, role: &Role) -> bool {
+    let slug = run.roles.get(&role.id).and_then(|r| r.slug.as_ref());
+    has_no_tools(role) || slug.is_some_and(|s| run.cut.contains(s))
 }
 
 /// How to hand the work over; the same in every prompt and reminder.
@@ -38,7 +44,7 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join(tr!(" albo ", " or "));
-    let writes = writes_results(role);
+    let writes = writes_results(run, role);
     let mut out = if writes {
         let mut sample = json!({ "result": run.def.results(&role.id).first(), "summary": "…" });
         if splits {
@@ -159,8 +165,8 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             "\n\n{}\n{}",
             tr!("## Praca w toku", "## Work in progress"),
             tr!(
-                "Ta sprawa jest zaczęta, przerwał ją limit konta. Dokończ ją, nie zaczynaj od nowa. Zacznij od `git status`: dotychczasowe zmiany są w tym folderze.",
-                "This case has been started; the limit of the account broke it off. Finish it, do not start over. Begin with `git status`: the changes so far are in this folder."
+                "Ta sprawa jest zaczęta, ale praca nad nią została przerwana. Dokończ ją, nie zaczynaj od nowa. Zacznij od `git status`: dotychczasowe zmiany są w tym folderze.",
+                "This case has been started, but the work on it was broken off. Finish it, do not start over. Begin with `git status`: the changes so far are in this folder."
             )
         );
         if !brief.is_empty() {
@@ -219,8 +225,8 @@ pub fn reminder(run: &Run, role: &Role) -> String {
 }
 
 /// Asks a session near its limit for what the next one has to know.
-pub fn handoff(role: &Role) -> String {
-    let how = if writes_results(role) {
+pub fn handoff(run: &Run, role: &Role) -> String {
+    let how = if writes_results(run, role) {
         let sample = json!({ "handoff": "…" });
         tr!(
             format!("Zakończ odpowiedź takim blokiem (poprawny JSON):\n```workflow_report\n{sample}\n```"),
@@ -323,7 +329,7 @@ mod tests {
             let block = text[text.find("```workflow_report").unwrap()..].to_string();
             assert!(matches!(crate::flow::tools::written(&block), Some(Handed::Result(_))), "{block}");
         }
-        let text = handoff(r.def.role("sprawdza").unwrap());
+        let text = handoff(&r, r.def.role("sprawdza").unwrap());
         assert!(!text.contains("Wywołaj"), "{text}");
         let block = &text[text.find("```workflow_report").unwrap()..];
         assert!(matches!(crate::flow::tools::written(block), Some(Handed::Description(_))), "{block}");

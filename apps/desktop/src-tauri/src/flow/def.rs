@@ -899,7 +899,8 @@ mod tests {
 
     #[test]
     fn mistakes_are_explained_in_plain_sentences() {
-        let cases: Vec<(fn(&mut Value), &str)> = vec![
+        type Mistake = (fn(&mut Value), &'static str);
+        let cases: Vec<Mistake> = vec![
             (|v| v["roles"][0]["agent"] = json!("cursor"), "Sesja „Szuka”: agent „cursor” nie może brać udziału. Wybierz claude, codex albo gemini."),
             (|v| v["links"][0]["to"] = json!("naprawa"), "Połączenie z „szuka” prowadzi do „naprawa”, a takiej sesji nie ma. Są: szuka, naprawia, sprawdza."),
             (|v| v["links"][0]["from"] = json!("szukacz"), "Połączenie zaczyna się w „szukacz”, a takiej sesji nie ma. Są: szuka, naprawia, sprawdza."),

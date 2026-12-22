@@ -6,7 +6,7 @@ use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunSt
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::{Handed, written};
 use chrono::{Days, Local, TimeZone};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -52,6 +52,10 @@ pub trait Host: Send + Sync + 'static {
     fn changed(&self, run: &Run);
     /// What the session wrote in the turn that has ended, once: the next call finds nothing.
     fn answer(&self, slug: &str) -> Option<String>;
+    /// Which start of the computer this is; empty when that is not known.
+    fn boot(&self) -> String;
+    /// Is `text` the last message the session got? `None`: its conversation is not known.
+    fn heard(&self, slug: &str, text: &str) -> Option<bool>;
     /// What the session did so far, put together from its conversation and its folder.
     fn brief(&self, slug: &str, dir: &Path) -> String;
     /// A session wrote or corrected a workflow: its card goes to the owner.
@@ -65,6 +69,16 @@ struct Slot {
 }
 
 impl Slot {
+    fn on(&mut self, ev: Event, now: i64) -> Result<(), String> {
+        let before = self.run.active();
+        let effects = self.run.on(ev, now)?;
+        self.run.pending.extend(effects);
+        if before && self.run.state == RunState::Done {
+            self.run.pending.push_back(Effect::Notify { title: self.run.name.clone(), body: self.run.reason.clone() });
+        }
+        Ok(())
+    }
+
     /// Writes the run down if anything in it is new.
     fn keep(&mut self, store: &Store) -> bool {
         let text = |r: &Run| serde_json::to_string(r).unwrap_or_default();
@@ -84,9 +98,7 @@ pub struct Flows {
     pub host: Arc<dyn Host>,
     pub store: Store,
     slots: Mutex<Vec<Slot>>,
-    /// What the runs asked for and nobody has done yet, in order.
-    queue: Mutex<VecDeque<(String, Effect)>>,
-    /// Something was put in the queue between two looks.
+    /// A run asked for something between two looks.
     news: Mutex<bool>,
     wake: Condvar,
     /// When the limits were last read, for each run.
@@ -99,15 +111,13 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Flows {
     pub fn new(host: Arc<dyn Host>, store: Store) -> Arc<Self> {
-        let now = host.now_ms();
+        let (now, boot) = (host.now_ms(), host.boot());
         let slots = store
             .load_runs()
             .into_iter()
             .map(|mut run| {
                 let saved = serde_json::to_string(&run).unwrap_or_default();
-                if run.active() {
-                    run.interrupted(now);
-                }
+                run.reattach(&boot, now);
                 let mut slot = Slot { run, saved };
                 slot.keep(&store);
                 slot
@@ -117,7 +127,6 @@ impl Flows {
             host,
             store,
             slots: Mutex::new(slots),
-            queue: Mutex::default(),
             news: Mutex::default(),
             wake: Condvar::new(),
             limits_ms: Mutex::default(),
@@ -184,7 +193,8 @@ impl Flows {
             }
             let run_id = new_id(&def.id, now, |id| slots.iter().any(|s| s.run.id == id));
             let end = end_at(&def.end, now, now);
-            let run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
+            let mut run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
+            run.boot = self.host.boot();
             slots.push(Slot { run, saved: String::new() });
             let runs: Vec<Run> = slots.iter().map(|s| s.run.clone()).collect();
             for old in too_old(&runs) {
@@ -208,22 +218,9 @@ impl Flows {
     }
 
     pub fn event(&self, run: &str, ev: Event) -> Result<(), String> {
-        let changed = {
-            let mut slots = lock(&self.slots);
-            let slot = slots.iter_mut().find(|s| s.run.id == run).ok_or_else(no_such_run)?;
-            let before = slot.run.active();
-            let effects = slot.run.on(ev, self.host.now_ms())?;
-            let mut queue = lock(&self.queue);
-            queue.extend(effects.into_iter().map(|e| (run.to_string(), e)));
-            if before && slot.run.state == RunState::Done {
-                queue.push_back((run.into(), Effect::Notify { title: slot.run.name.clone(), body: slot.run.reason.clone() }));
-            }
-            drop(queue);
-            slot.keep(&self.store).then(|| slot.run.clone())
-        };
-        if let Some(run) = changed {
-            self.host.changed(&run);
-        }
+        let mut slots = lock(&self.slots);
+        slots.iter_mut().find(|s| s.run.id == run).ok_or_else(no_such_run)?.on(ev, self.host.now_ms())?;
+        self.keep(slots, Some(run));
         *lock(&self.news) = true;
         self.wake.notify_all();
         Ok(())
@@ -254,7 +251,7 @@ impl Flows {
     /// Results that sessions without Desk's tools wrote at the end of their answer.
     fn read_answers(&self, run: &str, turns: &BTreeMap<String, Turn>) {
         let idle = |slug: &String| turns.get(slug).is_some_and(|t| t.state == TurnState::Idle);
-        let writes = |s: &Slot, id: &str| s.run.to_open(id).is_some_and(|role| writes_results(&role));
+        let writes = |s: &Slot, id: &str| s.run.to_open(id).is_some_and(|role| writes_results(&s.run, &role));
         let waiting: Vec<String> = lock(&self.slots)
             .iter()
             .filter(|s| s.run.id == run)
@@ -304,16 +301,20 @@ impl Flows {
         })
     }
 
-    /// Looks at the sessions of every run and does what follows from it.
     pub fn tick(&self) {
         self.do_queued();
+        self.look();
+        self.do_queued();
+    }
+
+    /// Looks at the sessions of every run; what follows from it waits in `pending`.
+    fn look(&self) {
         let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), s.run.slugs())).collect();
         for (run, slugs) in active {
             self.read_limits(&run);
             let turns = self.host.turns(&slugs);
             self.read_answers(&run, &turns);
             let _ = self.event(&run, Event::Tick(turns));
-            self.do_queued();
         }
     }
 
@@ -331,22 +332,77 @@ impl Flows {
     }
 
     fn do_queued(&self) {
-        loop {
-            let Some((run, effect)) = lock(&self.queue).pop_front() else { break };
-            if let Some(answer) = self.perform(&run, effect)
-                && let Err(e) = self.event(&run, answer)
-            {
-                eprintln!("workflow {run}: {e}");
+        while self.do_one() {}
+    }
+
+    /// Does the first thing some run waits for. It leaves `pending` in the same save as
+    /// what came of it, so Desk may go down at any moment. False: nothing is waiting.
+    fn do_one(&self) -> bool {
+        let (run, effect, again) = {
+            let mut slots = lock(&self.slots);
+            let Some(slot) = slots.iter_mut().find(|s| !s.run.pending.is_empty()) else { return false };
+            let Some(effect) = slot.run.pending.front().cloned() else { return false };
+            if !slot.run.wants(&effect) {
+                slot.run.pending.pop_front();
+                slot.run.doing = false;
+                self.keep(slots, None);
+                return true;
             }
+            let again = slot.run.doing;
+            slot.run.doing = effect.reaches_a_session();
+            let run = slot.run.clone();
+            let id = run.id.clone();
+            self.keep(slots, Some(&id));
+            (run, effect, again)
+        };
+        let answer = self.perform(&run, effect, again);
+        let mut slots = lock(&self.slots);
+        if let Some(slot) = slots.iter_mut().find(|s| s.run.id == run.id) {
+            slot.run.pending.pop_front();
+            slot.run.doing = false;
+            if let Some(ev) = answer
+                && let Err(e) = slot.on(ev, self.host.now_ms())
+            {
+                eprintln!("workflow {}: {e}", run.id);
+            }
+        }
+        self.keep(slots, Some(&run.id));
+        true
+    }
+
+    /// Writes down what is new, in one run or in all, and tells the screens.
+    fn keep(&self, mut slots: MutexGuard<'_, Vec<Slot>>, id: Option<&str>) {
+        let of = |s: &&mut Slot| id.is_none_or(|id| s.run.id == id);
+        let changed: Vec<Run> = slots.iter_mut().filter(of).filter_map(|s| s.keep(&self.store).then(|| s.run.clone())).collect();
+        drop(slots);
+        for run in changed {
+            self.host.changed(&run);
+        }
+    }
+
+    /// Desk went down while it did this. Did it still get to the session?
+    fn already_done(&self, effect: &Effect) -> Option<Option<Event>> {
+        let state = |slug: &String| self.host.turns(std::slice::from_ref(slug)).get(slug).map(|t| t.state);
+        match effect {
+            Effect::Send { role, slug, text } => {
+                let working = matches!(state(slug), Some(TurnState::Working | TurnState::Approval));
+                self.host.heard(slug, text).unwrap_or(working).then(|| Some(Event::Heard { role: role.clone() }))
+            }
+            Effect::Say { slug, text } => (self.host.heard(slug, text) == Some(true)).then_some(None),
+            // Escape in a session at rest means something else.
+            Effect::Interrupt { slug } => (state(slug) != Some(TurnState::Working)).then_some(None),
+            _ => None,
         }
     }
 
     /// Does one thing a run asked for; what came of it goes back to the run.
-    fn perform(&self, id: &str, effect: Effect) -> Option<Event> {
-        let run = lock(&self.slots).iter().find(|s| s.run.id == id && s.run.wants(&effect)).map(|s| s.run.clone())?;
+    fn perform(&self, run: &Run, effect: Effect, again: bool) -> Option<Event> {
+        if again && let Some(answer) = self.already_done(&effect) {
+            return answer;
+        }
         let missing = || tr!("nie ma kopii kodu", "there is no code copy").to_string();
         Some(match effect {
-            Effect::Open { role } => match self.host.open(&run, &run.to_open(&role)?) {
+            Effect::Open { role } => match self.host.open(run, &run.to_open(&role)?) {
                 Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
                 Err(error) => Event::OpenFailed { role, error },
             },
@@ -483,6 +539,10 @@ pub(super) mod fake {
         pub answers: Mutex<BTreeMap<String, String>>,
         pub accounts: Mutex<Vec<AccountName>>,
         pub limits: Mutex<BTreeMap<String, Limit>>,
+        /// Desk goes down in the middle of pasting.
+        pub dies: Mutex<bool>,
+        pub boot: Mutex<String>,
+        pub heard: Mutex<Option<bool>>,
     }
 
     impl Fake {
@@ -525,6 +585,8 @@ pub(super) mod fake {
             if self.typing.lock().unwrap().iter().any(|s| s == slug) {
                 return Err(BUSY.into());
             }
+            let dies = *self.dies.lock().unwrap();
+            assert!(!dies, "Desk goes down");
             self.sent.lock().unwrap().push((slug.into(), text.into()));
             self.turn(slug, TurnState::Working);
             Ok(())
@@ -560,6 +622,12 @@ pub(super) mod fake {
             self.log("limits");
             self.limits.lock().unwrap().clone()
         }
+        fn boot(&self) -> String {
+            self.boot.lock().unwrap().clone()
+        }
+        fn heard(&self, _: &str, _: &str) -> Option<bool> {
+            *self.heard.lock().unwrap()
+        }
         fn brief(&self, slug: &str, dir: &Path) -> String {
             self.log(format!("brief {slug}"));
             format!("Zmienione pliki w {}.", dir.display())
@@ -574,6 +642,8 @@ pub(super) mod fake {
         pub flows: Arc<Flows>,
         pub project: PathBuf,
         pub dir: tempfile::TempDir,
+        /// `night` restarts Desk after every single thing it does.
+        pub restarts: bool,
     }
 
     pub fn sample() -> Value {
@@ -596,8 +666,35 @@ pub(super) mod fake {
             crate::orchestrator::git(&project, &["-c", "user.name=T", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "s"]).unwrap();
             let host = Arc::new(Fake::default());
             *host.now.lock().unwrap() = 1_800_000_000_000;
+            *host.boot.lock().unwrap() = "pierwszy".into();
             let flows = Flows::new(host.clone(), Store::new(dir.path().join("flows")));
-            Self { host, flows, project, dir }
+            Self { host, flows, project, dir, restarts: false }
+        }
+
+        /// Only what is on the disk is left.
+        pub fn restart(&mut self) {
+            self.flows = Flows::new(self.host.clone(), Store::new(self.dir.path().join("flows")));
+        }
+
+        fn all_queued(&mut self) {
+            while self.flows.do_one() {
+                if self.restarts {
+                    self.restart();
+                }
+            }
+        }
+
+        /// `ticks`, one small step after another.
+        pub fn night(&mut self, n: usize) {
+            for _ in 0..n {
+                *self.host.now.lock().unwrap() += 2000;
+                self.all_queued();
+                self.flows.look();
+                if self.restarts {
+                    self.restart();
+                }
+                self.all_queued();
+            }
         }
 
         pub fn draft(&self, v: &Value) -> String {
@@ -641,7 +738,7 @@ mod tests {
     use super::fake::*;
     use super::*;
     use crate::flow::def::parse;
-    use crate::flow::run::Report;
+    use crate::flow::run::{Report, ReportItem};
     use chrono::Timelike;
     use serde_json::{Value, json};
 
@@ -770,13 +867,168 @@ mod tests {
     }
 
     #[test]
-    fn a_run_active_at_startup_is_stopped_with_a_reason() {
-        let (d, id) = Desk::started(&sample());
-        let again = Flows::new(d.host.clone(), Store::new(d.dir.path().join("flows")));
-        let run = again.runs().into_iter().find(|r| r.id == id).unwrap();
+    fn a_restart_in_every_state_loses_and_repeats_nothing() {
+        let whole = |restarts: bool| {
+            let mut d = Desk::new();
+            d.restarts = restarts;
+            let hash = d.draft(&sample());
+            let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+            d.night(3);
+            for (role, items) in [("szuka", Some(vec!["Zły VAT"])), ("naprawia", None), ("szuka", Some(vec![])), ("szuka", Some(vec![]))] {
+                let slug = d.run(&id).roles[role].slug.clone().unwrap();
+                let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), detail: String::new() }).collect());
+                d.flows.hand_in(&slug, Handed::Result(Report { result: "ok".into(), summary: "zrobione".into(), items, question: None })).unwrap();
+                d.host.turn(&slug, TurnState::Idle);
+                d.night(4);
+            }
+            let run = d.run(&id);
+            assert!(run.pending.is_empty() && !run.doing);
+            let sent: Vec<String> = d.host.sent.lock().unwrap().iter().map(|(slug, _)| slug.clone()).collect();
+            let done: Vec<String> = d.host.done.lock().unwrap().iter().filter(|w| *w != "limits").cloned().collect();
+            (run.state, run.round, run.reason, sent, done, run.bus.len())
+        };
+        let calm = whole(false);
+        assert_eq!((calm.0, calm.1), (RunState::Done, 3));
+        assert_eq!(whole(true), calm);
+    }
+
+    /// Desk goes down in the middle of pasting the first prompt.
+    fn died_pasting() -> (Desk, String) {
+        let mut d = Desk::new();
+        let hash = d.draft(&sample());
+        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+        *d.host.dies.lock().unwrap() = true;
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.ticks(3)));
+        assert!(died.is_err() && d.run(&id).doing);
+        *d.host.dies.lock().unwrap() = false;
+        d.restart();
+        (d, id)
+    }
+
+    #[test]
+    fn a_prompt_already_heard_is_not_pasted_again() {
+        for (heard, turn) in [(Some(true), TurnState::Idle), (Some(true), TurnState::Working), (None, TurnState::Working)] {
+            let (d, id) = died_pasting();
+            *d.host.heard.lock().unwrap() = heard;
+            d.host.turn("szuka-1", turn);
+            d.ticks(4);
+            assert_eq!(d.host.sent.lock().unwrap().len(), 0, "{heard:?} {turn:?}");
+            assert_eq!(d.run(&id).roles["szuka"].phase, Phase::Working);
+            // Its turn may have ended while Desk was closed: only the result is missing.
+            d.host.turn("szuka-1", TurnState::Idle);
+            d.ticks(8);
+            let sent = d.host.sent.lock().unwrap();
+            assert!(sent.len() == 1 && sent[0].1.starts_with("Desk czeka na wynik tej sprawy."), "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_not_heard_is_pasted_once() {
+        for heard in [Some(false), None] {
+            let (d, id) = died_pasting();
+            *d.host.heard.lock().unwrap() = heard;
+            d.ticks(4);
+            let sent = d.host.sent.lock().unwrap();
+            assert!(sent.len() == 1 && sent[0].1.contains("Znajdź błędy."), "{sent:?}");
+            assert_eq!((d.run(&id).roles["szuka"].phase, d.host.count("open")), (Phase::Working, 1));
+        }
+    }
+
+    /// Desk's tools do not reach a session from before the restart.
+    #[test]
+    fn a_result_lost_while_desk_was_closed_is_asked_for() {
+        let (mut d, id) = Desk::started(&sample());
+        d.restart();
+        d.host.says("szuka-1", "Gotowe, ale narzędzie nie odpowiada.");
+        d.ticks(8);
+        {
+            let sent = d.host.sent.lock().unwrap();
+            assert_eq!(sent.len(), 2);
+            assert!(sent[1].1.contains("```workflow_report") && !sent[1].1.contains("Wywołaj"), "{}", sent[1].1);
+        }
+        d.host.says("szuka-1", "```workflow_report\n{\"result\": \"ok\", \"summary\": \"x\", \"items\": [{\"title\": \"Zły VAT\"}]}\n```");
+        d.ticks(4);
+        assert!(d.run(&id).roles["naprawia"].slug.is_some());
+        // A session opened after the restart has the tools.
+        assert!(d.host.sent.lock().unwrap()[2].1.contains("Wywołaj narzędzie Desk `workflow_report`"));
+    }
+
+    #[test]
+    fn a_session_gone_during_the_restart_gets_a_successor_prompt() {
+        let (mut d, id) = Desk::started(&sample());
+        d.host.turn("szuka-1", TurnState::Gone);
+        d.restart();
+        d.ticks(4);
+        assert_eq!(d.run(&id).roles["szuka"].slug.as_deref(), Some("szuka-2"));
+        let sent = d.host.sent.lock().unwrap();
+        assert!(sent.len() == 2 && sent[1].1.contains("Zacznij od `git status`"), "{sent:?}");
+    }
+
+    #[test]
+    fn after_a_restart_of_the_mac_the_run_waits_for_the_owner() {
+        let (mut d, id) = Desk::started(&sample());
+        *d.host.boot.lock().unwrap() = "drugi".into();
+        d.host.turn("szuka-1", TurnState::Gone);
+        d.restart();
+        d.ticks(100);
+        let run = d.run(&id);
+        assert_eq!((run.state, run.reason.as_str()), (RunState::Paused, "Mac został uruchomiony ponownie. Kliknij „Wznów”, a workflow ruszy dalej."));
+        assert_eq!((d.host.count("open"), d.host.count("notify")), (1, 1));
+        d.flows.event(&id, Event::Resume).unwrap();
+        d.ticks(4);
+        assert_eq!((d.host.count("open"), d.run(&id).state), (2, RunState::Running));
+        let sent = d.host.sent.lock().unwrap();
+        assert!(sent.len() == 2 && sent[1].1.contains("Dokończ ją, nie zaczynaj od nowa."), "{sent:?}");
+    }
+
+    #[test]
+    fn a_result_given_before_the_mac_went_down_counts() {
+        let (mut d, id) = Desk::started(&sample());
+        let items = Some(vec![ReportItem { title: "Zły VAT".into(), detail: String::new() }]);
+        d.flows.hand_in("szuka-1", Handed::Result(Report { result: "ok".into(), summary: String::new(), items, question: None })).unwrap();
+        *d.host.boot.lock().unwrap() = "drugi".into();
+        d.host.turn("szuka-1", TurnState::Gone);
+        d.restart();
+        d.ticks(3);
+        d.flows.event(&id, Event::Resume).unwrap();
+        d.ticks(4);
+        assert_eq!(d.host.sent.lock().unwrap().last().unwrap().0, "naprawia-2");
+    }
+
+    #[test]
+    fn the_end_hour_that_passed_while_desk_was_closed_ends_the_run() {
+        for boot in ["pierwszy", "drugi"] {
+            let mut v = sample();
+            v["end"] = json!({ "hours": 2 });
+            let (mut d, id) = Desk::started(&v);
+            *d.host.boot.lock().unwrap() = boot.into();
+            d.host.turn("szuka-1", TurnState::Gone);
+            *d.host.now.lock().unwrap() += 3 * 3_600_000;
+            d.restart();
+            d.ticks(4);
+            let run = d.run(&id);
+            assert_eq!((run.state, run.reason.as_str(), d.host.count("open")), (RunState::Done, "Minęła godzina końca.", 1), "{boot}");
+        }
+    }
+
+    /// Runs of the version before this one did not keep enough to go on.
+    #[test]
+    fn a_run_file_from_before_still_loads() {
+        let (mut d, id) = Desk::started(&sample());
+        let path = d.dir.path().join(format!("flows/runs/{id}.json"));
+        let mut old: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        for key in ["pending", "doing", "cut", "boot", "accounts", "saving", "unsaved"] {
+            old.as_object_mut().unwrap().remove(key).unwrap_or_else(|| panic!("{key} is not saved"));
+        }
+        for role in old["roles"].as_object_mut().unwrap().values_mut() {
+            for key in ["seat", "account", "parked", "wake_ms", "wakeMs", "handing", "handoff", "wokeMs", "watch", "report", "results"] {
+                role.as_object_mut().unwrap().remove(key);
+            }
+        }
+        std::fs::write(&path, old.to_string()).unwrap();
+        d.restart();
+        let run = d.run(&id);
         assert_eq!((run.state, run.reason.as_str()), (RunState::Stopped, "Desk został zamknięty w trakcie pracy."));
-        assert!(run.ended_ms.is_some());
-        assert_eq!(again.store.load_runs()[0].state, RunState::Stopped);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The real Desk behind the runs: agents in tmux sessions, code copies, and the
 //! commands of the Workflow screen.
 use super::def::{Definition, Role, Seat};
-use super::prompt::writes_results;
+use super::prompt::has_no_tools;
 use super::{brief, copies, limits};
 use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
 use super::runner::{AccountName, Flows, Host, Opened};
@@ -33,8 +33,9 @@ pub fn setup(app: &AppHandle, support: &Path) {
 
 struct Seen {
     watch: Watch,
-    /// Desk may answer the question about trusting the folder.
-    trusted: bool,
+    /// Desk may answer the question about trusting the folder. Not known yet for a
+    /// session from before a restart of Desk.
+    trusted: Option<bool>,
 }
 
 pub struct DeskHost {
@@ -64,10 +65,10 @@ impl DeskHost {
                 return gone;
             }
         }
-        let s = seen.entry(slug.into()).or_insert_with(|| Seen { watch: Watch::new(slug.into()), trusted: false });
+        let s = seen.entry(slug.into()).or_insert_with(|| Seen { watch: Watch::new(slug.into()), trusted: None });
         let turn = s.watch.poll(tmux, &crate::env::home(), &app.hooks.state_dir, now);
-        if s.trusted
-            && s.watch.asks_trust()
+        if s.watch.asks_trust()
+            && *s.trusted.get_or_insert_with(|| self.opened_trusted(slug))
             && let Some(pane) = s.watch.pane()
         {
             answer_trust(tmux, pane);
@@ -77,6 +78,47 @@ impl DeskHost {
         }
         turn
     }
+
+    /// After a restart of Desk a session is not known before the first look at it.
+    fn meet(&self, slug: &str) {
+        if !self.seen().contains_key(slug) {
+            self.turns(&[slug.to_string()]);
+        }
+    }
+
+    /// Where, and on which account, a session of this run works.
+    fn seat(&self, run: &Run, role: &Role) -> Result<OpensOn, String> {
+        let (home, layout) = (crate::env::home(), self.layout());
+        let agent = installed(&role.agent, &agents::list(&layout.agents))?;
+        let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
+        let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
+        Ok(OpensOn { agent, trusted: run.git && trusts(agent, &home, &env, Path::new(&run.project)), account })
+    }
+
+    /// The same question `open` asks, for a session it opened before Desk was closed.
+    fn opened_trusted(&self, slug: &str) -> bool {
+        let Some(flows) = self.app.try_state::<AppFlows>() else { return false };
+        let of = |run: &Run| run.role_of(slug).and_then(|id| run.to_open(id));
+        flows.0.runs().iter().find_map(|run| Some((run, of(run)?))).is_some_and(|(run, role)| self.seat(run, &role).is_ok_and(|s| s.trusted))
+    }
+}
+
+struct OpensOn {
+    agent: &'static str,
+    account: Option<String>,
+    /// The owner trusts the project, so its copy too.
+    trusted: bool,
+}
+
+/// Which start of this computer it is.
+fn boot() -> String {
+    #[cfg(target_os = "macos")]
+    let id = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    #[cfg(target_os = "linux")]
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let id: Option<String> = None;
+    id.unwrap_or_default().trim().to_string()
 }
 
 /// One key towards "yes"; the next look sees where it led.
@@ -93,7 +135,17 @@ impl Host for DeskHost {
         chrono::Utc::now().timestamp_millis()
     }
 
+    fn boot(&self) -> String {
+        boot()
+    }
+
+    fn heard(&self, slug: &str, text: &str) -> Option<bool> {
+        self.meet(slug);
+        self.seen().get(slug)?.watch.heard(text)
+    }
+
     fn brief(&self, slug: &str, dir: &Path) -> String {
+        self.meet(slug);
         let said = self.seen().get(slug).map(|s| s.watch.said().to_string()).unwrap_or_default();
         brief::describe(dir, &said)
     }
@@ -137,21 +189,17 @@ impl Host for DeskHost {
     }
 
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
-        let (home, layout) = (crate::env::home(), self.layout());
-        let agent = installed(&role.agent, &agents::list(&layout.agents))?;
+        let OpensOn { agent, account, trusted } = self.seat(run, role)?;
         let project = Path::new(&run.project);
-        let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
-        let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
         let (dir, branch) = if run.git {
             let c = copies::make(project, &run.id, &role.copy)?;
             (c.dir, Some(c.branch))
         } else {
             (project.to_path_buf(), None)
         };
-        let trusted = run.git && trusts(agent, &home, &env, project);
         let path = dir.to_string_lossy().into_owned();
         let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
-        self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted });
+        self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted: Some(trusted) });
         Ok(Opened { slug, dir: path, branch })
     }
 
@@ -166,6 +214,7 @@ impl Host for DeskHost {
     }
 
     fn interrupt(&self, slug: &str) {
+        self.meet(slug);
         let pane = self.seen().get(slug).and_then(|s| s.watch.pane().cloned());
         let app = self.app.state::<App>();
         if let (Some(pane), Ok(tmux)) = (pane, app.sessions.chat_tmux())
@@ -343,7 +392,7 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
 
 /// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
 fn can_hand_in(def: &Definition, tools: bool) -> Result<(), String> {
-    if tools || def.roles.iter().all(writes_results) {
+    if tools || def.roles.iter().all(has_no_tools) {
         return Ok(());
     }
     Err(tr!(

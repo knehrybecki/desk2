@@ -129,6 +129,18 @@ fn act(s: &mut Sim, dice: &mut Dice) {
     }
 }
 
+/// Desk starts again with what it wrote down, sometimes together with the computer.
+fn restart(s: &mut Sim, dice: &mut Dice) {
+    s.run = serde_json::from_str(&serde_json::to_string(&s.run).unwrap()).unwrap();
+    let boot = if dice.roll(3) == 0 { format!("start {}", dice.roll(1000)) } else { s.run.boot.clone() };
+    if boot != s.run.boot {
+        for slug in s.turns.keys().cloned().collect::<Vec<_>>() {
+            s.turn(&slug, TurnState::Gone);
+        }
+    }
+    s.run.reattach(&boot, s.now);
+}
+
 /// Every session goes along from now on; the run must reach its end.
 fn calm_down(s: &mut Sim, seed: u64) {
     // Two sessions that change something in every round would rightly go on for ever.
@@ -193,12 +205,17 @@ fn nothing_random_breaks_a_run() {
         let def = with(def, "maxTries", json!(1 + dice.roll(3)));
         let def = with(def, "stuck", json!(["odloz", "zapytaj", "zdecyduj"][dice.roll(3)]));
         let mut s = Sim::unstarted(def, None);
+        s.run.boot = "start".into();
         for _ in 0..120 {
             if !s.run.active() {
                 break;
             }
             act(&mut s, &mut dice);
             check(&s, seed);
+            if dice.roll(12) == 0 {
+                restart(&mut s, &mut dice);
+                check(&s, seed);
+            }
             s.tick();
             check(&s, seed);
         }

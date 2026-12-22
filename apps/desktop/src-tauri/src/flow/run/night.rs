@@ -124,7 +124,7 @@ fn at_97_percent_nobody_waits_for_the_end_of_the_turn() {
     let first = s.slug("naprawia");
     s.used("codex/", 97.0, 300);
     s.tick();
-    assert_eq!(s.interrupted, [first.clone()]);
+    assert_eq!(s.interrupted, std::slice::from_ref(&first));
     for _ in 0..8 {
         s.tick();
     }
