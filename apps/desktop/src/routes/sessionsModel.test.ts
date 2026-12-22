@@ -62,6 +62,16 @@ describe("sessions model", () => {
     expect(m.sessions.map((s) => [s.id, s.projId, s.parent])).toEqual([["lead", "/p/shop", undefined], ["kid", "/p/shop", "lead"]]);
   });
 
+  it("shows the effort of a delegated session next to its model", () => {
+    const says = (effort: string | null) => ({ brandAvatar: "claude", modelLabel: "Opus 5.6", effort });
+    const m = buildSesModel({
+      projects, sessions: [sess("lead", "/p/shop"), { ...sess("kid", "/p/shop"), parent: "lead" }, { ...sess("auto", "/p/shop"), parent: "lead" }],
+      threadOverrides: new Map([["lead", says("high")], ["kid", says("low")], ["auto", says(null)]]),
+      hidden: [], states: [], branches: new Map(), layout, now,
+    });
+    expect(m.sessions.map((s) => s.model)).toEqual(["Opus 5.6", "Opus 5.6 · Niski", "Opus 5.6"]);
+  });
+
   // The hook writes Unix seconds (`hooks.rs`), the clock of the app runs in milliseconds.
   it("counts how long a session works and waits from the time its hook wrote", () => {
     const now = Date.UTC(2026, 11, 22, 4, 0, 0);

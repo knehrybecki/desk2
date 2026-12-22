@@ -1,5 +1,5 @@
 import type { AgentInfo, ChatAgent, Layout, SessionInfo } from "@desk2/protocol";
-import { CHAT_MODELS, type ChatModelOption } from "./chatCatalog";
+import { CHAT_MODELS, effortArg, type ChatModelOption } from "./chatCatalog";
 import type { ChatStore, CreateOptions, Thread, ThreadMeta } from "./chatStore";
 import {agentLabel} from "./chatChoices";
 
@@ -47,6 +47,14 @@ export function threadModel(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "a
     return { agent, name, author: name, short: name, vendor: "", id: meta.acpModel ?? "" };
   }
   return CHAT_MODELS[meta.modelIdx] ?? CHAT_MODELS[0];
+}
+
+/** The effort a thread asks its agent for; null: Auto chooses it, or the agent has none to set. */
+export function threadEffort(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "acpModel" | "selectedModel" | "autoModel" | "effort">): string | null {
+  if (meta.autoModel) return null;
+  if (meta.selectedModel) return meta.selectedModel.effort;
+  const { agent } = threadModel(meta);
+  return agent === "claude" || agent === "codex" ? effortArg(agent, meta.effort) : null;
 }
 
 /**

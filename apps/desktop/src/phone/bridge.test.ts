@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+const fetchCatalog = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/modelCatalogCache", async (real) => ({ ...await real<object>(), fetchChatCatalogCached: fetchCatalog }));
 
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
@@ -61,6 +63,7 @@ function setup() {
 beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue(null);
   localStorage.clear();
+  fetchCatalog.mockReset().mockResolvedValue({ models: [], errors: [] });
   sessionTileViews.retain([]);
   api.automationsList.mockResolvedValue([bot()]);
   api.automationsUpdate.mockImplementation(async (id: string, spec: Bot) => ({ ...spec, id }));
@@ -206,6 +209,43 @@ describe("sessions", () => {
     expect(await chat("a")).toMatchObject({ queued: ["Trzecie"], context: 85 });
     end();
     await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  });
+
+  it("changes only what a lead asks for: a new effort keeps the model, also one that the models do not list", async () => {
+    const { bridge, backend, store, chat } = setup();
+    const adjust = vi.fn(async () => true);
+    Object.assign(backend, { adjust });
+    const tune = (change: { model?: string; effort?: string }) => bridge.answer({ kind: "tune", slug: "a", ...change });
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const { perm, account } = store.get("seschat:a")!.meta;
+    // A tile starts on "opus", which is not an id from the models of Claude.
+    fetchCatalog.mockResolvedValue({ models: [{ id: "claude-sonnet-5-6", name: "Sonnet 5.6", agent: "claude", efforts: ["low", "high"] }], errors: [] });
+    expect(await tune({ effort: "low" })).toEqual({ model: "opus", effort: "low", applies: "now" });
+    expect(adjust).toHaveBeenLastCalledWith("seschat:a", { effort: "low" });
+    expect(await tune({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: "low", applies: "now" });
+    expect(adjust).toHaveBeenLastCalledWith("seschat:a", { model: "claude-sonnet-5-6" });
+    expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
+    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", model: "claude-sonnet-5-6", effort: "low" }));
+    // Nothing is replaced without a word.
+    await expect(tune({ model: "gpt-6.2-sol" })).rejects.toThrow("claude-sonnet-5-6");
+    await expect(tune({ effort: "max" })).rejects.toThrow("low, high");
+    expect(store.get("seschat:a")!.meta).toMatchObject({ perm, account, selectedModel: { id: "claude-sonnet-5-6", effort: "low" } });
+    // An agent that cannot change while it works takes it with the next message.
+    adjust.mockResolvedValue(false);
+    expect(await tune({ effort: "high" })).toEqual({ model: "claude-sonnet-5-6", effort: "high", applies: "nextMessage" });
+    sessionTileViews.set("a", "term");
+    await expect(tune({ effort: "low" })).rejects.toThrow("terminal");
+  });
+
+  it("tells a lead that the work of a session failed", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    store.handleEvent({ chatId: "seschat:a", type: "error", message: "You've hit your usage limit" } as never);
+    store.flush();
+    expect(await chat("a")).toMatchObject({ error: "You've hit your usage limit" });
+    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", error: "You've hit your usage limit" }));
   });
 
   it("does not take a task for a session that works in its terminal", async () => {

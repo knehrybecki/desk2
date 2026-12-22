@@ -2604,6 +2604,15 @@ impl mcp::McpHost for DesktopMcpHost {
         phone_host::with_chat_states(&self.app, build_remote_sessions(&self.app))
     }
 
+    fn sessions_with_chats(&self) -> serde_json::Value {
+        phone_host::sessions_for_agents(&self.app, build_remote_sessions(&self.app))
+    }
+
+    fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<serde_json::Value, String> {
+        own_child(&self.app, parent, slug)?;
+        phone_host::tune(&self.app, slug, model, effort)
+    }
+
     fn tile_depth(&self, slug: &str) -> u32 {
         tiles::depth(&self.app.state::<App>().hooks.state_dir, slug)
     }

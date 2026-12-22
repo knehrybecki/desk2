@@ -114,6 +114,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "open_session",
     "create_worktree",
     "send_task",
+    "set_session_model",
     "close_session",
     "add_plan_item",
     "notify_owner",
@@ -462,6 +463,15 @@ pub trait McpHost: Send + Sync + 'static {
     fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
         let _ = (parent, slug);
         Err("send_task is not available".into())
+    }
+    /// `list_sessions` with the model, effort and failure of each session's chat.
+    fn sessions_with_chats(&self) -> Value {
+        json!(self.list_sessions())
+    }
+    /// Returns `{ model, effort, applies }`.
+    fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
+        let _ = (parent, slug, model, effort);
+        Err("set_session_model is not available".into())
     }
     /// Returns the place of the task among what waits for the agent, 0 when the agent has it.
     fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
@@ -969,7 +979,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "list_sessions",
-            "description": "List active terminal sessions managed by Desk (read-only, no approval needed).",
+            "description": "List active sessions managed by Desk (read-only, no approval needed), each with its state, and for a chat its agent, model and effort. State \"error\": the last work failed, `error` says why (for example a usage limit).",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -1319,8 +1329,22 @@ fn conversation_tools() -> Vec<Value> {
 }
 
 /// What a session does with those it gave work to (`open_session` with a task).
-fn delegation_tools() -> [Value; 2] {
+fn delegation_tools() -> [Value; 3] {
     [
+        json!({
+            "name": "set_session_model",
+            "description": "Change the model, the effort or both of a session you opened with open_session and a task, also while it works. No approval needed. Only your own delegated sessions; the agent, account and permissions stay, and a new effort alone never changes the model. Answers with the model and effort after the change and `applies`: \"now\", or \"nextMessage\" when the agent takes it with its next message. An unknown model or effort is an error that lists the allowed ones. Changing the model of a long conversation makes the new model read all of it again.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["slug"],
+                "properties": {
+                    "slug": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The slug that open_session returned." },
+                    "model": { "type": "string", "maxLength": 100, "description": "Id of a model of the same agent." },
+                    "effort": { "type": "string", "maxLength": 20, "description": "For example low, medium, high; what a model has depends on it." }
+                },
+                "additionalProperties": false
+            }
+        }),
         json!({
             "name": "send_task",
             "description": "Give a further task to a session you opened with open_session and a task: a correction or the next step of the same topic, whose context it already has. A new topic gets a new session. Only your own delegated sessions. Answers at once: status \"delivered\" (the agent has it) or \"queued\" (it works; the task waits in its queue at `position` and starts by itself). Do not wait for the result; look later with list_sessions and read_conversation.",
@@ -2372,6 +2396,13 @@ impl McpEngine {
                 allow: true,
                 decided_by: "voice-live".into(),
             }
+        } else if tool == "set_session_model" {
+            // The person agreed to this session and its agent when it was opened. Here only its model and effort can
+            // change, never the agent, account or permissions, and `prepare_write_tool` refused everybody else's.
+            ApprovalDecision {
+                allow: true,
+                decided_by: "own-session".into(),
+            }
         } else {
             match self.wait_for_approval(
                 session,
@@ -2548,7 +2579,11 @@ impl McpEngine {
                 serde_json::to_value(projects).map_err(|e| e.to_string())
             }
             "list_sessions" => {
-                serde_json::to_value(self.host.list_sessions()).map_err(|e| e.to_string())
+                let mut list = redact_json_value(&self.host.sessions_with_chats(), Some(&session.token));
+                for row in list.as_array_mut().into_iter().flatten() {
+                    if let Some(error) = row["error"].as_str() { row["error"] = crate::chat::short::clip(error, 300).into(); }
+                }
+                Ok(list)
             }
             "list_conversations" | "read_conversation" if self.host.is_locked() => Err("Desk is locked; action aborted.".into()),
             "list_conversations" => Ok(redact_json_value(&self.host.list_conversations()?, Some(&session.token))),
@@ -2983,12 +3018,7 @@ impl McpEngine {
                 let task = required_str(obj, "task", MAX_TASK_CHARS)?.replace("\r\n", "\n");
                 // It may be pasted into a terminal, where these end the paste and press keys. Refused, not removed:
                 // the person agrees to exactly what the agent gets.
-                // Invisible and bidirectional marks could make the text the person reads differ from the text sent.
-                // ZWJ and ZWNJ (U+200C, U+200D) stay: emoji and some scripts need them.
-                if task.chars().any(|c| {
-                    (c.is_control() && !matches!(c, '\n' | '\t'))
-                        || matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
-                }) {
+                if task.chars().any(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || unseen(c)) {
                     return Err("task must not contain control or invisible formatting characters".into());
                 }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
@@ -2998,6 +3028,23 @@ impl McpEngine {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
                     details: format!("Give a task to delegated session\nsession: {slug}\ntask: {}", redact_text(&task, Some(&session.token))),
                     action: WriteAction::SendTask { parent, slug, task },
+                })
+            }
+            "set_session_model" => {
+                reject_unknown_keys(obj, &["slug", "model", "effort"])?;
+                let slug = required_str(obj, "slug", 200)?;
+                let given = |key: &str, max: usize| optional_str(obj, key, max).map(|v| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()));
+                let (model, effort) = (given("model", 100)?, given("effort", 20)?);
+                if model.is_none() && effort.is_none() {
+                    return Err("give a model, an effort or both".into());
+                }
+                let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
+                self.host.check_child_session(&parent, &slug)?;
+                let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "(unchanged)".into());
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → set_session_model", session.agent, session.slug),
+                    details: format!("Change a delegated session\nsession: {slug}\nmodel: {}\neffort: {}", shown(&model), shown(&effort)),
+                    action: WriteAction::SetSessionModel { parent, slug, model, effort },
                 })
             }
             "close_session" => {
@@ -3185,6 +3232,12 @@ impl McpEngine {
                 };
                 Ok((status, summary))
             }
+            WriteAction::SetSessionModel { parent, slug, model, effort } => {
+                let mut now = self.host.tune_child_session(&parent, &slug, model.as_deref(), effort.as_deref())?;
+                let summary = format!("{slug}: model {}, effort {}", now["model"].as_str().unwrap_or("-"), now["effort"].as_str().unwrap_or("-"));
+                now["slug"] = slug.into();
+                Ok((now, summary))
+            }
             WriteAction::CloseSession { parent, slug } => {
                 self.host.close_child_session(&parent, &slug)?;
                 let summary = format!("closed delegated session {slug}");
@@ -3327,6 +3380,12 @@ enum WriteAction {
         slug: String,
         task: String,
     },
+    SetSessionModel {
+        parent: String,
+        slug: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     CloseSession {
         parent: String,
         slug: String,
@@ -3423,7 +3482,26 @@ fn short_conversation(id: &str, chat: &Value, max_turns: usize) -> Value {
         .map(|text| crate::chat::short::clip(text.as_str().unwrap_or_default().trim(), 300).into()).collect();
     if !queued.is_empty() { short["queued"] = queued.into(); }
     if chat["context"].is_number() { short["contextPercent"] = chat["context"].clone(); }
+    for key in ["model", "effort"] {
+        if chat[key].is_string() { short[key] = chat[key].clone(); }
+    }
+    if let Some(error) = chat["error"].as_str().filter(|text| !text.is_empty()) {
+        short["error"] = clip(&error.into()).into();
+        // Without this a failed task looks like a finished one.
+        if short["state"] == "idle" { short["state"] = "error".into(); }
+    }
     short
+}
+
+/// Characters that show nothing or turn the text around (Default_Ignorable_Code_Point and Bidi_Control in Unicode):
+/// with them the text that the person reads could differ from the text sent. The joiners U+200C and U+200D and the
+/// selectors U+FE0E and U+FE0F stay, because emoji and some scripts need them.
+fn unseen(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+        | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0d}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 fn reject_unknown_keys(obj: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
@@ -4140,6 +4218,11 @@ mod tests {
         fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             let own = self.children.lock().unwrap().iter().any(|(p, s)| p == parent && s == slug);
             if own { Ok(()) } else { Err("only a session you opened with a task".into()) }
+        }
+        fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
+            self.check_child_session(parent, slug)?;
+            if model == Some("gpt-9") { return Err("claude has no model \"gpt-9\"; allowed: opus".into()); }
+            Ok(json!({ "model": model.unwrap_or("opus"), "effort": effort.unwrap_or("high"), "applies": "now" }))
         }
         fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
             self.check_child_session(parent, slug)?;
@@ -5505,6 +5588,9 @@ mod tests {
         assert_eq!(short["turns"][1]["answer"], json!([{ "step": "Bash", "about": "pnpm test" }, { "sentToSession": "Worker A", "text": "Gotowe?" }, { "text": "c" }]));
         // What waits there and how full the context is: by that the lead chooses where the next task goes.
         assert!(short.get("queued").is_none() && short.get("contextPercent").is_none());
+        // A task that hit a limit must not look finished.
+        let failed = short_conversation("s1", &json!({ "turns": [], "state": "idle", "model": "Opus", "effort": "low", "error": "usage limit" }), 1);
+        assert_eq!(["state", "model", "effort", "error"].map(|key| failed[key].as_str().unwrap()), ["error", "Opus", "low", "usage limit"]);
         let busy = short_conversation("s1", &json!({ "turns": [], "queued": ["Drugie", "x".repeat(9_000)], "context": 85 }), 1);
         assert_eq!((&busy["queued"][0], &busy["contextPercent"]), (&json!("Drugie"), &json!(85)));
         assert!(busy.to_string().len() < 1_000);
@@ -5603,7 +5689,7 @@ mod tests {
         assert!(send(&session, json!({ "slug": "kid", "task": "  " })).is_err());
         assert!(send(&session, json!({ "slug": "kid", "task": "x".repeat(MAX_TASK_CHARS + 1) })).is_err());
         // A terminal would take these for the end of the paste and for keys.
-        for keys in ["a\u{1b}[201~\rrm -rf x", "a\rb", "a\u{3}", "a\u{9b}201~", "a\u{202e}b", "a\u{200b}b", "a\u{feff}", "a\u{e0041}"] {
+        for keys in ["a\u{1b}[201~\rrm -rf x", "a\rb", "a\u{3}", "a\u{9b}201~", "a\u{202e}b", "a\u{200b}b", "a\u{feff}", "a\u{e0041}", "a\u{e0101}", "a\u{fe00}", "a\u{3164}", "a\u{ad}b"] {
             assert!(send(&session, json!({ "slug": "kid", "task": keys })).err().unwrap().contains("characters"), "{keys:?}");
         }
         assert!(send(&session, json!({ "slug": "kid", "task": "👨‍👩 zażółć" })).is_ok());
@@ -5635,6 +5721,26 @@ mod tests {
         host.children.lock().unwrap().clear();
         assert!(engine.exec_write_tool(&session, late.action).is_err());
         assert_eq!(host.tasks.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_lead_changes_the_model_of_its_own_sessions_without_asking_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_millis(50));
+        let session = consent_session(&engine, "root", "test-token");
+        let tune = |args: Value| engine.call_tool_blocking(&session, "set_session_model", &args);
+        host.children.lock().unwrap().push(("other".into(), "kid".into()));
+        assert!(tune(json!({ "slug": "kid", "effort": "low" })).unwrap_err().contains("only a session you opened"));
+        host.children.lock().unwrap().push(("root".into(), "kid".into()));
+        // Nobody answers a question here, and none is asked.
+        assert_eq!(tune(json!({ "slug": "kid", "effort": "low" })).unwrap(), json!({ "slug": "kid", "model": "opus", "effort": "low", "applies": "now" }));
+        assert!(tune(json!({ "slug": "kid", "model": "gpt-9" })).unwrap_err().contains("allowed: opus"));
+        assert!(tune(json!({ "slug": "kid" })).is_err());
+        for key in ["agent", "account", "permission", "perm"] {
+            assert!(tune(json!({ "slug": "kid", "effort": "low", key: "yolo" })).is_err(), "{key}");
+        }
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(tune(json!({ "slug": "kid", "effort": "low" })).is_err());
     }
 
     #[test]

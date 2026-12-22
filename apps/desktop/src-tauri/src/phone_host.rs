@@ -368,7 +368,32 @@ pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::Rem
     chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
 }
 
-fn chat_states(mut sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Vec<crate::remote::RemoteSession> {
+/// The sessions for an agent: with the model and effort of their chats, and with what went wrong in them.
+pub(crate) fn sessions_for_agents(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Value {
+    with_chats(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
+}
+
+fn with_chats(sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Value {
+    let rows = chat_states(sessions, window).into_iter().map(|session| {
+        let mut row = json!(session);
+        if let Some(chat) = window.as_array().into_iter().flatten().find(|r| r["slug"] == session.slug.as_str()) {
+            // The person may have changed the agent of the chat, and the model belongs to that one.
+            for key in ["agent", "model", "effort", "error"] {
+                if chat[key].as_str().is_some_and(|text| !text.is_empty()) { row[key] = chat[key].clone(); }
+            }
+            if row["state"] == "idle" && row["error"].is_string() { row["state"] = "error".into(); }
+        }
+        row
+    });
+    rows.collect()
+}
+
+/// Another model or effort for the chat of a session. Returns `{ model, effort, applies }`.
+pub(crate) fn tune(app: &AppHandle, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
+    phone_window::ask(app, &json!({ "kind": "tune", "slug": slug, "model": model, "effort": effort }), WRITE).map_err(Into::into)
+}
+
+fn chat_states(mut sessions:Vec<crate::remote::RemoteSession>, window: &Value) -> Vec<crate::remote::RemoteSession> {
     if window.is_null() {
         // A terminal at rest says nothing about the chat in its tile, which may be at work: better no state than a wrong one.
         for session in &mut sessions {
@@ -596,6 +621,22 @@ mod tests {
         let states = |window: &Value| chat_states(vec![session("term"), session("chat")], window).into_iter().map(|s| s.state.unwrap()).collect::<Vec<_>>();
         assert_eq!(states(&window), ["idle", "working"]);
         assert_eq!(states(&json!([])), ["idle", "idle"]);
+    }
+
+    #[test]
+    fn an_agent_sees_the_model_the_effort_and_the_failure_of_a_session() {
+        let session = |slug: &str| crate::remote::RemoteSession {
+            slug: slug.into(), path: "/a".into(), agent: "claude".into(), instance: 1, state: Some("idle".into()), branch: None, last_active_ts: None,
+        };
+        let window = json!([
+            { "slug": "limit", "state": "idle", "agent": "codex", "model": "gpt-x", "effort": "low", "error": "usage limit" },
+            { "slug": "again", "state": "working", "agent": "claude", "model": "opus", "effort": null, "error": "usage limit" },
+        ]);
+        let list = with_chats(vec![session("limit"), session("again"), session("term")], &window);
+        let seen = |i: usize| ["agent", "model", "effort", "state", "error"].map(|key| list[i][key].as_str().unwrap_or("-").to_string());
+        assert_eq!(seen(0), ["codex", "gpt-x", "low", "error", "usage limit"]);
+        assert_eq!(seen(1), ["claude", "opus", "-", "working", "usage limit"]);
+        assert_eq!(seen(2), ["claude", "-", "-", "idle", "-"]);
     }
 
     #[test]

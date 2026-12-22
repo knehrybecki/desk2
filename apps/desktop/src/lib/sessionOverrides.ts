@@ -3,7 +3,7 @@ import type { SesHelper, SessionThreadOverride } from "@/routes/sessionsModel";
 import { brandAvatarId } from "./chatChoices";
 import { subagentCards } from "./chatModel";
 import type { Thread } from "./chatStore";
-import { threadModel } from "./tileChat";
+import { threadEffort, threadModel } from "./tileChat";
 
 /** The agents of the newest answer: while it is written, and after it those still at work. */
 function helpersOf(t: Thread): SesHelper[] {
@@ -32,6 +32,7 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
     map.set(t.meta.tile, {
       brandAvatar: resolvedBrand,
       modelLabel: t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel,
+      effort: threadEffort(t.meta),
       title: t.meta.title || undefined,
       accountId: t.meta.account,
       busy: t.chat.busy,

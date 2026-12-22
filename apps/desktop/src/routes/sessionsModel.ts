@@ -1,5 +1,6 @@
 import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
 import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
 
@@ -57,6 +58,8 @@ export interface SessionThreadOverride {
   brandAvatar: string;
   /** Live model label shown under the session item. */
   modelLabel: string;
+  /** Effort of the chat; shown at a session that another one gave work to. */
+  effort?: string | null;
   /** Optional first-prompt title when user has not set a custom layout title. */
   title?: string;
   /** Active account id (for Claude profile display). */
@@ -246,7 +249,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
-      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: name, shortModel: name,
+      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: s.parent && override?.effort ? `${name} · ${tr(effortLabel(override.effort))}` : name, shortModel: name,
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
