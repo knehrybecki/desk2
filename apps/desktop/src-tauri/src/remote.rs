@@ -48,6 +48,9 @@ pub const MAX_CALLS: usize = 2;
 const CALL_IDLE_SECS: u64 = 10 * 60;
 /// How often abandoned calls are looked for.
 const CALL_REAP_EVERY: Duration = Duration::from_secs(60);
+/// How long a test notification waits for the phone's word. A phone at rest was seen to take up to
+/// ten seconds: it hears nothing until its own next sign of life.
+const TEST_WAIT: Duration = Duration::from_secs(20);
 /// The agent's spoken reply is cut here (a call answer is a few sentences).
 const MAX_CALL_REPLY: usize = 12 * 1024;
 /// How long one `callSay` waits for the agent's turn; shorter than the phone's
@@ -223,6 +226,26 @@ fn tail_fitting_json_head(text: &str, max: usize) -> String {
     format!("{}...", &text[..end])
 }
 
+/// All of them in one frame: the oldest whole, and once half of the frame is used the rest cut
+/// short, so that the phone still lists them but allows them only on the computer.
+fn fit_requests(mut requests: Vec<PermissionRequest>) -> Vec<PermissionRequest> {
+    let mut used = 0;
+    for r in &mut requests {
+        let size = serde_json::to_string(r).map_or(0, |s| s.len());
+        if used + size <= MAX_FRAME / 2 {
+            used += size;
+            continue;
+        }
+        for text in [&mut r.input, &mut r.message].into_iter().flatten() {
+            if let Some((end, _)) = text.char_indices().nth(600) {
+                text.truncate(end);
+                r.input_truncated = true;
+            }
+        }
+    }
+    requests
+}
+
 fn truncate_lines_response(slug: String, text: &str, max_frame: usize) -> Response {
     let empty = Response::Lines {
         slug: slug.clone(),
@@ -331,7 +354,10 @@ pub enum Request {
     PendingCalls,
     PushSubscription,
     /// The address that Apple gave the app on this iPhone; none when the phone wants no notifications.
-    PushToken { token: Option<String>, language: Option<String> },
+    PushToken { token: Option<String>, language: Option<String>, key: Option<String> },
+    /// An Android phone comes for its notices: `ack` are the ones it has shown, `allowed` whether it
+    /// may show any, `wait` how many seconds to hold the answer when there is nothing.
+    Notices { ack: Vec<String>, allowed: bool, wait: u32, language: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -454,6 +480,12 @@ pub struct PermissionRequest {
     #[serde(default)]
     pub input_truncated: bool,
     pub ts: u64,
+    /// Who asks, when the phone may not have this conversation on its lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Until when it can be answered; without it the phone counts from `ts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 /// A call the desktop is ringing (`call://incoming`), offered to the phone.
@@ -1277,11 +1309,19 @@ impl Core {
         (self.on_status)(self.status());
     }
 
+    /// Phones that nothing can reach before their app is updated. The app names itself "Android" when
+    /// it pairs; a new one comes for its notices, an older one may use ntfy or be switched off here.
+    fn old_androids(&self) -> usize {
+        let push = self.push.view();
+        self.status().iter().map(|d| &d.device).filter(|d| d.name == "Android" && !push.direct.contains_key(&d.node_id)
+            && match push.devices.get(&d.node_id) { Some(on) => *on && push.server.is_empty(), None => true }).count()
+    }
+
     pub fn revoke(&self, node_id: &str) -> Result<bool, String> {
         let removed = self.store.lock().unwrap().revoke(node_id)?;
         if removed {
-            let _ = self.push.revoke(node_id);
             self.invalidate(node_id);
+            let _ = self.push.revoke(node_id);
             self.routes.lock().unwrap().remove(node_id);
             self.publish();
         }
@@ -1355,10 +1395,10 @@ impl Core {
             if let Err(e) = self.store.lock().unwrap().add_with(name, peer, now, rights) {
                 return error("internal", format!("could not save paired device: {e}"));
             }
-            let _ = self.push.revoke(peer);
             // Pairing again resets the device (terminal access off): calls it held and
             // work started under the old grant end here.
             self.invalidate(peer);
+            let _ = self.push.revoke(peer);
             self.publish();
             return Response::Paired;
         }
@@ -1417,15 +1457,35 @@ impl Core {
                     .and_then(|d| self.push.subscription(peer, d.paired_at));
                 Response::PushSubscription { subscription }
             }
-            Request::PushToken { token, language } => {
+            Request::PushToken { token, language, key } => {
                 // Not under the lock of the devices: a notice on its way to Apple holds the other one.
                 let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
                 let Some(paired_at) = paired else {
                     return error("unauthorized", "device is not paired");
                 };
-                match self.push.apple_token(peer, paired_at, token.as_deref(), language.as_deref() == Some("en")) {
+                match self.push.apple_token(peer, paired_at, token.as_deref(), language.as_deref() == Some("en"), key.as_deref()) {
                     Ok(()) => Response::Done { data: serde_json::json!({}) },
                     Err(e) => error("bad_request", e),
+                }
+            }
+            Request::Notices { ack, allowed, wait, language } => {
+                let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
+                let Some(paired_at) = paired else {
+                    return error("unauthorized", "device is not paired");
+                };
+                let ask = crate::remote_delivery::Ask {
+                    node: peer, paired_at, may: rights.into(), allowed, english: language.as_deref() == Some("en"), ack: &ack,
+                };
+                let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
+                let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
+                match self.push.notices(&ask, now, wait, &alive) {
+                    Ok(_) if self.stopped.load(Ordering::SeqCst) => error("stopped", "remote access is switched off"),
+                    Ok(_) if !self.store.lock().unwrap().list().iter().any(|d| d.node_id == peer && d.paired_at == paired_at) =>
+                        error("unauthorized", "device is not paired"),
+                    // Its rights have changed: it asks again at once. After an error it would rest first.
+                    Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
+                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer) }) },
+                    Err(e) => error("internal", e),
                 }
             }
             Request::ListSessions => Response::Sessions {
@@ -1485,7 +1545,7 @@ impl Core {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
                 Response::Permissions {
-                    requests: self.bridge.permissions(),
+                    requests: fit_requests(self.bridge.permissions()),
                 }
             }
             Request::CallStart { project, incoming_id } => {
@@ -2267,7 +2327,7 @@ impl RemoteState {
     pub fn poll_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
         let now = now();
         if self.core.stopped.load(Ordering::SeqCst) || !self.running.try_lock().is_ok_and(|r| r.is_some()) {
-            return Ok(crate::remote_delivery::Delivery { at: now, accepted: 0, failed: 0, code: None });
+            return Ok(crate::remote_delivery::Delivery { at: now, ..Default::default() });
         }
         let sessions = self.core.bridge.sessions().into_iter().map(|s|
             (s.slug, s.state.unwrap_or_default(), s.last_active_ts.unwrap_or(0))).collect::<Vec<_>>();
@@ -2277,15 +2337,16 @@ impl RemoteState {
         self.core.push.dispatch(&self.push_targets(),now,crate::remote_delivery::PushStore::minute_now(),sender)
     }
 
-    fn push_targets(&self) -> Vec<(String, u64, bool)> {
-        self.devices().into_iter().map(|d| (d.device.node_id, d.device.paired_at, d.device.terminal_access)).collect()
+    fn push_targets(&self) -> Vec<(String, u64, crate::remote_delivery::May)> {
+        self.devices().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect()
     }
 
     pub fn test_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
         if self.core.stopped.load(Ordering::SeqCst) {
             return Err("Włącz dostęp zdalny, żeby wysłać powiadomienie.".into());
         }
-        self.core.push.test(&self.push_targets(), now(), sender)
+        let old = self.core.old_androids();
+        self.core.push.test(&self.push_targets(), old as u32, now(), TEST_WAIT, sender)
     }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
@@ -2423,6 +2484,8 @@ mod tests {
                 input: None,
                 input_truncated: false,
                 ts: 5,
+                agent: None,
+                expires_at: None,
             }]
         }
         fn answer_permission(&self, id: &str, allow: bool) -> Result<(), String> {
@@ -2469,6 +2532,51 @@ mod tests {
     }
 
     #[test]
+    fn an_android_phone_comes_only_for_its_own_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
+            r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
+        assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
+        let (token, _) = core.issue_token(100);
+        assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
+        assert_eq!(come("", 102), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        core.push.send("finished:app-1234:7", crate::remote_delivery::EventKind::Finished, 103).unwrap();
+        let Response::Done { data } = come("", 104) else { panic!("no answer") };
+        assert_eq!(data["notices"][0]["kind"], "desk-finished");
+        assert!(!data.to_string().contains("app-1234"));
+        let id = data["notices"][0]["id"].to_string();
+        assert_eq!(come(&id, 105), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        // A right taken away while it waits: it hears no error, so it asks again at once.
+        let wait: Request = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":20,"language":"pl"}"#).unwrap();
+        std::thread::scope(|t| {
+            let waits = t.spawn(|| core.handle("a", wait, 105));
+            std::thread::sleep(Duration::from_millis(100));
+            core.set_rights("a", crate::phone::Rights { approvals: true, ..Default::default() }).unwrap();
+            core.set_rights("a", crate::phone::Rights::default()).unwrap();
+            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        });
+        core.revoke("a").unwrap();
+        assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn only_an_android_phone_that_nothing_reaches_is_too_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        let (token, _) = core.issue_token(100);
+        core.handle("a", Request::Pair { token, name: "Android".into() }, 101);
+        assert_eq!(core.old_androids(), 1);
+        core.push.settings(crate::remote_delivery::SettingsInput {
+            server: "https://notify.example.test".into(), token: None, preferences: Default::default(),
+        }).unwrap();
+        core.push.device("a", 101, true).unwrap();
+        assert_eq!(core.old_androids(), 0, "it gets them from ntfy");
+        core.push.device("a", 101, false).unwrap();
+        assert_eq!(core.old_androids(), 0, "switched off in Desk");
+    }
+
+    #[test]
     fn an_iphone_registers_its_apple_token_only_for_itself() {
         let dir = tempfile::tempdir().unwrap();
         let (core, _) = core_in(dir.path());
@@ -2482,7 +2590,7 @@ mod tests {
         pair(101);
         assert_eq!(core.handle("i", request(), 102), Response::Done { data: serde_json::json!({}) });
         assert_eq!(core.push.view().apple, ["i"]);
-        let bad = Request::PushToken { token: Some("no".into()), language: None };
+        let bad = Request::PushToken { token: Some("no".into()), language: None, key: None };
         assert!(matches!(core.handle("i", bad, 103), Response::Error { code, .. } if code == "bad_request"));
         pair(200);
         assert!(core.push.view().apple.is_empty(), "a new pairing starts clean");
@@ -2997,6 +3105,19 @@ mod tests {
         let link = dir.path().join("link-key");
         std::os::unix::fs::symlink(&created, &link).unwrap();
         assert!(load_or_create_key(&link).is_err());
+    }
+
+    #[test]
+    fn many_long_approvals_still_reach_the_phone_and_the_cut_ones_say_so() {
+        let one = |i: usize| PermissionRequest {
+            id: format!("mcp-{i}"), slug: "s".into(), message: None, tool: Some("desk.x".into()), input: Some("\u{1}".repeat(40_000)),
+            input_truncated: false, ts: i as u64, agent: None, expires_at: None,
+        };
+        let sent = fit_requests((0..40).map(one).collect());
+        assert_eq!(sent.len(), 40);
+        assert_eq!(sent.iter().map(|r| r.input_truncated).collect::<Vec<_>>(), (0..40).map(|i| i >= 2).collect::<Vec<_>>());
+        assert_eq!(sent[0].input.as_ref().unwrap().len(), 40_000);
+        assert!(serialize_frame(&Response::Permissions { requests: sent }, MAX_FRAME, None).is_ok());
     }
 
     #[test]
@@ -4102,8 +4223,11 @@ mod tests {
             input: Some("file_path: a.txt".into()),
             input_truncated: false,
             ts: 1,
+            agent: Some("codex".into()),
+            expires_at: Some(1801),
         };
         let v = serde_json::to_value(&p).unwrap();
+        assert_eq!((&v["agent"], &v["expiresAt"]), (&serde_json::json!("codex"), &serde_json::json!(1801)));
         assert_eq!(v["tool"], "Write");
         assert_eq!(v["input"], "file_path: a.txt");
         let old: PermissionRequest = serde_json::from_str(r#"{"id":"a","slug":"s","message":null,"ts":1}"#).unwrap();

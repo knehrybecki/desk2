@@ -24,6 +24,9 @@ export interface IrohNative {
   close(handle: number): Promise<void>;
   /** Sends a wake-up packet for `mac` to each address (absent in older builds). */
   wake?(mac: string, targets: string[]): Promise<void>;
+  /** Android only, see `modules/desk-iroh`. */
+  startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
+  clearNotices?(): Promise<void>;
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -162,9 +165,19 @@ export class IrohTransport implements DeskTransport {
     return res.type === "pushSubscription" ? res.subscription : this.unexpected(res);
   }
 
-  async pushToken(token: string | null, language: 'pl' | 'en'): Promise<void> {
-    const res = await this.send({ type: 'pushToken', token, language });
+  async pushToken(token: string | null, language: 'pl' | 'en', key: string | null): Promise<void> {
+    const res = await this.send({ type: 'pushToken', token, language, key });
     if (res.type !== 'done') this.unexpected(res);
+  }
+
+  /** Android: hands the connection to the background service, which shows the notices when `on`. */
+  async keepAlive(on: boolean, language: 'pl' | 'en'): Promise<void> {
+    const host = this.hostInfo;
+    if (host) await this.native.startKeepAlive?.(this.secretKey, host.node, host.relay, host.addrs, on, language === 'en');
+  }
+
+  async clearNotices(): Promise<void> {
+    await this.native.clearNotices?.();
   }
 
   async listSessions(): Promise<RemoteSession[]> {

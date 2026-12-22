@@ -10,7 +10,7 @@ import { PhoneApps } from "@/components/PhoneApps";
 import { qrFor } from "./remoteModel";
 import { ApplePush, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
-import { deliveryLabel, minuteInput, minuteValue, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
+import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
 const EVENTS: [PushEvent, string][] = [
   ["approval", "Agent czeka na zgodę"],
@@ -135,8 +135,9 @@ export function NativeRemoteView() {
 
   const loadError = info.error || devices.error || settings.error || push.error || servers.error || tunnel.error;
   const applePhones = push.data?.apple ?? [];
-  const pushBadge = applePhones.length
-    ? appleKey.data?.configured ? "Gotowe" : "Brak klucza Apple"
+  const androidOn = Object.entries(push.data?.direct ?? {}).some(([id, allowed]) => allowed && push.data?.devices[id]);
+  const pushBadge = androidOn && !applePhones.length ? "Gotowe" : applePhones.length
+    ? appleKey.data?.configured || appleKey.data?.server ? "Gotowe" : "Brak klucza Apple"
     : push.data?.server ? "ntfy" : "Nie ustawiono";
   const running = Boolean(info.data?.running);
   const deviceList = devices.data ?? [];
@@ -294,7 +295,7 @@ export function NativeRemoteView() {
                       </div>
 
                       <div className="row remote-perms wrap">
-                        {(push.data?.server || applePhones.includes(d.nodeId)) && (
+                        {(push.data?.server || applePhones.includes(d.nodeId) || push.data?.direct?.[d.nodeId] !== undefined) && (
                           <label className="row" style={{ gap: 8 }}>
                             <button
                               type="button"
@@ -307,6 +308,7 @@ export function NativeRemoteView() {
                             <span>{tr("Powiadomienia")}</span>
                           </label>
                         )}
+                        {phoneNoticeHelp(d, push.data) && <span className="muted">{tr(phoneNoticeHelp(d, push.data)!)}</span>}
                         {RIGHTS.map(([right, label]) => {
                           const rights = rightsOf(d);
                           return (
@@ -644,7 +646,14 @@ export function NativeRemoteView() {
               </div>
 
               <hr className="hr" />
-              <ApplePush phones={applePhones.length} run={run} />
+              {/* A key already added stays in sight: it decides how the iPhone is reached. */}
+              {!appleKey.data?.server || appleKey.data.configured ? (
+                <ApplePush phones={applePhones.length} run={run} />
+              ) : (
+                <p className="caption muted">
+                  <span className="ui-strong">iPhone</span> · {tr("Dostaje powiadomienia przez serwer Deska i Apple, także poza domem. Nic nie ustawiasz.")}
+                </p>
+              )}
               <p className="caption muted">
                 <span className="ui-strong">Android</span> · {tr("Dostaje powiadomienia przez połączenie z Deskiem. Nic nie ustawiasz.")}
               </p>
@@ -652,7 +661,7 @@ export function NativeRemoteView() {
                 <button
                   type="button"
                   className="btn-ghost btn-sm"
-                  disabled={!applePhones.length && !push.data?.server}
+                  disabled={!deviceList.length}
                   onClick={() => void run(async () => setNotice(deliveryLabel(await remoteNative.testPush(), tr)))}
                 >
                   {tr("Wyślij próbne")}
@@ -665,8 +674,14 @@ export function NativeRemoteView() {
               )}
 
               <details className="remote-adv">
-                <summary>{tr("Zaawansowane: własny serwer ntfy i e-mail")}</summary>
+                <summary>{tr(appleKey.data?.server && !appleKey.data.configured ? "Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}</summary>
                 <div className="stack" style={{ gap: 14, paddingTop: 10 }}>
+                  {appleKey.data?.server && !appleKey.data.configured && (
+                    <>
+                      <ApplePush phones={applePhones.length} run={run} />
+                      <hr className="hr" />
+                    </>
+                  )}
                   <form
                     className="stack"
                     style={{ gap: 8 }}

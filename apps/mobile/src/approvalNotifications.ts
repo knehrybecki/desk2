@@ -13,6 +13,8 @@ export const APPROVAL_NOTIFICATION_KIND = 'permission_request';
 /** A notification that Desk sent through Apple (`apns.rs`). It is generic, so a tap only opens the list. */
 export const DESK_PUSH_KIND = 'desk_push';
 export const APPROVAL_NOTIFICATION_TTL_SEC = 180;
+/** A tap or "Reject" on a notification: as long as Desk waits. Only a request that still waits is answered. */
+export const APPROVAL_RESPONSE_TTL_SEC = 1800;
 export const APPROVAL_NOTIFICATION_REDACTED_BODY = 'Agent prosi o zgodę';
 export const MAX_NOTIFICATION_BODY_LENGTH = 120;
 
@@ -249,6 +251,7 @@ export function isPermissionRequestExpired(
   ttlSec?: number
 ): boolean {
   if (nowSec === undefined || ttlSec === undefined) return false;
+  if (request.expiresAt) return nowSec >= request.expiresAt;
   if (!Number.isFinite(request.ts)) return true;
   return nowSec - request.ts >= ttlSec;
 }

@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 
 /** The same Rust desk/1 client as iOS, with bounded concurrent background requests. */
 class DeskIrohModule : Module() {
-  private val clientRegistry = ClientRegistry { NativeBridge.close(it) }
+  private val clientRegistry = ClientRegistry { DeskClients.shared.release(it) }
   private val executor = ThreadPoolExecutor(6, 6, 30, TimeUnit.SECONDS, LinkedBlockingQueue(128))
   @Volatile private var destroyed = false
 
@@ -27,10 +27,7 @@ class DeskIrohModule : Module() {
     AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, promise: Promise ->
       io(promise) {
         NativeBridge.prepare(appContext.reactContext ?: throw IllegalStateException("closed"))
-        clientRegistry.register(NativeBridge.connect(
-          secret.toByteArray(Charsets.UTF_8), node.toByteArray(Charsets.UTF_8),
-          relay?.toByteArray(Charsets.UTF_8), addrs.joinToString(",").toByteArray(Charsets.UTF_8)
-        ))
+        clientRegistry.register(DeskClients.shared.acquire(Link(secret, node, relay, addrs)))
       }
     }
     AsyncFunction("request") { handle: Int, json: String, promise: Promise ->
@@ -47,9 +44,12 @@ class DeskIrohModule : Module() {
         null
       }
     }
-    AsyncFunction("startKeepAlive") { title: String, body: String ->
+    AsyncFunction("startKeepAlive") { secret: String, node: String, relay: String?, addrs: List<String>, notices: Boolean, english: Boolean ->
       val context = appContext.reactContext ?: return@AsyncFunction false
-      DeskKeepAliveService.start(context, title, body)
+      DeskKeepAliveService.start(context, LinkSettings(Link(secret, node, relay, addrs), notices, english))
+    }
+    AsyncFunction("clearNotices") {
+      appContext.reactContext?.let { DeskKeepAliveService.clearNotices(it) }
     }
     AsyncFunction("stopKeepAlive") {
       appContext.reactContext?.let { DeskKeepAliveService.stop(it) }
@@ -58,7 +58,7 @@ class DeskIrohModule : Module() {
       destroyed = true
       val idle = clientRegistry.destroy()
       // Cleanup must not wait for a network timeout on the UI thread.
-      Thread({ idle.forEach(NativeBridge::close) }, "desk-iroh-close").start()
+      Thread({ idle.forEach(DeskClients.shared::release) }, "desk-iroh-close").start()
       executor.shutdown()
     }
   }

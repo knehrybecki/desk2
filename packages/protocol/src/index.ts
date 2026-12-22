@@ -1199,6 +1199,10 @@ export interface RemotePermissionRequest {
   /** `input` was shortened: the phone must not approve what it cannot show. */
   inputTruncated?: boolean;
   ts: number;
+  /** Who asks, when `slug` need not be a session of the list: an approval of Desk itself. */
+  agent?: string | null;
+  /** When the question lapses, unix s. Without it the phone counts from `ts`. */
+  expiresAt?: number | null;
 }
 
 /** A call the desktop is ringing, offered to the paired phone. */
@@ -1499,8 +1503,13 @@ export type RemoteRequest =
   | { type: "callEnd"; callId: string }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
-  /** The address Apple gave the app on this iPhone; null when the phone wants no notifications. */
-  | { type: "pushToken"; token: string | null; language: "pl" | "en" };
+  /**
+   * The address Apple gave the app on this iPhone; null when the phone wants no notifications.
+   * `key` is the right to send to it through the server in `push-server/`; null when there is no server.
+   */
+  | { type: "pushToken"; token: string | null; language: "pl" | "en"; key?: string | null }
+  /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
+  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
 
 export type RemoteResponse =
   | { type: "paired" }
@@ -1953,6 +1962,8 @@ export interface McpPendingApproval {
   id: string;
   agent: string;
   sessionSlug: string;
+  /** The conversation as the phone lists it: a tile, `talk:…`, `bot:…`. */
+  conversation: string;
   tool: string;
   title: string;
   summary: string;

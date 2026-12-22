@@ -5,6 +5,7 @@ import { FONTS } from '../theme';
 import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
 import { botLine, botWorks } from './ListScreens';
+import { AskCard, type Ask } from './SessionScreens';
 import { Button, C, Card, Choice, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
 import type { Words } from './words';
 
@@ -33,6 +34,15 @@ export function ListSheet({ w, title, items, note, search, onClose }: {
           right={item.on ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
         />
       ))}
+    </Sheet>
+  );
+}
+
+/** A question that has no session of its own to stand in. */
+export function AskSheet({ w, agent, ask, busy, onAnswer, onClose }: { w: Words; agent: string; ask: Ask; busy: boolean; onAnswer: (allow: boolean) => void; onClose: () => void }) {
+  return (
+    <Sheet title={w.isWaiting} closeLabel={w.close} onClose={onClose}>
+      <AskCard key={ask.id} w={w} agent={agent} ask={ask} busy={busy} onAnswer={onAnswer} />
     </Sheet>
   );
 }

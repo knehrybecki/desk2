@@ -37,8 +37,9 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
     void api.mcpPendingApprovals().then((list) => {
       if (alive) setPending(list);
     }).catch(() => {});
-    void api.onMcpApproval((list) => {
-      if (alive) setPending(list);
+    // Asked again, not taken from the event: two events close together may come in the wrong order.
+    void api.onMcpApproval(() => {
+      void api.mcpPendingApprovals().then((list) => { if (alive) setPending(list); }).catch(() => {});
     }).then((off) => (alive ? offs.push(off) : off())).catch(() => {});
     void api.onMcpNotification((ev) => {
       if (alive) toast(`${ev.title}: ${ev.body}`);
@@ -55,15 +56,31 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
     return () => window.clearInterval(id);
   }, [pending.length]);
 
-  if (locked || pending.length === 0) return null;
+  // The one being read stays, whatever comes; another one in its place takes no click for a moment,
+  // so that a click meant for the first cannot answer the second.
+  const [shownId, setShownId] = useState<string | null>(null);
+  const [readyId, setReadyId] = useState<string | null>(null);
+  const current = pending.find((p) => p.id === shownId) ?? pending[0];
+  const currentId = locked ? null : current?.id ?? null;
+  useEffect(() => {
+    setShownId(currentId);
+    if (!currentId) return;
+    const id = window.setTimeout(() => setReadyId(currentId), 700);
+    return () => window.clearTimeout(id);
+  }, [currentId]);
 
-  const current = pending[0];
+  if (locked || !current) return null;
+
+  const waits = busyId === current.id || readyId !== current.id;
   const remaining = Math.max(0, current.expiresAt - nowSec);
   const answer = (allow: boolean) => {
     setBusyId(current.id);
     void api
       .mcpAnswerApproval(current.id, allow)
-      .catch((e) => toast(t("toast.failed", { e: String(e) })))
+      .catch((e) => {
+        toast(t("toast.failed", { e: String(e) }));
+        return api.mcpPendingApprovals().then(setPending).catch(() => {});
+      })
       .finally(() => setBusyId(null));
   };
 
@@ -81,10 +98,11 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
             {t("mcp.approvalTitle", { tool: `desk.${current.tool}` })}
           </span>
         </span>
-        <span className="badge mono">{remaining}s</span>
+        <span className="badge mono">{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}</span>
       </div>
       <div className="row wrap caption muted" style={{ gap: 8 }}>
-        <span>{t("mcp.approvalFrom", { agent: current.agent, session: current.sessionSlug })}</span>
+        {/* A chat has no name here, only a random id. */}
+        <span>{current.sessionSlug.startsWith("chat-") ? t("mcp.approvalFromChat", { agent: current.agent }) : t("mcp.approvalFrom", { agent: current.agent, session: current.sessionSlug })}</span>
         {pending.length > 1 && (
           <span className="badge mono">+{pending.length - 1}</span>
         )}
@@ -114,7 +132,7 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
         <button
           type="button"
           className="btn-ghost btn-sm"
-          disabled={busyId === current.id}
+          disabled={waits}
           onClick={() => answer(false)}
         >
           {t("mcp.deny")}
@@ -122,7 +140,7 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
         <button
           type="button"
           className="btn-primary btn-sm"
-          disabled={busyId === current.id}
+          disabled={waits}
           onClick={() => answer(true)}
         >
           {t("mcp.approve")}

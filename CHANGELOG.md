@@ -17,6 +17,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Manager mode: before the next task, Desk checks whether the session still suits it: how full its context is, the limit of its account, and its model. If it does not, nothing is sent, and the lead hears whether to change the model or open a fresh session. A change to a model too small for the conversation is stopped.
 - Manager mode: the lead sees when the work of a session failed, for example at a usage limit, and why. Before, such a session looked idle.
 - Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
+- Android: "Send a test" also goes to the phone and says whether the phone showed it, and if not, why. Desk shows when notifications are off on the phone.
+- iPhone: notifications can come through a server of Desk, so nobody needs an Apple key. It passes only a general text, and only the paired computer can send to a phone. It starts to work once the server is deployed and its address is in the release; one's own Apple key still works.
+- Android: after pairing, the phone asks whether to turn notifications on, and leads to its settings when they are blocked there.
+- Phone: approvals of Desk itself (for example a new task in the plan) are on the first screen under "Waiting for you", in full, also when a chat, a bot or the voice asks. An answer on the phone closes the card on the computer, and the other way round.
+
+### Changed
+- An approval of Desk waits up to 30 minutes instead of 55 seconds. It goes away sooner when the agent stops waiting, and then nothing is done. Agents that are already running keep their old limit until they start again.
 
 ### Fixed
 - When you change the effort while Claude works, the chat says that it counts from your next message, and for a new model that it counts from the next step. Since 2.0.5 Desk said nothing, or that both work at once; for the effort that was not true. The phone says the same.
@@ -27,6 +34,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The effort slider changes only the effort. Before, it could also change the model: to the one under the pointer, or to the first on the list.
 - A bot that answers in its own conversation is shown as working in the list of bots.
 - The address of a file on your disk is no longer sent to Google as a search by Desk's browser; the browser says that it does not open files.
+- Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.
+- Android: the app could close by itself right after the start or after pairing.
+- Phone: notifications blocked or allowed again in the settings of the phone change the switch in the app and in Desk too.
+- Phone: approval requests are announced only to a phone that may answer them.
 
 ## [2.0.6] - 2026-12-22
 

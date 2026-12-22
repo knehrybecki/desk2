@@ -65,6 +65,7 @@ pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
+pub mod push_server;
 pub mod phone;
 mod phone_host;
 mod phone_window;
@@ -247,6 +248,8 @@ impl PermissionGate {
                 input: p.input,
                 input_truncated: p.input_truncated,
                 ts: p.ts,
+                agent: None,
+                expires_at: None,
             })
             .collect()
     }
@@ -414,7 +417,7 @@ impl remote::Bridge for AppBridge {
         }
         if id.starts_with("mcp-") {
             let mcp = self.app.state::<mcp::AppMcp>();
-            return mcp.0.answer_approval(id, allow, "phone");
+            return mcp.0.answer_approval(id, allow, "phone").map_err(|e| if e == mcp::NO_SUCH_APPROVAL { "stale".into() } else { e });
         }
         let app = self.app.state::<App>();
         self.permissions.answer(&app.hooks.state_dir, id, allow)
