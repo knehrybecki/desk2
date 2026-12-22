@@ -6,7 +6,7 @@
 //! every new item becomes a case of its own. A case that comes back to a
 //! starting session ends, and its changes are committed. When all cases of a
 //! round have ended, the next round starts or the run ends.
-use super::def::{Access, Definition, Link, Stuck, slug};
+use super::def::{ASIDE, Access, Definition, Link, Stuck, slug};
 use super::prompt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -282,6 +282,8 @@ struct Watch {
     reminders: u8,
     errors: u8,
     retry_ms: i64,
+    /// Since when the session has been refusing its prompt (a message left unsent in it).
+    refused_ms: Option<i64>,
 }
 
 impl RoleRun {
@@ -557,7 +559,7 @@ impl Run {
                     r.since_ms = now;
                     r.notes.clear();
                     let w = &mut r.watch;
-                    (w.alive_ms, w.busy, w.idle_since, w.errors) = (now, false, None, 0);
+                    (w.alive_ms, w.busy, w.idle_since, w.errors, w.refused_ms) = (now, false, None, 0, None);
                 }
             }
             Event::OpenFailed { role, error } => {
@@ -568,7 +570,9 @@ impl Run {
                 if let Some(r) = self.roles.get_mut(&role).filter(|r| r.phase == Phase::Sending) {
                     r.phase = Phase::Opening;
                     r.since_ms = now;
-                    if error != BUSY {
+                    if error == BUSY {
+                        r.watch.refused_ms.get_or_insert(now);
+                    } else {
                         let text = tr!(format!("Nie udało się wkleić polecenia: {error}"), format!("The prompt could not be pasted: {error}"));
                         self.failed(&role, text, now, &mut fx);
                     }
@@ -653,10 +657,27 @@ impl Run {
         match r.phase {
             Phase::Idle | Phase::Sending => {}
             Phase::Opening => match r.turn {
-                _ if held => r.since_ms = now,
+                _ if held => (r.since_ms, r.watch.refused_ms) = (now, None),
+                TurnState::Idle if quiet && r.watch.refused_ms.is_some_and(|t| now - t >= QUIET_MS) => {
+                    let who = self.role_name(id);
+                    let why = tr!(
+                        format!("W sesji „{who}” od 15 minut czeka niewysłana wiadomość. Desk otwiera dla tej sprawy nową sesję."),
+                        format!("A message has been waiting unsent in the session \"{who}\" for 15 minutes. Desk opens a new session for this case.")
+                    );
+                    self.refused(id, why, now, fx);
+                }
                 TurnState::Idle if now >= r.watch.retry_ms => self.send(id, now, fx),
+                TurnState::Working if quiet => {
+                    let who = self.role_name(id);
+                    let why = tr!(
+                        format!("Sesja „{who}” od 15 minut stoi i nie przyjmuje polecenia. Desk otwiera dla tej sprawy nową."),
+                        format!("The session \"{who}\" has been standing still for 15 minutes and takes no prompt. Desk opens a new one for this case.")
+                    );
+                    self.refused(id, why, now, fx);
+                }
                 // The owner writes there first: wait for the end of that turn.
-                TurnState::Idle | TurnState::Working => r.since_ms = now,
+                TurnState::Working => (r.since_ms, r.watch.refused_ms) = (now, None),
+                TurnState::Idle => r.since_ms = now,
                 _ if now - r.since_ms >= READY_MS => {
                     let text = tr!("Sesja nie jest gotowa do pracy. Otwórz ją i sprawdź, o co pyta.", "The session is not ready to work. Open it and see what it asks.");
                     self.stuck(id, text.into(), vec![], After::Replace, now, fx);
@@ -740,20 +761,39 @@ impl Run {
             }
             return;
         }
-        let Some(j) = self.jobs.iter_mut().find(|j| j.id == job) else { return };
-        if j.reopened > 0 {
+        let who = self.role_name(id);
+        let why = tr!(
+            format!("Sesja „{who}” została zamknięta w trakcie. Desk otwiera ją jeszcze raz."),
+            format!("The session \"{who}\" was closed in the middle. Desk opens it once more.")
+        );
+        if !self.reopen(id, job, why, now, fx) {
             let text = tr!("Sesja została zamknięta w trakcie pracy, dwa razy.", "The session was closed in the middle of its work, twice.");
-            return self.stuck(id, text.into(), vec![], After::Replace, now, fx);
+            self.stuck(id, text.into(), vec![], After::Replace, now, fx);
         }
+    }
+
+    /// Nothing was told to the session yet and it takes no prompt: the case goes to a new one.
+    fn refused(&mut self, id: &str, why: String, now: i64, fx: &mut Vec<Effect>) {
+        let Some(job) = self.roles.get(id).and_then(|r| r.job) else { return };
+        if !self.reopen(id, job, why, now, fx) {
+            let text = tr!(
+                "Sesja nie przyjmuje poleceń, druga z kolei. Otwórz ją i sprawdź, co na niej widać.",
+                "The session takes no prompts, the second one in a row. Open it and see what is on it."
+            );
+            self.stuck(id, text.into(), vec![], After::Replace, now, fx);
+        }
+    }
+
+    /// Opens a new session for the same case; false when that was already done once.
+    fn reopen(&mut self, id: &str, job: u32, why: String, now: i64, fx: &mut Vec<Effect>) -> bool {
+        let Some(j) = self.jobs.iter_mut().find(|j| j.id == job).filter(|j| j.reopened == 0) else { return false };
         j.reopened += 1;
+        let Some(r) = self.roles.get_mut(id) else { return false };
         r.forget_session();
         (r.phase, r.since_ms, r.watch) = (Phase::Opening, now, Watch::default());
         fx.push(Effect::Open { role: id.into() });
-        let who = self.role_name(id);
-        self.note(now, tr!(
-            format!("Sesja „{who}” została zamknięta w trakcie. Desk otwiera ją jeszcze raz."),
-            format!("The session \"{who}\" was closed in the middle. Desk opens it once more.")
-        ));
+        self.note(now, why);
+        true
     }
 
     /// Opening or pasting failed: twice it is tried again, then the owner is asked.
@@ -785,7 +825,9 @@ impl Run {
     }
 
     fn reported(&mut self, id: &str, report: Report) -> Result<(), String> {
-        let r = self.roles.get_mut(id).filter(|r| r.job.is_some());
+        // Before its prompt a session can only hand in something left from an earlier case.
+        let told = |r: &RoleRun| r.phase != Phase::Opening && (r.phase != Phase::Sending || r.watch.reminders > 0);
+        let r = self.roles.get_mut(id).filter(|r| r.job.is_some() && told(r));
         let r = r.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
         if r.report.is_some() {
             return Err(tr!("Wynik tej sprawy jest już oddany. Zakończ turę.", "The result of this case is already in. End your turn.").into());
@@ -946,13 +988,26 @@ impl Run {
         if role.is_some_and(|r| !self.roles.contains_key(r)) {
             return Err(tr!("Nie ma takiej sesji w tym workflow.", "There is no such session in this workflow.").into());
         }
-        for (_, r) in self.roles.iter_mut().filter(|(id, _)| role.is_none_or(|r| r == id.as_str())) {
-            match &r.slug {
+        // A session without a case would start working next to the one that has the copy.
+        let used: Vec<String> = self.copies.iter().filter(|(_, c)| c.held_by.is_some()).map(|(name, _)| name.clone()).collect();
+        let used: Vec<String> = self.roles.values().filter(|r| r.job.is_some()).map(|r| r.copy.clone()).chain(used).collect();
+        let mut later = vec![];
+        for (id, r) in self.roles.iter_mut().filter(|(id, _)| role.is_none_or(|r| r == id.as_str())) {
+            let at_once = if r.job.is_some() { r.phase != Phase::Opening } else { role.is_some() && !used.contains(&r.copy) };
+            match r.slug.as_ref().filter(|_| at_once) {
                 Some(slug) => fx.push(Effect::Say { slug: slug.clone(), text: text.clone() }),
-                None => r.notes.push(text.clone()),
+                None => {
+                    r.notes.push(text.clone());
+                    later.push(id.clone());
+                }
             }
         }
         self.say(now, BusKind::Owner, None, role, text);
+        if !later.is_empty() {
+            let names: Vec<String> = self.def.roles.iter().filter(|r| later.contains(&r.id)).map(|r| r.name.clone()).collect();
+            let names = names.join(", ");
+            self.note(now, tr!(format!("Wiadomość trafi z następną sprawą do: {names}."), format!("The message goes with the next case to: {names}.")));
+        }
         Ok(())
     }
 
@@ -1400,7 +1455,7 @@ impl Run {
                 continue;
             }
             self.asides += 1;
-            let branch = format!("wf/{}/odlozone-{}", self.id, self.asides);
+            let branch = format!("wf/{}/{ASIDE}{}", self.id, self.asides);
             let message = tr!(format!("Odłożone: {}", clip(&title, 60)), format!("Set aside: {}", clip(&title, 60)));
             self.save(Effect::SetAside { job, copy, branch, message }, fx);
         }
@@ -1549,7 +1604,7 @@ impl Run {
         r.job = Some(id);
         r.report = None;
         r.since_ms = now;
-        (r.watch.reminders, r.watch.errors, r.watch.retry_ms) = (0, 0, 0);
+        (r.watch.reminders, r.watch.errors, r.watch.retry_ms, r.watch.refused_ms) = (0, 0, 0, None);
         if r.slug.is_some() {
             self.send(&role, now, fx);
         } else {
@@ -1563,7 +1618,10 @@ impl Run {
     fn say(&mut self, now: i64, kind: BusKind, from: Option<&str>, to: Option<&str>, text: String) -> &mut BusMsg {
         self.msgs += 1;
         if self.bus.len() >= MAX_BUS {
-            self.bus.remove(0);
+            // The owner answers a question in the Bus: an open one stays there.
+            let open = |m: &BusMsg| m.kind == BusKind::Question && self.questions.iter().any(|q| Some(q.id) == m.question && q.answer.is_none());
+            let oldest = self.bus.iter().position(|m| !open(m)).unwrap_or(0);
+            self.bus.remove(oldest);
         }
         self.bus.push(BusMsg {
             seq: self.msgs,

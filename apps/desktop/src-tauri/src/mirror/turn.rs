@@ -224,7 +224,7 @@ impl Watch {
             return TurnState::Starting;
         }
         let state = if pane.agent == "claude" { self.claude(look, hook.as_ref()) } else { self.other(pane, look) };
-        let still = now_ms - self.moved_ms >= STILL_MS && matches!(field, Screen::Ready { .. });
+        let still = now_ms - self.moved_ms >= STILL_MS && matches!(field, Screen::Ready { .. }) && !says_working(&look.screen);
         if state == TurnState::Working && still { TurnState::Idle } else { state }
     }
 
@@ -446,6 +446,15 @@ mod tests {
         let states: Vec<_> = (0..16).map(|_| e.see(&claude_idle(), hook("UserPromptSubmit", 1_003))).collect();
         assert_eq!((states[14], states[15]), (TurnState::Working, TurnState::Idle));
         assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_090)), TurnState::Working, "a new prompt is a new turn");
+    }
+
+    #[test]
+    fn a_still_screen_that_says_it_works_is_no_end_of_the_turn() {
+        let mut e = Eye::new("claude");
+        let screen = format!("⏺ Bash(cargo build)\n{} · esc to interrupt", claude_idle());
+        for _ in 0..60 {
+            assert_eq!(e.see(&screen, hook("PreToolUse", 1_003)), TurnState::Working);
+        }
     }
 
     const ID: &str = "019b0000-0000-7000-8000-00000000000a";

@@ -163,6 +163,13 @@ impl Flows {
             if slots.iter().any(|s| s.run.active() && s.run.flow_id == def.id && s.run.project == folder) {
                 return Err(tr!("Ten workflow już działa.", "This workflow is already running.").into());
             }
+            if let Some(other) = slots.iter().find(|s| !git && s.run.active() && s.run.project == folder) {
+                let name = &other.run.name;
+                return Err(tr!(
+                    format!("W tym folderze pracuje już workflow „{name}”. Bez gita sesje nie mają osobnych kopii, więc poczekaj, aż skończy, albo go zatrzymaj."),
+                    format!("The workflow \"{name}\" is already working in this folder. Without git the sessions have no copies of their own, so wait until it ends or stop it.")
+                ));
+            }
             let run_id = new_id(&def.id, now, |id| slots.iter().any(|s| s.run.id == id));
             let end = end_at(&def.end, now, now);
             let run = Run::new(run_id.clone(), folder, def, hash.into(), now, end, git);
@@ -666,6 +673,22 @@ mod tests {
         let second = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
         assert_ne!(id, second, "also when started in the same minute");
         assert_eq!(d.flows.list(&[])[0].run.as_deref(), Some(second.as_str()));
+    }
+
+    /// Without git there are no copies: every session works in the folder itself.
+    #[test]
+    fn without_git_only_one_workflow_works_in_a_folder() {
+        let mut d = Desk::new();
+        d.project = d.dir.path().join("notatki");
+        std::fs::create_dir(&d.project).unwrap();
+        let mut other = sample();
+        other["name"] = json!("Porządki");
+        let (first, second) = (d.draft(&sample()), d.draft(&other));
+        let id = d.flows.start(&d.project, "nocne-bledy", &first).unwrap();
+        let e = d.flows.start(&d.project, "porzadki", &second).unwrap_err();
+        assert_eq!(e, "W tym folderze pracuje już workflow „Nocne błędy”. Bez gita sesje nie mają osobnych kopii, więc poczekaj, aż skończy, albo go zatrzymaj.");
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.flows.start(&d.project, "porzadki", &second).unwrap();
     }
 
     #[test]

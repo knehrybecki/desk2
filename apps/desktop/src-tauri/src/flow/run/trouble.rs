@@ -530,6 +530,85 @@ fn a_session_busy_at_the_last_moment_gets_its_prompt_later() {
     assert_eq!(s.order(), ["szuka"]);
 }
 
+/// Desk looks at the sessions for this long; nobody touches them.
+fn minutes(s: &mut Sim, n: i64) {
+    for _ in 0..n * MIN / 2000 {
+        s.tick();
+    }
+}
+
+#[test]
+fn a_message_left_unsent_in_a_session_does_not_hold_the_case_forever() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.tick();
+    let first = s.slug("szuka");
+    s.busy.push(first.clone());
+    for _ in 0..20 {
+        // The owner is still writing.
+        s.turn(&first, TurnState::Idle);
+        minutes(&mut s, 1);
+    }
+    minutes(&mut s, 13);
+    assert_eq!((s.slug("szuka"), s.sent.len()), (first.clone(), 0));
+    minutes(&mut s, 3);
+    let second = s.slug("szuka");
+    assert_ne!(second, first);
+    assert_eq!((s.order(), s.run.questions.len()), (vec!["szuka"], 0));
+    assert!(s.run.bus.iter().any(|m| m.text.contains("niewysłana wiadomość")));
+}
+
+#[test]
+fn a_second_session_that_takes_no_prompt_is_asked_about() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.tick();
+    s.busy.extend([s.slug("szuka"), "szuka-2".to_string()]);
+    minutes(&mut s, 35);
+    assert_eq!(s.opened, ["szuka", "szuka"]);
+    assert_eq!(s.run.questions[0].text, "Sesja nie przyjmuje poleceń, druga z kolei. Otwórz ją i sprawdź, co na niej widać.");
+}
+
+#[test]
+fn a_session_that_hangs_before_its_prompt_is_replaced() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.tick();
+    let first = s.slug("szuka");
+    s.turn(&first, TurnState::Working);
+    minutes(&mut s, 14);
+    assert_eq!(s.slug("szuka"), first);
+    minutes(&mut s, 2);
+    assert_ne!(s.slug("szuka"), first);
+    assert_eq!((s.order(), s.run.questions.len()), (vec!["szuka"], 0));
+}
+
+#[test]
+fn a_result_handed_in_before_the_prompt_is_not_an_answer_to_it() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.tick();
+    let report = || Event::Reported { role: "szuka".into(), report: Report { result: "ok".into(), summary: String::new(), items: None, question: None } };
+    let refused = "Ta sesja nie ma teraz sprawy do oddania.";
+    assert_eq!(s.ev(report()).unwrap_err(), refused, "the session is only opening");
+    s.now += 2000;
+    let fx = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
+    assert!(matches!(fx[0], Effect::Send { .. }));
+    assert_eq!(s.ev(report()).unwrap_err(), refused, "the prompt is on its way");
+    s.ev(Event::Sent { role: "szuka".into() }).unwrap();
+    s.ev(report()).unwrap();
+}
+
+#[test]
+fn an_open_question_never_leaves_the_bus() {
+    let mut s = fixing(bugs());
+    s.give("naprawia", ask("Usunąć stary koszyk?"));
+    let id = s.run.questions[0].id;
+    let asked = |s: &Sim| s.run.bus.iter().any(|m| m.kind == BusKind::Question && m.question == Some(id));
+    let noise = |s: &mut Sim| (0..2 * MAX_BUS).for_each(|n| drop(s.ev(Event::Note { kind: BusKind::Note, text: format!("{n}") }).unwrap()));
+    noise(&mut s);
+    assert_eq!((asked(&s), s.run.bus.len()), (true, MAX_BUS));
+    s.ev(Event::Answer { question: id, text: "Tak.".into() }).unwrap();
+    noise(&mut s);
+    assert!(!asked(&s), "answered ones go like everything else");
+}
+
 #[test]
 fn a_reopened_session_is_told_about_the_unfinished_changes() {
     let mut s = fixing(bugs());
@@ -614,8 +693,29 @@ fn owner_text_goes_to_an_open_session_or_waits_for_the_next_prompt() {
 fn owner_text_to_everyone_reaches_every_session() {
     let mut s = fixing(bugs());
     s.ev(Event::Say { role: None, text: "Kończymy o 6.".into() }).unwrap();
-    assert_eq!(s.said.len(), 2);
-    assert_eq!(s.run.roles["sprawdza"].notes, ["Kończymy o 6."]);
+    // The ones without a case would all start working at once: they get it with the next one.
+    assert_eq!(s.said, [(s.slug("naprawia"), "Kończymy o 6.".to_string())]);
+    for role in ["szuka", "sprawdza"] {
+        assert_eq!(s.run.roles[role].notes, ["Kończymy o 6."]);
+    }
+    assert_eq!(s.run.bus.last().unwrap().text, "Wiadomość trafi z następną sprawą do: Szuka, Sprawdza.");
+}
+
+#[test]
+fn owner_text_does_not_wake_a_session_while_another_works_in_its_copy() {
+    let mut s = fixing(bugs());
+    s.ev(Event::Say { role: Some("szuka".into()), text: "Szukaj też w rabatach.".into() }).unwrap();
+    assert!(s.said.is_empty());
+    for _ in 0..2 {
+        s.report("naprawia", "ok");
+        s.report("sprawdza", "ok");
+    }
+    assert!(s.last("szuka").contains("Szukaj też w rabatach."));
+    // Nobody works now, so it can answer right away.
+    s.give("szuka", ask("Który sklep?"));
+    assert_eq!(s.run.state, RunState::Waiting);
+    s.ev(Event::Say { role: Some("szuka".into()), text: "Zaraz sprawdzę.".into() }).unwrap();
+    assert_eq!(s.said, [(s.slug("szuka"), "Zaraz sprawdzę.".to_string())]);
 }
 
 #[test]

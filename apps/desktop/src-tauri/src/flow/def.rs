@@ -13,6 +13,8 @@ const MAX_ROLES: usize = 24;
 const MAX_LINKS: usize = 200;
 const MAX_TASK: usize = 8000;
 const DEFAULT_COPY: &str = "wspolna";
+/// Branches with set-aside changes: they stand next to the branches of the copies.
+pub const ASIDE: &str = "odlozone-";
 const DEFAULT_RESULT: &str = "ok";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -321,6 +323,12 @@ impl Reader {
             self.push(tr!(format!("Sesja „{name}”: {e}"), format!("The session \"{name}\": {e}")));
         }
         let copy = slug(&self.text(m, "copy", 48));
+        if copy.starts_with(ASIDE) {
+            self.push(tr!(
+                format!("Sesja „{name}”: kopia nie może się nazywać „{copy}”, bo tak Desk nazywa gałęzie z odłożonymi zmianami. Wybierz inną nazwę."),
+                format!("The session \"{name}\": a copy cannot be named \"{copy}\", because Desk names the branches with set-aside changes that way. Choose another name.")
+            ));
+        }
         Some(Role {
             id,
             name,
@@ -704,6 +712,7 @@ mod tests {
             (|v| v["roles"][0]["agent"] = json!("cursor"), "Sesja „Szuka”: agent „cursor” nie może brać udziału. Wybierz claude, codex albo gemini."),
             (|v| v["links"][0]["to"] = json!("naprawa"), "Połączenie z „szuka” prowadzi do „naprawa”, a takiej sesji nie ma. Są: szuka, naprawia, sprawdza."),
             (|v| v["links"][0]["from"] = json!("szukacz"), "Połączenie zaczyna się w „szukacz”, a takiej sesji nie ma. Są: szuka, naprawia, sprawdza."),
+            (|v| v["roles"][1]["copy"] = json!("Odłożone 1"), "Sesja „Naprawia”: kopia nie może się nazywać „odlozone-1”, bo tak Desk nazywa gałęzie z odłożonymi zmianami. Wybierz inną nazwę."),
             (|v| v["roles"][0]["kolor"] = json!("red"), "Pole „kolor” nie jest znane w tym miejscu. Zobacz workflow_guide."),
             (|v| v["limitSwitch"] = json!({"at": 90}), "Desk nie umie jeszcze zmieniać konta przy limicie. Ułóż workflow bez tego i powiedz o tym właścicielowi."),
             (|v| v["roles"][1]["forEach"] = json!(true), "Desk nie umie jeszcze otwierać osobnej sesji dla każdej pozycji. Ułóż workflow bez tego i powiedz o tym właścicielowi."),

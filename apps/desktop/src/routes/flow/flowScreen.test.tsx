@@ -52,6 +52,7 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }))
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
+import { DeskLockedContext } from "@/components/lockContext";
 import { api } from "@/lib/api";
 import { FlowScreen } from "./FlowScreen";
 
@@ -126,6 +127,33 @@ describe("the Workflow screen", () => {
     expect(cases[2]).toContain("Na żywo");
     expect(cases[4]).toContain("W kolejce");
     expect(host.textContent).toContain("desk/nocne-bledy/wspolna");
+  });
+
+  it("loads the workflows once Desk is unlocked", async () => {
+    // Desk itself refuses while it is locked.
+    let shut = true;
+    const guarded = (list: unknown[]) => async () => (shut ? Promise.reject(new Error("Desk jest zablokowany")) : list);
+    vi.mocked(api.flowList).mockImplementation(guarded(mocks.flows) as typeof api.flowList);
+    vi.mocked(api.flowRuns).mockImplementation(guarded(mocks.runs) as typeof api.flowRuns);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const at = (locked: boolean) =>
+      step(() => {
+        shut = locked;
+        root.render(
+          <QueryClientProvider client={qc}>
+            <DeskLockedContext.Provider value={locked}>
+              <FlowScreen />
+            </DeskLockedContext.Provider>
+          </QueryClientProvider>,
+        );
+      });
+    await at(true);
+    expect(host.textContent).not.toContain("Nocne szukanie błędów");
+    await at(false);
+    vi.mocked(api.flowList).mockImplementation(async () => mocks.flows as never);
+    vi.mocked(api.flowRuns).mockImplementation(async () => mocks.runs as never);
+    expect(host.querySelector("h1")?.textContent).toContain("Nocne szukanie błędów");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("Na żywo, runda 3");
   });
 
   it("follows the run as it changes and ignores an older snapshot", async () => {

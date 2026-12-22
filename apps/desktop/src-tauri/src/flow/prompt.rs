@@ -158,8 +158,8 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             out,
             "\n\n{}",
             tr!(
-                "Poprzednia sesja została zamknięta w trakcie tej sprawy. Zacznij od `git status`: część zmian może już tu być.",
-                "The previous session was closed in the middle of this case. Start with `git status`: some of the changes may already be here."
+                "Poprzednia sesja nie dokończyła tej sprawy. Zacznij od `git status`: część zmian może już tu być.",
+                "The previous session did not finish this case. Start with `git status`: some of the changes may already be here."
             )
         );
     }
@@ -181,6 +181,10 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             "Do not commit, push or switch branches. Desk commits the checked changes."
         ),
     });
+    out.push_str(tr!(
+        "\nNie kończ tury, zanim oddasz wynik. Na polecenia działające w tle poczekaj w tej samej turze.",
+        "\nDo not end your turn before handing in the result. Wait for commands running in the background within the same turn."
+    ));
     let _ = write!(out, "\n\n{}\n{}", tr!("## Gdy skończysz", "## When you are done"), hand_in(run, role, job.item.is_none()));
     out
 }
@@ -275,6 +279,14 @@ mod tests {
             let block = text[text.find("```workflow_report").unwrap()..].to_string();
             assert!(crate::flow::tools::written_report(&block).is_some(), "{block}");
         }
+    }
+
+    /// A turn that ends while a command still runs looks like one that forgot its result.
+    #[test]
+    fn a_session_is_told_to_wait_for_its_own_commands() {
+        let r = run();
+        let p = prompt(&r, &job("x"));
+        assert!(p.contains("Nie kończ tury, zanim oddasz wynik. Na polecenia działające w tle poczekaj w tej samej turze."), "{p}");
     }
 
     #[test]

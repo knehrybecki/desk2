@@ -22,6 +22,8 @@ pub(super) struct Sim {
     pub nothing_changed: bool,
     /// Pasted prompts start no turn.
     pub deaf: bool,
+    /// Sessions with a message of the owner left unsent in them.
+    pub busy: Vec<String>,
     /// Commits fail with this text.
     pub unsaved: Option<String>,
     pub messages: Vec<String>,
@@ -56,6 +58,7 @@ impl Sim {
             broken: None,
             nothing_changed: false,
             deaf: false,
+            busy: vec![],
             unsaved: None,
             messages: vec![],
             slugs: 0,
@@ -83,6 +86,9 @@ impl Sim {
                     self.turn(&slug, TurnState::Idle);
                     let copy = self.run.def.role(&role).unwrap().copy.clone();
                     self.ev(Event::Opened { role, slug, dir: format!("/w/{copy}"), branch: Some(format!("wf/{copy}")) })?;
+                }
+                Effect::Send { role, slug, .. } if self.busy.contains(&slug) => {
+                    self.ev(Event::SendFailed { role, error: BUSY.into() })?;
                 }
                 Effect::Send { role, slug, text } => {
                     assert_ne!(self.turns[&slug].state, TurnState::Working, "pasted into a working session");

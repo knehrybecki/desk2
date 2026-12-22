@@ -2,6 +2,7 @@ import type { FlowDraftEvent, FlowRun, FlowView } from "@desk2/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
@@ -35,8 +36,11 @@ export function useFlowRuns() {
     qc.setQueryData<FlowRun[]>(RUNS, (all) => newer(all, run));
     if (isNew) void qc.invalidateQueries({ queryKey: FLOWS });
   });
+  // A locked Desk answers nothing; what changed meanwhile is read once it is open.
+  const locked = useDeskLocked();
   return useQuery({
     queryKey: RUNS,
+    enabled: !locked,
     // An event may have come while the list was on its way.
     queryFn: async () => (await api.flowRuns()).reduce((all, run) => newer(all, run), qc.getQueryData<FlowRun[]>(RUNS) ?? []),
     retry: false,
@@ -46,7 +50,8 @@ export function useFlowRuns() {
 /** Every workflow and its runs. */
 export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean; error: string } {
   const qc = useQueryClient();
-  const flows = useQuery({ queryKey: FLOWS, queryFn: () => api.flowList(), retry: false });
+  const locked = useDeskLocked();
+  const flows = useQuery({ queryKey: FLOWS, enabled: !locked, queryFn: () => api.flowList(), retry: false });
   const runs = useFlowRuns();
   useAppEvent(api.onFlowDraft, () => void qc.invalidateQueries({ queryKey: FLOWS }));
   const error = flows.error ?? runs.error;
