@@ -1,6 +1,15 @@
 import qrcode from "qrcode-generator";
 import type { RemoteDevice } from "@desk2/protocol";
 
+/**
+ * Where a phone gets the app. Android: the phone releases only, so the newest file is on top.
+ * iPhone: Apple's TestFlight; Desk itself arrives there by an invitation.
+ */
+export const PHONE_APPS = {
+  android: "https://github.com/knehrybecki/desk2/releases?q=mobile-v&expanded=true",
+  iphone: "https://apps.apple.com/app/testflight/id899247664",
+} as const;
+
 /** Real QR code of the pairing payload: one path of horizontal runs, 4-module quiet zone on every side. */
 export function qrFor(payload: string): { path: string; view: string } {
   const qr = qrcode(0, "M");

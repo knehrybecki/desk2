@@ -10,6 +10,7 @@ import { ONBOARDING_QUERY, ONBOARDING_STEPS, onboardingCoreAgents, onboardingPro
 import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { Switch } from "@/components/ui/switch";
 import { ReverbDownloadPanel } from "@/components/ReverbDownloadPanel";
+import { PhoneApps } from "@/components/PhoneApps";
 import { WindowThemePreview } from "@/components/WindowThemePreview";
 import type { RemotePairing } from "@desk2/protocol";
 import { qrFor } from "./remoteModel";
@@ -230,6 +231,7 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
           </div>}
           {step === "phone" && <div className="stack">
             <p className="muted">{t("onboard.phoneHint")}</p>
+            <PhoneApps />
             <strong role="status">{t(snapshot.paired ? "onboard.paired" : "onboard.notPaired")}</strong>
             {qr && <svg className="onboard-qr" viewBox={qr.view} role="img" aria-label={t("onboard.qrLabel")}><path d={qr.path} /></svg>}
             {pairing && !qr && <p role="status">{t("onboard.expiredQr")}</p>}

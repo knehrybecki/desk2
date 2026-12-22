@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
+import { PhoneApps } from "@/components/PhoneApps";
 import { qrFor } from "./remoteModel";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
@@ -248,6 +249,7 @@ export function NativeRemoteView() {
                   <p className="muted caption">
                     {tr("Bez haseł i konta w chmurze: klucze zostają w pęku kluczy iOS i w Android Keystore.")}
                   </p>
+                  <PhoneApps />
                 </div>
               </section>
 

@@ -612,6 +612,13 @@ export const screensEn: Record<string, string> = {
   "Hasło wpisujesz na telefonie za każdym razem. Desk go nie zapisuje i wpisuje je tylko na ekranie blokady Maca.":
     "You type the password on the phone each time. Desk does not keep it and types it only on the lock screen of the Mac.",
   "Zeskanuj kod telefonem, aby dodać urządzenie.": "Scan the code with your phone to add it.",
+  "Nie masz aplikacji?": "No app yet?",
+  "Otwórz stronę": "Open the page",
+  "Pobierz aplikację": "Get the app",
+  "Kod QR do pobrania aplikacji": "QR code to get the app",
+  "Zeskanuj aparatem iPhone’a i zainstaluj TestFlight. Desk pojawi się w nim po przyjęciu zaproszenia.":
+    "Scan with the iPhone camera and install TestFlight. Desk appears in it once you accept the invitation.",
+  "Zeskanuj aparatem telefonu i pobierz najnowszy plik APK.": "Scan with the phone camera and download the newest APK file.",
   "Podgląd telefonów": "Phone preview",
   "Ekran iPhone’a 17 Pro": "iPhone 17 Pro screen",
   "Czeka na Twoją zgodę": "Waiting for your approval",

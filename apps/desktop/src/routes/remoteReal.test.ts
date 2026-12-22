@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { PHONE_APPS } from "./remoteModel";
 
 const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
 describe("real remote screen contract", () => {
@@ -22,6 +23,13 @@ describe("real remote screen contract", () => {
     expect(native).toContain("E-mail (bramka HTTP)");
     expect(native).toContain("ntfy");
     expect(logic).toContain("kind: 'mail'");
+  });
+  it("links to the phone apps next to the pairing code", () => {
+    expect(PHONE_APPS.android).toBe("https://github.com/knehrybecki/desk2/releases?q=mobile-v&expanded=true");
+    expect(PHONE_APPS.iphone).toBe("https://apps.apple.com/app/testflight/id899247664");
+    expect(read("./remoteNative.tsx")).toContain("<PhoneApps />");
+    // The first start pairs a phone too.
+    expect(read("./onboarding.tsx")).toContain("<PhoneApps />");
   });
   it("shows an empty host list instead of fake SSH placeholders", () => {
     const native = read("./remoteNative.tsx");

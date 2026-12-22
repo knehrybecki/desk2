@@ -3,6 +3,15 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Phone: "Check for updates" in Settings. It opens Google Play or TestFlight, or downloads the newer file from GitHub.
+- The pairing screen on the computer has codes with links to the phone apps.
+
+### Fixed
+- Android: a newer APK can be installed over an older one built on the same Mac.
+
 ## [2.0.3] - 2026-12-22
 
 On computers versions 2.0.1 and 2.0.2 were not published; their changes are in this one. The phone app stays at 2.0.1.

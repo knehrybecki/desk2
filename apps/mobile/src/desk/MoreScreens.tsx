@@ -1,6 +1,6 @@
 import { ScrollView, View } from 'react-native';
-import app from '../../app.json';
 import { NtfySettings } from '../components/NtfySettings';
+import { UpdateRow } from '../components/UpdateRow';
 import type { useNtfy } from '../useNtfy';
 import { Button, C, Card, Empty, Icon, ICON, Page, Row, Section, SwitchRow, T, Top } from './ui';
 import type { Words } from './words';
@@ -47,8 +47,9 @@ export function SettingsScreen({ w, locale, onLocale, notices, onNotices, ntfy, 
         <View style={{ paddingHorizontal: 16, gap: 12 }}>
           <T>{computer}</T>
           <Button kind="line" label={w.disconnect} onPress={onDisconnect} />
-          <T look="xs" muted>{w.version(app.expo.version)}</T>
         </View>
+        <Section name={w.appSection} />
+        <UpdateRow w={w} />
       </ScrollView>
     </Page>
   );

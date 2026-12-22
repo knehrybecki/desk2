@@ -21,6 +21,9 @@ mkdir -p "$OUT"
 sum() { (cd "$OUT" && shasum -a 256 "$1" > "$1.sha256"); }
 
 android() {
+  # Android refuses an APK with a lower number than the installed one, so this needs a number like the stores.
+  number_build
+  export EXPO_PUBLIC_DESK_CHANNEL=apk
   local store="${DESK_ANDROID_KEYSTORE:-$HOME/desk-android.p12}" name="desk-$VERSION-android.apk"
   local apk="$MOBILE/android/app/build/outputs/apk/release/app-release.apk" signer
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -29,7 +32,8 @@ android() {
   test -f "$store"
   security find-generic-password -s desk-android -a desk > /dev/null
   (cd "$MOBILE" && pnpm exec expo prebuild --platform android --no-install)
-  (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:assembleRelease \
+  # Gradle does not see the channel: without --rerun it could reuse the code of a build for another place.
+  (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:assembleRelease \
     -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
   # The password goes to the signer alone, never to the output.
   KEYSTORE_PASSWORD="$(security find-generic-password -s desk-android -a desk -w)" \
@@ -59,6 +63,7 @@ number_build() {
 
 play() {
   number_build
+  export EXPO_PUBLIC_DESK_CHANNEL=play
   local store="${DESK_ANDROID_KEYSTORE:-$HOME/desk-android.p12}" out="$STORE/desk-$VERSION-$DESK_BUILD_NUMBER.aab"
   export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
   export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
@@ -66,7 +71,7 @@ play() {
   test -f "$store"
   security find-generic-password -s desk-android -a desk > /dev/null
   (cd "$MOBILE" && pnpm exec expo prebuild --platform android --no-install)
-  (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:bundleRelease \
+  (cd "$MOBILE/android" && ./gradlew :desk-iroh:testDebugUnitTest :app:createBundleReleaseJsAndAssets --rerun :app:bundleRelease \
     -PreactNativeArchitectures=arm64-v8a,x86_64 --console=plain)
   cp "$MOBILE/android/app/build/outputs/bundle/release/app-release.aab" "$out"
   # Gradle signs with the debug key of the template; Google Play must get the owner's.
@@ -85,6 +90,7 @@ play() {
 
 testflight() {
   number_build
+  export EXPO_PUBLIC_DESK_CHANNEL=testflight
   local work team
   work="$(mktemp -d)"
   # The team is in the name of the certificate that signs the Mac app.

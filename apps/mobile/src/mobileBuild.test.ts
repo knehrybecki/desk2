@@ -40,6 +40,14 @@ describe('mobile distribution contracts', () => {
     expect(local).toContain('native/export-store-ios.plist');
     expect(read('apps/mobile/native/export-store-ios.plist')).toContain('app-store-connect');
   });
+  it('tells each build where its updates come from', () => {
+    const local = read('scripts/release-mobile.sh');
+    for (const [step, channel] of [['android', 'apk'], ['play', 'play'], ['testflight', 'testflight']]) {
+      const body = local.slice(local.indexOf(`\n${step}() {`)).split('\n}')[0];
+      expect(body).toContain(`export EXPO_PUBLIC_DESK_CHANNEL=${channel}`);
+      if (step !== 'testflight') expect(body).toContain(':app:createBundleReleaseJsAndAssets --rerun');
+    }
+  });
   it('shows the Desk logo instead of the one from the Expo template', () => {
     const png = (name: string) => readFileSync(resolve(root, 'apps/mobile/assets', name));
     // The same picture as on the computer.

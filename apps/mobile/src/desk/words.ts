@@ -93,6 +93,8 @@ const pl = {
   connectedComputer: 'Połączony komputer', changeComputer: 'Połącz inny komputer', settings: 'Ustawienia', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
   phoneNotificationsNote: 'Prośby o zgodę, połączenia i odpowiedzi botów, gdy aplikacja działa w tle.',
   disconnect: 'Rozłącz komputer', disconnectAsk: 'Rozłączyć ten komputer?', disconnectText: 'Aby połączyć go ponownie, zeskanujesz nowy kod.', version: (v: string) => `Desk ${v}`,
+  appSection: 'Aplikacja', updateCheck: 'Sprawdź aktualizacje', updateChecking: 'Sprawdzam…', updateNone: 'Masz najnowszą wersję.', updateFound: (v: string) => `Jest nowa wersja ${v}.`, updateDownload: 'Pobierz nową wersję',
+  updateFailed: 'Nie udało się sprawdzić. Spróbuj ponownie za chwilę.', updateInStore: (v: string, store: string) => `Desk ${v}. Nowe wersje są w ${store}.`,
 
   notPaired: 'Ten telefon nie jest już połączony z komputerem. Połącz go ponownie w „Więcej”.', stale: 'Treść prośby się zmieniła. Przeczytaj ją jeszcze raz.',
   noDictation: 'Dyktowanie nie działa. Sprawdź zgodę na mikrofon w ustawieniach telefonu.',
@@ -221,6 +223,8 @@ const en: Words = {
   connectedComputer: 'Connected computer', changeComputer: 'Connect another computer', settings: 'Settings', language: 'Language', phoneNotifications: 'Notifications from Desk',
   phoneNotificationsNote: 'Approval requests, calls and bot replies while the app is in the background.',
   disconnect: 'Disconnect the computer', disconnectAsk: 'Disconnect this computer?', disconnectText: 'To connect it again you scan a new code.', version: (v) => `Desk ${v}`,
+  appSection: 'App', updateCheck: 'Check for updates', updateChecking: 'Checking…', updateNone: 'You have the newest version.', updateFound: (v) => `Version ${v} is available.`, updateDownload: 'Download the new version',
+  updateFailed: 'The check failed. Try again in a moment.', updateInStore: (v, store) => `Desk ${v}. New versions are in ${store}.`,
 
   notPaired: 'This phone is no longer connected to the computer. Connect it again in “More”.', stale: 'The request has changed. Read it once more.',
   noDictation: 'Dictation does not work. Check the microphone permission in the phone settings.',
