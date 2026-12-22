@@ -2,7 +2,10 @@ import { useEffect, useState, type MouseEvent } from "react";
 import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
 import { computer, computerGesture, idleComputer, type ComputerPermissions } from "@/lib/computer";
+import type { PermissionStatus } from "@/lib/onboarding";
+import { onboardingApi } from "@/lib/onboardingApi";
 import { useDesk } from "@/state/deskContext";
+import { useT } from "@/state/prefs";
 import { useToast } from "./ui/toast";
 
 const GUARD_DISMISS_KEY = "desk2.cc.dismissedGuard";
@@ -98,6 +101,27 @@ export function ComputerControl({ locked }: { locked: boolean }) {
       )}
     </div>
   </section>;
+}
+
+/** Optional, so it stands apart from what controlling the computer needs. */
+export function FullDiskPanel() {
+  const t = useT(), toast = useToast();
+  const [status, setStatus] = useState<PermissionStatus | null>(null);
+  const refresh = () => void onboardingApi.fullDisk().then(setStatus).catch(e => toast(String(e)));
+  useEffect(() => { refresh(); window.addEventListener("focus", refresh); return () => window.removeEventListener("focus", refresh); }, []);
+  if (!status || status === "unsupported") return null;
+  const on = status === "granted";
+  return <div className="surface card stack" style={{ gap: 12 }}>
+    <h2 className="section">{t("onboard.fullDisk")}</h2>
+    <p className="muted">{t("onboard.fullDiskHint")}</p>
+    <div className="between wrap" style={{ gap: 8 }}>
+      <span className="row" style={{ gap: 8 }}>
+        <span className={`dot ${on ? "dot--emerald" : ""}`} aria-hidden="true" />
+        <span className={on ? "t-emerald" : "muted"}>{t(`onboard.${status}`)}</span>
+      </span>
+      <button className="btn-ghost btn-sm" onClick={() => void onboardingApi.openPermission("fullDisk").catch(e => toast(String(e)))}>{t("onboard.openPermission")}</button>
+    </div>
+  </div>;
 }
 
 export function ComputerPermissionsPanel() {

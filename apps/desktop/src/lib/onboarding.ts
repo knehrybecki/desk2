@@ -6,7 +6,7 @@ export const ONBOARDING_QUERY = ["onboarding"] as const;
 export const ONBOARDING_STEPS = ["owner", "agents", "permissions", "features", "theme", "phone", "legacy"] as const;
 export const CORE_ONBOARDING_AGENTS = ["claude", "codex", "opencode", "gemini", "antigravity", "cursor", "shell"] as const;
 export type OnboardingStep = typeof ONBOARDING_STEPS[number];
-export type PermissionName = "microphone" | "camera" | "screen" | "accessibility";
+export type PermissionName = "microphone" | "camera" | "screen" | "accessibility" | "fullDisk";
 export type PermissionStatus = "granted" | "denied" | "restricted" | "notDetermined" | "unsupported" | "unknown";
 export type Decision = "pending" | "skipped" | "done";
 export interface OnboardingSettings {

@@ -210,6 +210,11 @@ fn onboarding_import_legacy(app: State<App>, lock: State<lock::Lock>) -> Result<
 }
 
 #[tauri::command]
+fn full_disk_access() -> onboarding::permissions::Status {
+    onboarding::permissions::full_disk()
+}
+
+#[tauri::command]
 async fn onboarding_open_permission(lock: State<'_, lock::Lock>, permission: onboarding::permissions::Permission) -> Result<(), String> {
     if lock.is_locked() { return Err("Desk is locked".into()); }
     tauri::async_runtime::spawn_blocking(move || onboarding::permissions::open(permission))
@@ -3303,6 +3308,7 @@ pub fn run() {
             onboarding_mark_shown,
             onboarding_save,
             onboarding_import_legacy,
+            full_disk_access,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,

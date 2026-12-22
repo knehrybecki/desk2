@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-full-disk-access"
+description = "Enables the full_disk_access command without any pre-configured scope."
+commands.allow = ["full_disk_access"]
+
+[[permission]]
+identifier = "deny-full-disk-access"
+description = "Denies the full_disk_access command without any pre-configured scope."
+commands.deny = ["full_disk_access"]

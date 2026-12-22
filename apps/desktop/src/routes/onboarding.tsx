@@ -112,7 +112,8 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
     : step === "phone" ? snapshot.paired : true;
   const qr = pairing && pairing.expiresAt > now ? qrFor(pairing.payload) : null;
   const permissionList = Object.keys(snapshot.permissions) as PermissionName[];
-  const missingPermissions = permissionList.filter(p => snapshot.permissions[p] !== "granted" && snapshot.permissions[p] !== "unsupported");
+  // Full disk access is the owner's own choice, never part of "ask for all".
+  const missingPermissions = permissionList.filter(p => p !== "fullDisk" && snapshot.permissions[p] !== "granted" && snapshot.permissions[p] !== "unsupported");
 
   return <section className="onboard scr stage-bg" aria-label={t("onboard.title")}>
     <header className="onboard-head">
@@ -192,13 +193,15 @@ export function OnboardingWizard({ snapshot, refresh }: { snapshot: OnboardingSn
             {snapshot.platform !== "macos" && <p className="muted">{t("onboard.permissionOther")}</p>}
             {permissionList.map(permission => {
               const status = snapshot.permissions[permission];
-              const badgeClass = status === "granted" ? "badge badge--emerald" : status === "denied" ? "badge badge--rose" : "badge badge--amber";
-              const dotClass = status === "granted" ? "dot dot--emerald" : status === "denied" ? "dot dot--rose" : "dot dot--amber";
+              const optional = permission === "fullDisk" && status === "denied";
+              const badgeClass = status === "granted" ? "badge badge--emerald" : optional ? "badge" : status === "denied" ? "badge badge--rose" : "badge badge--amber";
+              const dotClass = status === "granted" ? "dot dot--emerald" : optional ? "dot" : status === "denied" ? "dot dot--rose" : "dot dot--amber";
               const actionLabel = status === "denied" || status === "restricted" ? t("onboard.openPermission") : t("onboard.requestPermission");
               return <div className="onboard-permission" key={permission}>
                 <div>
                   <strong>{t(`onboard.${permission}`)}</strong>
-                  <span className={badgeClass}><span className={dotClass} aria-hidden="true" />{t(`onboard.${status}`)}</span>
+                  <span className={badgeClass}><span className={dotClass} aria-hidden="true" />{t(optional ? "onboard.optional" : `onboard.${status}`)}</span>
+                  {permission === "fullDisk" && <p className="muted">{t("onboard.fullDiskHint")}</p>}
                 </div>
                 {status !== "granted" && <button type="button" className="btn-ghost" disabled={!native || snapshot.platform !== "macos"} onClick={() => void run(async () => { await onboardingApi.openPermission(permission); await refresh(); })}>{actionLabel}</button>}
               </div>;

@@ -3,14 +3,43 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Permission { Microphone, Camera, Screen, Accessibility }
+pub enum Permission { Microphone, Camera, Screen, Accessibility, FullDisk }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status { Granted, Denied, Restricted, NotDetermined, Unsupported, Unknown }
 
 #[derive(Serialize)]
-pub struct Statuses { pub microphone: Status, pub camera: Status, pub screen: Status, pub accessibility: Status }
+#[serde(rename_all = "camelCase")]
+pub struct Statuses { pub microphone: Status, pub camera: Status, pub screen: Status, pub accessibility: Status, pub full_disk: Status }
+
+/// macOS has no question for Full Disk Access and no call that tells its state. The list of
+/// permissions itself is readable only with it, so opening that file (nothing is read) answers.
+fn full_disk_status(opened: std::io::Result<std::fs::File>) -> Status {
+    match opened {
+        Ok(_) => Status::Granted,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Status::Denied,
+        Err(_) => Status::Unknown,
+    }
+}
+
+pub fn full_disk() -> Status {
+    if cfg!(all(target_os = "macos", not(test))) {
+        full_disk_status(std::fs::File::open(crate::env::home().join("Library/Application Support/com.apple.TCC/TCC.db")))
+    } else {
+        Status::Unsupported
+    }
+}
+
+/// Shows the running app in Finder, ready to be dragged onto the list if it is not there yet.
+#[cfg(all(target_os = "macos", not(test)))]
+fn reveal_app() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(app) = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app"))
+    {
+        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
+    }
+}
 
 pub fn pane(permission: Permission) -> &'static str {
     match permission {
@@ -18,6 +47,7 @@ pub fn pane(permission: Permission) -> &'static str {
         Permission::Camera => "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
         Permission::Screen => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
         Permission::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        Permission::FullDisk => "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
     }
 }
 
@@ -161,6 +191,10 @@ pub fn open(permission: Permission) -> Result<(), String> {
                 }
                 return Ok(());
             }
+            Permission::FullDisk => {
+                reveal_app();
+                return open_pane(permission);
+            }
         }
     }
     #[cfg(any(not(target_os = "macos"), test))]
@@ -188,10 +222,11 @@ pub fn statuses() -> Statuses {
         return Statuses { microphone, camera,
             screen: if objc2_core_graphics::CGPreflightScreenCaptureAccess() { Status::Granted } else { Status::Denied },
             accessibility: if unsafe { AXIsProcessTrusted() } { Status::Granted } else { Status::Denied },
+            full_disk: full_disk(),
         };
     }
     #[cfg(any(not(target_os = "macos"), test))]
-    Statuses { microphone: Status::Unsupported, camera: Status::Unsupported, screen: Status::Unsupported, accessibility: Status::Unsupported }
+    Statuses { microphone: Status::Unsupported, camera: Status::Unsupported, screen: Status::Unsupported, accessibility: Status::Unsupported, full_disk: full_disk() }
 }
 
 #[cfg(test)]
@@ -206,10 +241,18 @@ mod tests {
         assert_eq!(media_status(44), Status::Unknown);
     }
     #[test]
+    fn full_disk_access_is_granted_only_when_the_protected_file_opens() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(full_disk_status(tempfile::tempfile()), Status::Granted);
+        assert_eq!(full_disk_status(Err(Error::from(ErrorKind::PermissionDenied))), Status::Denied);
+        assert_eq!(full_disk_status(Err(Error::from(ErrorKind::NotFound))), Status::Unknown);
+    }
+    #[test]
     fn permission_links_are_a_fixed_allowlist_not_an_external_command() {
-        for (permission, suffix) in [(Permission::Microphone,"Microphone"),(Permission::Camera,"Camera"),(Permission::Screen,"ScreenCapture"),(Permission::Accessibility,"Accessibility")] {
+        for (permission, suffix) in [(Permission::Microphone,"Microphone"),(Permission::Camera,"Camera"),(Permission::Screen,"ScreenCapture"),(Permission::Accessibility,"Accessibility"),(Permission::FullDisk,"AllFiles")] {
             assert!(pane(permission).ends_with(&format!("Privacy_{suffix}")));
         }
+        assert_eq!(serde_json::from_str::<Permission>("\"fullDisk\"").unwrap(), Permission::FullDisk);
         assert!(serde_json::from_str::<Permission>("\"open-anything\"").is_err());
     }
 }

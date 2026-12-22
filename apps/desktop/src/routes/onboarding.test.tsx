@@ -11,7 +11,7 @@ const fresh = (): OnboardingSnapshot => ({
   state: emptyOnboarding(), systemName: "Zofia", projectExists: false,
   agents: [{ id: "claude", name: "Claude Code", command: "claude", installed: true, installable: false, builtin: true, acp: false, installHint: "" }],
   accounts: [{ id: "a", agent: "claude", name: "Moje konto testowe", present: true, loginHint: "claude auth login" }],
-  permissions: { microphone: "notDetermined", camera: "denied", screen: "denied", accessibility: "denied" },
+  permissions: { microphone: "notDetermined", camera: "denied", screen: "denied", accessibility: "denied", fullDisk: "denied" },
   legacy: "missing", paired: false, platform: "macos",
 });
 const render = (snapshot: OnboardingSnapshot) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><OnboardingWizard snapshot={snapshot} refresh={vi.fn()} /></QueryClientProvider>);
@@ -60,11 +60,21 @@ describe("first-run view and real rail progress", () => {
     const data = fresh();
     data.state.ownerName = "Zofia"; data.state.agent = "claude";
     const html = render(data);
-    expect(html.match(/class="onboard-permission"/g)).toHaveLength(4);
+    expect(html.match(/class="onboard-permission"/g)).toHaveLength(5);
     expect(html).toContain(onboardingEn["onboard.denied"]);
     expect(html).toContain(onboardingEn["onboard.notDetermined"]);
     expect(html).toContain(onboardingEn["onboard.requestPermission"]);
     expect(html).not.toContain('type="checkbox"');
+  });
+  it("full disk access is optional: explained, not marked as missing and not part of asking for all", () => {
+    const data = fresh();
+    data.state.ownerName = "Zofia"; data.state.agent = "claude";
+    data.permissions = { microphone: "granted", camera: "granted", screen: "granted", accessibility: "granted", fullDisk: "denied" };
+    const html = render(data);
+    expect(html).toContain(onboardingEn["onboard.fullDiskHint"]);
+    expect(html).toContain(onboardingEn["onboard.optional"]);
+    expect(html).not.toContain(onboardingEn["onboard.denied"]);
+    expect(html).not.toContain(onboardingEn["onboard.requestAllPermissions"]);
   });
   it("keeps capture choices off until explicitly confirmed and offers the current theme picker", () => {
     const data = fresh();

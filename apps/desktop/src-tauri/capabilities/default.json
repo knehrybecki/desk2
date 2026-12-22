@@ -19,6 +19,7 @@
     "allow-onboarding-mark-shown",
     "allow-onboarding-save",
     "allow-onboarding-import-legacy",
+    "allow-full-disk-access",
     "allow-onboarding-open-permission",
     "allow-api-bots-snapshot",
     "allow-api-bots-save",

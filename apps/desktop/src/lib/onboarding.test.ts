@@ -3,7 +3,7 @@ import { onboardingProgress, shouldShowOnboarding, claimFirstRun, emptyOnboardin
 
 const snapshot = (): OnboardingSnapshot => ({
   state: emptyOnboarding(), systemName: null, projectExists: false,
-  agents: [], accounts: [], permissions: { microphone: "notDetermined", camera: "denied", screen: "denied", accessibility: "denied" },
+  agents: [], accounts: [], permissions: { microphone: "notDetermined", camera: "denied", screen: "denied", accessibility: "denied", fullDisk: "denied" },
   legacy: "missing", paired: false, platform: "macos",
 });
 

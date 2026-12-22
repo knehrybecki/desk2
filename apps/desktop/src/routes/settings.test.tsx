@@ -15,7 +15,7 @@ vi.mock("@/state/deskContext", () => ({
   useDesk: () => ({ ...desk, projects: [], sessions: [], hiddenSessions: [], agents: [], version: "2.0.0", isDev: true, supportDir: "/tmp", tmuxSocket: "" }),
 }));
 vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false, setEnabled: () => {} }) }));
-vi.mock("@/components/ComputerControl", () => ({ ComputerPermissionsPanel: () => null }));
+vi.mock("@/components/ComputerControl", () => ({ ComputerPermissionsPanel: () => null, FullDiskPanel: () => null }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 

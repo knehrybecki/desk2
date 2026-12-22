@@ -1,4 +1,4 @@
-import { ComputerPermissionsPanel } from "@/components/ComputerControl";
+import { ComputerPermissionsPanel, FullDiskPanel } from "@/components/ComputerControl";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -186,7 +186,7 @@ export function SettingsView() {
         <div className="opt-panel">
           <OtherSections tab={tab} />
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
-          {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><ComputerPermissionsPanel /></div>}
+          {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><div className="stack" style={{ gap: 16 }}><ComputerPermissionsPanel /><FullDiskPanel /></div></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
         </div>
       )}

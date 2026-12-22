@@ -2521,31 +2521,8 @@ pub(crate) async fn agent_browser_profile_details(
 pub(crate) async fn agent_browser_open_fda() -> Result<(), String> {
     #[cfg(all(target_os = "macos", not(test)))]
     {
-        // Reveal the running .app bundle in Finder so the user can drag it straight into Full Disk Access.
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(app_bundle) = exe
-                .ancestors()
-                .find(|p| p.extension().is_some_and(|e| e == "app"))
-            {
-                let _ = std::process::Command::new("/usr/bin/open")
-                    .arg("-R")
-                    .arg(app_bundle)
-                    .spawn();
-            }
-        }
-        let status = std::process::Command::new("/usr/bin/open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(tr!(
-                "Nie udało się otworzyć Ustawień systemowych (Pełny dostęp do dysku).",
-                "Could not open System Settings (Full Disk Access)."
-            )
-            .into())
-        }
+        use crate::onboarding::permissions::{Permission, open};
+        tauri::async_runtime::spawn_blocking(|| open(Permission::FullDisk)).await.map_err(|e| e.to_string())?
     }
     #[cfg(any(not(target_os = "macos"), test))]
     {
