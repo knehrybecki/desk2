@@ -437,8 +437,19 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
 
 /// Returns true when a proactive routine reports that nothing requires the owner's attention.
 pub fn is_no_action_summary(summary: &str) -> bool {
-    let upper = summary.to_ascii_uppercase();
-    upper.contains("[NO_ACTION]") || upper.contains("[BRAK_ZMIAN]")
+    // Only the start of the answer counts: later the marker may be a quote. Before the answer `execute_with_progress`
+    // writes the chosen model ("agent / model / effort: why") and the tokens.
+    let mut answer = summary;
+    if summary.lines().next().is_some_and(|line| line.contains(" / ")) {
+        if let Some((_, rest)) = summary.split_once("\nTokeny: ") {
+            answer = rest.split_once('\n').map_or("", |(_, text)| text);
+            if answer.starts_with("Uwaga: ") {
+                answer = answer.split_once('\n').map_or("", |(_, text)| text);
+            }
+        }
+    }
+    let start = answer.trim_start().to_ascii_uppercase();
+    start.starts_with("[NO_ACTION]") || start.starts_with("[BRAK_ZMIAN]")
 }
 
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
@@ -883,7 +894,16 @@ fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate
     } else {
         crate::router::Availability::default()
     };
-    crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(r, remaining, p, computer))
+    crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(&unattended(r), remaining, p, computer))
+}
+
+/// Antigravity has no full access without a person: its bot reads and plans then, instead of failing.
+fn unattended(req: &RunRequest) -> RunRequest {
+    let mut req = req.clone();
+    if req.bot.spec.agent == "agy" && req.bot.spec.permissions.mode == PermissionMode::Yolo {
+        req.bot.spec.permissions.mode = PermissionMode::Ask;
+    }
+    req
 }
 
 #[cfg(test)]
@@ -2607,6 +2627,11 @@ mod tests {
         assert!(!args.iter().any(|a| a.contains("skip-permissions") || a.contains("bypass")));
         bot.spec.permissions.mode = PermissionMode::Yolo;
         assert!(cli_command(&bot).is_err());
+        // A bot with full access still runs, only to read and plan.
+        let mut req = RunRequest { bot, trigger: "schedule".into(), memory: String::new(), event_data: None };
+        assert!(cli_command(&unattended(&req).bot).unwrap().1.contains(&"--sandbox".into()));
+        req.bot.spec.agent = "claude".into();
+        assert_eq!(unattended(&req).bot.spec.permissions.mode, PermissionMode::Yolo);
     }
 
     #[cfg(unix)]
@@ -3040,7 +3065,9 @@ mod tests {
         assert!(is_no_action_summary("[NO_ACTION] All clear."));
         assert!(is_no_action_summary("claude / sonnet / : Wybór ręczny\nTokeny: 12\n[no_action] Nothing new."));
         assert!(is_no_action_summary("[BRAK_ZMIAN] Bez nowych zgłoszeń."));
-        assert!(is_no_action_summary("prefix [Brak_Zmian] suffix"));
+        assert!(is_no_action_summary("agy / / : Auto\nTokeny: 12 (szacunek)\nUwaga: 80%\n [Brak_Zmian] ok"));
+        assert!(!is_no_action_summary("The site is down, the report quotes [NO_ACTION]."));
+        assert!(!is_no_action_summary("claude / sonnet / : Wybór ręczny\nTokeny: 12\nThe site is down. [NO_ACTION]"));
         assert!(!is_no_action_summary("Found 2 new PRs requiring review."));
 
         let mut quiet_spec = spec("Monitor");

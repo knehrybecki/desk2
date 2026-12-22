@@ -17,11 +17,13 @@ export interface ParsedBotMemory {
 }
 
 const BULLET_RE = /^\s*[-*•]\s+(.+)$/;
-const NO_ACTION_RE = /\[(?:NO_ACTION|BRAK_ZMIAN)\]/i;
+/** The answer starts with it; before the answer Desk itself writes the chosen model and the tokens. */
+const NO_ACTION_RE = /^\s*\[(?:NO_ACTION|BRAK_ZMIAN)\]/i;
+const RUN_HEADER_RE = /^[^\n]* \/ [\s\S]*?\nTokeny: [^\n]*\n(?:Uwaga: [^\n]*\n)?/;
 
 /** Checks if a routine run reported nothing requiring the owner's attention. */
 export function isNoActionRun(summary: string | null | undefined): boolean {
-  return Boolean(summary && NO_ACTION_RE.test(summary));
+  return Boolean(summary && NO_ACTION_RE.test(summary.replace(RUN_HEADER_RE, "")));
 }
 
 /** Measures UTF-8 byte size of a bot's MEMORY.md text. */

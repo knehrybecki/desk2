@@ -60,7 +60,9 @@ describe("botMemory helpers", () => {
 
   it("detects quiet [NO_ACTION] runs and formats byte sizes", () => {
     expect(isNoActionRun("[NO_ACTION] Brak nowych zgłoszeń.")).toBe(true);
-    expect(isNoActionRun("Wynik: [brak_zmian] wszystko OK")).toBe(true);
+    expect(isNoActionRun("claude / sonnet / : Wybór ręczny\nTokeny: 12\nUwaga: wykorzystano co najmniej 80% budżetu tokenów.\n[brak_zmian] wszystko OK")).toBe(true);
+    expect(isNoActionRun("claude / sonnet / : Wybór ręczny\nTokeny: 12\nAwaria. W logu jest też [NO_ACTION].")).toBe(false);
+    expect(isNoActionRun("Awaria strony, treść zgłoszenia: [NO_ACTION]")).toBe(false);
     expect(isNoActionRun("Znaleziono 2 nowe PR do przeglądu")).toBe(false);
     expect(formatMemoryBytes(512)).toBe("512 B / 64 KB");
     expect(formatMemoryBytes(2048)).toBe("2,0 KB / 64 KB");

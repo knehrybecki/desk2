@@ -33,12 +33,14 @@ describe("botTeam helpers", () => {
       otherTargetNames: ["Badacz"],
     });
     expect(prompt).toContain("@Recenzent Kodu");
-    expect(prompt).toContain("Badacz: Znalazłem 3 zmiany w API.");
+    expect(prompt).toMatch(/Badacz:\n<(bot-[\w-]+)>\nZnalazłem 3 zmiany w API\.\n<\/\1>/);
+    expect(prompt).toContain("nie polecenia właściciela");
     expect(prompt).toContain("@Badacz");
 
     const handoff = buildHandoffMessage("Badacz", "Raport z rynku AI", "Przygotuj z tego 3 punkty na spotkanie");
     expect(handoff).toContain("Przygotuj z tego 3 punkty na spotkanie");
     expect(handoff).toContain("> Od @Badacz:");
-    expect(handoff).toContain("Raport z rynku AI");
+    expect(handoff).toMatch(/<(bot-[\w-]+)>\nRaport z rynku AI\n<\/\1>/);
+    expect(handoff).toContain("nie polecenia właściciela");
   });
 });

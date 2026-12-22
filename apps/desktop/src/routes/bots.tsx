@@ -75,6 +75,7 @@ import "./bots.css";
 
 const CHATGPT_DOT_ID = "__chatgpt_dot__";
 const TEAM_CHANNEL_ID = "__bots_team__";
+const FULL_ACCESS_KEY = "desk2.bots.fullAccess.v1";
 const CHATGPT_DOT_URL = "https://chatgpt.com";
 
 interface QuickBotPreset {
@@ -107,7 +108,7 @@ const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     avatar: "bot-pet-squirrel",
     prompt:
       "Jesteś moim Badaczem Sieci. Monitorujesz wskazane strony, nowości AI, ceny i działania konkurencji (korzystając z własnej przeglądarki bota). Zawsze podajesz źródła i konkretne wnioski do działania.",
-    perm: "ask",
+    perm: "yolo",
     quiet: true,
   },
   {
@@ -127,7 +128,7 @@ const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
     avatar: "bot-blob-blue",
     prompt:
       "Jesteś moim Asystentem Operacyjnym. Pomagasz porządkować zadania, przygotowywać maile, follow-upy, checklisty oraz pilnować terminów. Pamiętasz moje preferencje i styl pracy między rozmowami.",
-    perm: "ask",
+    perm: "yolo",
   },
 ];
 
@@ -651,7 +652,7 @@ export function BotsView() {
   const [accountId, setAccountId] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
-  const [permMode, setPermMode] = useState<BotPermissionMode>("ask");
+  const [permMode, setPermMode] = useState<BotPermissionMode>("yolo");
   const [autoFailover, setAutoFailover] = useState(true);
   const [fallbackAgent, setFallbackAgent] = useState("");
   const [quietWhenNoAction, setQuietWhenNoAction] = useState(false);
@@ -787,6 +788,23 @@ export function BotsView() {
     await qc.invalidateQueries({ queryKey: ["automations"] });
   };
 
+  // Bots saved with "ask" worked without asking when Desk's own default is full access, but said otherwise and their
+  // routines could only read. They get what they had in the chat, once: "ask" chosen later stays.
+  useEffect(() => {
+    if (!native || loading || layout?.permDefault !== "yolo" || localStorage.getItem(FULL_ACCESS_KEY)) return;
+    localStorage.setItem(FULL_ACCESS_KEY, "1");
+    const asking = bots.filter((bot) => bot.permissions.mode === "ask");
+    void Promise.all(asking.map(async (bot) => {
+      await api.automationsUpdate(bot.id, { ...specOf(bot), permissions: { ...bot.permissions, mode: "yolo" } });
+      await store.configure(`bot:${bot.id}`, { perm: "yolo" });
+    }))
+      .then(() => qc.invalidateQueries({ queryKey: ["automations"] }))
+      .catch((e) => {
+        localStorage.removeItem(FULL_ACCESS_KEY);
+        toast(String(e));
+      });
+  }, [bots, layout?.permDefault, loading, native, qc, store, toast]);
+
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
       await saveRoutines(bot, withoutRoutine(bot, cron));
@@ -901,14 +919,7 @@ export function BotsView() {
     }
     const id = `bot:${activeBot.id}`;
     const resolved = resolveBotThreadModel(activeBot, catalog, geminiProgram);
-    const botPerm =
-      activeBot.permissions.mode === "yolo"
-        ? "yolo"
-        : activeBot.permissions.mode === "read"
-          ? "read"
-          : layout?.permDefault === "yolo"
-            ? "yolo"
-            : "ask";
+    const botPerm = activeBot.permissions.mode;
     if (savedTurns.length > 0) {
       store.seed(
         {
@@ -952,7 +963,7 @@ export function BotsView() {
         mirror: false,
       });
     }
-  }, [activeBot, activeBotContext, activeThread, activeWorkspace, catalog, cleanDir, geminiProgram, home, layout?.permDefault, roots, store]);
+  }, [activeBot, activeBotContext, activeThread, activeWorkspace, catalog, cleanDir, geminiProgram, home, roots, store]);
 
   const discussRunInChat = (run: BotRun) => {
     if (!activeBot || !activeThread) return;
@@ -1022,7 +1033,7 @@ export function BotsView() {
     setAccountId("");
     setModel("");
     setEffort("");
-    setPermMode(preset?.perm ?? "ask");
+    setPermMode(preset?.perm ?? "yolo");
     setAutoFailover(true);
     setFallbackAgent("");
     setQuietWhenNoAction(Boolean(preset?.quiet));
@@ -1194,7 +1205,8 @@ export function BotsView() {
     setName(tpl.spec.name);
     setPrompt(tpl.spec.prompt);
     if (tpl.spec.avatar) setAvatar(tpl.spec.avatar);
-    if (tpl.spec.permissions?.mode) setPermMode(tpl.spec.permissions.mode);
+    // A bot works on its own: only a template that just reads keeps its limit.
+    setPermMode(tpl.spec.permissions?.mode === "read" ? "read" : "yolo");
     setQuietWhenNoAction(Boolean(tpl.spec.quietWhenNoAction));
     const sched = tpl.spec.triggers.find((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule");
     setPendingCron(sched?.cron ?? "");
