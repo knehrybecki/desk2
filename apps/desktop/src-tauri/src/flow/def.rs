@@ -16,6 +16,10 @@ const DEFAULT_COPY: &str = "wspolna";
 /// Branches with set-aside changes: they stand next to the branches of the copies.
 pub const ASIDE: &str = "odlozone-";
 const DEFAULT_RESULT: &str = "ok";
+const LIMIT_AT: u8 = 90;
+/// From here on nobody waits for the end of a turn, so a threshold above it means nothing.
+pub const LAST_PERCENT: u8 = 97;
+const MAX_RELAY: usize = 7;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +40,48 @@ pub struct Definition {
     pub max_tries: u8,
     /// What the agent assumed instead of asking; shown above the diagram.
     pub assumptions: Vec<String>,
+    /// Percent of an account's limit at which the next one takes over. Left out when it
+    /// is the usual one, so that a workflow from before keeps its fingerprint.
+    #[serde(default = "usual_limit", skip_serializing_if = "is_usual_limit")]
+    pub limit_at: u8,
+    /// When the owner wants it started; the card offers that hour.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub start_at: Option<StartAt>,
+}
+
+fn usual_limit() -> u8 {
+    LIMIT_AT
+}
+
+fn is_usual_limit(percent: &u8) -> bool {
+    *percent == LIMIT_AT
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartAt {
+    pub at: String,
+    pub daily: bool,
+}
+
+/// An agent on one account: who can sit down to the work of a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seat {
+    pub agent: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub account: Option<String>,
+}
+
+impl Seat {
+    /// The account whose limit it uses; without a name the default one of the agent.
+    pub fn key(&self) -> String {
+        format!("{}/{}", self.agent, self.account.as_deref().unwrap_or_default())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -54,6 +100,25 @@ pub struct Role {
     pub access: Access,
     /// Sessions with the same copy see each other's changes.
     pub copy: String,
+    /// Who takes the work over at a limit, in order; after the last one comes the first again.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub relay: Vec<Seat>,
+}
+
+impl Role {
+    /// Everyone who may do this work, its own agent first.
+    pub fn seats(&self) -> Vec<Seat> {
+        let own = Seat { agent: self.agent.clone(), model: self.model.clone(), effort: self.effort.clone(), account: self.account.clone() };
+        std::iter::once(own).chain(self.relay.iter().cloned()).collect()
+    }
+
+    /// The same work in the hands of the given seat.
+    pub fn at(&self, seat: usize) -> Self {
+        match seat.checked_sub(1).and_then(|n| self.relay.get(n)).cloned() {
+            Some(Seat { agent, model, effort, account }) => Self { agent, model, effort, account, ..self.clone() },
+            None => self.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -176,16 +241,27 @@ pub fn slug(text: &str) -> String {
 /// What the design promises for later stages: say so instead of "unknown field".
 fn not_yet(key: &str) -> Option<String> {
     let what = match key {
-        "limitSwitch" | "accounts" => tr!("zmieniać konta przy limicie", "switch accounts at a limit"),
+        "limitSwitch" | "accounts" => {
+            return Some(tr!(
+                format!("Pola „{key}” nie ma. Kolejne konta wpisz w „relay” przy sesji, a próg w „limitAt”. Zobacz workflow_guide."),
+                format!("There is no field \"{key}\". Put the next accounts in \"relay\" of the session and the threshold in \"limitAt\". See workflow_guide.")
+            ));
+        }
         "forEach" => tr!("otwierać osobnej sesji dla każdej pozycji", "open a separate session for every item"),
         "leader" => tr!("dać jednej sesji rozdawania zadań w trakcie", "let one session hand out tasks as it goes"),
-        "startAt" | "schedule" => tr!("uruchamiać workflow o godzinie", "start a workflow at a set time"),
         _ => return None,
     };
     Some(tr!(
         format!("Desk nie umie jeszcze {what}. Ułóż workflow bez tego i powiedz o tym właścicielowi."),
         format!("Desk cannot {what} yet. Build the workflow without it and tell the owner.")
     ))
+}
+
+pub(super) fn twice(name: &str) -> String {
+    tr!(
+        format!("Sesja „{name}”: to samo konto jest w kolejce dwa razy."),
+        format!("The session \"{name}\": the same account takes over twice.")
+    )
 }
 
 /// Reads fields and collects every mistake, so the agent can fix them in one go.
@@ -285,7 +361,7 @@ impl Reader {
 
     fn role(&mut self, v: &Value) -> Option<Role> {
         let m = self.object(v, "roles")?;
-        self.keys(m, &["id", "name", "agent", "model", "effort", "account", "task", "access", "copy"]);
+        self.keys(m, &["id", "name", "agent", "model", "effort", "account", "relay", "task", "access", "copy"]);
         let mut name = self.text(m, "name", 60);
         let mut id = self.text(m, "id", 64);
         if id.is_empty() {
@@ -307,21 +383,8 @@ impl Reader {
                 format!("The session \"{name}\" has no task.")
             ));
         }
-        let given = self.text(m, "agent", 40).to_lowercase();
-        let agent = match given.as_str() {
-            // Desk's gemini runs Antigravity where that is installed.
-            "antigravity" | "agy" => "gemini".to_string(),
-            _ => given,
-        };
-        let (model, effort) = (self.optional(m, "model"), self.optional(m, "effort"));
-        if !AGENTS.contains(&agent.as_str()) {
-            self.push(tr!(
-                format!("Sesja „{name}”: agent „{agent}” nie może brać udziału. Wybierz claude, codex albo gemini."),
-                format!("The session \"{name}\": the agent \"{agent}\" cannot take part. Choose claude, codex or gemini.")
-            ));
-        } else if let Err(e) = crate::agents::selected_command(&agent, &agent, model.as_deref(), effort.as_deref()) {
-            self.push(tr!(format!("Sesja „{name}”: {e}"), format!("The session \"{name}\": {e}")));
-        }
+        let own = self.seat(m, &name, None);
+        let relay = self.relay(m, &name, &own);
         let copy = slug(&self.text(m, "copy", 48));
         if copy.starts_with(ASIDE) {
             self.push(tr!(
@@ -332,28 +395,96 @@ impl Reader {
         Some(Role {
             id,
             name,
-            agent,
-            model,
-            effort,
-            account: self.optional(m, "account"),
+            agent: own.agent,
+            model: own.model,
+            effort: own.effort,
+            account: own.account,
             task,
             access: self.choice(m, "access", &["czyta", "zmienia"], Access::Czyta),
             copy: if copy.is_empty() { DEFAULT_COPY.into() } else { copy },
+            relay,
         })
+    }
+
+    /// The agent, its model and account, for the session called `name`. `same`: the agent when none is given.
+    fn seat(&mut self, m: &Map<String, Value>, name: &str, same: Option<&str>) -> Seat {
+        let given = self.text(m, "agent", 40).to_lowercase();
+        let agent = match given.as_str() {
+            // Desk's gemini runs Antigravity where that is installed.
+            "antigravity" | "agy" => "gemini",
+            "" => same.unwrap_or_default(),
+            _ => &given,
+        }
+        .to_string();
+        let (model, effort) = (self.optional(m, "model"), self.optional(m, "effort"));
+        if !AGENTS.contains(&agent.as_str()) {
+            self.push(tr!(
+                format!("Sesja „{name}”: agent „{agent}” nie może brać udziału. Wybierz claude, codex albo gemini."),
+                format!("The session \"{name}\": the agent \"{agent}\" cannot take part. Choose claude, codex or gemini.")
+            ));
+        } else if let Err(e) = crate::agents::selected_command(&agent, &agent, model.as_deref(), effort.as_deref()) {
+            self.push(tr!(format!("Sesja „{name}”: {e}"), format!("The session \"{name}\": {e}")));
+        }
+        Seat { agent, model, effort, account: self.optional(m, "account") }
+    }
+
+    fn relay(&mut self, m: &Map<String, Value>, name: &str, own: &Seat) -> Vec<Seat> {
+        let given = self.list(m, "relay");
+        if given.len() > MAX_RELAY {
+            self.push(tr!(
+                format!("Sesja „{name}”: w kolejce może być najwyżej {MAX_RELAY} kolejnych kont."),
+                format!("The session \"{name}\": at most {MAX_RELAY} further accounts can take over.")
+            ));
+            return vec![];
+        }
+        let mut all = vec![own.clone()];
+        for v in given {
+            let Some(m) = self.object(v, "relay") else { continue };
+            self.keys(m, &["agent", "model", "effort", "account"]);
+            let seat = self.seat(m, name, Some(&own.agent));
+            if all.iter().any(|s| s.key() == seat.key()) {
+                self.push(twice(name));
+            }
+            all.push(seat);
+        }
+        all.split_off(1)
+    }
+
+    fn start_at(&mut self, map: &Map<String, Value>) -> Option<StartAt> {
+        let start = match map.get("startAt").filter(|v| !v.is_null())? {
+            Value::String(at) => StartAt { at: at.trim().into(), daily: false },
+            v => {
+                let m = self.object(v, "startAt")?;
+                self.keys(m, &["at", "daily"]);
+                StartAt { at: self.text(m, "at", 10), daily: self.flag(m, "daily") }
+            }
+        };
+        if minute_of_day(&start.at).is_none() {
+            let at = &start.at;
+            self.push(tr!(
+                format!("Godzina startu „{at}” jest nieprawidłowa. Podaj ją jako GG:MM."),
+                format!("The start time \"{at}\" is not valid. Write it as HH:MM.")
+            ));
+        }
+        Some(start)
+    }
+
+    fn flag(&mut self, m: &Map<String, Value>, key: &str) -> bool {
+        match m.get(key) {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                self.push(tr!(format!("Pole „{key}” musi mieć wartość true albo false."), format!("The field \"{key}\" must be true or false.")));
+                false
+            }
+        }
     }
 
     fn link(&mut self, v: &Value) -> Option<Link> {
         let m = self.object(v, "links")?;
         self.keys(m, &["from", "to", "on", "label", "split"]);
         let on = slug(&self.text(m, "on", 60));
-        let split = match m.get("split") {
-            None | Some(Value::Null) => false,
-            Some(Value::Bool(b)) => *b,
-            Some(_) => {
-                self.push(tr!("Pole „split” musi mieć wartość true albo false.", "The field \"split\" must be true or false.").into());
-                false
-            }
-        };
+        let split = self.flag(m, "split");
         Some(Link {
             from: self.text(m, "from", 64),
             to: self.text(m, "to", 64),
@@ -406,7 +537,7 @@ pub fn parse(v: &Value) -> Result<Definition, Vec<String>> {
         return Err(vec![tr!("Workflow jest za duży (najwyżej 128 KB).", "The workflow is too large (at most 128 KB).").into()]);
     }
     let mut r = Reader::default();
-    r.keys(map, &["version", "id", "name", "goal", "start", "roles", "links", "end", "stuck", "main", "maxSessions", "maxTries", "assumptions"]);
+    r.keys(map, &["version", "id", "name", "goal", "start", "roles", "links", "end", "stuck", "main", "maxSessions", "maxTries", "assumptions", "limitAt", "startAt"]);
     if map.get("version").is_some_and(|v| v.as_u64() != Some(VERSION.into())) {
         r.push(tr!("Ten Desk zna tylko wersję 1 zapisu workflow.", "This Desk only knows version 1 of the workflow format.").into());
     }
@@ -472,6 +603,8 @@ pub fn parse(v: &Value) -> Result<Definition, Vec<String>> {
         max_sessions: r.number(map, "maxSessions", 1, 8).unwrap_or(3) as u8,
         max_tries: r.number(map, "maxTries", 1, 10).unwrap_or(3) as u8,
         assumptions,
+        limit_at: r.number(map, "limitAt", 1, LAST_PERCENT.into()).map_or(LIMIT_AT, |n| n as u8),
+        start_at: r.start_at(map),
     };
     connections(&mut d, &mut r);
     if r.errors.is_empty() { Ok(d) } else { Err(r.errors) }
@@ -578,6 +711,16 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - `copy`: nazwa kopii kodu. Sesje z tą samą nazwą widzą swoje zmiany i pracują w niej po kolei. Bez tego pola wszystkie mają jedną wspólną kopię. Daj osobne nazwy tylko sesjom, które mają zmieniać kod równocześnie.
 - Każda sesja to zwykła sesja Deska i zostaje otwarta między rundami, więc pamięta, co robiła.
 
+## Zmiana konta przy limicie (`relay`, `limitAt`)
+- `relay` przy sesji: kto po kolei przejmuje jej pracę, gdy kończy się limit. Każdy wpis to `{"agent", "model", "effort", "account"}`; bez `agent` zostaje ten sam agent. Może to być inne konto albo inny agent, np. `"relay": [{"account": "firma2"}, {"agent": "codex"}]`. Po ostatnim znowu przychodzi kolej na pierwszego.
+- „Dwóch agentów przekazuje sobie pracę, gdy jeden jest blisko limitu, i tak w kółko” to jedna sesja z `relay`, a nie dwie sesje z połączeniami.
+- Desk sam pilnuje limitu, prosi kończącą sesję o opis dla następcy i otwiera następcę w tej samej kopii kodu. Nie pisz o tym w `task`.
+- `limitAt`: przy ilu procentach limitu oddać pracę (od 1 do 97, zwykle 90).
+- Gdy limity wszystkich kont się skończą, workflow śpi i sam rusza po odnowieniu. Tak samo bez `relay`.
+
+## Start o godzinie (`startAt`)
+- `{"at": "23:00", "daily": true}`: karta proponuje właścicielowi tę godzinę, a on ją potwierdza kliknięciem. Bez `daily` tylko raz.
+
 ## Połączenia (`links`)
 - `on` to wynik, po którym praca idzie tą drogą, np. `ok` albo `nie-przeszlo`. Sesja wybiera jeden z wyników swoich połączeń. Gdy ma tylko jedno i nie jest to `ok`, może też oddać `ok`, co kończy sprawę.
 - Połączenie może iść wstecz i tworzy wtedy pętlę. Ta sama sprawa wraca do jednej sesji najwyżej `maxTries` razy.
@@ -594,7 +737,7 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - `odloz`: sprawa czeka na właściciela, reszta idzie dalej (domyślnie). `zapytaj`: to samo i powiadomienie. `zdecyduj`: sesja raz decyduje sama.
 
 ## Czego Desk jeszcze nie umie
-Zmiany konta przy limicie, osobnej sesji dla każdej pozycji, sesji rozdającej zadania w trakcie, startu o godzinie, scalania do main. Gdy właściciel o to prosi, powiedz mu to wprost i zaproponuj, co da się ułożyć teraz.
+Osobnej sesji dla każdej pozycji, sesji rozdającej zadania w trakcie, scalania do main. Gdy właściciel o to prosi, powiedz mu to wprost i zaproponuj, co da się ułożyć teraz.
 "#
     .into()
 }
@@ -682,6 +825,54 @@ mod tests {
         assert_ne!(a.hash(), parse(&v).unwrap().hash());
     }
 
+    /// Cards the owner has already seen must not ask for a new click after an update of Desk.
+    #[test]
+    fn an_old_definition_keeps_its_hash() {
+        assert_eq!(parse(&bugs()).unwrap().hash(), "4981e64bb302d13dba580edf7a31018a0d3d1cb34ba714af2d121ef7050fa63a");
+    }
+
+    fn with_relay(relay: Value) -> Value {
+        let mut v = bugs();
+        v["roles"][0]["relay"] = relay;
+        v
+    }
+
+    #[test]
+    fn relief_accounts_come_in_order() {
+        let d = parse(&with_relay(json!([{"account": "firma2", "model": "opus"}, {"agent": "codex"}]))).unwrap();
+        let role = &d.roles[0];
+        assert_eq!(role.seats().iter().map(Seat::key).collect::<Vec<_>>(), ["claude/", "claude/firma2", "codex/"]);
+        let (second, third) = (role.at(1), role.at(2));
+        assert_eq!((second.account.as_deref(), second.model.as_deref()), (Some("firma2"), Some("opus")));
+        assert_eq!((&second.task, &second.copy, second.id.as_str()), (&role.task, &role.copy, "szuka"));
+        assert_eq!((third.agent.as_str(), third.account.as_deref()), ("codex", None));
+        assert_eq!(role.at(0), *role);
+        assert_eq!(role.at(9), *role, "a seat that is gone leads back to the first one");
+        assert_eq!(parse(&serde_json::to_value(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn the_limit_is_ninety_percent_unless_said_otherwise() {
+        assert_eq!(parse(&bugs()).unwrap().limit_at, 90);
+        let mut v = bugs();
+        v["limitAt"] = json!(75);
+        let d = parse(&v).unwrap();
+        assert_eq!(d.limit_at, 75);
+        assert_eq!(parse(&serde_json::to_value(&d).unwrap()).unwrap(), d);
+    }
+
+    #[test]
+    fn a_start_hour_is_read() {
+        let start = |v: Value| {
+            let mut d = bugs();
+            d["startAt"] = v;
+            parse(&d).unwrap().start_at.unwrap()
+        };
+        assert_eq!(start(json!({"at": "23:00", "daily": true})), StartAt { at: "23:00".into(), daily: true });
+        assert_eq!(start(json!("23:00")), StartAt { at: "23:00".into(), daily: false });
+        assert_eq!(parse(&bugs()).unwrap().start_at, None);
+    }
+
     #[test]
     fn a_saved_definition_reads_back_the_same() {
         let a = parse(&bugs()).unwrap();
@@ -714,7 +905,16 @@ mod tests {
             (|v| v["links"][0]["from"] = json!("szukacz"), "Połączenie zaczyna się w „szukacz”, a takiej sesji nie ma. Są: szuka, naprawia, sprawdza."),
             (|v| v["roles"][1]["copy"] = json!("Odłożone 1"), "Sesja „Naprawia”: kopia nie może się nazywać „odlozone-1”, bo tak Desk nazywa gałęzie z odłożonymi zmianami. Wybierz inną nazwę."),
             (|v| v["roles"][0]["kolor"] = json!("red"), "Pole „kolor” nie jest znane w tym miejscu. Zobacz workflow_guide."),
-            (|v| v["limitSwitch"] = json!({"at": 90}), "Desk nie umie jeszcze zmieniać konta przy limicie. Ułóż workflow bez tego i powiedz o tym właścicielowi."),
+            (|v| v["limitSwitch"] = json!({"at": 90}), "Pola „limitSwitch” nie ma. Kolejne konta wpisz w „relay” przy sesji, a próg w „limitAt”. Zobacz workflow_guide."),
+            (|v| v["roles"][0]["accounts"] = json!(["a"]), "Pola „accounts” nie ma. Kolejne konta wpisz w „relay” przy sesji, a próg w „limitAt”. Zobacz workflow_guide."),
+            (|v| v["roles"][0]["relay"] = json!([{"agent": "codex"}, {"agent": "codex"}]), "Sesja „Szuka”: to samo konto jest w kolejce dwa razy."),
+            (|v| v["roles"][0]["relay"] = json!([{}]), "Sesja „Szuka”: to samo konto jest w kolejce dwa razy."),
+            (|v| v["roles"][0]["relay"] = json!([{"agent": "cursor"}]), "Sesja „Szuka”: agent „cursor” nie może brać udziału. Wybierz claude, codex albo gemini."),
+            (|v| v["roles"][0]["relay"] = json!((0..8).map(|n| json!({"account": format!("k{n}")})).collect::<Vec<_>>()), "Sesja „Szuka”: w kolejce może być najwyżej 7 kolejnych kont."),
+            (|v| v["limitAt"] = json!(0), "Pole „limitAt” musi być liczbą od 1 do 97."),
+            (|v| v["limitAt"] = json!(100), "Pole „limitAt” musi być liczbą od 1 do 97."),
+            (|v| v["startAt"] = json!("25:00"), "Godzina startu „25:00” jest nieprawidłowa. Podaj ją jako GG:MM."),
+            (|v| v["startAt"] = json!({"daily": true}), "Godzina startu „” jest nieprawidłowa. Podaj ją jako GG:MM."),
             (|v| v["roles"][1]["forEach"] = json!(true), "Desk nie umie jeszcze otwierać osobnej sesji dla każdej pozycji. Ułóż workflow bez tego i powiedz o tym właścicielowi."),
             (|v| v["main"] = json!("scal-po-sprawdzeniu"), "Desk nie umie jeszcze sam scalać do main. Zmiany poczekają na właściciela."),
             (|v| v["roles"][0]["task"] = json!("  "), "Sesja „Szuka” nie ma opisu zadania (task)."),

@@ -4,7 +4,7 @@ use super::copies;
 use super::def::{Definition, Role};
 use super::prompt::writes_results;
 use super::run::{BUSY, CopyRun, Event, Run, Turn, TurnState};
-use super::runner::{Flows, Host, LOCKED, Opened};
+use super::runner::{AccountName, Flows, Host, LOCKED, Opened};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -96,6 +96,11 @@ impl Host for DeskHost {
 
     fn locked(&self) -> bool {
         self.app.state::<lock::Lock>().is_locked()
+    }
+
+    fn accounts(&self) -> Vec<AccountName> {
+        let all = accounts::list(&crate::env::support_dir(), &crate::env::home());
+        all.into_iter().map(|a| AccountName { agent: a.agent, id: a.id, name: a.name, is_default: a.is_default }).collect()
     }
 
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn> {

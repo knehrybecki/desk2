@@ -1,8 +1,8 @@
 //! What an agent can do with workflows: read how to write one, show it to the
 //! owner, and hand its own work in. Nothing here starts anything.
-use super::def::{Reader, guide, parse};
+use super::def::{AGENTS, Definition, Reader, guide, parse, twice};
 use super::run::{Ask, Report, ReportItem};
-use super::runner::Flows;
+use super::runner::{AccountName, Flows};
 use serde_json::{Map, Value, json};
 use std::path::Path;
 
@@ -73,6 +73,7 @@ pub fn call(flows: &Flows, slug: &str, project: &Path, tool: &str, args: &Value)
             let project = flows.project_of(slug, project);
             let known = flows.store.of_project(&project);
             let mut text = guide();
+            text.push_str(&account_list(&flows.host.accounts()));
             if !known.is_empty() {
                 text.push_str(tr!(
                     "\n## Workflow już ułożone w tym projekcie\nPrzeczytaj plik, zanim coś w nim zmienisz. Nowy workflow musi mieć inne id.\n",
@@ -94,6 +95,52 @@ pub fn call(flows: &Flows, slug: &str, project: &Path, tool: &str, args: &Value)
     }
 }
 
+/// The accounts by agent, for the guide. A name with an address in it stays out.
+fn account_list(all: &[AccountName]) -> String {
+    let mut out = String::new();
+    for agent in AGENTS {
+        let own: Vec<String> = all
+            .iter()
+            .filter(|a| a.agent == *agent)
+            .map(|a| {
+                let name = (!a.name.contains('@') && a.name != a.id).then_some(a.name.as_str());
+                let said: Vec<&str> = name.into_iter().chain(a.is_default.then_some(tr!("domyślne", "default"))).collect();
+                if said.is_empty() { format!("`{}`", a.id) } else { format!("`{}` ({})", a.id, said.join(", ")) }
+            })
+            .collect();
+        if !own.is_empty() {
+            out.push_str(&format!("- {agent}: {}\n", own.join(", ")));
+        }
+    }
+    if out.is_empty() { out } else { format!("{}{out}", tr!("\n## Konta w tym Desku\n", "\n## Accounts in this Desk\n")) }
+}
+
+/// A name nobody knows would come out only at night, when that account's turn comes.
+fn known_accounts(def: &Definition, all: &[AccountName]) -> Result<(), String> {
+    let mut errors: Vec<String> = Vec::new();
+    for role in &def.roles {
+        let who = &role.name;
+        let mut taken: Vec<String> = Vec::new();
+        for seat in role.seats() {
+            let own: Vec<&AccountName> = all.iter().filter(|a| a.agent == seat.agent).collect();
+            // An agent without accounts in Desk works on whatever it is signed in to.
+            let Some(first) = own.iter().find(|a| a.is_default) else { continue };
+            let id = seat.account.as_ref().unwrap_or(&first.id);
+            if !own.iter().any(|a| a.id == *id) {
+                let (agent, ids) = (&seat.agent, own.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", "));
+                errors.push(tr!(
+                    format!("Sesja „{who}”: agent „{agent}” nie ma w Desku konta „{id}”. Są: {ids}."),
+                    format!("The session \"{who}\": the agent \"{agent}\" has no account \"{id}\" in Desk. There are: {ids}.")
+                ));
+            } else if taken.contains(id) {
+                errors.push(twice(who));
+            }
+            taken.push(id.clone());
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+}
+
 fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Value, String> {
     // Some agents send an object as its text.
     let read = given.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
@@ -102,6 +149,7 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
         return Err(tr!("Pole „definition” musi być obiektem JSON z workflow.", "The field \"definition\" must be a JSON object with the workflow.").into());
     }
     let def = parse(given).map_err(|errors| errors.join("\n"))?;
+    known_accounts(&def, &flows.host.accounts())?;
     let (view, runs) = flows.draft(slug, project, &def)?;
     let mut next = tr!(
         "Karta jest już pokazana właścicielowi. Nie uruchamiaj niczego sam; poprawki wyślij ponownie z tym samym id.",
@@ -190,6 +238,7 @@ fn one_line_strings(json: &str) -> String {
 mod tests {
     use super::*;
     use crate::flow::run::{BusKind, TurnState};
+    use crate::flow::runner::AccountName;
     use crate::flow::runner::fake::{Desk, sample};
 
     fn use_tool(d: &Desk, slug: &str, tool: &str, args: Value) -> Result<Value, String> {
@@ -279,6 +328,48 @@ mod tests {
         assert!(text.contains("## Format"));
         assert!(text.ends_with("- `nocne-bledy`: Nocne błędy (.desk/workflows/nocne-bledy.json)\n"), "{text}");
         assert!(!use_tool(&Desk::new(), "codex-2", GUIDE, json!({})).unwrap().as_str().unwrap().contains(".desk/workflows/"));
+    }
+
+    fn with_accounts() -> Desk {
+        let d = Desk::new();
+        let account = |agent: &str, id: &str, name: &str, is_default| AccountName { agent: agent.into(), id: id.into(), name: name.into(), is_default };
+        *d.host.accounts.lock().unwrap() = vec![
+            account("claude", "claude-default", "Główne", true),
+            account("claude", "firma2", "Firma", false),
+            account("claude", "k3", "ktos@example.com", false),
+            account("codex", "codex-default", "Codex", true),
+        ];
+        d
+    }
+
+    #[test]
+    fn an_unknown_account_is_named_at_once() {
+        let d = with_accounts();
+        let mut def = sample();
+        def["roles"][0]["relay"] = json!([{ "account": "Firma" }, { "agent": "codex", "account": "firma2" }]);
+        let e = use_tool(&d, "claude-1", DRAFT, json!({ "definition": def })).unwrap_err();
+        assert_eq!(e, "Sesja „Szuka”: agent „claude” nie ma w Desku konta „Firma”. Są: claude-default, firma2, k3.\nSesja „Szuka”: agent „codex” nie ma w Desku konta „firma2”. Są: codex-default.");
+        assert_eq!(d.host.count("card"), 0);
+        def["roles"][0]["relay"] = json!([{ "account": "firma2" }, { "agent": "codex" }]);
+        use_tool(&d, "claude-1", DRAFT, json!({ "definition": def })).unwrap();
+    }
+
+    #[test]
+    fn the_default_account_named_twice_is_refused() {
+        let d = with_accounts();
+        let mut def = sample();
+        def["roles"][0]["relay"] = json!([{ "account": "claude-default" }]);
+        let e = use_tool(&d, "claude-1", DRAFT, json!({ "definition": def })).unwrap_err();
+        assert_eq!(e, "Sesja „Szuka”: to samo konto jest w kolejce dwa razy.");
+    }
+
+    /// The owner calls an account by its name; an address is nobody's business.
+    #[test]
+    fn the_guide_names_the_accounts() {
+        let out = use_tool(&with_accounts(), "codex-2", GUIDE, json!({})).unwrap();
+        let text = out.as_str().unwrap();
+        assert!(text.contains("\n## Konta w tym Desku\n- claude: `claude-default` (Główne, domyślne), `firma2` (Firma), `k3`\n- codex: `codex-default` (Codex, domyślne)\n"), "{text}");
+        assert!(!text.contains('@'));
     }
 
     #[test]

@@ -23,8 +23,18 @@ pub struct Opened {
     pub branch: Option<String>,
 }
 
+/// An account a session can work on, as Desk's settings name it.
+#[derive(Debug, Clone)]
+pub struct AccountName {
+    pub agent: String,
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> i64;
+    fn accounts(&self) -> Vec<AccountName>;
     fn locked(&self) -> bool;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String>;
@@ -69,7 +79,7 @@ impl Slot {
 }
 
 pub struct Flows {
-    host: Arc<dyn Host>,
+    pub host: Arc<dyn Host>,
     pub store: Store,
     slots: Mutex<Vec<Slot>>,
     /// What the runs asked for and nobody has done yet, in order.
@@ -473,6 +483,7 @@ pub(super) mod fake {
         pub done: Mutex<Vec<String>>,
         pub changes: Mutex<u32>,
         pub answers: Mutex<BTreeMap<String, String>>,
+        pub accounts: Mutex<Vec<AccountName>>,
     }
 
     impl Fake {
@@ -548,6 +559,9 @@ pub(super) mod fake {
         }
         fn answer(&self, slug: &str) -> Option<String> {
             self.answers.lock().unwrap().remove(slug)
+        }
+        fn accounts(&self) -> Vec<AccountName> {
+            self.accounts.lock().unwrap().clone()
         }
         fn drafted(&self, card: &FlowView) {
             self.log(format!("card {} {}", card.id, card.author.as_deref().unwrap_or("?")));
