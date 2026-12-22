@@ -223,6 +223,11 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
   const role = def?.roles.some((r) => r.id === picked) ? picked : def ? roleToShow(shown, def) : "";
   const outdated = active && view.def && view.hash !== run!.hash;
   const [badge, dot] = run ? RUN_LOOK[run.state] : ["", ""];
+  const edit = async () => {
+    const slug = await api.flowEdit(view.project, view.id);
+    // A new session was told about the workflow in its terminal.
+    await openSession(slug, slug === view.author ? undefined : "term");
+  };
 
   return (
     <>
@@ -259,7 +264,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
                   {tr("Zatrzymaj")}
                 </button>
               )}
-              <button type="button" className={active ? "btn-primary" : "btn-ghost"} disabled={busy} onClick={() => void perform(async () => openSession(await api.flowEdit(view.project, view.id)))}>
+              <button type="button" className={active ? "btn-primary" : "btn-ghost"} disabled={busy} onClick={() => void perform(edit)}>
                 <MessageSquare size={14} aria-hidden="true" />
                 {tr("Zmień słowami")}
               </button>

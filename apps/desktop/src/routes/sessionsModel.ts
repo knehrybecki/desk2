@@ -16,8 +16,10 @@ export interface SesSession {
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
   status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
+  /** A workflow opened it and writes to it in its terminal. */
+  workflow: boolean;
 }
-export interface SesModel { projects: SesProject[]; sessions: SesSession[] }
+export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
 
 export interface SessionThreadOverride {
   /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
@@ -214,6 +216,7 @@ export function buildSesModel(input: SesInput): SesModel {
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
+      workflow: i.flows?.has(s.slug) ?? false,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });

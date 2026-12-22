@@ -80,6 +80,7 @@ describe("sessions model", () => {
     };
     const m = buildSesModel(input);
     expect(m.sessions.map((s) => s.title)).toEqual(["Szuka · Nocne szukanie błędów", "Naprawia · Nocne szukanie błędów", "Claude Code"]);
+    expect(m.sessions.map((s) => s.workflow)).toEqual([true, true, false]);
     // The copy of the code is new, the list of projects does not have it yet.
     expect(m.projects.filter((p) => p.inGrid).map((p) => p.path)).toEqual([run.project]);
 

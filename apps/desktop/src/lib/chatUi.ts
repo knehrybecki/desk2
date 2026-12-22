@@ -36,8 +36,14 @@ export function initialTileView(agent: string, layout: ChatLayout = {}, hash = "
 /** Scoped to this app runtime, not persisted: a reopened tile follows the current defaults. */
 export class TileViewChoices {
   private readonly views = new Map<string, TileView>();
+  private readonly workflows = new Set<string>();
 
-  get(id: string, agent: string, layout: ChatLayout = {}, hash = ""): TileView {
+  /** `workflow`: the session works in its terminal, so it shows that once it is known to be one. */
+  get(id: string, agent: string, layout: ChatLayout = {}, hash = "", workflow = false): TileView {
+    if (workflow && !this.workflows.has(id)) {
+      this.workflows.add(id);
+      this.views.set(id, "term");
+    }
     const view = this.views.get(id) ?? initialTileView(agent, layout, hash);
     this.views.set(id, view);
     return view;
@@ -48,6 +54,7 @@ export class TileViewChoices {
   retain(ids: string[]): void {
     const live = new Set(ids);
     for (const id of this.views.keys()) if (!live.has(id)) this.views.delete(id);
+    for (const id of this.workflows) if (!live.has(id)) this.workflows.delete(id);
   }
 }
 

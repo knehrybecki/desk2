@@ -54,6 +54,7 @@ vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
 import { DeskLockedContext } from "@/components/lockContext";
 import { api } from "@/lib/api";
+import { sessionTileViews } from "@/lib/chatUi";
 import { FlowScreen } from "./FlowScreen";
 
 const flush = async () => {
@@ -226,10 +227,21 @@ describe("the Workflow screen", () => {
   });
 
   it("changing in words leads to the session that wrote it", async () => {
+    mocks.flows = [{ ...flowSaved(), author: "sklep-claude" }];
     await show();
     await click(button("Zmień słowami"));
     expect(api.flowEdit).toHaveBeenCalledWith("/Users/demo/projects/sklep", "nocne-bledy");
     expect(mocks.setActiveSlug).toHaveBeenCalledWith("sklep-claude");
+    // Its conversation may be in the chat or in the terminal: it stays as the owner left it.
+    expect(sessionTileViews.get("sklep-claude", "claude")).toBe("chat");
+  });
+
+  it("a new session opened to change it shows the terminal, where Desk wrote to it", async () => {
+    vi.mocked(api.flowEdit).mockResolvedValueOnce("sklep-codex");
+    await show();
+    await click(button("Zmień słowami"));
+    expect(mocks.setActiveSlug).toHaveBeenCalledWith("sklep-codex");
+    expect(sessionTileViews.get("sklep-codex", "codex")).toBe("term");
   });
 
   it("stopping asks nothing and shows the reason", async () => {

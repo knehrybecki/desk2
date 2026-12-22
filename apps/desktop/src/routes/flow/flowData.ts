@@ -6,6 +6,7 @@ import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
+import { sessionTileViews } from "@/lib/chatUi";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
 import { fill, flowKey, newer } from "./flowModel";
@@ -58,20 +59,21 @@ export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean
   return { flows: flows.data ?? [], runs: runs.data ?? [], ready: flows.isSuccess && runs.isSuccess, error: error ? String(error) : "" };
 }
 
-/** Shows a session on the Sessions screen. */
-export function useOpenSession(): (slug: string | null | undefined) => Promise<void> {
+/** Shows a session on the Sessions screen, in its terminal when asked to. */
+export function useOpenSession(): (slug: string | null | undefined, view?: "term") => Promise<void> {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
   const tr = useTr();
   const { hiddenSessions, restoreSessionTiles, setActiveSlug } = useDesk();
   return useCallback(
-    async (slug) => {
+    async (slug, view) => {
       const all = await qc.fetchQuery({ queryKey: ["sessions"], queryFn: () => api.listSessions(), staleTime: 0 });
       if (!slug || !all.some((s) => s.slug === slug)) {
         toast(tr("Ta sesja jest już zamknięta."));
         return;
       }
+      if (view) sessionTileViews.set(slug, view);
       if (hiddenSessions.some((s) => s.slug === slug)) await restoreSessionTiles([slug]);
       else setActiveSlug(slug);
       void navigate({ to: SCREEN_ROUTE.sesje });
