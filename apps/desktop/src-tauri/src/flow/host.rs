@@ -1,10 +1,12 @@
 //! The real Desk behind the runs: agents in tmux sessions, code copies, and the
 //! commands of the Workflow screen.
 use super::copies;
-use super::def::Role;
+use super::def::{Definition, Role};
+use super::prompt::writes_results;
 use super::run::{BUSY, CopyRun, Event, Run, Turn, TurnState};
 use super::runner::{Flows, Host, LOCKED, Opened};
 use super::store::{FlowView, Store};
+use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
 use crate::tmux::{ChatPane, Tmux};
 use crate::{App, accounts, agents, layout, lock, tiles, unlocked};
@@ -16,6 +18,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const RUN_EVENT: &str = "flow://run";
+pub const DRAFT_EVENT: &str = "flow://draft";
 /// Lines of a session shown on the diagram.
 const PEEK: usize = 14;
 
@@ -132,7 +135,12 @@ impl Host for DeskHost {
 
     fn send(&self, slug: &str, text: &str) -> Result<(), String> {
         let pane = self.seen().get(slug).and_then(|s| s.watch.pane().cloned());
-        send(&self.app, pane, slug, text)
+        send(&self.app, pane, slug, text)?;
+        // Whatever the agent wrote before this prompt is no answer to it.
+        if let Some(s) = self.seen().get_mut(slug) {
+            let _ = s.watch.take_answer();
+        }
+        Ok(())
     }
 
     fn interrupt(&self, slug: &str) {
@@ -172,6 +180,15 @@ impl Host for DeskHost {
 
     fn changed(&self, run: &Run) {
         let _ = self.app.emit_to("main", RUN_EVENT, run);
+    }
+
+    fn answer(&self, slug: &str) -> Option<String> {
+        self.seen().get_mut(slug)?.watch.take_answer()
+    }
+
+    fn drafted(&self, card: &FlowView) {
+        let name = card.def.as_ref().map_or(card.id.as_str(), |d| d.name.as_str());
+        let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
     }
 }
 
@@ -253,6 +270,21 @@ fn last_lines(screen: &str, count: usize) -> String {
     rows[rows.len().saturating_sub(count)..].join("\n")
 }
 
+/// A workflow tool used by the session `slug`, which works in the folder `folder`.
+pub fn tool(app: &AppHandle, slug: &str, folder: &str, tool: &str, args: &Value, known: impl Fn(&str) -> bool) -> Result<Value, String> {
+    let flows = app.try_state::<AppFlows>().ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").to_string())?;
+    let project = flows.0.project_of(slug, Path::new(folder));
+    // A loose conversation has a folder of its own, which is no project.
+    if tool == tools::DRAFT && !known(&project.to_string_lossy()) {
+        return Err(tr!(
+            "Workflow należy do projektu, a ta rozmowa nie ma projektu. Poproś właściciela, żeby otworzył sesję w projekcie.",
+            "A workflow belongs to a project and this conversation has none. Ask the owner to open a session in a project."
+        )
+        .into());
+    }
+    tools::call(&flows.0, slug, Path::new(folder), tool, args)
+}
+
 fn act(lock: &lock::Lock, flows: &AppFlows, run: &str, ev: Event) -> Result<(), String> {
     unlocked(lock)?;
     flows.0.event(run, ev)
@@ -271,10 +303,24 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
     Ok(flows.0.runs())
 }
 
+/// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
+fn can_hand_in(def: &Definition, tools: bool) -> Result<(), String> {
+    if tools || def.roles.iter().all(writes_results) {
+        return Ok(());
+    }
+    Err(tr!(
+        "Sesje nie mogłyby oddać pracy: Serwer MCP „desk” jest wyłączony. Włącz go w Opcjach, w Orkiestracji.",
+        "The sessions could not hand their work in: the \"desk\" MCP server is off. Turn it on in Options, under Orchestration."
+    )
+    .into())
+}
+
 #[tauri::command(async)]
-pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String, hash: String) -> Result<String, String> {
+pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, mcp: State<crate::mcp::AppMcp>, project: String, id: String, hash: String) -> Result<String, String> {
     unlocked(&lock)?;
-    flows.0.start(Path::new(&project), &id, &hash)
+    let folder = Path::new(&project);
+    can_hand_in(&flows.0.store.load(folder, &id)?, mcp.0.status().running)?;
+    flows.0.start(folder, &id, &hash)
 }
 
 #[tauri::command(async)]
@@ -346,6 +392,7 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
 
 #[cfg(test)]
 mod tests {
+    use super::super::def::parse;
     use super::*;
     use std::fs;
 
@@ -381,6 +428,13 @@ mod tests {
         assert_eq!(arguments("antigravity", true, "/k \"x\""), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
         assert!(arguments("antigravity", false, "/k").is_empty() && arguments("claude", true, "/k").is_empty());
         assert_eq!(arguments("codex", false, "/k"), ["-c", "check_for_update_on_startup=false"]);
+    }
+
+    #[test]
+    fn a_workflow_whose_sessions_could_not_hand_work_in_does_not_start() {
+        let def = |agent: &str| parse(&json!({ "name": "Nocne", "roles": [{ "id": "a", "agent": agent, "task": "Szukaj." }], "links": [] })).unwrap();
+        assert!(can_hand_in(&def("claude"), true).is_ok() && can_hand_in(&def("gemini"), false).is_ok());
+        assert!(can_hand_in(&def("claude"), false).unwrap_err().contains("Serwer MCP „desk”"));
     }
 
     #[test]

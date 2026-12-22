@@ -187,7 +187,8 @@ fn not_yet(key: &str) -> Option<String> {
 }
 
 /// Reads fields and collects every mistake, so the agent can fix them in one go.
-struct Reader {
+#[derive(Default)]
+pub(super) struct Reader {
     errors: Vec<String>,
 }
 
@@ -198,7 +199,12 @@ impl Reader {
         }
     }
 
-    fn keys(&mut self, map: &Map<String, Value>, known: &[&str]) {
+    /// Every mistake so far, one in a line.
+    pub fn done(&self) -> Result<(), String> {
+        if self.errors.is_empty() { Ok(()) } else { Err(self.errors.join("\n")) }
+    }
+
+    pub fn keys(&mut self, map: &Map<String, Value>, known: &[&str]) {
         for k in map.keys().filter(|k| !known.contains(&k.as_str())) {
             let e = not_yet(k).unwrap_or_else(|| {
                 tr!(
@@ -210,7 +216,7 @@ impl Reader {
         }
     }
 
-    fn text(&mut self, map: &Map<String, Value>, key: &str, max: usize) -> String {
+    pub fn text(&mut self, map: &Map<String, Value>, key: &str, max: usize) -> String {
         match map.get(key) {
             None | Some(Value::Null) => String::new(),
             Some(Value::String(s)) if s.chars().count() <= max => s.trim().to_string(),
@@ -244,7 +250,7 @@ impl Reader {
         n
     }
 
-    fn list<'a>(&mut self, map: &'a Map<String, Value>, key: &str) -> &'a [Value] {
+    pub fn list<'a>(&mut self, map: &'a Map<String, Value>, key: &str) -> &'a [Value] {
         match map.get(key) {
             None | Some(Value::Null) => &[],
             Some(Value::Array(a)) => a,
@@ -255,7 +261,7 @@ impl Reader {
         }
     }
 
-    fn object<'a>(&mut self, v: &'a Value, what: &str) -> Option<&'a Map<String, Value>> {
+    pub fn object<'a>(&mut self, v: &'a Value, what: &str) -> Option<&'a Map<String, Value>> {
         let o = v.as_object();
         if o.is_none() {
             self.push(tr!(format!("Każdy wpis w „{what}” musi być obiektem."), format!("Every entry of \"{what}\" must be an object.")));
@@ -391,7 +397,7 @@ pub fn parse(v: &Value) -> Result<Definition, Vec<String>> {
     if v.to_string().len() > MAX_BYTES {
         return Err(vec![tr!("Workflow jest za duży (najwyżej 128 KB).", "The workflow is too large (at most 128 KB).").into()]);
     }
-    let mut r = Reader { errors: Vec::new() };
+    let mut r = Reader::default();
     r.keys(map, &["version", "id", "name", "goal", "start", "roles", "links", "end", "stuck", "main", "maxSessions", "maxTries", "assumptions"]);
     if map.get("version").is_some_and(|v| v.as_u64() != Some(VERSION.into())) {
         r.push(tr!("Ten Desk zna tylko wersję 1 zapisu workflow.", "This Desk only knows version 1 of the workflow format.").into());

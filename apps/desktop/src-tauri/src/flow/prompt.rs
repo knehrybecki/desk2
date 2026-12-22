@@ -3,6 +3,7 @@
 use super::def::{Access, Role};
 use super::run::{Job, Run};
 use crate::orchestrator::{boundary_tag, scrub_tag};
+use serde_json::json;
 use std::fmt::Write;
 
 /// Titles named to a session that searches, so it does not report them again.
@@ -12,6 +13,12 @@ const HANDED: usize = 24_000;
 
 fn fence(tag: &str, text: &str) -> String {
     format!("<dane-{tag}>\n{}\n</dane-{tag}>", scrub_tag(text.trim(), tag))
+}
+
+/// Antigravity takes tools only from its global settings, which Desk leaves alone:
+/// such a session writes its result down and Desk reads it from the conversation.
+pub fn writes_results(role: &Role) -> bool {
+    role.agent == "gemini"
 }
 
 /// How to hand the work over; the same in every prompt and reminder.
@@ -31,10 +38,23 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
         })
         .collect::<Vec<_>>()
         .join(tr!(" albo ", " or "));
-    let mut out = tr!(
-        format!("Wywołaj narzędzie Desk `workflow_report`:\n- result: {results}\n- summary: co zrobiono i co następna sesja musi wiedzieć (pliki, polecenia, wyniki testów)\n"),
-        format!("Call the Desk tool `workflow_report`:\n- result: {results}\n- summary: what was done and what the next session must know (files, commands, test results)\n")
-    );
+    let writes = writes_results(role);
+    let mut out = if writes {
+        let mut sample = json!({ "result": run.def.results(&role.id).first(), "summary": "…" });
+        if splits {
+            sample["items"] = json!([{ "title": "…", "detail": "…" }]);
+        }
+        tr!(
+            format!("Zakończ ostatnią odpowiedź takim blokiem (poprawny JSON). Desk go odczyta i przekaże dalej:\n```workflow_report\n{sample}\n```\n"),
+            format!("End your last answer with such a block (valid JSON). Desk reads it and hands it on:\n```workflow_report\n{sample}\n```\n")
+        )
+    } else {
+        tr!("Wywołaj narzędzie Desk `workflow_report`:\n", "Call the Desk tool `workflow_report`:\n").to_string()
+    };
+    out.push_str(&tr!(
+        format!("- result: {results}\n- summary: co zrobiono i co następna sesja musi wiedzieć (pliki, polecenia, wyniki testów)\n"),
+        format!("- result: {results}\n- summary: what was done and what the next session must know (files, commands, test results)\n")
+    ));
     if splits {
         out.push_str(tr!(
             "- items: jeśli znajdujesz lub rozpisujesz kilka spraw, lista {title, detail}; każda pójdzie dalej osobno. Pusta lista znaczy: nic nowego.\n",
@@ -42,9 +62,12 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
         ));
     }
     out.push_str(tr!(
-        "Gdy bez decyzji właściciela nie da się iść dalej, dodaj question {text, options}. Nie czekaj na odpowiedź w rozmowie.\nPo wywołaniu zakończ turę.",
-        "If you cannot go on without the owner's decision, add question {text, options}. Do not wait for an answer in the conversation.\nEnd your turn after the call."
+        "Gdy bez decyzji właściciela nie da się iść dalej, dodaj question {text, options}. Nie czekaj na odpowiedź w rozmowie.",
+        "If you cannot go on without the owner's decision, add question {text, options}. Do not wait for an answer in the conversation."
     ));
+    if !writes {
+        out.push_str(tr!("\nPo wywołaniu zakończ turę.", "\nEnd your turn after the call."));
+    }
     out
 }
 
@@ -238,6 +261,20 @@ mod tests {
         assert!(read.contains("Nie zmieniaj plików."), "{read}");
         let write = prompt(&r, &Job::new(1, "sprawdza", 1));
         assert!(write.contains("Nie rób commitów"), "{write}");
+    }
+
+    /// Antigravity has no Desk tools: its session writes the result into the answer.
+    #[test]
+    fn an_agent_without_tools_is_told_to_write_the_result_down() {
+        let mut r = run();
+        r.def.roles[1].agent = "gemini".into();
+        for text in [prompt(&r, &job("x")), reminder(&r, r.def.role("sprawdza").unwrap())] {
+            assert!(!text.contains("Wywołaj"), "{text}");
+            assert!(text.contains("„nie-przeszlo” (dalej: Sprawdza)"), "{text}");
+            // The pattern it is given can itself be read back.
+            let block = text[text.find("```workflow_report").unwrap()..].to_string();
+            assert!(crate::flow::tools::written_report(&block).is_some(), "{block}");
+        }
     }
 
     #[test]

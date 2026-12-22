@@ -1,8 +1,10 @@
 //! Keeps the runs, gives them the time and the state of their sessions, and does
 //! what they ask for through a [`Host`].
-use super::def::{Definition, End, Role, minute_of_day};
-use super::run::{BusKind, CopyRun, Effect, Event, Report, Run, RunState, Turn, TurnState};
+use super::def::{Definition, End, Role, minute_of_day, slug as slug_of};
+use super::prompt::writes_results;
+use super::run::{BusKind, CopyRun, Effect, Event, Phase, Report, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
+use super::tools::written_report;
 use chrono::{Days, Local, TimeZone};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -38,6 +40,10 @@ pub trait Host: Send + Sync + 'static {
     fn drop_empty_copy(&self, run: &Run, copy: &str);
     fn notify(&self, title: &str, body: &str);
     fn changed(&self, run: &Run);
+    /// What the session wrote in the turn that has ended, once: the next call finds nothing.
+    fn answer(&self, slug: &str) -> Option<String>;
+    /// A session wrote or corrected a workflow: its card goes to the owner.
+    fn drafted(&self, card: &FlowView);
 }
 
 struct Slot {
@@ -204,18 +210,71 @@ impl Flows {
         Ok(())
     }
 
+    /// The project a session works on. One of a run sits in a copy of it.
+    pub fn project_of(&self, slug: &str, folder: &Path) -> PathBuf {
+        let of_run = lock(&self.slots).iter().rev().find(|s| s.run.role_of(slug).is_some()).map(|s| s.run.project.clone().into());
+        of_run.unwrap_or_else(|| folder.into())
+    }
+
+    /// Writes a workflow down and shows its card; true when the workflow is running now.
+    pub fn draft(&self, slug: &str, folder: &Path, def: &Definition) -> Result<(FlowView, bool), String> {
+        let project = self.project_of(slug, folder);
+        let foreign = self.store.load(&project, &def.id).is_ok() && self.store.author(&project, &def.id).as_deref() != Some(slug);
+        let mut card = self.store.save_draft(&project, def, slug)?;
+        self.host.drafted(&card);
+        if foreign {
+            card.warnings.push(tr!(
+                format!("Zastąpiono workflow „{}”, ułożony w innej sesji. Jeśli to miał być osobny workflow, wyślij go z innym id i przywróć tamten.", def.id),
+                format!("This replaced the workflow \"{}\", made in another session. If it was meant to be a separate one, send it with another id and restore that one.", def.id)
+            ));
+        }
+        let runs = lock(&self.slots).iter().any(|s| s.run.active() && s.run.flow_id == card.id && s.run.project == card.project);
+        Ok((card, runs))
+    }
+
+    /// Results that sessions without Desk's tools wrote at the end of their answer.
+    fn read_answers(&self, run: &str, turns: &BTreeMap<String, Turn>) {
+        let idle = |slug: &String| turns.get(slug).is_some_and(|t| t.state == TurnState::Idle);
+        let waiting: Vec<String> = lock(&self.slots)
+            .iter()
+            .filter(|s| s.run.id == run)
+            .flat_map(|s| s.run.roles.iter().filter(|(id, r)| r.phase == Phase::Working && s.run.def.role(id).is_some_and(writes_results)))
+            .filter_map(|(_, r)| r.slug.clone().filter(idle))
+            .collect();
+        for slug in waiting {
+            // What does not fit is not an answer: the session gets a reminder, as for none at all.
+            if let Some(report) = self.host.answer(&slug).as_deref().and_then(written_report)
+                && let Err(e) = self.report(&slug, report)
+            {
+                eprintln!("workflow {run}: the written result of {slug} was not taken: {e}");
+            }
+        }
+    }
+
     /// What a session handed in through `workflow_report`; the answer is for that session.
     pub fn report(&self, slug: &str, report: Report) -> Result<String, String> {
         let found = lock(&self.slots).iter().filter(|s| s.run.active()).find_map(|s| Some((s.run.id.clone(), s.run.role_of(slug)?.to_string())));
         let (run, role) = found.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
-        let asks = report.question.is_some();
-        self.event(&run, Event::Reported { role, report })?;
-        Ok(if asks {
-            tr!("Pytanie zapisane. Zakończ turę, sprawa wróci razem z odpowiedzią.", "The question is written down. End your turn, the case comes back with the answer.")
-        } else {
-            tr!("Wynik przyjęty. Zakończ turę.", "The result is in. End your turn.")
+        let (asks, result) = (report.question.is_some(), slug_of(&report.result));
+        self.event(&run, Event::Reported { role: role.clone(), report })?;
+        if asks {
+            return Ok(tr!("Pytanie zapisane. Zakończ turę, sprawa wróci razem z odpowiedzią.", "The question is written down. End your turn, the case comes back with the answer.").into());
         }
-        .into())
+        let mut next: Vec<String> = Vec::new();
+        if let Some(s) = lock(&self.slots).iter().find(|s| s.run.id == run) {
+            for l in s.run.def.links.iter().filter(|l| l.from == role && l.on == result) {
+                let name = format!("„{}”", s.run.role_name(&l.to));
+                if !next.contains(&name) {
+                    next.push(name);
+                }
+            }
+        }
+        Ok(if next.is_empty() {
+            tr!("Wynik przyjęty. Zakończ turę.", "The result is in. End your turn.").into()
+        } else {
+            let next = next.join(", ");
+            tr!(format!("Przekazane do {next}. Zakończ turę."), format!("Handed over to {next}. End your turn."))
+        })
     }
 
     /// Looks at the sessions of every run and does what follows from it.
@@ -225,6 +284,7 @@ impl Flows {
         let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), slugs(&s.run))).collect();
         for (run, slugs) in active {
             let turns = self.host.turns(&slugs);
+            self.read_answers(&run, &turns);
             let _ = self.event(&run, Event::Tick(turns));
             self.do_queued();
         }
@@ -370,39 +430,45 @@ fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
     hours.into_iter().chain(hour).min()
 }
 
+/// A Desk without sessions, shared by the tests of the runner and of the tools.
 #[cfg(test)]
-mod tests {
+pub(super) mod fake {
     use super::*;
     use crate::flow::def::parse;
     use crate::flow::run::{Ask, ReportItem};
-    use chrono::Timelike;
     use serde_json::{Value, json};
 
     #[derive(Default)]
-    struct Fake {
-        now: Mutex<i64>,
-        locked: Mutex<bool>,
+    pub struct Fake {
+        pub now: Mutex<i64>,
+        pub locked: Mutex<bool>,
         /// The owner locks Desk while a session is being opened.
-        locks_itself: Mutex<bool>,
+        pub locks_itself: Mutex<bool>,
         /// Locked between the runner's look and the act itself.
-        refuses: Mutex<bool>,
-        turns: Mutex<BTreeMap<String, Turn>>,
-        sent: Mutex<Vec<(String, String)>>,
-        done: Mutex<Vec<String>>,
-        changes: Mutex<u32>,
+        pub refuses: Mutex<bool>,
+        pub turns: Mutex<BTreeMap<String, Turn>>,
+        pub sent: Mutex<Vec<(String, String)>>,
+        pub done: Mutex<Vec<String>>,
+        pub changes: Mutex<u32>,
+        pub answers: Mutex<BTreeMap<String, String>>,
     }
 
     impl Fake {
-        fn turn(&self, slug: &str, state: TurnState) {
+        pub fn turn(&self, slug: &str, state: TurnState) {
             let mut t = self.turns.lock().unwrap();
             let mark = t.get(slug).map_or(0, |t| t.mark) + 1;
             t.insert(slug.into(), Turn { state, mark });
         }
-        fn log(&self, text: impl Into<String>) {
+        pub fn log(&self, text: impl Into<String>) {
             self.done.lock().unwrap().push(text.into());
         }
-        fn count(&self, what: &str) -> usize {
+        pub fn count(&self, what: &str) -> usize {
             self.done.lock().unwrap().iter().filter(|d| d.starts_with(what)).count()
+        }
+        /// The session ends its turn with this answer.
+        pub fn says(&self, slug: &str, text: &str) {
+            self.answers.lock().unwrap().insert(slug.into(), text.into());
+            self.turn(slug, TurnState::Idle);
         }
     }
 
@@ -455,16 +521,22 @@ mod tests {
         fn changed(&self, _: &Run) {
             *self.changes.lock().unwrap() += 1;
         }
+        fn answer(&self, slug: &str) -> Option<String> {
+            self.answers.lock().unwrap().remove(slug)
+        }
+        fn drafted(&self, card: &FlowView) {
+            self.log(format!("card {} {}", card.id, card.author.as_deref().unwrap_or("?")));
+        }
     }
 
-    struct Desk {
-        host: Arc<Fake>,
-        flows: Arc<Flows>,
-        project: PathBuf,
-        dir: tempfile::TempDir,
+    pub struct Desk {
+        pub host: Arc<Fake>,
+        pub flows: Arc<Flows>,
+        pub project: PathBuf,
+        pub dir: tempfile::TempDir,
     }
 
-    fn sample() -> Value {
+    pub fn sample() -> Value {
         json!({
             "name": "Nocne błędy",
             "roles": [
@@ -476,7 +548,7 @@ mod tests {
     }
 
     impl Desk {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             let project = dir.path().join("sklep");
             std::fs::create_dir(&project).unwrap();
@@ -488,11 +560,11 @@ mod tests {
             Self { host, flows, project, dir }
         }
 
-        fn draft(&self, v: &Value) -> String {
+        pub fn draft(&self, v: &Value) -> String {
             self.flows.store.save_draft(&self.project, &parse(v).unwrap(), "claude-1").unwrap().hash
         }
 
-        fn started(v: &Value) -> (Self, String) {
+        pub fn started(v: &Value) -> (Self, String) {
             let d = Self::new();
             let hash = d.draft(v);
             let run = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
@@ -500,19 +572,19 @@ mod tests {
             (d, run)
         }
 
-        fn ticks(&self, n: usize) {
+        pub fn ticks(&self, n: usize) {
             for _ in 0..n {
                 *self.host.now.lock().unwrap() += 2000;
                 self.flows.tick();
             }
         }
 
-        fn run(&self, id: &str) -> Run {
+        pub fn run(&self, id: &str) -> Run {
             self.flows.runs().into_iter().find(|r| r.id == id).unwrap()
         }
 
         /// The session that works right now hands this in and ends its turn.
-        fn hand_in(&self, id: &str, role: &str, items: Option<&[&str]>, question: Option<&str>) {
+        pub fn hand_in(&self, id: &str, role: &str, items: Option<&[&str]>, question: Option<&str>) {
             let slug = self.run(id).roles[role].slug.clone().unwrap();
             let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), detail: String::new() }).collect());
             let question = question.map(|t| Ask { text: t.into(), options: vec![] });
@@ -521,6 +593,15 @@ mod tests {
             self.ticks(4);
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::*;
+    use super::*;
+    use crate::flow::def::parse;
+    use chrono::Timelike;
+    use serde_json::{Value, json};
 
     #[test]
     fn a_full_run_on_a_fake_host_ends_by_itself() {

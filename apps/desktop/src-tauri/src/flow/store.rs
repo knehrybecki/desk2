@@ -86,6 +86,12 @@ impl Store {
         read(&file(project, id)?, id)
     }
 
+    /// The id and the name of every workflow of one project.
+    pub fn of_project(&self, project: &Path) -> Vec<(String, String)> {
+        let name = |id: &str| self.load(project, id).map(|d| d.name);
+        ids_in(project).into_iter().map(|id| (id.clone(), name(&id).unwrap_or(id))).collect()
+    }
+
     /// The session that wrote this workflow.
     pub fn author(&self, project: &Path, id: &str) -> Option<String> {
         self.cards().into_iter().find(|c| c.project == project && c.id == id).map(|c| c.author)

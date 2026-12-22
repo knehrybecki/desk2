@@ -91,6 +91,9 @@ pub const CHAT_TOOLS: &[&str] = &[
     "persistent_team",
     "local_worker",
 ];
+/// Custom workflows of the calling session's project. They only write a definition
+/// down or hand work in, so nobody is asked and no limit applies.
+pub const FLOW_TOOLS: &[&str] = &["workflow_guide", "workflow_draft", "workflow_report"];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
     "ask_web_chat",
@@ -421,6 +424,10 @@ pub trait McpHost: Send + Sync + 'static {
     fn chat_tool(&self, _chat_id: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Chat tools are not available".into())
     }
+    /// A workflow tool, called by the session `slug` from its own folder `project`.
+    fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
+        Err("Workflow tools are not available".into())
+    }
     fn on_approvals_changed(&self, _pending: Vec<PendingApproval>) {}
     fn on_action_logged(&self, _entry: ActionLogEntry) {}
 }
@@ -730,12 +737,12 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if !READ_TOOLS.contains(&tool) && !WRITE_TOOLS.contains(&tool) && !CHAT_TOOLS.contains(&tool) {
+    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS].iter().any(|known| known.contains(&tool)) {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
     }
-    if WRITE_TOOLS.contains(&tool) || CHAT_TOOLS.contains(&tool) {
+    if !READ_TOOLS.contains(&tool) {
         if !args.is_object() {
             return Err("tool arguments must be a JSON object".into());
         }
@@ -859,7 +866,16 @@ fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Resul
     Ok(json!({ "mcpServers": claude_import::try_to_gemini_json(&specs)? }))
 }
 
-/// Full MCP tool list with JSON Schemas (returned by `tools/list`).
+/// What `tools/list` answers to a session: everything, with the workflow tools.
+fn session_tools(include_chat: bool) -> Value {
+    let mut tools = tool_definitions(include_chat);
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(crate::flow::tools::definitions());
+    }
+    tools
+}
+
+/// The tools with JSON Schemas that the voice assistant and the guard know too.
 pub fn tool_definitions(include_chat: bool) -> Value {
     let mut tools = json!([
         {
@@ -913,7 +929,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "list_workflows",
-            "description": "List saved multi-agent workflows and their run state (read-only, no approval needed).",
+            "description": "List saved tasks of the older kind (Zadania) and their run state (read-only, no approval needed). Custom workflows: see workflow_guide.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},
@@ -1022,7 +1038,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "run_workflow",
-            "description": "Start a saved multi-agent workflow by id (requires owner approval).",
+            "description": "Start a saved task of the older kind (Zadania) by id (requires owner approval). Not for custom workflows: those the owner starts on their card.",
             "inputSchema": {
                 "type": "object",
                 "required": ["id"],
@@ -2102,6 +2118,9 @@ impl McpEngine {
             return self.call_chat_tool(session, tool, args);
         }
         if session.computer_only && tool != "computer_control" { return Err("This session only provides computer control".into()); }
+        if FLOW_TOOLS.contains(&tool) {
+            return self.call_flow_tool(session, tool, args);
+        }
 
         if tool == "computer_control" {
             self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
@@ -2258,6 +2277,18 @@ impl McpEngine {
                 Err(err)
             }
         }
+    }
+
+    /// Works also while Desk is locked: a session may finish its case at night.
+    fn call_flow_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
+        let result = if session.project_path.is_empty() {
+            Err("Workflow tools need a session in a project.".to_string())
+        } else {
+            self.host.flow_tool(&session.slug, &session.project_path, tool, args)
+        };
+        let summary = result.as_ref().err().map_or("Workflow tool completed", String::as_str);
+        self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
+        result
     }
 
     fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
@@ -3475,7 +3506,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": if session.computer_only { json!([crate::computer::tool_definition()]) } else { tool_definitions(session.chat.is_some()) } }
+            "result": { "tools": if session.computer_only { json!([crate::computer::tool_definition()]) } else { session_tools(session.chat.is_some()) } }
         }),
         "tools/call" => {
             let tool = params
@@ -3496,7 +3527,10 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                 Ok(mut data) => {
                     // Send pixels as an MCP image, not an enormous JSON string to the model.
                     let image = if computer_tool { data.as_object_mut().and_then(|v| v.remove("image")).and_then(|v| v.as_str().map(str::to_owned)) } else { None };
-                    let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+                    let text = match data {
+                        Value::String(text) => text,
+                        data => serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into()),
+                    };
                     let mut content = vec![json!({"type":"text","text":text})];
                     if let Some(data) = image { content.push(json!({"type":"image","mimeType":"image/png","data":data})); }
                     json!({
@@ -3565,6 +3599,7 @@ mod tests {
         approval_signal: Mutex<Option<mpsc::Sender<()>>>,
         logged: Mutex<Vec<ActionLogEntry>>,
         chat_calls: Mutex<Vec<(String, String)>>,
+        flow_calls: Mutex<Vec<(String, String, String)>>,
         notifications: Mutex<Vec<(String, String)>>,
         opened: Mutex<Vec<OpenSessionRequest>>,
         worktrees: Mutex<Vec<(String, String, String)>>,
@@ -3662,6 +3697,7 @@ mod tests {
                 approval_signal: Mutex::new(None),
                 logged: Mutex::new(vec![]),
                 chat_calls: Mutex::new(vec![]),
+                flow_calls: Mutex::new(vec![]),
                 notifications: Mutex::new(vec![]),
                 opened: Mutex::new(vec![]),
                 worktrees: Mutex::new(vec![]),
@@ -3853,6 +3889,14 @@ mod tests {
             self.chat_calls.lock().unwrap().push((chat_id.into(), tool.into()));
             Ok(json!({"chat": chat_id}))
         }
+        fn flow_tool(&self, slug: &str, project: &str, tool: &str, _: &Value) -> Result<Value, String> {
+            self.flow_calls.lock().unwrap().push((slug.into(), project.into(), tool.into()));
+            match tool {
+                "workflow_guide" => Ok(json!("# Opis\n\"słowo\"")),
+                "workflow_report" => Err("Ta sesja nie ma teraz sprawy do oddania.".into()),
+                _ => Ok(json!({ "id": "nocne", "card": true })),
+            }
+        }
     }
 
     fn http_post(
@@ -4018,6 +4062,80 @@ mod tests {
         assert!(engine.check_session(&chat).is_ok());
         drop(lease);
         assert!(engine.authenticate(Some(&format!("Bearer {}", chat.token))).is_none());
+    }
+
+    /// They start nothing: the owner's click on the card does.
+    #[test]
+    fn workflow_tools_need_no_approval() {
+        let tmp = tempfile::tempdir().unwrap();
+        // One write a day, and an approval nobody gives: neither may stop a workflow at night.
+        let (engine, host, home) = setup_engine(tmp.path(), 1, Duration::from_millis(50));
+        let _listener = engine.bind_loopback().unwrap();
+        engine.register_session("tile", "claude", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = engine.inner.lock().unwrap().sessions["tile"].clone();
+        for _ in 0..3 {
+            assert_eq!(engine.call_tool_blocking(&tile, "workflow_draft", &json!({ "definition": {} })).unwrap()["card"], true);
+        }
+        assert!(host.approvals.lock().unwrap().is_empty());
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(engine.call_tool_blocking(&tile, "workflow_guide", &json!({})).is_ok());
+        assert!(engine.call_tool_blocking(&tile, "workflow_draft", &json!({ "definition": { "roles": [{ "permission_Mode": "yolo" }] } })).unwrap_err().contains("hard limit"));
+        let log = engine.action_log(10);
+        assert_eq!(log.iter().filter(|e| e.tool == "workflow_draft" && e.decision == ActionDecision::Automatic && e.ok).count(), 3);
+        assert_eq!(log.iter().filter(|e| e.decision == ActionDecision::Blocked && !e.ok).count(), 1);
+        // The limit for real writes is as it was.
+        assert!(!engine.call_tool_blocking(&tile, "notify_owner", &json!({ "title": "T", "body": "B" })).unwrap_err().contains("Daily write limit"));
+    }
+
+    #[test]
+    fn a_draft_uses_the_sessions_own_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let _listener = engine.bind_loopback().unwrap();
+        engine.register_session("tile", "claude", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = engine.inner.lock().unwrap().sessions["tile"].clone();
+        engine.call_tool_blocking(&tile, "workflow_draft", &json!({ "definition": {}, "project": "/cudzy", "slug": "inna" })).unwrap();
+        assert_eq!(*host.flow_calls.lock().unwrap(), [("tile".into(), "/fixture".into(), "workflow_draft".into())]);
+    }
+
+    #[test]
+    fn a_report_from_a_session_outside_a_run_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let _listener = engine.bind_loopback().unwrap();
+        engine.register_session("tile", "claude", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = engine.inner.lock().unwrap().sessions["tile"].clone();
+        let e = engine.call_tool_blocking(&tile, "workflow_report", &json!({ "result": "ok", "summary": "x" })).unwrap_err();
+        assert!(e.contains("nie ma teraz sprawy"), "{e}");
+        assert!(engine.action_log(1)[0].tool == "workflow_report" && !engine.action_log(1)[0].ok);
+        // The voice assistant and the guard of the server have no session to write from.
+        assert!(engine.call_from_voice("workflow_draft", &json!({ "definition": {} })).is_err());
+        assert_eq!(host.flow_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn workflow_tools_are_listed_for_terminal_and_chat_sessions() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let tile = engine.register_session("tile", "codex", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = tile.env.iter().find(|(k, _)| *k == "DESK_MCP_TOKEN").unwrap().1.clone();
+        let (chat, _lease) = chat_session(&engine, &home, "loose", crate::chat::Permission::Ask);
+        for token in [&tile, &chat.token] {
+            let auth = format!("Bearer {token}");
+            let (_, body) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#);
+            let listed: Value = serde_json::from_str(&body).unwrap();
+            let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+            assert!(FLOW_TOOLS.iter().all(|t| names.contains(t)), "{names:?}");
+        }
+        // Text is given as it is, not as a JSON string with every line escaped.
+        assert_eq!(tool_text(&rpc_call(port, &tile, 2, "workflow_guide", json!({}))), "# Opis\n\"słowo\"");
+        server.abort();
+        // The voice assistant and the guard choose from the tools they know.
+        assert!(!tool_definitions(true).to_string().contains("workflow_draft"));
     }
 
     #[test]

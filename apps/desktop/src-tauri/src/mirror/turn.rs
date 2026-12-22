@@ -86,12 +86,14 @@ struct Log {
     partial: String,
     stamp: Option<(u64, Option<SystemTime>)>,
     running: bool,
+    /// What the agent has written since the last message to it.
+    answer: String,
 }
 
 impl Log {
     fn new(file: files::Transcript) -> Self {
         let stream = stream::Stream::new(file.id.clone());
-        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false }
+        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, answer: String::new() }
     }
 
     fn read(&mut self, agent: &str) {
@@ -113,6 +115,13 @@ impl Log {
             match e {
                 ChatEvent::TurnStart => self.running = true,
                 ChatEvent::TurnEnd { .. } => self.running = false,
+                ChatEvent::UserMessage { .. } => self.answer.clear(),
+                ChatEvent::TextDelta { text } => {
+                    if !self.answer.is_empty() {
+                        self.answer.push_str("\n\n");
+                    }
+                    self.answer.push_str(&text);
+                }
                 _ => {}
             }
         }
@@ -161,6 +170,13 @@ impl Watch {
     /// before their first input field; the same words later are just text on the screen.
     pub fn asks_trust(&self) -> bool {
         self.asks_trust
+    }
+
+    /// What the agent wrote in the turn that has ended, once. Only from a conversation
+    /// file, so never for Claude, whose turns are known from its hooks.
+    pub fn take_answer(&mut self) -> Option<String> {
+        let log = self.log.as_mut().filter(|l| !l.running)?;
+        Some(std::mem::take(&mut log.answer)).filter(|a| !a.is_empty())
     }
 
     pub fn poll(&mut self, tmux: &Tmux, home: &Path, state_dir: &Path, now_ms: i64) -> Turn {
@@ -493,8 +509,19 @@ mod tests {
             json!({"step_index":1,"type":"PLANNER_RESPONSE","content":"Czytam","tool_calls":[{"name":"view_file","args":{}}]}),
         ]);
         assert_eq!(e.titled(&agy_idle()), TurnState::Working);
+        assert_eq!(e.w.take_answer(), None, "the turn goes on");
         write(&file, &[json!({"step_index":2,"type":"VIEW_FILE","content":"…"}), json!({"step_index":3,"type":"PLANNER_RESPONSE","content":"W porządku"})]);
         assert_eq!(e.titled(&agy_idle()), TurnState::Idle);
+        assert!(e.w.take_answer().unwrap().ends_with("W porządku"));
+        assert_eq!(e.w.take_answer(), None, "once");
+        // The next turn starts with nothing from the one before it.
+        write(&file, &[
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","content":"Dopisek"}),
+            json!({"step_index":5,"type":"USER_INPUT","content":"Dalej"}),
+            json!({"step_index":6,"type":"PLANNER_RESPONSE","content":"Zrobione"}),
+        ]);
+        e.titled(&agy_idle());
+        assert_eq!(e.w.take_answer().as_deref(), Some("Zrobione"));
     }
 
     #[test]
