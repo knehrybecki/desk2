@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-title"
+description = "Enables the chat_title command without any pre-configured scope."
+commands.allow = ["chat_title"]
+
+[[permission]]
+identifier = "deny-chat-title"
+description = "Denies the chat_title command without any pre-configured scope."
+commands.deny = ["chat_title"]

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- A conversation is named by AI from its first message, on the same account. Until the title is ready, and when it cannot be written, the beginning of the message is shown as before.
+
 ### Fixed
 - A new session opened with one click or Cmd+D starts with the model, effort and Claude profile picked last. Before, it did not remember them and always took the Claude account that was not the default.
 - A project removed from the list can be found again in the palette (Cmd+P) by its name; opening it, or adding its folder in Settings, puts it back on the list.

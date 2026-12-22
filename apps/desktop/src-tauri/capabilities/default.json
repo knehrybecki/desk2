@@ -204,6 +204,7 @@
     "allow-pasted-paths",
     "allow-chat-interrupt",
     "allow-chat-adjust",
+    "allow-chat-title",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",
     "allow-chat-close",

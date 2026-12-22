@@ -72,6 +72,8 @@ export interface ChatBackend {
   answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
   /** Changes a working agent at once. False: this change needs a new process. */
   adjust?(chatId: string, change: { model?: string; effort?: string; perm?: ChatPermission }): Promise<boolean>;
+  /** Names a conversation by its first message; null: keep the beginning of the message. */
+  title?(agent: string, account: string | undefined, message: string): Promise<string | null>;
   close(chatId: string): Promise<void>;
 }
 
@@ -945,9 +947,23 @@ export class ChatStore {
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
+    const draft = t.meta.title ? "" : titleOf(text);
     this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);
+    // Only now is the agent known when Auto chose it.
+    if (draft) void this.nameByAi(id, draft, text);
+  }
+
+  /** Replaces the beginning of the first message with a real title, unless the name changed in the meantime. */
+  private async nameByAi(id: string, draft: string, text: string) {
+    const meta = this.threads.get(id)?.meta;
+    if (!meta || !this.backend.title || meta.title !== draft) return;
+    const m = threadModel(meta);
+    const agent = meta.selectedModel?.program === "agy" ? "agy" : m.agent;
+    const title = await this.backend.title(agent, meta.account ?? meta.autoDecision?.accountId, text).catch(() => null);
+    const now = this.threads.get(id)?.meta;
+    if (title && now?.title === draft && now.createdAt === meta.createdAt) this.rename(id, title);
   }
 
   private async dispatchTurn(

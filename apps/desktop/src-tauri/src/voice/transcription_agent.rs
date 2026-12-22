@@ -104,6 +104,14 @@ impl SummaryAgent {
         Some((program, args))
     }
 
+    fn quick_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &["--model", "haiku"],
+            Self::Codex => &["-c", "model_reasoning_effort='low'"],
+            Self::Local | Self::Antigravity => &[],
+        }
+    }
+
     fn input(self, prompt: String) -> String {
         if self == Self::Antigravity {
             let event = json!({ "event": "user", "message": { "content": prompt } });
@@ -151,24 +159,35 @@ pub fn run_cli_readonly(
     agent: SummaryAgent,
     prompt: String,
 ) -> Result<String, String> {
-    run_cli(support, agent, prompt, crate::agents::which)
+    run_cli(support, agent, None, &[], TIMEOUT, prompt, crate::agents::which)
+}
+
+/// One short answer from a small, quick model on the account of the conversation. No tools and no project.
+pub fn run_cli_short(support: &Path, agent: SummaryAgent, account: Option<&str>, prompt: String) -> Result<String, String> {
+    run_cli(support, agent, account, agent.quick_flags(), Duration::from_secs(45), prompt, crate::agents::which)
 }
 
 fn run_cli(
     support: &Path,
     agent: SummaryAgent,
+    account: Option<&str>,
+    extra: &[&str],
+    timeout: Duration,
     prompt: String,
     find_bin: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<String, String> {
-    let (program, args) = agent
+    let (program, mut args) = agent
         .cli()
         .ok_or("Podsumowanie lokalne nie wymaga agenta.")?;
+    // Codex reads the prompt after its last argument, "-".
+    let end = args.len() - usize::from(args.last().is_some_and(|arg| arg == "-"));
+    args.splice(end..end, extra.iter().map(|arg| arg.to_string()));
     let bin = find_bin(program)
         .and_then(|bin| std::path::absolute(bin).ok())
         .ok_or_else(|| format!("Nie znaleziono programu agenta: {program}"))?;
     let (bin, args) = resolve_npm_shim(&bin, &args, find_bin);
     let workspace = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let env = crate::accounts::env_for(support, &crate::env::home(), agent.id(), None)?;
+    let env = crate::accounts::env_for(support, &crate::env::home(), agent.id(), account)?;
     let mut cmd = Command::new(bin);
     // Keep transcript text out of argv and out of any project workspace.
     cmd.args(args).current_dir(workspace.path()).envs(env);
@@ -180,7 +199,7 @@ fn run_cli(
         program,
         cmd,
         Some(agent.input(prompt)),
-        TIMEOUT,
+        timeout,
         MAX_OUTPUT_BYTES,
     )? {
         CommandOutput::Ok {
@@ -311,6 +330,9 @@ printf '%s\n' 'debug output' >&2
             let reply = run_cli(
                 support.path(),
                 agent,
+                None,
+                agent.quick_flags(),
+                TIMEOUT,
                 "transcript-marker".into(),
                 |program| {
                     assert_eq!(program, executable);
