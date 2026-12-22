@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, findProps, flush, type Runtime } from './testing/hookRuntime';
 
 const env = vi.hoisted(() => ({
-  app: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
+  app: {
+    currentState: 'active', runs: new Set<(s: string) => void>(),
+    addEventListener: (_: string, run: (s: string) => void) => { env.app.runs.add(run); return { remove: () => { env.app.runs.delete(run); } }; },
+    go: (state: string) => { env.app.currentState = state; for (const run of [...env.app.runs]) run(state); },
+  },
+  permission: 'granted' as 'granted' | 'ask' | 'blocked',
+  settingsOpened: 0,
   store: new Map<string, string>(),
   failSubstr: null as string | null,
   botNotifs: [] as Array<[string, string]>,
@@ -13,6 +19,7 @@ const env = vi.hoisted(() => ({
   clipboard: '',
   known: true,
 }));
+vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
@@ -23,7 +30,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: (...a: unknown[]) => env.alerts.push(a) },
   BackHandler: { addEventListener: (_: string, cb: () => boolean) => { env.back = cb; return { remove: () => {} }; } },
   AppState: env.app,
-  Linking: { getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
+  Linking: { openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
 }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
@@ -49,7 +56,8 @@ vi.mock('./approvalNotificationService', () => ({
   readApplePushToken: async () => null,
   presentApprovalNotification: async () => {},
   presentBotReplyNotification: async (id: string, title: string) => { env.botNotifs.push([id, title]); },
-  requestApprovalNotificationPermission: async () => true,
+  notificationPermission: async () => env.permission,
+  requestApprovalNotificationPermission: async () => env.permission !== 'blocked',
   authenticateForApprovalAction: async () => env.known,
 }));
 // Strings come back as their own key, so a test can look for `approvalDetailsMissing`.
@@ -72,7 +80,7 @@ vi.mock('./desk/FileScreens', () => names('FilesScreen'));
 vi.mock('./desk/ListScreens', () => names('HomeScreen', 'BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/MoreScreens', () => names('NotificationsScreen', 'SettingsScreen'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'ChangesScreen', 'TerminalScreen', 'Composer'));
-vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet','TextSheet', 'UnlockSheet'));
+vi.mock('./desk/Sheets', () => names('AskSheet', 'BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet','TextSheet', 'UnlockSheet'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormScreen'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
@@ -86,6 +94,7 @@ const ask = (more = {}) => ({ id: askId, slug, message: 'Write', tool: 'Write', 
 
 interface World {
   asks: any[] | 'forbidden';
+  answer: unknown;
   replies: (ack: string | null) => any[];
   sessions: any[];
   computer: any;
@@ -99,7 +108,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
   const { DeskMobileShell } = await import('../App');
   const { IrohTransport } = await import('./irohTransport');
   const world: World = {
-    asks: [], replies: () => [], sessions: [session(slug)], on: {}, down: false,
+    asks: [], answer: { type: 'answered' }, replies: () => [], sessions: [session(slug)], on: {}, down: false,
     computer: { name: 'Mac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: true, network: [{ mac: 'aa', ip: '192.168.1.5', broadcast: '192.168.1.255' }], rights },
     ...change,
   };
@@ -128,7 +137,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
         botReplies: () => ({ type: 'botReplies', replies: world.replies(r.ack ?? null) }),
         readLines: () => ({ type: 'lines', slug: r.slug, text: 'preview' }),
         sendText: () => ({ type: 'sent' }),
-        answerPermission: () => ({ type: 'answered' }),
+        answerPermission: () => world.answer,
         keepRights: () => { world.computer = { ...world.computer, rights: r.rights }; return { type: 'done', data: {} }; },
         callStart: () => ({ type: 'callStarted', callId: 'text-call', greeting: null }),
         callSay: () => ({ type: 'callReply', text: 'Real answer' }),
@@ -156,6 +165,8 @@ const answers = (requests: any[]) => requests.filter((r) => r.type === 'answerPe
 beforeEach(() => {
   vi.useFakeTimers();
   env.app.currentState = 'active';
+  env.permission = 'granted';
+  env.settingsOpened = 0;
   env.store.clear();
   env.failSubstr = null;
   env.botNotifs.length = 0;
@@ -198,6 +209,38 @@ describe('what waits for the user', () => {
     expect(env.botNotifs).toEqual([['run-1', 'One: botRunDone'], ['run-2', 'Two: botRunFailed'], ['run-3', 'Three: botRunDone']]);
     await pass(5000);
     expect(requests.filter((r) => r.type === 'botReplies').map((r) => r.ack)).toEqual([null, null, 'run-1', 'run-3']);
+  });
+
+  it('the switch follows the permission in the settings of the phone, there and back', async () => {
+    const { get, settle } = await shell();
+    get('Tabs').onMore();
+    get('ListSheet').items.find((i: any) => i.name === 'Settings').run();
+    await settle();
+    expect(get('SettingsScreen').notices).toBe(true);
+    const away = async (change: () => void = () => {}) => {
+      env.app.go('background');
+      await settle();
+      change();
+      env.app.go('active');
+      await settle();
+    };
+    await away(() => { env.permission = 'blocked'; });
+    expect(get('SettingsScreen').notices).toBe(false);
+    expect(env.alerts, 'the user did it, so no question').toHaveLength(0);
+    expect(env.store.get('desk2.notices'), 'the choice in the app stays').toBe('on');
+    // Switched on in the app while the phone blocks them: the way leads through the settings.
+    get('SettingsScreen').onNotices();
+    await settle();
+    env.alerts[0][2][1].onPress();
+    await settle();
+    expect(env.settingsOpened).toBe(1);
+    await away(() => { env.permission = 'granted'; });
+    expect(get('SettingsScreen').notices).toBe(true);
+    // Off by choice stays off, whatever the phone allows.
+    get('SettingsScreen').onNotices();
+    await settle();
+    await away();
+    expect(get('SettingsScreen').notices).toBe(false);
   });
 
   it('M08 the list works without the right to approve and shows the question once it is given', async () => {
@@ -277,6 +320,58 @@ describe('what waits for the user', () => {
     }
     expect(answers(requests)).toEqual([]);
     expect(get('ChatScreen').ask.id).toBe(askId);
+  });
+
+  it('M09f a question of Desk from a chat waits on the first screen, is answered once and goes when the computer answers', async () => {
+    const desk = (id: string) => ask({ id, slug: 'talk:7', tool: 'desk.add_plan_item', input: 'title: Ship it', agent: 'codex', ts: nowSec() - 900, expiresAt: nowSec() + 900 });
+    const { get, requests, settle, pass, world } = await shell({ asks: [desk('mcp-1')] });
+    expect(get('HomeScreen').asks).toMatchObject([{ id: 'mcp-1', agent: 'codex', line: 'desk.add_plan_item · title: Ship it' }]);
+    expect(get('Tabs').waiting).toBe(1);
+    env.onDecision!({ type: 'open', requestId: 'mcp-1', reason: 'tap' }, {});
+    await settle();
+    // Asked 15 minutes ago, and still good: the computer says until when.
+    expect(get('AskSheet')).toMatchObject({ agent: 'codex', ask: { block: null, view: { full: 'desk.add_plan_item\ntitle: Ship it' } } });
+    const allow = get('AskSheet').onAnswer;
+    world.asks = [];
+    allow(true);
+    allow(true);
+    await settle();
+    expect(answers(requests)).toEqual([{ type: 'answerPermission', id: 'mcp-1', allow: true }]);
+    expect([get('AskSheet'), get('Tabs').waiting]).toEqual([undefined, 0]);
+
+    // Rejected here a moment after the computer answered: no error, the card goes.
+    world.asks = [desk('mcp-2')];
+    world.answer = refuse('stale');
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-2');
+    await settle();
+    world.asks = [];
+    get('AskSheet').onAnswer(false);
+    await settle();
+    expect([get('AskSheet'), get('Toast').message]).toEqual([undefined, 'approvalStale']);
+
+    // Answered on the computer while it is open here.
+    world.asks = [desk('mcp-3')];
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-3');
+    await settle();
+    expect(get('AskSheet').ask.id).toBe('mcp-3');
+    world.asks = [];
+    await pass(5000);
+    expect(get('AskSheet')).toBeUndefined();
+    // Lapsed: it cannot be allowed.
+    world.asks = [{ ...desk('mcp-4'), expiresAt: nowSec() - 1 }];
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-4');
+    await settle();
+    expect(get('AskSheet').ask.block).toBe('stale');
+    // The second question of a listed session is not hidden behind the first.
+    world.asks = [ask(), { ...desk('mcp-5'), slug }];
+    await pass(5000);
+    expect(get('HomeScreen').asks.map((a: any) => a.id)).toEqual(['mcp-5']);
+    env.onDecision!({ type: 'open', requestId: 'mcp-5', reason: 'tap' }, {});
+    await settle();
+    expect(get('AskSheet').ask.id).toBe('mcp-5');
   });
 
   it('points at the terminal when the agent waits for something that is not an approval', async () => {

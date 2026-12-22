@@ -9,15 +9,47 @@
 //! simulator with `xcrun simctl openurl booted '<code>'`. Stop it by killing the process.
 
 use base64::Engine;
+use desk_lib::accounts::AccountUsage;
+use desk_lib::automations::{Bot, BotSpec};
+use desk_lib::discovery::Project;
+use desk_lib::mcp::{BotPatch, McpEngine, McpHost, NO_SUCH_APPROVAL, OpenSessionRequest, WorkflowSummary};
 use desk_lib::phone::Action;
 use desk_lib::remote::{
     Bridge, Core, DeviceStore, PendingCall, PendingCalls, PermissionRequest, Remote, RemoteSession,
     StartedCall, now,
 };
+use desk_lib::review::PrCheck;
 use iroh::endpoint::presets;
 use iroh::{Endpoint, RelayMode, SecretKey};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// The real MCP server of Desk with nothing behind it but one empty project: `add_plan_item` waits
+/// for the phone. Its address and the token of a pretend agent are printed at the start.
+struct DemoHost(String);
+
+const NO: &str = "not in the demo";
+
+impl McpHost for DemoHost {
+    fn list_projects(&self) -> Vec<Project> {
+        vec![Project { path: self.0.clone(), name: "demo".into(), last_active_ms: 0, is_git: false, worktree_of: None, claude_sessions: 0 }]
+    }
+    fn is_known_project(&self, path: &str) -> bool { path == self.0 }
+    fn list_sessions(&self) -> Vec<RemoteSession> { vec![] }
+    fn list_bots(&self) -> Vec<Bot> { vec![] }
+    fn list_workflows(&self) -> Vec<WorkflowSummary> { vec![] }
+    fn account_limits(&self, _: &[String]) -> Vec<AccountUsage> { vec![] }
+    fn ci_status(&self, _: &str, _: Option<u64>) -> Result<Vec<PrCheck>, String> { Err(NO.into()) }
+    fn is_locked(&self) -> bool { false }
+    fn is_agent_installed(&self, _: &str) -> bool { false }
+    fn create_bot(&self, _: BotSpec) -> Result<Bot, String> { Err(NO.into()) }
+    fn update_bot(&self, _: &str, _: BotPatch) -> Result<Bot, String> { Err(NO.into()) }
+    fn run_workflow(&self, _: &str) -> Result<(), String> { Err(NO.into()) }
+    fn open_session(&self, _: OpenSessionRequest) -> Result<String, String> { Err(NO.into()) }
+    fn create_worktree(&self, _: &str, _: &str, _: &str) -> Result<PathBuf, String> { Err(NO.into()) }
+    fn notify_owner(&self, _: &str, _: &str, _: &str, _: &str) -> Result<(), String> { Err(NO.into()) }
+}
 
 /// A fake agent for voice calls: answers every sentence with an echo. A sentence
 /// containing "wolno" makes the first wait time out, like a long agent turn, and the
@@ -28,6 +60,13 @@ struct DemoBridge {
     next: AtomicU32,
     late: Mutex<Option<String>>,
     said: Mutex<Vec<String>>,
+    mcp: OnceLock<Arc<McpEngine>>,
+}
+
+impl DemoBridge {
+    fn approvals(&self) -> Vec<PermissionRequest> {
+        self.mcp.get().map(|m| m.pending_as_remote_permissions()).unwrap_or_default()
+    }
 }
 
 fn demo_agents() -> serde_json::Value {
@@ -214,6 +253,8 @@ impl Bridge for DemoBridge {
     }
 
     fn sessions(&self) -> Vec<RemoteSession> {
+        // DEMO_STATE=<file>: the state of the first session, to make an agent finish on demand.
+        let first = std::env::var("DEMO_STATE").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or("working".into());
         let s = |slug: &str, path: &str, agent: &str, state: &str| RemoteSession {
             slug: slug.into(),
             path: path.into(),
@@ -224,7 +265,7 @@ impl Bridge for DemoBridge {
             last_active_ts: None,
         };
         vec![
-            s("desk-iroh-1", "/Users/dev/projects/desk_2.0", "claude", "working"),
+            s("desk-iroh-1", "/Users/dev/projects/desk_2.0", "claude", first.trim()),
             s("shop-api-2", "/Users/dev/projects/shop-api", "codex", "waiting"),
             s("docs-3", "/Users/dev/projects/docs", "claude", "idle"),
         ]
@@ -236,7 +277,8 @@ impl Bridge for DemoBridge {
         Ok(())
     }
     fn permissions(&self) -> Vec<PermissionRequest> {
-        vec![PermissionRequest {
+        let mut all = self.approvals();
+        all.push(PermissionRequest {
             id: "shop-api-2".into(),
             slug: "shop-api-2".into(),
             message: Some("Bash\ncommand: pnpm test".into()),
@@ -244,10 +286,16 @@ impl Bridge for DemoBridge {
             input: Some("command: pnpm test".into()),
             input_truncated: false,
             ts: now(),
-        }]
+            agent: None,
+            expires_at: None,
+        });
+        all
     }
-    fn answer_permission(&self, _id: &str, _allow: bool) -> Result<(), String> {
-        Ok(())
+    fn answer_permission(&self, id: &str, allow: bool) -> Result<(), String> {
+        match self.mcp.get() {
+            Some(mcp) if id.starts_with("mcp-") => mcp.answer_approval(id, allow, "phone").map_err(|e| if e == NO_SUCH_APPROVAL { "stale".into() } else { e }),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -255,6 +303,18 @@ impl Bridge for DemoBridge {
 async fn main() {
     let dir = tempfile::tempdir().expect("temp dir");
     let bridge = Arc::new(DemoBridge::default());
+    {
+        let project = dir.path().canonicalize().unwrap().join("demo");
+        std::fs::create_dir(&project).unwrap();
+        let project = project.display().to_string();
+        let mcp = McpEngine::new(dir.path().join("mcp"), Arc::new(DemoHost(project.clone())), true, 100);
+        let (listener, _) = mcp.bind_loopback().expect("mcp");
+        tokio::spawn(mcp.clone().serve(listener));
+        // Its name is on no list, like a chat's.
+        let agent = mcp.register_tile_session_at_depth("elsewhere", "claude", &project, dir.path(), &[], &[], 0).expect("agent").expect("agent");
+        eprintln!("mcp {} {project}", agent.env.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ").replace("Bearer ", ""));
+        let _ = bridge.mcp.set(mcp);
+    }
     // DEMO_RING_AFTER_SECS=N: the "desktop" rings the phone after N seconds.
     if let Some(secs) = std::env::var("DEMO_RING_AFTER_SECS").ok().and_then(|v| v.parse::<u64>().ok()) {
         let b = bridge.clone();
@@ -273,9 +333,38 @@ async fn main() {
     }
     let core = Core::new(
         DeviceStore::load(&dir.path().join("devices.json")),
-        bridge,
+        bridge.clone(),
         Box::new(|d| eprintln!("devices: {}", d.len())),
     );
+    // What the app does every 5 s, and "send a test" whenever the file DEMO_TEST appears.
+    {
+        let core = core.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                // The time of the file, so that every new question is a new one and not a repeat.
+                let at = std::env::var("DEMO_STATE").ok().and_then(|p| std::fs::metadata(p).ok()?.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                let sessions: Vec<_> = bridge.sessions().into_iter().enumerate()
+                    .map(|(i, s)| (s.slug, s.state.unwrap_or_default(), if i == 0 { at } else { 0 })).collect();
+                let approvals: Vec<_> = bridge.approvals().into_iter().map(|p| (p.id, p.slug, p.ts)).collect();
+                core.push.observe(&sessions, &approvals, &[], now());
+                if std::env::var("DEMO_TEST").is_ok_and(|p| std::fs::remove_file(p).is_ok()) {
+                    let paired: Vec<_> = core.status().into_iter().map(|d| (d.device.node_id.clone(), d.device.paired_at, d.device.rights().into())).collect();
+                    struct Nowhere;
+                    impl desk_lib::remote_delivery::Sender for Nowhere {
+                        fn send(&self, _: &desk_lib::remote_delivery::Outbound) -> Result<(), String> {
+                            Err("DEMO".into())
+                        }
+                        fn apple(&self, _: &desk_lib::apns::Alert) -> Result<bool, desk_lib::apns::AlertError> {
+                            Err(desk_lib::apns::AlertError::NoKey)
+                        }
+                    }
+                    eprintln!("test: {:?}", core.push.test(&paired, 0, now(), std::time::Duration::from_secs(10), &Nowhere));
+                }
+            }
+        });
+    }
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(SecretKey::generate())
         .relay_mode(RelayMode::Disabled)
@@ -285,7 +374,9 @@ async fn main() {
         .bind()
         .await
         .expect("bind");
-    let addrs: Vec<String> = endpoint.addr().ip_addrs().map(|a| a.to_string()).collect();
+    // DEMO_HOST=10.0.2.2: where the Android emulator sees the loopback of this computer.
+    let host = std::env::var("DEMO_HOST").unwrap_or("127.0.0.1".into());
+    let addrs: Vec<String> = endpoint.addr().ip_addrs().map(|a| format!("{host}:{}", a.port())).collect();
     let (token, _) = core.issue_token(now());
     let remote = Remote::serve(endpoint, core.clone());
     // Reading session output needs per-device terminal access (a desktop setting);

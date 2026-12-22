@@ -1,7 +1,7 @@
 /** Calls, approvals and notifications. The texts of the screens are in `src/desk/words.ts`. */
 export const pl = {
   approvalDetailsMissing: 'Komputer nie podał, co zostanie uruchomione. Zatwierdź na komputerze.',
-  approvalTruncated: 'Treść jest za długa, żeby pokazać ją w całości. Zatwierdź na komputerze.',
+  approvalTruncated: 'Nie widać tu całej treści: jest za długa albo ukryto w niej klucz. Zatwierdź na komputerze.',
   approvalStale: 'Ta prośba jest nieaktualna. Sprawdź komputer, zanim zatwierdzisz.',
 
   callDecline: 'Odrzuć',

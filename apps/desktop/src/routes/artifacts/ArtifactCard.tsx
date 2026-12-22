@@ -1,0 +1,58 @@
+import { FileText, Image, LayoutTemplate } from "lucide-react";
+import type { ArtifactKind, ArtifactState } from "@desk2/protocol";
+import { useTr } from "@/dc/useTr";
+import { fill } from "@/routes/flow/flowModel";
+import { KIND_NAME, STATE_LOOK, openArtifact, useArtifacts } from "./artifactData";
+import { ArtifactThumb } from "./ArtifactFrame";
+
+export function KindIcon({ kind }: { kind: ArtifactKind }) {
+  const Icon = kind === "mockup" ? LayoutTemplate : kind === "document" ? FileText : Image;
+  return <Icon size={16} aria-hidden="true" />;
+}
+
+export function StateBadge({ state }: { state: ArtifactState }) {
+  const tr = useTr();
+  const [badge, dot, name] = STATE_LOOK[state];
+  return (
+    <span className={`badge ${badge}`}>
+      <span className={`dot ${dot}`} aria-hidden="true" />
+      {tr(name)}
+    </span>
+  );
+}
+
+/** An artifact saved in this conversation, as it is now; a click opens it. */
+export function ArtifactCard({ id }: { id: string }) {
+  const tr = useTr();
+  const { artifacts, ready, error } = useArtifacts();
+  const artifact = artifacts.find((a) => a.id === id);
+  if (!artifact) {
+    return (
+      <section className="art-card art-card--note surface muted" aria-busy={!ready && !error}>
+        <LayoutTemplate size={16} aria-hidden="true" />
+        <span>{error ? `${tr("Nie udało się wczytać artefaktu:")} ${error}` : ready ? tr("Tego artefaktu nie ma już w Desku.") : tr("Wczytuję artefakt…")}</span>
+      </section>
+    );
+  }
+  const { decision, state } = artifact;
+  const latest = artifact.versions[artifact.versions.length - 1];
+  return (
+    <button type="button" className="art-card surface" data-artifact={id} onClick={() => openArtifact(id)}>
+      <ArtifactThumb id={id} version={artifact.version} />
+      <span className="art-card-text">
+        <span className="row art-card-name">
+          <KindIcon kind={artifact.kind} />
+          <span className="section">{artifact.name}</span>
+        </span>
+        <span className="row wrap caption muted">
+          {state && <StateBadge state={state} />}
+          <span>
+            {tr(KIND_NAME[artifact.kind])}, {fill(tr("wersja {n}"), artifact.version)}
+          </span>
+        </span>
+        {(decision?.note || latest.note) && <span className="caption muted art-card-more">{decision?.note || latest.note}</span>}
+        <span className="art-card-open">{state === "review" ? tr("Obejrzyj i oceń") : tr("Otwórz")}</span>
+      </span>
+    </button>
+  );
+}

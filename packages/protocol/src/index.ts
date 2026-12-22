@@ -809,6 +809,57 @@ export const FLOW_RUN_EVENT = "flow://run";
 export const FLOW_DRAFT_EVENT = "flow://draft";
 export const FLOW_PLAN_EVENT = "flow://plan";
 
+// ── Desk 2.0: artifacts (apps/desktop/src-tauri/src/artifacts/) ─────────────
+
+export type ArtifactKind = "mockup" | "document" | "other";
+export type ArtifactFormat = "html" | "markdown" | "svg" | "png" | "jpeg" | "gif" | "webp";
+export type ArtifactVerdict = "accepted" | "changes";
+/** Mockups only; `review`: waits for the owner. */
+export type ArtifactState = "review" | ArtifactVerdict;
+
+export interface ArtifactDecision {
+  verdict: ArtifactVerdict;
+  note: string;
+  atMs: number;
+}
+
+export interface ArtifactVersion {
+  n: number;
+  atMs: number;
+  /** `agent` and `session` are empty when nobody knows who wrote the file. */
+  author: { agent: string; session: string; tile: string | null; via: "tool" | "file" | "owner" };
+  size: number;
+  sha: string;
+  /** What the author says is new. */
+  note: string;
+  restoredFrom: number | null;
+  /** Something that looked like a password or a key was covered. */
+  masked: boolean;
+  decision: ArtifactDecision | null;
+}
+
+export interface Artifact {
+  id: string;
+  name: string;
+  kind: ArtifactKind;
+  format: ArtifactFormat;
+  /** The main folder of the project; empty: a loose conversation. */
+  project: string;
+  projectName: string;
+  createdMs: number;
+  updatedMs: number;
+  /** The newest one. */
+  version: number;
+  state: ArtifactState | null;
+  decision: ArtifactDecision | null;
+  /** From the oldest; never empty. */
+  versions: ArtifactVersion[];
+}
+
+/** Payload of `artifact://changed`. `saved`: a new version, not a decision of the owner. */
+export type ArtifactEvent = Artifact & { saved: boolean };
+export const ARTIFACT_EVENT = "artifact://changed";
+
 // ── Desk 2.0: Bots & Automations (apps/desktop/src-tauri/src/automations.rs) ─
 
 export type BotPermissionMode = "read" | "ask" | "yolo";
@@ -1148,6 +1199,10 @@ export interface RemotePermissionRequest {
   /** `input` was shortened: the phone must not approve what it cannot show. */
   inputTruncated?: boolean;
   ts: number;
+  /** Who asks, when `slug` need not be a session of the list: an approval of Desk itself. */
+  agent?: string | null;
+  /** When the question lapses, unix s. Without it the phone counts from `ts`. */
+  expiresAt?: number | null;
 }
 
 /** A call the desktop is ringing, offered to the paired phone. */
@@ -1448,8 +1503,13 @@ export type RemoteRequest =
   | { type: "callEnd"; callId: string }
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
-  /** The address Apple gave the app on this iPhone; null when the phone wants no notifications. */
-  | { type: "pushToken"; token: string | null; language: "pl" | "en" };
+  /**
+   * The address Apple gave the app on this iPhone; null when the phone wants no notifications.
+   * `key` is the right to send to it through the server in `push-server/`; null when there is no server.
+   */
+  | { type: "pushToken"; token: string | null; language: "pl" | "en"; key?: string | null }
+  /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
+  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
 
 export type RemoteResponse =
   | { type: "paired" }
@@ -1902,6 +1962,8 @@ export interface McpPendingApproval {
   id: string;
   agent: string;
   sessionSlug: string;
+  /** The conversation as the phone lists it: a tile, `talk:…`, `bot:…`. */
+  conversation: string;
   tool: string;
   title: string;
   summary: string;

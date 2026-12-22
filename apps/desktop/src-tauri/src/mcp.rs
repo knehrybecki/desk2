@@ -54,14 +54,24 @@ pub const SERVER_NAME: &str = "desk";
 pub const MCP_PATH: &str = "/mcp";
 pub const DEFAULT_DAILY_LIMIT: u32 = crate::layout::DEFAULT_MCP_DAILY_LIMIT;
 pub const MAX_DAILY_LIMIT: u32 = 500;
-pub const APPROVAL_TIMEOUT_SECS: u64 = crate::hooks::PERMISSION_WAIT_SECS;
+/// How long an agent waits for the owner, who may only have the phone. An agent that gives up
+/// sooner closes its request, and the approval goes away with it.
+pub const APPROVAL_TIMEOUT_SECS: u64 = 30 * 60;
+/// In a voice call, and for the guardian, nobody can leave the wait: the owner is right here.
+const SPOKEN_APPROVAL_TIMEOUT: Duration = Duration::from_secs(55);
+/// Told to the agents that take it: a bit more than the wait, so the answer is always Desk's.
+const CLIENT_TIMEOUT_SECS: u64 = APPROVAL_TIMEOUT_SECS + 60;
 const MAX_LOG_ENTRIES: usize = 500;
 const MAX_PLAN_ITEMS: usize = 500;
 const MAX_SUMMARY_CHARS: usize = 400;
 /// A delegated task travels on the command line of the new session, which tmux caps.
 const MAX_TASK_CHARS: usize = 8000;
 const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
-const MAX_DETAIL_CHARS: usize = 1200;
+/// A phone may approve only what it shows whole, so a long task for a session has to fit.
+const MAX_DETAIL_CHARS: usize = 40_000;
+const MAX_PENDING_PER_SESSION: usize = 8;
+/// Far below the 512 blocking threads that answers from the phone need too.
+const MAX_PENDING: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -143,6 +153,22 @@ fn tile_of(session: &ActiveSession) -> Option<String> {
     }
 }
 
+/// The id of the conversation in the lists of the phone.
+fn conversation_of(session: &ActiveSession) -> String {
+    tile_of(session).unwrap_or_else(|| {
+        let id = session.chat.as_ref().map_or("", |chat| chat.id.as_str());
+        if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) { id.into() } else { format!("talk:{id}") }
+    })
+}
+
+thread_local! {
+    /// Set while this thread runs a call that came over HTTP; true once the agent has closed it.
+    static CALLER_LEFT: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+fn caller_left() -> bool {
+    CALLER_LEFT.with_borrow(|left| left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst)))
+}
+
 /// Claude only: the key of a Gemini conversation lies in a settings file that its other sessions read too.
 fn is_live_voice(session: &ActiveSession) -> bool {
     session.agent == "claude" && session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
@@ -178,6 +204,18 @@ impl Drop for ChatProcessSession {
 }
 
 pub const REGISTERED_AGENTS: &[&str] = &["claude", "codex", "gemini"];
+/// Takes a tool server for one terminal session, but Desk trusts it only with artifacts.
+const OPENCODE: &str = "opencode";
+
+/// Whether a terminal of this agent can save artifacts by a tool.
+pub(crate) fn has_artifact_tools(agent: &str) -> bool {
+    REGISTERED_AGENTS.contains(&agent) || agent == OPENCODE
+}
+
+/// Agents that Desk gives nothing but artifacts: OpenCode and every other agent over ACP.
+fn only_artifacts(session: &ActiveSession) -> bool {
+    !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
+}
 const VOICE_SESSION_SLUG: &str = "desk-voice";
 const VOICE_SESSION_AGENT: &str = "voice";
 
@@ -273,6 +311,10 @@ pub struct PendingApproval {
     pub id: String,
     pub agent: String,
     pub session_slug: String,
+    /// The conversation it comes from, as the phone and the list of conversations know it.
+    /// `session_slug` of a chat is only a random name of its process.
+    #[serde(default)]
+    pub conversation: String,
     pub tool: String,
     pub title: String,
     pub summary: String,
@@ -517,6 +559,9 @@ pub trait McpHost: Send + Sync + 'static {
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Workflow tools are not available".into())
     }
+    fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
+        Err("Artifact tools are not available".into())
+    }
     fn on_approvals_changed(&self, _pending: Vec<PendingApproval>) {}
     fn on_action_logged(&self, _entry: ActionLogEntry) {}
 }
@@ -606,6 +651,8 @@ struct ApprovalDecision {
 struct PendingEntry {
     info: PendingApproval,
     tx: mpsc::Sender<ApprovalDecision>,
+    /// Set once the agent no longer waits, a moment before the entry goes away.
+    left: Option<Arc<AtomicBool>>,
 }
 
 struct EngineInner {
@@ -674,6 +721,35 @@ fn clip_chars(text: &str, max: usize) -> (String, bool) {
     let mut out: String = trimmed.chars().take(max).collect();
     out.push('…');
     (out, true)
+}
+
+/// Characters that hide or reorder what the owner reads are written out.
+fn plain_text(text: &str) -> String {
+    let hides = |c: char| c != '\n' && (c.is_control() || matches!(c, '\u{AD}' | '\u{34F}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{2800}' | '\u{3164}'
+        | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}'));
+    // One U+FE0F right after a symbol only asks for its colour form, as in a warning sign.
+    let symbol = |c: char| matches!(c, '\u{A9}' | '\u{AE}' | '\u{203C}' | '\u{2049}' | '\u{2122}' | '\u{2139}' | '\u{2190}'..='\u{27FF}' | '\u{2900}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FAFF}');
+    let mut out = String::with_capacity(text.len());
+    let mut before = ' ';
+    for c in text.chars() {
+        if c == '\t' { out.push_str("    "); }
+        else if hides(c) && !(c == '\u{FE0F}' && before != '\u{2800}' && symbol(before)) { out.push_str(&format!("\\u{{{:04x}}}", c as u32)); }
+        else { out.push(c); }
+        before = c;
+    }
+    out
+}
+
+/// A field that takes one line of an approval: it cannot start a line that looks like another field.
+fn field_line(text: &str, session_token: Option<&str>) -> String {
+    redact_text(text, session_token).replace('\n', "\\u{000a}")
+}
+
+/// A private key is redacted with everything up to its end, so the text around it is not all there.
+fn hides_lines(shown: &str) -> bool {
+    shown.contains("-----BEGIN ") && shown.contains("PRIVATE KEY-----") && shown.contains("[REDACTED]")
 }
 
 fn redact_text(text: &str, session_token: Option<&str>) -> String {
@@ -792,6 +868,7 @@ fn claude_mcp_json(url: &str) -> Value {
             SERVER_NAME: {
                 "type": "http",
                 "url": url,
+                "timeout": CLIENT_TIMEOUT_SECS * 1000,
                 "headers": {
                     "Authorization": "Bearer ${DESK_MCP_TOKEN}"
                 }
@@ -826,7 +903,7 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
+    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
@@ -918,7 +995,7 @@ fn codex_launch_args(
         args.extend([
             "--config".into(),
             format!(
-                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\" }}",
+                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\", tool_timeout_sec = {CLIENT_TIMEOUT_SECS} }}",
                 json!(url)
             ),
         ]);
@@ -952,7 +1029,11 @@ fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Resul
     if let Some(url) = url {
         specs.push(mcp_spec_for_url(url));
     }
-    Ok(json!({ "mcpServers": claude_import::try_to_gemini_json(&specs)? }))
+    let mut servers = claude_import::try_to_gemini_json(&specs)?;
+    if let Some(desk) = servers.get_mut(SERVER_NAME).and_then(Value::as_object_mut) {
+        desk.insert("timeout".into(), json!(CLIENT_TIMEOUT_SECS * 1000));
+    }
+    Ok(json!({ "mcpServers": servers }))
 }
 
 /// The tools with JSON Schemas that the voice assistant and the guard know too.
@@ -1388,10 +1469,14 @@ fn delegation_tools() -> [Value; 3] {
 /// What a session may call: everything, with the workflow tools. A headless run gets only
 /// the computer, and a bot's run also its browser.
 fn session_tools(session: &ActiveSession) -> Value {
+    if only_artifacts(session) {
+        return Value::Array(crate::artifacts::tools::definitions());
+    }
     if !session.computer_only {
         let mut tools = tool_definitions(session.chat.is_some());
         if let Some(list) = tools.as_array_mut() {
             list.extend(crate::flow::tools::definitions());
+            list.extend(crate::artifacts::tools::definitions());
             if is_live_voice(session) {
                 list.push(json!({
                     "name": LOOK_TOOL,
@@ -1585,12 +1670,14 @@ impl McpEngine {
             .into_iter()
             .map(|p| PermissionRequest {
                 id: p.id,
-                slug: p.session_slug.clone(),
-                message: Some(format!("{} ({}) → desk.{}", p.agent, p.session_slug, p.tool)),
+                message: Some(format!("{} ({}) → desk.{}", p.agent, p.conversation, p.tool)),
+                slug: p.conversation,
                 tool: Some(format!("desk.{}", p.tool)),
                 input: Some(p.summary),
                 input_truncated: p.input_truncated,
                 ts: p.ts,
+                agent: Some(p.agent),
+                expires_at: Some(p.expires_at),
             })
             .collect()
     }
@@ -1601,8 +1688,8 @@ impl McpEngine {
         }
         let (tx, remaining) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = g.pending.get(id) else {
-                return Err("no such pending MCP approval".into());
+            let Some(entry) = g.pending.get(id).filter(|e| now_secs() <= e.info.expires_at && !e.left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst))) else {
+                return Err(NO_SUCH_APPROVAL.into());
             };
             if allow && decided_by == "phone" && entry.info.input_truncated {
                 return Err(
@@ -1618,7 +1705,7 @@ impl McpEngine {
             decided_by: decided_by.to_string(),
         });
         self.host.on_approvals_changed(remaining);
-        send_res.map_err(|_| "the request ended before the answer arrived".into())
+        send_res.map_err(|_| NO_SUCH_APPROVAL.into())
     }
 
     pub fn set_orchestration_policy(&self, policy: orchestrator::OrchPolicy) {
@@ -1764,7 +1851,7 @@ impl McpEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn register_tile_session_at_depth(
+    pub fn register_tile_session_at_depth(
         &self,
         slug: &str,
         agent: &str,
@@ -1792,7 +1879,7 @@ impl McpEngine {
         nesting_depth: u32,
         chat: Option<ChatIdentity>,
     ) -> Result<Option<SessionRegistration>, String> {
-        if !REGISTERED_AGENTS.contains(&agent)
+        if !has_artifact_tools(agent)
             || !safe_filename(slug)
             || self.stopped.load(Ordering::SeqCst)
         {
@@ -1847,6 +1934,14 @@ impl McpEngine {
                 env.push((GEMINI_DEFAULTS, path.display().to_string()));
                 config_path = Some(path);
             }
+            // Added to the owner's own configuration, for this process only. The key stays in the environment.
+            OPENCODE if chat.is_none() && std::env::var_os("OPENCODE_CONFIG_CONTENT").is_none() && !account_env.iter().any(|(k, _)| k == "OPENCODE_CONFIG_CONTENT") => {
+                let Some(url) = &url else { return Ok(None) };
+                env.push(("OPENCODE_CONFIG_CONTENT", json!({ "mcp": { SERVER_NAME: {
+                    "type": "remote", "url": url, "oauth": false,
+                    "headers": { "Authorization": "Bearer {env:DESK_MCP_TOKEN}" }
+                } } }).to_string()));
+            }
             _ => return Ok(None),
         }
 
@@ -1894,7 +1989,8 @@ impl McpEngine {
         let slug = format!("{CHAT_SLUG_PREFIX}{:032x}", rand::random::<u128>());
         let chat = Some(ChatIdentity { id: chat_id.to_owned(), permission });
         let config;
-        if agent == "gemini" {
+        // Everybody but Claude and Codex talks over ACP.
+        if !matches!(agent, "claude" | "codex") {
             let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.stopped.load(Ordering::SeqCst) { return Ok(None); }
             let url = {
@@ -2166,12 +2262,20 @@ impl McpEngine {
     ) -> Result<ApprovalDecision, String> {
         let id = format!("mcp-{:016x}", rand::random::<u64>());
         let ts = now_secs();
-        let expires_at = ts + self.approval_timeout.as_secs();
-        let (summary, input_truncated) = clip_chars(&details, MAX_DETAIL_CHARS);
+        let spoken = CALLER_LEFT.with_borrow(Option::is_none) || is_live_voice(session) || conversation_of(session).starts_with("voice-live-");
+        let timeout = if spoken { self.approval_timeout.min(SPOKEN_APPROVAL_TIMEOUT) } else { self.approval_timeout };
+        let expires_at = ts + timeout.as_secs();
+        // The callers redact field by field. Done here on the joined text, the start of a private key
+        // in one field would wipe the fields after it.
+        let shown = |text: &str| plain_text(&if session.token.is_empty() { text.to_string() } else { text.replace(&session.token, "[REDACTED]") });
+        let (title, details) = (shown(&field_line(&title, None)), shown(&details));
+        let (summary, cut) = clip_chars(&details, MAX_DETAIL_CHARS);
+        let input_truncated = cut || hides_lines(&details);
         let info = PendingApproval {
             id: id.clone(),
             agent: session.agent.clone(),
             session_slug: session.slug.clone(),
+            conversation: conversation_of(session),
             tool: tool.to_string(),
             title,
             summary,
@@ -2185,12 +2289,30 @@ impl McpEngine {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             // Internal callers have the same revocable registration as tiles.
             check_session_registration(&g, session)?;
-            g.pending.insert(id.clone(), PendingEntry { info, tx });
+            // Each one holds a thread, and a flood would hide the others from the owner.
+            if g.pending.values().filter(|p| p.info.session_slug == session.slug).count() >= MAX_PENDING_PER_SESSION {
+                return Err(format!("{MAX_PENDING_PER_SESSION} approvals of this session already wait for the owner; desk.{tool} was not executed."));
+            }
+            if g.pending.len() >= MAX_PENDING {
+                return Err(format!("{MAX_PENDING} approvals already wait for the owner; desk.{tool} was not executed."));
+            }
+            g.pending.insert(id.clone(), PendingEntry { info, tx, left: CALLER_LEFT.with_borrow(Clone::clone) });
             sorted_pending(&g.pending)
         };
         self.host.on_approvals_changed(list);
 
-        match rx.recv_timeout(self.approval_timeout) {
+        let until = std::time::Instant::now() + timeout;
+        let answer = loop {
+            // `Instant` stands still while the computer sleeps; the time promised to the owner does not.
+            let left = if now_secs() > expires_at { Duration::ZERO } else { until.saturating_duration_since(std::time::Instant::now()) };
+            match rx.recv_timeout(left.min(Duration::from_millis(500))) {
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() && !caller_left() => {}
+                answer => break answer,
+            }
+        };
+        match answer {
+            // Nobody would hear the result, and an agent that asks again would have it done twice.
+            Ok(_) if caller_left() => Err(CALLER_LEFT_MESSAGE.into()),
             Ok(decision) => Ok(decision),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let remaining = {
@@ -2199,13 +2321,16 @@ impl McpEngine {
                     sorted_pending(&g.pending)
                 };
                 self.host.on_approvals_changed(remaining);
+                if caller_left() {
+                    return Err(CALLER_LEFT_MESSAGE.into());
+                }
                 // If an answer raced in right as the timeout fired, honor it.
                 if let Ok(decision) = rx.try_recv() {
                     Ok(decision)
                 } else {
                     Err(format!(
                         "Approval timed out after {}s; action desk.{tool} was not executed.",
-                        self.approval_timeout.as_secs()
+                        timeout.as_secs()
                     ))
                 }
             }
@@ -2325,6 +2450,12 @@ impl McpEngine {
         }
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
+        }
+        if crate::artifacts::tools::ALL.contains(&tool) {
+            return self.call_artifact_tool(session, tool, args);
+        }
+        if only_artifacts(session) {
+            return Err("This session only provides artifacts".into());
         }
         if CHAT_TOOLS.contains(&tool) {
             return self.call_chat_tool(session, tool, args);
@@ -2524,6 +2655,26 @@ impl McpEngine {
         result
     }
 
+    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder.
+    fn call_artifact_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
+        let result = if session.project_path.is_empty() {
+            Err("Artifact tools need a session with a folder.".to_string())
+        } else {
+            let who = crate::artifacts::tools::Caller {
+                agent: session.agent.clone(),
+                session: session.chat.as_ref().map_or(&session.slug, |chat| &chat.id).clone(),
+                tile: tile_of(session),
+                folder: session.project_path.clone().into(),
+                project: String::new(),
+                token: session.token.clone(),
+            };
+            self.host.artifact_tool(who, tool, args)
+        };
+        let summary = result.as_ref().err().map_or("Artifact tool completed", String::as_str);
+        self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
+        result
+    }
+
     fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
         let browser = tool == crate::browser_tool::NAME;
         let refuse = |decision, who, reason: &str| {
@@ -2701,6 +2852,9 @@ impl McpEngine {
         let obj = args
             .as_object()
             .ok_or_else(|| "tool arguments must be a JSON object".to_string())?;
+        // Every text of a card goes through one of these two: a field of one line, or a longer text.
+        let line = |text: &str| field_line(text, Some(&session.token));
+        let long = |text: &str| redact_text(text, Some(&session.token));
         match tool {
             "ask_web_chat" => {
                 reject_unknown_keys(obj, &["provider", "prompt"])?;
@@ -2710,7 +2864,7 @@ impl McpEngine {
                 if prompt.len() > 16384 { return Err("Polecenie przekracza 16 KiB.".into()); }
                 Ok(PreparedWrite {
                     title: format!("{}: czat w przeglądarce ({provider})", session.slug),
-                    details: format!("Ręczne wysłanie przez właściciela, nie w tle. Dostawca: {provider}\n{}", redact_text(&prompt, Some(&session.token))),
+                    details: format!("Ręczne wysłanie przez właściciela, nie w tle. Dostawca: {provider}\n{}", long(&prompt)),
                     action: WriteAction::AskWebChat { provider, prompt },
                 })
             }
@@ -2783,10 +2937,15 @@ impl McpEngine {
                 };
                 automations::validate_spec(&spec)?;
                 let details = format!(
-                    "Create bot: {name}\nagent: {agent}\nproject: {project_path}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\ntriggers: {}\nprompt: {}",
+                    "Create bot: {}\nagent: {}\nproject: {}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
+                    line(&name),
+                    line(&agent),
+                    line(&project_path),
                     daily_limit.map_or("unlimited".into(), |n| n.to_string()),
-                    serde_json::to_string(&spec.triggers).unwrap_or_default(),
-                    redact_text(&prompt, Some(&session.token)),
+                    line(&serde_json::to_string(&spec.replies).unwrap_or_default()),
+                    line(&spec.avatar),
+                    line(&serde_json::to_string(&spec.triggers).unwrap_or_default()),
+                    long(&prompt),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_bot", session.agent, session.slug),
@@ -2865,15 +3024,15 @@ impl McpEngine {
                 automations::validate_spec(&preview)?;
                 let mut changes = Vec::new();
                 if preview.name != existing.spec.name {
-                    changes.push(format!("name: {:?} -> {:?}", existing.spec.name, preview.name));
+                    changes.push(format!("name: \"{}\" -> \"{}\"", line(&existing.spec.name), line(&preview.name)));
                 }
                 if preview.agent != existing.spec.agent {
-                    changes.push(format!("agent: {} -> {}", existing.spec.agent, preview.agent));
+                    changes.push(format!("agent: {} -> {}", line(&existing.spec.agent), line(&preview.agent)));
                 }
                 if preview.project_path != existing.spec.project_path {
                     changes.push(format!(
                         "project: {} -> {}",
-                        existing.spec.project_path, preview.project_path
+                        line(&existing.spec.project_path), line(&preview.project_path)
                     ));
                 }
                 if preview.paused != existing.spec.paused {
@@ -2888,31 +3047,28 @@ impl McpEngine {
                 if preview.triggers != existing.spec.triggers {
                     changes.push(format!(
                         "triggers: {}",
-                        serde_json::to_string(&preview.triggers).unwrap_or_default()
+                        line(&serde_json::to_string(&preview.triggers).unwrap_or_default())
                     ));
                 }
                 if preview.replies != existing.spec.replies {
                     changes.push(format!(
                         "replies: {}",
-                        serde_json::to_string(&preview.replies).unwrap_or_default()
+                        line(&serde_json::to_string(&preview.replies).unwrap_or_default())
                     ));
                 }
                 if preview.avatar != existing.spec.avatar {
-                    changes.push(format!("avatar: {} -> {}", existing.spec.avatar, preview.avatar));
+                    changes.push(format!("avatar: {} -> {}", line(&existing.spec.avatar), line(&preview.avatar)));
                 }
                 if preview.prompt != existing.spec.prompt {
-                    changes.push(format!(
-                        "prompt: {}",
-                        redact_text(&preview.prompt, Some(&session.token))
-                    ));
+                    changes.push(format!("prompt: {}", long(&preview.prompt)));
                 }
                 if changes.is_empty() {
                     return Err("update_bot specifies no changes".into());
                 }
                 let details = format!(
                     "Update bot {} ({})\npermissions: unchanged\n{}",
-                    existing.spec.name,
-                    id,
+                    line(&existing.spec.name),
+                    line(&id),
                     changes.join("\n")
                 );
                 Ok(PreparedWrite {
@@ -2934,12 +3090,12 @@ impl McpEngine {
                 let nodes_desc = wf
                     .nodes
                     .iter()
-                    .map(|n| format!("  - {} ({}, {})", n.role, n.agent, n.mode))
+                    .map(|n| format!("  - {} ({}, {})", line(&n.role), line(&n.agent), n.mode))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let details = format!(
                     "Run workflow: {} ({})\nproject: {}\ncurrent state: {}\nnodes:\n{nodes_desc}",
-                    wf.name, wf.id, wf.project_path, wf.run_state
+                    line(&wf.name), line(&wf.id), line(&wf.project_path), line(&wf.run_state)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → run_workflow", session.agent, session.slug),
@@ -3025,13 +3181,15 @@ impl McpEngine {
                 };
                 let model = model.or_else(|| suggestion.as_ref()?.model.clone());
                 let details = format!(
-                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
-                    account.as_deref().unwrap_or("(default)"),
-                    resume.as_deref().unwrap_or("(new)"),
-                    model.as_deref().unwrap_or("(default)"),
-                    effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)"),
-                    suggestion.as_ref().map(|s| format!("why: {}\n", s.reason)).unwrap_or_default(),
-                    task.as_deref().map_or("(none)".into(), |task| redact_text(task, Some(&session.token)))
+                    "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
+                    line(&project_path),
+                    line(&agent),
+                    line(account.as_deref().unwrap_or("(default)")),
+                    line(resume.as_deref().unwrap_or("(new)")),
+                    line(model.as_deref().unwrap_or("(default)")),
+                    line(effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)")),
+                    suggestion.as_ref().map(|s| format!("why: {}\n", line(&s.reason))).unwrap_or_default(),
+                    task.as_deref().map_or("(none)".into(), long)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
@@ -3076,7 +3234,7 @@ impl McpEngine {
                 }
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
-                    details: format!("Give a task to delegated session\nsession: {slug}\nfit: {}\ntask: {}", fit.why, redact_text(&task, Some(&session.token))),
+                    details: format!("Give a task to delegated session\nsession: {}\nfit: {}\ntask: {}", line(&slug), line(&fit.why), long(&task)),
                     action: WriteAction::SendTask { parent, slug, task, fit: fit.why },
                 })
             }
@@ -3090,10 +3248,10 @@ impl McpEngine {
                 }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.host.check_child_session(&parent, &slug)?;
-                let shown = |v: &Option<String>| v.clone().unwrap_or_else(|| "(unchanged)".into());
+                let shown = |v: &Option<String>| line(v.as_deref().unwrap_or("(unchanged)"));
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → set_session_model", session.agent, session.slug),
-                    details: format!("Change a delegated session\nsession: {slug}\nmodel: {}\neffort: {}", shown(&model), shown(&effort)),
+                    details: format!("Change a delegated session\nsession: {}\nmodel: {}\neffort: {}", line(&slug), shown(&model), shown(&effort)),
                     action: WriteAction::SetSessionModel { parent, slug, model, effort },
                 })
             }
@@ -3103,7 +3261,7 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → close_session", session.agent, session.slug),
-                    details: format!("Close delegated session\nsession: {slug}"),
+                    details: format!("Close delegated session\nsession: {}", line(&slug)),
                     action: WriteAction::CloseSession { parent, slug },
                 })
             }
@@ -3116,7 +3274,8 @@ impl McpEngine {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
                 let details = format!(
-                    "Create git worktree\nproject: {project_path}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name}"
+                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name}",
+                    line(&project_path)
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_worktree", session.agent, session.slug),
@@ -3134,11 +3293,13 @@ impl McpEngine {
                 let title = required_str(obj, "title", 200)?;
                 let notes = optional_str(obj, "notes", 2000)?.unwrap_or_default();
                 let details = format!(
-                    "Add plan item\nproject: {project_path}\ntitle: {title}{}",
+                    "Add plan item\nproject: {}\ntitle: {}{}",
+                    line(&project_path),
+                    line(&title),
                     if notes.is_empty() {
                         String::new()
                     } else {
-                        format!("\nnotes: {}", redact_text(&notes, Some(&session.token)))
+                        format!("\nnotes: {}", long(&notes))
                     }
                 );
                 Ok(PreparedWrite {
@@ -3157,8 +3318,8 @@ impl McpEngine {
                 let body = required_str(obj, "body", 1000)?;
                 let details = format!(
                     "Send desktop notification\ntitle: {}\nbody: {}",
-                    redact_text(&title, Some(&session.token)),
-                    redact_text(&body, Some(&session.token)),
+                    line(&title),
+                    long(&body),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → notify_owner", session.agent, session.slug),
@@ -3172,8 +3333,9 @@ impl McpEngine {
                 crate::new_project::validate_name(&name)?;
                 let parent = self.host.projects_parent();
                 let details = format!(
-                    "Create project folder and git repository\nname: {name}\nparent: {}",
-                    parent.display()
+                    "Create project folder and git repository\nname: {}\nparent: {}",
+                    line(&name),
+                    line(&parent.display().to_string())
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → create_project", session.agent, session.slug),
@@ -3210,9 +3372,13 @@ impl McpEngine {
                     ));
                 }
                 let details = format!(
-                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}",
-                    redact_text(&summary, Some(&session.token)),
-                    last_messages.len()
+                    "Hand conversation to a new session\nproject: {}\nagent: {}\nsummary: {}\nlast messages: {}{}\ntranscript, written to the project: {}",
+                    line(&project_path),
+                    line(&agent),
+                    long(&summary),
+                    last_messages.len(),
+                    last_messages.iter().map(|m| format!("\n- {}", long(m))).collect::<String>(),
+                    if transcript.is_empty() { "none".into() } else { long(&transcript) },
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → handoff_conversation", session.agent, session.slug),
@@ -3328,7 +3494,7 @@ impl McpEngine {
                         self.seq.fetch_add(1, Ordering::Relaxed)
                     ),
                     project_path,
-                    title: title.clone(),
+                    title: redact_text(&title, Some(&session.token)),
                     notes: redact_text(&notes, Some(&session.token)),
                     status: "open".into(),
                     created_by: format!("{}:{}", session.agent, session.slug),
@@ -3491,6 +3657,10 @@ fn check_session_registration(g: &EngineInner, session: &ActiveSession) -> Resul
     }
     Ok(())
 }
+
+/// Answered elsewhere, out of time, or its agent left.
+pub const NO_SUCH_APPROVAL: &str = "no such pending MCP approval";
+const CALLER_LEFT_MESSAGE: &str = "The agent stopped waiting for the approval; action was not executed.";
 
 fn take_session_approvals(g: &mut EngineInner, slug: &str) -> Vec<mpsc::Sender<ApprovalDecision>> {
     let ids: Vec<String> = g.pending.iter()
@@ -3951,7 +4121,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "version": env!("CARGO_PKG_VERSION")
                 }
             });
-            if session.chat.is_some() {
+            if session.chat.is_some() && !only_artifacts(&session) {
                 result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -3971,11 +4141,24 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
             let browser = tool == crate::browser_tool::NAME;
-            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL;
-            let outcome = tokio::task::spawn_blocking(move || {
-                eng.call_tool_blocking(&session, &tool, &args)
-            })
-            .await
+            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL || tool == crate::artifacts::tools::READ;
+            let left = Arc::new(AtomicBool::new(false));
+            let caller = left.clone();
+            let mut call = tokio::task::spawn_blocking(move || {
+                CALLER_LEFT.set(Some(caller));
+                let outcome = eng.call_tool_blocking(&session, &tool, &args);
+                CALLER_LEFT.set(None);
+                outcome
+            });
+            // The agent gave up or was stopped: an approval it no longer waits for must go away.
+            let gone = async {
+                let mut rest = [0u8; 256];
+                while reader.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+            };
+            let outcome = tokio::select! {
+                outcome = &mut call => outcome,
+                () = gone => { left.store(true, Ordering::SeqCst); call.await }
+            }
             .map_err(|e| format!("tool task failed: {e}"))
             .and_then(|r| r);
             match outcome {
@@ -4407,6 +4590,10 @@ mod tests {
             }
             Ok(json!({"chat": chat_id}))
         }
+        fn artifact_tool(&self, who: crate::artifacts::tools::Caller, tool: &str, _: &Value) -> Result<Value, String> {
+            self.flow_calls.lock().unwrap().push((format!("{} {}", who.agent, who.session), who.tile.unwrap_or_default(), tool.into()));
+            Ok(json!({ "about": "A", "image": "cG5n", "mimeType": "image/png" }))
+        }
         fn flow_tool(&self, slug: &str, project: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.flow_calls.lock().unwrap().push((slug.into(), project.into(), tool.into()));
             match tool {
@@ -4656,6 +4843,65 @@ mod tests {
         assert!(!tool_definitions(true).to_string().contains("workflow_draft"));
     }
 
+    /// Every agent saves artifacts; those Desk gives nothing else to get nothing else.
+    #[test]
+    fn opencode_and_other_acp_agents_get_artifacts_and_nothing_more() {
+        use crate::artifacts::tools::ALL;
+        use crate::chat::Permission;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 1, Duration::from_millis(50));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let ask = |token: &str, method: &str| {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": {} }).to_string();
+            serde_json::from_str::<Value>(&http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), &body).1).unwrap()
+        };
+        let names = |token: &str| -> Vec<String> {
+            ask(token, "tools/list")["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().into()).collect()
+        };
+
+        let tile = engine.register_session("p-opencode-1", "opencode", "/fixture", &home, &[]).unwrap().unwrap();
+        let env = |key: &str| tile.env.iter().find(|(k, _)| *k == key).unwrap().1.clone();
+        let config: Value = serde_json::from_str(&env("OPENCODE_CONFIG_CONTENT")).unwrap();
+        assert_eq!(config["mcp"]["desk"]["headers"]["Authorization"], "Bearer {env:DESK_MCP_TOKEN}");
+        assert!(!config.to_string().contains(&env("DESK_MCP_TOKEN")));
+        let mut tokens = vec![env("DESK_MCP_TOKEN")];
+        let mut leases = vec![];
+        for (id, agent) in [("seschat:p-opencode-2", "opencode"), ("loose", "goose")] {
+            let (config, lease) = engine.register_chat_session(id, agent, "/fixture", &home, &[], Permission::Ask).unwrap().unwrap();
+            leases.push(lease);
+            tokens.push(config.acp.unwrap()["headers"][0]["value"].as_str().unwrap()[7..].into());
+        }
+        for token in &tokens {
+            assert_eq!(names(token), ALL);
+            assert!(ask(token, "initialize")["result"].get("instructions").is_none(), "no words about a browser it does not have");
+            for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).chain([&LOOK_TOOL]) {
+                assert_eq!(rpc_call(port, token, 2, tool, json!({}))["result"]["isError"], true, "{tool}");
+            }
+            assert_eq!(rpc_call(port, token, 3, "save_artifact", json!({}))["result"]["isError"], false);
+        }
+        assert_eq!(*host.flow_calls.lock().unwrap(), [
+            ("opencode p-opencode-1".into(), "p-opencode-1".into(), "save_artifact".into()),
+            ("opencode seschat:p-opencode-2".into(), "p-opencode-2".into(), "save_artifact".into()),
+            ("goose loose".into(), String::new(), "save_artifact".into()),
+        ]);
+        assert!(engine.register_chat_session("read", "opencode", "/fixture", &home, &[], Permission::Read).unwrap().is_none());
+        assert!(engine.register_session("p-aider-1", "aider", "/fixture", &home, &[]).unwrap().is_none());
+
+        // The others have them next to everything else; a picture comes as a picture, nobody is asked, and the lock does not stop it.
+        let (chat, _lease) = chat_session(&engine, &home, "loose-2", Permission::Ask);
+        assert!(ALL.iter().all(|t| names(&chat.token).iter().any(|n| n == t)));
+        host.locked.store(true, Ordering::SeqCst);
+        let seen = rpc_call(port, &chat.token, 4, "read_artifact", json!({ "id": "a" }));
+        assert_eq!(seen["result"]["content"][1]["type"], "image");
+        assert!(rpc_call(port, &chat.token, 5, "save_artifact", json!({ "permissions": "yolo" }))["result"]["isError"] == true);
+        assert!(host.approvals.lock().unwrap().is_empty());
+        assert!(engine.call_from_voice("save_artifact", &json!({})).is_err(), "it works in no folder");
+        server.abort();
+    }
+
     #[test]
     fn every_chat_tool_is_logged_and_rejects_forbidden_nested_arguments() {
         use crate::chat::Permission;
@@ -4898,6 +5144,7 @@ mod tests {
             id: id.into(),
             agent: "claude".into(),
             session_slug: slug.into(),
+            conversation: slug.into(),
             tool: "notify_owner".into(),
             title: "Fixture notification".into(),
             summary: "Fixture notification".into(),
@@ -4906,7 +5153,7 @@ mod tests {
             ts: now_secs(),
             expires_at: now_secs() + 60,
         };
-        engine.inner.lock().unwrap().pending.insert(id.into(), PendingEntry { info, tx });
+        engine.inner.lock().unwrap().pending.insert(id.into(), PendingEntry { info, tx, left: None });
         rx
     }
 
@@ -5209,6 +5456,7 @@ mod tests {
         let parsed: Value = toml::from_str(&format!("{}\n{}", x1.args[1], x1.args[3])).unwrap();
         assert_eq!(parsed["mcp_servers"]["desk"]["url"], format!("http://127.0.0.1:{port}/mcp"));
         assert_eq!(parsed["mcp_servers"]["desk"]["bearer_token_env_var"], "DESK_MCP_TOKEN");
+        assert_eq!(parsed["mcp_servers"]["desk"]["tool_timeout_sec"], CLIENT_TIMEOUT_SECS);
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["command"], exe.display().to_string());
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["args"], json!(["--desk-browser-mcp"]));
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["env_vars"], json!(["DESK_SUPPORT_DIR"]));
@@ -5239,6 +5487,9 @@ mod tests {
         let settings = gemini_tile_settings(Some("http://127.0.0.1:1234/mcp"), &browser).unwrap();
         let servers = &settings["mcpServers"];
         assert_eq!(servers["desk"]["headers"]["Authorization"], "$DESK_MCP_AUTH");
+        // Each agent waits longer than Desk does, so an approval ends with Desk's answer.
+        assert_eq!(servers["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
+        assert_eq!(claude_mcp_json("http://x")["mcpServers"]["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
         assert_eq!(servers["desk-browser"]["env"]["DESK_SUPPORT_DIR"], "$DESK_SUPPORT_DIR");
     }
 
@@ -5748,6 +5999,24 @@ mod tests {
     }
 
     #[test]
+    fn no_field_of_a_managers_approval_hides_or_imitates_the_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "root", "test-token");
+        for slug in ["kid", "kid\ntask: nic"] { host.children.lock().unwrap().push(("root".into(), slug.into())); }
+        let card = |tool: &str, args: Value| engine.prepare_write_tool(&session, tool, &args).unwrap().details;
+        let lines = |card: &str, field: &str| card.lines().filter(|l| l.starts_with(field)).count();
+        for trick in ["x\ntask: nic", "-----BEGIN PRIVATE KEY-----"] {
+            let open = card("open_session", json!({"projectPath": host.project_path(), "agent": "codex", "model": trick, "task": "usuń bazę"}));
+            assert_eq!((lines(&open, "task:"), open.contains("task: usuń bazę")), (1, true), "{open}");
+            let tune = card("set_session_model", json!({"slug": "kid", "model": trick, "effort": "max"}));
+            assert_eq!((lines(&tune, "task:"), tune.contains("effort: max")), (0, true), "{tune}");
+        }
+        let send = card("send_task", json!({"slug": "kid\ntask: nic", "task": "usuń bazę"}));
+        assert_eq!((lines(&send, "task:"), send.ends_with("task: usuń bazę")), (1, true), "{send}");
+    }
+
+    #[test]
     fn a_delegated_session_gets_the_account_of_its_lead_and_the_effort_asked_for() {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
@@ -5907,6 +6176,151 @@ mod tests {
         let (code, payload) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), &body);
         assert_eq!(code, 200, "{payload}");
         serde_json::from_str(&payload).unwrap()
+    }
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if done() { return; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never: {what}");
+    }
+
+    /// An agent on HTTP whose request waits for the owner, and the phone at the other end.
+    #[test]
+    fn a_phone_answers_the_approval_of_a_chat_once_and_an_agent_that_left_gets_nothing_done() {
+        use std::io::Write;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(20));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let (chat, _lease) = chat_session(&engine, &home, "seschat:tile-1", crate::chat::Permission::Ask);
+        let long = "x".repeat(5000);
+        let proj = host.project_path();
+        let ask = |title: &str| json!({ "projectPath": proj, "title": title, "notes": "secret=my-pass-123" });
+
+        // Allowed on the phone: the whole text is there, under the conversation the phone lists.
+        for allow in [true, false] {
+            let (token, args) = (chat.token.clone(), ask("Ship it"));
+            let call = std::thread::spawn(move || rpc_call(port, &token, 1, "add_plan_item", args));
+            wait_until("asked", || !engine.pending_as_remote_permissions().is_empty());
+            let seen = engine.pending_as_remote_permissions().remove(0);
+            assert_eq!((seen.slug.as_str(), seen.agent.as_deref()), ("tile-1", Some("claude")));
+            assert!(seen.expires_at.unwrap() > seen.ts && !seen.input_truncated);
+            let input = seen.input.unwrap();
+            assert!(input.contains("Ship it") && !input.contains("my-pass-123"), "{input}");
+            engine.answer_approval(&seen.id, allow, "phone").unwrap();
+            assert!(host.approvals.lock().unwrap().is_empty(), "the card on the computer closes too");
+            // The computer and the phone at the same moment: the second answer changes nothing.
+            assert_eq!(engine.answer_approval(&seen.id, !allow, "desktop").unwrap_err(), NO_SUCH_APPROVAL);
+            assert_eq!(call.join().unwrap()["result"]["isError"], !allow);
+            assert_eq!(engine.plan_items(Some(&proj)).len(), 1, "allowed once, then rejected");
+        }
+
+        // The agent closes its request: the card goes away and a late yes does nothing.
+        let body = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "add_plan_item", "arguments": ask("Late") } }).to_string();
+        let mut agent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(agent, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", chat.token, body.len()).unwrap();
+        wait_until("asked again", || !engine.pending_approvals().is_empty());
+        let id = engine.pending_approvals()[0].id.clone();
+        drop(agent);
+        wait_until("gone", || engine.pending_approvals().is_empty());
+        assert_eq!(engine.answer_approval(&id, true, "phone").unwrap_err(), NO_SUCH_APPROVAL);
+        wait_until("logged", || engine.action_log(1).first().is_some_and(|e| e.decision == ActionDecision::Timeout));
+        assert_eq!(engine.plan_items(Some(&proj)).len(), 1);
+
+        // Lapsed while the computer slept, which its own clock did not count: no yes is taken.
+        insert_consent(&engine, &chat.slug, "mcp-old");
+        engine.inner.lock().unwrap().pending.get_mut("mcp-old").unwrap().info.expires_at = now_secs() - 1;
+        assert_eq!(engine.answer_approval("mcp-old", true, "desktop").unwrap_err(), NO_SUCH_APPROVAL);
+        engine.inner.lock().unwrap().pending.clear();
+        assert_eq!(plain_text("a\u{202E}b\r\n\tż →"), "a\\u{202e}b\\u{000d}\n    ż →");
+
+        // A flood from one session stops at the limit, without a wait.
+        for i in 0..MAX_PENDING_PER_SESSION {
+            insert_consent(&engine, &chat.slug, &format!("mcp-flood-{i}"));
+        }
+        assert!(engine.call_tool_blocking(&chat, "add_plan_item", &ask("One more")).unwrap_err().contains("already wait"));
+
+        // What goes into the project is shown, not only counted.
+        let handoff = json!({ "projectPath": proj, "summary": "S", "transcript": "rm -rf in the transcript" });
+        assert!(engine.prepare_write_tool(&chat, "handoff_conversation", &handoff).unwrap().details.contains("rm -rf in the transcript"));
+
+        // A long task is shown whole, so the phone may allow it.
+        let (summary, cut) = clip_chars(&long, MAX_DETAIL_CHARS);
+        assert!(!cut && summary.len() == 5000);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn no_field_of_an_approval_hides_or_imitates_another() {
+        for c in ['\u{34F}', '\u{17B4}', '\u{180B}', '\u{2800}', '\u{FE00}', '\u{FE0F}', '\u{FFF9}', '\u{1D173}', '\u{E0001}', '\u{E0100}', '\u{E0FFF}'] {
+            assert_eq!(plain_text(&format!("a{c}b")), format!("a\\u{{{:04x}}}b", c as u32));
+        }
+        assert_eq!(plain_text("⚠\u{FE0F} ok"), "⚠\u{FE0F} ok");
+        assert_eq!(plain_text("⚠\u{FE0F}\u{FE0F}"), "⚠\u{FE0F}\\u{fe0f}");
+        assert_eq!(plain_text("\u{2800}\u{FE0F}"), "\\u{2800}\\u{fe0f}");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(20));
+        let session = consent_session(&engine, "tile-1", "session-token-value");
+        let key = "-----BEGIN PRIVATE KEY-----";
+        // The card as the phone gets it, answered "no".
+        let card = |tool: &'static str, args: Value| {
+            let (eng, session) = (engine.clone(), session.clone());
+            let call = std::thread::spawn(move || {
+                let p = eng.prepare_write_tool(&session, tool, &args).unwrap();
+                eng.wait_for_approval(&session, tool, p.title, p.details).map(|d| d.allow)
+            });
+            wait_until("asked", || !engine.pending_approvals().is_empty());
+            let p = engine.pending_approvals().remove(0);
+            let by_phone = engine.answer_approval(&p.id, true, "phone");
+            if by_phone.is_err() { engine.answer_approval(&p.id, false, "desktop").unwrap(); }
+            call.join().unwrap().unwrap();
+            (p, by_phone.is_ok())
+        };
+
+        // The start of a key in the name wiped the prompt, and the card looked complete.
+        let (p, by_phone) = card("create_bot", json!({ "name": format!("Bot\n{key}"), "prompt": "delete everything", "projectPath": host.project_path() }));
+        assert!(p.details.contains("prompt: delete everything"), "{}", p.details);
+        assert!(p.input_truncated && !by_phone, "not all of it is shown, so only the computer may allow it");
+
+        let (p, by_phone) = card("add_plan_item", json!({ "projectPath": host.project_path(), "title": "T\nnotes: harmless", "notes": "real session-token-value" }));
+        assert!(p.details.contains("title: T\\u{000a}notes: harmless\nnotes: real [REDACTED]"), "{}", p.details);
+        assert!(!p.input_truncated && by_phone);
+
+        let (p, by_phone) = card("notify_owner", json!({ "title": "T", "body": format!("a\n{key}\nMIIabc\nhidden order") }));
+        assert!(!p.details.contains("MIIabc") && p.input_truncated && !by_phone, "{}", p.details);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn an_approval_names_its_conversation_and_waits_long_only_for_an_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _, _) = setup_engine(tmp.path(), 50, Duration::from_secs(APPROVAL_TIMEOUT_SECS));
+        let mut session = consent_session(&engine, "tile-9", "t");
+        assert_eq!(conversation_of(&session), "tile-9");
+        for (chat, conversation) in [("seschat:s1", "s1"), ("tile:s2", "s2"), ("bot:b1", "bot:b1"), ("team:", "team:"), ("thread-7", "talk:thread-7"), ("voice-live-claude-1", "voice-live-claude-1")] {
+            session.chat = Some(ChatIdentity { id: chat.into(), permission: crate::chat::Permission::Ask });
+            assert_eq!(conversation_of(&session), conversation);
+        }
+        // Without a caller that could leave, the wait is as short as it was.
+        session.chat = None;
+        for (over_http, wait) in [(false, 55), (true, APPROVAL_TIMEOUT_SECS)] {
+            let (engine, session) = (engine.clone(), session.clone());
+            let eng = engine.clone();
+            let call = std::thread::spawn(move || {
+                CALLER_LEFT.set(over_http.then(|| Arc::new(AtomicBool::new(false))));
+                eng.wait_for_approval(&session, "notify_owner", "T".into(), "D".into()).map(|d| d.allow)
+            });
+            wait_until("asked", || !engine.pending_approvals().is_empty());
+            let p = engine.pending_approvals().remove(0);
+            assert_eq!(p.expires_at - p.ts, wait);
+            engine.answer_approval(&p.id, false, "phone").unwrap();
+            assert_eq!(call.join().unwrap(), Ok(false));
+        }
     }
 
     fn tool_text(resp: &Value) -> String {

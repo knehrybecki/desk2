@@ -48,6 +48,6 @@ export function approvalBlock(
   const v = describePermission(req);
   if (!v.tool && v.inputLines.length === 0 && !v.message) return 'missing';
   if (req.inputTruncated) return 'truncated';
-  if (nowSec - req.ts > ttlSec) return 'stale';
+  if (req.expiresAt ? nowSec >= req.expiresAt : nowSec - req.ts > ttlSec) return 'stale';
   return null;
 }

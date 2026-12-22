@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Artifacts: an agent saves a mockup, a document or a picture in Desk, and a card with a small picture of it appears in the conversation. A click opens it with all its versions; an older one can be brought back. Other agents in the project can find it, read it and correct it.
+- A mockup waits for your review: accept it, or write what should change. The agent reads your decision, but only you can make it.
+- Agents without Desk's tools save artifacts as files in `.desk/artifacts/` of the project.
+- A page made by an agent opens closed off from Desk, your files and the network.
 - Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
 - Manager mode: the lead can change the model and effort of the sessions it opened, also while they work: Claude takes a new model at once, and a new effort with the next message. The list of sessions shows the effort next to their model.
 - Manager mode: a session opened by the lead starts with low effort, in every agent whose model has a choice of effort. The lead can ask for more when the work is hard, and you change the usual level in Settings, Orchestration.
@@ -14,6 +18,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Manager mode: Desk wakes the lead when a session it opened is done, fails or asks something, so you no longer have to watch those sessions. Several such events make one message, a working lead gets it after its answer, and nothing wakes a lead that you stopped. After five such messages without a word from you, the lead stops and tells you why.
 - Manager mode: the lead sees when the work of a session failed, for example at a usage limit, and why. Before, such a session looked idle.
 - Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
+- Android: "Send a test" also goes to the phone and says whether the phone showed it, and if not, why. Desk shows when notifications are off on the phone.
+- iPhone: notifications can come through a server of Desk, so nobody needs an Apple key. It passes only a general text, and only the paired computer can send to a phone. It starts to work once the server is deployed and its address is in the release; one's own Apple key still works.
+- Android: after pairing, the phone asks whether to turn notifications on, and leads to its settings when they are blocked there.
+- Phone: approvals of Desk itself (for example a new task in the plan) are on the first screen under "Waiting for you", in full, also when a chat, a bot or the voice asks. An answer on the phone closes the card on the computer, and the other way round.
+
+### Changed
+- An approval of Desk waits up to 30 minutes instead of 55 seconds. It goes away sooner when the agent stops waiting, and then nothing is done. Agents that are already running keep their old limit until they start again.
 
 ### Fixed
 - When you change the effort while Claude works, the chat says that it counts from your next message, and for a new model that it counts from the next step. Since 2.0.5 Desk said nothing, or that both work at once; for the effort that was not true. The phone says the same.
@@ -21,6 +32,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Manager mode: a session opened by the lead works on the account of the lead, or on the account of the project. Before, it could get the account of a session closed long ago, even one with its limit used up. The question for your approval names the account.
 - Manager mode: work can be given to Antigravity together with a chosen model.
 - When the window of Desk does not answer, an agent that reads another session gets an error instead of an empty conversation.
+- The effort slider changes only the effort. Before, it could also change the model: to the one under the pointer, or to the first on the list.
+- A bot that answers in its own conversation is shown as working in the list of bots.
+- The address of a file on your disk is no longer sent to Google as a search by Desk's browser; the browser says that it does not open files.
+- Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.
+- Android: the app could close by itself right after the start or after pairing.
+- Phone: notifications blocked or allowed again in the settings of the phone change the switch in the app and in Desk too.
+- Phone: approval requests are announced only to a phone that may answer them.
 
 ## [2.0.6] - 2026-12-22
 

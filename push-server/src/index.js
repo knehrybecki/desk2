@@ -1,0 +1,161 @@
+// Passes generic notifications from Desk on computers to the Desk app on iPhones.
+//
+// A phone registers its Apple token here with a secret of its own (`owner`) and with a key for
+// its computer. It gives that key to the computer over their paired connection. Only who has the
+// key can send to the phone, and a new key ends the old one.
+import { DurableObject } from "cloudflare:workers";
+import { deliver, sign } from "./apple.js";
+import { NOTICES } from "./notices.js";
+
+const PER_MINUTE = 30;
+const PER_DAY = 500;
+const DAY = 86400;
+/** A phone unused for this long is forgotten. */
+const FORGET = 180 * DAY;
+/** Apple refuses a signature older than an hour and one renewed more often than every 20 minutes. */
+const SIGNATURE_LIVES = 50 * 60;
+const MAX_BODY = 2048;
+
+const seconds = () => Math.floor(Date.now() / 1000);
+const secret = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+const appleToken = (v) => typeof v === "string" && /^[0-9a-f]{32,256}$/.test(v);
+async function digest(text) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** One phone, named by the digest of its token. Neither the token nor the secrets are kept, only digests. */
+export class Phone extends DurableObject {
+  /** `key: null` takes the right to send back. False when another phone holds this token. */
+  async register(owner, key) {
+    const now = seconds();
+    const old = await this.ctx.storage.get("phone");
+    if (old && old.owner !== owner) return false;
+    if (old && old.key === key && now - old.used < DAY) return true;
+    await this.ctx.storage.put("phone", { minute: 0, inMinute: 0, day: 0, inDay: 0, ...old, owner, key, used: now });
+    await this.ctx.storage.setAlarm((now + FORGET) * 1000);
+    return true;
+  }
+
+  /** Counts one notification. Answers "ok", "stranger" or "limit". */
+  async spend(key) {
+    const phone = await this.ctx.storage.get("phone");
+    if (!phone?.key || phone.key !== key) return "stranger";
+    const now = seconds();
+    const [minute, day] = [Math.floor(now / 60), Math.floor(now / DAY)];
+    const inMinute = phone.minute === minute ? phone.inMinute : 0;
+    const inDay = phone.day === day ? phone.inDay : 0;
+    if (inMinute >= PER_MINUTE || inDay >= PER_DAY) return "limit";
+    if (now - phone.used >= DAY) await this.ctx.storage.setAlarm((now + FORGET) * 1000);
+    const used = now - phone.used >= DAY ? now : phone.used;
+    await this.ctx.storage.put("phone", { ...phone, used, minute, day, inMinute: inMinute + 1, inDay: inDay + 1 });
+    return "ok";
+  }
+
+  async forget() {
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  async alarm() {
+    await this.forget();
+  }
+}
+
+/** The one place that signs: Apple refuses a sender whose signatures change too often. */
+export class Signer extends DurableObject {
+  #signing = null;
+
+  signature() {
+    this.#signing ??= this.#sign().finally(() => { this.#signing = null; });
+    return this.#signing;
+  }
+
+  async #sign() {
+    const { APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID } = this.env;
+    const from = await digest(`${APNS_TEAM_ID}|${APNS_KEY_ID}|${APNS_KEY}`);
+    const now = seconds();
+    const old = await this.ctx.storage.get("signature");
+    if (old && old.from === from && now < old.until) return { jwt: old.jwt, until: old.until };
+    const jwt = await sign(APNS_KEY, APNS_KEY_ID.trim(), APNS_TEAM_ID, now);
+    const fresh = { from, jwt, until: now + SIGNATURE_LIVES };
+    await this.ctx.storage.put("signature", fresh);
+    return { jwt, until: fresh.until };
+  }
+}
+
+const answer = (status, code, more) => Response.json({ code, ...more }, { status, headers: { "cache-control": "no-store" } });
+
+/** Who the limit counts. One IPv6 connection has a whole /64 of addresses, so it is counted as one. */
+function origin(ip) {
+  if (!ip?.includes(":") || ip.includes(".")) return ip ?? "unknown";
+  const [left, right] = ip.split("::").map((side) => (side ? side.split(":") : []));
+  const all = right ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
+  return all.slice(0, 4).map((part) => parseInt(part, 16).toString(16)).join(":");
+}
+
+async function read(request) {
+  const size = Number(request.headers.get("content-length"));
+  if (!(size > 0 && size <= MAX_BODY)) return null;
+  try {
+    const value = await request.json();
+    return value && typeof value === "object" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+async function register(env, body) {
+  const { token, owner, key } = body;
+  if (!appleToken(token) || !secret(owner) || !(key === null || secret(key))) return answer(400, "BAD_REQUEST");
+  const phone = env.PHONES.getByName(await digest(token));
+  const taken = await phone.register(await digest(owner), key && (await digest(key)));
+  return taken ? answer(200, "OK") : answer(403, "OTHER_PHONE");
+}
+
+async function send(env, body) {
+  const { token, key, kind, language, sandbox } = body;
+  if (!appleToken(token) || !secret(key) || !Object.hasOwn(NOTICES, kind) || !["pl", "en"].includes(language)) return answer(400, "BAD_REQUEST");
+  const phone = env.PHONES.getByName(await digest(token));
+  const right = await phone.spend(await digest(key));
+  if (right === "stranger") return answer(403, "NOT_PAIRED");
+  if (right === "limit") return answer(429, "LIMIT");
+  let signature;
+  try {
+    signature = await env.SIGNER.getByName("apple").signature();
+  } catch (e) {
+    // The message of a wrong key says nothing about the key itself.
+    console.error(JSON.stringify({ event: "sign_failed", error: e.name }));
+    return answer(503, "SERVER_KEY");
+  }
+  const sent = await deliver(env, signature.jwt, { token, kind, language, sandbox: sandbox === true }, seconds());
+  if (sent.gone) {
+    await phone.forget();
+    return answer(410, "GONE");
+  }
+  if (sent.failed) {
+    console.error(JSON.stringify({ event: "apple_failed", reason: sent.failed }));
+    return answer(502, "APPLE");
+  }
+  return answer(200, "OK", { sandbox: sent.sandbox });
+}
+
+const ROUTES = { "/v1/phone": [register, "REGISTER_LIMIT"], "/v1/send": [send, "SEND_LIMIT"] };
+
+export default {
+  async fetch(request, env) {
+    const path = new URL(request.url).pathname;
+    if (!Object.hasOwn(ROUTES, path)) return answer(404, "NOT_FOUND");
+    if (request.method !== "POST") return answer(405, "METHOD");
+    const [run, limit] = ROUTES[path];
+    try {
+      const { success } = await env[limit].limit({ key: origin(request.headers.get("cf-connecting-ip")) });
+      if (!success) return answer(429, "LIMIT");
+      const body = await read(request);
+      return body ? await run(env, body) : answer(400, "BAD_REQUEST");
+    } catch (e) {
+      console.error(JSON.stringify({ event: "error", path, error: String(e).slice(0, 200) }));
+      return answer(500, "ERROR");
+    }
+  },
+};

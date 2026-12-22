@@ -1,5 +1,7 @@
 package expo.modules.deskiroh
 
+import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,12 +11,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.net.Uri
 import android.os.IBinder
-import java.util.Locale
+import android.os.PowerManager
+import android.os.SystemClock
 
 /**
- * Lightweight Android Foreground Service that keeps the P2P iroh tunnel alive in the background
- * so approvals, bot replies, and full-screen agent calls arrive without Firebase / cloud push.
+ * Android Foreground Service that keeps the P2P iroh tunnel alive in the background and shows what
+ * Desk has to say (`NoticeLoop`), without Firebase / cloud push and without the app's JavaScript.
  */
 class DeskKeepAliveService : Service() {
   companion object {
@@ -22,15 +26,18 @@ class DeskKeepAliveService : Service() {
     const val NOTIFICATION_ID = 4201
     const val ACTION_START = "expo.modules.deskiroh.action.START_KEEPALIVE"
     const val ACTION_STOP = "expo.modules.deskiroh.action.STOP_KEEPALIVE"
-    const val EXTRA_TITLE = "title"
-    const val EXTRA_BODY = "body"
+    /** The same channel as `APPROVAL_NOTIFICATION_CHANNEL` in the app, so there is one switch for all of them. */
+    const val NOTICE_CHANNEL_ID = "approval_requests"
+    const val NOTICE_ID = 4202
+    @Volatile private var running: DeskKeepAliveService? = null
 
-    fun start(context: Context, title: String, body: String): Boolean {
-      val intent = Intent(context, DeskKeepAliveService::class.java).apply {
-        action = ACTION_START
-        putExtra(EXTRA_TITLE, title.take(120))
-        putExtra(EXTRA_BODY, body.take(240))
-      }
+    internal fun start(context: Context, settings: LinkSettings): Boolean {
+      LinkStore(context).save(settings)
+      return launch(context)
+    }
+
+    internal fun launch(context: Context): Boolean {
+      val intent = Intent(context, DeskKeepAliveService::class.java).apply { action = ACTION_START }
       return try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
           context.startForegroundService(intent)
@@ -43,7 +50,24 @@ class DeskKeepAliveService : Service() {
       }
     }
 
+    /** False when the service does not run. */
+    internal fun poke(): Boolean {
+      val service = running ?: return false
+      val loop = service.loop ?: return false
+      // Before the alarm's own hold on the processor ends; the loop lets go when it rests again.
+      service.hold(loop, true)
+      loop.poke()
+      return true
+    }
+
+    /** The user is in the app and sees everything there. */
+    fun clearNotices(context: Context) {
+      val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      manager.activeNotifications.filter { it.id == NOTICE_ID }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
     fun stop(context: Context) {
+      LinkStore(context).clear()
       try {
         val intent = Intent(context, DeskKeepAliveService::class.java).apply {
           action = ACTION_STOP
@@ -59,26 +83,46 @@ class DeskKeepAliveService : Service() {
     }
   }
 
+  @Volatile private var loop: NoticeLoop? = null
+  private var awake: PowerManager.WakeLock? = null
+  private var state: LinkState? = null
+  private var english = false
+
   override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onDestroy() {
+    running = null
+    end()
+    super.onDestroy()
+  }
+
+  private fun end() {
+    val old = loop
+    loop = null
+    old?.finish()
+    synchronized(this) { awake?.takeIf { it.isHeld }?.release() }
+  }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
+      end()
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         stopForeground(STOP_FOREGROUND_REMOVE)
       } else {
         @Suppress("DEPRECATION")
         stopForeground(true)
       }
-      stopSelf()
+      // Only up to this command: a plain stopSelf() also drops a start that came right after it, and
+      // Android ends an app whose foreground service was asked for and never started.
+      stopSelf(startId)
       return START_NOT_STICKY
     }
 
-    val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Desk P2P"
-    val body = intent?.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() }
-      ?: inPhoneLanguage("Połączono z komputerem", "Connected to the computer")
-
-    ensureChannel()
-    val notification = buildNotification(title, body)
+    // Without an intent Android has restarted the service after ending the process.
+    val settings = LinkStore(this).load()
+    english = settings?.english ?: false
+    ensureChannels()
+    val notification = buildNotification(stateText())
     try {
       if (Build.VERSION.SDK_INT >= 34) {
         startForeground(
@@ -90,22 +134,108 @@ class DeskKeepAliveService : Service() {
         startForeground(NOTIFICATION_ID, notification)
       }
     } catch (_: Exception) {
-      stopSelf()
+      stopSelf(startId)
       return START_NOT_STICKY
+    }
+    if (settings == null) {
+      end()
+      stopSelf(startId)
+      return START_NOT_STICKY
+    }
+    running = this
+    val old = loop
+    if (old != null && old.settings == settings && old.isAlive) {
+      old.poke()
+    } else {
+      end()
+      try {
+        NativeBridge.prepare(this)
+        // Started only once it is the current one, or its first call for the wake lock would be ignored.
+        NoticeLoop(settings, Hands()).let { loop = it; it.start() }
+      } catch (_: LinkageError) {
+        // A build without the native library has no connection at all.
+      }
     }
     return START_STICKY
   }
 
-  private fun inPhoneLanguage(polish: String, english: String): String =
-    if (Locale.getDefault().language == "pl") polish else english
+  @Synchronized private fun hold(loop: NoticeLoop, on: Boolean) {
+    if (loop !== this.loop || !loop.isAlive) return
+    val lock = awake ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "desk:notices").apply { setReferenceCounted(false) }.also { awake = it }
+    if (on && !lock.isHeld) lock.acquire() else if (!on && lock.isHeld) lock.release()
+  }
 
-  private fun ensureChannel() {
+  private val manager get() = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+  /** What the loop needs from Android. */
+  private inner class Hands : NoticeLoop.Host {
+    override fun canShow(): Boolean = manager.areNotificationsEnabled() && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+      manager.getNotificationChannel(NOTICE_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
+
+    override fun show(notice: Notice): Boolean {
+      // In the app the same thing is on the screen already. A test is always shown: it was asked for.
+      val process = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+      if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && notice.kind != "test") return true
+      // Switched off while the question waited: Android would drop it without a word.
+      if (!canShow()) return false
+      val inbox = notice.kind == "desk-bot-reply"
+      val open = if (inbox) Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
+        else packageManager.getLaunchIntentForPackage(packageName)
+      val builder = builder(NOTICE_CHANNEL_ID)
+        .setContentTitle("Desk")
+        .setContentText(notice.text)
+        .setStyle(Notification.BigTextStyle().bigText(notice.text))
+        .setAutoCancel(true)
+        .setCategory(Notification.CATEGORY_MESSAGE)
+        // The text names nothing, so it may stand on a locked screen.
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
+      open?.let { builder.setContentIntent(pending(it, if (inbox) 1 else 2)) }
+      // A newer one of the same kind takes the place of the older, as on the iPhone, and sounds again.
+      // Android drops everything above 50 notifications of one app.
+      manager.notify(notice.kind, NOTICE_ID, builder.build())
+      return true
+    }
+
+    override fun state(loop: NoticeLoop, state: LinkState) {
+      if (loop !== this@DeskKeepAliveService.loop || this@DeskKeepAliveService.state == state) return
+      this@DeskKeepAliveService.state = state
+      manager.notify(NOTIFICATION_ID, buildNotification(stateText()))
+    }
+
+    override fun stayAwake(loop: NoticeLoop, on: Boolean) = hold(loop, on)
+
+    override fun wakeLater(delay: Long) {
+      val intent = Intent(this@DeskKeepAliveService, DeskWakeReceiver::class.java).setAction(DeskWakeReceiver.ACTION_POKE)
+      val alarm = PendingIntent.getBroadcast(this@DeskKeepAliveService, 3, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+      (getSystemService(Context.ALARM_SERVICE) as AlarmManager)
+        .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delay, alarm)
+    }
+  }
+
+  private fun stateText(): String = when (state) {
+    LinkState.ON -> inAppLanguage("Połączono z komputerem, powiadomienia działają", "Connected to the computer, notifications work")
+    LinkState.OFF -> inAppLanguage("Połączono z komputerem, powiadomienia wyłączone", "Connected to the computer, notifications are off")
+    LinkState.OLD_DESK -> inAppLanguage("Zaktualizuj Desk na komputerze, żeby dostawać powiadomienia", "Update Desk on the computer to get notifications")
+    LinkState.AWAY -> inAppLanguage("Brak połączenia z komputerem", "No connection to the computer")
+    null -> inAppLanguage("Łączę z komputerem", "Connecting to the computer")
+  }
+
+  // ------------------------------------------------------- notifications ----
+
+  private fun inAppLanguage(polish: String, english: String): String = if (this.english) english else polish
+
+  private fun ensureChannels() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (manager.getNotificationChannel(NOTICE_CHANNEL_ID) == null) {
+      manager.createNotificationChannel(NotificationChannel(
+        NOTICE_CHANNEL_ID, inAppLanguage("Zgody, boty i koniec pracy", "Approvals, bots and finished work"), NotificationManager.IMPORTANCE_HIGH
+      ))
+    }
     if (manager.getNotificationChannel(CHANNEL_ID) != null) return
     val channel = NotificationChannel(
       CHANNEL_ID,
-      inPhoneLanguage("Połączenie z komputerem", "Connection to the computer"),
+      inAppLanguage("Połączenie z komputerem", "Connection to the computer"),
       NotificationManager.IMPORTANCE_LOW
     ).apply {
       setShowBadge(false)
@@ -116,20 +246,14 @@ class DeskKeepAliveService : Service() {
     manager.createNotificationChannel(channel)
   }
 
-  private fun buildNotification(title: String, body: String): Notification {
-    val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    }
-    val pending = launch?.let {
-      PendingIntent.getActivity(
-        this,
-        NOTIFICATION_ID,
-        it,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-      )
-    }
+  private fun pending(intent: Intent, code: Int): PendingIntent = PendingIntent.getActivity(
+    this, code, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+  )
+
+  private fun builder(channel: String): Notification.Builder {
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      Notification.Builder(this, CHANNEL_ID)
+      Notification.Builder(this, channel)
     } else {
       @Suppress("DEPRECATION")
       Notification.Builder(this)
@@ -137,16 +261,17 @@ class DeskKeepAliveService : Service() {
     // The status bar shows only the shape: the app icon would be a white dot there.
     @Suppress("DiscouragedApi")
     val shape = resources.getIdentifier("notification_icon", "drawable", packageName)
-    builder
-      .setSmallIcon(if (shape != 0) shape else applicationInfo.icon)
-      .setContentTitle(title)
+    return builder.setSmallIcon(if (shape != 0) shape else applicationInfo.icon)
+  }
+
+  private fun buildNotification(body: String): Notification {
+    val builder = builder(CHANNEL_ID)
+      .setContentTitle("Desk")
       .setContentText(body)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(Notification.CATEGORY_SERVICE)
-    if (pending != null) {
-      builder.setContentIntent(pending)
-    }
+    packageManager.getLaunchIntentForPackage(packageName)?.let { builder.setContentIntent(pending(it, NOTIFICATION_ID)) }
     return builder.build()
   }
 }

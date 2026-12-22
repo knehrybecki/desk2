@@ -5,6 +5,7 @@ import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/s
 import { ALL_RIGHTS } from './desk/logic';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
+import { stopSending } from './pushServer';
 import { forgetPairedHost, getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
 
 export interface DeskTransportState {
@@ -30,7 +31,7 @@ const pl = {
   token: 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.',
   unreachable: 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.',
   notCode: 'Wklej pełny link parowania desk://pair/.',
-  native: NATIVE_UNAVAILABLE_MESSAGE, background: 'Połączono z komputerem, powiadomienia działają',
+  native: NATIVE_UNAVAILABLE_MESSAGE,
 };
 const en: typeof pl = {
   replaceTitle: 'Change the computer?',
@@ -39,7 +40,7 @@ const en: typeof pl = {
   token: 'The pairing code is wrong, used or out of date. Show a new one on the computer.',
   unreachable: 'Cannot reach the computer. Check that Desk is running and remote access is on.',
   notCode: 'Paste the whole pairing link desk://pair/.',
-  native: 'This build has no connection module.', background: 'Connected to the computer, notifications work',
+  native: 'This build has no connection module.',
 };
 
 /** Asks before a pairing link replaces the desktop the phone is paired with. */
@@ -77,7 +78,10 @@ function describeError(e: unknown, w: typeof pl): string {
 /** A computer this iPhone leaves must not go on sending it notifications. One that is off keeps its list. */
 async function leave(old: IrohTransport, next: string | undefined): Promise<void> {
   if (Platform.OS !== 'ios' || !old.host || old.host.node === next) return;
-  await Promise.race([old.pushToken(null, 'pl').catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+  // The next computer gets a key of its own, which ends the old one.
+  // Without the server now, `useApplePush` tells it later.
+  if (!next) void stopSending().catch(() => {});
+  await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }
 
 /**
@@ -103,6 +107,8 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
   const [notice, setNotice] = useState<DeskTransportState['notice']>(null);
   const noticeId = useRef(0);
   const realRef = useRef<IrohTransport | null>(null);
+  /** A computer being left: it is told that this phone no longer wants its notifications. */
+  const leaving = useRef<Promise<unknown>>(Promise.resolve());
   // Resume and pairing run one after the other, never interleaved.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const serial = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
@@ -121,7 +127,11 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     realRef.current = t;
     setReal(t);
     setEpoch((n) => n + 1);
-    if (old) void leave(old, t?.host?.node).finally(() => { old.close().catch(() => {}); });
+    if (old) {
+      // A pairing that follows waits for it: the new computer's key must not come before the old one's end.
+      const left = leave(old, t?.host?.node).catch(() => {}).finally(() => { old.close().catch(() => {}); });
+      leaving.current = Promise.all([leaving.current, left]);
+    }
   }, []);
 
   // Resume a saved pairing. The first request dials, so a sleeping computer does not hold up the start.
@@ -167,6 +177,7 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
       return serial(async () => {
         let t: IrohTransport | null = null;
         let adopted = false;
+        await leaving.current;
         try {
           // Replacing a paired desktop is the user's decision, never a side effect of a link.
           const current = realRef.current?.host?.node;
@@ -218,16 +229,10 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     return () => sub.remove();
   }, [askFor, pairFromUrl]);
 
-  // Keep the P2P iroh tunnel alive on Android while paired so approvals, bot replies,
-  // and full-screen calls arrive immediately in the background without Firebase/cloud push.
+  // The background service of Android starts in `useBackgroundNotices`; without a computer it ends here.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !native) return;
-    if (real?.host) {
-      native.startKeepAlive?.('Desk', text.current.background).catch(() => {});
-    } else {
-      native.stopKeepAlive?.().catch(() => {});
-    }
-  }, [native, real]);
+    if (Platform.OS === 'android' && native && !starting && !real?.host) native.stopKeepAlive?.().catch(() => {});
+  }, [native, real, starting]);
 
   return { transport: real ?? unpaired, starting, ask, askFor, cancelAsk, notice, epoch, pairFromUrl, disconnect };
 }

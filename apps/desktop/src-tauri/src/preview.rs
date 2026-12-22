@@ -55,7 +55,7 @@ static DOCS: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
 const MAX_DOC: u64 = 5 * 1024 * 1024;
 
 /// Mermaid, bundled so diagrams render offline and no CDN script runs.
-const MERMAID_JS: &[u8] = include_bytes!(concat!(
+pub(crate) const MERMAID_JS: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../node_modules/mermaid/dist/mermaid.min.js"
 ));
