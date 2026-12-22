@@ -2763,6 +2763,13 @@ impl mcp::McpHost for DesktopMcpHost {
                 return Err("no free session slot for this agent in the project".into());
             }
         }
+        let usual_effort = layout::load(&self.app.state::<App>().layout_path).delegated_effort;
+        let usual_effort = Some(usual_effort.as_str()).filter(|effort| req.task.is_some() && !effort.is_empty());
+        // In a terminal the agent gets it on start. Only these two take it there; to refuse the others over a mere
+        // default would stop the work.
+        let effort = if for_chat.is_some() { None } else {
+            req.effort.as_deref().or(usual_effort.filter(|_| matches!(req.agent.as_str(), "claude" | "codex")))
+        };
         let slug = open_session_selected(
             &self.app,
             req.project_path.clone(),
@@ -2775,7 +2782,7 @@ impl mcp::McpHost for DesktopMcpHost {
             req.nesting_depth,
             tiles::View::Term,
             req.model.clone(),
-            None,
+            effort.map(Into::into),
             extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
             lock::Permit::Unlocked,
         )?;
@@ -2784,7 +2791,7 @@ impl mcp::McpHost for DesktopMcpHost {
         }
         if let Some(text) = for_chat {
             use phone_window::Miss;
-            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref()) {
+            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort) {
                 Ok(()) => {}
                 // The chat may have it: a second delivery would start the work twice.
                 Err(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the task; check it with read_conversation before you open another one")),
@@ -2808,6 +2815,21 @@ impl mcp::McpHost for DesktopMcpHost {
             return Err("desk is locked".into());
         }
         close_child(&self.app, parent, slug)
+    }
+
+    fn account_for_task(&self, lead: Option<&str>, project_path: &str, agent: &str) -> Option<String> {
+        let app = self.app.state::<App>();
+        // The person may have moved the chat of the lead to another account or agent than its tile was opened with.
+        let lead = lead.and_then(|slug| phone_host::chat_account(&self.app, slug).or_else(|| {
+            let tiles = app.tiles(&self.app.state::<chat::Chats>());
+            tiles.into_iter().find(|t| t.info.slug == slug).map(|t| (t.info.agent, t.info.account))
+        }));
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+        accounts::delegated_choice(
+            &layout::load(&app.layout_path), &accounts::list(&env::support_dir(), &env::home()), project_path, agent,
+            lead.as_ref().map(|(agent, account)| (agent.as_str(), account.as_str())),
+            |project, dir| orchestrator::verify_worktree_link(&real(project), &real(dir)).is_ok(),
+        )
     }
 
     fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {

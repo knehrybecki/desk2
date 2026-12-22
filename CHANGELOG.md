@@ -8,11 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
 - Manager mode: the lead can change the model and effort of the sessions it opened, also while they work: Claude takes a new model at once, and a new effort with the next message. The list of sessions shows the effort next to their model.
+- Manager mode: a session opened by the lead starts with low effort, in every agent whose model has a choice of effort. The lead can ask for more when the work is hard, and you change the usual level in Settings, Orchestration.
 - Manager mode: the lead sees when the work of a session failed, for example at a usage limit, and why. Before, such a session looked idle.
 - Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
 
 ### Fixed
 - Manager mode: a session opened by the lead shows the view chosen in Settings, with the task and the progress in it. Before, the task ran in the chat while the session showed an empty terminal, and the lead read no answers from it.
+- Manager mode: a session opened by the lead works on the account of the lead, or on the account of the project. Before, it could get the account of a session closed long ago, even one with its limit used up. The question for your approval names the account.
 - Manager mode: work can be given to Antigravity together with a chosen model.
 - When the window of Desk does not answer, an agent that reads another session gets an error instead of an empty conversation.
 

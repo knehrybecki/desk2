@@ -239,6 +239,41 @@ describe("sessions", () => {
     await expect(tune({ effort: "low" })).rejects.toThrow("terminal");
   });
 
+  it("starts delegated work with little effort, as far as the model has it, and holds on to what was asked for", async () => {
+    const { bridge, backend, store, now } = setup();
+    fetchCatalog.mockResolvedValue({ errors: [], models: [
+      { id: "sonnet", name: "Sonnet", agent: "claude", efforts: ["low", "high"] }, { id: "haiku", name: "Haiku", agent: "claude", efforts: [] },
+      { id: "deep", name: "Deep", agent: "claude", efforts: ["medium", "high"] },
+    ] });
+    let n = 0;
+    const begin = async (ask: object) => {
+      const slug = `kid${++n}`;
+      now.sessions = [...now.sessions, session(slug, "/a")];
+      await bridge.answer({ kind: "begin", slug, text: "Zadanie", ...ask });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith(`seschat:${slug}`, expect.stringContaining("Zadanie"), []));
+      const { selectedModel } = store.get(`seschat:${slug}`)!.meta;
+      return [selectedModel?.id, selectedModel?.effort];
+    };
+    expect(await begin({ usualEffort: "low" })).toEqual(["opus", "low"]);
+    expect(await begin({ model: "sonnet", usualEffort: "low" })).toEqual(["sonnet", "low"]);
+    // The setting is a wish, what the lead asks for is not.
+    expect(await begin({ model: "haiku", usualEffort: "low" })).toEqual(["haiku", null]);
+    expect(await begin({ model: "deep", usualEffort: "low" })).toEqual(["deep", "medium"]);
+    expect(await begin({ model: "deep", effort: "high", usualEffort: "low" })).toEqual(["deep", "high"]);
+    now.sessions = [...now.sessions, session("no", "/a")];
+    await expect(bridge.answer({ kind: "begin", slug: "no", text: "Zadanie", model: "deep", effort: "low" })).rejects.toThrow("medium, high");
+    expect(backend.send).not.toHaveBeenCalledWith("seschat:no", expect.anything(), expect.anything());
+  });
+
+  it("tells which account the chat of a lead works with", async () => {
+    const { bridge, store } = setup();
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null });
+    await store.configure("seschat:a", { account: "claude-office" });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office" });
+    sessionTileViews.set("a", "term");
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toBeNull();
+  });
+
   it("tells a lead that the work of a session failed", async () => {
     const { bridge, backend, store, chat } = setup();
     await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });

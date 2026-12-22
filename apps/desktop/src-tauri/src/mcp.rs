@@ -59,6 +59,7 @@ const MAX_PLAN_ITEMS: usize = 500;
 const MAX_SUMMARY_CHARS: usize = 400;
 /// A delegated task travels on the command line of the new session, which tmux caps.
 const MAX_TASK_CHARS: usize = 8000;
+const EFFORTS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const MAX_DETAIL_CHARS: usize = 1200;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -378,6 +379,8 @@ pub struct OpenSessionRequest {
     pub account: Option<String>,
     pub resume: Option<String>,
     pub model: Option<String>,
+    /// Asked for with a task; without it the owner's setting for delegated sessions counts.
+    pub effort: Option<String>,
     /// Work handed to the new session as its first message.
     pub task: Option<String>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
@@ -459,6 +462,8 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (parent, slug);
         Err("close_session is not available".into())
     }
+    /// The account of a session that gets a task and for which none was named: the lead's, else the project's.
+    fn account_for_task(&self, _lead: Option<&str>, _project_path: &str, _agent: &str) -> Option<String> { None }
     /// Whether `slug` is an open session that the tile `parent` gave work to.
     fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
         let _ = (parent, slug);
@@ -1135,9 +1140,10 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "projectPath": { "type": "string", "description": "Absolute path to a known project (optional: defaults to the current active project)." },
                     "agent": { "type": "string", "default": "claude" },
                     "instance": { "type": "integer", "minimum": 0, "maximum": 64, "default": 1 },
-                    "account": { "type": "string" },
+                    "account": { "type": "string", "description": "Optional account id. With a task the default is your own account, else the project's." },
                     "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
                     "model": { "type": "string", "description": "Optional model id for that agent." },
+                    "effort": { "type": "string", "enum": EFFORTS, "description": "Thinking effort, only with a task. Leave it out to use the owner's setting for delegated sessions (low unless changed); raise it only for hard work." },
                     "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode)." }
                 },
                 "additionalProperties": false
@@ -2934,7 +2940,7 @@ impl McpEngine {
                 })
             }
             "open_session" => {
-                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume", "model", "task"])?;
+                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume", "model", "effort", "task"])?;
                 let raw_project = optional_str(obj, "projectPath", 1024)?
                     .filter(|s| !s.trim().is_empty() && s.trim() != ".")
                     .or_else(|| (!session.project_path.is_empty()).then(|| session.project_path.clone()))
@@ -2988,12 +2994,27 @@ impl McpEngine {
                 if let Some(task) = &task {
                     crate::agents::task_args(&agent, task)?;
                 }
+                let effort = optional_str(obj, "effort", 20)?;
+                if let Some(effort) = &effort {
+                    if task.is_none() {
+                        return Err("effort goes with a task; without one the person picks it in the session".into());
+                    }
+                    if !EFFORTS.contains(&effort.as_str()) {
+                        return Err(format!("effort must be one of: {}", EFFORTS.join(", ")));
+                    }
+                }
                 let parent = task.as_ref().and_then(|_| tile_of(session));
+                // Settled before the person is asked, so that they see where the work will really go.
+                let account = match &task {
+                    Some(_) => account.or_else(|| self.host.account_for_task(parent.as_deref(), &project_path, &agent)),
+                    None => account,
+                };
                 let details = format!(
-                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\ntask: {}",
+                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\ntask: {}",
                     account.as_deref().unwrap_or("(default)"),
                     resume.as_deref().unwrap_or("(new)"),
                     model.as_deref().unwrap_or("(default)"),
+                    effort.as_deref().unwrap_or("(default)"),
                     task.as_deref().map_or("(none)".into(), |task| redact_text(task, Some(&session.token)))
                 );
                 Ok(PreparedWrite {
@@ -3007,6 +3028,7 @@ impl McpEngine {
                         account,
                         resume,
                         model,
+                        effort,
                         task,
                         parent,
                     }),
@@ -4215,6 +4237,9 @@ mod tests {
             self.opened.lock().unwrap().push(req);
             Ok("acme-codex-1".into())
         }
+        fn account_for_task(&self, lead: Option<&str>, _project_path: &str, agent: &str) -> Option<String> {
+            Some(format!("{agent}-of-{}", lead.unwrap_or("project")))
+        }
         fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             let own = self.children.lock().unwrap().iter().any(|(p, s)| p == parent && s == slug);
             if own { Ok(()) } else { Err("only a session you opened with a task".into()) }
@@ -4283,6 +4308,7 @@ mod tests {
                 resume: None,
                 nesting_depth: 0,
                 model: None,
+                effort: None,
                 task: None,
                 parent: None,
             })?;
@@ -5667,9 +5693,32 @@ mod tests {
         assert!(spoken_for("open_session", &json!({})) && spoken_for("open_session", &json!({"task": null})) && spoken_for("notify_owner", &json!({})));
         assert!(!spoken_for("open_session", &secret) && !spoken_for("close_session", &json!({"slug": "x"})));
         // Without a task nothing is delegated; the parent is never an argument.
-        assert_eq!(open(&session, json!({"projectPath": host.project_path()})).unwrap().parent, None);
+        let plain = open(&session, json!({"projectPath": host.project_path()})).unwrap();
+        assert_eq!((plain.parent, plain.account), (None, None));
         assert!(open(&session, json!({"projectPath": host.project_path(), "parent": "x"})).is_err());
         assert!(open(&session, json!({"projectPath": host.project_path(), "agent": "claude", "task": "a", "resume": "0f8fad5b-d9cb-469f-a165-70867728950e"})).is_err());
+    }
+
+    #[test]
+    fn a_delegated_session_gets_the_account_of_its_lead_and_the_effort_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "root", "test-token");
+        let open = |more: Value| {
+            let mut args = json!({"projectPath": host.project_path(), "agent": "codex", "task": "a"});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let write = engine.prepare_write_tool(&session, "open_session", &args)?;
+            let WriteAction::OpenSession(req) = write.action else { panic!("wrong action") };
+            Ok::<_, String>((req.account, req.effort, write.details))
+        };
+        let (account, effort, details) = open(json!({})).unwrap();
+        assert_eq!((account.as_deref(), effort), (Some("codex-of-root"), None));
+        assert!(details.contains("account: codex-of-root"), "{details}");
+        let (account, effort, details) = open(json!({"account": "mine", "effort": "high"})).unwrap();
+        assert_eq!((account.as_deref(), effort.as_deref()), (Some("mine"), Some("high")));
+        assert!(details.contains("account: mine") && details.contains("effort: high"), "{details}");
+        assert!(open(json!({"effort": "huge"})).unwrap_err().contains("low, medium"));
+        assert!(engine.prepare_write_tool(&session, "open_session", &json!({"projectPath": host.project_path(), "effort": "low"})).is_err());
     }
 
     #[test]

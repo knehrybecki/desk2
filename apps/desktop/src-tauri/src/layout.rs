@@ -31,6 +31,8 @@ pub fn normalize_cli_updates(mode: &str) -> String {
     }
 }
 
+const DEFAULT_DELEGATED_EFFORT: &str = "low";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LaunchMode {
@@ -159,6 +161,8 @@ pub struct Layout {
     pub leader_agent: String,
     /// Maximum new Desk MCP child-session nesting depth (1..=8), not workflow sequence length.
     pub nest_limit: u32,
+    /// Effort of a session that another one gives work to: "low" ... "max", "" leaves it to its agent.
+    pub delegated_effort: String,
     /// Automatically close completed workflow worker chats after 2 minutes.
     pub auto_close_workers: bool,
     /// Legacy compatibility field, always false: only a person can approve requests.
@@ -328,6 +332,7 @@ impl Default for Layout {
             computer_pause: true,
             leader_agent: DEFAULT_LEADER_AGENT.into(),
             nest_limit: DEFAULT_NEST_LIMIT,
+            delegated_effort: DEFAULT_DELEGATED_EFFORT.into(),
             auto_close_workers: false,
             coord_approve: false,
             last_seen_version: String::new(),
@@ -369,6 +374,9 @@ impl Layout {
         self.chat_contrast = self.chat_contrast.clamp(50, 100);
         self.columns = self.columns.clamp(1, 8);
         self.nest_limit = self.nest_limit.clamp(1, 8);
+        if !matches!(self.delegated_effort.as_str(), "" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") {
+            self.delegated_effort = DEFAULT_DELEGATED_EFFORT.into();
+        }
         self.perm_default = normalize_perm_default(&self.perm_default);
         self.agent_perms = self
             .agent_perms
@@ -745,8 +753,9 @@ mod tests {
     fn options_fields_round_trip_and_clamp() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("layout.json");
-        std::fs::write(&p, r#"{"columns":99,"nestLimit":0,"permDefault":"bogus","leaderAgent":""}"#).unwrap();
+        std::fs::write(&p, r#"{"columns":99,"nestLimit":0,"permDefault":"bogus","leaderAgent":"","delegatedEffort":"bogus"}"#).unwrap();
         let l = load(&p);
+        assert_eq!((l.delegated_effort.as_str(), Layout::default().delegated_effort.as_str()), ("low", "low"));
         assert_eq!(l.columns, 8);
         assert_eq!(l.nest_limit, 1);
         assert_eq!(l.perm_default, DEFAULT_PERM_MODE);
@@ -766,6 +775,7 @@ mod tests {
             computer_pause: false,
             leader_agent: "codex".into(),
             nest_limit: 2,
+            delegated_effort: String::new(),
             auto_close_workers: true,
             coord_approve: true,
             last_seen_version: "2.0.0-alpha.1".into(),

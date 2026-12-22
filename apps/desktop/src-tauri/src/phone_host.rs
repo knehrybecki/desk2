@@ -337,9 +337,16 @@ pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> R
     phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent, "delegated": delegated }), time).map(|v| v == json!(true))
 }
 
-/// The first message of a session just opened, in its chat.
-pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>) -> Result<(), phone_window::Miss> {
-    phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text, "model": model }), WRITE).map(drop)
+/// The first message of a session just opened, in its chat. `effort`: asked for, a model without it is an error.
+/// `usual_effort`: used as far as the model has it.
+pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>) -> Result<(), phone_window::Miss> {
+    phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort }), WRITE).map(drop)
+}
+
+/// Agent and account that the chat of a tile works with. `None`: the tile shows its terminal, or nobody answered.
+pub(crate) fn chat_account(app: &AppHandle, slug: &str) -> Option<(String, String)> {
+    let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
+    Some((answer["agent"].as_str()?.into(), answer["account"].as_str()?.into()))
 }
 
 /// A further message for a session that is open already: where its tile works. Returns its place among what waits for
@@ -575,7 +582,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
     if let Some(text) = for_chat {
-        begin(app, &slug, &text, None).map_err(|miss| {
+        begin(app, &slug, &text, None, None, None).map_err(|miss| {
             let why = String::from(miss);
             tr!("Sesja jest otwarta, ale zadanie do niej nie doszło: {why}", "The session is open, but the task did not reach it: {why}")
         })?;

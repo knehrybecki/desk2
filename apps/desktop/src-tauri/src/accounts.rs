@@ -18,7 +18,7 @@ pub(crate) mod skills_hub;
 mod classic;
 mod switch;
 pub use switch::prepare_account_switch;
-pub use classic::{import_classic, session_accounts, session_choice};
+pub use classic::{delegated_choice, import_classic, session_accounts, session_choice};
 
 use crate::claude_import::{self, McpSpec};
 use serde::{Deserialize, Serialize};

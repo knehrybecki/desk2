@@ -100,6 +100,22 @@ pub fn session_choice(layout: &layout::Layout, path: &str, agent: &str, instance
     })
 }
 
+/// For a session that another one gives work to: the account of that `lead` (agent and account), then the project's,
+/// then the agent's default. A tile that was in the same place before has no say, its account may be used up.
+pub fn delegated_choice(
+    layout: &layout::Layout, accounts: &[Account], path: &str, agent: &str, lead: Option<(&str, &str)>, is_worktree_of: impl Fn(&Path, &Path) -> bool,
+) -> Option<String> {
+    let there = |id: &&str| accounts.iter().any(|a| a.agent == agent && a.id == *id);
+    let of_project = || {
+        let own = &layout.project_accounts;
+        own.get(path).or_else(|| own.iter().find(|(project, _)| is_worktree_of(Path::new(project), Path::new(path))).map(|(_, id)| id)).map(String::as_str)
+    };
+    lead.filter(|(of, _)| *of == agent).map(|(_, id)| id).filter(there)
+        .or_else(|| (agent == "claude").then(of_project).flatten().filter(there))
+        .or_else(|| accounts.iter().find(|a| a.agent == agent && a.is_default).map(|a| a.id.as_str()))
+        .map(String::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +141,26 @@ mod tests {
         import_classic(&support, &home, &mut layout).unwrap();
         assert!(list(&support, &home).iter().all(|a| a.id != "office"));
         assert!(!home.exists());
+    }
+
+    #[test]
+    fn a_delegated_session_never_takes_the_account_of_a_tile_that_was_there_before() {
+        let all: Vec<Account> = [("claude-default", "claude", true), ("firma2", "claude", false), ("codex-default", "codex", true)].map(|(id, agent, is_default)| Account {
+            id: id.into(), agent: agent.into(), name: id.into(), dir: String::new(), builtin: is_default, is_default, api_provider: None, api_model: None,
+        }).into();
+        let mut layout = layout::Layout::default();
+        layout.tile_accounts.insert("claude#2:/p".into(), "firma2".into());
+        let choose = |layout: &layout::Layout, path: &str, agent: &str, lead| delegated_choice(layout, &all, path, agent, lead, |project, dir| project == Path::new("/p") && dir == Path::new("/copy"));
+        // The account goes on explicitly, so `session_choice` does not look at the tile.
+        assert_eq!(choose(&layout, "/p", "claude", None).as_deref(), Some("claude-default"));
+        layout.project_accounts.insert("/p".into(), "firma2".into());
+        assert_eq!(choose(&layout, "/p", "claude", None).as_deref(), Some("firma2"));
+        assert_eq!(choose(&layout, "/copy", "claude", None).as_deref(), Some("firma2"), "a worktree is the same project");
+        assert_eq!(choose(&layout, "/other", "claude", None).as_deref(), Some("claude-default"));
+        assert_eq!(choose(&layout, "/p", "claude", Some(("claude", "claude-default"))).as_deref(), Some("claude-default"), "the lead comes first");
+        assert_eq!(choose(&layout, "/p", "codex", Some(("claude", "firma2"))).as_deref(), Some("codex-default"), "another agent signs in on its own");
+        assert_eq!(choose(&layout, "/p", "claude", Some(("claude", "removed"))).as_deref(), Some("firma2"));
+        assert_eq!(choose(&layout, "/p", "opencode", None), None);
     }
 
     #[test]

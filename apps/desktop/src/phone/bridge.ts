@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
-import type { Catalog } from "@/lib/chatChoices";
+import type { Catalog, SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
 import { preparePicked } from "@/lib/attachments";
@@ -50,7 +50,9 @@ export interface PhoneParts {
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "startsInChat"; agent: string; delegated?: boolean }
-  | { kind: "begin"; slug: string; text: string; model?: string | null }
+  /** `effort`: exactly this one. `usualEffort`: without one, this or the nearest that the model has. */
+  | { kind: "begin"; slug: string; text: string; model?: string | null; effort?: string | null; usualEffort?: string | null }
+  | { kind: "account"; slug: string }
   | { kind: "assign"; slug: string; text: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
@@ -58,6 +60,7 @@ export type PhoneAskAction = Picked<PhoneAction>
 
 interface DotStatus { available: boolean; connected: boolean; dotId: string | null; dotName: string | null }
 
+const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
 const CATALOG_MS = 6_000;
 const NEW_SESSION_MS = 15_000;
 
@@ -88,7 +91,12 @@ export class PhoneBridge {
         // to stays in the background: its tile opens as the owner set it, and the task has to go to the same place.
         return initialTileView(ask.agent, layout ?? {}, ask.delegated ? "" : "#?view=chat") === "chat";
       }
-      case "begin": return this.begin(ask.slug, ask.text, ask.model);
+      case "begin": return this.begin(ask);
+      case "account": {
+        const id = this.tile(ask.slug);
+        const thread = id ? this.p.store.get(id) : undefined;
+        return thread ? { agent: threadModel(thread.meta).agent, account: thread.meta.account ?? null } : null;
+      }
       case "assign": return this.assign(ask.slug, ask.text);
       case "tune": return this.tune(ask);
       case "botCallSay": return { text: await this.botCallSay(ask) };
@@ -332,7 +340,7 @@ export class PhoneBridge {
   }
 
   /** The first message of a session that the phone, or another session, has just opened. */
-  private async begin(slug: string, text: string, model?: string | null) {
+  private async begin({ slug, text, model, effort, usualEffort }: Extract<PhoneAskAction, { kind: "begin" }>) {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
@@ -340,7 +348,10 @@ export class PhoneBridge {
     void qc.refetchQueries({ queryKey: ["sessions"] });
     const until = Date.now() + NEW_SESSION_MS;
     // The computer waits a little longer than this for the whole answer: the models are read in the meantime.
-    if (model) void this.catalog();
+    const chosen = !!(model || effort || usualEffort);
+    // A chat starts with high effort when nobody set one, which the chosen model may not have.
+    const choice = { model, effort, usualEffort: usualEffort || "high" };
+    if (chosen) void this.catalog();
     while (!desk().sessions.some((s) => s.slug === slug)) {
       if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
       await later(100, null);
@@ -348,9 +359,8 @@ export class PhoneBridge {
     sessionTileViews.set(slug, "chat");
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
-    if (model) {
-      const session = desk().sessions.find((s) => s.slug === slug)!;
-      if (!await store.configure(id, await this.picked(this.modelsUnder(session.agent), model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    if (chosen && !await store.configure(id, { selectedModel: await this.choose(id, choice) })) {
+      throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     }
     await this.deliver(id, text);
     return {};
@@ -376,42 +386,54 @@ export class PhoneBridge {
     return agent === "antigravity" || this.p.desk().agents.some((a) => a.id === agent && a.command === "agy") ? "agy" : agent;
   }
 
+  /** The settings of a chat with another model or effort. With `usualEffort` a level that the model lacks gives the nearest one. */
+  private async choose(id: string, { model, effort, usualEffort }: { model?: string | null; effort?: string | null; usualEffort?: string | null }): Promise<SelectedModel> {
+    const { store, desk } = this.p;
+    const thread = store.get(id)!;
+    const chatAgent = threadAgent(thread);
+    const antigravity = desk().sessions.some((s) => tileChatId(s.slug) === id && s.agent === "antigravity");
+    const agent = this.modelsUnder(chatAgent === "gemini" && antigravity ? "antigravity" : chatAgent);
+    const catalog = await this.catalog();
+    const models = botModelsForAgent(agent, catalog, detectGeminiProgram(desk().agents, catalog));
+    // The models may have taken a while to read.
+    const { meta } = store.get(id) ?? thread;
+    const current = threadModel(meta);
+    const wanted = model && model !== current.id ? findBotModelOption(models, model) : undefined;
+    // Without the models of this agent nobody can tell which one is wrong: its own program will.
+    const listed = !!catalog?.models.some((m) => m.agent === current.agent);
+    if (model && model !== current.id && !wanted && listed) {
+      throw new Error(`${agent} has no model "${model}"; allowed: ${models.map((m) => m.id).slice(0, 60).join(", ")}`);
+    }
+    const target = wanted?.id ?? (model || current.id);
+    const known = wanted ?? findBotModelOption(models, target);
+    const efforts = known?.efforts ?? (agent === "claude" || agent === "codex" ? effortsForBotModel(agent, target, models) : []);
+    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : target);
+    if (effort && !efforts.length) {
+      const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
+      throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);
+    }
+    let level = effort || usualEffort || threadEffort(meta);
+    if (efforts.length && (!level || !efforts.includes(level))) {
+      if (effort || !usualEffort) throw new Error(`${name} has no effort "${level ?? ""}"; give one of: ${efforts.join(", ")}`);
+      level = efforts.find((e) => EFFORTS.indexOf(e) >= EFFORTS.indexOf(usualEffort)) ?? efforts.at(-1)!;
+    }
+    return {
+      agent: current.agent, id: known ? resolveBotModelIdForEffort(known, level ?? "") : target, name, efforts: [...efforts], effort: efforts.length ? level : null,
+      ...(agent === "agy" ? { program: "agy" } : meta.selectedModel?.program ? { program: meta.selectedModel.program } : {}),
+    };
+  }
+
   /**
    * Another model or effort for a session, asked for by the one that opened it. Its agent, account and permissions stay,
    * and a new effort never changes the model. What cannot be done is an error with the choices, not something close to it.
    */
   private async tune({ slug, model, effort }: Extract<PhoneAskAction, { kind: "tune" }>) {
-    const { store, desk } = this.p;
+    const { store } = this.p;
     const id = this.tile(slug);
     const thread = id ? store.get(id) : undefined;
     if (!id || !thread) throw new Error("this session works in its terminal; its model and effort can be changed only there");
     if (thread.meta.autoModel) throw new Error("this session uses Auto, which picks the model and the effort by itself");
-    const agent = this.modelsUnder(threadAgent(thread));
-    const catalog = await this.catalog();
-    const program = detectGeminiProgram(desk().agents, catalog);
-    const models = botModelsForAgent(agent, catalog, program);
-    // The models may have taken a while to read.
-    const { meta } = store.get(id) ?? thread;
-    const current = threadModel(meta);
-    const wanted = model && model !== current.id ? findBotModelOption(models, model) : undefined;
-    if (model && model !== current.id && !wanted) {
-      throw new Error(`${agent} has no model "${model}"; allowed: ${models.map((m) => m.id).slice(0, 60).join(", ") || "none known"}`);
-    }
-    const known = wanted ?? findBotModelOption(models, current.id);
-    const efforts = known?.efforts ?? (["claude", "codex"].includes(agent) ? effortsForBotModel(agent, current.id, models) : []);
-    const level = effort ?? threadEffort(meta);
-    const name = wanted?.name ?? meta.selectedModel?.name ?? current.name;
-    if (effort && !efforts.length) {
-      const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
-      throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);
-    }
-    if (efforts.length && (!level || !efforts.includes(level))) {
-      throw new Error(`${name} has no effort "${level ?? ""}"; give one of: ${efforts.join(", ")}`);
-    }
-    const selectedModel = {
-      agent: current.agent, id: known ? resolveBotModelIdForEffort(known, level ?? "") : current.id, name, efforts: [...efforts], effort: efforts.length ? level : null,
-      ...(agent === "agy" ? { program: "agy" } : meta.selectedModel?.program ? { program: meta.selectedModel.program } : {}),
-    };
+    const selectedModel = await this.choose(id, { model, effort });
     if (!await store.configure(id, { selectedModel })) throw new Error("this session cannot be changed now");
     // A working Claude takes a new model at its next step. It confirms a new effort too, but its requests carry that one
     // only from the next message on (seen in 2.1.356).

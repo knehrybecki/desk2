@@ -1197,7 +1197,7 @@ export class ChatStore {
           `- Zlecaj dostępnym lokalnym agentom/modelom (${peerList}) narzędziami serwera MCP „desk”, a nie po cichu z powłoki: właściciel widzi wtedy podsesje pod Twoją w drzewie sesji. Drobne kroki możesz też dać sub-agentom.`,
           "- Nowy temat dostaje nową podsesję: open_session (agent, opcjonalnie model, pełna treść zadania w task). Niezależne tematy zlecaj równolegle.",
           "- Poprawka albo dalszy ciąg tego samego tematu idzie do tej samej podsesji, bo zna już kontekst: send_task (jej slug i task). Gdy podsesja pracuje, zadanie czeka w jej kolejce.",
-          "- Poziom myślenia podsesji: domyślnie niski (low), wyższy tylko przy trudnym zadaniu. Model i poziom zmieniasz przez set_session_model, także w trakcie pracy; gdy właściciel o to prosi, zrób to od razu dla wszystkich wskazanych podsesji.",
+          "- Poziom myślenia podsesji: domyślnie niski (low) albo taki, jaki właściciel ustawił w Opcjach; nie podawaj effort w open_session, chyba że zadanie jest trudne. Model i poziom zmieniasz przez set_session_model, także w trakcie pracy; gdy właściciel o to prosi, zrób to od razu dla wszystkich wskazanych podsesji.",
           "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
           "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
           "- Przy następnej wiadomości właściciela sprawdź stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają, a stan „error” znaczy, że praca padła (powód w „error”).",

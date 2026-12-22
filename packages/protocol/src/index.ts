@@ -116,6 +116,8 @@ export interface Layout {
   computerPause?: boolean;
   leaderAgent?: string;
   nestLimit?: number;
+  /** Effort of a session that another one gives work to; "" leaves it to its agent. */
+  delegatedEffort?: string;
   autoCloseWorkers?: boolean;
   coordApprove?: boolean;
   lastSeenVersion?: string;
