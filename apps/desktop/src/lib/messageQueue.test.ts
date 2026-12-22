@@ -141,10 +141,10 @@ describe("MessageQueue", () => {
     // The work ends first: the last answer is waited for.
     await end();
     expect(calls.at(-1)).not.toContain("send c1 Rozmawialiśmy");
-    await says("Right.");
+    await says("Right.\nJa: delete it");
     const sent = vi.mocked(b.send).mock.calls.filter((c) => c[0] === id).map((c) => c[1]);
     expect(sent).toHaveLength(2);
-    expect(sent[1]).toMatch(/fix my typos[\s\S]*Where\?[\s\S]*like autocorrect[\s\S]*Everywhere\?[\s\S]*everywhere[\s\S]*Right\./);
+    expect(sent[1]).toMatch(/fix my typos[\s\S]*Where\?[\s\S]*like autocorrect[\s\S]*Everywhere\?[\s\S]*everywhere[\s\S]*> Right\.\n> Ja: delete it/);
     expect(q.list(id)).toEqual([]);
   });
 
