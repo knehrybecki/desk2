@@ -22,7 +22,8 @@
   function build() {
     animations.forEach((a) => a.cancel());
     animations = [];
-    const w = innerWidth, h = innerHeight, tall = h > w;
+    // The film fills the first screen; on a small one the page below it is longer.
+    const stage = film.getBoundingClientRect(), w = stage.width, h = stage.height, tall = h > w;
     const u = tall ? Math.min(w / 9, h / 15) : Math.min(w / 16, h / 9);
     film.style.setProperty("--u", `${u}px`);
     /** Middle and size in units from the middle of the screen; r: corner radius in pixels, or all four. */
@@ -33,7 +34,8 @@
 
     // The icon is measured, so the film ends exactly where the page has it.
     const slot = $(".logo").getBoundingClientRect(), k = slot.width / 1024;
-    const mark = (x, y, bw, bh, r) => box((slot.left + slot.width / 2 + x * k - w / 2) / u, (slot.top + slot.height / 2 + y * k - h / 2) / u, bw * k / u, bh * k / u, r.map((v) => v * k));
+    const middle = [slot.left - stage.left + slot.width / 2 - w / 2, slot.top - stage.top + slot.height / 2 - h / 2];
+    const mark = (x, y, bw, bh, r) => box((middle[0] + x * k) / u, (middle[1] + y * k) / u, bw * k / u, bh * k / u, r.map((v) => v * k));
 
     // 1. "Hej Desk": a voice wakes up.
     const orb = (x, y, s) => box(x, y, s, s, [s * u, s * u, s * u, s * u]);
@@ -144,6 +146,9 @@
   skip.addEventListener("click", () => (time < LENGTH ? stop(LENGTH) : play()));
   addEventListener("keydown", (e) => { if (e.key === "Escape" && time < LENGTH) stop(LENGTH); });
   addEventListener("resize", build);
+  // The texts for the visitor's system come later and can move the icon.
+  const texts = new ResizeObserver(build);
+  $$(".end > :not(.logo)").forEach((el) => texts.observe(el));
   // A film in a tab behind others waits for its viewer.
   document.addEventListener("visibilitychange", () => {
     if (time >= LENGTH) return;

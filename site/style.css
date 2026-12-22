@@ -15,25 +15,29 @@ button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:8px}
 main{position:relative;display:grid;min-height:100svh;overflow:hidden}
 
-.end{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px 88px;text-align:center}
-.logo{width:clamp(150px,27svh,270px);height:auto}
+.end{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:clamp(12px,4svh,32px) 20px 88px;text-align:center}
+.logo{width:clamp(100px,27svh,270px);height:auto}
 .end h1{margin-top:4px;font-size:clamp(52px,min(9vw,13svh),116px);font-weight:600;line-height:1;letter-spacing:-.055em}
+.lead,.note{text-wrap:balance}
 .lead{margin-top:16px;font-size:clamp(19px,2.2vw,27px);line-height:1.3;letter-spacing:-.015em}
 .get{display:inline-flex;align-items:center;min-height:62px;margin-top:34px;padding:0 34px;border-radius:16px;background:var(--slab);color:var(--ink);font-weight:600;font-size:20px;letter-spacing:-.01em;text-decoration:none}
 .get[href]:hover{background:#fff}
 .get.wait{background:#222833;color:var(--fg)}
 .more{margin-top:8px}
 .more a{display:inline-flex;align-items:center;min-height:44px;padding:0 10px}
-.note{color:var(--muted);font-size:15px}
+.note{max-width:34em;color:var(--muted);font-size:15px}
 .skip,nav{position:absolute;z-index:2;bottom:18px;color:var(--muted);font-size:15px}
 .skip{left:20px;min-height:44px;padding:0 12px;border:0;background:none;text-decoration:underline;text-underline-offset:.22em}
 .skip[hidden]{display:none}
 nav{right:20px;display:flex;gap:4px}
 nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px}
 .skip:hover,nav a:hover{color:var(--fg)}
+/* On a short screen the page is longer than the film, but the film can always be skipped. */
+.playing .skip{position:fixed}
+@media (max-width:430px){.skip{left:12px}nav{right:12px}.skip,nav a{padding:0 8px}}
 
 /* The film. Without scripts only its last frame, the page above, is shown. */
-.film{display:none;position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.film{display:none;position:absolute;inset:0 0 auto;height:100svh;overflow:hidden;pointer-events:none}
 .moving .film{display:block}
 .moving .logo{visibility:hidden}
 .plate,.wire,.step,.slab,.steel,.petal{position:absolute;left:50%;top:50%}
@@ -80,5 +84,6 @@ dialog li{display:flex;align-items:center;justify-content:space-between;gap:16px
 dialog li+li{border-top:1px solid var(--line)}
 dialog li b,dialog li div span{display:block}
 dialog li div span,.soon{color:var(--muted);font-size:15px}
+.soon{white-space:nowrap}
 dialog li a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:12px;background:#2A3140;font-weight:600;font-size:15px;text-decoration:none;white-space:nowrap}
 dialog li a:hover{background:#384154}

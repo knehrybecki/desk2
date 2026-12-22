@@ -1,17 +1,29 @@
-// Builds the download page into site/dist: node site/build.mjs
+// Builds the download page into site/dist: node site/build.mjs (needs a signed-in gh)
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELEASES, pick } from "./releases.mjs";
 import strings from "./strings.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(here, "dist");
 const origin = "https://hejdesk.pages.dev";
 const repo = "https://github.com/knehrybecki/desk2";
+/** Where people join the iPhone test: the public link of TestFlight. While it is empty, the page says that it opens soon. */
+const testflight = "";
+if (testflight && !/^https:\/\/testflight\.apple\.com\/join\/\w+$/.test(testflight)) throw new Error(`Not a public TestFlight link: ${testflight}`);
+/** Today's files, shown until GitHub answers the visitor, or when it does not. */
+const files = pick(JSON.parse(execFileSync("gh", ["api", RELEASES], { encoding: "utf8", maxBuffer: 1 << 26 })));
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
 /** Each word on its own, so that the film can say them one by one. */
 const words = (text) => text.split(" ").map((w) => `<span>${esc(w)}</span>`).join(" ");
+/** The iPhone has no file to download: testers join at Apple. */
+const action = (system, t) =>
+  system !== "ios" ? `<a href="${repo}/releases">${t.download}</a>`
+  : testflight ? `<a href="${testflight}">${t.join}</a>`
+  : `<span class="soon">${t.joinSoon}</span>`;
 
 const page = (lang, t) => `<!doctype html>
 <html lang="${lang}">
@@ -35,9 +47,10 @@ const page = (lang, t) => `<!doctype html>
 <link rel="stylesheet" href="/style.css">
 <link rel="preload" href="/assets/workflow-${lang}.webp" as="image">
 <script src="/film.js" defer></script>
-<script src="/app.js" defer></script>
+<link rel="modulepreload" href="/releases.mjs">
+<script type="module" src="/app.js"></script>
 </head>
-<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: t.soonFor, failed: t.failed, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
+<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: t.soonFor, iosNote: t.iosNote, files, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
 <main>
   <div class="film" aria-hidden="true">
     <div class="plate"></div>
@@ -56,7 +69,7 @@ const page = (lang, t) => `<!doctype html>
     <p class="lead">${t.lead}</p>
     <a class="get" id="get" href="${repo}/releases">${t.get}</a>
     <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
-    <p class="note">${t.note}</p>
+    <p class="note" id="note">${t.note}</p>
   </div>
   <button class="skip" id="skip" type="button" hidden data-again="${t.again}">${t.skip}</button>
   <nav><a href="${repo}">${t.source}</a><a href="${t.other}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a></nav>
@@ -65,7 +78,7 @@ const page = (lang, t) => `<!doctype html>
   <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
   <p id="version" role="status"></p>
   <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${k === "ios" ? `<span class="soon">${t.soon}</span>` : `<a href="${repo}/releases">${t.download}</a>`}</li>`).join("\n")}
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${action(k, t)}</li>`).join("\n")}
   </ul>
 </dialog>
 </body>
@@ -74,7 +87,7 @@ ${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k
 
 fs.mkdirSync(path.join(dist, "en"), { recursive: true });
 fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: true });
-for (const f of ["style.css", "app.js", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
+for (const f of ["style.css", "app.js", "releases.mjs", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
 fs.writeFileSync(path.join(dist, "index.html"), page("pl", strings.pl));
 fs.writeFileSync(path.join(dist, "en", "index.html"), page("en", strings.en));
-console.log("Built", path.relative(process.cwd(), dist) || dist);
+console.log("Built", path.relative(process.cwd(), dist) || dist, "with", Object.keys(files.found).join(", ") || "no files", testflight ? "and TestFlight" : "and no TestFlight link");
