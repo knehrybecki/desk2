@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-peek"
+description = "Enables the flow_peek command without any pre-configured scope."
+commands.allow = ["flow_peek"]
+
+[[permission]]
+identifier = "deny-flow-peek"
+description = "Denies the flow_peek command without any pre-configured scope."
+commands.deny = ["flow_peek"]

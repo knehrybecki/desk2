@@ -86,6 +86,11 @@ impl Store {
         read(&file(project, id)?, id)
     }
 
+    /// The session that wrote this workflow.
+    pub fn author(&self, project: &Path, id: &str) -> Option<String> {
+        self.cards().into_iter().find(|c| c.project == project && c.id == id).map(|c| c.author)
+    }
+
     fn cards(&self) -> Vec<Card> {
         let text = std::fs::read_to_string(self.dir.join("cards.json")).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()

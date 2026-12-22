@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-list"
+description = "Enables the flow_list command without any pre-configured scope."
+commands.allow = ["flow_list"]
+
+[[permission]]
+identifier = "deny-flow-list"
+description = "Denies the flow_list command without any pre-configured scope."
+commands.deny = ["flow_list"]

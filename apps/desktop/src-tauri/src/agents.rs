@@ -827,6 +827,7 @@ pub fn agent_cli_command(lock:tauri::State<crate::lock::Lock>,agent:String)->Res
 /// Chosen catalog values are option values, not an arbitrary command supplied by the UI.
 pub(crate) fn selected_command(agent:&str,command:&str,model:Option<&str>,effort:Option<&str>)->Result<String,String>{
  if model.is_none()&&effort.is_none(){return Ok(command.into());}
+ let agent=if matches!(agent,"antigravity"|"agy"){"gemini"}else{agent};
  if !["claude","codex","gemini"].contains(&agent){return Err("W tym terminalu wybierz model przez polecenie agenta.".into());}
  if model.is_some_and(|m|!crate::chat::valid_model(m)){return Err("Nieprawidłowy model.".into());}
  if effort.is_some_and(|e|!["minimal","low","medium","high","xhigh","max"].contains(&e)){return Err("Nieprawidłowy wysiłek.".into());}
@@ -851,6 +852,8 @@ mod selected_tests{
   assert!(selected_command("shell","",Some("model"),None).is_err());
   assert_eq!(selected_command("gemini","agy",Some("pool/high"),None).unwrap(),"agy '--model=pool/high'");
   assert!(selected_command("gemini","agy",Some("pool"),Some("high")).is_err());
+  assert_eq!(selected_command("antigravity","agy",Some("pool/high"),None).unwrap(),"agy '--model=pool/high'");
+  assert!(selected_command("antigravity","agy",None,Some("high")).is_err());
   assert!(selected_command("claude","claude",Some("model[1]"),None).unwrap().contains("'--model=model[1]'"));
  }
 }

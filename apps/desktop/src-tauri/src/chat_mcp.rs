@@ -134,7 +134,7 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
     })
 }
 
-fn next_instance(app: &AppHandle, project_path: &str, agent: &str) -> u32 {
+pub(crate) fn next_instance(app: &AppHandle, project_path: &str, agent: &str) -> u32 {
     let live = app.state::<crate::App>().sessions.list();
     let mut instance = 0u32;
     while live

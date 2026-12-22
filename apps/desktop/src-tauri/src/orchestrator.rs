@@ -1830,7 +1830,7 @@ pub fn node_branch(workflow: &str, node: &str) -> String {
     worktree_branch(workflow, node)
 }
 
-fn identity_args(dir: &Path) -> Vec<&'static str> {
+pub(crate) fn identity_args(dir: &Path) -> Vec<&'static str> {
     // Only when git has no identity of its own: never override the owner's.
     if git(dir, &["config", "user.email"]).is_ok_and(|e| !e.trim().is_empty()) {
         vec![]

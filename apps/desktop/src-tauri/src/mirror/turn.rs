@@ -54,6 +54,19 @@ pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
     }
 }
 
+/// The next key towards "Yes, I trust this folder" on the question as it looks now.
+pub(crate) fn trust_key(screen: &str) -> Option<&'static str> {
+    let rows: Vec<&str> = screen.lines().map(str::trim).collect();
+    let option = |text: &str| rows.iter().position(|r| r.trim_start_matches(['❯', '>', ' ']).starts_with(text));
+    let (yes, no) = (option("Yes, I trust")?, option("No, exit")?);
+    let chosen = [yes, no].into_iter().find(|i| rows[*i].starts_with(['❯', '>']))?;
+    Some(match chosen.cmp(&yes) {
+        std::cmp::Ordering::Less => "Down",
+        std::cmp::Ordering::Equal => "Enter",
+        std::cmp::Ordering::Greater => "Up",
+    })
+}
+
 /// The line every agent shows only while it works, near the input field.
 fn says_working(screen: &str) -> bool {
     screen.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
@@ -110,6 +123,7 @@ pub(crate) struct Watch {
     /// The agent itself was seen running in the pane.
     ran: bool,
     ready: bool,
+    asks_trust: bool,
     missing: u32,
     log: Option<Log>,
     searched_ms: i64,
@@ -125,6 +139,7 @@ impl Watch {
             pane: None,
             ran: false,
             ready: false,
+            asks_trust: false,
             missing: 0,
             log: None,
             searched_ms: 0,
@@ -132,6 +147,16 @@ impl Watch {
             moved_ms: 0,
             state: TurnState::Starting,
         }
+    }
+
+    /// The pane this session was first seen in.
+    pub fn pane(&self) -> Option<&ChatPane> {
+        self.pane.as_ref()
+    }
+
+    /// The last look found the question whether to trust the folder.
+    pub fn asks_trust(&self) -> bool {
+        self.asks_trust
     }
 
     pub fn poll(&mut self, tmux: &Tmux, home: &Path, state_dir: &Path, now_ms: i64) -> Turn {
@@ -173,6 +198,7 @@ impl Watch {
         }
 
         let field = screen(&pane.agent, look);
+        self.asks_trust = field == Screen::Trust;
         self.ready |= matches!(field, Screen::Ready { .. });
         if !self.ready {
             return TurnState::Starting;
@@ -309,6 +335,20 @@ mod tests {
         assert_eq!(screen("antigravity", &look(AGY_TRUST)), Screen::Trust);
         assert_eq!(screen("gemini", &look(GEMINI_TRUST)), Screen::Trust);
         assert_eq!(screen("codex", &look("Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit")), Screen::Trust);
+    }
+
+    /// Claude puts "No, exit" first, Antigravity "Yes": Enter alone would close one of them.
+    #[test]
+    fn yes_to_the_trust_question_takes_one_key_at_a_time() {
+        assert_eq!(trust_key(CLAUDE_TRUST), Some("Down"));
+        let moved = CLAUDE_TRUST.replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust");
+        assert_eq!(trust_key(&moved), Some("Enter"));
+        assert_eq!(trust_key(AGY_TRUST), Some("Enter"));
+        assert_eq!(trust_key(&AGY_TRUST.replace("> Yes", "  Yes").replace("  No, exit", "> No, exit")), Some("Up"));
+        // An unknown look of the question, an answer in a conversation: no key at all.
+        assert_eq!(trust_key(GEMINI_TRUST), None);
+        assert_eq!(trust_key(&claude_idle()), None);
+        assert_eq!(trust_key("Yes, I trust this folder\n❯ "), None);
     }
 
     /// A pasted prompt ends with Enter: here it would start an update.
