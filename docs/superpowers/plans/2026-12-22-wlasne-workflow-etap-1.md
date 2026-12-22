@@ -115,7 +115,7 @@ pub enum Event { Tick(BTreeMap<String, Turn>), Opened { role, slug, dir, branch 
   Answer { question: u32, text: String }, Say { role: Option<String>, text: String }, Pause, Resume, Stop, Apply(Box<Definition>) }
 pub enum Effect { Open { role: String }, Send { role: String, slug: String, text: String }, Commit { job: u32, copy: String, message: String },
   SetAside { job: u32, copy: String, branch: String, message: String }, Notify { title: String, body: String } }
-impl Run { pub fn new(id, project, def, hash, now_ms, end_at_ms, git) -> Run; pub fn on(&mut self, ev: Event, now_ms: i64) -> Vec<Effect>;
+impl Run { pub fn new(id, project, def, hash, now_ms, end_at_ms, git) -> Run; pub fn on(&mut self, ev: Event, now_ms: i64) -> Result<Vec<Effect>, String>;
   pub fn role_of(&self, slug: &str) -> Option<&str>; pub fn active(&self) -> bool; }
 // prompt.rs
 pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String;

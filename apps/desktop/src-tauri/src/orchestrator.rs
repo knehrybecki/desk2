@@ -331,7 +331,7 @@ fn chat_id(workflow: &str, node: &str, rid: u64) -> String {
 }
 
 /// Random per call (the OS clock plus a counter, hashed with a per-process random key).
-fn boundary_tag() -> String {
+pub(crate) fn boundary_tag() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
@@ -343,7 +343,7 @@ fn boundary_tag() -> String {
 }
 
 /// Text from an agent must not be able to close its own block: drop the tag if it is there.
-fn scrub_tag(text: &str, tag: &str) -> String {
+pub(crate) fn scrub_tag(text: &str, tag: &str) -> String {
     text.replace(tag, "")
 }
 
