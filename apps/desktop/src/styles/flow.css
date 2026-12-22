@@ -34,16 +34,41 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px 22px}
 .fl-rules>div{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:12px;line-height:18px;overflow-wrap:anywhere}
 
+.fl-warn{display:flex;align-items:flex-start;gap:9px;padding:9px 12px;border:1px solid color-mix(in oklab,var(--amber) 35%,transparent);border-radius:var(--radius-lg);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.fl-warn svg{flex:none;margin-top:2px;color:var(--amber)}
+.fl-error{color:var(--rose);font-size:12px;line-height:18px;overflow-wrap:anywhere;user-select:text}
+
+/* ── The card in a conversation ──────────────────────────────────────────── */
+.fl-card{display:flex;flex-direction:column;min-width:0;overflow:hidden;border-radius:var(--radius-2xl)}
+.fl-card>header{gap:12px;padding:12px 16px;border-bottom:1px solid var(--hairline)}
+.fl-card-name{gap:9px;min-width:0;overflow-wrap:anywhere}
+.fl-card-name svg{flex:none}
+.fl-card>header .badge{flex:none}
+.fl-card-stage{display:flex;max-height:420px;border-bottom:1px solid var(--hairline);background-color:var(--canvas)}
+.fl-card-stage .fl-scroll{flex:1;padding:14px 14px 18px}
+.fl-card-body{display:flex;flex-direction:column;gap:14px;padding:14px 16px 16px}
+.fl-card-body>.row{gap:10px}
+.fl-card-body .fl-rules{grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr))}
+.fl-assumed{display:flex;flex-direction:column;gap:2px;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.fl-tasks summary{width:max-content;max-width:100%;cursor:pointer}
+.fl-tasks summary:hover{color:var(--fg)}
+.fl-tasks ul{display:flex;flex-direction:column;gap:12px;margin:10px 0 0;padding:0;list-style:none}
+.fl-tasks li{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:18px}
+.fl-tasks li .section{font-size:12px}
+.fl-tasks li p{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.fl-card-note{display:flex;align-items:center;gap:9px;padding:14px 16px;font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.fl-card-note svg{flex:none}
+
 /* ── The screen ──────────────────────────────────────────────────────────── */
 .scr.fl{flex-direction:row;overflow:hidden}
 /* The shell resets buttons: bring the shared ones back. */
-.fl .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
-.fl .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
-.fl .btn-sm{font-size:11px;padding:5px 10px}
-.fl .btn-ghost:hover,.fl .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
+:is(.fl,.fl-card) .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
+:is(.fl,.fl-card) .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
+:is(.fl,.fl-card) .btn-sm{font-size:11px;padding:5px 10px}
+:is(.fl,.fl-card) .btn-ghost:hover,.fl .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
 .fl .btn-ghost.fl-stop{color:var(--rose)}
-.fl button:disabled{opacity:.48;cursor:default;transform:none}
-.fl h1,.fl h2,.fl p{margin:0}
+:is(.fl,.fl-card) button:disabled{opacity:.48;cursor:default;transform:none}
+:is(.fl,.fl-card) :is(h1,h2,p){margin:0}
 .fl-main{display:flex;flex:1;flex-direction:column;min-width:0;overflow:auto}
 .fl-header{display:flex;flex:none;flex-direction:column;gap:8px;padding:14px 22px;border-bottom:1px solid var(--hairline)}
 .fl .overline{gap:8px;font-size:11px;text-transform:none;letter-spacing:0;font-weight:400;color:var(--fg-muted)}
@@ -55,7 +80,6 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-pick .menu{top:40px;left:0;width:max-content;min-width:310px;max-width:min(460px,80vw);max-height:60vh;overflow:auto}
 .fl-pick .menu button{padding:9px 10px}
 .fl-note{padding:8px 12px;border:1px solid var(--hairline);border-radius:var(--radius-lg);background:var(--elevated);font-size:12px}
-.fl-error{color:var(--rose);font-size:12px;line-height:18px;overflow-wrap:anywhere;user-select:text}
 .fl-main>.fl-error{padding:22px}
 .fl-stage{display:flex;flex:1 0 auto;flex-direction:column;min-height:300px;border-bottom:1px solid var(--hairline);background-color:transparent}
 .fl-stage .fl-scroll{flex:1;padding:22px 24px 26px}
@@ -70,7 +94,9 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-panel-body{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;min-height:84px}
 .fl-panel-body[data-screen="true"]{grid-template-columns:minmax(0,1fr) minmax(0,1.08fr)}
 .fl-now{gap:9px;font-size:12px;line-height:18px}
-.fl-task{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.fl-task{max-height:72px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+/* Before the start this is what the owner agrees to: all of it. */
+.fl-panel-body[data-screen="false"] .fl-task{max-height:none}
 .fl-tags{gap:6px}
 .fl-terminal{max-height:140px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--radius-lg);background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .fl-cases{flex:none;gap:10px;padding:16px 20px 20px}

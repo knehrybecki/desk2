@@ -243,11 +243,38 @@ describe("the Workflow screen", () => {
     expect(mocks.toast).toHaveBeenCalledWith("Agent „codex” nie jest zainstalowany na tym komputerze.");
   });
 
-  it("offers a newer version to a run that is going on", async () => {
-    mocks.flows = [{ ...flowSaved(), hash: "h2" }];
+  it("shows a newer version before it can be applied, and applies the one that was shown", async () => {
+    const newer = (hash: string, task: string): FlowView => {
+      const def = flowSaved().def!;
+      return { ...flowSaved(), hash, def: { ...def, roles: def.roles.map((r) => (r.id === "naprawia" ? { ...r, task } : r)) }, warnings: ["W projekcie są niezapisane zmiany (2 pliki)."] };
+    };
+    mocks.flows = [newer("h2", "Napraw błąd i opisz go w pliku ZMIANY.md.")];
     await show();
+    expect(button("Zastosuj od następnego kroku")).toBeUndefined();
+    await click(button("Zobacz nową wersję"));
+    await click(button("Naprawia", area("Schemat workflow")));
+    expect(area("Wybrana sesja").textContent).toContain("opisz go w pliku ZMIANY.md");
+    expect(area("Zasady").textContent).toContain("Koniec");
+    expect(host.textContent).toContain("W projekcie są niezapisane zmiany (2 pliki).");
+    // Another version arrives while this one is being read.
+    mocks.flows = [newer("h3", "Skasuj wszystko.")];
+    await step(() => mocks.drafted!());
+    expect(area("Wybrana sesja").textContent).toContain("opisz go w pliku ZMIANY.md");
     await click(button("Zastosuj od następnego kroku"));
     expect(api.flowApply).toHaveBeenCalledWith("run-1", "h2");
+    // Back to what goes on.
+    expect(area("Sprawy rundy").querySelectorAll("li")).toHaveLength(5);
+  });
+
+  it("says before every start what the owner should know, also the second time", async () => {
+    mocks.flows = [{ ...flowSaved(), git: false, warnings: ["Projekt nie ma gita."] }];
+    mocks.runs = [{ ...flowRunning(), state: "done", git: false, endedMs: FLOW_NOW }];
+    await show();
+    expect(button("Uruchom jeszcze raz")).toBeTruthy();
+    expect(host.textContent).toContain("Projekt nie ma gita.");
+    expect(area("Zasady").textContent).toContain("Sesje zmieniają pliki od razu w folderze projektu");
+    expect(host.textContent).not.toContain("Nic tam nie trafia bez Ciebie");
+    expect(area("Wybrana sesja").textContent).toContain("pracuje w folderze projektu");
   });
 
   it("shows the workflow that was asked for and lets the owner change it", async () => {
@@ -259,6 +286,8 @@ describe("the Workflow screen", () => {
     await click(host.querySelector("h1 button"));
     expect([...host.querySelectorAll('[role="menuitem"]')].map((m) => m.textContent)).toHaveLength(4);
     await click([...host.querySelectorAll('[role="menuitem"]')].find((m) => m.textContent!.includes("zepsuty")));
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: "/workflow", search: { flow: "zepsuty", project: other.project } });
+    await show({ flow: "zepsuty", project: other.project });
     expect(host.textContent).toContain("Pole „name” musi być tekstem.");
   });
 

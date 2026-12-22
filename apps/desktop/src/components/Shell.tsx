@@ -30,6 +30,7 @@ import { StatusBar } from "./StatusBar";
 import { Rail } from "./Rail";
 import { AccountSwitchDialog } from "./AccountSwitchDialog";
 import { AccountPickDialog } from "./AccountPickDialog";
+import { useDraftNotice } from "@/routes/flow/flowData";
 import { useFirstRun } from "@/state/onboarding";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
@@ -76,6 +77,7 @@ function ShellInner() {
   } = desk;
 
   const onboarding = useFirstRun(locked, message => toast(message));
+  useDraftNotice(locked);
 
   // Keep the confirmed tile snapshot while kill/restart briefly removes it from live sessions.
   const accountSessionRef = useRef<SessionInfo | null>(null);

@@ -189,6 +189,10 @@ impl Host for DeskHost {
     fn drafted(&self, card: &FlowView) {
         let name = card.def.as_ref().map_or(card.id.as_str(), |d| d.name.as_str());
         let _ = self.app.emit_to("main", DRAFT_EVENT, json!({ "project": card.project, "id": card.id, "name": name, "author": card.author }));
+        // The app says it inside its window; the owner may be looking at another one.
+        if crate::main_window(&self.app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
+            self.notify(name, tr!("Ten workflow czeka na Twoje sprawdzenie.", "This workflow is waiting for you to check it."));
+        }
     }
 }
 

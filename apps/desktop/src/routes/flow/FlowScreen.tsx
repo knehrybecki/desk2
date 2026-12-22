@@ -1,4 +1,4 @@
-import type { FlowDef, FlowRun, FlowView } from "@desk2/protocol";
+import type { FlowRun, FlowView } from "@desk2/protocol";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronDown, GitBranch, MessageSquare, Pause, Play, Plus, Square, Workflow } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -9,16 +9,10 @@ import { useDesk } from "@/state/deskContext";
 import { FlowBus, type BusTarget } from "./FlowBus";
 import { FlowDiagram, StatusText } from "./FlowDiagram";
 import { FlowPanel } from "./FlowPanel";
+import { FlowRules, FlowWarnings } from "./FlowRules";
 import { useCommand, useFlows, useNow, useOpenSession } from "./flowData";
-import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, rules, runOf, runTitle, type Tone } from "./flowModel";
+import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, RUN_LOOK, rules, runOf, runTitle, type Tone } from "./flowModel";
 
-const BADGE: Record<FlowRun["state"], [string, string]> = {
-  running: ["badge--accent", "dot--accent live-dot"],
-  paused: ["badge--amber", "dot--amber"],
-  waiting: ["badge--amber", "dot--amber"],
-  done: ["badge--emerald", "dot--emerald"],
-  stopped: ["", ""],
-};
 const TRACK: Record<Tone, string> = { done: "var(--emerald)", work: "var(--accent)", wait: "var(--amber)", idle: "var(--hairline-strong)" };
 
 /** Opens a session in a project, where the owner describes the workflow in their own words. */
@@ -111,7 +105,7 @@ function Title({ view, flows, runs, onPick }: { view: FlowView; flows: FlowView[
                 }}
               >
                 <span className="row">
-                  <span className={`dot ${last ? BADGE[last.state][1] : ""}`} aria-hidden="true" />
+                  <span className={`dot ${last ? RUN_LOOK[last.state][1] : ""}`} aria-hidden="true" />
                   {nameOf(f)}
                 </span>
                 <span className="muted caption">{[f.projectName, last && !isOver(last) ? runTitle(last, tr) : ""].filter(Boolean).join(" · ")}</span>
@@ -181,20 +175,6 @@ function Cases({ run }: { run: FlowRun }) {
   );
 }
 
-function Rules({ def }: { def: FlowDef }) {
-  const tr = useTr();
-  return (
-    <section className="fl-rules" aria-label={tr("Zasady")}>
-      {rules(def, tr).map((r) => (
-        <div key={r.key}>
-          <span className="caption muted">{r.label}</span>
-          <span>{r.text}</span>
-        </div>
-      ))}
-    </section>
-  );
-}
-
 /** Above the diagram: how far the round is, and when all this ends. */
 function Progress({ run }: { run: FlowRun }) {
   const tr = useTr();
@@ -231,12 +211,17 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
   const { busy, run: perform } = useCommand();
   const [picked, setPicked] = useState("");
   const [target, setTarget] = useState<BusTarget>({ kind: "all" });
+  // The newer version being looked at. It stays as it was opened: only what was shown can be applied.
+  const [opened, setOpened] = useState<FlowView | null>(null);
   const active = Boolean(run && !isOver(run));
+  const next = active ? opened : null;
   // A run goes by the version it was started with until a newer one is applied.
-  const def = active ? run!.def : (view.def ?? run?.def);
-  const role = def?.roles.some((r) => r.id === picked) ? picked : def ? roleToShow(run, def) : "";
+  const def = next?.def ?? (active ? run!.def : (view.def ?? run?.def));
+  const shown = next ? undefined : run;
+  const git = active ? run!.git : view.git;
+  const role = def?.roles.some((r) => r.id === picked) ? picked : def ? roleToShow(shown, def) : "";
   const outdated = active && view.def && view.hash !== run!.hash;
-  const [badge, dot] = run ? BADGE[run.state] : ["", ""];
+  const [badge, dot] = run ? RUN_LOOK[run.state] : ["", ""];
 
   return (
     <>
@@ -285,14 +270,27 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
               )}
             </div>
           </div>
-          {outdated && (
+          {next ? (
             <div className="row wrap fl-note">
-              <span className="muted">{tr("Ten workflow ma nowszą wersję.")}</span>
-              <button type="button" className="btn-ghost btn-sm" disabled={busy} onClick={() => void perform(() => api.flowApply(run!.id, view.hash))}>
+              <span>{tr("Oglądasz nową wersję. Sesje pracują jeszcze według poprzedniej.")}</span>
+              <button type="button" className="btn-primary btn-sm" disabled={busy} onClick={() => void perform(() => api.flowApply(run!.id, next.hash)).then(() => setOpened(null))}>
                 {tr("Zastosuj od następnego kroku")}
               </button>
+              <button type="button" className="btn-ghost btn-sm" onClick={() => setOpened(null)}>
+                {tr("Wróć do przebiegu")}
+              </button>
             </div>
+          ) : (
+            outdated && (
+              <div className="row wrap fl-note">
+                <span className="muted">{tr("Ten workflow ma nowszą wersję.")}</span>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setOpened(view)}>
+                  {tr("Zobacz nową wersję")}
+                </button>
+              </div>
+            )
           )}
+          {(next || !active) && <FlowWarnings list={(next ?? view).warnings} />}
           {view.error && (
             <p className="fl-error" role="alert">
               {tr("Nie da się odczytać tego workflow:")} {view.error}
@@ -302,11 +300,13 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
         {def && (
           <>
             <section className="fl-stage dot-grid" aria-label={tr("Schemat workflow")}>
-              {run && <Progress run={run} />}
-              <FlowDiagram def={def} run={run} selected={role} onPick={setPicked} />
+              {shown && <Progress run={shown} />}
+              <FlowDiagram def={def} run={shown} selected={role} onPick={setPicked} />
             </section>
-            <FlowPanel def={def} run={run} role={role} now={now} onWrite={() => setTarget({ kind: "role", id: role })} onOpen={(slug) => void perform(() => openSession(slug))} />
-            {run ? <Cases run={run} /> : <Rules def={def} />}
+            <FlowPanel def={def} run={shown} role={role} git={git} now={now} onWrite={() => setTarget({ kind: "role", id: role })} onOpen={(slug) => void perform(() => openSession(slug))} />
+            {shown && <Cases run={shown} />}
+            {/* What the owner agrees to with the button above. */}
+            {(next || !active) && <FlowRules def={def} git={git} />}
           </>
         )}
       </main>
@@ -319,15 +319,15 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
 export function FlowScreen({ flow, project }: { flow?: string; project?: string }) {
   const tr = useTr();
   const { flows, runs, ready, error } = useFlows();
+  const navigate = useNavigate();
   const order = useMemo(() => allFlows(flows, runs, tr), [flows, runs, tr]);
-  const [picked, setPicked] = useState("");
   const asked = flow ? order.find((f) => f.id === flow && (!project || f.project === project)) : undefined;
   // Once shown it stays, also when another workflow becomes the first of the list.
   const shown = useRef("");
-  const view = order.find((f) => flowKey(f) === picked) ?? asked ?? order.find((f) => flowKey(f) === shown.current) ?? order[0];
+  const view = asked ?? order.find((f) => flowKey(f) === shown.current) ?? order[0];
   shown.current = view ? flowKey(view) : "";
   return (
-    <div className="scr stage-bg fl">
+    <div className="scr stage-bg fl" data-flow={shown.current}>
       {error ? (
         <main className="fl-main">
           <p className="fl-error" role="alert">
@@ -337,7 +337,7 @@ export function FlowScreen({ flow, project }: { flow?: string; project?: string 
       ) : !ready ? (
         <main className="fl-main" aria-busy="true" />
       ) : view ? (
-        <Flow key={flowKey(view)} view={view} run={runOf(view, runs)} flows={order} runs={runs} onPick={(f) => setPicked(flowKey(f))} />
+        <Flow key={flowKey(view)} view={view} run={runOf(view, runs)} flows={order} runs={runs} onPick={(f) => void navigate({ to: SCREEN_ROUTE.workflow, search: { flow: f.id, project: f.project } })} />
       ) : (
         <Empty />
       )}

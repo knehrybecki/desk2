@@ -205,8 +205,8 @@ export function layoutIn(def: FlowDef, room: number): ReturnType<typeof layout> 
 export const fill = (text: string, n: string | number): string => text.replace("{n}", () => String(n));
 const clockText = (at: string) => at.replace(/^0(?=\d)/, "");
 
-/** What Desk will do with this workflow, in the owner's words. */
-export function rules(def: FlowDef, tr: Tr): { key: "konto" | "koniec" | "utknie" | "main"; label: string; text: string }[] {
+/** What Desk will do with this workflow, in the owner's words. `git`: the sessions work in copies of the code. */
+export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "koniec" | "utknie" | "main"; label: string; text: string }[] {
   const { at, hours, rounds, emptyRounds } = def.end;
   const ends = [
     at && fill(tr("o {n}"), clockText(at)),
@@ -224,7 +224,9 @@ export function rules(def: FlowDef, tr: Tr): { key: "konto" | "koniec" | "utknie
     { key: "konto", label: tr("Limit konta"), text: tr("Desk jeszcze go nie zmienia. Sprawa bez limitu czeka na Ciebie") },
     { key: "koniec", label: tr("Koniec"), text: end[0].toUpperCase() + end.slice(1) },
     { key: "utknie", label: tr("Gdy sesja utknie"), text: stuck },
-    { key: "main", label: "Main", text: tr("Nic tam nie trafia bez Ciebie") },
+    git
+      ? { key: "main", label: "Main", text: tr("Nic tam nie trafia bez Ciebie") }
+      : { key: "main", label: tr("Kod"), text: tr("Sesje zmieniają pliki od razu w folderze projektu") },
   ];
 }
 
@@ -233,6 +235,15 @@ export function rules(def: FlowDef, tr: Tr): { key: "konto" | "koniec" | "utknie
 export type Tone = "work" | "wait" | "idle" | "done";
 
 export const isOver = (run: FlowRun): boolean => run.state === "done" || run.state === "stopped";
+
+/** Classes of the badge and of its dot. */
+export const RUN_LOOK: Record<FlowRun["state"], [string, string]> = {
+  running: ["badge--accent", "dot--accent live-dot"],
+  paused: ["badge--amber", "dot--amber"],
+  waiting: ["badge--amber", "dot--amber"],
+  done: ["badge--emerald", "dot--emerald"],
+  stopped: ["", ""],
+};
 
 /** `text` is a Polish literal: pass it through `tr`. */
 export function roleStatus(run: FlowRun, role: string): { tone: Tone; text: string } {
@@ -385,6 +396,7 @@ export function allFlows(flows: FlowView[], runs: FlowRun[], tr: Tr): FlowView[]
       hash: "",
       author: null,
       updatedMs: r.startedMs,
+      git: r.git,
       warnings: [],
       error: tr("nie ma już jego pliku w projekcie."),
       run: r.id,

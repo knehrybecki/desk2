@@ -17,6 +17,10 @@ import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
 import { PersistentBar } from "./PersistentBar";
+import type { FlowDraft } from "@/routes/flow/drafts";
+import { FlowCard } from "@/routes/flow/FlowCard";
+
+const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -176,6 +180,7 @@ export function ChatPane({
       persistentOpen,
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
+      flowCard,
       tile,
       botAvatar,
       botName,

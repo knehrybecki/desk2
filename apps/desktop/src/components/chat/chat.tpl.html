@@ -68,6 +68,10 @@
               </div>
             </sc-for>
             <sc-if value="{{t.usage}}"><div class="mono muted" style="font-size:11px">{{t.usage}}</div></sc-if>
+            <sc-for list="{{t.flowCards}}" as="fc">
+              <sc-if value="{{fc.full}}"><sc-slot value="{{fc.card}}"></sc-slot></sc-if>
+              <sc-if value="{{fc.old}}"><span class="mono muted" style="font-size:11px">Wcześniejsza wersja</span></sc-if>
+            </sc-for>
             <sc-if value="{{t.ask}}">
               <div class="approve-bar amber-glow live-border is-amber">
                 <div class="stack" style="gap:6px; min-width:0; flex:1 1 100%">

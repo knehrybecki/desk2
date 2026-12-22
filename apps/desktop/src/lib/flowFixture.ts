@@ -110,6 +110,7 @@ export const flowSaved = (): FlowView => ({
   hash: "h1",
   author: "sklep-claude-3",
   updatedMs: min(230),
+  git: true,
   warnings: [],
   error: null,
   run: "run-1",

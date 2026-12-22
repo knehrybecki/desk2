@@ -134,6 +134,12 @@ describe("rules", () => {
     }
   });
 
+  it("do not promise a safe main where the sessions work right in the folder", () => {
+    const code = (git: boolean) => rules(flowDef(), tr, git).find((r) => r.key === "main")!;
+    expect(code(true)).toMatchObject({ label: "Main", text: "Nic tam nie trafia bez Ciebie" });
+    expect(code(false)).toMatchObject({ label: "Kod", text: "Sesje zmieniają pliki od razu w folderze projektu" });
+  });
+
   it("the limit rule does not promise an account change", () => {
     expect(text(flowDef(), "konto")).toBe("Desk jeszcze go nie zmienia. Sprawa bez limitu czeka na Ciebie");
   });

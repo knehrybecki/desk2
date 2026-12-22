@@ -568,6 +568,8 @@ export interface FlowView {
   /** The session that wrote it. */
   author: string | null;
   updatedMs: number;
+  /** The sessions work in copies of the code; without git they work right in the folder. */
+  git: boolean;
   warnings: string[];
   error: string | null;
   /** Its latest run. */

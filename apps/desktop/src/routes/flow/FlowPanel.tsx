@@ -8,7 +8,7 @@ import { agentName } from "@/lib/projectView";
 import { doing, fill, isOver, roleStatus, workingFor } from "./flowModel";
 
 /** What the picked session is for, what it has in hand and the end of its terminal. */
-export function FlowPanel({ def, run, role: id, now, onWrite, onOpen }: { def: FlowDef; run?: FlowRun; role: string; now: number; onWrite: () => void; onOpen: (slug: string) => void }) {
+export function FlowPanel({ def, run, role: id, git, now, onWrite, onOpen }: { def: FlowDef; run?: FlowRun; role: string; git: boolean; now: number; onWrite: () => void; onOpen: (slug: string) => void }) {
   const tr = useTr();
   const role = def.roles.find((r) => r.id === id);
   const own = run?.roles[id];
@@ -23,7 +23,7 @@ export function FlowPanel({ def, run, role: id, now, onWrite, onOpen }: { def: F
   if (!role) return null;
   const inHand = run ? doing(run, id, tr) : "";
   const tags = [
-    fill(tr("kopia kodu: {n}"), own?.copy ?? role.copy),
+    git ? fill(tr("kopia kodu: {n}"), own?.copy ?? role.copy) : tr("pracuje w folderze projektu"),
     role.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki"),
     ...(own && own.done > 0 ? [fill(tr("oddane sprawy: {n}"), own.done)] : []),
   ];

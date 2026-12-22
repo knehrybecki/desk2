@@ -1,4 +1,4 @@
-import type { FlowRun, FlowView } from "@desk2/protocol";
+import type { FlowDraftEvent, FlowRun, FlowView } from "@desk2/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -7,7 +7,7 @@ import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
-import { newer } from "./flowModel";
+import { fill, flowKey, newer } from "./flowModel";
 
 const FLOWS = ["flows"] as const;
 const RUNS = ["flow-runs"] as const;
@@ -65,9 +65,44 @@ export function useOpenSession(): (slug: string | null | undefined) => Promise<v
   );
 }
 
-/** One command at a time; what went wrong is shown. Resolves to whether it worked. */
-export function useCommand(): { busy: boolean; run: (work: () => Promise<unknown>) => Promise<boolean> } {
+const cardShown = (key: string) =>
+  [...document.querySelectorAll<HTMLElement>("[data-flow]")].some((el) => el.dataset.flow === key && (el.checkVisibility?.() ?? true));
+
+/** Tells the owner about a new workflow, unless it is on the screen already. `wait`: a conversation shows its card with a delay. */
+export function useDraftNotice(quiet: boolean, wait = 4_000): void {
+  const navigate = useNavigate();
   const toast = useToast();
+  const tr = useTr();
+  const say = useRef<(e: FlowDraftEvent) => void>(() => {});
+  say.current = (e) => {
+    if (quiet || cardShown(flowKey(e))) return;
+    toast(fill(tr("Workflow „{n}” czeka na Twoje sprawdzenie."), e.name), tr("Zobacz"), () => void navigate({ to: SCREEN_ROUTE.workflow, search: { flow: e.id, project: e.project } }));
+  };
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let gone = false;
+    const timers = new Map<string, number>();
+    void api
+      .onFlowDraft((e) => {
+        // Corrections come one after another: one notice is enough.
+        window.clearTimeout(timers.get(flowKey(e)));
+        timers.set(flowKey(e), window.setTimeout(() => say.current(e), wait));
+      })
+      .then((stop) => (gone ? stop() : void (off = stop)));
+    return () => {
+      gone = true;
+      off?.();
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [wait]);
+}
+
+/** One command at a time; what went wrong is shown, in a toast or by `fail`. Resolves to whether it worked. */
+export function useCommand(fail?: (text: string) => void): { busy: boolean; run: (work: () => Promise<unknown>) => Promise<boolean> } {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const show = useRef(fail ?? toast);
+  show.current = fail ?? toast;
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const run = useCallback(
@@ -79,14 +114,16 @@ export function useCommand(): { busy: boolean; run: (work: () => Promise<unknown
         await work();
         return true;
       } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
+        show.current(e instanceof Error ? e.message : String(e));
+        // It may have been refused because the file is not what the owner sees.
+        void qc.invalidateQueries({ queryKey: FLOWS });
         return false;
       } finally {
         pending.current = false;
         setBusy(false);
       }
     },
-    [toast],
+    [qc],
   );
   return { busy, run };
 }

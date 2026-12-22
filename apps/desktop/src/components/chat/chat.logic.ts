@@ -25,6 +25,8 @@ import {
   type ToolKind,
 } from "@/lib/chatModel";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
+import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
+import { flowKey } from "@/routes/flow/flowModel";
 
 export interface ChatPaneProps {
   thread: Thread;
@@ -44,6 +46,8 @@ export interface ChatPaneProps {
   persistentOpen?: boolean;
   persistentStatus?: PersistentState;
   persistentBar?: ReactNode;
+  /** The card of a workflow put together in this conversation. */
+  flowCard?: (draft: FlowDraft) => ReactNode;
   /** In a Sesje tile the approval bar is the frame's, not the turn's. */
   tile: boolean;
   /** Optional custom bot avatar/name override (used in Boty workspace). */
@@ -295,7 +299,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     });
   }
 
-  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string): Vals {
+  private turnVals(t: AgentTurn, last: boolean, fallbackAvatar: string, fallbackModel: string, flowCards: Vals[]): Vals {
     const s = this.state;
     const { thread, actions } = this.props;
     const rows: Vals[] = [];
@@ -364,7 +368,21 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       askAlways: () => pend?.alwaysRule && actions.answer(pend.id, true, true),
       askDeny: () => pend && actions.answer(pend.id, false, false),
       interrupted: t.interrupted, error: !!t.error, errorText: t.error ?? "",
+      flowCards,
     };
+  }
+
+  /** Workflows drafted in each turn: only the newest version of one is a card, the earlier ones are a line. */
+  private flowCards(): Vals[][] {
+    const { meta, chat } = this.props.thread;
+    const drafts = chat.turns.map((t) => (t.role === "agent" ? draftsIn(t.blocks, meta.projectPath ?? meta.cwd) : []));
+    const newest = new Map(drafts.flat().map((d) => [flowKey(d), d]));
+    return drafts.map((list) =>
+      list.map((d) => {
+        const full = newest.get(flowKey(d)) === d;
+        return { full, old: !full, card: full ? this.props.flowCard?.(d) : null };
+      }),
+    );
   }
 
   renderVals(): Vals {
@@ -396,7 +414,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const displayAvatar = this.props.botAvatar || rawBrand;
     const displayName = this.props.botName || author;
     const displaySub = this.props.botName ? this.props.botName : (meta.mirror && !claudeMirror ? "" : modelName);
-    const turns = chat.turns.map((t) =>
+    const flowCards = this.flowCards();
+    const turns = chat.turns.map((t, i) =>
       t.role === "user"
         ? {
             user: true,
@@ -408,7 +427,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
             quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
           }
-        : this.turnVals(t, t === lastAgent, displayAvatar, displaySub),
+        : this.turnVals(t, t === lastAgent, displayAvatar, displaySub, flowCards[i]),
     );
     const draft = this.draft;
     const partial = s.partialDraft.trim();

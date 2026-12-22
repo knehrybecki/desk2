@@ -31,6 +31,8 @@ pub struct FlowView {
     /// The session that wrote it.
     pub author: Option<String>,
     pub updated_ms: i64,
+    /// The sessions work in copies of the code; without git they work right in the folder.
+    pub git: bool,
     pub warnings: Vec<String>,
     pub error: Option<String>,
     /// Its latest run.
@@ -62,7 +64,7 @@ impl Store {
         let text = serde_json::to_string(&cards).map_err(|e| e.to_string())?;
         write_atomic(&self.dir.join("cards.json"), text.as_bytes())?;
         drop(one);
-        Ok(view(project, &def.id, &cards, &warnings(project)))
+        Ok(view(project, &def.id, &cards, &Ground::of(project)))
     }
 
     /// Workflows of every project Desk has seen one in, and of `extra_projects`; the newest first.
@@ -75,8 +77,8 @@ impl Store {
             if ids.is_empty() {
                 continue;
             }
-            let warnings = warnings(project);
-            out.extend(ids.iter().map(|id| view(project, id, &cards, &warnings)));
+            let ground = Ground::of(project);
+            out.extend(ids.iter().map(|id| view(project, id, &cards, &ground)));
         }
         out.sort_by_key(|v| std::cmp::Reverse(v.updated_ms));
         out
@@ -186,7 +188,20 @@ fn read(path: &Path, id: &str) -> Result<Definition, String> {
     Ok(def)
 }
 
-fn view(project: &Path, id: &str, cards: &[Card], warnings: &[String]) -> FlowView {
+/// What a project offers the sessions, and what the owner should know before the click.
+struct Ground {
+    git: bool,
+    warnings: Vec<String>,
+}
+
+impl Ground {
+    fn of(project: &Path) -> Self {
+        let git = has_commits(project);
+        Self { git, warnings: warnings(project, git) }
+    }
+}
+
+fn view(project: &Path, id: &str, cards: &[Card], ground: &Ground) -> FlowView {
     let path = file(project, id);
     let updated = path.as_ref().ok().and_then(|p| p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok());
     let def = path.and_then(|p| read(&p, id));
@@ -197,16 +212,16 @@ fn view(project: &Path, id: &str, cards: &[Card], warnings: &[String]) -> FlowVi
         hash: def.as_ref().map(Definition::hash).unwrap_or_default(),
         author: cards.iter().find(|c| c.project == project && c.id == id).map(|c| c.author.clone()),
         updated_ms: updated.map_or(0, |d| d.as_millis() as i64),
-        warnings: warnings.to_vec(),
+        git: ground.git,
+        warnings: ground.warnings.clone(),
         error: def.as_ref().err().cloned(),
         def: def.ok(),
         run: None,
     }
 }
 
-/// What the owner should know before the click.
-fn warnings(project: &Path) -> Vec<String> {
-    if !has_commits(project) {
+fn warnings(project: &Path, copies: bool) -> Vec<String> {
+    if !copies {
         return vec![if git(project, &["rev-parse", "--git-dir"]).is_ok() {
             tr!(
                 "Projekt nie ma jeszcze żadnego commita. Sesje będą pracować po kolei, prosto w jego folderze, bez zapisywania poprawek jako commity.",
@@ -350,10 +365,15 @@ mod tests {
     fn warns_about_unsaved_changes_and_a_project_without_git() {
         let (_t, store, project) = place();
         let warnings = |s: &Store| s.save_draft(&project, &def(), "x").unwrap().warnings;
+        // Whether the work happens in copies decides what the screen may promise.
+        let copies = |s: &Store| s.list(&[])[0].git;
         assert_eq!(warnings(&store), ["Projekt nie ma gita. Sesje będą pracować po kolei, prosto w jego folderze, bez zapisywania poprawek jako commity."]);
+        assert!(!copies(&store));
         git(&project, &["init", "-q"]).unwrap();
         assert!(warnings(&store)[0].starts_with("Projekt nie ma jeszcze żadnego commita."), "it cannot be copied either");
+        assert!(!copies(&store));
         repo(&project);
+        assert!(copies(&store));
         assert!(warnings(&store).is_empty(), "the workflow file itself does not count");
         std::fs::write(project.join("a.txt"), "x").unwrap();
         std::fs::write(project.join("b.txt"), "x").unwrap();
