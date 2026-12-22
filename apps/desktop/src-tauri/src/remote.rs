@@ -2146,7 +2146,25 @@ impl RemoteState {
         if running.is_none() {
             *running = Some(self.bind().await?);
         }
+        let _ = std::fs::remove_file(self.off_path());
         Ok(self.info_of(running.as_ref()))
+    }
+
+    /// There while the owner keeps remote access switched off.
+    fn off_path(&self) -> PathBuf {
+        self.dir.join("remote-off")
+    }
+
+    /// Remote access comes back with Desk for phones that are already paired, unless the owner
+    /// switched it off: after a restart of the computer nobody may be there to open its screen.
+    pub fn resumes(&self) -> bool {
+        !self.core.store.lock().unwrap().list().is_empty() && !self.off_path().exists()
+    }
+
+    /// The owner's switch: stays off after a restart.
+    pub async fn switch_off(&self) -> Result<(), String> {
+        self.stop().await;
+        std::fs::write(self.off_path(), "").map_err(|e| e.to_string())
     }
 
     pub async fn stop(&self) {
@@ -3029,6 +3047,18 @@ mod tests {
             read_frame::<_, Response>(&mut client_r).await.unwrap(),
             Response::Error { code, .. } if code == "too_large"
         ));
+    }
+
+    #[tokio::test]
+    async fn remote_access_comes_back_for_paired_phones_until_it_is_switched_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = RemoteState::new(dir.path(), Arc::new(Fake::default()), Box::new(|_| {}));
+        assert!(!state.resumes());
+        state.core.store.lock().unwrap().add_with("phone", "node", 1, None).unwrap();
+        assert!(state.resumes());
+        state.switch_off().await.unwrap();
+        let after_restart = RemoteState::new(dir.path(), Arc::new(Fake::default()), Box::new(|_| {}));
+        assert!(!after_restart.resumes());
     }
 
     #[test]

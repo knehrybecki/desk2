@@ -315,12 +315,14 @@ fn choices(app: &AppHandle) -> Value {
     let home = env::home();
     let projects: Vec<Value> = crate::discovery::discover(&crate::discovery::DiscoverOptions {
         claude_projects_dir: home.join(".claude/projects"),
-        home,
+        home: home.clone(),
         max_depth: 3,
         extra: layout.extra_folders.iter().map(PathBuf::from).collect(),
     })
     .into_iter()
-    .filter(|p| p.worktree_of.is_none() && !layout.hidden_projects.contains(&p.path))
+    // A conversation held in the home folder or in `/` does not make it a project.
+    .filter(|p| !home.starts_with(&p.path))
+    .filter(|p|p.worktree_of.is_none() && !layout.hidden_projects.contains(&p.path))
     .take(60)
     .map(|p| json!({ "path": p.path, "name": p.name, "git": p.is_git, "active": p.last_active_ms }))
     .collect();

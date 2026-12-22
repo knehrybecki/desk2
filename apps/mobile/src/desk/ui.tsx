@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -234,12 +234,14 @@ export function Sheet({ title, onClose, closeLabel, children }: { title: string;
   const insets = useSafeAreaInsets();
   return (
     <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={s.shade} />
-      <View accessibilityViewIsModal style={s.sheet}>
-        <View style={s.grab} />
-        <T accessibilityRole="header" look="h2" one style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10 }}>{title}</T>
-        <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 + insets.bottom }}>{children}</ScrollView>
-      </View>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={s.shade} />
+        <View accessibilityViewIsModal style={s.sheet}>
+          <View style={s.grab} />
+          <T accessibilityRole="header" look="h2" one style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10 }}>{title}</T>
+          <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 + insets.bottom }}>{children}</ScrollView>
+        </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

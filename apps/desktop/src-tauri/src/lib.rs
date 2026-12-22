@@ -577,8 +577,7 @@ async fn remote_start(r: State<'_, remote::RemoteState>) -> Result<remote::Remot
 
 #[tauri::command]
 async fn remote_stop(r: State<'_, remote::RemoteState>) -> Result<(), String> {
-    r.stop().await;
-    Ok(())
+    r.switch_off().await
 }
 
 #[tauri::command]
@@ -3178,6 +3177,14 @@ pub fn run() {
                     let _ = remote_handle.emit("remote://status", devices);
                 }),
             ));
+            let resume_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let remote = resume_handle.state::<remote::RemoteState>();
+                // Right after login the network may not be there yet.
+                while remote.resumes() && remote.start().await.is_err() {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                }
+            });
             let push_handle = app.handle().clone();
             std::thread::spawn(move || {
                 loop {

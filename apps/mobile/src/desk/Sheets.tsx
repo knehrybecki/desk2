@@ -64,14 +64,22 @@ export function NewSessionSheet({ w, computer, preset, act, explain, onDone, onC
   const [error, setError] = useState('');
   useEffect(() => {
     let alive = true;
-    act<PhoneChoices>({ kind: 'choices' }).then((c) => {
+    let again: ReturnType<typeof setTimeout> | undefined;
+    // Asked again until it works: the connection may come back while the task is being written.
+    const load = () => act<PhoneChoices>({ kind: 'choices' }).then((c) => {
       if (!alive) return;
+      setError('');
       setChoices(c);
       const newest = [...c.projects].sort((a, b) => b.active - a.active)[0];
       setProject((p) => (c.projects.some((x) => x.path === p) ? p : newest?.path));
       setAgent((a) => (c.agents.some((x) => x.id === a) ? a : (c.agents.find((x) => x.id === 'claude') ?? c.agents[0])?.id));
-    }).catch((e) => { if (alive) setError(explain(e)); });
-    return () => { alive = false; };
+    }).catch((e) => {
+      if (!alive) return;
+      setError(explain(e));
+      again = setTimeout(load, 3000);
+    });
+    void load();
+    return () => { alive = false; clearTimeout(again); };
   }, [act, explain]);
   const here = choices?.projects.find((p) => p.path === project);
   const own = copy && !!here?.git;

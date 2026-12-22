@@ -307,11 +307,13 @@ fn script(
         // (prompt_ai.rs); keep the user's editor for other files. The explicit
         // env command also works after the installer's `exec`; shell assignments
         // after `exec` would be parsed as the name of the program to run.
+        // `--mcp-config` takes every word up to the next option: it stands before `--settings`,
+        // so that a first message in `command` is not read as one more file.
         format!(
-            "env DESK_ORIG_VISUAL=\"${{VISUAL:-$EDITOR}}\" VISUAL=\"${{DESK_PROMPT_EDITOR:-$VISUAL}}\" {} --settings {}{}{}",
+            "env DESK_ORIG_VISUAL=\"${{VISUAL:-$EDITOR}}\" VISUAL=\"${{DESK_PROMPT_EDITOR:-$VISUAL}}\" {}{} --settings {}{}",
             shell_quote(&claude_program(install)),
-            shell_quote(&hooks_settings.display().to_string()),
             mcp_flag,
+            shell_quote(&hooks_settings.display().to_string()),
             claude_args(command)
         )
     } else if command.trim().is_empty() {
@@ -398,10 +400,10 @@ fn argv(
             .map(|p| format!(" --mcp-config {}", ps_quote(&p.display().to_string())))
             .unwrap_or_default();
         format!(
-            "& {} --settings {}{}{}",
+            "& {}{} --settings {}{}",
             ps_quote(&claude_program(install)),
-            ps_quote(&hooks_settings.display().to_string()),
             mcp_flag,
+            ps_quote(&hooks_settings.display().to_string()),
             claude_args(command)
         )
     } else if command.trim().is_empty() {
@@ -585,9 +587,9 @@ mod tests {
             claude.starts_with("env DESK_ORIG_VISUAL=\"${VISUAL:-$EDITOR}\" VISUAL=\"${DESK_PROMPT_EDITOR:-$VISUAL}\" "),
             "{claude}"
         );
-        let with_mcp = script("claude", "claude", hooks, Some(Path::new("/s/mcp.json")), None);
+        let with_mcp = script("claude", "claude 'say hello'", hooks, Some(Path::new("/s/mcp.json")), None);
         assert!(
-            with_mcp.contains("--settings '/s/claude-hooks.json' --mcp-config '/s/mcp.json'"),
+            with_mcp.contains("--mcp-config '/s/mcp.json' --settings '/s/claude-hooks.json' 'say hello';"),
             "{with_mcp}"
         );
         let resumed = script("claude", "claude --resume 0f096eef-0a11-4750-93d4-7f09562dc824", hooks, None, None);
@@ -660,8 +662,8 @@ mod tests {
         fs::create_dir_all(home.join(".local/bin")).unwrap();
         let stub = tmp.path().join("stub");
         fs::write(&stub, r#"#!/bin/sh
-[ "$#" = 4 ] && [ "$1" = --settings ] && [ "$3" = --mcp-config ] || exit 81
-[ "$(cat "$2")" = HOOKS ] && [ "$(cat "$4")" = MCP ] || exit 82
+[ "$#" = 4 ] && [ "$1" = --mcp-config ] && [ "$3" = --settings ] || exit 81
+[ "$(cat "$2")" = MCP ] && [ "$(cat "$4")" = HOOKS ] || exit 82
 [ "$VISUAL" = fake-rewriter ] && [ "$DESK_ORIG_VISUAL" = fake-editor ] || exit 83
 printf 'started\n'
 "#).unwrap();
@@ -720,7 +722,7 @@ printf 'started\n'
         );
         let with_mcp = super::argv("claude", "claude", hooks, Some(Path::new(r"C:\desk\mcp.json")), None);
         assert!(
-            with_mcp[4].ends_with(r"--settings 'C:\desk\claude-hooks.json' --mcp-config 'C:\desk\mcp.json'"),
+            with_mcp[4].ends_with(r"--mcp-config 'C:\desk\mcp.json' --settings 'C:\desk\claude-hooks.json'"),
             "{with_mcp:?}"
         );
         assert_eq!(super::argv("shell", "", hooks, None, None)[1..], ["-NoLogo"]);
