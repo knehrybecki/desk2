@@ -1,7 +1,7 @@
 //! JSONL decoding with no process or webview dependencies. Carry only the state
 //! needed to pair tool ids, permissions and snapshots within this turn.
 
-use super::{Agent, ChatEvent};
+use super::{Agent, ChatEvent, CompactionState};
 use ChatEvent::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -20,6 +20,8 @@ pub(super) struct Turn {
     sent_text: bool,
     context_used: Option<u64>,
     context_limit: Option<u64>,
+    /// The model of the conversation itself.
+    model: Option<String>,
     /// Session the CLI announced in its `init` frame; the only one quota frames may belong to.
     quota_session: Option<String>,
     quota_conflict: bool,
@@ -267,9 +269,11 @@ fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
     match field(v, "type") {
         "system" if v["subtype"] == "init" => {
             if let Some(model) = v["model"].as_str().filter(|m| super::valid_model(m)) {
+                turn.model = Some(model.into());
                 out.push(Models { models: vec![], current: Some(model.into()) });
             }
         }
+        "system" if v["parent_tool_use_id"].is_null() => claude_compaction(turn, v, out),
         "stream_event" => claude_stream(turn, &v["event"], out),
         "assistant" | "user" => claude_message(turn, v, out),
         "control_request" if v["request"]["subtype"] == "can_use_tool" => {
@@ -291,10 +295,16 @@ fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
                 out.push(TextDelta { text: text.into() });
             }
             if let Some(models) = v["modelUsage"].as_object() {
-                turn.context_limit = models.values().find_map(|m| m["contextWindow"].as_u64());
+                // Sub-agents can use another model, with a smaller window.
+                let own = turn.model.as_deref().and_then(|model| models.get(model));
+                turn.context_limit = own.into_iter().chain(models.values()).find_map(|m| m["contextWindow"].as_u64());
             }
             if let Some(usage) = v.get("usage") {
-                turn.usage(usage, out);
+                // A command the CLI answers by itself ("/cost") uses nothing and says nothing about the context.
+                let used = number(usage, "input_tokens") + number(usage, "output_tokens") > 0;
+                if used || turn.context_used.is_some() {
+                    turn.usage(usage, out);
+                }
             }
             turn.finish(out);
         }
@@ -303,10 +313,26 @@ fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
     }
 }
 
+/// The CLI condenses the conversation, on request or by itself in the middle of an answer.
+fn claude_compaction(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
+    if v["status"] == "compacting" {
+        out.push(CompactionState::Running.into());
+    } else if v["compact_result"] == "failed" {
+        out.push(CompactionState::Failed.into());
+    } else if v["subtype"] == "compact_boundary" {
+        let event = ChatEvent::compacted(&v["compact_metadata"]);
+        if let Compaction { after: Some(tokens), .. } = event {
+            turn.context_used = Some(tokens);
+        }
+        out.push(event);
+    }
+}
+
 fn claude_message(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
     let message = &v["message"];
     let usage = &message["usage"];
-    if usage["input_tokens"].is_number() && v["parent_tool_use_id"].is_null() {
+    let synthetic = message["model"] == super::SYNTHETIC;
+    if usage["input_tokens"].is_number() && v["parent_tool_use_id"].is_null() && !synthetic {
         // Latest model call, including cached context. Result usage
         // totals every call in the turn.
         let fields = [
@@ -322,7 +348,13 @@ fn claude_message(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
         );
     }
     for block in blocks(&message["content"]) {
-        claude_block(turn, block, v["type"] == "assistant", out);
+        match block["text"].as_str().filter(|text| synthetic && !text.is_empty()) {
+            Some(text) => {
+                turn.sent_text = true;
+                out.push(TextDelta { text: super::plain_lines(text) });
+            }
+            None => claude_block(turn, block, v["type"] == "assistant", out),
+        }
     }
 }
 
@@ -737,6 +769,71 @@ mod tests {
         assert_eq!(events[1], json!({"type":"text_delta","text":"yes"}));
         let result = replay(Agent::Claude, fixture.lines().last().unwrap());
         assert_eq!(result[0], events[1]);
+    }
+
+    fn claude_rows(rows: &[Value]) -> Vec<Value> {
+        replay(Agent::Claude, &rows.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The lines Claude 2.1.354 sends for "/compact".
+    #[test]
+    fn a_condensed_conversation_tells_the_tokens_before_and_after() {
+        let events = claude_rows(&[
+            json!({"type":"system","subtype":"status","status":"compacting"}),
+            json!({"type":"system","subtype":"status","status":null,"compact_result":"success"}),
+            json!({"type":"system","subtype":"init","model":"claude-example"}),
+            json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":31900,"post_tokens":10400}}),
+            json!({"type":"user","isSynthetic":true,"message":{"role":"user","content":"The summary, only for the model."}}),
+            json!({"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"}}),
+            json!({"type":"result","subtype":"success","result":"","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{}}),
+        ]);
+        assert_eq!(events, vec![
+            json!({"type":"compaction","state":"running"}),
+            json!({"type":"models","models":[],"current":"claude-example"}),
+            json!({"type":"compaction","state":"done","before":31900,"after":10400}),
+            json!({"type":"usage","inputTokens":0,"outputTokens":0,"contextUsed":10400,"contextLimit":null}),
+            json!({"type":"turn_end","sessionId":null,"interrupted":false}),
+        ]);
+
+        let failed = claude_rows(&[
+            json!({"type":"system","subtype":"status","status":"compacting"}),
+            json!({"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"Not enough messages to compact."}),
+            json!({"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Not enough messages to compact."}],"usage":{"input_tokens":0,"output_tokens":0}}}),
+            json!({"type":"result","subtype":"success","result":"Not enough messages to compact.","usage":{"input_tokens":0,"output_tokens":0}}),
+        ]);
+        assert_eq!(failed[1], json!({"type":"compaction","state":"failed"}));
+        assert_eq!(failed[2]["type"], "text_delta");
+        assert_eq!(failed[3]["type"], "turn_end", "nothing was used, so nothing is said about it");
+
+        // A sub-agent condenses its own conversation, not this one.
+        let own = claude_rows(&[
+            json!({"type":"system","subtype":"compact_boundary","parent_tool_use_id":"task1","compact_metadata":{"pre_tokens":5,"post_tokens":1}}),
+            json!({"type":"result","subtype":"success","result":""}),
+        ]);
+        assert_eq!(own.len(), 1);
+    }
+
+    #[test]
+    fn a_command_the_cli_answers_by_itself_does_not_empty_the_context() {
+        let events = claude_rows(&[
+            json!({"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"Total cost: $0.02\nTotal time: 5 s"}],"usage":{"input_tokens":0,"output_tokens":0}}}),
+            json!({"type":"result","subtype":"success","result":"Total cost: $0.02\nTotal time: 5 s","usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"claude-example":{"contextWindow":200000}}}),
+        ]);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0], json!({"type":"text_delta","text":"Total cost: $0.02  \nTotal time: 5 s"}), "the chat shows Markdown: a line stays a line");
+        assert_eq!(events[1]["type"], "turn_end");
+        let table = "## Context\n\n| Part | Tokens |\n|---|---|\n| Messages | 5 |";
+        assert_eq!(super::super::plain_lines(table), table, "Markdown stays as it is");
+    }
+
+    #[test]
+    fn the_window_is_that_of_the_conversation_not_of_its_sub_agents() {
+        let events = claude_rows(&[
+            json!({"type":"system","subtype":"init","model":"claude-large"}),
+            json!({"type":"result","subtype":"success","result":"","usage":{"input_tokens":5,"output_tokens":1},
+                "modelUsage":{"a-small-helper":{"contextWindow":200000},"claude-large":{"contextWindow":1000000}}}),
+        ]);
+        assert_eq!(events[1]["contextLimit"], 1000000);
     }
 
     #[test]

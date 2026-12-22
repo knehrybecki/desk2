@@ -186,6 +186,8 @@ const COMMANDS: &[&str] = &[
     "chat_dir",
     "chat_rewrite",
         "chat_catalog",
+    "chat_commands",
+    "chat_context",
     "chat_shared_mcp",
     "routing_resolve",
     "restore_pending",

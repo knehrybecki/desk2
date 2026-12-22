@@ -3,6 +3,7 @@
 //! for the conversation. Only the legacy exec fallback consumes it to EOF.
 
 pub(crate) mod catalog;
+pub(crate) mod control;
 mod generic;
 pub(crate) mod connectors;
 mod parse;
@@ -137,6 +138,14 @@ pub enum ChatEvent {
         session_id: Option<String>,
         interrupted: bool,
     },
+    /// The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them.
+    Compaction {
+        state: CompactionState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
     /// Models an ACP agent offers for the session (from session/new).
     Models {
         models: Vec<ModelInfo>,
@@ -157,6 +166,43 @@ pub enum ChatEvent {
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactionState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// The "model" of what the Claude CLI writes by itself, as the answer to a command or about an error.
+pub(crate) const SYNTHETIC: &str = "<synthetic>";
+
+/// Plain text of a CLI for the chat, which shows Markdown: a line stays a line. Text that is Markdown already does not change.
+pub(crate) fn plain_lines(text: &str) -> String {
+    if text.starts_with('#') || text.contains("\n#") || text.contains("\n|") {
+        return text.into();
+    }
+    text.lines().map(str::trim_end).collect::<Vec<_>>().join("  \n")
+}
+
+impl From<CompactionState> for ChatEvent {
+    fn from(state: CompactionState) -> Self {
+        Self::Compaction { state, before: None, after: None }
+    }
+}
+
+impl ChatEvent {
+    /// `meta`: what the Claude CLI tells about a finished compaction, in its output or in a transcript.
+    pub fn compacted(meta: &serde_json::Value) -> Self {
+        let tokens = |output: &str, transcript: &str| meta[output].as_u64().or_else(|| meta[transcript].as_u64());
+        Self::Compaction {
+            state: CompactionState::Done,
+            before: tokens("pre_tokens", "preTokens"),
+            after: tokens("post_tokens", "postTokens"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -858,6 +904,8 @@ struct Chat {
     legacy_exec: bool,
     session_id: Option<String>,
     closed: bool,
+    /// Questions to the CLI that wait for an answer (control.rs).
+    asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -966,6 +1014,9 @@ impl Chat {
     }
 
     fn receive(&mut self, line: &str) -> Result<Option<String>, String> {
+        if self.answered(line) {
+            return Ok(None);
+        }
         let Some(turn) = self.turn.as_mut() else { return Ok(None) };
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
@@ -1008,6 +1059,7 @@ impl Chat {
 
     fn stop(&mut self, interrupted: bool) {
         self.process.take();
+        self.asked.clear();
         self.turn_id = None;
         if let Some(turn) = self.turn.take() {
             self.session_id = turn.session_id;
@@ -1350,6 +1402,7 @@ impl Chats {
                 legacy_exec: false,
                 session_id: resume,
                 closed: false,
+                asked: HashMap::new(),
                 _isolated_dir: isolated_dir,
             })),
         );
@@ -1560,6 +1613,21 @@ pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, e
     }
 }
 
+/// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.
+fn work_folder(cwd: PathBuf, permission: Permission, home: &Path) -> Result<PathBuf, String> {
+    if permission == Permission::Read
+        && (cwd.as_os_str().is_empty()
+            || cwd == home
+            || home.canonicalize().ok().is_some_and(|h| cwd.canonicalize().ok().as_ref() == Some(&h)))
+    {
+        return Ok(PathBuf::new());
+    }
+    if !cwd.is_dir() {
+        return Err(format!("Folder does not exist: {}", cwd.display()));
+    }
+    cwd.canonicalize().map_err(|e| e.to_string())
+}
+
 #[tauri::command(async)]
 pub fn chat_start(
     handle: AppHandle,
@@ -1580,21 +1648,7 @@ pub fn chat_start(
         return Err("Empty chat id".into());
     }
     let home = crate::env::home();
-    let cwd = if permission == Permission::Read
-        && (cwd.as_os_str().is_empty()
-            || cwd == home
-            || home
-                .canonicalize()
-                .ok()
-                .is_some_and(|h| cwd.canonicalize().ok().as_ref() == Some(&h)))
-    {
-        PathBuf::new()
-    } else {
-        if !cwd.is_dir() {
-            return Err(format!("Folder does not exist: {}", cwd.display()));
-        }
-        cwd.canonicalize().map_err(|e| e.to_string())?
-    };
+    let cwd = work_folder(cwd, permission, &home)?;
     let acp = if agent == Agent::Acp {
         let custom = crate::layout::load(&handle.state::<crate::App>().layout_path).agents;
         Some(generic::resolve(acp_agent.as_deref().unwrap_or_default(), &custom, crate::agents::which)?)

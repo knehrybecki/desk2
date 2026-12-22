@@ -15,7 +15,9 @@ export interface ToolBlock {
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
-export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock;
+/** From here on the agent knows only a summary of the conversation so far. Tokens of the context before and after. */
+export interface CompactionBlock { kind: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
+export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock;
 
 export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
 export interface AgentTurn {
@@ -121,6 +123,7 @@ function settle(blocks: Block[]): Block[] {
   return mapDeep(blocks, (b) => {
     if (b.kind === "tool" && b.status === "running") return { ...b, status: "error" };
     if (b.kind === "subagent" && b.status === "running") return { ...b, status: "done" };
+    if (b.kind === "compaction" && b.state === "running") return { ...b, state: "failed" };
     return b;
   });
 }
@@ -194,8 +197,22 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "permission_cancelled":
       return resolvePermission(state, ev.id, "cancelled");
     case "usage": {
-      const usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, contextUsed: ev.contextUsed, contextLimit: ev.contextLimit, costUsd: ev.costUsd };
+      const last = state.usage;
+      const known = { contextUsed: ev.contextUsed, contextLimit: ev.contextLimit ?? last?.contextLimit ?? null };
+      // "/compact" itself uses nothing: only the context is new.
+      if (last && !ev.inputTokens && !ev.outputTokens) return { ...state, usage: { ...last, ...known, costUsd: ev.costUsd ?? last.costUsd } };
+      const usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, ...known, costUsd: ev.costUsd };
       return withAgent({ ...state, usage }, (t) => ({ ...t, usage }));
+    }
+    case "compaction": {
+      const { state: now, before, after } = ev;
+      const block: CompactionBlock = { kind: "compaction", state: now, ...(before !== undefined && { before }), ...(after !== undefined && { after }) };
+      const usage = after === undefined ? state.usage : { ...(state.usage ?? { inputTokens: 0, outputTokens: 0, contextLimit: null }), contextUsed: after };
+      // It can also come between two answers: that starts no new one.
+      return withAgent({ ...(state.busy ? ensureTurn(state, at) : state), usage }, (t) => {
+        const open = t.blocks.findIndex((b) => b.kind === "compaction" && b.state === "running");
+        return { ...t, blocks: open < 0 ? [...t.blocks, block] : t.blocks.map((b, i) => (i === open ? block : b)) };
+      });
     }
     case "turn_end": {
       const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settle(t.blocks) }));

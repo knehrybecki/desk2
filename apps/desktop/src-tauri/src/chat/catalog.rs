@@ -2,10 +2,7 @@
 use super::{Agent, Config, Permission, valid_model, EFFORTS};
 use serde::Serialize;
 use serde_json::{Value,json};
-use std::io::{BufRead,BufReader,Read,Write};
-use std::process::{Child,Stdio};
-use std::sync::mpsc;
-use std::time::{Duration,Instant};
+use std::time::Duration;
 
 #[derive(Debug,Clone,Serialize)]
 pub struct Choice { pub agent: &'static str,pub id:String,pub name:String,pub efforts:Vec<String>,pub program:Option<String> }
@@ -32,12 +29,6 @@ fn choices(agent:Agent,result:&Value)->Vec<Choice>{
   Some(Choice{agent:agent_id(agent),id:id.into(),name:name.unwrap_or(id).chars().take(200).collect(),efforts,program:None})
  }).take(500).collect()
 }
-struct OwnedChild(Child);
-impl Drop for OwnedChild{fn drop(&mut self){
- #[cfg(unix)] unsafe {libc::kill(-(self.0.id() as i32),libc::SIGKILL);}
- let _=self.0.kill();let _=self.0.wait();
-}}
-fn write(input:&mut impl Write,v:Value)->Result<(),String>{writeln!(input,"{v}").and_then(|_|input.flush()).map_err(|e|e.to_string())}
 
 /// No shell, no model prompt, bounded line/output/deadline. All unsolicited server requests are rejected.
 pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
@@ -50,45 +41,27 @@ pub(super) fn probe(cfg:&Config,timeout:Duration)->Result<Vec<Choice>,String>{
   Agent::Opencode=>{super::policy::opencode_command(&mut command);}
   Agent::Acp=>return Err("Ten agent nie udostępnia katalogu modeli.".into()),
  }
- #[cfg(unix)] {use std::os::unix::process::CommandExt;command.process_group(0);}
- let mut child=OwnedChild(command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"Nie można uruchomić CLI do odczytu modeli.")?);
- let mut input=child.0.stdin.take().ok_or("Brak wejścia CLI")?;
- let output=child.0.stdout.take().ok_or("Brak wyjścia CLI")?;
- let(tx,rx)=mpsc::sync_channel(64);
- std::thread::spawn(move||{
-  let mut reader=BufReader::new(output);let mut total=0usize;
-  loop{
-   let mut line=Vec::new();
-   match reader.by_ref().take(512*1024+1).read_until(b'\n',&mut line){Ok(0)|Err(_)=>break,_=>{}}
-   total+=line.len();if line.len()>512*1024||total>4*1024*1024{let _=tx.send(Err("Katalog CLI przekroczył limit danych.".to_string()));break;}
-   if let Ok(value)=serde_json::from_slice::<Value>(&line){if tx.send(Ok(value)).is_err(){break;}}
-  }
- });
- let acp=cfg.agent.acp();let until=Instant::now()+timeout;let mut seq=1;let mut stage=0;let mut all=vec![];let mut cursors=std::collections::BTreeSet::new();
- if cfg.agent==Agent::Claude{write(&mut input,json!({"type":"control_request","request_id":"desk-models","request":{"subtype":"list_models"}}))?;}
- else{write(&mut input,if acp{json!({"jsonrpc":"2.0","id":seq,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"desk","version":"1"}}})}else{json!({"id":seq,"method":"initialize","params":{"clientInfo":{"name":"desk","version":"1"}}})})?;}
- loop{
-  let message=rx.recv_timeout(until.saturating_duration_since(Instant::now())).map_err(|_|"Nie udało się odczytać modeli CLI w ciągu 12 s.")??;
-  if cfg.agent==Agent::Claude{
-   if message["type"]!="control_response" || message["response"]["request_id"]!="desk-models"{continue;}
-   if message["response"]["subtype"]!="success"{return Err("CLI nie udostępnia listy modeli. Zaktualizuj CLI.".into());}
-   all=choices(cfg.agent,&message["response"]["response"]);break;
-  }
+ let mut talk=super::control::Talk::start(command,timeout)?;
+ let acp=cfg.agent.acp();let mut seq=1;let mut stage=0;let mut all=vec![];let mut cursors=std::collections::BTreeSet::new();
+ if cfg.agent==Agent::Claude{all=choices(cfg.agent,&talk.ask("list_models")?);}
+ else{talk.send(if acp{json!({"jsonrpc":"2.0","id":seq,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"desk","version":"1"}}})}else{json!({"id":seq,"method":"initialize","params":{"clientInfo":{"name":"desk","version":"1"}}})})?;}
+ while cfg.agent!=Agent::Claude{
+  let message=talk.next()?;
   if message["method"].is_string() && !message["id"].is_null(){
-   write(&mut input,json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Catalog probe does not run tools"}}))?;continue;
+   talk.send(json!({"jsonrpc":"2.0","id":message["id"],"error":{"code":-32601,"message":"Catalog probe does not run tools"}}))?;continue;
   }
   if message["id"].as_i64()!=Some(seq){continue;}
   if !message["error"].is_null(){return Err("CLI odmówiło odczytu katalogu. Sprawdź logowanie i wersję CLI.".into());}
   if stage==0{
    if cfg.agent==Agent::Opencode{super::policy::check_opencode(&message["result"])?;}
    seq+=1;stage=1;
-   if acp{write(&mut input,json!({"jsonrpc":"2.0","id":seq,"method":"session/new","params":{"cwd":cfg.cwd,"mcpServers":[]}}))?;}
-   else{write(&mut input,json!({"method":"initialized"}))?;write(&mut input,json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false}}))?;}
+   if acp{talk.send(json!({"jsonrpc":"2.0","id":seq,"method":"session/new","params":{"cwd":cfg.cwd,"mcpServers":[]}}))?;}
+   else{talk.send(json!({"method":"initialized"}))?;talk.send(json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false}}))?;}
   }else{
    all.extend(choices(cfg.agent,&message["result"]));
    if !acp && let Some(cursor)=message["result"]["nextCursor"].as_str().filter(|s|!s.is_empty()){
     if !cursors.insert(cursor.to_string())||cursors.len()>10{return Err("CLI zwróciło nieprawidłową paginację modeli.".into());}
-    seq+=1;write(&mut input,json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false,"cursor":cursor}}))?;
+    seq+=1;talk.send(json!({"id":seq,"method":"model/list","params":{"limit":100,"includeHidden":false,"cursor":cursor}}))?;
    }else{break;}
   }
  }

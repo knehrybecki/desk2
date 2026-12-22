@@ -147,18 +147,26 @@ fn tool_input(input: &Value) -> String {
     }
 }
 
+/// What Claude Code stores between `<name>` and `</name>`.
+fn tagged<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let start = text.find(&open)? + open.len();
+    let end = text[start..].find(&format!("</{name}>"))? + start;
+    Some(text[start..end].trim())
+}
+
 /// `/effort xhigh` from the `<command-name>` markup Claude Code stores for a slash command.
 fn slash_command(text: &str) -> Option<String> {
-    let tag = |name: &str| {
-        let open = format!("<{name}>");
-        let close = format!("</{name}>");
-        let start = text.find(&open)? + open.len();
-        let end = text[start..].find(&close)? + start;
-        Some(text[start..end].trim().to_string())
-    };
-    let name = tag("command-name")?;
-    let args = tag("command-args").unwrap_or_default();
-    Some(if args.is_empty() { name } else { format!("{name} {args}") })
+    if !text.starts_with("<command-") { return None; }
+    let name = tagged(text, "command-name")?;
+    let args = tagged(text, "command-args").unwrap_or_default();
+    Some(if args.is_empty() { name.into() } else { format!("{name} {args}") })
+}
+
+/// What a command printed that Claude Code answered by itself.
+fn command_output(text: &str) -> Option<String> {
+    let said = tagged(text, "local-command-stdout").or_else(|| tagged(text, "local-command-stderr"))?;
+    Some(crate::chat::plain_lines(&crate::lenses::strip_output(said)))
 }
 
 /// Configuration is a single local command, never a compound prompt or tool input.
@@ -199,6 +207,8 @@ pub struct Replay {
     session_id: Option<String>,
     /// A turn is open: the owner wrote and the agent has not finished.
     running: bool,
+    /// The open turn is a slash command, and nothing came for it yet.
+    command: bool,
     /// Tool calls without a result yet: id -> (name, input).
     open_tools: Vec<(String, String, String)>,
     agents: HashMap<String, String>,
@@ -233,8 +243,16 @@ impl Replay {
             out.push(ChatEvent::PermissionCancelled { id: perm_id(&id) });
         }
         self.running = false;
+        self.command = false;
         self.open_tools.clear();
         out.push(ChatEvent::TurnEnd { session_id: self.session_id.clone(), interrupted });
+    }
+
+    /// Claude Code answered the command by itself: no model works on it and no Stop hook will come.
+    fn command_done(&mut self, said: &str, out: &mut Vec<ChatEvent>) {
+        if !(self.running && self.command) { return; }
+        if !said.is_empty() { out.push(ChatEvent::TextDelta { text: clip(said, OUTPUT_CHARS) }); }
+        self.end_turn(false, out);
     }
 
     /// One transcript line. `echo` hides a message the chat already showed.
@@ -256,6 +274,10 @@ impl Replay {
         match v["type"].as_str() {
             Some("user") => self.user(&v, echo, out),
             Some("assistant") => self.assistant(&v, out),
+            Some("system") if v["subtype"] == "compact_boundary" => out.push(ChatEvent::compacted(&v["compactMetadata"])),
+            Some("system") if v["subtype"] == "local_command" => {
+                if let Some(said) = v["content"].as_str().and_then(command_output) { self.command_done(&said, out); }
+            }
             _ => {}
         }
     }
@@ -295,15 +317,26 @@ impl Replay {
         if v["isMeta"] == true || v["isCompactSummary"] == true {
             return;
         }
+        if let Some(said) = command_output(trimmed) {
+            return self.command_done(&said, out);
+        }
         let origin = v["origin"]["kind"].as_str();
+        let command = slash_command(trimmed);
+        let is_command = command.is_some();
         let shown = match origin {
+            Some("human") | None if is_command => command,
             Some("human") => Some(trimmed.to_string()),
-            None if trimmed.contains("<command-name>") => slash_command(trimmed),
             None if !trimmed.starts_with('<') && !trimmed.is_empty() => Some(trimmed.to_string()),
-            _ => None, // task notifications, local command output, system reminders
+            _ => None, // task notifications, system reminders
         };
         let Some(text) = shown.filter(|t| !t.is_empty()) else { return };
         if text.starts_with("/mcp enable ") || text.starts_with("/mcp disable ") {
+            return;
+        }
+        // They only close the program or began this conversation.
+        if is_command && matches!(text.as_str(), "/exit" | "/quit" | "/clear") {
+            echo(&text);
+            if self.running { self.end_turn(false, out); }
             return;
         }
         if let Some((model, effort)) = configuration_command(&text) {
@@ -318,6 +351,7 @@ impl Replay {
             self.end_turn(false, out);
         }
         self.running = true;
+        self.command = is_command;
         if !echo(&text) {
             out.push(ChatEvent::UserMessage { text });
         }
@@ -325,6 +359,7 @@ impl Replay {
     }
 
     fn assistant(&mut self, v: &Value, out: &mut Vec<ChatEvent>) {
+        self.command = false;
         let message = &v["message"];
         let model = message["model"].as_str().filter(|s| setting_token(s)).map(str::to_string);
         self.configuration(model, None, entry_time(v), out);
@@ -378,7 +413,7 @@ impl Replay {
             }
         }
         let usage = &message["usage"];
-        if usage["input_tokens"].is_number() {
+        if usage["input_tokens"].is_number() && message["model"] != crate::chat::SYNTHETIC {
             let n = |k: &str| usage[k].as_u64().unwrap_or_default();
             let input = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens");
             out.push(ChatEvent::Usage {
@@ -1354,6 +1389,47 @@ mod tests {
     fn slash_commands_show_as_typed() {
         let ev = run(&[serde_json::json!({"type":"user","uuid":"c1","message":{"content":"<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>xhigh</command-args>"}})]);
         assert!(matches!(&ev[0], ChatEvent::UserMessage { text } if text == "/effort xhigh"));
+    }
+
+    #[test]
+    fn a_command_claude_answers_by_itself_is_a_finished_turn_with_its_output() {
+        let command = |name: &str, id: &str| serde_json::json!({"type":"user","uuid":id,"message":{"content":format!("<command-name>/{name}</command-name>\n<command-message>{name}</command-message>\n<command-args></command-args>")}});
+        let ev = run(&[
+            command("cost", "c1"),
+            serde_json::json!({"type":"system","subtype":"local_command","uuid":"o1","content":"<local-command-stdout>\u{1b}[1mSession\u{1b}[22m 52%\nWeek 24%</local-command-stdout>"}),
+            // The output of a command that ran beside the agent's work does not end that work.
+            human("napraw testy", "u1"),
+            serde_json::json!({"type":"user","uuid":"o2","message":{"content":"<local-command-stdout>later</local-command-stdout>"}}),
+            serde_json::json!({"type":"assistant","uuid":"a1","message":{"content":[{"type":"text","text":"Gotowe."}],"stop_reason":"end_turn"}}),
+            // Closing the program is not a part of the conversation.
+            command("exit", "c2"),
+            serde_json::json!({"type":"user","uuid":"o3","message":{"content":"<local-command-stdout>See ya!</local-command-stdout>"}}),
+        ]);
+        let end = || ChatEvent::TurnEnd { session_id: Some("s1".into()), interrupted: false };
+        assert_eq!(ev.iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>(), [
+            ChatEvent::UserMessage { text: "/cost".into() }, ChatEvent::TurnStart,
+            ChatEvent::TextDelta { text: "Session 52%  \nWeek 24%".into() }, ChatEvent::TurnEnd { session_id: None, interrupted: false },
+            ChatEvent::UserMessage { text: "napraw testy".into() }, ChatEvent::TurnStart, ChatEvent::TextDelta { text: "Gotowe.".into() }, end(),
+        ].iter().map(|e| serde_json::to_value(e).unwrap()).collect::<Vec<_>>());
+
+        // A skill is typed the same way, but the agent works on it.
+        let mut skill = command("code-review", "c3");
+        skill["origin"] = serde_json::json!({"kind":"human"});
+        let ev = run(&[skill]);
+        assert!(matches!(ev.as_slice(), [ChatEvent::UserMessage { text }, ChatEvent::TurnStart] if text == "/code-review"), "{ev:?}");
+    }
+
+    #[test]
+    fn a_condensed_conversation_is_marked_where_it_happened_and_keeps_its_summary_hidden() {
+        let ev = run(&[
+            human("długie zadanie", "u1"),
+            serde_json::json!({"type":"system","subtype":"compact_boundary","uuid":"b1","content":"Conversation compacted","compactMetadata":{"trigger":"auto","preTokens":967000,"postTokens":21000}}),
+            serde_json::json!({"type":"user","uuid":"m1","isCompactSummary":true,"message":{"content":"Only for the model."}}),
+            serde_json::json!({"type":"assistant","uuid":"a1","message":{"model":"<synthetic>","content":[{"type":"text","text":"Dalej."}],"stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":0}}}),
+        ]);
+        assert_eq!(serde_json::to_value(&ev[2]).unwrap(), serde_json::json!({"type":"compaction","state":"done","before":967000,"after":21000}));
+        assert!(!ev.iter().any(|e| matches!(e, ChatEvent::Usage { .. })), "words of the program itself use nothing");
+        assert_eq!(ev.len(), 5, "{ev:?}");
     }
 
     #[test]

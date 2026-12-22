@@ -143,6 +143,40 @@ describe("chat reducer", () => {
     expect(contextPercent(null)).toBe(0);
   });
 
+  it("marks where the conversation was condensed and shows the context after it", () => {
+    const before = run([
+      { type: "turn_start" },
+      { type: "usage", inputTokens: 31_000, outputTokens: 900, contextUsed: 31_900, contextLimit: 400_000, costUsd: "0.42" },
+      { type: "turn_end", sessionId: "s", interrupted: false },
+    ], sent());
+    // "/compact": the command itself uses nothing, and the agent tells no limit with it.
+    const asked = chatReducer(before, { type: "user_send", id: "u2", text: "/compact", attachments: [], at: 5000 });
+    const working = run([{ type: "compaction", state: "running" }], asked);
+    expect(working.turns).toHaveLength(4);
+    const done = run([
+      { type: "compaction", state: "done", before: 31_900, after: 10_400 },
+      { type: "usage", inputTokens: 0, outputTokens: 0, contextUsed: 10_400, contextLimit: null },
+      { type: "turn_end", sessionId: "s", interrupted: false },
+    ], working);
+    expect(done.turns).toHaveLength(4);
+    expect(done.turns[3]).toMatchObject({ role: "agent", running: false, blocks: [{ kind: "compaction", state: "done", before: 31_900, after: 10_400 }] });
+    expect((done.turns[3] as AgentTurn).usage).toBeUndefined();
+    expect(done.usage).toEqual({ inputTokens: 31_000, outputTokens: 900, contextUsed: 10_400, contextLimit: 400_000, costUsd: "0.42" });
+
+    // By itself, in the middle of an answer whose sub-agent still works: the mark is not the sub-agent's.
+    const during = run([
+      { type: "turn_start" },
+      { type: "subagent_start", parentToolId: "a", agent: "one" },
+      { type: "compaction", state: "done", before: 900_000, after: 20_000 },
+    ], sent());
+    expect(agent(during).blocks).toMatchObject([{ kind: "subagent", children: [] }, { kind: "compaction" }]);
+    // Between two answers it starts no new one.
+    expect(run([{ type: "compaction", state: "done" }], before).turns).toMatchObject([{ role: "user" }, { role: "agent", running: false, blocks: [{ kind: "compaction", state: "done" }] }]);
+    expect(run([{ type: "compaction", state: "done" }]).turns).toEqual([]);
+    // Stopped before it was ready.
+    expect(run([{ type: "turn_end", sessionId: "s", interrupted: true }], working).turns[3]).toMatchObject({ interrupted: true, blocks: [{ state: "failed" }] });
+  });
+
   it("ends a turn, keeps the session id and settles unfinished tools", () => {
     const s = run([{ type: "turn_start" }, { type: "tool_call", id: "t", name: "Bash", input: "{}" }, { type: "turn_end", sessionId: "sess", interrupted: false }], sent());
     expect(s.busy).toBe(false);

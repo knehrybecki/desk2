@@ -1,6 +1,6 @@
 //! Line-delimited stdio. One outstanding client request during startup, then
 //! one prompt at a time. Server request ids are a separate namespace.
-use super::{Agent, ChatEvent, Config, ModelInfo, Permission, parse::Turn, policy::AskPolicy, valid_session};
+use super::{Agent, ChatEvent, CompactionState, Config, ModelInfo, Permission, parse::Turn, policy::AskPolicy, valid_session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -150,6 +150,8 @@ enum Stage {
     SetModel,
     SetPolicy,
     Prompt,
+    /// Codex was asked to condense the conversation. It answers at once and then works as in a turn.
+    Compact,
     Streaming,
     Interrupt,
 }
@@ -193,7 +195,7 @@ impl Client {
 
     pub fn starting(&self) -> bool {
         matches!(self.stage, Stage::Init | Stage::Auth | Stage::Open | Stage::SetModel | Stage::SetPolicy)
-            || (!self.acp && self.stage == Stage::Prompt)
+            || (!self.acp && matches!(self.stage, Stage::Prompt | Stage::Compact))
     }
 
     /// The prompt has never reached the server. An auth, config, resume or
@@ -386,6 +388,10 @@ impl Client {
                 json!({"sessionId":thread_id,"prompt":prompt}),
             ));
         }
+        // The app server takes no commands in a message: the model would get the word itself.
+        if text.trim() == "/compact" && images.is_empty() {
+            return Ok(self.request(Stage::Compact, "thread/compact/start", json!({"threadId":thread_id})));
+        }
         let mut input = vec![UserInput::Text { text: &text }];
         input.extend(
             images
@@ -476,7 +482,7 @@ impl Client {
             }
             // session/load replays old updates before its result. Do not mix
             // them into the first live response.
-            if belongs && matches!(self.stage, Stage::Prompt | Stage::Streaming | Stage::Interrupt) {
+            if belongs && matches!(self.stage, Stage::Prompt | Stage::Compact | Stage::Streaming | Stage::Interrupt) {
                 if self.acp && method == "session/update" {
                     self.ask.ok_or_else(super::policy::unavailable)?.check_update(&p["update"])?;
                     self.update(&p["update"], out);
@@ -598,6 +604,11 @@ impl Client {
                         .turn
                         .id,
                 );
+                self.stage = Stage::Streaming;
+                Ok(None)
+            }
+            // The answer is empty: `turn/started` tells the turn, before it or after it.
+            Stage::Compact => {
                 self.stage = Stage::Streaming;
                 Ok(None)
             }
@@ -748,6 +759,11 @@ impl Client {
                     "fileChange" => ("fileChange", &item["changes"], &item["changes"]),
                     "mcpToolCall" => (of_server.as_str(), &item["arguments"], &item["result"]),
                     "webSearch" => ("webSearch", &item["query"], &item["status"]),
+                    // Asked for, or by itself when the context is almost full.
+                    "contextCompaction" => {
+                        out.push(if done { CompactionState::Done } else { CompactionState::Running }.into());
+                        return;
+                    }
                     _ => return,
                 };
                 if self.items.insert(id.clone(), item.clone()).is_none() {

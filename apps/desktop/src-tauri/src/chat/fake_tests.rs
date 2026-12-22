@@ -106,6 +106,58 @@ fn persistent_claude() {
 }
 
 #[test]
+fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "claude", false);
+    let shared = chats.get("tile:x").unwrap();
+    let ask = |wait| Chat::ask(&shared, "get_context_usage", Duration::from_millis(wait));
+    assert_eq!(ask(5000), Ok(None), "no process yet, and the question starts none");
+    turn(&chats, &rx, "allow");
+    let answer = json!({"totalTokens": 5});
+    assert_eq!(ask(5000), Ok(Some(answer.clone())));
+
+    chats.send_text("tile:x", "allow".into()).unwrap();
+    let id = loop {
+        if let PermissionRequest { id, .. } = next(&rx) { break id; }
+    };
+    assert_eq!(ask(5000), Ok(Some(answer)));
+    chats.answer("tile:x", &id, true).unwrap();
+    assert!(matches!(next(&rx), TurnEnd { interrupted: false, .. }), "the question is not a part of the conversation");
+    assert!(shared.lock().unwrap().asked.is_empty());
+
+    // Nobody answers a question of a stopped process, and the next one finds no process.
+    chats.interrupt("tile:x").unwrap();
+    shared.lock().unwrap().stop(false);
+    assert_eq!(ask(5000), Ok(None));
+    chats.shutdown();
+    assert_eq!(fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn codex_condenses_a_conversation_with_its_own_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "codex", false);
+    let compact = || {
+        chats.send_text("tile:x", "/compact".into()).unwrap();
+        assert_eq!(next(&rx), TurnStart);
+        assert_eq!(next(&rx), CompactionState::Running.into());
+    };
+    let end = TurnEnd { session_id: Some(SESSION.into()), interrupted: false };
+    for _ in 0..2 {
+        compact();
+        assert_eq!(next(&rx), CompactionState::Done.into());
+        assert_eq!(next(&rx), end);
+    }
+    compact();
+    assert_eq!(next(&rx), Error { message: "no room for a summary".into() });
+    assert_eq!(next(&rx), end);
+    turn(&chats, &rx, "allow");
+    chats.shutdown();
+}
+
+#[test]
 fn desk_mcp_registration_lives_only_as_long_as_the_chat_process() {
     let dir = tempfile::tempdir().unwrap();
     let support = dir.path().join("support");

@@ -138,6 +138,7 @@ impl Stream {
     fn codex(&mut self, v: &Value, echo: &mut dyn FnMut(&str) -> bool, out: &mut Vec<ChatEvent>) {
         let p = &v["payload"];
         let ev = v["type"] == "event_msg";
+        if v["type"] == "compacted" { out.push(crate::chat::CompactionState::Done.into()); }
         if !ev && v["type"] != "response_item" { return; }
         let kind = p["type"].as_str().unwrap_or_default();
         let id = p["call_id"].as_str().unwrap_or_default();
@@ -294,11 +295,13 @@ mod tests {
             json!({"type":"event_msg","payload":{"type":"agent_message","message":"hi"}}),
             json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}}),
             json!({"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10,"output_tokens":3}}}}),
+            json!({"type":"compacted","payload":{"message":"a summary for the model","replacement_history":[]}}),
             json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"hi"}}),
         ]);
         assert!(matches!(ev.as_slice(), [
             UserMessage { text }, TurnStart, ToolCall { id, .. }, ToolResult { ok: false, .. },
-            TextDelta { text: answer }, Usage { input_tokens: 10, output_tokens: 3, .. }, TurnEnd { interrupted: false, .. },
+            TextDelta { text: answer }, Usage { input_tokens: 10, output_tokens: 3, .. },
+            Compaction { state: crate::chat::CompactionState::Done, .. }, TurnEnd { interrupted: false, .. },
         ] if text == "hello" && id == "c1" && answer == "hi"), "{ev:?}");
     }
 
