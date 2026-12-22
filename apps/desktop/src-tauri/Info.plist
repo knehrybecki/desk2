@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Desk 2 używa mikrofonu do rozpoznawania Twojej mowy, gdy słuchasz lub przytrzymujesz skrót do mówienia. Dźwięk jest przetwarzany tylko na tym komputerze i nie opuszcza go.</string>
+	<string>Desk 2 uses the microphone to recognize your speech while it listens or while you hold the shortcut for speaking. The sound is processed only on this computer and does not leave it.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Desk 2 używa kamery, aby rozpoznawać Twoje gesty dłonią (na przykład pięść, kawa, blokada). Obraz z kamery nie opuszcza tego komputera.</string>
+	<string>Desk 2 uses the camera to recognize your hand gestures (for example a fist, coffee, lock). The camera picture does not leave this computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>desk runs terminal sessions whose tools (opencode, node, Claude) connect to servers on the local network, such as a local model server.</string>
+	<string>Desk 2 runs terminal sessions whose tools (opencode, node, Claude) connect to servers on the local network, such as a local model server.</string>
 </dict>
 </plist>

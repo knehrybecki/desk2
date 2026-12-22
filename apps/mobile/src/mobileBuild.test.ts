@@ -80,6 +80,16 @@ describe('mobile distribution contracts', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;
     expect(config.ios.infoPlist.CFBundleLocalizations).toEqual(['pl', 'en']);
   });
+  it('asks for permissions in English and, on a Polish iPhone, in Polish', () => {
+    const config = JSON.parse(read('apps/mobile/app.json')).expo;
+    const { en, pl } = config.locales;
+    expect(Object.keys(pl.ios)).toEqual(Object.keys(en.ios));
+    // What the plugins write to Info.plist is the text for every other language.
+    const asked = config.plugins.flatMap((p: unknown) => (Array.isArray(p) ? Object.entries(p[1]) : []))
+      .filter(([key]: [string]) => key.endsWith('Permission')).map(([, text]: [string, string]) => text);
+    expect(new Set(asked)).toEqual(new Set(Object.values(en.ios)));
+    for (const text of Object.values(en.ios)) expect(text).not.toMatch(/[ąćęłńóśźż]/i);
+  });
   it('declares iOS APNs and PushKit/CallKit VoIP support for native Apple notifications', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;
     expect(config.ios.infoPlist.UIBackgroundModes).toEqual(expect.arrayContaining(['remote-notification', 'voip']));

@@ -1,6 +1,12 @@
 {
   "bundle": {
     "externalBin": ["binaries/reverb-tts-helper"],
-    "resources": ["binaries/reverb-third-party.txt"]
+    "resources": ["binaries/reverb-third-party.txt"],
+    "macOS": {
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "lang/en.lproj/InfoPlist.strings",
+        "Resources/pl.lproj/InfoPlist.strings": "lang/pl.lproj/InfoPlist.strings"
+      }
+    }
   }
 }

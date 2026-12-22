@@ -1,0 +1,3 @@
+"NSMicrophoneUsageDescription" = "Desk 2 używa mikrofonu do rozpoznawania Twojej mowy, gdy słucha lub gdy przytrzymujesz skrót do mówienia. Dźwięk jest przetwarzany tylko na tym komputerze i nie opuszcza go.";
+"NSCameraUsageDescription" = "Desk 2 używa kamery, aby rozpoznawać Twoje gesty dłonią (na przykład pięść, kawa, blokada). Obraz z kamery nie opuszcza tego komputera.";
+"NSLocalNetworkUsageDescription" = "Desk 2 uruchamia sesje terminala, a ich narzędzia (opencode, node, Claude) łączą się z serwerami w sieci lokalnej, na przykład z lokalnym serwerem modeli.";

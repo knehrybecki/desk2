@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import java.util.Locale
 
 /**
  * Lightweight Android Foreground Service that keeps the P2P iroh tunnel alive in the background
@@ -74,7 +75,7 @@ class DeskKeepAliveService : Service() {
 
     val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Desk P2P"
     val body = intent?.getStringExtra(EXTRA_BODY)?.takeIf { it.isNotBlank() }
-      ?: "Połączono z komputerem przez iroh"
+      ?: inPhoneLanguage("Połączono z komputerem", "Connected to the computer")
 
     ensureChannel()
     val notification = buildNotification(title, body)
@@ -95,13 +96,16 @@ class DeskKeepAliveService : Service() {
     return START_STICKY
   }
 
+  private fun inPhoneLanguage(polish: String, english: String): String =
+    if (Locale.getDefault().language == "pl") polish else english
+
   private fun ensureChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (manager.getNotificationChannel(CHANNEL_ID) != null) return
     val channel = NotificationChannel(
       CHANNEL_ID,
-      "Połączenie P2P z Desk",
+      inPhoneLanguage("Połączenie z komputerem", "Connection to the computer"),
       NotificationManager.IMPORTANCE_LOW
     ).apply {
       setShowBadge(false)

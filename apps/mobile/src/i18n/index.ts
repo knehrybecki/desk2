@@ -10,19 +10,19 @@ export type { Messages };
 const DICTIONARIES: Record<Locale, Messages> = { pl, en };
 
 /**
- * Picks English when the device locale starts with "en", otherwise defaults to Polish.
+ * Polish on a Polish phone, English on every other one, like Desk on the computer.
  * Uses standard Intl API so no extra native module is required.
  */
 export function detectDeviceLocale(): Locale {
   try {
     const raw = Intl.DateTimeFormat().resolvedOptions().locale;
-    if (typeof raw === 'string' && raw.toLowerCase().startsWith('en')) {
-      return 'en';
+    if (typeof raw === 'string' && /^pl(?![a-z])/i.test(raw)) {
+      return 'pl';
     }
   } catch {
-    // Fall back to Polish
+    // Fall back to English
   }
-  return 'pl';
+  return 'en';
 }
 
 export function formatString(template: string, params: Record<string, string | number>): string {

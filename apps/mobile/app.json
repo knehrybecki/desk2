@@ -7,6 +7,26 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
+    "locales": {
+      "en": {
+        "ios": {
+          "NSCameraUsageDescription": "Desk uses the camera to scan the QR code on your computer and to take photos for the agent.",
+          "NSFaceIDUsageDescription": "Desk checks that it is you before it answers an agent's request or unlocks the computer.",
+          "NSMicrophoneUsageDescription": "Desk uses the microphone for voice calls with the agent.",
+          "NSPhotoLibraryUsageDescription": "Desk lets you choose photos to send to the agent.",
+          "NSSpeechRecognitionUsageDescription": "Desk recognizes your speech during a call with the agent."
+        }
+      },
+      "pl": {
+        "ios": {
+          "NSCameraUsageDescription": "Desk używa aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
+          "NSFaceIDUsageDescription": "Desk sprawdza, że to Ty, zanim odpowie agentowi na prośbę o zgodę albo odblokuje komputer.",
+          "NSMicrophoneUsageDescription": "Desk używa mikrofonu do rozmów głosowych z agentem.",
+          "NSPhotoLibraryUsageDescription": "Desk pozwala wybrać zdjęcia, które chcesz wysłać agentowi.",
+          "NSSpeechRecognitionUsageDescription": "Desk rozpoznaje Twoją mowę podczas rozmowy z agentem."
+        }
+      }
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.desk2.mobile",
@@ -49,15 +69,15 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Pozwól aplikacji $(PRODUCT_NAME) sprawdzić, że to Ty, zanim odpowie agentowi na prośbę o zgodę albo odblokuje komputer."
+          "faceIDPermission": "Desk checks that it is you before it answers an agent's request or unlocks the computer."
         }
       ],
       "expo-secure-store",
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem.",
-          "speechRecognitionPermission": "Pozwól aplikacji $(PRODUCT_NAME) rozpoznawać Twoją mowę podczas rozmowy z agentem."
+          "microphonePermission": "Desk uses the microphone for voice calls with the agent.",
+          "speechRecognitionPermission": "Desk recognizes your speech during a call with the agent."
         }
       ],
       [
@@ -71,17 +91,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
-          "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem.",
+          "cameraPermission": "Desk uses the camera to scan the QR code on your computer and to take photos for the agent.",
+          "microphonePermission": "Desk uses the microphone for voice calls with the agent.",
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Pozwól aplikacji $(PRODUCT_NAME) wybrać zdjęcia, które chcesz wysłać agentowi.",
-          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
-          "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem."
+          "photosPermission": "Desk lets you choose photos to send to the agent.",
+          "cameraPermission": "Desk uses the camera to scan the QR code on your computer and to take photos for the agent.",
+          "microphonePermission": "Desk uses the microphone for voice calls with the agent."
         }
       ]
     ]
