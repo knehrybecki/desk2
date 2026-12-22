@@ -10,8 +10,10 @@ interface Right {
   owner: string; host: string; token: string;
   /** Empty: nobody may send. */
   key: string;
-  /** The key the server has confirmed for this token; missing when it does not know this phone yet. */
-  told?: string;
+  /** The server has confirmed that this token is ours. */
+  known?: boolean;
+  /** The server has confirmed that nobody may send, and nothing was asked of it since. */
+  ended?: boolean;
 }
 const SAVED = 'desk2.push';
 const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -37,8 +39,13 @@ function serial<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** True when there is nothing more to do: accepted, or refused in a way another try will not change. */
-async function tell(right: Right): Promise<boolean> {
+/**
+ * Tells the server the saved key, inside `serial`. True only when the server itself has confirmed it:
+ * a page of a hotel Wi-Fi answers 200 too. `expected`: do nothing when a later change replaced that key.
+ */
+async function tell(expected: string): Promise<boolean> {
+  const right = await load();
+  if (!right || right.key !== expected) return false;
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
@@ -48,8 +55,17 @@ async function tell(right: Right): Promise<boolean> {
       body: JSON.stringify({ token: right.token, owner: right.owner, key: right.key || null }),
       signal: abort.signal,
     });
-    if (res.ok && right.told !== right.key) await save({ ...right, told: right.key });
-    return res.ok || res.status === 400 || res.status === 403;
+    const { code } = (await res.json()) as { code?: string };
+    if (res.ok && code === 'OK') {
+      await save({ ...right, known: true, ended: !right.key });
+      return true;
+    }
+    // The place belongs to someone else, so there is no right of ours to end.
+    if (!right.key && code === 'OTHER_PHONE') {
+      await save({ ...right, known: false, ended: true });
+      return true;
+    }
+    return false;
   } catch {
     return false;
   } finally {
@@ -70,13 +86,15 @@ export async function allowSending(appleToken: string, host: string): Promise<{ 
     const next: Right = {
       owner: old?.owner ?? secret(), host, token,
       key: old?.host === host && old.key ? old.key : secret(),
-      ...(old?.token === token && old.told !== undefined ? { told: old.told } : {}),
+      // Never `ended` from here on: the request may arrive although its answer gets lost.
+      ended: false,
+      known: old?.token === token && old.known === true,
     };
     if (JSON.stringify(next) !== JSON.stringify(old)) await save(next);
     return next;
   });
-  const registered = serial(() => tell(right));
-  if (right.told === undefined && !(await registered)) return null;
+  const registered = serial(() => tell(right.key));
+  if (!right.known && !(await registered)) return null;
   return { key: right.key, registered };
 }
 
@@ -87,7 +105,7 @@ export function stopSending(): Promise<boolean> {
     if (!right) return true;
     // The next computer, also the same one, gets a new key.
     if (right.key) await save({ ...right, key: '' });
-    return finish({ ...right, key: '' });
+    return finish(right);
   });
 }
 
@@ -98,4 +116,4 @@ export function finishStopping(): Promise<boolean> {
     return !right || right.key !== '' || finish(right);
   });
 }
-const finish = async (right: Right) => !server.url || right.told === '' || tell(right);
+const finish = async (right: Right) => !server.url || right.ended === true || tell('');

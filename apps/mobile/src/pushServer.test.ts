@@ -11,16 +11,21 @@ import { allowSending, finishStopping, stopSending } from './pushServer';
 
 const sent: { token: string; owner: string; key: string | null }[] = [];
 let status = 200;
+let body: unknown = null;
+let lost = false;
 beforeEach(() => {
   phone.saved.clear();
   phone.server.url = 'https://push.test';
   sent.length = 0;
   status = 200;
+  body = null;
+  lost = false;
   vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
     expect(url).toBe('https://push.test/v1/phone');
     if (!status) throw new Error('offline');
     sent.push(JSON.parse(init.body));
-    return { ok: status === 200, status };
+    if (lost) throw new Error('answer lost');
+    return { ok: status === 200, status, json: async () => { if (body === 'html') throw new Error('not JSON'); return body ?? { code: status === 200 ? 'OK' : 'ERROR' }; } };
   });
 });
 const allow = async (token: string, host: string) => {
@@ -54,7 +59,7 @@ it('says when to try again', async () => {
   expect(await allowSending('ab', 'a'), 'the computer must wait for the first registration').toBeNull();
   status = 200;
   await allow('ab', 'a');
-  for (const [answer, done] of [[0, false], [500, false], [429, false], [403, true], [400, true]] as const) {
+  for (const [answer, done] of [[0, false], [500, false], [429, false], [403, false], [400, false]] as const) {
     status = answer;
     expect((await allow('ab', 'a')).registered).toBe(done);
   }
@@ -74,6 +79,40 @@ it('ends the right later when the server was away, also after a restart', async 
   await allow('ab', 'a');
   await finishStopping();
   expect(sent.at(-1)!.key, 'a right in use stays').not.toBeNull();
+});
+
+it('a registration whose answer got lost is ended too', async () => {
+  await allow('ab', 'a');
+  await stopSending();
+  lost = true;
+  await allowSending('ab', 'a');
+  lost = false;
+  expect(await stopSending()).toBe(true);
+  expect(sent.at(-1)!.key).toBeNull();
+});
+
+it('switching off during a registration wins', async () => {
+  await allow('ab', 'a');
+  const right = await allowSending('ab', 'b');
+  const stopped = stopSending();
+  await right!.registered;
+  expect(await stopped).toBe(true);
+  expect(sent.at(-1)!.key).toBeNull();
+  const n = sent.length;
+  expect(await finishStopping()).toBe(true);
+  expect(sent).toHaveLength(n);
+  expect(JSON.parse(phone.saved.get('desk2.push')!)).toMatchObject({ key: '', ended: true });
+});
+
+it('believes only the server itself, and the computer gets nothing otherwise', async () => {
+  for (const [s, b] of [[200, 'html'], [200, { ok: true }], [403, 'html'], [403, { code: 'OTHER_PHONE' }], [400, { code: 'BAD_REQUEST' }]] as const) {
+    status = s; body = b;
+    expect(await allowSending('ab', 'a')).toBeNull();
+  }
+  status = 403; body = 'html';
+  expect(await stopSending()).toBe(false);
+  body = { code: 'OTHER_PHONE' };
+  expect(await stopSending()).toBe(true);
 });
 
 it('never makes a new owner when the old one cannot be read', async () => {
