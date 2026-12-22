@@ -264,8 +264,7 @@ export class Component extends DCLogic {
     this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
-      // A delegated task, like a workflow's, is typed into the terminal.
-      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow || !!x.parent),
+      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
     }));
     const requested = sessions.find((x) => x.slug === active);
     const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
