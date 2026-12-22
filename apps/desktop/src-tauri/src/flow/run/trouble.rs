@@ -56,19 +56,173 @@ fn a_reminder_waits_until_the_turn_has_really_ended() {
 
 #[test]
 fn a_prompt_that_never_started_a_turn_is_sent_again() {
-    let mut s = fixing(bugs());
-    let slug = s.slug("naprawia");
+    let mut s = Sim::unstarted(bugs(), None);
     // Pasted, but the session stays as it was.
-    s.turns.insert(slug, Turn { state: TurnState::Idle, mark: 7 });
-    for _ in 0..10 {
+    s.deaf = true;
+    for _ in 0..12 {
         s.tick();
     }
-    let sent = s.sent.len();
+    assert_eq!(s.sent.len(), 1);
     for _ in 0..20 {
         s.tick();
     }
-    assert_eq!(s.sent.len(), sent + 1);
-    assert!(s.last("naprawia").contains("szczegóły: A"), "the whole prompt, not just a reminder");
+    assert_eq!(s.sent.len(), 2);
+    assert!(s.last("szuka").contains("Znajdź błędy."), "the whole prompt, not just a reminder");
+}
+
+#[test]
+fn an_unknown_result_is_refused_and_moves_nothing() {
+    let mut s = fixing(bugs());
+    s.report("naprawia", "ok");
+    let report = |result: &str| Report { result: result.into(), summary: String::new(), items: None, question: None };
+    let e = s.ev(Event::Reported { role: "sprawdza".into(), report: report("nie-dziala") }).unwrap_err();
+    assert_eq!(e, "Wynik „nie-dziala” nie pasuje. Dozwolone: nie-przeszlo, ok.");
+    s.settle();
+    assert!(s.commits.is_empty());
+    s.ev(Event::Reported { role: "sprawdza".into(), report: report("Nie przeszło") }).unwrap();
+}
+
+#[test]
+fn a_question_needs_no_result() {
+    let mut s = fixing(bugs());
+    s.give("naprawia", Report { result: String::new(), ..ask("Usunąć?") });
+    assert_eq!(s.run.questions.len(), 1);
+}
+
+#[test]
+fn a_result_the_new_version_dropped_is_asked_about() {
+    let mut s = fixing(bugs());
+    s.report("naprawia", "ok");
+    let report = Report { result: "nie-przeszlo".into(), summary: String::new(), items: None, question: None };
+    s.ev(Event::Reported { role: "sprawdza".into(), report }).unwrap();
+    let mut v = bugs();
+    v["links"].as_array_mut().unwrap().remove(2);
+    s.ev(Event::Apply { def: Box::new(crate::flow::def::parse(&v).unwrap()), end_at_ms: None }).unwrap();
+    let slug = s.slug("sprawdza");
+    s.turn(&slug, TurnState::Idle);
+    s.settle();
+    assert!(s.commits.is_empty(), "a refused fix is never committed");
+    assert_eq!(s.run.questions.len(), 1);
+}
+
+pub(super) fn two_checkers() -> serde_json::Value {
+    json!({
+        "name": "Dwóch sprawdza",
+        "roles": [
+            {"id": "szuka", "name": "Szuka", "agent": "claude", "task": "x"},
+            {"id": "naprawia", "name": "Naprawia", "agent": "codex", "task": "x", "access": "zmienia"},
+            {"id": "s1", "name": "S1", "agent": "claude", "task": "x"},
+            {"id": "s2", "name": "S2", "agent": "gemini", "task": "x"}
+        ],
+        "links": [
+            {"from": "szuka", "to": "naprawia"},
+            {"from": "naprawia", "to": "s1"}, {"from": "naprawia", "to": "s2"},
+            {"from": "s1", "to": "naprawia", "on": "nie-przeszlo"}, {"from": "s1", "to": "szuka"},
+            {"from": "s2", "to": "naprawia", "on": "nie-przeszlo"}, {"from": "s2", "to": "szuka"}
+        ]
+    })
+}
+
+#[test]
+fn a_fix_is_committed_only_after_every_checker_accepts_it() {
+    let mut s = Sim::new(two_checkers());
+    s.found("szuka", &["A", "B"]);
+    s.report("naprawia", "ok");
+    s.report("s1", "ok");
+    assert!(s.commits.is_empty(), "the second checker has not looked yet");
+    assert_eq!(s.working(), ["s2"], "the next item waits for the copy");
+    s.report("s2", "ok");
+    assert_eq!(s.commits, ["A"]);
+    assert!(s.last("naprawia").contains("szczegóły: B"));
+}
+
+#[test]
+fn two_refusals_of_one_fix_come_back_as_one_case() {
+    let mut s = Sim::new(two_checkers());
+    s.found("szuka", &["A"]);
+    s.report("naprawia", "ok");
+    s.report("s1", "nie-przeszlo");
+    // The other checker still looks at this version, then the fixer gets both answers.
+    if s.working() == ["s2"] {
+        s.report("s2", "nie-przeszlo");
+    }
+    let before = s.order().iter().filter(|r| **r == "naprawia").count();
+    s.report("naprawia", "ok");
+    s.report("s1", "ok");
+    s.report("s2", "ok");
+    assert_eq!(s.commits, ["A"]);
+    assert_eq!(s.order().iter().filter(|r| **r == "naprawia").count(), before);
+    assert_eq!(s.run.round, 2);
+}
+
+#[test]
+fn an_acceptance_of_a_refused_fix_does_not_count() {
+    let mut s = Sim::new(two_checkers());
+    s.found("szuka", &["A"]);
+    s.report("naprawia", "ok");
+    s.report("s1", "nie-przeszlo");
+    s.report("s2", "ok");
+    assert_eq!((s.working(), s.commits.len()), (vec!["naprawia"], 0));
+    s.report("naprawia", "ok");
+    s.report("s1", "ok");
+    s.report("s2", "ok");
+    assert_eq!((s.run.round, s.commits.len()), (2, 1));
+    assert_eq!(s.last("szuka").matches("Od „S2”").count(), 1, "{}", s.last("szuka"));
+}
+
+#[test]
+fn a_checkers_question_takes_the_whole_case_aside() {
+    let mut s = Sim::new(two_checkers());
+    s.found("szuka", &["A", "B"]);
+    s.report("naprawia", "ok");
+    s.give("s1", ask("Czy to ma być po staremu?"));
+    assert_eq!((s.aside.len(), s.commits.len()), (1, 0));
+    assert!(s.last("naprawia").contains("szczegóły: B"));
+    assert_eq!(s.order().iter().filter(|r| **r == "s2").count(), 0, "nothing left to check in the clean copy");
+}
+
+/// Two lines of work that need each other's code copy.
+pub(super) fn crossed() -> serde_json::Value {
+    json!({
+        "name": "Na krzyż",
+        "roles": [
+            {"id": "a", "name": "A", "agent": "claude", "task": "x"},
+            {"id": "l1", "name": "L1", "agent": "claude", "task": "x", "access": "zmienia", "copy": "lewa"},
+            {"id": "p1", "name": "P1", "agent": "claude", "task": "x", "access": "zmienia", "copy": "prawa"},
+            {"id": "l2", "name": "L2", "agent": "claude", "task": "x", "access": "zmienia", "copy": "lewa"},
+            {"id": "p2", "name": "P2", "agent": "claude", "task": "x", "access": "zmienia", "copy": "prawa"}
+        ],
+        "links": [
+            {"from": "a", "to": "l1", "split": true}, {"from": "a", "to": "p1", "split": true},
+            {"from": "l1", "to": "p2"}, {"from": "p1", "to": "l2"}
+        ]
+    })
+}
+
+#[test]
+fn cases_waiting_for_each_others_copy_never_mix_their_changes() {
+    let mut s = Sim::new(crossed());
+    s.found("a", &["X", "Y"]);
+    assert_eq!(s.working(), ["l1", "p1"]);
+    let (l1, p1) = (s.slug("l1"), s.slug("p1"));
+    let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
+    s.ev(Event::Reported { role: "l1".into(), report: report.clone() }).unwrap();
+    s.ev(Event::Reported { role: "p1".into(), report }).unwrap();
+    s.turn(&l1, TurnState::Idle);
+    s.turn(&p1, TurnState::Idle);
+    s.settle();
+    assert_eq!(s.aside.len(), 1, "one of them steps back with its changes on a branch");
+    assert_eq!(s.working().len(), 1);
+    assert_eq!(s.run.questions[0].text, "Ta sprawa i inna czekały nawzajem na swoje kopie kodu. Ta ustąpiła.");
+}
+
+#[test]
+fn a_huge_report_is_cut_down_before_it_travels() {
+    let mut s = fixing(bugs());
+    let items = (0..5000).map(|i| ReportItem { title: format!("{i} {}", "x".repeat(1000)), detail: "y".repeat(50_000) }).collect();
+    s.give("naprawia", Report { result: "ok".into(), summary: "z".repeat(500_000), items: Some(items), question: None });
+    assert!(s.last("sprawdza").chars().count() < 40_000, "{}", s.last("sprawdza").chars().count());
+    assert!(serde_json::to_string(&s.run).unwrap().len() < 4_000_000);
 }
 
 #[test]
@@ -209,6 +363,17 @@ fn decide_answers_once_by_itself() {
 }
 
 #[test]
+fn a_question_from_a_session_closed_right_after_goes_to_the_owner() {
+    let mut s = fixing(with(bugs(), "stuck", json!("zdecyduj")));
+    s.ev(Event::Reported { role: "naprawia".into(), report: ask("Usunąć?") }).unwrap();
+    let slug = s.slug("naprawia");
+    s.turn(&slug, TurnState::Gone);
+    s.settle();
+    assert_eq!(s.run.questions.len(), 1);
+    assert!(s.last("naprawia").contains("szczegóły: B"));
+}
+
+#[test]
 fn fifteen_quiet_minutes_count_as_stuck() {
     let mut s = fixing(bugs());
     let old = s.slug("naprawia");
@@ -326,13 +491,16 @@ fn a_session_that_never_gets_ready_is_asked_about() {
 fn a_session_busy_at_the_last_moment_gets_its_prompt_later() {
     let mut s = Sim::unstarted(bugs(), None);
     s.tick();
-    s.now += 2000;
-    let fx = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
-    assert!(matches!(fx[0], Effect::Send { .. }));
     let slug = s.slug("szuka");
-    s.turn(&slug, TurnState::Working);
-    s.ev(Event::SendFailed { role: "szuka".into(), error: BUSY.into() }).unwrap();
-    s.wait(20 * MIN);
+    for _ in 0..4 {
+        s.turn(&slug, TurnState::Idle);
+        s.now += 2000;
+        let fx = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
+        assert!(matches!(fx[0], Effect::Send { .. }));
+        s.turn(&slug, TurnState::Working);
+        s.ev(Event::SendFailed { role: "szuka".into(), error: BUSY.into() }).unwrap();
+        s.wait(20 * MIN);
+    }
     assert!(s.sent.is_empty() && s.run.questions.is_empty());
     s.turn(&slug, TurnState::Idle);
     s.settle();
@@ -465,20 +633,82 @@ fn a_changed_agent_gets_a_new_session() {
 }
 
 #[test]
-fn a_failed_commit_is_written_down_and_the_run_goes_on() {
+fn a_failed_commit_pauses_the_run_and_is_tried_again_after_resume() {
+    let mut s = Sim::new(bugs());
+    s.found("szuka", &["A", "B"]);
+    s.report("naprawia", "ok");
+    s.unsaved = Some("index.lock".into());
+    s.report("sprawdza", "ok");
+    let m = s.run.bus.iter().find(|m| m.kind == BusKind::Error).unwrap();
+    assert!(m.text.contains("index.lock"), "{}", m.text);
+    assert_eq!((s.run.state, s.working().len()), (RunState::Paused, 0), "B must not start among the changes of A");
+    assert_eq!(s.notices.len(), 1);
+    s.unsaved = None;
+    s.ev(Event::Resume).unwrap();
+    s.settle();
+    assert_eq!((s.commits.len(), s.working()), (1, vec!["naprawia"]));
+    assert!(s.last("naprawia").contains("szczegóły: B"));
+}
+
+#[test]
+fn a_run_that_cannot_save_still_ends_at_the_hour() {
+    let mut s = Sim::until(bugs(), Some(60 * MIN));
+    s.found("szuka", &["A"]);
+    s.report("naprawia", "ok");
+    s.unsaved = Some("dysk pełny".into());
+    s.report("sprawdza", "ok");
+    s.wait(61 * MIN);
+    assert_eq!(s.run.state, RunState::Done);
+}
+
+#[test]
+fn a_checkers_answered_question_goes_back_to_the_one_who_can_restore_the_changes() {
     let mut s = Sim::new(bugs());
     s.found("szuka", &["A"]);
     s.report("naprawia", "ok");
-    let slug = s.slug("sprawdza");
-    let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
-    s.run.on(Event::Reported { role: "sprawdza".into(), report }, s.now).unwrap();
-    s.turn(&slug, TurnState::Idle);
-    s.now += 2000;
-    let fx = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
-    let Effect::Commit { job, copy, .. } = fx[0].clone() else { panic!("{fx:?}") };
-    s.ev(Event::SaveFailed { job, copy, error: "index.lock".into() }).unwrap();
+    s.give("sprawdza", ask("Czy rabat ma się sumować?"));
+    let id = s.run.questions[0].id;
+    s.ev(Event::Answer { question: id, text: "Tak.".into() }).unwrap();
+    // The next round has started meanwhile and has the copy.
+    s.found("szuka", &[]);
+    assert_eq!(s.working(), ["naprawia"]);
+    let p = s.last("naprawia");
+    assert!(p.contains("Czy rabat ma się sumować?") && p.contains("Tak."), "{p}");
+    assert!(p.contains("git cherry-pick --no-commit wf/nocne-1/odlozone-1"), "{p}");
+    s.report("naprawia", "ok");
+    s.report("sprawdza", "ok");
+    assert_eq!(s.commits, ["A"]);
+}
+
+#[test]
+fn a_case_with_two_questions_waits_for_both_answers() {
+    let mut v = two_checkers();
+    v["roles"][3]["copy"] = json!("druga");
+    let mut s = Sim::new(v);
+    s.found("szuka", &["A"]);
+    s.report("naprawia", "ok");
+    assert_eq!(s.working(), ["s1", "s2"]);
+    s.give("s1", ask("Pierwsze?"));
+    assert!(s.aside.is_empty(), "the other checker still looks");
+    let id = s.run.questions[0].id;
+    s.ev(Event::Answer { question: id, text: "Raz.".into() }).unwrap();
     s.settle();
-    let m = s.run.bus.iter().find(|m| m.kind == BusKind::Error).unwrap();
-    assert!(m.text.contains("index.lock"), "{}", m.text);
-    assert_eq!((s.run.round, s.working()), (2, vec!["szuka"]));
+    assert_eq!(s.working(), ["s2"]);
+    s.give("s2", ask("Drugie?"));
+    assert_eq!((s.aside.len(), s.working()), (1, vec!["szuka"]));
+    let id = s.run.questions[1].id;
+    s.ev(Event::Answer { question: id, text: "Dwa.".into() }).unwrap();
+    s.found("szuka", &[]);
+    assert_eq!(s.working(), ["naprawia"]);
+    let p = s.last("naprawia");
+    assert!(p.contains("Raz.") && p.contains("Dwa."), "{p}");
+}
+
+#[test]
+fn the_commit_says_what_the_fixer_did() {
+    let mut s = Sim::new(bugs());
+    s.found("szuka", &["A"]);
+    s.report("naprawia", "ok");
+    s.report("sprawdza", "ok");
+    assert!(s.messages[0].contains("naprawia: ok") && !s.messages[0].contains("sprawdza"), "{}", s.messages[0]);
 }

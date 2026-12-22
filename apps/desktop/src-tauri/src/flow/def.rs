@@ -110,7 +110,8 @@ impl Definition {
         self.roles.iter().find(|r| r.id == id)
     }
 
-    /// Results this session may report, in the order of its links.
+    /// Results this session may report, in the order of its links. With one way
+    /// out or none it may also say "ok", which ends the work there.
     pub fn results(&self, role: &str) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for l in self.links.iter().filter(|l| l.from == role) {
@@ -118,7 +119,7 @@ impl Definition {
                 out.push(l.on.clone());
             }
         }
-        if out.is_empty() {
+        if out.len() < 2 && !out.iter().any(|r| r == DEFAULT_RESULT) {
             out.push(DEFAULT_RESULT.into());
         }
         out
@@ -564,11 +565,12 @@ Właściciel opisuje słowami, jak sesje mają pracować i przekazywać sobie pr
 - Każda sesja to zwykła sesja Deska i zostaje otwarta między rundami, więc pamięta, co robiła.
 
 ## Połączenia (`links`)
-- `on` to wynik, po którym praca idzie tą drogą, np. `ok` albo `nie-przeszlo`. Sesja wybiera jeden z wyników swoich połączeń.
-- Połączenie może iść wstecz i tworzy wtedy pętlę. Ta sama sprawa wraca tym samym połączeniem najwyżej `maxTries` razy.
+- `on` to wynik, po którym praca idzie tą drogą, np. `ok` albo `nie-przeszlo`. Sesja wybiera jeden z wyników swoich połączeń. Gdy ma tylko jedno i nie jest to `ok`, może też oddać `ok`, co kończy sprawę.
+- Połączenie może iść wstecz i tworzy wtedy pętlę. Ta sama sprawa wraca do jednej sesji najwyżej `maxTries` razy.
 - Powrót do sesji ze `start` kończy rundę i zaczyna następną.
 - Sesja ze `start` może oddać listę pozycji. Każda nowa pozycja idzie dalej osobno, po kolei, a po powrocie Desk zapisuje ją jako jeden commit.
 - Kilka połączeń z tym samym `on`: każda sesja dostaje całość. Z `"split": true` pozycje dzielą się między nie.
+- Gdy kilka sesji dostaje naraz jedną poprawkę (np. dwie sprawdzają), Desk czeka na wszystkie. Zapisuje ją, gdy żadna nie odeśle jej do poprawy.
 
 ## Koniec (`end`)
 - `at` (GG:MM), `hours`, `rounds`, `emptyRounds` (rundy pod rząd bez nowych pozycji). Wystarczy pierwszy spełniony.
@@ -679,6 +681,15 @@ mod tests {
         let d = parse(&bugs()).unwrap();
         assert_eq!(d.results("sprawdza"), ["nie-przeszlo", "ok"]);
         assert_eq!(parse(&chain()).unwrap().results("sprawdza"), ["ok"]);
+    }
+
+    #[test]
+    fn a_session_with_only_a_way_back_may_also_end_the_work() {
+        let mut v = bugs();
+        v["links"].as_array_mut().unwrap().pop();
+        assert_eq!(parse(&v).unwrap().results("sprawdza"), ["nie-przeszlo", "ok"]);
+        v["links"].as_array_mut().unwrap().push(json!({"from": "sprawdza", "to": "szuka", "on": "przeszło"}));
+        assert_eq!(parse(&v).unwrap().results("sprawdza"), ["nie-przeszlo", "przeszlo"]);
     }
 
     #[test]

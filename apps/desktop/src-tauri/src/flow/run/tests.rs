@@ -20,6 +20,11 @@ pub(super) struct Sim {
     pub broken: Option<String>,
     /// Commits find no changed files.
     pub nothing_changed: bool,
+    /// Pasted prompts start no turn.
+    pub deaf: bool,
+    /// Commits fail with this text.
+    pub unsaved: Option<String>,
+    pub messages: Vec<String>,
     slugs: u32,
 }
 
@@ -50,6 +55,9 @@ impl Sim {
             interrupted: vec![],
             broken: None,
             nothing_changed: false,
+            deaf: false,
+            unsaved: None,
+            messages: vec![],
             slugs: 0,
         }
     }
@@ -79,7 +87,9 @@ impl Sim {
                 Effect::Send { role, slug, text } => {
                     assert_ne!(self.turns[&slug].state, TurnState::Working, "pasted into a working session");
                     self.sent.push((role.clone(), text));
-                    self.turn(&slug, TurnState::Working);
+                    if !self.deaf {
+                        self.turn(&slug, TurnState::Working);
+                    }
                     self.ev(Event::Sent { role })?;
                 }
                 Effect::Say { slug, text } => self.said.push((slug, text)),
@@ -87,7 +97,12 @@ impl Sim {
                     self.interrupted.push(slug.clone());
                     self.turn(&slug, TurnState::Idle);
                 }
+                Effect::Commit { job, copy, .. } if self.unsaved.is_some() => {
+                    let error = self.unsaved.clone().unwrap();
+                    self.ev(Event::SaveFailed { job, copy, error })?;
+                }
                 Effect::Commit { job, copy, message } => {
+                    self.messages.push(message.clone());
                     let commit = (!self.nothing_changed).then(|| {
                         self.commits.push(message.lines().next().unwrap().to_string());
                         format!("c{}", self.commits.len())
@@ -273,7 +288,7 @@ fn a_new_item_starts_the_count_of_empty_rounds_again() {
     assert_eq!((s.run.state, s.run.empty_rounds), (RunState::Running, 1));
 }
 
-fn two_devs() -> Value {
+pub(super) fn two_devs() -> Value {
     json!({
         "name": "Na zmianę",
         "roles": [
@@ -298,6 +313,14 @@ fn without_items_a_round_is_empty_when_nothing_was_committed() {
     s.report("a", "ok");
     s.report("b", "ok");
     assert_eq!(s.run.state, RunState::Done);
+}
+
+#[test]
+fn a_session_that_says_nothing_new_makes_the_round_empty_despite_commits() {
+    let mut s = Sim::new(two_devs());
+    s.found("a", &[]);
+    s.found("a", &[]);
+    assert_eq!((s.run.state, s.commits.len()), (RunState::Done, 2));
 }
 
 #[test]
@@ -336,7 +359,7 @@ fn a_chain_ends_after_one_pass() {
     assert_eq!(s.commits, ["A", "B"]);
 }
 
-fn fan(n: usize, split: bool, max: u8) -> Value {
+pub(super) fn fan(n: usize, split: bool, max: u8) -> Value {
     let mut roles = vec![json!({"id": "plan", "name": "Plan", "agent": "claude", "task": "Spisz plan."})];
     let mut links = vec![];
     for i in 0..n {

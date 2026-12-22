@@ -7,6 +7,8 @@ use std::fmt::Write;
 
 /// Titles named to a session that searches, so it does not report them again.
 const KNOWN: usize = 100;
+/// Longest text handed over in one prompt, in characters.
+const HANDED: usize = 24_000;
 
 fn fence(tag: &str, text: &str) -> String {
     format!("<dane-{tag}>\n{}\n</dane-{tag}>", scrub_tag(text.trim(), tag))
@@ -63,12 +65,18 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
     }
     for h in &job.from {
         let who = run.role_name(&h.role);
-        let _ = write!(data, "{}\n{}\n", tr!(format!("Od „{who}”, wynik „{}”:", h.result), format!("From \"{who}\", result \"{}\":", h.result)), h.text);
+        let mut part = format!("{}\n{}\n", tr!(format!("Od „{who}”, wynik „{}”:", h.result), format!("From \"{who}\", result \"{}\":", h.result)), h.text);
         // The case itself is already above.
         for i in h.items.iter().filter(|i| run.item(job.item).is_none_or(|c| c.title != i.title)) {
-            let _ = writeln!(data, "- {}{}{}", i.title, if i.detail.is_empty() { "" } else { ": " }, i.detail);
+            let _ = writeln!(part, "- {}{}{}", i.title, if i.detail.is_empty() { "" } else { ": " }, i.detail);
         }
-        data.push('\n');
+        // Everyone who handed something over gets an equal share of the room.
+        let room = HANDED / job.from.len();
+        if part.chars().count() > room {
+            part = part.chars().take(room).collect();
+            part.push_str(tr!("…\n(Dalszy ciąg ucięty, bo był za długi.)\n", "…\n(The rest was cut, it was too long.)\n"));
+        }
+        let _ = writeln!(data, "{part}");
     }
     if !data.trim().is_empty() {
         let _ = write!(
@@ -91,18 +99,46 @@ pub fn job_prompt(run: &Run, role: &Role, job: &Job) -> String {
             fence(&tag, &known.join("\n"))
         );
     }
-    if let Some(answer) = &job.answer {
-        let _ = write!(out, "\n\n{}\n{answer}", tr!("## Odpowiedź właściciela", "## The owner's answer"));
-        if let Some(branch) = &job.branch {
+    let asked = || run.questions.iter().filter(|q| job.asked.contains(&q.id));
+    if asked().any(|q| q.answer.is_some()) {
+        let _ = write!(out, "\n\n{}", tr!("## Odpowiedź właściciela", "## The owner's answer"));
+        for q in asked() {
+            let who = run.role_name(&q.role);
+            let (question, answer) = (fence(&tag, &q.text), q.answer.as_deref().unwrap_or_default());
             let _ = write!(
                 out,
                 "\n{}",
-                tr!(
-                    format!("Wcześniejsze, niedokończone zmiany do tej sprawy są na gałęzi {branch}."),
-                    format!("Earlier, unfinished changes for this case are on the branch {branch}.")
-                )
+                tr!(format!("Pytanie od „{who}”:\n{question}\nOdpowiedź: {answer}"), format!("Question from \"{who}\":\n{question}\nAnswer: {answer}"))
             );
         }
+        if !job.branches.is_empty() {
+            let branches = job.branches.join(" ");
+            let _ = write!(
+                out,
+                "\n{}",
+                if role.access == Access::Zmienia {
+                    tr!(
+                        format!("Wcześniejsze, niesprawdzone zmiany do tej sprawy leżą osobno, nie ma ich w tym folderze. Zacznij od nich: `git cherry-pick --no-commit {branches}`."),
+                        format!("Earlier, unchecked changes for this case are kept apart and are not in this folder. Start from them: `git cherry-pick --no-commit {branches}`.")
+                    )
+                } else {
+                    tr!(
+                        format!("Wcześniejsze, niesprawdzone zmiany do tej sprawy zobaczysz przez `git show {branches}`."),
+                        format!("See the earlier, unchecked changes for this case with `git show {branches}`.")
+                    )
+                }
+            );
+        }
+    }
+    if job.reopened > 0 {
+        let _ = write!(
+            out,
+            "\n\n{}",
+            tr!(
+                "Poprzednia sesja została zamknięta w trakcie tej sprawy. Zacznij od `git status`: część zmian może już tu być.",
+                "The previous session was closed in the middle of this case. Start with `git status`: some of the changes may already be here."
+            )
+        );
     }
     if let Some(notes) = run.roles.get(&role.id).map(|r| r.notes.join("\n")).filter(|n| !n.is_empty()) {
         let _ = write!(out, "\n\n{}\n{notes}", tr!("## Od właściciela", "## From the owner"));
@@ -160,10 +196,9 @@ mod tests {
 
     fn job(text: &str) -> Job {
         let item = ReportItem { title: "Zły VAT".into(), detail: String::new() };
-        Job {
-            from: vec![Handover { role: "szuka".into(), result: "ok".into(), text: text.into(), items: vec![item] }],
-            ..Job::new(7, "sprawdza", 1)
-        }
+        let mut j = Job::new(7, "sprawdza", 1);
+        j.from = vec![Handover { role: "szuka".into(), result: "ok".into(), text: text.into(), items: vec![item] }];
+        j
     }
 
     fn prompt(r: &Run, j: &Job) -> String {
