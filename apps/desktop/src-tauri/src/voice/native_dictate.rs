@@ -561,7 +561,8 @@ pub(crate) fn resolve_claude_work_dir_from_json(
         if !candidates.is_empty() {
             candidates.sort_by(|a, b| {
                 let rank = |p: &Path| -> (u8, usize, String) {
-                    let tier = if is_under_tmp(p) {
+                    // A home that itself lies in /tmp (tests on Linux) does not make its folders temporary.
+                    let tier = if is_under_tmp(p) && !p.starts_with(home) {
                         0
                     } else if !is_macos_tcc_root(p, home) && !p.join(".git").exists() {
                         1
