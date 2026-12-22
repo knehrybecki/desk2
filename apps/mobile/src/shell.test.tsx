@@ -365,6 +365,13 @@ describe('what waits for the user', () => {
     get('HomeScreen').onAsk('mcp-4');
     await settle();
     expect(get('AskSheet').ask.block).toBe('stale');
+    // The second question of a listed session is not hidden behind the first.
+    world.asks = [ask(), { ...desk('mcp-5'), slug }];
+    await pass(5000);
+    expect(get('HomeScreen').asks.map((a: any) => a.id)).toEqual(['mcp-5']);
+    env.onDecision!({ type: 'open', requestId: 'mcp-5', reason: 'tap' }, {});
+    await settle();
+    expect(get('AskSheet').ask.id).toBe('mcp-5');
   });
 
   it('points at the terminal when the agent waits for something that is not an approval', async () => {

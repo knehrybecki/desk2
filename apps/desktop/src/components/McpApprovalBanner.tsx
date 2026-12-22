@@ -37,8 +37,9 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
     void api.mcpPendingApprovals().then((list) => {
       if (alive) setPending(list);
     }).catch(() => {});
-    void api.onMcpApproval((list) => {
-      if (alive) setPending(list);
+    // Asked again, not taken from the event: two events close together may come in the wrong order.
+    void api.onMcpApproval(() => {
+      void api.mcpPendingApprovals().then((list) => { if (alive) setPending(list); }).catch(() => {});
     }).then((off) => (alive ? offs.push(off) : off())).catch(() => {});
     void api.onMcpNotification((ev) => {
       if (alive) toast(`${ev.title}: ${ev.body}`);
@@ -76,7 +77,10 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
     setBusyId(current.id);
     void api
       .mcpAnswerApproval(current.id, allow)
-      .catch((e) => toast(t("toast.failed", { e: String(e) })))
+      .catch((e) => {
+        toast(t("toast.failed", { e: String(e) }));
+        return api.mcpPendingApprovals().then(setPending).catch(() => {});
+      })
       .finally(() => setBusyId(null));
   };
 

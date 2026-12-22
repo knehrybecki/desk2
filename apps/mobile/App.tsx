@@ -10,7 +10,7 @@ import { AsleepScreen, ComputerScreen, RemoteScreen, type Act } from './src/desk
 import { FilesScreen } from './src/desk/FileScreens';
 import { BotFormScreen, NEW_BOT } from './src/desk/BotForm';
 import { BotsScreen, HomeScreen, Tabs, UsageScreen, type Part, type Tab } from './src/desk/ListScreens';
-import { ALL_RIGHTS, NEW_TALK, RIGHT_NAMES, agentName, ago, askRows, finished, folderName, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels } from './src/desk/logic';
+import { ALL_RIGHTS, NEW_TALK, RIGHT_NAMES, agentName, ago, askRows, finished, folderName, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels } from './src/desk/logic';
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
 import { NotificationsScreen, SettingsScreen, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
@@ -157,7 +157,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     transport, sessions: sessions ?? NONE, t, w, locale, notify,
     onOpen: (id) => {
       const request = approvals.requests.find((r) => r.id === id);
-      if (request && sessions?.some((s) => s.slug === request.slug)) openSession(request.slug);
+      if (request && inSession(sessions ?? NONE, approvals.requests, request)) openSession(request.slug);
       else if (request) setSheet({ k: 'ask', id: request.id });
       else { setSheet(null); setStack([]); setTab('home'); }
     },
@@ -549,7 +549,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const askOf = (r: RemotePermissionRequest): Ask => {
     const block = approvalBlock(r, Math.floor(now / 1000));
     const reason = block && (block === 'truncated' ? t.approvalTruncated : block === 'stale' ? t.approvalStale : t.approvalDetailsMissing);
-    return { id: r.id, view: describePermission(r), block, reason };
+    return { id: r.id, title: r.agent ? w.wants(agentName(r.agent, w)) : undefined, view: describePermission(r), block, reason };
   };
   const card: Ask | null = pending ? {
     id: pending.id, who: bot?.name, title: pending.title, view: { full: pending.text }, questions: pending.questions, block: pending.cut ? 'truncated' : null, reason: pending.cut ? w.askCut : null,

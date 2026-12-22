@@ -68,6 +68,8 @@ const MAX_TASK_CHARS: usize = 8000;
 /// A phone may approve only what it shows whole, so a long task for a session has to fit.
 const MAX_DETAIL_CHARS: usize = 40_000;
 const MAX_PENDING_PER_SESSION: usize = 8;
+/// Far below the 512 blocking threads that answers from the phone need too.
+const MAX_PENDING: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -671,6 +673,18 @@ fn clip_chars(text: &str, max: usize) -> (String, bool) {
     let mut out: String = trimmed.chars().take(max).collect();
     out.push('…');
     (out, true)
+}
+
+/// Characters that hide or reorder what the owner reads are written out.
+fn plain_text(text: &str) -> String {
+    let hides = |c: char| c != '\n' && (c.is_control() || matches!(c, '\u{AD}' | '\u{61C}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{200B}'..='\u{200F}'
+        | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E007F}'));
+    text.chars().fold(String::with_capacity(text.len()), |mut out, c| {
+        if c == '\t' { out.push_str("    "); }
+        else if hides(c) { out.push_str(&format!("\\u{{{:04x}}}", c as u32)); }
+        else { out.push(c); }
+        out
+    })
 }
 
 fn redact_text(text: &str, session_token: Option<&str>) -> String {
@@ -1569,7 +1583,7 @@ impl McpEngine {
         }
         let (tx, remaining) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = g.pending.get(id).filter(|e| !e.left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst))) else {
+            let Some(entry) = g.pending.get(id).filter(|e| now_secs() <= e.info.expires_at && !e.left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst))) else {
                 return Err(NO_SUCH_APPROVAL.into());
             };
             if allow && decided_by == "phone" && entry.info.input_truncated {
@@ -2137,6 +2151,9 @@ impl McpEngine {
         let spoken = CALLER_LEFT.with_borrow(Option::is_none) || is_live_voice(session) || conversation_of(session).starts_with("voice-live-");
         let timeout = if spoken { self.approval_timeout.min(SPOKEN_APPROVAL_TIMEOUT) } else { self.approval_timeout };
         let expires_at = ts + timeout.as_secs();
+        // Here once for every tool, whatever each of them already hid.
+        let shown = |text: &str| plain_text(&redact_text(text, Some(&session.token)));
+        let (title, details) = (shown(&title), shown(&details));
         let (summary, input_truncated) = clip_chars(&details, MAX_DETAIL_CHARS);
         let info = PendingApproval {
             id: id.clone(),
@@ -2160,6 +2177,9 @@ impl McpEngine {
             if g.pending.values().filter(|p| p.info.session_slug == session.slug).count() >= MAX_PENDING_PER_SESSION {
                 return Err(format!("{MAX_PENDING_PER_SESSION} approvals of this session already wait for the owner; desk.{tool} was not executed."));
             }
+            if g.pending.len() >= MAX_PENDING {
+                return Err(format!("{MAX_PENDING} approvals already wait for the owner; desk.{tool} was not executed."));
+            }
             g.pending.insert(id.clone(), PendingEntry { info, tx, left: CALLER_LEFT.with_borrow(Clone::clone) });
             sorted_pending(&g.pending)
         };
@@ -2167,7 +2187,8 @@ impl McpEngine {
 
         let until = std::time::Instant::now() + timeout;
         let answer = loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
+            // `Instant` stands still while the computer sleeps; the time promised to the owner does not.
+            let left = if now_secs() > expires_at { Duration::ZERO } else { until.saturating_duration_since(std::time::Instant::now()) };
             match rx.recv_timeout(left.min(Duration::from_millis(500))) {
                 Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() && !caller_left() => {}
                 answer => break answer,
@@ -2760,8 +2781,10 @@ impl McpEngine {
                 };
                 automations::validate_spec(&spec)?;
                 let details = format!(
-                    "Create bot: {name}\nagent: {agent}\nproject: {project_path}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\ntriggers: {}\nprompt: {}",
+                    "Create bot: {name}\nagent: {agent}\nproject: {project_path}\npermissions: ask (locked)\npaused: {paused}\ndailyLimit: {}\nreplies: {}\navatar: {}\ntriggers: {}\nprompt: {}",
                     daily_limit.map_or("unlimited".into(), |n| n.to_string()),
+                    serde_json::to_string(&spec.replies).unwrap_or_default(),
+                    spec.avatar,
                     serde_json::to_string(&spec.triggers).unwrap_or_default(),
                     redact_text(&prompt, Some(&session.token)),
                 );
@@ -3216,7 +3239,7 @@ impl McpEngine {
                         self.seq.fetch_add(1, Ordering::Relaxed)
                     ),
                     project_path,
-                    title: title.clone(),
+                    title: redact_text(&title, Some(&session.token)),
                     notes: redact_text(&notes, Some(&session.token)),
                     status: "open".into(),
                     created_by: format!("{}:{}", session.agent, session.slug),
@@ -5640,6 +5663,13 @@ mod tests {
         assert_eq!(engine.answer_approval(&id, true, "phone").unwrap_err(), NO_SUCH_APPROVAL);
         wait_until("logged", || engine.action_log(1).first().is_some_and(|e| e.decision == ActionDecision::Timeout));
         assert_eq!(engine.plan_items(Some(&proj)).len(), 1);
+
+        // Lapsed while the computer slept, which its own clock did not count: no yes is taken.
+        insert_consent(&engine, &chat.slug, "mcp-old");
+        engine.inner.lock().unwrap().pending.get_mut("mcp-old").unwrap().info.expires_at = now_secs() - 1;
+        assert_eq!(engine.answer_approval("mcp-old", true, "desktop").unwrap_err(), NO_SUCH_APPROVAL);
+        engine.inner.lock().unwrap().pending.clear();
+        assert_eq!(plain_text("a\u{202E}b\r\n\tż →"), "a\\u{202e}b\\u{000d}\n    ż →");
 
         // A flood from one session stops at the limit, without a wait.
         for i in 0..MAX_PENDING_PER_SESSION {

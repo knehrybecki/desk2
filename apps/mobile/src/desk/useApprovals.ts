@@ -2,7 +2,7 @@ import type { RemoteBotReply, RemotePermissionRequest, RemoteSession } from '@de
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform, type AppStateStatus } from 'react-native';
 import {
-  APPROVAL_NOTIFICATION_TTL_SEC, createEmptyApprovalNotificationState, markApprovalNotificationDismissed,
+  APPROVAL_NOTIFICATION_TTL_SEC, APPROVAL_RESPONSE_TTL_SEC, createEmptyApprovalNotificationState, markApprovalNotificationDismissed,
   reconcileApprovalNotifications, resolveApprovalNotificationAction,
   type ApprovalNotificationState, type ApprovalRequestSource,
 } from '../approvalNotifications';
@@ -192,7 +192,7 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
     handledKeys: handled.current,
     getPendingRequestIds: () => new Set(requestsRef.current.map((r) => r.id)),
     getExpectedNonces: () => shown.current.noncesById,
-    ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
+    ttlSec: APPROVAL_RESPONSE_TTL_SEC,
     onDecision: (decision, meta) => {
       if (decision.type === 'open') { live.current.onOpen(decision.requestId ?? undefined); return; }
       if (decision.type !== 'answer') return;
@@ -209,7 +209,7 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
         // The question may have been answered or replaced while the phone asked for the finger.
         const again = resolveApprovalNotificationAction({
           actionIdentifier: meta.actionIdentifier, data: meta.data, defaultActionIdentifier: meta.defaultActionIdentifier, platform: Platform.OS,
-          responseDateMs: meta.responseDateMs, nowSec: Math.floor(Date.now() / 1000), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
+          responseDateMs: meta.responseDateMs, nowSec: Math.floor(Date.now() / 1000), ttlSec: APPROVAL_RESPONSE_TTL_SEC,
           pendingRequestIds: new Set(requestsRef.current.map((r) => r.id)), expectedNonces: shown.current.noncesById,
         });
         if (again.type === 'open') { live.current.onOpen(again.requestId ?? undefined); return; }
