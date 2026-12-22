@@ -882,10 +882,14 @@ pub fn agent_cli_command(lock:tauri::State<crate::lock::Lock>,agent:String)->Res
  Ok(if cfg!(windows){ps}else{sh}.to_string())
 }
 
-/// How each agent takes its first message and stays open afterwards. The header
-/// also keeps a task that starts with a dash from being read as a flag.
+/// The header also keeps a task that starts with a dash or a slash from being read as a flag or a command.
+pub(crate) fn task_text(task: &str) -> String {
+    format!("{}\n{task}", tr!("Zadanie od sesji głównej:", "Task from the main session:"))
+}
+
+/// How each agent takes its first message in a terminal and stays open afterwards.
 pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
-    let text = format!("{}\n{task}", tr!("Zadanie od sesji głównej:", "Task from the main session:"));
+    let text = task_text(task);
     Ok(match agent {
         "claude" | "codex" => vec![text],
         "gemini" | "antigravity" => vec!["-i".into(), text],

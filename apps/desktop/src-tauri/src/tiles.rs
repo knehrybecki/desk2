@@ -150,6 +150,11 @@ pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) ->
     done.map_err(|e| e.to_string())
 }
 
+/// How many sessions stand above this one in the tree. A damaged tree that runs in a circle counts as very deep.
+pub(crate) fn depth(state: &Path, slug: &str) -> u32 {
+    std::iter::successors(parent_of(state, slug), |above| parent_of(state, above)).take(64).count() as u32
+}
+
 /// A new session under a used slug did not open what the old one did, so it may not close it either.
 pub(crate) fn forget_children(state: &Path, parent: &str) -> Result<(), String> {
     for entry in std::fs::read_dir(state).into_iter().flatten().flatten() {
@@ -318,6 +323,15 @@ mod tests {
         std::fs::write(plain.join(".git"), "gitdir: /nowhere").unwrap();
         assert!(work_taken_over(&plain, &lead).is_err());
         assert!(work_taken_over(&tmp.path().join("gone"), &lead).is_err());
+    }
+
+    #[test]
+    fn the_depth_of_a_session_is_the_number_of_those_above_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (kid, lead) in [("b", "a"), ("c", "b"), ("x", "y"), ("y", "x")] {
+            remember_parent(tmp.path(), kid, Some(lead)).unwrap();
+        }
+        assert_eq!(["a", "b", "c", "x"].map(|slug| depth(tmp.path(), slug)), [0, 1, 2, 64]);
     }
 
     #[test]

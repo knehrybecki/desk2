@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [2.0.6] - 2026-12-22
 
 ### Added
-- Manager mode: the lead session gives work to other agents in sessions of their own, and the list of sessions shows them under it. When they are done, the lead merges their work and closes them. Desk refuses to close one whose changes are not committed or merged.
+- Manager mode: the lead session gives work to other agents in sessions of their own, which open as chats, and the list of sessions shows them under it. When they are done, the lead merges their work and closes them. Desk refuses to close one whose changes are not committed or merged.
 - A session in Manager mode has a crown over its avatar in the list of sessions.
 - A click on a sub-agent in the list of sessions shows its work.
 - "During work" in the message queue: the agent gets the message while it works. It appears in the conversation where the agent read it.

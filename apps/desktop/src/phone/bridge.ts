@@ -50,7 +50,7 @@ export interface PhoneParts {
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "startsInChat"; agent: string }
-  | { kind: "begin"; slug: string; text: string }
+  | { kind: "begin"; slug: string; text: string; model?: string | null }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
   | { kind: "botCallSay"; call: string; id: string; text: string; greeting: string | null };
 
@@ -85,7 +85,7 @@ export class PhoneBridge {
         // The new session comes to the front with its chat asked for.
         return initialTileView(ask.agent, layout ?? {}, "#?view=chat") === "chat";
       }
-      case "begin": return this.begin(ask.slug, ask.text);
+      case "begin": return this.begin(ask.slug, ask.text, ask.model);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "talks": return { talks: await this.talks() };
       case "newTalk": return this.newTalk(ask);
@@ -323,13 +323,15 @@ export class PhoneBridge {
     });
   }
 
-  /** The first message of a session that the phone has just opened. */
-  private async begin(slug: string, text: string) {
+  /** The first message of a session that the phone, or another session, has just opened. */
+  private async begin(slug: string, text: string, model?: string | null) {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: its conversation is not this one.
     forgetTileChat(slug);
     void qc.refetchQueries({ queryKey: ["sessions"] });
     const until = Date.now() + NEW_SESSION_MS;
+    // The computer waits a little longer than this for the whole answer: the models are read in the meantime.
+    if (model) void this.catalog();
     while (!desk().sessions.some((s) => s.slug === slug)) {
       if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
       await later(100, null);
@@ -338,6 +340,10 @@ export class PhoneBridge {
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
     if (store.get(id)?.chat.turns.length) store.clear(id);
+    if (model) {
+      const { agent } = desk().sessions.find((s) => s.slug === slug)!;
+      if (!await store.configure(id, await this.picked(agent, model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    }
     await this.deliver(id, text);
     return {};
   }

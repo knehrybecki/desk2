@@ -2592,7 +2592,11 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn list_sessions(&self) -> Vec<remote::RemoteSession> {
-        build_remote_sessions(&self.app)
+        phone_host::with_chat_states(&self.app, build_remote_sessions(&self.app))
+    }
+
+    fn tile_depth(&self, slug: &str) -> u32 {
+        tiles::depth(&self.app.state::<App>().hooks.state_dir, slug)
     }
 
     fn list_bots(&self) -> Vec<automations::Bot> {
@@ -2716,6 +2720,8 @@ impl mcp::McpHost for DesktopMcpHost {
             }
         }
         let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        // An agent whose tile opens as a chat gets the task in that chat, like a session opened by hand.
+        let for_chat = req.task.as_deref().filter(|_| phone_host::starts_in_chat(&self.app, &req.agent)).map(agents::task_text);
         // A task must start an agent of its own, never land in a tile that is already there.
         if let Some(task) = &mut extra {
             let tiles = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>());
@@ -2744,13 +2750,27 @@ impl mcp::McpHost for DesktopMcpHost {
             req.account,
             req.nesting_depth,
             tiles::View::Term,
-            req.model,
+            req.model.clone(),
             None,
-            extra.as_deref().unwrap_or_default(),
+            extra.as_deref().filter(|_| for_chat.is_none()).unwrap_or_default(),
             lock::Permit::Unlocked,
         )?;
         if let Some(parent) = &req.parent {
             tiles::remember_parent(&self.app.state::<App>().hooks.state_dir, &slug, Some(parent))?;
+        }
+        if let Some(text) = for_chat {
+            use phone_window::Miss;
+            match phone_host::begin(&self.app, &slug, &text, req.model.as_deref()) {
+                Ok(()) => {}
+                // The chat may have it: a second delivery would start the work twice.
+                Err(Miss::Silent) => return Err(format!("session {slug} is open, but Desk's window did not confirm that it got the task; check it with read_conversation before you open another one")),
+                Err(Miss::Failed(why)) => {
+                    let app = self.app.state::<App>();
+                    close_tile_session(&self.app, &app, slug.clone())?;
+                    tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
+                    return Err(format!("the task did not reach the new session, so it was closed: {why}"));
+                }
+            }
         }
         // Delegation goes on beside the conversation; it must not pull the person away from it.
         if extra.is_none() {

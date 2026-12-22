@@ -161,6 +161,16 @@ describe("sessions", () => {
     await done;
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:new", expect.stringContaining("Zadanie"), []));
   });
+
+  it("starts a session that another one gave work to as a chat, on the model it chose", async () => {
+    const { bridge, backend, now } = setup();
+    sessionTileViews.set("kid", "term");
+    now.sessions = [...now.sessions, session("kid", "/a")];
+    await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "sonnet" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
+    expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "claude", "/a", "sonnet"]);
+    expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
+  });
 });
 
 describe("conversations without a project", () => {

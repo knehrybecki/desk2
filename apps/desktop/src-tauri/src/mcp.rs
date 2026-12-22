@@ -425,6 +425,8 @@ pub trait McpHost: Send + Sync + 'static {
 
     fn list_projects(&self) -> Vec<Project>;
     fn list_sessions(&self) -> Vec<RemoteSession>;
+    /// How many sessions stand above this tile in Desk's tree.
+    fn tile_depth(&self, _slug: &str) -> u32 { 0 }
     /// Every conversation that Desk shows, wherever it runs.
     fn list_conversations(&self) -> Result<Value, String> { Err("Conversations are not available".into()) }
     /// One of them, as a phone gets it (`PhoneChat`).
@@ -1555,11 +1557,13 @@ impl McpEngine {
     }
 
     fn child_depth(&self, session: &ActiveSession) -> Result<u32, String> {
+        // A chat registers without a depth, and again with each start of its agent: its place in the tree tells it.
+        let depth = tile_of(session).map_or(0, |tile| self.host.tile_depth(&tile)).max(session.nesting_depth);
         let policy = self.orchestration.lock().unwrap_or_else(|e| e.into_inner());
-        if session.nesting_depth >= policy.nest_limit {
+        if depth >= policy.nest_limit {
             return Err(format!("Limit zagnieżdżenia sesji Desk MCP: {}.", policy.nest_limit));
         }
-        Ok(session.nesting_depth + 1)
+        Ok(depth + 1)
     }
 
     pub fn set_config(&self, enabled: bool, daily_limit: u32) {
@@ -3982,6 +3986,9 @@ mod tests {
         fn list_projects(&self) -> Vec<Project> {
             self.projects.lock().unwrap().clone()
         }
+        fn tile_depth(&self, slug: &str) -> u32 {
+            if slug == "grandchild" { 2 } else { 0 }
+        }
         fn list_sessions(&self) -> Vec<RemoteSession> {
             self.sessions.lock().unwrap().clone()
         }
@@ -5468,6 +5475,11 @@ mod tests {
         // A chat in a tile is named after the tile; a loose conversation has no place in the tree.
         session.chat = Some(ChatIdentity { id: "seschat:tile-1".into(), permission: crate::chat::Permission::Ask });
         assert_eq!(open(&session, args.clone()).unwrap().parent.as_deref(), Some("tile-1"));
+        // Work given on and on through chats stops at the limit too.
+        session.chat = Some(ChatIdentity { id: "seschat:grandchild".into(), permission: crate::chat::Permission::Ask });
+        assert_eq!(open(&session, args.clone()).unwrap().nesting_depth, 3);
+        engine.set_orchestration_policy(orchestrator::OrchPolicy { nest_limit: 2, ..Default::default() });
+        assert!(open(&session, args.clone()).is_err());
         session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
         assert_eq!(open(&session, args).unwrap().parent, None);
         let secret = json!({"projectPath": host.project_path(), "agent": "codex", "task": format!("use {}", session.token)});
