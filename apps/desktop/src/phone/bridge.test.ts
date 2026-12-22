@@ -171,6 +171,18 @@ describe("sessions", () => {
     expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "claude", "/a", "sonnet"]);
     expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
   });
+
+  it("gives it the permissions set for its agent, not those of the chat that had its slug before", async () => {
+    const { bridge, backend, store, now } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Dawne" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    expect(store.get("seschat:a")?.meta.perm).toBe("yolo");
+    now.layout = { ...layout, agentPerms: { claude: "ask" } } as Layout;
+    await bridge.answer({ kind: "begin", slug: "a", text: "Zadanie" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenLastCalledWith("seschat:a", expect.stringContaining("Zadanie"), []));
+    expect(store.get("seschat:a")?.meta.perm).toBe("ask");
+    expect(store.get("seschat:a")?.chat.turns.filter((t) => t.role === "user")).toHaveLength(1);
+  });
 });
 
 describe("conversations without a project", () => {

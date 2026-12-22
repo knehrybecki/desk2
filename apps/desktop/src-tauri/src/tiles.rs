@@ -142,17 +142,26 @@ pub(crate) fn parent_of(state: &Path, slug: &str) -> Option<String> {
 /// Kept in a file so the tree survives a restart of Desk. `None` forgets it:
 /// a slug is used again, and its next session is nobody's child.
 pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) -> Result<(), String> {
-    let path = marker(state, slug).ok_or("Invalid tile id")?.with_extension("parent");
+    let marker = marker(state, slug).ok_or("Invalid tile id")?;
+    let (path, level) = (marker.with_extension("parent"), marker.with_extension("depth"));
+    let gone = |path| std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) });
     let done = match parent {
-        Some(parent) => std::fs::write(path, parent),
-        None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        // The depth first: a child is never on the list without it.
+        Some(parent) => std::fs::write(level, depth(state, parent).saturating_add(1).to_string()).and_then(|()| std::fs::write(path, parent)),
+        None => gone(path).and_then(|()| gone(level)),
     };
     done.map_err(|e| e.to_string())
 }
 
-/// How many sessions stand above this one in the tree. A damaged tree that runs in a circle counts as very deep.
+/// How many sessions stood above this one when it was given its work. Kept apart from the tree: closing one of them
+/// must not let those below open more. One that cannot be read counts as very deep.
 pub(crate) fn depth(state: &Path, slug: &str) -> u32 {
-    std::iter::successors(parent_of(state, slug), |above| parent_of(state, above)).take(64).count() as u32
+    let Some(marker) = marker(state, slug) else { return 0 };
+    match std::fs::read_to_string(marker.with_extension("depth")) {
+        Ok(level) => level.trim().parse().unwrap_or(u32::MAX),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => u32::from(parent_of(state, slug).is_some()),
+        Err(_) => u32::MAX,
+    }
 }
 
 /// A new session under a used slug did not open what the old one did, so it may not close it either.
@@ -328,10 +337,17 @@ mod tests {
     #[test]
     fn the_depth_of_a_session_is_the_number_of_those_above_it() {
         let tmp = tempfile::tempdir().unwrap();
-        for (kid, lead) in [("b", "a"), ("c", "b"), ("x", "y"), ("y", "x")] {
+        for (kid, lead) in [("b", "a"), ("c", "b")] {
             remember_parent(tmp.path(), kid, Some(lead)).unwrap();
         }
-        assert_eq!(["a", "b", "c", "x"].map(|slug| depth(tmp.path(), slug)), [0, 1, 2, 64]);
+        let depths = || ["a", "b", "c"].map(|slug| depth(tmp.path(), slug));
+        assert_eq!(depths(), [0, 1, 2]);
+        // The one in the middle is closed, and its slug opened again: the last one gains nothing.
+        remember_parent(tmp.path(), "b", None).unwrap();
+        forget_children(tmp.path(), "b").unwrap();
+        assert_eq!(depths(), [0, 0, 2]);
+        std::fs::write(marker(tmp.path(), "c").unwrap().with_extension("depth"), "?").unwrap();
+        assert_eq!(depth(tmp.path(), "c"), u32::MAX);
     }
 
     #[test]

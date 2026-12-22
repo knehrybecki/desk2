@@ -54,15 +54,17 @@ export function threadModel(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "a
  * provider, Auto, Kierownik and Claude profile.
  */
 export function tileChatOptions(
-  { slug, path, agent, account }: Pick<SessionInfo, "slug" | "path" | "agent" | "account">, layout: Pick<Layout, "permDefault"> | null, agents: AgentInfo[],
+  { slug, path, agent, account }: Pick<SessionInfo, "slug" | "path" | "agent" | "account">, layout: Pick<Layout, "permDefault" | "agentPerms"> | null, agents: AgentInfo[],
 ): CreateOptions {
+  // The same choice as for the agent's terminal (`Layout::perm_for`).
+  const perm = layout?.agentPerms?.[agent.trim().toLowerCase()] ?? layout?.permDefault;
   const program = agent === "antigravity" || agent === "agy" ? "gemini" : agent;
   const installed = agents.filter((a) => a.installed && [...BUILTIN_CHAT, "antigravity"].includes(a.id));
   return {
     id: tileChatId(slug), tile: slug, mirror: false, cwd: path, projectPath: path,
     projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
     modelIdx: Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === program)),
-    perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+    perm: perm === "yolo" ? "yolo" : "ask",
     account: account || undefined,
     availableAgents: [...new Set(installed.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))],
   };

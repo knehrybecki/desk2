@@ -326,8 +326,9 @@ export class PhoneBridge {
   /** The first message of a session that the phone, or another session, has just opened. */
   private async begin(slug: string, text: string, model?: string | null) {
     const { store, qc, desk } = this.p;
-    // A tile with this slug was here before: its conversation is not this one.
+    // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
+    if (store.get(tileChatId(slug))?.chat.turns.length) this.p.kept.remove(tileChatId(slug));
     void qc.refetchQueries({ queryKey: ["sessions"] });
     const until = Date.now() + NEW_SESSION_MS;
     // The computer waits a little longer than this for the whole answer: the models are read in the meantime.
@@ -339,7 +340,6 @@ export class PhoneBridge {
     sessionTileViews.set(slug, "chat");
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
-    if (store.get(id)?.chat.turns.length) store.clear(id);
     if (model) {
       const { agent } = desk().sessions.find((s) => s.slug === slug)!;
       if (!await store.configure(id, await this.picked(agent, model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
