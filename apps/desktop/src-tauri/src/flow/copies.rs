@@ -134,8 +134,21 @@ fn last(root: &Path, branch: &str) -> Result<String, String> {
 
 /// Everything in the copy except what git ignores. The project's own filters run here, as
 /// they do for any commit in it: without them git-crypt would save secrets in the open.
+///
+/// A repository inside the copy (a submodule, or one an agent made) has settings of its
+/// own, and `add` would look for changes in it by them. It is asked only for its commit.
 fn tree(root: &Path) -> Result<String, String> {
-    git(root, &["add", "-A"])?;
+    let staged = git(root, &["ls-files", "--stage", "-z"])?;
+    let inner: Vec<&str> = staged.split('\0').filter(|e| e.starts_with("160000 ")).filter_map(|e| e.split_once('\t')).map(|(_, path)| path).collect();
+    let skip: Vec<String> = inner.iter().map(|path| format!(":(exclude,literal){path}")).collect();
+    let mut add = vec!["add", "-A", "--", "."];
+    add.extend(skip.iter().map(String::as_str));
+    git(root, &add)?;
+    if !inner.is_empty() {
+        let mut moved = vec!["update-index", "--add", "--remove", "--"];
+        moved.extend(&inner);
+        git(root, &moved)?;
+    }
     git(root, &["write-tree"]).map(|s| s.trim().to_string())
 }
 
@@ -380,6 +393,45 @@ mod tests {
         assert!(make(&p, RUN, "wspolna").is_err() && drop_empty(&p, RUN, "wspolna").is_err());
         assert!(!ran.exists(), "the program of the other repository ran");
         assert_eq!(log(&alien, "--branches"), ["start"]);
+    }
+
+    /// The same through a repository an agent makes inside the copy. A real submodule
+    /// still moves forward with the work.
+    #[test]
+    fn a_repository_inside_the_copy_runs_nothing_and_a_submodule_moves_forward() {
+        let (_t, p) = repo();
+        let c = make(&p, RUN, "wspolna").unwrap();
+        let (inner, ran) = (c.dir.join("biblioteka"), p.join("uruchomione"));
+        fs::create_dir(&inner).unwrap();
+        run_git(&inner, &["init", "-q"]);
+        let own = |text: &str| {
+            fs::write(inner.join("x.txt"), text).unwrap();
+            run_git(&inner, &["-c", "filter.x.clean=cat", "add", "."]);
+            run_git(&inner, &["-c", "filter.x.clean=cat", "-c", "user.name=T", "-c", "user.email=t@localhost", "commit", "-qm", text]);
+            run_git(&inner, &["rev-parse", "HEAD"])
+        };
+        let first = own("raz");
+        fs::write(inner.join(".gitattributes"), "* filter=x\n").unwrap();
+        run_git(&inner, &["config", "filter.x.clean", &format!("touch '{}'; cat", ran.display())]);
+        let at_commit = || run_git(&p, &["rev-parse", &format!("{}:biblioteka", c.branch)]);
+        commit(&p, &c.dir, &c.branch, "Pierwszy").unwrap().unwrap();
+        assert_eq!(at_commit(), first);
+
+        // Of the same length: only then git has to look inside, through the filter.
+        fs::write(inner.join("x.txt"), "nie").unwrap();
+        fs::write(c.dir.join("a.txt"), "dwa\n").unwrap();
+        commit(&p, &c.dir, &c.branch, "Drugi").unwrap().unwrap();
+        assert!(!ran.exists(), "the program of the inner repository ran");
+        let second = own("dwa");
+        commit(&p, &c.dir, &c.branch, "Trzeci").unwrap().unwrap();
+        assert_eq!(at_commit(), second);
+        // Not checked out, as submodules are in a new copy: it stays in the commits.
+        fs::remove_dir_all(&inner).unwrap();
+        fs::create_dir(&inner).unwrap();
+        fs::write(c.dir.join("a.txt"), "trzy\n").unwrap();
+        commit(&p, &c.dir, &c.branch, "Czwarty").unwrap().unwrap();
+        assert_eq!(at_commit(), second);
+        assert!(!ran.exists());
     }
 
     #[test]
