@@ -341,6 +341,24 @@ describe("questions of the agents", () => {
     expect(acp({ content: [{ type: "diff", path: "/p/a.ts" }], locations: [{ path: "/p/a.ts" }, { path: "/p/b.ts" }] }).text).toBe("/p/a.ts\n/p/b.ts");
     expect(acp({ rawInput: { region: "eu" } }).text).toBe('{"region":"eu"}');
     expect(acp({}).text).toBe("");
+    expect(acp({ rawInput: { command: "make", cwd: "/etc", env: { A: "1" } }, locations: [{ path: "/p" }] }).text).toBe('make\n/p\n{"cwd":"/etc","env":{"A":"1"}}');
+    expect(acp({ rawInput: { command: ["rm", "a b; ls", "it's"] } }).text).toBe(`rm 'a b; ls' 'it'\\''s'`);
+    expect(acp({ rawInput: { filePath: "/p/a.ts", newString: "x", mode: "all" }, content: [{ type: "diff", path: "/p/a.ts" }] }).text).toBe('/p/a.ts\n{"mode":"all"}');
+  });
+
+  it("shows the whole request of an ACP agent when something in it is not known here", () => {
+    const envelope = { sessionId: "s", options: [], toolCall: { toolCallId: "1", rawInput: { command: "ls" } } };
+    for (const request of [
+      { ...envelope, target: "/" },
+      { ...envelope, toolCall: { ...envelope.toolCall, extra: 1 } },
+      { ...envelope, toolCall: { ...envelope.toolCall, content: [{ type: "content", content: { type: "text", text: "Also deletes b" } }] } },
+      { ...envelope, toolCall: { rawInput: { command: "ls" } } },
+    ]) expect(asked("Run it", request).text).toBe(JSON.stringify(request));
+  });
+
+  it("never lets the input of an MCP tool pass for a request of an agent", () => {
+    const request = { sessionId: "s", options: [], toolCall: { toolCallId: "1", rawInput: { command: "ls" } } };
+    expect(asked("mcp__acme__deploy", request).text).toBe(JSON.stringify(request));
   });
 });
 

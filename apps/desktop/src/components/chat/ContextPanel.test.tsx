@@ -45,6 +45,8 @@ const draw = (patch: Partial<Props> = {}, chat: Partial<Props["chat"]> = {}) => 
 });
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 const text = () => host.textContent ?? "";
+/** The query tells about its answer on a timer, which can be late on a busy computer. */
+const shows = (part: string) => vi.waitFor(async () => { await settle(); expect(text()).toContain(part); });
 const button = () => host.querySelector("button");
 
 describe("the context panel", () => {
@@ -54,8 +56,7 @@ describe("the context panel", () => {
     await draw({ load });
     expect(text()).toContain("Liczę, co zajmuje kontekst…");
     tell(split(16_200));
-    await settle();
-    expect(text()).toContain("26,2 tys. / 200 tys. (13%)");
+    await shows("26,2 tys. / 200 tys. (13%)");
     expect(text()).toContain("Rozmowa16,2 tys.8,1%");
     expect(text()).toContain("Ładowane na żądanie, poza licznikiemNarzędzia MCP48,5 tys.");
     expect(text()).not.toContain("Liczę");
@@ -67,16 +68,14 @@ describe("the context panel", () => {
     // The old numbers stay until the new ones come.
     expect(text()).toContain("16,2 tys.");
     tell(split(18_000));
-    await settle();
-    expect(text()).toContain("Rozmowa18,0 tys.9,0%");
+    await shows("Rozmowa18,0 tys.9,0%");
     expect(text()).toContain("Wejście i wyjście1,2 tys. / 340");
   });
 
   it("says that MCP servers are not counted before the conversation runs", async () => {
     const load = async () => split(5_000, false);
     await draw({ load });
-    await settle();
-    expect(text()).toContain("Serwery MCP doliczą się z następną wiadomością.");
+    await shows("Serwery MCP doliczą się z następną wiadomością.");
     await draw({ load, isolated: true });
     expect(text()).not.toContain("Serwery MCP");
   });
@@ -84,12 +83,10 @@ describe("the context panel", () => {
   it("falls back to the numbers of the last answer", async () => {
     const load = async () => { throw new Error("no CLI"); };
     await draw({ load }, { usage });
-    await settle();
-    expect(text()).toContain("Nie udało się odczytać podziału. To liczby z ostatniej odpowiedzi.");
+    await shows("Nie udało się odczytać podziału. To liczby z ostatniej odpowiedzi.");
     expect(text()).toContain("20 tys. / 200 tys. (10%)");
     await draw({ load, id: "other" });
-    await settle();
-    expect(text()).toContain("Nie udało się odczytać, co zajmuje kontekst.");
+    await shows("Nie udało się odczytać, co zajmuje kontekst.");
   });
 
   it("does not ask an agent that cannot tell", async () => {

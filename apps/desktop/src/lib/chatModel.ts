@@ -520,20 +520,42 @@ function codexRequest(request: Record<string, unknown>, tr: (text: string) => st
   ].filter(Boolean).join("\n");
 }
 
-/** What an ACP agent (Gemini, OpenCode) asks about: its command or the files, else all it told about the step. The title says the rest. */
-function acpRequest(call: Record<string, unknown>): string {
-  const raw = (call.rawInput ?? {}) as Record<string, unknown>;
-  const command = Array.isArray(raw.command) ? raw.command.map(String).join(" ") : str(raw.command) || str(raw.cmd);
-  if (command) return command;
-  const named = [call.content, call.locations].flatMap((list) => (Array.isArray(list) ? list.map((part) => str((part as { path?: unknown } | null)?.path)) : []));
-  const paths = [...new Set(named.filter(Boolean))];
-  return paths.length ? paths.join("\n") : Object.keys(raw).length ? JSON.stringify(raw) : "";
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One argument of a command, in quotes when a space or a sign in it could be read as something else. */
+const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+
+const ACP_REQUEST = new Set(["sessionId", "options", "toolCall", "_meta"]);
+/** The title is in the question itself; the others say nothing about what will happen. */
+const ACP_INNER = new Set(["toolCallId", "title", "kind", "status", "content", "locations", "rawInput"]);
+/** The text of a change, which the step in the chat shows as a diff. */
+const ACP_CHANGE = new Set(["old_string", "new_string", "oldString", "newString", "content", "diff"]);
+
+/**
+ * What an ACP agent (Gemini, OpenCode) asks about: its command, the files, and everything else it told about the step.
+ * Null when the request has something that is not known here, so that nothing stays untold. The title says the rest.
+ */
+function acpRequest(request: Record<string, unknown>): string | null {
+  const call = request.toolCall;
+  if (!isObject(call) || !str(call.toolCallId) || !Array.isArray(request.options)) return null;
+  if (Object.entries(request).some(([key, value]) => value != null && !ACP_REQUEST.has(key))) return null;
+  if (Object.entries(call).some(([key, value]) => value != null && !ACP_INNER.has(key))) return null;
+  const { rawInput: raw = {}, content = [], locations = [] } = call;
+  if (!isObject(raw) || !Array.isArray(content) || !Array.isArray(locations)) return null;
+  if (!content.every((part) => isObject(part) && part.type === "diff" && str(part.path)) || !locations.every((part) => isObject(part) && str(part.path))) return null;
+  const { command: told, ...rest } = raw;
+  const command = Array.isArray(told) && told.every((word) => typeof word === "string") ? told.map(shellWord).join(" ") : str(told);
+  const paths = [...new Set([...content, ...locations].map((part) => str(part.path)))];
+  const left = Object.entries(command ? rest : raw).filter(([key, value]) => value != null && !paths.includes(str(value)) && !(content.length && ACP_CHANGE.has(key)));
+  return [command, ...paths, left.length ? JSON.stringify(Object.fromEntries(left)) : ""].filter(Boolean).join("\n");
 }
 
 /** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */
 export function approvalSummary(name: string, input: string, tr: (text: string) => string = (text) => text): string {
   const i = parseInput(input);
-  if (i.toolCall && typeof i.toolCall === "object") return acpRequest(i.toolCall as Record<string, unknown>);
+  // The input of an MCP tool comes from the model, which could write it to look like such a request.
+  if (name.startsWith("mcp__")) return input;
+  if (i.toolCall && str(i.sessionId)) return acpRequest(i) ?? input;
   if (/^(?:commandExecution|fileChange)$/.test(name) && i.itemId !== undefined) return codexRequest(i, tr) ?? input;
   const file = str(i.file_path) || str(i.path) || str(i.notebook_path) || str(i.file);
   switch (describeTool(name, input).kind) {
