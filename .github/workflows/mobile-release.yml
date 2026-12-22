@@ -1,10 +1,8 @@
 name: Mobile release
 
-# The phone apps have a release of their own: a tag like mobile-v2.0.0, or "Run workflow".
+# The phone apps are normally built on the owner's Mac (scripts/release-mobile.sh, docs/RELEASE.md).
+# This is the way without it: "Run workflow" on a tag like mobile-v2.0.0.
 on:
-  push:
-    tags:
-      - 'mobile-v*.*.*'
   workflow_dispatch:
     inputs:
       platform:

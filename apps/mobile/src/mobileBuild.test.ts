@@ -14,8 +14,13 @@ describe('mobile distribution contracts', () => {
   });
   it('releases the phone apps apart from the desktop app', () => {
     const mobile = read('.github/workflows/mobile-release.yml');
-    expect(mobile).toContain("- 'mobile-v*.*.*'");
-    for (const text of ['build-ios.sh', 'expo prebuild --platform ios', 'build-ipa.sh', 'publish-mobile.sh']) expect(mobile).toContain(text);
+    // A tag must not start a second build next to the one from the owner's Mac.
+    expect(mobile).not.toContain('tags:');
+    const local = read('scripts/release-mobile.sh');
+    for (const text of ['build-ios.sh', 'expo prebuild --platform ios', 'build-ipa.sh', 'publish-mobile.sh', 'verify-android-apk.mjs']) {
+      expect(mobile).toContain(text);
+      expect(local).toContain(text);
+    }
     expect(read('.github/workflows/release.yml')).not.toMatch(/android|ios/i);
   });
   it('shows the Desk logo instead of the one from the Expo template', () => {

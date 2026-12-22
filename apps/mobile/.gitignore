@@ -41,6 +41,7 @@ yarn-error.*
 /android
 
 # native build products
+/build
 modules/desk-iroh/ios/DeskIroh.xcframework/
 
 modules/desk-iroh/android/rustlibs/

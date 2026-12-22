@@ -17,8 +17,15 @@ Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właści
 3. Zrób commit ze zmianą wersji.
 4. Utwórz tag: `git tag vX.Y.Z` (lub prerelease `git tag vX.Y.Z-alpha.N`).
 5. Wypchnij commit i tag: `git push && git push origin vX.Y.Z-alpha.N`.
-6. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla macOS, Linux i Windows.
-7. Sprawdź załączniki oraz treść szkicu (draft) wydania pobraną z sekcji `CHANGELOG.md` i kliknij publikację.
+6. Poczekaj na zielony przebieg `.github/workflows/release.yml` dla Linuksa i Windowsa.
+7. Zbuduj macOS na Macu właściciela i dodaj go do szkicu, gdy przebieg z punktu 6 się skończy (oba zapisują `latest.json`):
+   ```bash
+   node scripts/release-mac.mjs build
+   node scripts/release-mac.mjs notarize
+   node scripts/release-mac.mjs upload
+   ```
+   Skrypt potrzebuje certyfikatu „Developer ID Application” w pęku kluczy, klucza `~/.tauri/desk2.key` i jednorazowego `xcrun notarytool store-credentials desk`. Bez tego Maca: „Run workflow” z zaznaczonym `macos` na tagu wersji.
+8. Sprawdź załączniki oraz treść szkicu (draft) wydania pobraną z sekcji `CHANGELOG.md` i kliknij publikację.
 
 Workflow można też uruchomić ręcznie przez `workflow_dispatch`.
 `scripts/release-meta.mjs` ustawia `prerelease: true` zawsze, gdy wersja (z tagu lub `tauri.conf.json` przy `workflow_dispatch`) zawiera `-` (np. `2.0.0-alpha.2`), oraz pobiera `releaseBody` z odpowiadającej sekcji `CHANGELOG.md` (brak sekcji przerywa workflow zamiast publikować zaślepkę).
@@ -27,9 +34,17 @@ W ustawieniach repozytorium utwórz środowisko GitHub Actions `release` z wymag
 
 ## Wydanie na telefony
 
-Android i iPhone mają osobną akcję: `.github/workflows/mobile-release.yml`. Uruchamia ją tag `mobile-vX.Y.Z` (wersja taka jak w `apps/mobile/app.json`) albo ręczne „Run workflow”, gdzie można wybrać jeden system.
+Android i iPhone buduje Mac właściciela. Po testach i wypchnięciu taga `mobile-vX.Y.Z` (wersja taka jak w `apps/mobile/app.json`):
 
-Akcja sprawdza wersję, typy i testy, buduje APK i niepodpisany plik IPA i odkłada je z sumami SHA-256 do **szkicu** wydania `mobile-vX.Y.Z`. Publikuje właściciel.
+```bash
+bash scripts/release-mobile.sh android
+bash scripts/release-mobile.sh ios
+bash scripts/release-mobile.sh draft
+```
+
+Powstaje APK i niepodpisany plik IPA z sumami SHA-256 w **szkicu** wydania `mobile-vX.Y.Z`. Publikuje właściciel. Podpisanego IPA nie dodawaj: zawiera identyfikatory zarejestrowanych telefonów.
+Podpis Androida: `~/desk-android.p12` i hasło w pęku kluczy, wpisane raz przez `security add-generic-password -s desk-android -a desk -w`.
+Bez tego Maca to samo robi `.github/workflows/mobile-release.yml` po ręcznym „Run workflow”.
 Wydanie na telefony jest zawsze oznaczone jako prerelease i tak ma zostać: aktualizator na komputerze czyta wydanie „latest”, więc nie może się nim stać wydanie bez `latest.json`.
 
 - Android: własny podpis włącza się po dodaniu sekretów (`docs/ANDROID.md`).
@@ -62,7 +77,7 @@ Wydanie na telefony jest zawsze oznaczone jako prerelease i tak ma zostać: aktu
 
 ## Artefakty budowania
 
-- macOS (`macos-latest`, `aarch64-apple-darwin`): `_aarch64.dmg` (oraz `.app.tar.gz` + `.sig`, gdy włączony podpis aktualizatora). Sherpa-ONNX jest linkowana statycznie.
+- macOS (Mac właściciela, `aarch64-apple-darwin`): `_aarch64.dmg`, `.app.tar.gz` i `.sig`. Sherpa-ONNX jest linkowana statycznie.
 - Linux (`ubuntu-22.04`): `.deb` i `.AppImage` (oraz `.sig`, gdy włączony podpis aktualizatora)
 - Windows (`windows-latest`): dla wersji z `-` (np. `2.0.0-alpha.2`) powstaje tylko instalator NSIS (`-setup.exe`). Wersje stabilne dostają NSIS i MSI (`.msi`). `updaterJsonPreferNsis: true` wybiera `-setup.exe` jako cel w `latest.json`.
 
