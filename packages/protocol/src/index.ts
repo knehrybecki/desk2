@@ -516,6 +516,167 @@ export interface AgentBusMessage {
   meta?: string;
 }
 
+// ── Desk 2.0: Custom workflows (apps/desktop/src-tauri/src/flow) ────────────
+
+export interface FlowRole {
+  id: string;
+  name: string;
+  agent: string;
+  model?: string;
+  effort?: string;
+  account?: string;
+  task: string;
+  access: "czyta" | "zmienia";
+  /** Sessions with the same copy see each other's changes. */
+  copy: string;
+}
+
+/** Work goes from one session to another after the result `on`. */
+export interface FlowLink {
+  from: string;
+  to: string;
+  on: string;
+  label: string;
+  split: boolean;
+}
+
+export interface FlowDef {
+  version: number;
+  id: string;
+  name: string;
+  goal: string;
+  start: string[];
+  roles: FlowRole[];
+  links: FlowLink[];
+  end: { at?: string; hours?: number; rounds?: number; emptyRounds?: number };
+  stuck: "odloz" | "zapytaj" | "zdecyduj";
+  main: "czeka-na-wlasciciela";
+  maxSessions: number;
+  maxTries: number;
+  /** What the agent assumed instead of asking. */
+  assumptions: string[];
+}
+
+/** A saved workflow; `def` is null when its file cannot be read (`error` says why). */
+export interface FlowView {
+  project: string;
+  projectName: string;
+  id: string;
+  def: FlowDef | null;
+  /** Fingerprint of what the owner saw: starting takes exactly this version. */
+  hash: string;
+  /** The session that wrote it. */
+  author: string | null;
+  updatedMs: number;
+  warnings: string[];
+  error: string | null;
+  /** Its latest run. */
+  run: string | null;
+}
+
+export interface FlowHandover {
+  role: string;
+  result: string;
+  text: string;
+  items: { title: string; detail: string }[];
+}
+
+/** A case on its way between the sessions. */
+export interface FlowJob {
+  id: number;
+  /** The session that has the case, or gets it next. */
+  role: string;
+  state: "queued" | "active" | "split" | "saving" | "aside" | "done";
+  round: number;
+  item: number | null;
+  parent: number | null;
+  from: FlowHandover[];
+  /** Branches with its unfinished changes. */
+  branches: string[];
+}
+
+export interface FlowItem {
+  id: number;
+  title: string;
+  detail: string;
+  state: "new" | "aside" | "done";
+  round: number;
+  commit: string | null;
+}
+
+export interface FlowRoleRun {
+  slug: string | null;
+  copy: string;
+  phase: "idle" | "opening" | "sending" | "working" | "approval";
+  turn: "starting" | "idle" | "working" | "approval" | "gone";
+  job: number | null;
+  sinceMs: number;
+  /** Cases this session has handed in. */
+  done: number;
+  notes: string[];
+}
+
+export interface FlowBusMsg {
+  seq: number;
+  at: number;
+  kind: "round" | "handover" | "question" | "answer" | "owner" | "note" | "error";
+  from: string | null;
+  to: string | null;
+  text: string;
+  result: string | null;
+  items: string[];
+  question: number | null;
+}
+
+export interface FlowQuestion {
+  id: number;
+  job: number;
+  role: string;
+  slug: string | null;
+  text: string;
+  options: string[];
+  askedMs: number;
+  answer: string | null;
+}
+
+/** One run of a workflow; also the payload of `flow://run`. */
+export interface FlowRun {
+  id: string;
+  flowId: string;
+  name: string;
+  project: string;
+  hash: string;
+  def: FlowDef;
+  state: "running" | "paused" | "waiting" | "done" | "stopped";
+  /** Why it ended or waits. */
+  reason: string;
+  startedMs: number;
+  endedMs: number | null;
+  endAtMs: number | null;
+  round: number;
+  emptyRounds: number;
+  roles: Record<string, FlowRoleRun>;
+  jobs: FlowJob[];
+  items: FlowItem[];
+  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number }>;
+  bus: FlowBusMsg[];
+  questions: FlowQuestion[];
+  /** Goes up with every visible change; older ones are dropped. */
+  seq: number;
+  git: boolean;
+}
+
+/** A session has put a workflow together: payload of `flow://draft`. */
+export interface FlowDraftEvent {
+  project: string;
+  id: string;
+  name: string;
+  author: string | null;
+}
+
+export const FLOW_RUN_EVENT = "flow://run";
+export const FLOW_DRAFT_EVENT = "flow://draft";
+
 // ── Desk 2.0: Bots & Automations (apps/desktop/src-tauri/src/automations.rs) ─
 
 export type BotPermissionMode = "read" | "ask" | "yolo";

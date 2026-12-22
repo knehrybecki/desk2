@@ -1,10 +1,12 @@
 import { nativeEn } from "./native";
 import { chatUiEn } from "./chatUi";
 import { routingEn } from "./routing";
+import { flowEn } from "./flow";
 // English versions of tpl.pl.ts.
 export const tplEn = {
   "manager.title": "Manager mode",
   ...routingEn,
+  ...flowEn,
   "native.voiceSample": "This is a Desk voice sample.",
   "native.layout": "Layout preview",
   "native.conversationStart": "Where shall we start?",

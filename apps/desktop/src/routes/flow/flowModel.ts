@@ -1,0 +1,306 @@
+import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRun } from "@desk2/protocol";
+
+export type Tr = (text: string) => string;
+
+// ── The diagram ──────────────────────────────────────────────────────────────
+
+/** Size of a session's card on the diagram. */
+export const CARD = { w: 196, h: 96 };
+/** Space between two columns: on the Workflow screen, and in the narrower card of a conversation. */
+export const GAP = { screen: 150, card: 72 };
+const ROW = 32;
+const EDGE = 24;
+/** Distance between two lines that run beside each other. */
+const LANE = 30;
+
+export interface FlowNodeBox {
+  id: string;
+  x: number;
+  y: number;
+  /** Its number, in the order the work goes. */
+  no: number;
+}
+export interface FlowEdge {
+  key: string;
+  d: string;
+  back: boolean;
+  label: string;
+  /** Middle of the label and the room it has. */
+  lx: number;
+  ly: number;
+  lw: number;
+  from: string;
+  to: string;
+  /** Where the line starts and ends; `turn` says which way the end points. */
+  start: [number, number];
+  end: [number, number];
+  turn: "right" | "up";
+}
+
+export const linkKey = (l: Pick<FlowLink, "from" | "to" | "on">): string => `${l.from}>${l.to}>${l.on}`;
+
+/** Links that lead back: to a starting session (the next round) or to one the work has already been to. */
+function backLinks(def: FlowDef): Set<string> {
+  /** Steps from `from` to every session the work can reach. */
+  const steps = (from: string[]) => {
+    const far = new Map(from.map((id) => [id, 0]));
+    for (const id of far.keys()) for (const l of def.links) if (l.from === id && !far.has(l.to)) far.set(l.to, far.get(id)! + 1);
+    return far;
+  };
+  const far = steps(def.start);
+  const reach = new Map(def.roles.map((r) => [r.id, steps([r.id])]));
+  // In a circle the link that does not lead further from the start is the one that goes back.
+  const isBack = (l: FlowLink) => def.start.includes(l.to) || (reach.get(l.to)?.has(l.from) && (far.get(l.to) ?? 0) <= (far.get(l.from) ?? 0));
+  return new Set(def.links.filter(isBack).map(linkKey));
+}
+
+/** Sessions by column: how far each is from the start, by the longest way without going back. */
+function columnsOf(def: FlowDef, ahead: FlowLink[]): string[][] {
+  const memo = new Map<string, number>();
+  const far = (id: string): number => {
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    const n = Math.max(0, ...ahead.filter((l) => l.to === id).map((l) => far(l.from) + 1));
+    memo.set(id, n);
+    return n;
+  };
+  const cols: string[][] = [];
+  for (const r of def.roles) (cols[far(r.id)] ??= []).push(r.id);
+  const row = new Map<string, number>();
+  for (const [i, col] of cols.entries()) {
+    // Next to the sessions the work comes from, so that fewer lines cross.
+    const near = (id: string) => {
+      const from = ahead.filter((l) => l.to === id).map((l) => row.get(l.from) ?? 0);
+      return from.length ? from.reduce((a, b) => a + b, 0) / from.length : 0;
+    };
+    if (i > 0) col.sort((a, b) => near(a) - near(b));
+    col.forEach((id, n) => row.set(id, n - (col.length - 1) / 2));
+  }
+  return cols;
+}
+
+/** A line along straight stretches with round corners. */
+function bent(points: [number, number][], r = 16): string {
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const [[ax, ay], [x, y], [bx, by]] = [points[i - 1], points[i], points[i + 1]];
+    const cut = (px: number, py: number) => {
+      const len = Math.hypot(px - x, py - y) || 1;
+      const k = Math.min(r, len / 2) / len;
+      return `${+(x + (px - x) * k).toFixed(1)} ${+(y + (py - y) * k).toFixed(1)}`;
+    };
+    d += ` L ${cut(ax, ay)} Q ${x} ${y} ${cut(bx, by)}`;
+  }
+  const [x, y] = points[points.length - 1];
+  return `${d} L ${x} ${y}`;
+}
+
+const nameOf = (l: FlowLink) => l.label || (l.on === "ok" ? "" : l.on.replaceAll("-", " "));
+
+/** Where everything goes: columns from left to right, links that skip a column above, links back below. */
+export function layout(def: FlowDef, gap: number = GAP.screen): { nodes: FlowNodeBox[]; edges: FlowEdge[]; w: number; h: number } {
+  const back = backLinks(def);
+  const ahead = def.links.filter((l) => !back.has(linkKey(l)));
+  const cols = columnsOf(def, ahead);
+  const colOf = new Map(cols.flatMap((ids, c) => ids.map((id) => [id, c] as const)));
+  const isLast = (id: string) => cols[colOf.get(id)!].at(-1) === id;
+  const col = (id: string) => colOf.get(id)!;
+  const known = def.links.filter((l) => colOf.has(l.from) && colOf.has(l.to));
+
+  const under = known.filter((l) => back.has(linkKey(l)));
+  const over = known.filter((l) => !back.has(linkKey(l)) && col(l.to) - col(l.from) > 1);
+  // A line back into the first column may have to come in from its left side.
+  const left = EDGE + (under.some((l) => col(l.to) === 0 && !isLast(l.to)) ? 28 : 0);
+  const x = (c: number) => left + c * (CARD.w + gap);
+  const tallest = Math.max(1, ...cols.map((ids) => ids.length));
+  const high = tallest * CARD.h + (tallest - 1) * ROW;
+
+  /** Shorter lines run closer to the cards, so nothing crosses that does not have to. */
+  const lanes = (links: FlowLink[]) => {
+    const placed: { a: number; b: number; lane: number }[] = [];
+    const out = new Map<string, number>();
+    const span = (l: FlowLink) => Math.abs(col(l.to) - col(l.from));
+    for (const l of [...links].sort((p, q) => span(p) - span(q))) {
+      const [a, b] = [col(l.from), col(l.to)].sort((p, q) => p - q);
+      const lane = 1 + Math.max(-1, ...placed.filter((p) => p.a <= b && a <= p.b).map((p) => p.lane));
+      placed.push({ a, b, lane });
+      out.set(linkKey(l), lane);
+    }
+    return out;
+  };
+  const [below, above] = [lanes(under), lanes(over)];
+  const count = (m: Map<string, number>) => (m.size ? Math.max(...m.values()) + 1 : 0);
+  const top = EDGE + count(above) * LANE;
+
+  const no = new Map([...cols.flat()].map((id, i) => [id, i + 1]));
+  const nodes = cols.flatMap((ids, c) => {
+    const y0 = top + (high - (ids.length * CARD.h + (ids.length - 1) * ROW)) / 2;
+    return ids.map((id, i) => ({ id, x: x(c), y: y0 + i * (CARD.h + ROW), no: no.get(id)! }));
+  });
+  const box = new Map(nodes.map((n) => [n.id, n]));
+
+  /** Places on the lower edge of a card: lines out on the left, lines in on the right, the shortest outermost. */
+  const port = (id: string, key: string, out: boolean) => {
+    const outs = under.filter((l) => l.from === id).sort((p, q) => below.get(linkKey(p))! - below.get(linkKey(q))!);
+    const ins = under.filter((l) => l.to === id).sort((p, q) => below.get(linkKey(q))! - below.get(linkKey(p))!);
+    const all = [...outs.map((l) => `out ${linkKey(l)}`), ...ins.map((l) => `in ${linkKey(l)}`)];
+    return Math.round(box.get(id)!.x + (CARD.w * (all.indexOf(`${out ? "out" : "in"} ${key}`) + 1)) / (all.length + 1));
+  };
+
+  const labels: { x: number; y: number; w: number }[] = [];
+  const width = (text: string, room: number) => Math.min(room, text.length * 6.2 + 20);
+  const free = (lx: number, ly: number, w: number) => labels.every((p) => Math.abs(p.y - ly) >= 24 || Math.abs(p.x - lx) >= (p.w + w) / 2 + 4);
+
+  const edges = known.map((l): FlowEdge => {
+    const key = linkKey(l);
+    const [a, b] = [box.get(l.from)!, box.get(l.to)!];
+    const base = { key, label: nameOf(l), from: l.from, to: l.to };
+    const isBack = back.has(key);
+    if (isBack || above.has(key)) {
+      const lane = (isBack ? below : above).get(key)!;
+      const y = isBack ? top + high + LANE * (lane + 1) : top - LANE * (lane + 0.5);
+      const down = isBack && isLast(l.from);
+      const up = isBack && isLast(l.to);
+      const nudge = 12 + (lane % 4) * 7;
+      const ax = down ? port(l.from, key, true) : a.x + CARD.w + nudge;
+      const bx = up ? port(l.to, key, false) : b.x - nudge;
+      const begin: [number, number][] = down ? [[ax, a.y + CARD.h]] : [[a.x + CARD.w, a.y + CARD.h * (isBack ? 0.7 : 0.3)], [ax, a.y + CARD.h * (isBack ? 0.7 : 0.3)]];
+      const finish: [number, number][] = up ? [[bx, b.y + CARD.h + 2]] : [[bx, b.y + CARD.h * (isBack ? 0.7 : 0.3)], [b.x - 2, b.y + CARD.h * (isBack ? 0.7 : 0.3)]];
+      const d = bent([...begin, [ax, y], [bx, y], ...finish]);
+      return { ...base, d, back: isBack, lx: (ax + bx) / 2, ly: y, lw: Math.max(90, Math.abs(ax - bx) - 44), start: begin[0], end: finish.at(-1)!, turn: up ? "up" : "right" };
+    }
+    // Two results that lead to the same session run beside each other.
+    const twins = known.filter((x) => x.from === l.from && x.to === l.to);
+    const shift = (twins.indexOf(l) - (twins.length - 1) / 2) * 26;
+    const [x1, y1, x2, y2] = [a.x + CARD.w, a.y + CARD.h / 2 + shift, b.x, b.y + CARD.h / 2 + shift];
+    const mid = (x1 + x2) / 2;
+    const lw = gap - 26;
+    const w = width(base.label, lw);
+    const point = (t: number): [number, number] => {
+      const [p, q] = [1 - t, t];
+      return [p ** 3 * x1 + 3 * p * p * q * mid + 3 * p * q * q * mid + q ** 3 * x2, p ** 3 * y1 + 3 * p * p * q * y1 + 3 * p * q * q * y2 + q ** 3 * y2];
+    };
+    const spots = [0.5, 0.38, 0.62, 0.3, 0.7, 0.24, 0.76].map(point);
+    const [lx, ly] = spots.find(([px, py]) => free(px, py, w)) ?? spots[0];
+    if (base.label) labels.push({ x: lx, y: ly, w });
+    return { ...base, d: `M ${x1} ${y1} C ${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`, back: false, lx, ly, lw, start: [x1, y1], end: [x2, y2], turn: "right" };
+  });
+
+  return { nodes, edges, w: x(Math.max(0, cols.length - 1)) + CARD.w + EDGE, h: top + high + count(below) * LANE + EDGE };
+}
+
+// ── The rules ────────────────────────────────────────────────────────────────
+
+const fill = (text: string, n: string | number) => text.replace("{n}", String(n));
+const clockText = (at: string) => at.replace(/^0(?=\d)/, "");
+
+/** What Desk will do with this workflow, in the owner's words. */
+export function rules(def: FlowDef, tr: Tr): { key: "konto" | "koniec" | "utknie" | "main"; label: string; text: string }[] {
+  const { at, hours, rounds, emptyRounds } = def.end;
+  const ends = [
+    at && fill(tr("o {n}"), clockText(at)),
+    hours && fill(hours === 1 ? tr("po {n} godzinie") : Number.isInteger(hours) ? tr("po {n} godzinach") : tr("po {n} godziny"), String(hours).replace(".", tr(","))),
+    rounds && fill(rounds === 1 ? tr("po {n} rundzie") : tr("po {n} rundach"), rounds),
+    emptyRounds && fill(emptyRounds === 1 ? tr("po {n} rundzie bez nowych spraw") : tr("po {n} rundach bez nowych spraw"), emptyRounds),
+  ].filter(Boolean);
+  const end = ends.join(tr(" albo ")) || tr("gdy wszystkie kroki będą zrobione");
+  const stuck = {
+    odloz: tr("Odkłada sprawę dla Ciebie i bierze następną"),
+    zapytaj: tr("Wysyła Ci powiadomienie i bierze następną sprawę"),
+    zdecyduj: tr("Raz decyduje sama, potem odkłada sprawę dla Ciebie"),
+  }[def.stuck];
+  return [
+    { key: "konto", label: tr("Limit konta"), text: tr("Desk jeszcze go nie zmienia. Sprawa bez limitu czeka na Ciebie") },
+    { key: "koniec", label: tr("Koniec"), text: end[0].toUpperCase() + end.slice(1) },
+    { key: "utknie", label: tr("Gdy sesja utknie"), text: stuck },
+    { key: "main", label: "Main", text: tr("Nic tam nie trafia bez Ciebie") },
+  ];
+}
+
+// ── A run ────────────────────────────────────────────────────────────────────
+
+export type Tone = "work" | "wait" | "idle" | "done";
+
+export const isOver = (run: FlowRun): boolean => run.state === "done" || run.state === "stopped";
+
+/** `text` is a Polish literal: pass it through `tr`. */
+export function roleStatus(run: FlowRun, role: string): { tone: Tone; text: string } {
+  const say = (text: string) => text;
+  const r = run.roles[role];
+  if (!r) return { tone: "idle", text: say("Bez pracy") };
+  if (isOver(run)) return r.done > 0 ? { tone: "done", text: say("Gotowe") } : { tone: "idle", text: say("Bez pracy") };
+  if (r.phase === "approval") return { tone: "wait", text: say("Pyta o zgodę") };
+  if (r.phase === "opening") return { tone: "work", text: say("Otwiera się") };
+  if (r.phase === "sending") return { tone: "work", text: say("Dostaje zadanie") };
+  if (r.phase === "working") return { tone: "work", text: say("Na żywo") };
+  if (run.jobs.some((j) => j.role === role && j.state === "queued")) return { tone: "idle", text: say("W kolejce") };
+  // A starting session is through with its part once it has handed the round in.
+  if (r.done > 0 && run.def.start.includes(role)) return { tone: "done", text: say("Gotowe") };
+  return { tone: "idle", text: say("Czeka") };
+}
+
+export const clock = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+export function runTitle(run: FlowRun, tr: Tr): string {
+  switch (run.state) {
+    case "running":
+      return run.round > 0 ? fill(tr("Na żywo, runda {n}"), run.round) : tr("Na żywo");
+    case "paused":
+      return tr("Wstrzymany");
+    case "waiting":
+      return tr("Czeka na Ciebie");
+    case "done":
+      return fill(tr("Skończony o {n}"), clock(run.endedMs ?? run.startedMs));
+    case "stopped":
+      return fill(tr("Zatrzymany o {n}"), clock(run.endedMs ?? run.startedMs));
+  }
+}
+
+/** Links the work now being done came by. */
+export function liveLinks(run: FlowRun): Set<string> {
+  if (run.state !== "running") return new Set();
+  return new Set(run.jobs.filter((j) => j.state === "active").flatMap((j) => j.from.map((h) => linkKey({ from: h.role, to: j.role, on: h.result }))));
+}
+
+export interface BusSide {
+  id: string;
+  name: string;
+  agent: string;
+}
+export interface BusRow {
+  seq: number;
+  at: number;
+  kind: FlowBusMsg["kind"];
+  /** `null`: the owner, or Desk itself in notes. */
+  from: BusSide | null;
+  to: BusSide | null;
+  text: string;
+  items: string[];
+  question: FlowQuestion | null;
+}
+
+export function busRows(run: FlowRun, filter: "all" | "handover" | "question"): BusRow[] {
+  const side = (id: string | null): BusSide | null => {
+    if (!id) return null;
+    const role = run.def.roles.find((r) => r.id === id);
+    return { id, name: role?.name ?? id, agent: role?.agent ?? "" };
+  };
+  const rows = run.bus
+    // An answer is shown under its question.
+    .filter((m) => m.kind !== "answer" && (filter === "all" || m.kind === filter))
+    .map((m) => ({ seq: m.seq, at: m.at, kind: m.kind, from: side(m.from), to: side(m.to), text: m.text, items: m.items, question: run.questions.find((q) => q.id === m.question) ?? null }));
+  if (filter !== "question") return rows;
+  const answered = (r: BusRow) => Number(r.question?.answer != null);
+  return rows.sort((a, b) => answered(a) - answered(b) || a.seq - b.seq);
+}
+
+export const openQuestions = (run: FlowRun): FlowQuestion[] => run.questions.filter((q) => q.answer == null);
+
+/** The cases of the current round, or of the last one that found anything. */
+export function roundItems(run: FlowRun): { round: number; items: FlowItem[] } {
+  const round = Math.max(0, ...run.items.map((i) => i.round));
+  return { round, items: run.items.filter((i) => i.round === round) };
+}

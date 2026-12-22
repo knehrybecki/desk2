@@ -70,7 +70,8 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
+import { flowFixture } from "./flowFixture";
 import type {
   ScreenActivity,
   ScreenCapture,
@@ -1858,6 +1859,33 @@ export const api = {
     isTauriRuntime() ? listen<WorkflowStatusEvent>(WORKFLOW_STATUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnStatus(cb),
   onWorkflowBus: (cb: (e: WorkflowBusEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<WorkflowBusEvent>(WORKFLOW_BUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnBus(cb),
+
+  // --- custom workflows (flow/) ---
+  flowList: async (): Promise<FlowView[]> => (isTauriRuntime() ? invoke<FlowView[]>("flow_list") : flowFixture.list()),
+  flowRuns: async (): Promise<FlowRun[]> => (isTauriRuntime() ? invoke<FlowRun[]>("flow_runs") : flowFixture.runs()),
+  /** Starts the version the owner saw (`hash`); resolves to the id of the run. */
+  flowRun: async (project: string, id: string, hash: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash }) : flowFixture.start(id)),
+  /** The run goes on with this version from the next step. */
+  flowApply: async (run: string, hash: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("flow_apply", { run, hash });
+  },
+  flowPause: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_pause", { run }) : flowFixture.pause(run)),
+  flowResume: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_resume", { run }) : flowFixture.resume(run)),
+  flowStop: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_stop", { run }) : flowFixture.stop(run)),
+  /** The owner's words to one session, or to all of them. */
+  flowSay: async (run: string, role: string | null, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_say", { run, role, text }) : flowFixture.say(run, role, text)),
+  flowAnswer: async (run: string, question: number, text: string): Promise<void> =>
+    isTauriRuntime() ? invoke("flow_answer", { run, question, text }) : flowFixture.answer(run, question, text),
+  /** The last lines of a session's terminal. */
+  flowPeek: async (run: string, role: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_peek", { run, role }) : flowFixture.peek(role)),
+  /** The session to change a workflow in; resolves to its slug. */
+  flowEdit: async (project: string, id: string): Promise<string> => {
+    if (!isTauriRuntime()) throw new Error("Zmiana workflow wymaga aplikacji desktopowej Desk.");
+    return invoke<string>("flow_edit", { project, id });
+  },
+  onFlowRun: (cb: (run: FlowRun) => void): Promise<() => void> => (isTauriRuntime() ? listen<FlowRun>(FLOW_RUN_EVENT, (ev) => cb(ev.payload)) : flowFixture.onRun(cb)),
+  onFlowDraft: (cb: (e: FlowDraftEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<FlowDraftEvent>(FLOW_DRAFT_EVENT, (ev) => cb(ev.payload)) : flowFixture.onDraft(cb),
 
   // --- automations (automations.rs) ---
   automationsChannels: async (): Promise<AutomationChannelsStatus> => isTauriRuntime()
