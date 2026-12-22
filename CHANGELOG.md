@@ -3,6 +3,16 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-alpha.5] - 2026-12-22
+
+### Added
+- Phone: scan the pairing QR code with the camera inside the app.
+
+### Fixed
+- Android: the app no longer closes itself when it connects to a computer.
+- Phone: the Desk logo on the icon, the start screen and in the header, in place of the template pictures.
+- iPhone: Desk is in Polish on a Polish phone.
+
 ## [2.0.0-alpha.4] - 2026-12-22
 
 ### Added
