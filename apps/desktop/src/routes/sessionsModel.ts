@@ -189,7 +189,9 @@ export function buildSesModel(input: SesInput): SesModel {
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
   const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
-    const st = i.states.find((x) => x.slug === s.slug);
+    const hook = i.states.find((x) => x.slug === s.slug);
+    // The hook writes seconds, `now` is in milliseconds.
+    const st = hook && { ...hook, ts: hook.ts * 1000 };
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
     const override = i.threadOverrides?.get(s.slug);
     const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);

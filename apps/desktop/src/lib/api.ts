@@ -568,11 +568,12 @@ const FALLBACK_SESSIONS: SessionInfo[] = [
   { slug: "shop-frontend-shell-1", path: `${FIX_ROOT}/shop-frontend`, agent: "shell", instance: 1 },
   { slug: "desk_2.0-claude-1", path: `${FIX_ROOT}/desk_2.0`, agent: "claude", instance: 1 },
 ];
+const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
 const FALLBACK_STATES = (): SessionState[] => [
-  { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: Date.now() - 192_000, message: null, sessionId: null },
-  { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: Date.now() - 134_000, message: null, sessionId: null },
-  { slug: "shop-frontend-shell-1", state: "working", event: "", ts: Date.now() - 278_000, message: null, sessionId: null },
-  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: Date.now() - 840_000, message: null, sessionId: null },
+  { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: secondsAgo(192), message: null, sessionId: null },
+  { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: secondsAgo(134), message: null, sessionId: null },
+  { slug: "shop-frontend-shell-1", state: "working", event: "", ts: secondsAgo(278), message: null, sessionId: null },
+  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: secondsAgo(840), message: null, sessionId: null },
 ];
 
 const FALLBACK_REMOTE: RemoteInfo = { running: true, nodeId: "7f3a1c21e0c21e", relayUrl: null, devices: FALLBACK_DEVICES };

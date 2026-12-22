@@ -30,7 +30,7 @@ describe("sessions model", () => {
   it("groups worktree sessions under their repository", () => {
     expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
     const m = buildSesModel({
-      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm-wt", "codex")], hidden: [], states: [state("a", "working", now - 90_000)],
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm-wt", "codex")], hidden: [], states: [state("a", "working", now / 1000 - 90)],
       branches: new Map([["/p/crm", "main"], ["/p/crm-wt", "wt/x"]]), layout, now,
     });
     const crm = m.projects.find((p) => p.path === "/p/crm")!;
@@ -39,6 +39,17 @@ describe("sessions model", () => {
     expect(crm.auto).toBe(true);
     expect(m.sessions.map((s) => [s.id, s.projId, s.status])).toEqual([["a", "/p/crm", "working"], ["b", "/p/crm", "idle"]]);
     expect(m.sessions[0].elapsed).toBe(90);
+  });
+
+  // The hook writes Unix seconds (`hooks.rs`), the clock of the app runs in milliseconds.
+  it("counts how long a session works and waits from the time its hook wrote", () => {
+    const now = Date.UTC(2026, 11, 22, 4, 0, 0);
+    const before = (minutes: number) => now / 1000 - minutes * 60;
+    const m = buildSesModel({
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm")], hidden: [], branches: new Map(), now,
+      states: [state("a", "working", before(5)), state("b", "idle", before(2))], layout: { ...layout, promptCacheTimer: true },
+    });
+    expect(m.sessions.map((s) => [s.elapsed, s.age, s.cacheCountdown])).toEqual([[300, "5 min", ""], [0, "2 min", "3:00"]]);
   });
 
   it("keeps a project with only closed tiles as empty and numbers repeated agents", () => {

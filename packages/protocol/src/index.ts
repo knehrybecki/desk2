@@ -207,6 +207,7 @@ export interface RestoredSession {
 
 export type HookState = "working" | "waiting" | "idle" | "exited";
 
+/** `ts` is Unix time in seconds, as the hooks write it. */
 export interface SessionState {
   slug: string;
   state: HookState;
