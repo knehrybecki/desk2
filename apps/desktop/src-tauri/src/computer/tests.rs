@@ -273,5 +273,12 @@ fn strict_schema_and_protected_targets() {
         assert!(native::protected_app(app));
     }
     assert!(!native::protected_app("com.apple.TextEdit"));
+    for app in ["com.1password.1password", "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.keychainaccess"] {
+        assert!(native::keeps_secrets(app) && native::protected_app(app), "{app}");
+    }
+    // The person asks about these, so they stay in the picture.
+    for app in ["local.desk2", "com.apple.Terminal", "com.apple.systempreferences"] {
+        assert!(!native::keeps_secrets(app), "{app}");
+    }
     assert_eq!(tool_definition()["name"], "computer_control");
 }

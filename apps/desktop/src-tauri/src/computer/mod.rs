@@ -9,7 +9,7 @@ use std::{
 };
 
 mod local_gesture;
-mod native;
+pub(crate) mod native;
 mod tauri_bridge;
 pub(crate) use local_gesture::{GestureKind, LIVE_EVENT_TAG, physical_input};
 use local_gesture::{LocalGesture, LocalIntent};

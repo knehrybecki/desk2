@@ -177,7 +177,8 @@ mod mac {
     }
 
     /// A picture without the windows in `hidden` (Desk's bar and drawings).
-    /// `whole`: all of the display, even a very wide one.
+    /// `whole`: all of the display, even a very wide one, so also what lies beside the
+    /// window in front. That is why password managers are left out of it.
     pub fn capture_with_fence<C>(
         support: &Path,
         hidden: &[u32],
@@ -196,6 +197,8 @@ mod mac {
         run_capture_with_fence(support, &check_unlocked, |path| {
             for _ in 0..TRIES {
                 check_unlocked()?;
+                let secret = if whole { desktop::secret_windows()? } else { Vec::new() };
+                let hidden = [hidden, &secret].concat();
                 let front = desktop::front();
                 let window = front.as_ref().and_then(|front| front.window.as_ref());
                 let displays = desktop::displays();
@@ -204,14 +207,26 @@ mod mac {
                     pick(window.map(|window| window.bounds), &bounds).ok_or_else(denied)?;
                 let display: &Display = &displays[index];
                 let size = frame::picture_size(area, display.pixels_per_point, edge);
-                let png = match picture::take(display, area, size, hidden) {
+                let png = match picture::take(display, area, size, &hidden) {
                     Some(png) => {
                         fs::write(path, &png).map_err(|e| e.to_string())?;
                         png
                     }
+                    // This way nothing can be left out.
+                    None if !secret.is_empty() => {
+                        return Err(tr!(
+                            "Na ekranie jest menedżer haseł, więc Desk nie robi zdjęcia.",
+                            "A password manager is on the screen, so Desk takes no picture."
+                        )
+                        .into());
+                    }
                     None => with_system_tool(path, area, edge)?,
                 };
                 let now = desktop::front().and_then(|front| front.window);
+                // One may have been opened meanwhile.
+                if whole && desktop::secret_windows()?.iter().any(|id| !secret.contains(id)) {
+                    continue;
+                }
                 if window.map(|window| window.number) != now.map(|window| window.number) {
                     continue;
                 }
@@ -227,7 +242,9 @@ mod mac {
                     screen_height: area.h,
                     png_base64: base64::engine::general_purpose::STANDARD.encode(&png),
                     target_app: front.as_ref().map(|front| front.app.clone()),
-                    target_window: window.map(|window| window.title.clone()),
+                    target_window: window
+                        .filter(|window| !secret.iter().any(|id| i64::from(*id) == window.number))
+                        .map(|window| window.title.clone()),
                     target_id: window.map(|window| window.number),
                 });
             }

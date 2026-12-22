@@ -16,7 +16,7 @@ use core_graphics::{
     window::{copy_window_info, kCGNullWindowID, kCGWindowListOptionOnScreenOnly},
 };
 use objc2::{MainThreadMarker, rc::autoreleasepool};
-use objc2_app_kit::{NSWindow, NSWorkspace};
+use objc2_app_kit::{NSRunningApplication, NSWindow, NSWorkspace};
 use objc2_foundation::NSPoint;
 use std::ffi::c_void;
 
@@ -91,6 +91,24 @@ pub(super) fn windows() -> Result<Vec<ScreenWindow>, String> {
         });
     }
     Ok(windows)
+}
+
+/// The windows of password managers and of the keychain.
+pub(super) fn secret_windows() -> Result<Vec<u32>, String> {
+    let mut known = std::collections::HashMap::new();
+    Ok(windows()?
+        .iter()
+        .filter(|window| {
+            *known.entry(window.pid).or_insert_with(|| {
+                autoreleasepool(|_| {
+                    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(window.pid)?;
+                    app.bundleIdentifier().map(|id| crate::computer::native::keeps_secrets(&id.to_string()))
+                })
+                .unwrap_or(false)
+            })
+        })
+        .filter_map(|window| u32::try_from(window.number).ok())
+        .collect())
 }
 
 /// The application in front and the window the person works in. The floating

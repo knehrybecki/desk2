@@ -2,27 +2,23 @@
 //! AX-first target binding follows the MIT reference documented in THIRD_PARTY_NOTICES.
 use super::*;
 
+/// Shows passwords: Claude does not get to see its windows either.
+pub fn keeps_secrets(app: &str) -> bool {
+    let id = app.to_ascii_lowercase();
+    ["com.apple.securityagent", "com.apple.keychainaccess", "com.apple.passwords"].contains(&id.as_str())
+        || ["1password", "bitwarden", "keepass", "lastpass", "dashlane"].iter().any(|s| id.contains(s))
+}
+
 pub fn protected_app(app: &str) -> bool {
     let id = app.to_ascii_lowercase();
-    [
+    keeps_secrets(&id) || [
         "com.apple.systempreferences",
-        "com.apple.securityagent",
         "com.apple.loginwindow",
-        "com.apple.keychainaccess",
         "com.apple.terminal",
         "com.googlecode.iterm2",
     ]
     .contains(&id.as_str())
-        || [
-            "1password",
-            "bitwarden",
-            "keepass",
-            "lastpass",
-            "dashlane",
-            "desk",
-        ]
-        .iter()
-        .any(|s| id.contains(s))
+        || id.contains("desk")
 }
 
 #[cfg(target_os = "macos")]
