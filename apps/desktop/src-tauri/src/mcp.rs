@@ -121,8 +121,9 @@ pub const WRITE_TOOLS: &[&str] = &[
 /// Looking is not control, so nobody is asked and paused control does not matter.
 pub const LOOK_TOOL: &str = "look_at_screen";
 
+/// Claude only: the key of a Gemini conversation lies in a settings file that its other sessions read too.
 fn is_live_voice(session: &ActiveSession) -> bool {
-    session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
+    session.agent == "claude" && session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
 }
 
 /// Agents that receive automatic per-session MCP registration.
@@ -2225,7 +2226,14 @@ impl McpEngine {
                 return Err("Only the live conversation sees the screen".into());
             }
             self.increment_read_count(&session.agent);
-            return self.host.look_at_screen();
+            let seen = self.host.look_at_screen();
+            // What was in front, never the picture.
+            let note = match &seen {
+                Ok(v) => format!("{} · {}", v["app"].as_str().unwrap_or("-"), v["window"].as_str().unwrap_or("-")),
+                Err(e) => e.clone(),
+            };
+            self.log_action(session, tool, args, ActionDecision::Approved, Some("voice-live".into()), seen.is_ok(), &note);
+            return seen;
         }
 
         if tool == "computer_control" {
@@ -4475,14 +4483,15 @@ mod tests {
         let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
         let cwd = tmp.path().display().to_string();
         let mut leases = Vec::new();
-        let mut ask = |id: &str, method: &str, params: Value| {
-            let (reg, lease) = engine.register_chat_session(id, "claude", &cwd, &home, &[], crate::chat::Permission::Ask).unwrap().unwrap();
+        let mut ask_as = |agent: &str, id: &str, method: &str, params: Value| {
+            let (reg, lease) = engine.register_chat_session(id, agent, &cwd, &home, &[], crate::chat::Permission::Ask).unwrap().unwrap();
             leases.push(lease);
             let token = reg.env.iter().find(|(k, _)| k == "DESK_MCP_TOKEN").unwrap().1.clone();
             let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
             let (_, answer) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), &body);
             serde_json::from_str::<Value>(&answer).unwrap()
         };
+        let mut ask = |id: &str, method: &str, params: Value| ask_as("claude", id, method, params);
         let listed = |tools: Value| tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == LOOK_TOOL);
         let look = json!({ "name": LOOK_TOOL, "arguments": {} });
 
@@ -4493,7 +4502,8 @@ mod tests {
         assert_eq!(seen["result"]["content"][1], json!({"type":"image","mimeType":"image/png","data":"cG5n"}));
 
         assert!(!listed(ask("loose-1", "tools/list", json!({}))));
-        assert_eq!(ask("loose-2", "tools/call", look)["result"]["isError"], true);
+        assert_eq!(ask("loose-2", "tools/call", look.clone())["result"]["isError"], true);
+        assert_eq!(ask_as("codex", "voice-live-codex-1", "tools/call", look)["result"]["isError"], true);
         server.abort();
     }
 
