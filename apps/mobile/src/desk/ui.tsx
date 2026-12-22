@@ -282,7 +282,29 @@ export function Empty({ text }: { text: string }) {
   return <T muted style={{ padding: 24, textAlign: 'center' }}>{text}</T>;
 }
 
-export function Sheet({ title, onClose, closeLabel, children }: { title: string; onClose: () => void; closeLabel: string; children: ReactNode }) {
+/** One of a few values shown side by side. The chosen one is light. */
+export function Choice({ label, say, on, onPress, left, tight, style }: {
+  label: string;
+  /** Several in one row: smaller letters, which shrink before they are cut. */
+  tight?: boolean;
+  /** The whole name, when `label` is a short one. */
+  say?: string; on: boolean; onPress: () => void; left?: ReactNode; style?: StyleProp<ViewStyle>;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="radio" accessibilityLabel={say ?? label} accessibilityState={{ checked: on }} onPress={onPress}
+      style={({ pressed }) => [s.choice, { backgroundColor: on ? C.brand : C.button, opacity: pressed ? 0.7 : 1 }, style]}
+    >
+      {left}
+      <T one adjustsFontSizeToFit={tight} minimumFontScale={0.8} color={on ? C.ink : C.text} style={{ fontSize: tight ? 13 : 15, ...MEDIUM }}>{label}</T>
+    </Pressable>
+  );
+}
+
+/** `action` stands next to the title; `footer` stays under what scrolls. */
+export function Sheet({ title, onClose, closeLabel, action, footer, children }: {
+  title: string; onClose: () => void; closeLabel: string; action?: ReactNode; footer?: ReactNode; children: ReactNode;
+}) {
   const insets = useSafeAreaInsets();
   return (
     <Modal transparent animationType="slide" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
@@ -290,8 +312,12 @@ export function Sheet({ title, onClose, closeLabel, children }: { title: string;
         <Pressable accessibilityRole="button" accessibilityLabel={closeLabel} onPress={onClose} style={s.shade} />
         <View accessibilityViewIsModal style={[s.sheet, { paddingLeft: insets.left, paddingRight: insets.right }]}>
           <View style={s.grab} />
-          <T accessibilityRole="header" look="h2" one style={{ paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10 }}>{title}</T>
-          <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 + insets.bottom }}>{children}</ScrollView>
+          <View style={s.sheetTop}>
+            <T accessibilityRole="header" look="h2" one style={{ flex: 1, paddingTop: 4, paddingBottom: 10 }}>{title}</T>
+            {action}
+          </View>
+          <ScrollView style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: footer ? 12 : 20 + insets.bottom }}>{children}</ScrollView>
+          {footer ? <View style={[s.sheetEnd, { paddingBottom: 16 + insets.bottom }]}>{footer}</View> : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -313,5 +339,8 @@ const s = StyleSheet.create({
   top: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8 },
   shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
   sheet: { maxHeight: '88%', marginTop: -28, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: C.card, paddingTop: 10 },
+  sheetTop: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20 },
+  sheetEnd: { borderTopWidth: 1, borderTopColor: C.line, paddingHorizontal: 16, paddingTop: 12, gap: 10 },
+  choice: { minHeight: 44, borderRadius: 14, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.off, alignSelf: 'center', marginBottom: 10 },
 });

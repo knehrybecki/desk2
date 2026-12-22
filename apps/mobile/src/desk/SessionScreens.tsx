@@ -250,37 +250,41 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
   );
 }
 
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, model, permission, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend }: {
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, agent, model, effort, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend }: {
   w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: string[]; onRemoveFile: (index: number) => void;
   /** Missing where a conversation takes no files or has no model to choose. */
   onAdd?: () => void; onModel?: () => void;
-  model: string; permission: string; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
+  agent: string; model: string; effort: string; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
   sending: boolean;
   /** The agent works: with nothing written the button stops it. */
   busy: boolean; onStop: () => void; onSend: () => void;
 }) {
-  const [writing, setWriting] = useState(false);
   const full = !!draft || files.length > 0;
-  const open = writing || full || dictating;
   return (
     <View style={[s.composer, { gap: 8 }]}>
-      {open && (files.length || onModel) ? (
+      {files.length || onModel ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
           {files.map((name, i) => (
             <Pressable key={`${name}${i}`} accessibilityRole="button" accessibilityLabel={w.removeFile(name)} onPress={() => onRemoveFile(i)} style={s.chip}>
               <T look="sm" one style={{ maxWidth: 180 }}>{name}</T><Icon d={ICON.close} size={14} width={2} color={C.muted} />
             </Pressable>
           ))}
-          {onModel ? <Pressable accessibilityRole="button" onPress={onModel} style={[s.chip, { flexShrink: 1 }]}><T look="sm" one>{model || w.modelUnknown}</T></Pressable> : null}
-          {permission && onModel ? <Pressable accessibilityRole="button" onPress={onModel} style={s.chip}><T look="sm" one>{permission}</T></Pressable> : null}
+          {onModel ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={[w.model, model, effort].filter(Boolean).join(', ')} hitSlop={4} onPress={onModel} style={({ pressed }) => [s.chip, { flexShrink: 1, opacity: pressed ? 0.7 : 1 }]}>
+              {agent ? <AgentIcon agent={agent} /> : null}
+              <T look="sm" one style={{ flexShrink: 1 }}>{model || w.modelUnknown}</T>
+              {effort ? <T look="sm" one muted>{effort}</T> : null}
+              <Icon d={ICON.down} size={14} width={2} color={C.muted} />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       <View style={s.write}>
         <View style={[s.pill, s.write, { flex: 1, gap: 4 }]}>
           {onAdd ? <Round plain d={ICON.plus} label={w.addFile} onPress={onAdd} /> : null}
           <TextInput
-            autoCorrect multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft} onFocus={() => setWriting(true)}
-            onBlur={() => setWriting(false)} accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.muted} style={s.input}
+            autoCorrect multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
+            accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.muted} style={s.input}
           />
           <Round plain d={dictating ? ICON.stop : ICON.mic} width={1.8} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
         </View>

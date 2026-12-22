@@ -1,4 +1,4 @@
-import type { BotTrigger, PhoneInput, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
+import type { BotTrigger, PhoneInput, PhoneModels, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
 
@@ -174,9 +174,26 @@ export function allFiles(turns: PhoneTurn[]): PhoneTurn['files'] {
 /** `claude-opus-5-6` as "Opus 5.6"; anything else as it is. */
 export function modelName(model: string | null): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[.*\])?$/.exec(model ?? '');
-  if (!m) return (model ?? '').replace(/^gpt-/, 'GPT-');
-  return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
+  if (!m) return big((model ?? '').replace(/^gpt-/, 'GPT-'));
+  return `${big(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ''}`;
 }
+
+export const big = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
+
+/** What Claude in a terminal can change to: it takes `/model` with a short name, and `/effort`. Other agents: nothing. */
+export function terminalModels(agent: string, model: string, effort: string, unknown: string): PhoneModels {
+  if (agent !== 'claude') return { agent, model, effort: '', agents: [] };
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const short = ['opus', 'sonnet', 'haiku'];
+  const on = short.find((id) => model.toLowerCase().includes(id));
+  const models = short.map((id) => ({ id, name: id === on ? modelName(model) : big(id), efforts }));
+  // Another model, or not known yet: before the first answer there is no record of it.
+  if (!on) models.unshift({ id: model || 'default', name: modelName(model) || unknown, efforts });
+  return { agent, model: on ?? (model || 'default'), effort, agents: [{ id: agent, name: 'Claude', models }] };
+}
+
+/** The effort that goes with a model: the one of now, if that model has it. */
+export const effortFor = (efforts: string[], now: string) => (efforts.includes(now) ? now : efforts.includes('high') ? 'high' : efforts.at(-1) ?? '');
 
 const COMBO: Record<string, string> = { Escape: 'escape', Tab: 'tab', Command: 'cmd', Option: 'alt', Control: 'ctrl', Shift: 'shift' };
 

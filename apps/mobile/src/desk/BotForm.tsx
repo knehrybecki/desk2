@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, Vie
 import type { BotTrigger, PhoneAction, PhoneBotChoices, PhoneBotForm } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { BotFace } from './BotFace';
-import { readCron, whenText, writeCron } from './logic';
+import { big, readCron, whenText, writeCron } from './logic';
 import { ListSheet, type Item } from './Sheets';
 import { Button, C, Card, Icon, IconButton, ICON, Page, Row, Sheet, T, Top } from './ui';
 import type { Words } from './words';
@@ -19,7 +19,6 @@ export const NEW_BOT: PhoneBotForm = {
 /** The computer sends the fields of a trigger in its own order. */
 const sorted = (v: unknown) => JSON.stringify(v && typeof v === 'object' ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)) : v);
 const same = (a: unknown, b: unknown) => sorted(a) === sorted(b);
-const big = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 /** When a bot works. Triggers with a branch, a path or a pattern get the ones that the form on the computer starts with. */
 const WHENS: BotTrigger[] = [

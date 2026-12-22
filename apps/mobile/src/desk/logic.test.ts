@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blocks, spans } from './blocks';
 import {
-  NO_LAYERS, ago, allFiles, branchName, changes, combo, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, toBase64, twoFingers, typed,
+  NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
   whenText, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
@@ -51,6 +51,14 @@ describe('lists', () => {
     expect([at(0), at(5), at(180), at(20 * 60), at(5 * 24 * 60)]).toEqual(['teraz', '5 min', '3 h', 'wczoraj', '17 gru']);
     expect([400, 14_000, 134_000, 3_600_000, 4_000_000].map((ms) => lasted(ms, w))).toEqual(['1 s', '14 s', '2 min 14 s', '1 h', '1 h 6 min']);
     expect(['claude-opus-5-6', 'claude-haiku-4-5-20261001', 'claude-fable-5[1m]', 'gpt-6.3-astra', null].map(modelName)).toEqual(['Opus 5.6', 'Haiku 4.5', 'Fable 5', 'GPT-6.3-astra', '']);
+  });
+  it('offers what a terminal can change to, with the current model by its full name', () => {
+    const names = (agent: string, model: string) => { const m = terminalModels(agent, model, 'high', 'Domyślny'); return [m.model, ...(m.agents[0]?.models.map((x) => x.name) ?? [])]; };
+    expect(names('claude', 'claude-opus-5-6')).toEqual(['opus', 'Opus 5.6', 'Sonnet', 'Haiku']);
+    expect(names('claude', 'claude-fable-5[1m]')).toEqual(['claude-fable-5[1m]', 'Fable 5', 'Opus', 'Sonnet', 'Haiku']);
+    expect(names('claude', '')).toEqual(['default', 'Domyślny', 'Opus', 'Sonnet', 'Haiku']);
+    expect(names('codex', 'gpt-6.3-astra')).toEqual(['gpt-6.3-astra']);
+    expect([effortFor(['low', 'high'], 'low'), effortFor(['low', 'high'], 'max'), effortFor(['low', 'medium'], 'max'), effortFor([], 'max')]).toEqual(['low', 'high', 'medium', '']);
   });
   it('counts a file once and joins its changes', () => {
     const files = [{ path: '/a/x.ts', added: 1, removed: 2, lines: ['+a'] }, { path: '/a/y.ts', added: 1, removed: 0, lines: [] }, { path: '/a/x.ts', added: 3, removed: 0, lines: ['+b'] }];

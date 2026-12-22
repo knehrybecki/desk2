@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import type { PhoneAction, PhoneBot, PhoneChoices, PhoneModels } from '@desk2/protocol';
 import { FONTS } from '../theme';
-import { branchName } from './logic';
+import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
 import { botLine, botWorks } from './ListScreens';
-import { Button, C, Card, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
+import { Button, C, Card, Choice, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
@@ -37,74 +37,104 @@ export function ListSheet({ w, title, items, note, search, onClose }: {
   );
 }
 
-export function ModelSheet({ w, agent, model, permission, onModel, onClose }: {
-  w: Words; agent: string; model: string; permission: string; onModel: (id: string) => void; onClose: () => void;
-}) {
-  const claude = agent === 'claude';
-  return (
-    <Sheet title={w.model} closeLabel={w.close} onClose={onClose}>
-      {claude ? Object.entries(w.models).map(([id, note]) => {
-        const on = model.toLowerCase().includes(id);
-        return (
-          <Row
-            key={id} min={54} title={on ? model : id[0].toUpperCase() + id.slice(1)} note={note} onPress={() => onModel(id)}
-            right={on ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
-          />
-        );
-      }) : <Row min={54} title={model || w.modelUnknown} note={w.modelOther} />}
-      {permission ? <Row min={54} title={w.permissionLong[permission] ?? permission} note={w.permissionNote} /> : null}
-    </Sheet>
-  );
-}
-
-/** Agents, then the models of one, then how hard the current model thinks. */
-export function PickModelSheet({ w, load, explain, onPick, onClose }: {
-  w: Words; load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
-  onPick: (choice: { agent: string; model: string; effort: string; name: string }) => void; onClose: () => void;
+/** The agent, its model and how hard it thinks, in one place. A tap works at once and the sheet stays open. */
+export function ModelSheet({ w, hint, permission, load, apply, explain, onClose }: {
+  w: Words; hint: string; permission: string; load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
+  /** `before`: what works now. Resolves to what to tell the user. */
+  apply: (next: PhoneModels, before: PhoneModels) => Promise<string>; onClose: () => void;
 }) {
   const [data, setData] = useState<PhoneModels | null>(null);
   const [error, setError] = useState('');
+  /** The agent whose models are shown, when it is not the one of the conversation. */
   const [open, setOpen] = useState<string | null>(null);
-  const start = useRef(load);
+  const [query, setQuery] = useState('');
+  const [note, setNote] = useState({ text: '', wrong: false });
+  const read = useRef(load);
+  read.current = load;
+  const works = useRef<PhoneModels | null>(null);
+  const taps = useRef(0);
+  const line = useRef(Promise.resolve());
   useEffect(() => {
     let alive = true;
-    start.current().then((d) => { if (alive) setData(d); }).catch((e) => { if (alive) setError(explain(e)); });
+    read.current().then((d) => { if (alive) { works.current = d; setData(d); } }).catch((e) => { if (alive) setError(explain(e)); });
     return () => { alive = false; };
   }, [explain]);
-  if (!data) return <Sheet title={w.withWhom} closeLabel={w.close} onClose={onClose}><Empty text={error || w.loading} /></Sheet>;
-  const agent = data.agents.find((a) => a.id === open);
-  if (agent) {
-    return (
-      <ListSheet
-        key={agent.id} w={w} title={agent.name} search onClose={() => setOpen(null)}
-        items={agent.models.map((m) => ({
-          name: m.name, on: agent.id === data.agent && m.id === data.model,
-          run: () => onPick({ agent: agent.id, model: m.id, effort: m.efforts.includes(data.effort) ? data.effort : '', name: `${agent.name}, ${m.name}` }),
-        }))}
-      />
-    );
-  }
-  const model = data.agents.find((a) => a.id === data.agent)?.models.find((m) => m.id === data.model);
-  const mark = <Icon d={ICON.check} size={20} width={2.2} />;
+
+  const done = <Button kind="soft" label={w.done} onPress={onClose} style={s.done} />;
+  if (!data) return <Sheet title={w.model} closeLabel={w.close} onClose={onClose} action={done}><Empty text={error || w.loading} /></Sheet>;
+
+  const pick = (agent: string, model: string, effort: string) => {
+    const next = { ...data, agent, model, effort };
+    const tap = ++taps.current;
+    setData(next);
+    setOpen(null);
+    setQuery('');
+    setNote({ text: w.changing, wrong: false });
+    // One after another; of several quick taps only the last one is sent.
+    line.current = line.current.then(async () => {
+      if (tap !== taps.current) return;
+      try {
+        const text = await apply(next, works.current ?? data);
+        works.current = next;
+        if (tap === taps.current) setNote({ text, wrong: false });
+      } catch (e) {
+        const now = await read.current().catch(() => works.current);
+        if (tap !== taps.current) return;
+        works.current = now;
+        setData(now);
+        setNote({ text: explain(e), wrong: true });
+      }
+    });
+  };
+  const shown = data.agents.find((a) => a.id === (open ?? data.agent)) ?? data.agents[0];
+  const mine = !!shown && shown.id === data.agent;
+  const model = mine ? shown.models.find((m) => m.id === data.model) : undefined;
+  const wanted = query.trim().toLocaleLowerCase();
+  const models = shown?.models.filter((m) => m.name.toLocaleLowerCase().includes(wanted)) ?? [];
+  const footer = model?.efforts.length ? (
+    <>
+      <View style={{ paddingHorizontal: 4 }}>
+        <T accessibilityRole="header" look="sm" bold>{w.effortRow}</T>
+        <T look="xs" muted>{w.effortNote}</T>
+      </View>
+      <View accessibilityRole="radiogroup" accessibilityLabel={w.pickEffort} style={[s.choices, { gap: 6 }]}>
+        {model.efforts.map((e) => <Choice key={e} tight label={big(w.effortShort[e] ?? w.effort[e] ?? e)} say={w.effort[e]} on={e === data.effort} onPress={() => { if (e !== data.effort) pick(data.agent, data.model, e); }} style={s.effort} />)}
+      </View>
+    </>
+  ) : null;
   return (
-    <Sheet title={w.withWhom} closeLabel={w.close} onClose={onClose}>
-      {data.agents.map((a) => (
-        <Row
-          key={a.id} min={54} left={<Mark agent={a.id} />} title={a.name} note={a.id === data.agent ? model?.name ?? (a.id === 'auto' ? w.byItself : undefined) : a.id === 'auto' ? w.byItself : undefined}
-          onPress={() => (a.models.length > 1 ? setOpen(a.id) : onPick({ agent: a.id, model: a.models[0]?.id ?? '', effort: '', name: a.name }))} right={a.id === data.agent ? mark : null}
-        />
-      ))}
-      {model?.efforts.length ? (
-        <>
-          <Section name={w.pickEffort} />
-          {['', ...model.efforts].map((e) => (
-            <Row
-              key={e} min={54} title={e ? w.effort[e] ?? e : w.autoEffort} right={e === data.effort ? mark : null}
-              onPress={() => onPick({ agent: data.agent, model: data.model, effort: e, name: model.name })}
+    <Sheet title={w.model} closeLabel={w.close} onClose={onClose} action={done} footer={footer}>
+      <T look="sm" muted={!note.wrong} color={note.wrong ? C.minus : undefined} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
+        {shown && !mine && data.agent ? w.modelMove(shown.name) : note.text || hint}
+      </T>
+      {data.agents.length > 1 ? (
+        <View accessibilityRole="radiogroup" accessibilityLabel={w.agent} style={[s.choices, { paddingHorizontal: 16, paddingBottom: 8 }]}>
+          {data.agents.map((a) => (
+            <Choice
+              key={a.id} label={a.name} on={a.id === shown?.id} left={<Mark agent={a.id} />} style={{ paddingLeft: 10 }}
+              onPress={() => {
+                setQuery('');
+                // An agent without a choice of models starts at once; the others when the model is chosen.
+                if (a.models.length > 1 || a.id === data.agent) setOpen(a.id);
+                else pick(a.id, a.models[0]?.id ?? '', effortFor(a.models[0]?.efforts ?? [], data.effort));
+              }}
             />
           ))}
-        </>
+        </View>
       ) : null}
+      {(shown?.models.length ?? 0) > 10 ? (
+        <TextInput value={query} onChangeText={setQuery} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16, marginVertical: 8 }]} />
+      ) : null}
+      {models.map((m) => (
+        <Row
+          key={m.id} min={54} title={m.name} note={w.models[m.id]} bold={m === model} onPress={() => { if (m !== model) pick(shown.id, m.id, effortFor(m.efforts, data.effort)); }}
+          right={m === model ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
+        />
+      ))}
+      {wanted && !models.length ? <Empty text={w.nothingFound} /> : null}
+      {shown?.id === 'auto' && !models.length ? <Row min={54} title={w.byItself} /> : null}
+      {shown ? null : <Row min={54} title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
+      {permission ? <><Section name={w.permissionRow} /><Row min={54} title={w.permissionLong[permission] ?? permission} note={w.permissionNote} /></> : null}
     </Sheet>
   );
 }
@@ -326,5 +356,8 @@ const s = StyleSheet.create({
   value: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   field: { minHeight: 48, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 16, paddingVertical: 12 },
   task: { minHeight: 76, maxHeight: 180, textAlignVertical: 'top' },
+  done: { minHeight: 36, paddingHorizontal: 16, marginBottom: 6 },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  effort: { flexGrow: 1, paddingHorizontal: 6 },
   clip: { gap: 4, borderRadius: 16, backgroundColor: C.raised, padding: 14 },
 });

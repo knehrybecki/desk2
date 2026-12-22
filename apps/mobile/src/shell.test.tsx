@@ -71,7 +71,7 @@ vi.mock('./desk/FileScreens', () => names('FilesScreen'));
 vi.mock('./desk/ListScreens', () => names('HomeScreen', 'BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/MoreScreens', () => names('NotificationsScreen', 'SettingsScreen'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'ChangesScreen', 'TerminalScreen', 'Composer'));
-vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PickModelSheet', 'TextSheet', 'UnlockSheet'));
+vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet','TextSheet', 'UnlockSheet'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormScreen'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
@@ -411,6 +411,52 @@ describe('conversation', () => {
     expect(actions('answer')[1]).toMatchObject({ request: 'p2', allow: false });
   });
 
+  it('changes the model and effort of a working chat of the window, and says when that waits', async () => {
+    const models = { agent: 'claude', model: 'opus', effort: 'high', agents: [] };
+    let waits: boolean | undefined = true;
+    const { get, actions, settle } = await shell({ on: {
+      chat: () => ({ type: 'done', data: { ...chatOf(), state: 'working', window: true, effort: 'high' } }),
+      models: () => ({ type: 'done', data: models }), setModel: () => ({ type: 'done', data: { waits } }),
+    } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    expect(get('ChatScreen').composer.props).toMatchObject({ agent: 'claude', model: 'Opus 5.6', effort: 'high' });
+    get('ChatScreen').composer.props.onModel();
+    await settle();
+    expect(await get('ModelSheet').load()).toEqual(models);
+    expect(await get('ModelSheet').apply({ ...models, effort: 'low' }, models)).toContain('when the agent is done');
+    waits = undefined; // an older Desk does not say
+    expect(await get('ModelSheet').apply({ ...models, model: 'sonnet' }, models)).toBe('Changed.');
+    expect(actions('setModel')).toEqual([
+      { kind: 'setModel', slug, agent: 'claude', model: 'opus', effort: 'low' }, { kind: 'setModel', slug, agent: 'claude', model: 'sonnet', effort: 'high' },
+    ]);
+    const { apply, onClose } = get('ModelSheet');
+    onClose();
+    await settle();
+    await apply(models, models); // answered after the sheet is gone
+    expect(get('Toast').message).toBe('Changed.');
+  });
+
+  it('changes Claude in a terminal by its own commands and shows the choice until Claude tells it', async () => {
+    let told: any = { model: 'claude-opus-5-6', effort: 'high' };
+    let n = 0;
+    const { get, actions, settle, pass, composer } = await shell({ on: { chat: () => ({ type: 'done', data: { ...chatOf(), ...told, rev: String(++n), state: 'working' } }) } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    composer().onModel();
+    await settle();
+    const before = await get('ModelSheet').load();
+    expect(before).toMatchObject({ agent: 'claude', model: 'opus', effort: 'high' });
+    await get('ModelSheet').apply({ ...before, model: 'sonnet', effort: 'low' }, before);
+    await pass(4000);
+    expect(actions('say').map((a) => a.text)).toEqual(['/model sonnet', '/effort low']);
+    expect(composer()).toMatchObject({ model: 'Sonnet', effort: 'low' });
+    expect(await get('ModelSheet').load()).toMatchObject({ model: 'sonnet', effort: 'low' });
+    told = { model: 'claude-sonnet-5-6', effort: 'medium' };
+    await pass(4000);
+    expect(composer()).toMatchObject({ model: 'Sonnet 5.6', effort: 'medium' });
+  });
+
   it('shows a message once when the window has it, also in the queue', async () => {
     let queued: string[] = [];
     let n = 0;
@@ -437,6 +483,7 @@ describe('conversations without a project, bots and Dot', () => {
     const { get, composer, actions, settle } = await shell({ on: {
       talks: () => ({ type: 'done', data: { talks: [{ id: 'talk:1', title: 'Dinner', agent: 'codex', at: 1, state: 'idle', said: 'Soup', project: '', canDelete: true }] } }),
       newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }),
+      botChoices: () => ({ type: 'done', data: { agents: [{ id: 'codex', name: 'Codex', models: [{ id: 'gpt', name: 'GPT', efforts: ['low', 'high'] }] }] } }),
     } });
     get('HomeScreen').onPart('talks');
     await settle();
@@ -446,13 +493,17 @@ describe('conversations without a project, bots and Dot', () => {
     expect(actions('chat')).toEqual([]);
     expect(get('ChatScreen').chat.hello).toBeTruthy();
     composer().onModel();
-    get('PickModelSheet').onPick({ agent: 'codex', model: 'gpt', effort: '', name: 'Codex, GPT' });
+    const from = await get('ModelSheet').load();
+    expect(from).toMatchObject({ agent: '', agents: [{ id: 'codex', models: [{ efforts: ['low', 'high'] }] }] });
+    await get('ModelSheet').apply({ ...from, agent: 'codex', model: 'gpt', effort: 'low' }, from);
     await settle();
-    expect(composer().model).toBe('Codex, GPT');
+    expect(composer()).toMatchObject({ agent: 'codex', model: 'GPT', effort: 'low' });
+    expect(get('ModelSheet')).toBeTruthy(); // stays open for the next choice
+    get('ModelSheet').onClose();
     composer().onDraft('Hi');
     composer().onSend();
     await settle();
-    expect(actions('newTalk')).toEqual([{ kind: 'newTalk', text: 'Hi', files: [], agent: 'codex', model: 'gpt' }]);
+    expect(actions('newTalk')).toEqual([{ kind: 'newTalk', text: 'Hi', files: [], agent: 'codex', model: 'gpt', effort: 'low' }]);
     expect(actions('chat')[0].slug).toBe('talk:2');
     composer().onDraft('More');
     composer().onSend();

@@ -10,12 +10,12 @@ import { AsleepScreen, ComputerScreen, RemoteScreen, type Act } from './src/desk
 import { FilesScreen } from './src/desk/FileScreens';
 import { BotFormScreen, NEW_BOT } from './src/desk/BotForm';
 import { BotsScreen, HomeScreen, Tabs, UsageScreen, type Part, type Tab } from './src/desk/ListScreens';
-import { ALL_RIGHTS, NEW_TALK, RIGHT_NAMES, agentName, ago, finished, folderName, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows } from './src/desk/logic';
+import { ALL_RIGHTS, NEW_TALK, RIGHT_NAMES, agentName, ago, finished, folderName, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels } from './src/desk/logic';
 import { loadComputer, saveComputer, forgetComputer, type LastComputer } from './src/desk/memory';
 import { NotificationsScreen, SettingsScreen, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { ChangesScreen, ChatScreen, Composer, TerminalScreen, type Ask } from './src/desk/SessionScreens';
-import { BotSheet, ClipboardSheet, ListSheet, ModelSheet, NewSessionSheet, PickModelSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
+import { BotSheet, ClipboardSheet, ListSheet, ModelSheet, NewSessionSheet, TextSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { C } from './src/desk/ui';
 import { MAX_UPLOAD, upload } from './src/desk/upload';
@@ -72,6 +72,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [tab, setTab] = useState<Tab>('home');
   const [stack, setStack] = useState<Screen[]>([]);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
   const [toast, setToast] = useState('');
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const top = stack[stack.length - 1] ?? null;
@@ -92,7 +94,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [talks, setTalks] = useState<PhoneTalk[] | null>(null);
   const [talkError, setTalkError] = useState<string | null>(null);
   /** Who a new conversation starts with; null: the computer decides. */
-  const [talkWith, setTalkWith] = useState<{ agent: string; model: string; name: string } | null>(null);
+  const [talkWith, setTalkWith] = useState<{ agent: string; model: string; effort: string; name: string } | null>(null);
+  /** Chosen for an agent in a terminal, which tells its new model only with the next answer. `was`: what it told before. */
+  const [chosen, setChosen] = useState<Record<string, Partial<Record<'model' | 'effort', { value: string; was: string | null }>>>>({});
   const [bots, setBots] = useState<PhoneBots | null>(null);
   const [moves, setMoves] = useState<PhoneChoices['projects'] | null>(null);
   const [deciding, setDeciding] = useState(false);
@@ -366,7 +370,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setSending(true);
     const paths = files.map((f) => f.path ?? '');
     if (slug === NEW_TALK) {
-      act<{ id: string }>({ kind: 'newTalk', text, files: paths, ...(talkWith && { agent: talkWith.agent, model: talkWith.model }) })
+      act<{ id: string }>({ kind: 'newTalk', text, files: paths, ...(talkWith && { agent: talkWith.agent, model: talkWith.model, effort: talkWith.effort }) })
         .then(({ id }) => {
           setDraft(slug, () => '');
           setFiles(slug, () => []);
@@ -416,24 +420,47 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   }, remote ? 'remote' : slug);
   useEffect(() => { if (dictation.error) notify(w.noDictation); }, [dictation.error]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each error
 
-  const changeModel = (id: string) => {
-    if (!slug) return;
-    setSheet(null);
-    void attempt(() => say(slug, `/model ${id}`, []), w.modelSent(id[0].toUpperCase() + id.slice(1)));
+  const setting = (what: 'model' | 'effort'): string => {
+    const told = chat?.[what] ?? null;
+    const mine = slug ? chosen[slug]?.[what] : undefined;
+    return (mine && !chat?.window && mine.was === told ? mine.value : told) ?? '';
   };
 
   /** The models of the open chat, or those that a new conversation can start with. */
   const loadModels = async (): Promise<PhoneModels> => {
-    if (slug && slug !== NEW_TALK) return act<PhoneModels>({ kind: 'models', slug });
-    const { agents } = await act<PhoneBotChoices>({ kind: 'botChoices' });
-    return { agent: talkWith?.agent ?? '', model: talkWith?.model ?? '', effort: '', agents: agents.map((a) => ({ ...a, models: a.models.map((m) => ({ ...m, efforts: [] })) })) };
+    if (slug === NEW_TALK) {
+      const { agents } = await act<PhoneBotChoices>({ kind: 'botChoices' });
+      return { agent: talkWith?.agent ?? '', model: talkWith?.model ?? '', effort: talkWith?.effort ?? '', agents };
+    }
+    if (slug && chat?.window) return act<PhoneModels>({ kind: 'models', slug });
+    return terminalModels(current?.agent ?? chat?.agent ?? '', setting('model'), setting('effort'), w.modelDefault);
   };
-  const pickModel = (choice: { agent: string; model: string; effort: string; name: string }) => {
-    setSheet(null);
-    if (!slug) return;
-    if (slug === NEW_TALK) { setTalkWith(choice); return; }
-    const { name, ...rest } = choice;
-    void attempt(() => act({ kind: 'setModel', slug, ...rest }), w.modelSent(name)).then(askChat);
+  const applyModel = async (next: PhoneModels, before: PhoneModels): Promise<string> => {
+    const { agent, model, effort } = next;
+    if (!slug) return '';
+    if (slug === NEW_TALK) {
+      const known = next.agents.find((a) => a.id === agent);
+      setTalkWith({ agent, model, effort, name: known?.models.find((m) => m.id === model)?.name || known?.name || agent });
+      return '';
+    }
+    // The sheet tells what happened; once it is closed, the toast does.
+    const tell = (text: string) => { if (sheetRef.current?.k !== 'model') notify(text); return text; };
+    try {
+      if (chat?.window) {
+        const { waits } = await act<{ waits?: boolean }>({ kind: 'setModel', slug, agent, model, effort });
+        askChat();
+        return tell(waits ? w.changeWaits : w.changed);
+      }
+      for (const what of ['model', 'effort'] as const) {
+        if (!next[what] || next[what] === before[what]) continue;
+        await say(slug, `/${what} ${next[what]}`, []);
+        setChosen((all) => ({ ...all, [slug]: { ...all[slug], [what]: { value: next[what], was: chat?.[what] ?? null } } }));
+      }
+      return tell(w.changed);
+    } catch (e) {
+      tell(explain(e));
+      throw e;
+    }
   };
 
   // An older Desk has no chat with a bot for the phone.
@@ -560,6 +587,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       const hint = kind === 'talk' ? w.writeMessage : kind === 'bot' ? w.botHint : kind === 'dot' ? w.dotHint : kind === 'team' ? w.teamHint(bots?.bots[0]?.name ?? w.tabBots) : w.ask;
       const shared1 = kind === 'team' || kind === 'dot';
       const queued = chat?.queued ?? NONE;
+      const effort = fresh1 ? talkWith?.effort ?? '' : setting('effort');
       return (
         <ChatScreen
           {...shared} key={top.slug} now={now} terminalHint={state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack([{ ...top, terminal: true }])} onFiles={(f) => open({ k: 'changes', files: f })}
@@ -572,7 +600,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             <Composer
               w={w} hint={hint} draft={draft} onDraft={(text) => setDraft(top.slug, () => text)} files={files.map((f) => (f.path ? f.name : `${f.name}…`))}
               onRemoveFile={(i) => setFiles(top.slug, (old) => old.filter((_, j) => j !== i))} onAdd={shared1 ? undefined : () => setSheet({ k: 'attach' })}
-              model={fresh1 ? talkWith?.name ?? w.defaultAgent : modelName(chat?.model ?? null)} permission={w.permission[chat?.permission ?? ''] ?? ''} onModel={shared1 ? undefined : () => setSheet({ k: 'model' })}
+              agent={fresh1 ? talkWith?.agent ?? '' : (chat?.window && chat.agent) || agent} model={fresh1 ? talkWith?.name ?? w.defaultAgent : modelName(setting('model'))} effort={w.effort[effort] ?? effort} onModel={shared1 ? undefined : () => setSheet({ k: 'model' })}
               dictating={dictation.recording} interim={dictation.interim} onDictate={() => { void dictation.toggle(); }} onCall={() => openCall.current()}
               sending={sending || files.some((f) => !f.path)} busy={state === 'working'} onSend={submit}
               onStop={() => { void attempt(() => act({ kind: 'interrupt', slug: top.slug }), w.stopped).then(askChat); }}
@@ -810,7 +838,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           ]}
         />
       );
-      case 'model': return slug === NEW_TALK || chat?.window ? <PickModelSheet w={w} load={loadModels} explain={explain} onPick={pickModel} onClose={close} /> : <ModelSheet w={w} agent={current?.agent ?? chat?.agent ?? ''} model={modelName(chat?.model ?? null)} permission={chat?.permission ?? ''} onModel={changeModel} onClose={close} />;
+      case 'model': return <ModelSheet w={w} hint={slug === NEW_TALK ? w.modelNew : w.modelHint} permission={slug === NEW_TALK ? '' : chat?.permission ?? ''} load={loadModels} apply={applyModel} explain={explain} onClose={close} />;
       case 'attach': return <ListSheet w={w} title={w.attach} onClose={close} items={([['photo', w.photo], ['camera', w.camera], ['document', w.document]] as const).map(([kind, label]) => ({ name: label, run: () => { void attach(kind); } }))} />;
       case 'unlock': return <UnlockSheet w={w} name={name} onUnlock={unlock} onClose={close} />;
       case 'clipboard': return (
