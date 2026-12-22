@@ -401,7 +401,10 @@ export class PhoneBridge {
     const efforts = known?.efforts ?? (["claude", "codex"].includes(agent) ? effortsForBotModel(agent, current.id, models) : []);
     const level = effort ?? threadEffort(meta);
     const name = wanted?.name ?? meta.selectedModel?.name ?? current.name;
-    if (effort && !efforts.length) throw new Error(`the effort of ${name} cannot be set`);
+    if (effort && !efforts.length) {
+      const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
+      throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);
+    }
     if (efforts.length && (!level || !efforts.includes(level))) {
       throw new Error(`${name} has no effort "${level ?? ""}"; give one of: ${efforts.join(", ")}`);
     }
@@ -410,8 +413,10 @@ export class PhoneBridge {
       ...(agent === "agy" ? { program: "agy" } : meta.selectedModel?.program ? { program: meta.selectedModel.program } : {}),
     };
     if (!await store.configure(id, { selectedModel })) throw new Error("this session cannot be changed now");
-    const after = store.get(id);
-    return { model: selectedModel.id, effort: selectedModel.effort, applies: after?.chat.busy && !store.waits(id) ? "now" : "nextMessage" };
+    // A working Claude takes a new model at its next step. It confirms a new effort too, but its requests carry that one
+    // only from the next message on (seen in 2.1.356).
+    const now = store.get(id)?.chat.busy && !store.waits(id) ? "now" : "nextMessage";
+    return { model: selectedModel.id, effort: selectedModel.effort, applies: { ...(model && { model: now }), ...(effort && { effort: "nextMessage" }) } };
   }
 
   // ---- Rozmowy -----------------------------------------------------------------------------------------------

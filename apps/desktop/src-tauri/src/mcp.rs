@@ -1333,7 +1333,7 @@ fn delegation_tools() -> [Value; 3] {
     [
         json!({
             "name": "set_session_model",
-            "description": "Change the model, the effort or both of a session you opened with open_session and a task, also while it works. No approval needed. Only your own delegated sessions; the agent, account and permissions stay, and a new effort alone never changes the model. Answers with the model and effort after the change and `applies`: \"now\", or \"nextMessage\" when the agent takes it with its next message. An unknown model or effort is an error that lists the allowed ones. Changing the model of a long conversation makes the new model read all of it again.",
+            "description": "Change the model, the effort or both of a session you opened with open_session and a task, also while it works. No approval needed. Only your own delegated sessions; the agent, account and permissions stay, and a new effort alone never changes the model. Answers with the model and effort after the change, and with `applies` for each changed one: \"now\", or \"nextMessage\" when the agent uses it only from its next message on (always so for the effort). An unknown model or effort is an error that lists the allowed ones. Changing the model of a long conversation makes the new model read all of it again.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug"],

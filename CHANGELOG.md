@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
-- Manager mode: the lead can change the model and effort of the sessions it opened, also while they work. The list of sessions shows the effort next to their model.
+- Manager mode: the lead can change the model and effort of the sessions it opened, also while they work: Claude takes a new model at once, and a new effort with the next message. The list of sessions shows the effort next to their model.
 - Manager mode: the lead sees when the work of a session failed, for example at a usage limit, and why. Before, such a session looked idle.
 - Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
 

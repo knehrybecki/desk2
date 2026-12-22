@@ -221,9 +221,10 @@ describe("sessions", () => {
     const { perm, account } = store.get("seschat:a")!.meta;
     // A tile starts on "opus", which is not an id from the models of Claude.
     fetchCatalog.mockResolvedValue({ models: [{ id: "claude-sonnet-5-6", name: "Sonnet 5.6", agent: "claude", efforts: ["low", "high"] }], errors: [] });
-    expect(await tune({ effort: "low" })).toEqual({ model: "opus", effort: "low", applies: "now" });
+    // Claude confirms a new effort at once, but works with it only from the next message on.
+    expect(await tune({ effort: "low" })).toEqual({ model: "opus", effort: "low", applies: { effort: "nextMessage" } });
     expect(adjust).toHaveBeenLastCalledWith("seschat:a", { effort: "low" });
-    expect(await tune({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: "low", applies: "now" });
+    expect(await tune({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: "low", applies: { model: "now" } });
     expect(adjust).toHaveBeenLastCalledWith("seschat:a", { model: "claude-sonnet-5-6" });
     expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
     expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", model: "claude-sonnet-5-6", effort: "low" }));
@@ -233,7 +234,7 @@ describe("sessions", () => {
     expect(store.get("seschat:a")!.meta).toMatchObject({ perm, account, selectedModel: { id: "claude-sonnet-5-6", effort: "low" } });
     // An agent that cannot change while it works takes it with the next message.
     adjust.mockResolvedValue(false);
-    expect(await tune({ effort: "high" })).toEqual({ model: "claude-sonnet-5-6", effort: "high", applies: "nextMessage" });
+    expect(await tune({ model: "claude-sonnet-5-6", effort: "high" })).toEqual({ model: "claude-sonnet-5-6", effort: "high", applies: { model: "nextMessage", effort: "nextMessage" } });
     sessionTileViews.set("a", "term");
     await expect(tune({ effort: "low" })).rejects.toThrow("terminal");
   });
