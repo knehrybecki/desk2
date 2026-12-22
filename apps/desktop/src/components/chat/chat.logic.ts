@@ -9,7 +9,7 @@ import { ChatDictation, rewriteDraft } from "@/lib/chatComposer";
 import { api } from "@/lib/api";
 import { micLease } from "@/lib/micLease";
 import { getDictationProvider } from "@/lib/voiceDefaults";
-import { mapAvatarState, type Account, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
+import { mapAvatarState, type Account, type ChangeApplies, type ChatAgent, type ChatPermission, type ClaudeQuotaStatus, type ContextReport, type PersistentState, type SlashCommand } from "@desk2/protocol";
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
@@ -68,8 +68,8 @@ export interface ChatPaneProps {
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
-    /** The last change starts to work only when the agent is done with what it does now. */
-    changeWaits?: () => boolean;
+    /** When what was changed since `before` starts to work. */
+    changeApplies?: (before: ThreadMeta) => ChangeApplies;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
@@ -648,7 +648,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
-    const waitsText = this.tr("Zapisane. Zadziała, gdy agent skończy to, co robi teraz.");
+    /** What to say about a change that a working agent does not follow at once. */
+    const appliesText = () => {
+      switch (actions.changeApplies?.(meta)) {
+        case "turn": return this.tr("Zapisane. Zadziała, gdy agent skończy to, co robi teraz.");
+        case "step": return this.tr("Zapisane. Nowy model zadziała od następnego kroku.");
+        case "message": return this.tr("Zapisane. Nowy wysiłek zadziała od następnej wiadomości.");
+        case "stepAndMessage": return this.tr("Zapisane. Nowy model zadziała od następnego kroku, a wysiłek od następnej wiadomości.");
+        default: return "";
+      }
+    };
     const set = async (
       patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>,
       msg?: string,
@@ -656,8 +665,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     ) => {
       if (!keepMenu) this.setState({ menu: "" });
       if (!await actions.configure(patch)) return this.props.toast(this.tr("Tej zmiany nie da się zrobić w tej rozmowie."));
-      if (actions.changeWaits?.()) this.props.toast(waitsText);
-      else if (msg) this.props.toast(msg);
+      const text = appliesText() || msg;
+      if (text) this.props.toast(text);
     };
     const activeEffortRaw = meta.mirror
       ? meta.mirrorEffort
@@ -812,7 +821,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({
         name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging,
         toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
-          .then(() => { if (actions.changeWaits?.()) this.props.toast(waitsText); })
+          .then(() => { const text = appliesText(); if (text) this.props.toast(text); })
           .catch((error) => this.props.toast(error instanceof Error ? error.message : String(error))),
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),

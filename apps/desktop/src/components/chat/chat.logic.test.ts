@@ -440,9 +440,22 @@ describe("Claude terminal model picker", () => {
     await s.view().models[1].use();
     expect(s.toast).toHaveBeenLastCalledWith("Tej zmiany nie da się zrobić w tej rozmowie.");
     vi.mocked(s.actions.configure).mockReturnValue(true);
-    s.actions.changeWaits = () => true;
+    s.actions.changeApplies = () => "turn";
     await s.view().models[1].use();
     expect(s.toast).toHaveBeenLastCalledWith("Zapisane. Zadziała, gdy agent skończy to, co robi teraz.");
+  });
+  it("says that a new effort counts from the next message, and a new model from the next step", async () => {
+    const s = screen(false);
+    vi.mocked(s.actions.configure).mockReturnValue(true);
+    s.actions.changeApplies = () => "message";
+    await (s.view().efforts[0] as unknown as { pick: () => Promise<void> }).pick();
+    expect(s.toast).toHaveBeenLastCalledWith("Zapisane. Nowy wysiłek zadziała od następnej wiadomości.");
+    s.actions.changeApplies = () => "step";
+    await s.view().models[1].use();
+    expect(s.toast).toHaveBeenLastCalledWith("Zapisane. Nowy model zadziała od następnego kroku.");
+    s.actions.changeApplies = () => "stepAndMessage";
+    await s.view().models[1].use();
+    expect(s.toast).toHaveBeenLastCalledWith("Zapisane. Nowy model zadziała od następnego kroku, a wysiłek od następnej wiadomości.");
   });
   it("leaves headless model, effort and permission controls unchanged", () => {
     const s = screen(false, { modelIdx: 2 });

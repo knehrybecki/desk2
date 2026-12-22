@@ -109,12 +109,13 @@ describe("sessions", () => {
     Object.assign(backend, { adjust });
     await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
-    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "low" })).toEqual({ waits: false });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "low" })).toEqual({ waits: false, applies: "stepAndMessage" });
     expect(adjust).toHaveBeenCalledWith("seschat:a", { model: "sonnet", effort: "low" });
     expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
     expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ agent: "claude", model: "sonnet", effort: "low" });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "medium" })).toEqual({ waits: false, applies: "message" });
     adjust.mockResolvedValue(false);
-    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "opus", effort: "high" })).toEqual({ waits: true });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "opus", effort: "high" })).toEqual({ waits: true, applies: "turn" });
     store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
     store.flush();
     expect(backend.close).toHaveBeenCalledWith("seschat:a");

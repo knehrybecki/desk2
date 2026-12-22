@@ -1189,6 +1189,12 @@ export type PhoneInput =
   | { kind: "type"; text: string }
   | { kind: "keys"; combo: string };
 
+/**
+ * When a change of a working agent starts to work: after the whole turn, a model at the next step, an effort with the
+ * next message, or a model at the next step and its effort with the next message. Null: the agent is free, so at once.
+ */
+export type ChangeApplies = "turn" | "step" | "message" | "stepAndMessage" | null;
+
 /** Everything a phone can ask for beyond the terminals and approvals. */
 export type PhoneAction =
   | { kind: "computer" }
@@ -1200,7 +1206,7 @@ export type PhoneAction =
   /** Yes or no to `PhoneChat.pending`, or the answers by the text of each question. */
   | { kind: "answer"; slug: string; request: string; allow: boolean; answers?: Record<string, string> }
   | { kind: "models"; slug: string }
-  /** Answers `{ waits }`: true when it starts to work only after what the agent does now. */
+  /** Answers `{ waits, applies }`. `waits`: it starts to work only after what the agent does now. */
   | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
   | { kind: "talks" }
   | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string }

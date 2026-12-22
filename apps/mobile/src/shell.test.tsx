@@ -415,9 +415,10 @@ describe('conversation', () => {
   it('changes the model and effort of a working chat of the window, and says when that waits', async () => {
     const models = { agent: 'claude', model: 'opus', effort: 'high', agents: [] };
     let waits: boolean | undefined = true;
+    let applies: string | undefined;
     const { get, actions, settle } = await shell({ on: {
       chat: () => ({ type: 'done', data: { ...chatOf(), state: 'working', window: true, effort: 'high' } }),
-      models: () => ({ type: 'done', data: models }), setModel: () => ({ type: 'done', data: { waits } }),
+      models: () => ({ type: 'done', data: models }), setModel: () => ({ type: 'done', data: { waits, applies } }),
     } });
     get('HomeScreen').onOpen(slug);
     await settle();
@@ -426,10 +427,15 @@ describe('conversation', () => {
     await settle();
     expect(await get('ModelSheet').load()).toEqual(models);
     expect(await get('ModelSheet').apply({ ...models, effort: 'low' }, models)).toContain('when the agent is done');
-    waits = undefined; // an older Desk does not say
+    [waits, applies] = [false, 'message'];
+    expect(await get('ModelSheet').apply({ ...models, effort: 'low' }, models)).toBe('Saved. The new effort works from the next message.');
+    applies = 'step';
+    expect(await get('ModelSheet').apply({ ...models, model: 'haiku' }, models)).toBe('Saved. The new model works from the next step.');
+    [waits, applies] = [undefined, undefined]; // an older Desk does not say
     expect(await get('ModelSheet').apply({ ...models, model: 'sonnet' }, models)).toBe('Changed.');
     expect(actions('setModel')).toEqual([
-      { kind: 'setModel', slug, agent: 'claude', model: 'opus', effort: 'low' }, { kind: 'setModel', slug, agent: 'claude', model: 'sonnet', effort: 'high' },
+      { kind: 'setModel', slug, agent: 'claude', model: 'opus', effort: 'low' }, { kind: 'setModel', slug, agent: 'claude', model: 'opus', effort: 'low' },
+      { kind: 'setModel', slug, agent: 'claude', model: 'haiku', effort: 'high' }, { kind: 'setModel', slug, agent: 'claude', model: 'sonnet', effort: 'high' },
     ]);
     const { apply, onClose } = get('ModelSheet');
     onClose();

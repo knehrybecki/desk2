@@ -1,4 +1,4 @@
-import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
+import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -702,6 +702,21 @@ export class ChatStore {
   /** The last change waits until the agent is done with what it does now. */
   waits(id: string): boolean {
     return !!this.held.get(id)?.size || !!this.later.get(id)?.waits;
+  }
+
+  /**
+   * When what was changed since `before` starts to work. Claude confirms a new effort at once like a new model, but its
+   * requests carry it only from the next message on (seen in 2.1.356).
+   */
+  applies(id: string, before: ThreadMeta): ChangeApplies {
+    const t = this.threads.get(id);
+    if (!t) return null;
+    if (this.waits(id)) return "turn";
+    if (!t.chat.busy) return null;
+    const effort = effortOf(t.meta);
+    const newEffort = !!effort && effort !== effortOf(before);
+    if (threadModel(t.meta).id === threadModel(before).id) return newEffort ? "message" : null;
+    return newEffort ? "stepAndMessage" : "step";
   }
 
   private forgetChanges(id: string) {

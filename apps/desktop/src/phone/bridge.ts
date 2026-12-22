@@ -295,7 +295,7 @@ export class PhoneBridge {
     const { store, desk } = this.p;
     const { meta } = await this.open(slug);
     if (!await store.configure(meta.id, await this.picked(agent, model, effort))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
-    return { waits: store.waits(meta.id) };
+    return { waits: store.waits(meta.id), applies: store.applies(meta.id, meta) };
   }
 
   private async picked(agent: string, model: string, effort: string) {
