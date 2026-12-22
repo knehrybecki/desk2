@@ -1,5 +1,6 @@
 import type { RemotePermissionRequest } from '@desk2/protocol';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import logo from '../../assets/logo.png';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyData } from '../components/EmptyData';
 import { liveTexts } from '../liveTexts';
@@ -136,7 +137,7 @@ export function StartScreen({
       <ScreenHeader
         left={
           <View style={styles.brand}>
-            <Image source={require('../../assets/logo.png')} style={styles.brandMark} accessible={false} />
+            <Image source={logo} style={styles.brandMark} accessible={false} />
             <Text style={[styles.brandText, { color: theme.fg, fontFamily: FONTS.sans }]}>
               {t.brand}
             </Text>
