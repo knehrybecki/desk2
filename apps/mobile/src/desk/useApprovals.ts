@@ -1,6 +1,6 @@
 import type { RemoteBotReply, RemotePermissionRequest, RemoteSession } from '@desk2/protocol';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, type AppStateStatus } from 'react-native';
+import { Alert, AppState, Linking, Platform, type AppStateStatus } from 'react-native';
 import {
   APPROVAL_NOTIFICATION_TTL_SEC, createEmptyApprovalNotificationState, markApprovalNotificationDismissed,
   reconcileApprovalNotifications, resolveApprovalNotificationAction,
@@ -9,7 +9,7 @@ import {
 import {
   authenticateForApprovalAction, dismissAllApprovalNotifications, dismissApprovalNotification, generateApprovalNotificationNonce,
   presentApprovalNotification, presentBotReplyNotification, registerApprovalNotificationCategory,
-  requestApprovalNotificationPermission, subscribeToApprovalNotificationResponses,
+  notificationPermission, requestApprovalNotificationPermission, subscribeToApprovalNotificationResponses,
 } from '../approvalNotificationService';
 import { loadBotReplyState, persistBotReplies } from '../botReplyStore';
 import type { Messages } from '../i18n';
@@ -25,6 +25,15 @@ const same = (a: RemotePermissionRequest, b: RemotePermissionRequest) =>
   a.id === b.id && a.slug === b.slug && a.message === b.message && a.ts === b.ts && a.tool === b.tool && a.input === b.input && a.inputTruncated === b.inputTruncated;
 const sameList = (a: RemotePermissionRequest[], b: RemotePermissionRequest[]) => a.length === b.length && a.every((r, i) => same(r, b[i]));
 
+function askForNotices(w: Words, blocked: boolean): Promise<boolean> {
+  return new Promise((resolve) => {
+    Alert.alert(w.noticesTitle, blocked ? w.noticesBlocked : w.noticesText, [
+      { text: w.noticesLater, style: 'cancel', onPress: () => resolve(false) },
+      { text: blocked ? w.openSettings : w.noticesOn, onPress: () => resolve(true) },
+    ], { cancelable: false });
+  });
+}
+
 /** What waits for the user: questions of the agents and replies of the bots, with their notifications. */
 export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen }: {
   transport: IrohTransport; sessions: RemoteSession[]; t: Messages; w: Words; locale: string;
@@ -35,6 +44,8 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
   const [requests, setRequests] = useState<RemotePermissionRequest[]>([]);
   const [replies, setReplies] = useState<RemoteBotReply[]>([]);
   const [enabled, setEnabled] = useState(false);
+  /** The switch has been read, or the user is being asked; until then `enabled` says nothing. */
+  const [known, setKnown] = useState(false);
   const [answering, setAnswering] = useState(false);
   const [appState, setAppState] = useState<string | null | undefined>(() => AppState.currentState);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -44,6 +55,8 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
   const shown = useRef<ApprovalNotificationState>(createEmptyApprovalNotificationState());
   const handled = useRef<Set<string>>(new Set());
   const toggling = useRef(false);
+  /** The user went to the settings of the phone to allow notifications. */
+  const inSettings = useRef(false);
   const busy = useRef(false);
   const live = useRef({ enabled, notify, t, w, onOpen });
   live.current = { enabled, notify, t, w, onOpen };
@@ -205,6 +218,23 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
     if (toggling.current) return;
     toggling.current = true;
     try {
+      const before = on && Platform.OS === 'android' ? await notificationPermission() : 'granted';
+      if (before !== 'granted') {
+        // Android shows its own question without a reason, and after two refusals not at all.
+        setKnown(true);
+        const { w: words } = live.current;
+        const yes = await askForNotices(words, before === 'blocked');
+        if (yes && before === 'blocked') {
+          inSettings.current = true;
+          await Linking.openSettings().catch(() => {});
+          return;
+        }
+        if (!yes) {
+          setEnabled(false);
+          await saveNotices(false);
+          return;
+        }
+      }
       const granted = on && await requestApprovalNotificationPermission();
       setEnabled(granted);
       if (!granted) dismissAllApprovalNotifications().catch(() => {});
@@ -212,16 +242,23 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
       await saveNotices(granted);
     } finally {
       toggling.current = false;
+      setKnown(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (appState !== 'active' || !inSettings.current) return;
+    inSettings.current = false;
+    void notificationPermission().then((now) => { if (now === 'granted') void setNotices(true); else void saveNotices(false); });
+  }, [appState, setNotices]);
 
   // On from the first connection: a phone that stays silent about questions is of little use.
   useEffect(() => {
     if (!node) return;
     let active = true;
-    void loadNotices().then((saved) => { if (active && saved !== false) void setNotices(true); });
+    void loadNotices().then((saved) => { if (!active) return; if (saved === false) setKnown(true); else void setNotices(true); });
     return () => { active = false; };
   }, [node, setNotices]);
 
-  return { requests, replies, enabled, setNotices, answer, answering, active: appState === 'active' };
+  return { requests, replies, enabled, known, setNotices, answer, answering, active: appState === 'active' };
 }

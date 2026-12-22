@@ -15,8 +15,13 @@ export interface DeskIrohNative {
   close(handle: number): Promise<void>;
   /** Wake-on-LAN for `mac`, sent to each IPv4 address. Works without a connection. */
   wake(mac: string, targets: string[]): Promise<void>;
-  /** Android only: keeps the P2P iroh tunnel alive in the background for real-time notifications. */
-  startKeepAlive?(title: string, body: string): Promise<boolean>;
+  /**
+   * Android only: a service that keeps the connection in the background and shows notices from Desk
+   * by itself. It stays after the app is closed, and works again after a restart of the phone.
+   */
+  startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
+  /** Android only: removes the shown notices; the user is in the app now. */
+  clearNotices?(): Promise<void>;
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;
 }

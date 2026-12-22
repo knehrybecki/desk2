@@ -214,6 +214,8 @@ impl Bridge for DemoBridge {
     }
 
     fn sessions(&self) -> Vec<RemoteSession> {
+        // DEMO_STATE=<file>: the state of the first session, to make an agent finish on demand.
+        let first = std::env::var("DEMO_STATE").ok().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or("working".into());
         let s = |slug: &str, path: &str, agent: &str, state: &str| RemoteSession {
             slug: slug.into(),
             path: path.into(),
@@ -224,7 +226,7 @@ impl Bridge for DemoBridge {
             last_active_ts: None,
         };
         vec![
-            s("desk-iroh-1", "/Users/dev/projects/desk_2.0", "claude", "working"),
+            s("desk-iroh-1", "/Users/dev/projects/desk_2.0", "claude", first.trim()),
             s("shop-api-2", "/Users/dev/projects/shop-api", "codex", "waiting"),
             s("docs-3", "/Users/dev/projects/docs", "claude", "idle"),
         ]
@@ -273,9 +275,33 @@ async fn main() {
     }
     let core = Core::new(
         DeviceStore::load(&dir.path().join("devices.json")),
-        bridge,
+        bridge.clone(),
         Box::new(|d| eprintln!("devices: {}", d.len())),
     );
+    // What the app does every 5 s, and "send a test" whenever the file DEMO_TEST appears.
+    {
+        let core = core.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let sessions: Vec<_> = bridge.sessions().into_iter().map(|s| (s.slug, s.state.unwrap_or_default(), 0)).collect();
+                core.push.observe(&sessions, &[], &[], now());
+                if std::env::var("DEMO_TEST").is_ok_and(|p| std::fs::remove_file(p).is_ok()) {
+                    let paired: Vec<_> = core.status().into_iter().map(|d| (d.device.node_id, d.device.paired_at, true)).collect();
+                    struct Nowhere;
+                    impl desk_lib::remote_delivery::Sender for Nowhere {
+                        fn send(&self, _: &desk_lib::remote_delivery::Outbound) -> Result<(), String> {
+                            Err("DEMO".into())
+                        }
+                        fn apple(&self, _: &desk_lib::apns::Alert) -> Result<bool, desk_lib::apns::AlertError> {
+                            Err(desk_lib::apns::AlertError::NoKey)
+                        }
+                    }
+                    eprintln!("test: {:?}", core.push.test(&paired, 0, now(), std::time::Duration::from_secs(10), &Nowhere));
+                }
+            }
+        });
+    }
     let endpoint = Endpoint::builder(presets::Minimal)
         .secret_key(SecretKey::generate())
         .relay_mode(RelayMode::Disabled)
@@ -285,7 +311,9 @@ async fn main() {
         .bind()
         .await
         .expect("bind");
-    let addrs: Vec<String> = endpoint.addr().ip_addrs().map(|a| a.to_string()).collect();
+    // DEMO_HOST=10.0.2.2: where the Android emulator sees the loopback of this computer.
+    let host = std::env::var("DEMO_HOST").unwrap_or("127.0.0.1".into());
+    let addrs: Vec<String> = endpoint.addr().ip_addrs().map(|a| format!("{host}:{}", a.port())).collect();
     let (token, _) = core.issue_token(now());
     let remote = Remote::serve(endpoint, core.clone());
     // Reading session output needs per-device terminal access (a desktop setting);

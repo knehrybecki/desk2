@@ -92,7 +92,10 @@ const pl = {
 
   notifications: 'Powiadomienia', newCount: (n: number) => (n === 0 ? 'Nic nowego' : `Nowe: ${n}`), talk: 'Zadzwoń do agenta',
   connectedComputer: 'Połączony komputer', changeComputer: 'Połącz inny komputer', settings: 'Ustawienia', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
-  phoneNotificationsNote: 'Prośby o zgodę, połączenia i odpowiedzi botów, gdy aplikacja działa w tle.',
+  phoneNotificationsNote: 'Koniec pracy agenta, prośby o zgodę, połączenia i odpowiedzi botów, także gdy ekran jest wyłączony.',
+  noticesTitle: 'Włączyć powiadomienia?', noticesText: 'Desk da znać, gdy agent skończy pracę albo zapyta o zgodę, także gdy ekran jest wyłączony.',
+  noticesBlocked: 'Powiadomienia z Deska są zablokowane w ustawieniach telefonu. Włącz je tam i wróć do aplikacji.',
+  noticesLater: 'Nie teraz', noticesOn: 'Włącz', openSettings: 'Otwórz ustawienia',
   disconnect: 'Rozłącz komputer', disconnectAsk: 'Rozłączyć ten komputer?', disconnectText: 'Aby połączyć go ponownie, zeskanujesz nowy kod.', version: (v: string) => `Desk ${v}`,
   appSection: 'Aplikacja', updateCheck: 'Sprawdź aktualizacje', updateChecking: 'Sprawdzam…', updateNone: 'Masz najnowszą wersję.', updateFound: (v: string) => `Jest nowa wersja ${v}.`, updateDownload: 'Pobierz nową wersję',
   updateFailed: 'Nie udało się sprawdzić. Spróbuj ponownie za chwilę.', updateInStore: (v: string, store: string) => `Desk ${v}. Nowe wersje są w ${store}.`,
@@ -223,7 +226,10 @@ const en: Words = {
 
   notifications: 'Notifications', newCount: (n) => (n === 0 ? 'Nothing new' : `New: ${n}`), talk: 'Call the agent',
   connectedComputer: 'Connected computer', changeComputer: 'Connect another computer', settings: 'Settings', language: 'Language', phoneNotifications: 'Notifications from Desk',
-  phoneNotificationsNote: 'Approval requests, calls and bot replies while the app is in the background.',
+  phoneNotificationsNote: 'Finished work, approval requests, calls and bot replies, also while the screen is off.',
+  noticesTitle: 'Turn notifications on?', noticesText: 'Desk tells you when an agent finishes or asks for approval, also while the screen is off.',
+  noticesBlocked: 'Notifications from Desk are blocked in the settings of the phone. Turn them on there and come back.',
+  noticesLater: 'Not now', noticesOn: 'Turn on', openSettings: 'Open settings',
   disconnect: 'Disconnect the computer', disconnectAsk: 'Disconnect this computer?', disconnectText: 'To connect it again you scan a new code.', version: (v) => `Desk ${v}`,
   appSection: 'App', updateCheck: 'Check for updates', updateChecking: 'Checking…', updateNone: 'You have the newest version.', updateFound: (v) => `Version ${v} is available.`, updateDownload: 'Download the new version',
   updateFailed: 'The check failed. Try again in a moment.', updateInStore: (v, store) => `Desk ${v}. New versions are in ${store}.`,

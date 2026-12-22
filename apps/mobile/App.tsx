@@ -34,6 +34,7 @@ import { useDeskTransport, type DeskTransportState } from './src/useDeskTranspor
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
 import { useApplePush } from './src/useApplePush';
+import { useBackgroundNotices } from './src/useBackgroundNotices';
 import { useNtfy } from './src/useNtfy';
 
 configureApprovalNotificationHandler();
@@ -160,6 +161,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     },
   });
   const applePush = useApplePush(transport, approvals.enabled, locale === 'en' ? 'en' : 'pl');
+  useBackgroundNotices(transport, approvals.known ? approvals.enabled : null, locale === 'en' ? 'en' : 'pl');
   const active = approvals.active && !!node;
   const current = sessions?.find((s) => s.slug === slug) ?? null;
   const chat = slug ? chats[slug] ?? null : null;

@@ -75,6 +75,10 @@ describe('mobile distribution contracts', () => {
     expect(service).toContain('IMPORTANCE_LOW');
     expect(service).toContain('ACTION_STOP');
     expect(service).toContain('START_STICKY');
+    // Notices come without JavaScript, also with the screen off and after a restart of the phone.
+    for (const text of ['WAKE_LOCK', 'RECEIVE_BOOT_COMPLETED', 'DeskWakeReceiver', 'MY_PACKAGE_REPLACED']) expect(manifest).toContain(text);
+    expect(read('apps/mobile/src/approvalNotifications.ts')).toContain("APPROVAL_NOTIFICATION_CHANNEL = 'approval_requests'");
+    expect(service).toContain('NOTICE_CHANNEL_ID = "approval_requests"');
   });
   it('tells iOS that the app speaks Polish, or a Polish iPhone gives it English', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;

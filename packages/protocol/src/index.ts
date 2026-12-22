@@ -1439,7 +1439,9 @@ export type RemoteRequest =
   | { type: "pendingCalls" }
   | { type: "pushSubscription" }
   /** The address Apple gave the app on this iPhone; null when the phone wants no notifications. */
-  | { type: "pushToken"; token: string | null; language: "pl" | "en" };
+  | { type: "pushToken"; token: string | null; language: "pl" | "en" }
+  /** Sent by the Android service, not by JavaScript. `done` answers with `{ notices: { id, kind, text }[], on }`. */
+  | { type: "notices"; ack: string[]; allowed: boolean; wait: number; language: "pl" | "en" };
 
 export type RemoteResponse =
   | { type: "paired" }

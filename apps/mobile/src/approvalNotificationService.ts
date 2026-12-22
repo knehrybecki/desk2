@@ -135,6 +135,16 @@ export async function readApplePushToken(): Promise<string | null> {
   }
 }
 
+/** Allowed already, may be asked for, or refused so that only the settings of the phone can change it. */
+export async function notificationPermission(): Promise<'granted' | 'ask' | 'blocked'> {
+  try {
+    const now = await Notifications.getPermissionsAsync();
+    return now.granted ? 'granted' : now.canAskAgain ? 'ask' : 'blocked';
+  } catch {
+    return 'blocked';
+  }
+}
+
 /** Requests the permission to show notifications, both local ones and those from Apple. */
 export async function requestApprovalNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;

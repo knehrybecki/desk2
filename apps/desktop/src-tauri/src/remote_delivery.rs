@@ -1,13 +1,15 @@
 //! Notifications for phones: generic notices only, never prompts, paths or transcripts.
 //! An iPhone that gave Desk its Apple token gets them from Apple (`apns.rs`); a phone
-//! without one can use an ntfy server that the owner set.
+//! An Android phone asks for them itself over its connection with Desk and confirms each one
+//! (`PushStore::notices`). A phone with neither can use an ntfy server that the owner set.
 use crate::apns::{Alert, AlertError};
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +84,9 @@ struct Device {
     topic: String,
     #[serde(default)]
     apple: Option<AppleToken>,
+    /// Set by a phone that asks for its notices itself: does it allow showing them?
+    #[serde(default)]
+    direct: Option<bool>,
 }
 /// The address of the Desk app on one iPhone, given by Apple to the app and by the app to Desk.
 #[derive(Clone, Serialize, Deserialize)]
@@ -97,19 +102,30 @@ struct AppleToken {
 }
 impl Device {
     fn fresh(paired_at: u64, enabled: bool) -> Self {
-        Self { paired_at, enabled, topic: new_topic(), apple: None }
+        Self { paired_at, enabled, topic: new_topic(), apple: None, direct: None }
     }
     fn apple(&self) -> Option<&AppleToken> {
         self.apple.as_ref().filter(|a| !a.gone)
     }
+    /// The phone comes for its notices itself, Desk has nowhere to send them.
+    fn comes(&self) -> bool {
+        self.apple.is_none() && self.direct.is_some()
+    }
     /// An iPhone never falls back to ntfy: its owner did not choose that server for it.
     fn reachable(&self, server: &str) -> bool {
-        if self.apple.is_some() { self.apple().is_some() } else { !server.is_empty() }
+        if self.apple.is_some() { self.apple().is_some() } else { self.direct.unwrap_or(!server.is_empty()) }
     }
 }
 fn new_topic() -> String {
     format!("desk-{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())
 }
+fn new_notice() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
+/// Most notices given to a phone at once.
+const NOTICE_BATCH: usize = 16;
+/// A phone waits up to 25 s in one question, so one silent for longer than this is away.
+const AWAY_SECS: u64 = 45;
 const MAIL_CHANNEL: &str = "mail";
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -124,6 +140,9 @@ struct Channel {
 #[derive(Clone, Serialize, Deserialize)]
 struct Pending {
     id: String,
+    /// What a phone knows this notice by. `id` names the session, so it stays here.
+    #[serde(default)]
+    notice: String,
     kind: EventKind,
     created: u64,
     targets: Vec<String>,
@@ -162,11 +181,14 @@ impl Default for Storage {
         }
     }
 }
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Delivery {
     pub at: u64,
     pub accepted: u32,
+    /// How many of the accepted ones the phone itself said it has shown.
+    #[serde(default)]
+    pub confirmed: u32,
     pub failed: u32,
     pub code: Option<String>,
 }
@@ -197,6 +219,8 @@ pub struct View {
     pub devices: BTreeMap<String, bool>,
     /// Phones that Desk can reach through Apple. The tokens stay here.
     pub apple: Vec<String>,
+    /// Phones that come for their notices themselves, and whether each allows showing them.
+    pub direct: BTreeMap<String, bool>,
     pub channels: Vec<ChannelView>,
     pub last_delivery: Option<Delivery>,
 }
@@ -225,10 +249,41 @@ pub struct ChannelInput {
     pub token: Option<String>,
     pub target: Option<String>,
 }
+/// One notice for a phone that came for it: a generic text, nothing about the session.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Notice {
+    pub id: String,
+    pub kind: &'static str,
+    pub text: &'static str,
+}
+/// A phone's question for its notices.
+pub struct Ask<'a> {
+    pub node: &'a str,
+    pub paired_at: u64,
+    /// It may hear about approvals and calls.
+    pub terminal: bool,
+    /// Notifications are allowed on the phone.
+    pub allowed: bool,
+    pub english: bool,
+    /// Notices it has shown since the last question.
+    pub ack: &'a [String],
+}
+/// What is known of such a phone while Desk runs.
+#[derive(Default)]
+struct Comer {
+    seen: u64,
+    /// The newest question; an older one still waiting belongs to a lost connection.
+    turn: u64,
+    test: Option<String>,
+}
 pub struct PushStore {
     path: PathBuf,
     data: Mutex<Storage>,
     previous: Mutex<BTreeMap<String, String>>,
+    /// Never locked together with `data`.
+    comers: Mutex<HashMap<String, Comer>>,
+    /// Rung when there may be something new for a waiting phone or a waiting test.
+    bell: Condvar,
 }
 pub struct Outbound {
     pub url: String,
@@ -364,6 +419,8 @@ impl PushStore {
             path,
             data: Mutex::new(data),
             previous: Mutex::new(BTreeMap::new()),
+            comers: Mutex::new(HashMap::new()),
+            bell: Condvar::new(),
         }
     }
     fn edit<T>(&self, f: impl FnOnce(&mut Storage) -> Result<T, String>) -> Result<T, String> {
@@ -388,6 +445,7 @@ impl PushStore {
                 .map(|(k, v)| (k.clone(), v.enabled))
                 .collect(),
             apple: d.devices.iter().filter(|(_, v)| v.apple().is_some()).map(|(k, _)| k.clone()).collect(),
+            direct: d.devices.iter().filter(|(_, v)| v.comes()).map(|(k, v)| (k.clone(), v.direct == Some(true))).collect(),
             channels: {
                 let c = d.channels.iter().find(|c| c.kind == MAIL_CHANNEL);
                 vec![ChannelView {
@@ -416,8 +474,8 @@ impl PushStore {
         }
         self.edit(|d| {
             if d.server != server {
-                // A phone reached through Apple has nothing to do with this server.
-                d.devices.retain(|_, v| v.apple.is_some());
+                // A phone reached another way has nothing to do with this server.
+                d.devices.retain(|_, v| v.apple.is_some() || v.direct.is_some());
                 for v in d.devices.values_mut() {
                     v.topic = new_topic();
                 }
@@ -434,7 +492,7 @@ impl PushStore {
     }
     pub fn device(&self, node: &str, paired_at: u64, enabled: bool) -> Result<(), String> {
         self.edit(|d| {
-            let known = d.devices.get(node).is_some_and(|v| v.paired_at == paired_at && v.apple.is_some());
+            let known = d.devices.get(node).is_some_and(|v| v.paired_at == paired_at && (v.apple.is_some() || v.direct.is_some()));
             if enabled && !known && d.server.is_empty() {
                 return Err("Otwórz Desk na telefonie, żeby włączyć powiadomienia.".into());
             }
@@ -489,6 +547,8 @@ impl PushStore {
         })
     }
     pub fn revoke(&self, node: &str) -> Result<(), String> {
+        self.comers.lock().unwrap().remove(node);
+        self.bell.notify_all();
         self.edit(|d| {
             d.devices.remove(node);
             for p in &mut d.pending {
@@ -500,7 +560,7 @@ impl PushStore {
     pub fn subscription(&self, node: &str, paired_at: u64) -> Option<Subscription> {
         let d = self.data.lock().unwrap();
         let phone = d.devices.get(node)?;
-        (phone.enabled && phone.paired_at == paired_at && phone.apple.is_none() && !d.server.is_empty()).then(|| {
+        (phone.enabled && phone.paired_at == paired_at && phone.apple.is_none() && phone.direct.is_none() && !d.server.is_empty()).then(|| {
             Subscription {
                 server: d.server.clone(),
                 topic: phone.topic.clone(),
@@ -552,7 +612,86 @@ impl PushStore {
             Ok(())
         })
     }
+    /// Answers a phone that comes for its notices: at once when there are any, else after `wait`.
+    /// A notice stays in the queue until the phone says that it has shown it.
+    pub fn notices(&self, ask: &Ask, now: u64, wait: Duration, alive: &dyn Fn() -> bool) -> Result<Vec<Notice>, String> {
+        self.edit(|d| {
+            let fresh = || Device::fresh(ask.paired_at, true);
+            let device = d.devices.entry(ask.node.into()).or_insert_with(fresh);
+            if device.paired_at != ask.paired_at {
+                *device = fresh();
+            }
+            device.direct = Some(ask.allowed);
+            let mut shown = 0;
+            for p in &mut d.pending {
+                let had = p.targets.len();
+                let done = ask.ack.contains(&p.notice);
+                p.targets.retain(|t| t != ask.node || (ask.allowed && !done));
+                shown += u32::from(done && p.targets.len() < had);
+            }
+            d.pending.retain(|p| !p.targets.is_empty());
+            if shown > 0 {
+                d.last_delivery = Some(Delivery { at: now, accepted: shown, confirmed: shown, ..Default::default() });
+            }
+            Ok(())
+        })?;
+        let turn = {
+            let mut comers = self.comers.lock().unwrap();
+            let comer = comers.entry(ask.node.into()).or_default();
+            comer.seen = now;
+            comer.turn += 1;
+            if comer.test.as_ref().is_some_and(|t| ask.ack.contains(t)) {
+                comer.test = None;
+            }
+            comer.turn
+        };
+        self.bell.notify_all();
+        if !ask.allowed {
+            return Ok(vec![]);
+        }
+        let start = Instant::now();
+        loop {
+            let mut found = self.waiting_for(ask, now + start.elapsed().as_secs(), Self::minute_now());
+            let comers = self.comers.lock().unwrap();
+            let Some(comer) = comers.get(ask.node).filter(|c| c.turn == turn && alive()) else {
+                return Ok(vec![]);
+            };
+            if let Some(test) = &comer.test {
+                let text = if ask.english { "A test notification from Desk." } else { "Próbne powiadomienie z Deska." };
+                found.push(Notice { id: test.clone(), kind: "test", text });
+            }
+            let left = wait.saturating_sub(start.elapsed());
+            if !found.is_empty() || left.is_zero() {
+                return Ok(found);
+            }
+            // In short steps: the bell may ring between the two locks, and `alive` rings none.
+            drop(self.bell.wait_timeout(comers, left.min(Duration::from_secs(1))).unwrap());
+        }
+    }
+    fn waiting_for(&self, ask: &Ask, now: u64, minute: u16) -> Vec<Notice> {
+        let d = self.data.lock().unwrap();
+        if !d.devices.get(ask.node).is_some_and(|v| v.enabled && v.comes()) {
+            return vec![];
+        }
+        d.pending
+            .iter()
+            .filter(|p| p.targets.iter().any(|t| t == ask.node))
+            .filter(|p| ask.terminal || !matches!(p.kind, EventKind::Approval | EventKind::Call))
+            .filter(|p| now.saturating_sub(p.created) <= p.kind.lives() && d.preferences.allows(p.kind, minute))
+            .take(NOTICE_BATCH)
+            .map(|p| Notice {
+                id: p.notice.clone(),
+                kind: p.kind.group(),
+                text: if ask.english { p.kind.english() } else { p.kind.message() },
+            })
+            .collect()
+    }
     pub fn send(&self, id: &str, kind: EventKind, now: u64) -> Result<(), String> {
+        let queued = self.queue(id, kind, now);
+        self.bell.notify_all();
+        queued
+    }
+    fn queue(&self, id: &str, kind: EventKind, now: u64) -> Result<(), String> {
         self.edit(|d| {
             if d.seen.iter().any(|s| s == id) {
                 return Ok(());
@@ -581,6 +720,7 @@ impl PushStore {
                 }
                 d.pending.push(Pending {
                     id: id.into(),
+                    notice: new_notice(),
                     kind,
                     created: now,
                     targets,
@@ -652,9 +792,7 @@ impl PushStore {
         });
         let mut status = Delivery {
             at: now,
-            accepted: 0,
-            failed: 0,
-            code: None,
+            ..Default::default()
         };
         let mut attempted = 0;
         for pending in &mut next.pending {
@@ -696,6 +834,10 @@ impl PushStore {
                     let Some(device) = next.devices.get_mut(target).filter(|v| allowed && v.enabled && v.reachable(&next.server)) else {
                         continue;
                     };
+                    if device.comes() {
+                        remain.push(target.clone());
+                        continue;
+                    }
                     to_phone(device, &next.server, &next.token, Some(pending.kind), now, sender)
                 };
                 attempted += 1;
@@ -725,18 +867,73 @@ impl PushStore {
         Ok(status)
     }
     /// Sends the test notice now, past the queue, the chosen events and the quiet hours.
-    pub fn test(&self, paired: &[(String, u64, bool)], now: u64, sender: &dyn Sender) -> Result<Delivery, String> {
+    /// A phone that comes for its notices has `wait` to say that it has shown it.
+    /// `old`: Android phones whose app does not come yet, so nothing can reach them.
+    pub fn test(&self, paired: &[(String, u64, bool)], old: u32, now: u64, wait: Duration, sender: &dyn Sender) -> Result<Delivery, String> {
+        let mut status = Delivery { at: now, ..Default::default() };
+        let mut asked = vec![];
+        {
+            let comers: Vec<_> = {
+                let d = self.data.lock().unwrap();
+                paired
+                    .iter()
+                    .filter_map(|(node, at, _)| d.devices.get(node).filter(|v| v.enabled && v.paired_at == *at && v.comes()).map(|v| (node, v.direct)))
+                    .collect()
+            };
+            let mut known = self.comers.lock().unwrap();
+            for (node, allowed) in comers {
+                if allowed != Some(true) {
+                    status.count(&Sent::Dropped("PHONE_OFF".into()));
+                    continue;
+                }
+                let id = new_notice();
+                known.entry(node.clone()).or_default().test = Some(id.clone());
+                asked.push((node.clone(), id));
+            }
+        }
+        self.bell.notify_all();
+        for _ in 0..old {
+            status.count(&Sent::Dropped("PHONE_OLD_APP".into()));
+        }
         self.edit(|d| {
-            let mut status = Delivery { at: now, accepted: 0, failed: 0, code: None };
             for (node, at, _) in paired {
-                let Some(device) = d.devices.get_mut(node).filter(|v| v.enabled && v.paired_at == *at && v.reachable(&d.server)) else {
+                let Some(device) = d.devices.get_mut(node).filter(|v| v.enabled && v.paired_at == *at && v.reachable(&d.server) && !v.comes()) else {
                     continue;
                 };
                 status.count(&to_phone(device, &d.server, &d.token, None, now, sender));
             }
-            if status.accepted + status.failed == 0 {
-                status.code = Some("NO_PHONE".into());
+            Ok(())
+        })?;
+        let start = Instant::now();
+        let mut comers = self.comers.lock().unwrap();
+        loop {
+            let open = |(node, id): &(String, String)| comers.get(node).is_some_and(|c| c.test.as_ref() == Some(id));
+            let left = wait.saturating_sub(start.elapsed());
+            if left.is_zero() || !asked.iter().any(open) {
+                break;
             }
+            comers = self.bell.wait_timeout(comers, left).unwrap().0;
+        }
+        for (node, id) in asked {
+            match comers.get_mut(&node) {
+                Some(c) if c.test.as_ref() == Some(&id) => {
+                    // Shown an hour later it would only surprise.
+                    c.test = None;
+                    let away = (now + start.elapsed().as_secs()).saturating_sub(c.seen) > AWAY_SECS;
+                    status.count(&Sent::Dropped(if away { "PHONE_AWAY" } else { "PHONE_SILENT" }.into()));
+                }
+                Some(_) => {
+                    status.count(&Sent::Accepted);
+                    status.confirmed += 1;
+                }
+                None => status.count(&Sent::Dropped("PHONE_AWAY".into())),
+            }
+        }
+        drop(comers);
+        if status.accepted + status.failed == 0 {
+            status.code = Some("NO_PHONE".into());
+        }
+        self.edit(|d| {
             d.last_delivery = Some(status.clone());
             Ok(status)
         })
@@ -877,11 +1074,83 @@ mod tests {
     fn the_test_goes_out_whatever_is_chosen_and_says_when_there_is_no_phone() {
         let s = PushStore::new(PathBuf::new());
         let sender = Fake::default();
-        assert_eq!(s.test(&[], 1, &sender).unwrap().code.as_deref(), Some("NO_PHONE"));
+        assert_eq!(s.test(&[], 0, 1, Duration::ZERO, &sender).unwrap().code.as_deref(), Some("NO_PHONE"));
         s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
         s.settings(SettingsInput { server: String::new(), token: None, preferences: Preferences::default() }).unwrap();
-        assert_eq!(s.test(&[("i".into(), 1, false)], 1, &sender).unwrap().accepted, 1);
+        assert_eq!(s.test(&[("i".into(), 1, false)], 0, 1, Duration::ZERO, &sender).unwrap().accepted, 1);
         assert_eq!(sender.alerts.borrow()[0].text, "Próbne powiadomienie z Deska.");
+    }
+    fn ask<'a>(allowed: bool, ack: &'a [String]) -> Ask<'a> {
+        Ask { node: "a", paired_at: 1, terminal: true, allowed, english: false, ack }
+    }
+    fn take(s: &PushStore, ask: &Ask, now: u64) -> Vec<Notice> {
+        s.notices(ask, now, Duration::ZERO, &|| true).unwrap()
+    }
+    #[test]
+    fn an_android_phone_comes_for_its_notices_and_confirms_them() {
+        let s = PushStore::new(PathBuf::new());
+        let paired = [("a".to_string(), 1, true)];
+        s.send("before", EventKind::Finished, 1).unwrap();
+        assert!(take(&s, &ask(true, &[]), 2).is_empty(), "nothing from before it came");
+        assert_eq!((s.view().devices["a"], s.view().direct["a"]), (true, true));
+        s.send("finished:/private/task", EventKind::Finished, 3).unwrap();
+        let sender = Fake::default();
+        assert_eq!(s.dispatch(&paired, 4, 600, &sender).unwrap(), Delivery { at: 4, ..Default::default() });
+        let got = take(&s, &ask(true, &[]), 5);
+        assert_eq!((got.len(), got[0].text), (1, EventKind::Finished.message()));
+        assert!(!serde_json::to_string(&got).unwrap().contains("private"));
+        assert_eq!(take(&s, &ask(true, &[]), 6), got, "an answer that got lost comes again");
+        assert!(take(&s, &ask(true, &[got[0].id.clone()]), 7).is_empty());
+        assert_eq!(s.view().last_delivery.unwrap().confirmed, 1);
+        assert!(s.data.lock().unwrap().pending.is_empty());
+        s.send("ask", EventKind::Approval, 8).unwrap();
+        assert!(take(&s, &Ask { terminal: false, ..ask(true, &[]) }, 9).is_empty(), "no right to approvals");
+        s.device("a", 1, false).unwrap();
+        s.send("off", EventKind::Finished, 10).unwrap();
+        assert!(take(&s, &ask(true, &[]), 11).is_empty(), "switched off in Desk");
+        assert!(!s.view().devices["a"], "coming again does not switch it on");
+    }
+    #[test]
+    fn a_waiting_phone_hears_at_once_and_an_older_question_ends() {
+        let s = PushStore::new(PathBuf::new());
+        take(&s, &ask(true, &[]), 1);
+        std::thread::scope(|t| {
+            let wait = || s.notices(&ask(true, &[]), 1, Duration::from_secs(20), &|| true).unwrap();
+            let lost = t.spawn(wait);
+            std::thread::sleep(Duration::from_millis(100));
+            let start = Instant::now();
+            let waits = t.spawn(wait);
+            assert!(lost.join().unwrap().is_empty());
+            s.send("x", EventKind::Finished, 1).unwrap();
+            assert_eq!(waits.join().unwrap().len(), 1);
+            assert!(start.elapsed() < Duration::from_secs(5));
+        });
+        s.revoke("a").unwrap();
+        assert!(s.view().direct.is_empty());
+    }
+    #[test]
+    fn the_test_says_what_became_of_it_on_an_android_phone() {
+        let s = PushStore::new(PathBuf::new());
+        let paired = [("a".to_string(), 1, true)];
+        let sender = Fake::default();
+        let code = |old, now| s.test(&paired, old, now, Duration::from_millis(50), &sender).unwrap().code;
+        assert_eq!(code(1, 1).as_deref(), Some("PHONE_OLD_APP"));
+        take(&s, &ask(false, &[]), 1);
+        assert_eq!(code(0, 2).as_deref(), Some("PHONE_OFF"));
+        take(&s, &ask(true, &[]), 3);
+        assert_eq!(code(0, 4).as_deref(), Some("PHONE_SILENT"));
+        assert_eq!(code(0, 400).as_deref(), Some("PHONE_AWAY"));
+        assert!(take(&s, &ask(true, &[]), 401).is_empty(), "a test that failed does not come later");
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                let got = s.notices(&ask(true, &[]), 401, Duration::from_secs(10), &|| true).unwrap();
+                assert_eq!(got[0].kind, "test");
+                take(&s, &ask(true, &[got[0].id.clone()]), 401);
+            });
+            let done = s.test(&paired, 0, 401, Duration::from_secs(10), &sender).unwrap();
+            assert_eq!((done.accepted, done.confirmed, done.code), (1, 1, None));
+        });
+        assert!(sender.messages.borrow().is_empty());
     }
     #[test]
     fn a_new_ntfy_server_does_not_touch_the_iphone() {

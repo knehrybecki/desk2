@@ -48,6 +48,9 @@ pub const MAX_CALLS: usize = 2;
 const CALL_IDLE_SECS: u64 = 10 * 60;
 /// How often abandoned calls are looked for.
 const CALL_REAP_EVERY: Duration = Duration::from_secs(60);
+/// How long a test notification waits for the phone's word. A phone at rest was seen to take up to
+/// ten seconds: it hears nothing until its own next sign of life.
+const TEST_WAIT: Duration = Duration::from_secs(20);
 /// The agent's spoken reply is cut here (a call answer is a few sentences).
 const MAX_CALL_REPLY: usize = 12 * 1024;
 /// How long one `callSay` waits for the agent's turn; shorter than the phone's
@@ -332,6 +335,9 @@ pub enum Request {
     PushSubscription,
     /// The address that Apple gave the app on this iPhone; none when the phone wants no notifications.
     PushToken { token: Option<String>, language: Option<String> },
+    /// An Android phone comes for its notices: `ack` are the ones it has shown, `allowed` whether it
+    /// may show any, `wait` how many seconds to hold the answer when there is nothing.
+    Notices { ack: Vec<String>, allowed: bool, wait: u32, language: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1428,6 +1434,22 @@ impl Core {
                     Err(e) => error("bad_request", e),
                 }
             }
+            Request::Notices { ack, allowed, wait, language } => {
+                let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
+                let Some(paired_at) = paired else {
+                    return error("unauthorized", "device is not paired");
+                };
+                let ask = crate::remote_delivery::Ask {
+                    node: peer, paired_at, terminal: terminal_access, allowed, english: language.as_deref() == Some("en"), ack: &ack,
+                };
+                let alive = || !self.stopped.load(Ordering::SeqCst) && self.generation(peer) == epoch;
+                let wait = Duration::from_secs(wait.into()).min(CALL_TURN_TIMEOUT);
+                match self.push.notices(&ask, now, wait, &alive) {
+                    Ok(_) if !alive() => error("forbidden", "the phone's rights have changed"),
+                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer) }) },
+                    Err(e) => error("internal", e),
+                }
+            }
             Request::ListSessions => Response::Sessions {
                 sessions: self.bridge.sessions(),
             },
@@ -2267,7 +2289,7 @@ impl RemoteState {
     pub fn poll_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
         let now = now();
         if self.core.stopped.load(Ordering::SeqCst) || !self.running.try_lock().is_ok_and(|r| r.is_some()) {
-            return Ok(crate::remote_delivery::Delivery { at: now, accepted: 0, failed: 0, code: None });
+            return Ok(crate::remote_delivery::Delivery { at: now, ..Default::default() });
         }
         let sessions = self.core.bridge.sessions().into_iter().map(|s|
             (s.slug, s.state.unwrap_or_default(), s.last_active_ts.unwrap_or(0))).collect::<Vec<_>>();
@@ -2285,7 +2307,10 @@ impl RemoteState {
         if self.core.stopped.load(Ordering::SeqCst) {
             return Err("Włącz dostęp zdalny, żeby wysłać powiadomienie.".into());
         }
-        self.core.push.test(&self.push_targets(), now(), sender)
+        let direct = self.core.push.view().direct;
+        // The app names itself "Android" when it pairs. One that has never come for its notices is too old.
+        let old = self.devices().iter().filter(|d| d.device.name == "Android" && !direct.contains_key(&d.device.node_id)).count();
+        self.core.push.test(&self.push_targets(), old as u32, now(), TEST_WAIT, sender)
     }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
@@ -2466,6 +2491,26 @@ mod tests {
         core.revoke("a").unwrap();
         assert!(matches!(core.handle("a", Request::PushSubscription, 104),
             Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn an_android_phone_comes_only_for_its_own_notices() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
+            r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
+        assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
+        let (token, _) = core.issue_token(100);
+        assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
+        assert_eq!(come("", 102), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        core.push.send("finished:app-1234:7", crate::remote_delivery::EventKind::Finished, 103).unwrap();
+        let Response::Done { data } = come("", 104) else { panic!("no answer") };
+        assert_eq!(data["notices"][0]["kind"], "desk-finished");
+        assert!(!data.to_string().contains("app-1234"));
+        let id = data["notices"][0]["id"].to_string();
+        assert_eq!(come(&id, 105), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        core.revoke("a").unwrap();
+        assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));
     }
 
     #[test]

@@ -30,7 +30,7 @@ const pl = {
   token: 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.',
   unreachable: 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.',
   notCode: 'Wklej pełny link parowania desk://pair/.',
-  native: NATIVE_UNAVAILABLE_MESSAGE, background: 'Połączono z komputerem, powiadomienia działają',
+  native: NATIVE_UNAVAILABLE_MESSAGE,
 };
 const en: typeof pl = {
   replaceTitle: 'Change the computer?',
@@ -39,7 +39,7 @@ const en: typeof pl = {
   token: 'The pairing code is wrong, used or out of date. Show a new one on the computer.',
   unreachable: 'Cannot reach the computer. Check that Desk is running and remote access is on.',
   notCode: 'Paste the whole pairing link desk://pair/.',
-  native: 'This build has no connection module.', background: 'Connected to the computer, notifications work',
+  native: 'This build has no connection module.',
 };
 
 /** Asks before a pairing link replaces the desktop the phone is paired with. */
@@ -218,16 +218,10 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     return () => sub.remove();
   }, [askFor, pairFromUrl]);
 
-  // Keep the P2P iroh tunnel alive on Android while paired so approvals, bot replies,
-  // and full-screen calls arrive immediately in the background without Firebase/cloud push.
+  // The background service of Android starts in `useBackgroundNotices`; without a computer it ends here.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !native) return;
-    if (real?.host) {
-      native.startKeepAlive?.('Desk', text.current.background).catch(() => {});
-    } else {
-      native.stopKeepAlive?.().catch(() => {});
-    }
-  }, [native, real]);
+    if (Platform.OS === 'android' && native && !starting && !real?.host) native.stopKeepAlive?.().catch(() => {});
+  }, [native, real, starting]);
 
   return { transport: real ?? unpaired, starting, ask, askFor, cancelAsk, notice, epoch, pairFromUrl, disconnect };
 }

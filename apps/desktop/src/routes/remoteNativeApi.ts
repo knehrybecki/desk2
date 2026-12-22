@@ -3,11 +3,13 @@ import type { PhoneRights, RemoteDevice, RemotePushSubscription, ServerHost, Ser
 
 export type PushEvent = "approval" | "finished" | "botReply" | "call";
 export interface PushPreferences { events: PushEvent[]; quiet: boolean; quietStart: number; quietEnd: number }
-export interface PushDelivery { at: number; accepted: number; failed: number; code: string | null }
+export interface PushDelivery { at: number; accepted: number; confirmed?: number; failed: number; code: string | null }
 export interface PushView {
   server: string; hasToken: boolean; preferences: PushPreferences; devices: Record<string, boolean>;
   /** Phones that Desk reaches through Apple. */
   apple: string[];
+  /** Phones with Android that come for their notices, and whether notifications are allowed on them. */
+  direct?: Record<string, boolean>;
   channels: { kind: string; enabled: boolean; configured: boolean }[]; lastDelivery: PushDelivery | null;
 }
 export interface AppleKey { configured: boolean; teamId: string; keyId: string; bundleId: string }
@@ -37,6 +39,10 @@ export function rightsOf(d: Pick<RemoteDevice, "terminalAccess" | "rights">): Ph
 }
 const DELIVERY_HELP: Record<string, string> = {
   NO_PHONE: "Żaden telefon nie ma włączonych powiadomień.",
+  PHONE_OFF: "Powiadomienia są wyłączone w telefonie. Włącz je w aplikacji Desk, w Ustawieniach.",
+  PHONE_AWAY: "Telefon nie ma teraz połączenia z tym komputerem. Sprawdź w nim internet i otwórz Desk.",
+  PHONE_SILENT: "Telefon jest połączony, ale nie potwierdził powiadomienia. Otwórz na nim Desk i spróbuj ponownie.",
+  PHONE_OLD_APP: "Aplikacja w telefonie nie zgłosiła się po powiadomienia. Zaktualizuj ją i otwórz.",
   APPLE_KEY: "Dodaj klucz Apple, żeby wysyłać na iPhone’a.",
   APPLE_KEY_FILE: "Zapisany klucz Apple jest uszkodzony. Dodaj go jeszcze raz.",
   APPLE_GONE: "Apple nie zna już tego iPhone’a. Otwórz na nim Desk, a zgłosi się od nowa.",
@@ -46,8 +52,17 @@ const DELIVERY_HELP: Record<string, string> = {
 };
 export function deliveryLabel(value: PushDelivery, tr: (text: string) => string = (text) => text): string {
   const help = value.code ? DELIVERY_HELP[value.code] : undefined;
-  if (help) return tr(help);
+  const confirmed = value.confirmed ? `${tr("Telefon pokazał powiadomienie")}: ${value.confirmed}.` : "";
+  if (help) return [confirmed, tr(help)].filter(Boolean).join(" ");
+  if (confirmed && value.confirmed === value.accepted && !value.failed) return confirmed;
   return `${tr("Serwer przyjął")}: ${value.accepted}. ${tr("Błędy")}: ${value.failed}${value.code ? " (" + value.code + ")" : ""}. ${tr("To nie jest potwierdzenie odbioru telefonu.")}`;
+}
+/** Why a phone gets no notifications although nothing is wrong in Desk; null when there is nothing to say. */
+export function phoneNoticeHelp(d: Pick<RemoteDevice, "nodeId" | "name">, push: PushView | undefined): string | null {
+  if (!push || push.apple.includes(d.nodeId)) return null;
+  const allowed = push.direct?.[d.nodeId];
+  if (allowed === false) return DELIVERY_HELP.PHONE_OFF;
+  return allowed === undefined && d.name === "Android" ? DELIVERY_HELP.PHONE_OLD_APP : null;
 }
 export function minuteInput(value: number): string {
   return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;

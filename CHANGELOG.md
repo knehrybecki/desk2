@@ -3,6 +3,16 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Android: "Send a test" also goes to the phone and says whether the phone showed it, and if not, why. Desk shows when notifications are off on the phone.
+- Android: after pairing, the phone asks whether to turn notifications on, and leads to its settings when they are blocked there.
+
+### Fixed
+- Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.
+- Android: the app could close by itself right after the start or after pairing.
+
 ## [2.0.6] - 2026-12-22
 
 ### Added
