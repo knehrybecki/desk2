@@ -12,33 +12,43 @@ import { fill, flowKey, newer } from "./flowModel";
 const FLOWS = ["flows"] as const;
 const RUNS = ["flow-runs"] as const;
 
-/** Every workflow and its runs, kept up to date by what the app says about them. */
-export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean; error: string } {
+/** Listens to the app for as long as the component is there. */
+function useAppEvent<T>(on: (handler: (e: T) => void) => Promise<() => void>, handler: (e: T) => void): void {
+  const latest = useRef(handler);
+  latest.current = handler;
+  useEffect(() => {
+    let gone = false;
+    let off: (() => void) | null = null;
+    void on((e) => latest.current(e)).then((stop) => (gone ? stop() : void (off = stop)));
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, [on]);
+}
+
+/** Every run, kept up to date by what the app says about it. */
+export function useFlowRuns() {
   const qc = useQueryClient();
-  const flows = useQuery({ queryKey: FLOWS, queryFn: () => api.flowList(), retry: false });
-  const runs = useQuery({
+  useAppEvent(api.onFlowRun, (run) => {
+    const isNew = !qc.getQueryData<FlowRun[]>(RUNS)?.some((r) => r.id === run.id);
+    qc.setQueryData<FlowRun[]>(RUNS, (all) => newer(all, run));
+    if (isNew) void qc.invalidateQueries({ queryKey: FLOWS });
+  });
+  return useQuery({
     queryKey: RUNS,
     // An event may have come while the list was on its way.
     queryFn: async () => (await api.flowRuns()).reduce((all, run) => newer(all, run), qc.getQueryData<FlowRun[]>(RUNS) ?? []),
     retry: false,
   });
-  useEffect(() => {
-    let gone = false;
-    const off: (() => void)[] = [];
-    const keep = (stop: () => void) => (gone ? stop() : void off.push(stop));
-    void api
-      .onFlowRun((run) => {
-        const isNew = !qc.getQueryData<FlowRun[]>(RUNS)?.some((r) => r.id === run.id);
-        qc.setQueryData<FlowRun[]>(RUNS, (all) => newer(all, run));
-        if (isNew) void qc.invalidateQueries({ queryKey: FLOWS });
-      })
-      .then(keep);
-    void api.onFlowDraft(() => void qc.invalidateQueries({ queryKey: FLOWS })).then(keep);
-    return () => {
-      gone = true;
-      off.forEach((stop) => stop());
-    };
-  }, [qc]);
+}
+
+/** Every workflow and its runs. */
+export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean; error: string } {
+  const qc = useQueryClient();
+  const flows = useQuery({ queryKey: FLOWS, queryFn: () => api.flowList(), retry: false });
+  const runs = useFlowRuns();
+  useAppEvent(api.onFlowDraft, () => void qc.invalidateQueries({ queryKey: FLOWS }));
   const error = flows.error ?? runs.error;
   return { flows: flows.data ?? [], runs: runs.data ?? [], ready: flows.isSuccess && runs.isSuccess, error: error ? String(error) : "" };
 }

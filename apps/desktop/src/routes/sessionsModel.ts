@@ -48,6 +48,19 @@ export interface SesInput {
   programs?: Record<string, ProgramStatus>;
   /** Live unified chat thread overrides keyed by session slug so avatars & models track the picked model. */
   threadOverrides?: Map<string, SessionThreadOverride>;
+  /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
+  flows?: Map<string, { title: string; project: string }>;
+}
+
+/** Copies of the code that workflows made and the scan of projects has not found yet. */
+function newCopies(i: SesInput): Project[] {
+  const known = new Set(i.projects.map((p) => p.path));
+  return [...i.sessions, ...i.hidden].flatMap((s) => {
+    const flow = i.flows?.get(s.slug);
+    if (!flow || flow.project === s.path || known.has(s.path)) return [];
+    known.add(s.path);
+    return [{ path: s.path, name: baseName(s.path), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(flow.project, i.projects), claudeSessions: 0 }];
+  });
 }
 
 /** A hook that works or waits wins (it is live); otherwise a program's own report, then the hook's idle or exit. */
@@ -98,7 +111,8 @@ export function rootPathOf(path: string, projects: Project[]): string {
   return hit?.worktreeOf ?? path;
 }
 
-export function buildSesModel(i: SesInput): SesModel {
+export function buildSesModel(input: SesInput): SesModel {
+  const i = { ...input, projects: [...input.projects, ...newCopies(input)] };
   const hiddenProjects = new Set(i.layout.hiddenProjects ?? []);
   const inHiddenProject = (path: string) =>
     [...hiddenProjects].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
@@ -183,7 +197,7 @@ export function buildSesModel(i: SesInput): SesModel {
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
-    const title = customTitle ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),

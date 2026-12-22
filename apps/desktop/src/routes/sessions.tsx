@@ -42,6 +42,8 @@ import { brandAvatarId } from "@/lib/chatChoices";
 import { approvalSummary } from "@/lib/chatModel";
 import { threadModel } from "@/lib/tileChat";
 import { joinProjectPath } from "./filesModel";
+import { useFlowRuns } from "./flow/flowData";
+import { flowSessions } from "./flow/flowModel";
 import { buildSesModel, rootPathOf, type ChatPendingEntry, type SessionThreadOverride, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
@@ -190,9 +192,11 @@ export function SessionsView() {
     return map;
   }, [threads, agyInstalled]);
 
+  const { data: flowRuns } = useFlowRuns();
+  const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides],
+    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows }) : null),
+    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.

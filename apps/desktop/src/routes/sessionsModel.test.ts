@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ProgramStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { vi } from "vitest";
+import { flowRunning } from "@/lib/flowFixture";
+import { flowSessions } from "./flow/flowModel";
 import {
   ageText,
   answerFrameApproval,
@@ -56,6 +58,22 @@ describe("sessions model", () => {
     });
     expect(m.sessions.map((session) => session.id)).toEqual(["main", "second"]);
     expect(m.sessions[1].title).toBe("Testy");
+  });
+
+  it("a workflow session carries its role and workflow name", () => {
+    const run = flowRunning();
+    const copy = run.copies.wspolna.path!;
+    const input = {
+      projects: [proj(run.project)], sessions: [sess("sklep-codex", copy, "codex"), sess("sklep-claude", copy), sess("moja", run.project)], hidden: [], states: [],
+      branches: new Map(), layout, now, flows: flowSessions([run]),
+    };
+    const m = buildSesModel(input);
+    expect(m.sessions.map((s) => s.title)).toEqual(["Szuka · Nocne szukanie błędów", "Naprawia · Nocne szukanie błędów", "Claude Code"]);
+    // The copy of the code is new, the list of projects does not have it yet.
+    expect(m.projects.filter((p) => p.inGrid).map((p) => p.path)).toEqual([run.project]);
+
+    const renamed = buildSesModel({ ...input, layout: { ...layout, titles: { "sklep-codex": "Mój łowca" } } });
+    expect(renamed.sessions[0].title).toBe("Mój łowca");
   });
 
   it("formats ages", () => {

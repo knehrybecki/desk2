@@ -382,6 +382,17 @@ export function runOf(view: FlowView, runs: FlowRun[]): FlowRun | undefined {
   return own.find((r) => !isOver(r)) ?? own.find((r) => r.id === view.run) ?? own.sort((a, b) => b.startedMs - a.startedMs)[0];
 }
 
+/** The sessions that runs opened, by slug: how each is called and the project it works for. */
+export const flowSessions = (runs: FlowRun[]): Map<string, { title: string; project: string }> =>
+  new Map(
+    runs.flatMap((run) =>
+      run.def.roles.flatMap((role) => {
+        const slug = run.roles[role.id]?.slug;
+        return slug ? [[slug, { title: `${role.name} · ${run.name}`, project: run.project }] as const] : [];
+      }),
+    ),
+  );
+
 /** What goes on now comes first, also when its file is gone from the project; then the one changed last. */
 export function allFlows(flows: FlowView[], runs: FlowRun[], tr: Tr): FlowView[] {
   const known = new Set(flows.map(flowKey));

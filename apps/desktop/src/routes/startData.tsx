@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { listen } from "@tauri-apps/api/event";
@@ -217,7 +217,8 @@ export function NativeStartContent({
   const leadApproval = snapshot.approvals[0];
   const hasProjects = snapshot.projects.length > 0;
   const recentProjects = snapshot.projects.slice(0, 5);
-  const openTasks = snapshot.tasks.slice(0, 4);
+  const [allTasks, setAllTasks] = useState(false);
+  const openTasks = allTasks ? snapshot.tasks : snapshot.tasks.slice(0, 4);
 
   const kNew = displayCombo("newProject", keys);
   const kSessions = displayCombo("second", keys);
@@ -439,9 +440,11 @@ export function NativeStartContent({
               <span className="landing-card-title">
                 <span>{t("start.tasks")}</span>
               </span>
-              <button type="button" className="landing-link" onClick={() => go("workflow")}>
-                {t("common.show")}
-              </button>
+              {openTasks.length < snapshot.tasks.length && (
+                <button type="button" className="landing-link" onClick={() => setAllTasks(true)}>
+                  {t("start.tasksAll", { n: snapshot.tasks.length })}
+                </button>
+              )}
             </header>
             <div className="landing-card-list">
               {openTasks.map(task => (
