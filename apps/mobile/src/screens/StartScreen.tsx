@@ -1,5 +1,5 @@
 import type { RemotePermissionRequest } from '@desk2/protocol';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EmptyData } from '../components/EmptyData';
 import { liveTexts } from '../liveTexts';
@@ -136,14 +136,7 @@ export function StartScreen({
       <ScreenHeader
         left={
           <View style={styles.brand}>
-            <View style={[styles.brandMark, { backgroundColor: theme.fg }]}>
-              <View
-                style={[
-                  styles.brandMarkSlice,
-                  { backgroundColor: theme.fgSubtle },
-                ]}
-              />
-            </View>
+            <Image source={require('../../assets/logo.png')} style={styles.brandMark} accessible={false} />
             <Text style={[styles.brandText, { color: theme.fg, fontFamily: FONTS.sans }]}>
               {t.brand}
             </Text>
@@ -714,19 +707,10 @@ const styles = StyleSheet.create({
     paddingLeft: 4,
   },
   brandMark: {
-    width: 18,
-    height: 18,
-    borderRadius: 6,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  brandMarkSlice: {
-    position: 'absolute',
-    right: -6,
-    bottom: -6,
-    width: 22,
-    height: 22,
-    transform: [{ rotate: '45deg' }],
+    // The picture has an empty margin around the tile.
+    width: 30,
+    height: 30,
+    margin: -3,
   },
   brandText: {
     fontSize: 18,

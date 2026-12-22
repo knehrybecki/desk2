@@ -18,6 +18,14 @@ describe('mobile distribution contracts', () => {
     for (const text of ['build-ios.sh', 'expo prebuild --platform ios', 'build-ipa.sh', 'publish-mobile.sh']) expect(mobile).toContain(text);
     expect(read('.github/workflows/release.yml')).not.toMatch(/android|ios/i);
   });
+  it('shows the Desk logo instead of the one from the Expo template', () => {
+    const png = (name: string) => readFileSync(resolve(root, 'apps/mobile/assets', name));
+    // The same picture as on the computer.
+    expect(png('splash-icon.png').readUInt32BE(16)).toBe(readFileSync(resolve(root, 'apps/desktop/public/logo.png')).readUInt32BE(16));
+    expect(read('apps/mobile/src/screens/StartScreen.tsx')).toContain('assets/logo.png');
+    // Apple takes an icon only without transparency: colour type 2 is plain RGB.
+    expect([png('icon.png').readUInt32BE(16), png('icon.png')[25]]).toEqual([1024, 2]);
+  });
   it('keeps secure storage out of Android backups and supports explicit desk pairing links', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;
     expect(config.android.package).toBe('app.desk2.mobile');

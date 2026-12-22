@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, type Runtime } from './testing/hookRuntime';
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({
-  View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView',
+  View: 'View', Text: 'Text', TextInput: 'TextInput', ScrollView: 'ScrollView', Image: 'Image',
   Pressable: 'Pressable', KeyboardAvoidingView: 'KeyboardAvoidingView',
   Animated: {
     Value: class { setValue() {} interpolate() { return 1; } },
