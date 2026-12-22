@@ -327,7 +327,8 @@ fn arguments(agent: &str, trusted: bool, dir: &str) -> Vec<String> {
 /// The same for a session that another one, working in `lead`, gives a task to: `dir` is `lead` itself or a
 /// worktree of its repository, so what the owner said about the project counts for it too.
 pub(crate) fn delegated_arguments(agent: &str, home: &Path, env: &[(String, String)], lead: &Path, dir: &str) -> Vec<String> {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+    // Windows: paths as git gives them, without `\\?\`.
+    let real = |p: &Path| p.canonicalize().map(crate::discovery::strip_verbatim_on_windows).unwrap_or_else(|_| p.into());
     let (from, to) = (real(lead), real(Path::new(dir)));
     let own = from == to || crate::orchestrator::verify_worktree_link(&from, &to).is_ok();
     arguments(agent, own && trusts(agent, home, env, lead), dir)
@@ -579,7 +580,7 @@ mod tests {
     #[test]
     fn delegated_work_is_trusted_only_in_a_worktree_of_the_trusted_project() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::discovery::strip_verbatim_on_windows(t.path().canonicalize().unwrap());
         let (lead, copy, other) = (home.join("lead"), home.join("copy"), home.join("other"));
         fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
         let git = |dir: &Path, args: &[&str]| {
