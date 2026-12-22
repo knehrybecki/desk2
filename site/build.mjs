@@ -10,6 +10,9 @@ const origin = "https://hejdesk.pages.dev";
 const repo = "https://github.com/knehrybecki/desk2";
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 
+/** Each word on its own, so that the film can say them one by one. */
+const words = (text) => text.split(" ").map((w) => `<span>${esc(w)}</span>`).join(" ");
+
 const page = (lang, t) => `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -30,49 +33,41 @@ const page = (lang, t) => `<!doctype html>
 <link rel="icon" href="/assets/icon.png">
 <link rel="preload" href="/assets/inter-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
+<link rel="preload" href="/assets/workflow-${lang}.webp" as="image">
+<script src="/film.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
-<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, failed: t.failed, none: t.none, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
-<header class="bar">
-  <a class="brand" href="${t.path}"><img src="/assets/logo.png" width="36" height="36" alt="">Hej Desk</a>
-  <a href="${t.other}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a>
-</header>
+<body data-text="${esc(JSON.stringify({ version: t.version, download: t.download, soon: t.soon, getFor: t.getFor, soonFor: t.soonFor, failed: t.failed, names: Object.fromEntries(Object.entries(t.systems).map(([k, v]) => [k, v[0]])) }))}">
 <main>
-  <section class="mark">
-    <div class="slab">
-      <h1>${t.h1}</h1>
-      <div>
-        <p class="lead">${t.lead}</p>
-        <p class="act"><a class="get" id="get" href="#download">${t.get}</a><a class="else" href="#download">${t.all}</a></p>
-        <p class="small">${t.free} <span id="hero-version"></span></p>
-      </div>
-    </div>
-    <div class="petal">
-      <span class="eye" aria-hidden="true"></span>
-      <div class="call">
-        <p class="who"><b>${t.callName}</b> ${t.callState}</p>
-        ${t.call.map((c) => `<p class="says">${c}</p>`).join("\n        ")}
-        <p class="says you">${t.you}</p>
-      </div>
-    </div>
-    <div class="steel"><img src="/assets/start-${lang}.webp" width="2000" height="1250" alt="${esc(t.heroShot)}"></div>
-  </section>
-${t.parts.map((p) => `  <section class="part ${p.img ? `part-${p.img}` : "part-text"}">
-    <div class="words"><h2>${p.h}</h2><p>${p.p}</p></div>${p.img ? `
-    <img src="/assets/${p.img}-${lang}.webp" ${p.img === "chat" ? 'width="1670" height="1690"' : 'width="2000" height="1250"'} loading="lazy" alt="${esc(p.alt)}">` : ""}
-  </section>`).join("\n")}
-  <section class="files" id="download">
-    <div class="words"><h2>${t.dlH}</h2><p id="version" role="status"></p></div>
-    <ul>
-${Object.entries(t.systems).map(([k, [name, note]]) => `      <li data-system="${k}"><b>${name}</b><span>${note}</span><a class="file" href="${repo}/releases">${k === "ios" ? t.soon : t.download}</a></li>`).join("\n")}
-    </ul>
-  </section>
-  <section class="need">
-    <h2>${t.needH}</h2>
-    <ul>${t.need.map((n) => `<li>${n}</li>`).join("")}</ul>
-  </section>
+  <div class="film" aria-hidden="true">
+    <div class="plate"></div>
+    <p class="line hello">${words(t.name)}</p>
+    <p class="line ask">${words(t.ask)}</p>
+    <p class="clock">23:00</p>
+    <i class="wire w1"></i><i class="wire w2"></i>
+    ${t.steps.map(([agent, doing, done], i) => `<div class="step s${i + 1}"><b>${agent}</b><span class="doing">${doing}</span><span class="done">${done}</span></div>`).join("\n    ")}
+    <div class="slab"><img src="/assets/workflow-${lang}.webp" alt=""><i class="white"></i></div>
+    <div class="steel"><i class="metal"></i><div class="talk"><p class="who"><b>${t.callName}</b> ${t.callState}</p>${t.call.map((c) => `<p class="says">${c}</p>`).join("")}<p class="says you">${t.you}</p></div></div>
+    <div class="petal"><i class="eye"></i></div>
+  </div>
+  <div class="end">
+    <img class="logo" src="/assets/logo.png" width="256" height="256" alt="">
+    <h1>${t.name}</h1>
+    <p class="lead">${t.lead}</p>
+    <a class="get" id="get" href="${repo}/releases">${t.get}</a>
+    <p class="more"><a id="all" href="${repo}/releases">${t.all}</a></p>
+    <p class="note">${t.note}</p>
+  </div>
+  <button class="skip" id="skip" type="button" hidden data-again="${t.again}">${t.skip}</button>
+  <nav><a href="${repo}">${t.source}</a><a href="${t.other}" lang="${t.otherLang}" hreflang="${t.otherLang}">${t.otherName}</a></nav>
 </main>
-<footer><a href="${repo}">${t.source}</a><a href="${repo}/releases">${t.releases}</a><a href="${repo}/blob/main/LICENSE">${t.license}</a></footer>
+<dialog id="files" aria-labelledby="files-title">
+  <header><h2 id="files-title">${t.all}</h2><form method="dialog"><button aria-label="${t.close}">×</button></form></header>
+  <p id="version" role="status"></p>
+  <ul>
+${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k}"><div><b>${name}</b><span>${note}</span></div>${k === "ios" ? `<span class="soon">${t.soon}</span>` : `<a href="${repo}/releases">${t.download}</a>`}</li>`).join("\n")}
+  </ul>
+</dialog>
 </body>
 </html>
 `;
@@ -80,7 +75,7 @@ ${Object.entries(t.systems).map(([k, [name, note]]) => `      <li data-system="$
 fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(path.join(dist, "en"), { recursive: true });
 fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: true });
-for (const f of ["style.css", "app.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
+for (const f of ["style.css", "app.js", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));
 fs.writeFileSync(path.join(dist, "index.html"), page("pl", strings.pl));
 fs.writeFileSync(path.join(dist, "en", "index.html"), page("en", strings.en));
 console.log("Built", path.relative(process.cwd(), dist) || dist);

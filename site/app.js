@@ -1,4 +1,4 @@
-// The files of the newest release, straight from GitHub: a new version needs no change here.
+// The download button and the files of the newest release, straight from GitHub: a new version needs no change here.
 const REPO = "knehrybecki/desk2";
 const FILES = { mac: /\.dmg$/, win: /-setup\.exe$/, linux: /\.AppImage$/, deb: /\.deb$/, android: /-android\.apk$/ };
 const text = JSON.parse(document.body.dataset.text);
@@ -27,24 +27,30 @@ function pick(releases) {
 function show({ version, found }) {
   for (const row of document.querySelectorAll("[data-system]")) {
     const link = row.querySelector("a"), file = found[row.dataset.system];
+    if (!link) continue;
     if (file) {
       link.href = file.url;
       link.textContent = `${text.download} (${file.size} MB)`;
       link.setAttribute("aria-label", `${text.download}: ${text.names[row.dataset.system]}, ${file.size} MB`);
-    } else {
-      const soon = Object.assign(document.createElement("span"), { className: "soon", textContent: text.soon });
-      link.replaceWith(soon);
-    }
+    } else link.replaceWith(Object.assign(document.createElement("span"), { className: "soon", textContent: text.soon }));
   }
-  $("#version").textContent = version ? text.version.replace("{v}", version) : text.none;
-  if (version) $("#hero-version").textContent = `${text.version.replace("{v}", version)}.`;
-  const mine = thisSystem();
-  if (!mine) return;
-  $(`[data-system="${mine}"]`)?.classList.add("mine");
-  if (!found[mine]) return;
-  $("#get").href = found[mine].url;
-  $("#get").textContent = text.getFor.replace("{s}", text.names[mine]);
+  $("#version").textContent = version ? text.version.replace("{v}", version) : "";
+  const mine = thisSystem(), get = $("#get");
+  if (found[mine]) {
+    get.href = found[mine].url;
+    get.textContent = text.getFor[mine];
+  } else if (mine) {
+    get.removeAttribute("href");
+    get.classList.add("wait");
+    get.textContent = text.soonFor[mine];
+  }
 }
+
+$("#all").addEventListener("click", (e) => {
+  e.preventDefault();
+  $("#files").showModal();
+});
+$("#files").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 fetch(`https://api.github.com/repos/${REPO}/releases?per_page=50`)
   .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
