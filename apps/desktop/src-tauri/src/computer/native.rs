@@ -5,7 +5,10 @@ use super::*;
 /// Shows passwords: Claude does not get to see its windows either.
 pub fn keeps_secrets(app: &str) -> bool {
     let id = app.to_ascii_lowercase();
-    ["com.apple.securityagent", "com.apple.keychainaccess", "com.apple.passwords"].contains(&id.as_str())
+    // Their helpers too, such as Passwords in the menu bar.
+    ["com.apple.securityagent", "com.apple.keychainaccess", "com.apple.passwords"]
+        .iter()
+        .any(|own| id.strip_prefix(own).is_some_and(|rest| rest.is_empty() || rest.starts_with('.')))
         || ["1password", "bitwarden", "keepass", "lastpass", "dashlane"].iter().any(|s| id.contains(s))
 }
 

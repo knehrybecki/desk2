@@ -102,7 +102,9 @@ pub(super) fn secret_windows() -> Result<Vec<u32>, String> {
             *known.entry(window.pid).or_insert_with(|| {
                 autoreleasepool(|_| {
                     let app = NSRunningApplication::runningApplicationWithProcessIdentifier(window.pid)?;
-                    app.bundleIdentifier().map(|id| crate::computer::native::keeps_secrets(&id.to_string()))
+                    // A program without an identifier still has a name.
+                    let id = app.bundleIdentifier().or_else(|| app.localizedName())?;
+                    Some(crate::computer::native::keeps_secrets(&id.to_string()))
                 })
                 .unwrap_or(false)
             })

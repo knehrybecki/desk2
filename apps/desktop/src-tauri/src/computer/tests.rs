@@ -273,7 +273,7 @@ fn strict_schema_and_protected_targets() {
         assert!(native::protected_app(app));
     }
     assert!(!native::protected_app("com.apple.TextEdit"));
-    for app in ["com.1password.1password", "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.keychainaccess"] {
+    for app in ["com.1password.1password", "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.Passwords.MenuBarExtra", "com.apple.keychainaccess", "1Password"] {
         assert!(native::keeps_secrets(app) && native::protected_app(app), "{app}");
     }
     // The person asks about these, so they stay in the picture.

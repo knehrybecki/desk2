@@ -177,8 +177,8 @@ mod mac {
     }
 
     /// A picture without the windows in `hidden` (Desk's bar and drawings).
-    /// `whole`: all of the display, even a very wide one, so also what lies beside the
-    /// window in front. That is why password managers are left out of it.
+    /// Password managers are always left out.
+    /// `whole`: all of the display, even a very wide one.
     pub fn capture_with_fence<C>(
         support: &Path,
         hidden: &[u32],
@@ -197,7 +197,7 @@ mod mac {
         run_capture_with_fence(support, &check_unlocked, |path| {
             for _ in 0..TRIES {
                 check_unlocked()?;
-                let secret = if whole { desktop::secret_windows()? } else { Vec::new() };
+                let secret = desktop::secret_windows()?;
                 let hidden = [hidden, &secret].concat();
                 let front = desktop::front();
                 let window = front.as_ref().and_then(|front| front.window.as_ref());
@@ -224,7 +224,7 @@ mod mac {
                 };
                 let now = desktop::front().and_then(|front| front.window);
                 // One may have been opened meanwhile.
-                if whole && desktop::secret_windows()?.iter().any(|id| !secret.contains(id)) {
+                if desktop::secret_windows()?.iter().any(|id| !secret.contains(id)) {
                     continue;
                 }
                 if window.map(|window| window.number) != now.map(|window| window.number) {
