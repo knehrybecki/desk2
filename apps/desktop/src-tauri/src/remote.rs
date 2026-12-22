@@ -572,6 +572,12 @@ impl TurnWaiter {
         self.state.lock().unwrap().running
     }
 
+    /// Whether the agent still works on the turn.
+    pub fn in_progress(&self) -> bool {
+        let s = self.state.lock().unwrap();
+        s.running && !s.done
+    }
+
     /// The id of the current turn (for `limit_reached`).
     pub fn turn(&self) -> u64 {
         self.state.lock().unwrap().turn

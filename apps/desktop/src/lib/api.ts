@@ -2453,7 +2453,7 @@ export const api = {
       await invoke("voice_speak", engine ? { text, engine } : { text });
       return;
     }
-    voiceFixtureSpeak(text);
+    if (text) voiceFixtureSpeak(text);
   },
   voiceSpeakStop: async (): Promise<void> => {
     if (isTauriRuntime()) {

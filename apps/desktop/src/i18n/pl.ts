@@ -49,6 +49,7 @@ export const pl = {
   "agentCalls.reason.deploy": "Zakończone wdrożenie",
   "agentCalls.reason.limit": "Wykorzystano 90% limitu",
   "agentCalls.reason.test": "Połączenie próbne",
+  "agentCalls.reason.done": "Zlecona praca skończona",
   "agentCalls.ringing": "Dzwoni",
   "agentCalls.answered": "Odebrane",
   "agentCalls.declined": "Odrzucone",

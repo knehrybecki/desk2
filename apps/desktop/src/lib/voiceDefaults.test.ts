@@ -6,6 +6,7 @@ import {
   adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getDictationProvider, rememberAsking,
   setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
+  getDefaultVoiceAgent, rememberInstalledAgents, setDefaultVoiceAgent,
 } from "./voiceDefaults";
 
 const glos = () => new Glos({ tr: (s: string) => s }).renderVals() as unknown as {
@@ -15,6 +16,36 @@ const glos = () => new Glos({ tr: (s: string) => s }).renderVals() as unknown as
 };
 
 beforeEach(() => localStorage.clear());
+
+it("starts with the recommended set when nobody has chosen anything", () => {
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
+  expect(getDictationProvider()).toBe("claude");
+  expect(aimsLocally()).toBe(false);
+});
+
+it("starts with a set that works when there is no Claude on the computer, and goes back once there is", () => {
+  const set = () => [detectVoicePreset(getVoicePipelineConfig()), getDictationProvider()];
+  rememberInstalledAgents([{ id: "claude", installed: false }, { id: "codex", installed: true }]);
+  expect(set()).toEqual(["local", "local"]);
+  rememberInstalledAgents([{ id: "claude", installed: false }, { id: "agy", installed: true }]);
+  expect(set()).toEqual(["hybrid", "local"]);
+  // The list has not come yet.
+  rememberInstalledAgents([]);
+  expect(set()).toEqual(["hybrid", "local"]);
+  rememberInstalledAgents([{ id: "claude", installed: true }]);
+  expect(set()).toEqual(["claude", "claude"]);
+});
+
+it("what the person has chosen stays, whatever is installed", () => {
+  setDefaultVoiceAgent("codex");
+  setDictationProvider("local");
+  setClickGrounderMode("ax");
+  setDefaultClickModelIdx(4);
+  for (const installed of [true, false]) {
+    rememberInstalledAgents([{ id: "claude", installed }, { id: "agy", installed: true }]);
+    expect([getDefaultVoiceAgent(), getDictationProvider(), getClickGrounderMode(), getDefaultClickModelIdx()]).toEqual(["codex", "local", "ax", 4]);
+  }
+});
 
 it("offers for clicks only what can get a picture of the screen, and says who looks at it", () => {
   expect(CLICK_MODEL_OPTIONS.map((o) => o.label)).toEqual(["Claude", "Lokalny"]);
@@ -31,8 +62,6 @@ it("a model that Desk no longer offers for clicks gives way to Claude, and its p
   localStorage.setItem(CLICK_MODEL_STORAGE_KEY, "3");
   expect(getDefaultClickModelIdx()).toBe(0);
   expect(detectVoicePreset(getVoicePipelineConfig())).toBe("subscription");
-  localStorage.clear();
-  expect(CLICK_MODEL_OPTIONS.find((o) => o.idx === getDefaultClickModelIdx())?.label).toBe("Lokalny");
 });
 
 it("remembers who looks at the screen, and what a preset says about the place of a click", () => {
@@ -47,6 +76,7 @@ it("remembers who looks at the screen, and what a preset says about the place of
 });
 
 it("the switch in Głos and the choice in Options are one setting", () => {
+  setClickGrounderMode("hybrid");
   expect(glos().hybridGrounder).toBe(true);
   setClickGrounderMode("ax");
   expect(glos().hybridGrounder).toBe(false);
@@ -67,16 +97,16 @@ it("a choice made in Options before there was a switch in Głos counts there too
 
 it("dictation goes through what the person has chosen, also in a window that has forgotten it", () => {
   adoptDictationProvider(undefined);
-  expect(getDictationProvider()).toBe("local");
-  adoptDictationProvider("claude");
   expect(getDictationProvider()).toBe("claude");
+  adoptDictationProvider("local");
+  expect(getDictationProvider()).toBe("local");
   // The newer choice stays.
   setDictationProvider("codex");
-  adoptDictationProvider("claude");
+  adoptDictationProvider("local");
   expect(getDictationProvider()).toBe("codex");
   localStorage.clear();
   adoptDictationProvider("something else");
-  expect(getDictationProvider()).toBe("local");
+  expect(getDictationProvider()).toBe("claude");
 });
 
 it("remembers whether Desk asks, and a preset does not change it", () => {

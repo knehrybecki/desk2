@@ -1294,6 +1294,18 @@ impl Tts {
         }
         if text.len() > 8000 { return Err("Tekst do przeczytania jest za długi (maksymalnie 8000 bajtów)".into()); }
         self.inner.can_speak()?;
+        self.enqueue(app, text, prefer_piper)
+    }
+
+    /// Loads Reverb, so that it answers at once a moment later. Without it there is nothing to load.
+    pub fn warm(&self, app: &AppHandle) -> Result<(), String> {
+        if self.inner.status().engine != "reverb" { return Ok(()); }
+        self.enqueue(app, String::new(), false)
+    }
+
+    /// An empty text only gets the engine ready.
+    fn enqueue(&self, app: &AppHandle, text: String, prefer_piper: bool) -> Result<(), String> {
+        let silent = text.is_empty();
         let mut st = self.inner.state.lock().unwrap();
         if st.queue.len() >= 32 { return Err("Kolejka głosu jest pełna".into()); }
         if !st.worker_started {
@@ -1308,7 +1320,7 @@ impl Tts {
         st.queue.push_back((text, prefer_piper));
         // Mark speaking immediately on enqueue so the microphone capture thread never
         // races ahead of worker_loop and records the onset of Desk's own TTS.
-        self.inner.speaking.store(true, Ordering::Release);
+        if !silent { self.inner.speaking.store(true, Ordering::Release); }
         self.inner.cv.notify_one();
         Ok(())
     }
@@ -1446,6 +1458,13 @@ fn worker_loop(app: AppHandle, inner: Arc<Inner>) {
         };
         let engine = inner.status();
         let _ = app.emit_to("main", "voice://engine", engine.clone());
+        if text.is_empty() {
+            // One word that nobody hears. A failure shows when there is something to say.
+            if engine.engine == "reverb" && let Ok(spec) = inner.reverb.build_command("Tak.") {
+                let _ = helper.speak(&spec, || inner.is_current(my_gen), |_| Ok(()));
+            }
+            continue;
+        }
         let use_piper = engine.engine == PIPER_MODEL_ID || (prefer_piper && inner.piper_available());
         if use_piper {
             if !inner.is_current(my_gen) {
@@ -1637,6 +1656,9 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
 pub fn voice_speak(app: AppHandle, text: String, engine: Option<String>) -> Result<(), String> {
     if app.state::<crate::lock::Lock>().is_locked() {
         return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
+    }
+    if text.trim().is_empty() && engine.as_deref() == Some("reverb") {
+        return app.state::<Tts>().warm(&app);
     }
     let prefer_piper = matches!(engine.as_deref(), Some("piper" | "piper-pl"));
     app.state::<Tts>().speak_with_preference(&app, text, prefer_piper)

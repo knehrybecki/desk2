@@ -396,14 +396,14 @@ describe("Claude terminal model picker", () => {
       send: vi.fn(), interrupt: vi.fn(), answer: vi.fn(), configure: vi.fn(() => true),
       setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn(),
       startLiveCall: vi.fn(), liveActive: true, liveState: "listening",
-      liveText: "Słucham po polsku — mów teraz (Antigravity Live)",
+      liveText: "Słucham, mów teraz",
     };
     const logic = new Component({
       thread: { meta: { id: "c1", title: "", modelIdx: 0, effort: 2, perm: "ask", cwd: "/p", projectPath: "/p", projectName: "p", started: false, createdAt: 0, tile: null, mirror: false }, chat: emptyChat() },
       files: [], skills: [], mcp: [], projects: [], cleanDir: "/empty", branch: null, tile: false, actions, tr, lang: "pl", toast: vi.fn(),
     });
     const vals = logic.renderVals() as { liveStatusLabel: string };
-    expect(vals.liveStatusLabel).toBe("Słucham po polsku — mów teraz (Antigravity Live)");
+    expect(vals.liveStatusLabel).toBe("Słucham, mów teraz");
     const html = renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), logic.renderVals(), tr)));
     expect(html).not.toContain("live-inline-orb");
     expect(html).toContain('data-live-state="listening"');

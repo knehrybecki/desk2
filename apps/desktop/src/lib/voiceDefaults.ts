@@ -20,6 +20,7 @@ export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
 const LOCAL_AIM_STORAGE_KEY = "desk2.hybrid.grounder";
+const START_SET_STORAGE_KEY = "desk2.voice.startSet";
 export const VOICE_DEFAULTS_EVENT = "desk2:voice-defaults-changed";
 
 export const DICTATION_PROVIDER_OPTIONS: readonly {
@@ -70,7 +71,7 @@ export interface VoicePipelineConfig {
 export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: string; hint: string }[] = [
   { id: "gemini", label: "Antigravity", hint: "Natywny głos Google Live (subskrypcja, bez API)" },
   { id: "codex", label: "Codex", hint: "Natywny głos ChatGPT Voice (subskrypcja, bez API)" },
-  { id: "claude", label: "Claude", hint: "Natywny głos Claude Code (/voice, subskrypcja, bez Whispera i bez API)" },
+  { id: "claude", label: "Claude", hint: "Rozmawia własnym głosem (subskrypcja, bez API)" },
   { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
 ];
 
@@ -102,7 +103,7 @@ export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: st
 ];
 
 export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string; recommended?: true }[] = [
-  { id: "auto", label: "Auto", hint: "Piper dla Claude (zaczyna mówić od razu), Reverb dla Lokalnego, własny głos Codexa i Antigravity w rozmowie na żywo", recommended: true },
+  { id: "auto", label: "Auto", hint: "W rozmowie własny głos Claude, Codexa i Antigravity, a Reverb, gdy dzwoni agent, i dla Lokalnego. Resztę czyta Piper", recommended: true },
   { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
   { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" },
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
@@ -121,7 +122,7 @@ export const VOICE_PRESETS: readonly {
     id: "claude",
     label: "Claude",
     badge: "Zalecane",
-    desc: "Claude słucha, patrzy na ekran i klika, a Piper od razu odpowiada głosem. W próbach najszybszy i najcelniejszy.",
+    desc: "Claude rozmawia własnym głosem, patrzy na ekran i klika. W próbach klikał najcelniej.",
     config: {
       micMode: "live",
       voiceAgent: "claude",
@@ -193,9 +194,23 @@ function writeStorage(key: string, value: string): void {
   emitChanged();
 }
 
+/** The set for everything the person has not chosen: the recommended one, or one that works where there is no Claude. */
+function startSet() {
+  const id = readStorage(START_SET_STORAGE_KEY);
+  return VOICE_PRESETS.find((p) => p.id === id) ?? VOICE_PRESETS[0];
+}
+
+/** Stored, because the bar and the first moments after the start do not have the list of agents. */
+export function rememberInstalledAgents(agents: readonly { id: string; installed: boolean }[] | undefined): void {
+  if (!agents?.length) return;
+  const has = (...ids: string[]) => agents.some((a) => a.installed && ids.includes(a.id));
+  const id: VoicePresetId = has("claude") ? "claude" : has("agy", "antigravity", "gemini") ? "hybrid" : "local";
+  if (id !== startSet().id) writeStorage(START_SET_STORAGE_KEY, id);
+}
+
 export function getDefaultVoiceAgent(): DefaultVoiceAgent {
   const raw = readStorage(VOICE_AGENT_STORAGE_KEY);
-  return raw === "gemini" || raw === "codex" || raw === "claude" || raw === "local" ? raw : "gemini";
+  return raw === "gemini" || raw === "codex" || raw === "claude" || raw === "local" ? raw : startSet().config.voiceAgent;
 }
 
 export function setDefaultVoiceAgent(agent: DefaultVoiceAgent): void {
@@ -204,7 +219,8 @@ export function setDefaultVoiceAgent(agent: DefaultVoiceAgent): void {
 
 export function getDefaultClickModelIdx(): number {
   const raw = readStorage(CLICK_MODEL_STORAGE_KEY);
-  return raw === null || raw === String(LOCAL_CLICK_MODEL) ? LOCAL_CLICK_MODEL : CLAUDE_CLICK_MODEL;
+  if (raw === null) return startSet().config.clickModelIdx;
+  return raw === String(LOCAL_CLICK_MODEL) ? LOCAL_CLICK_MODEL : CLAUDE_CLICK_MODEL;
 }
 
 export function setDefaultClickModelIdx(idx: number): void {
@@ -221,7 +237,7 @@ export function setMicTriggerMode(mode: MicTriggerMode): void {
 
 export function getClickGrounderMode(): ClickGrounderMode {
   const raw = readStorage(CLICK_GROUNDER_STORAGE_KEY);
-  return raw === "ax" || raw === "subscription" || raw === "hybrid" ? raw : "hybrid";
+  return raw === "ax" || raw === "subscription" || raw === "hybrid" ? raw : startSet().config.clickGrounder;
 }
 
 export function setClickGrounderMode(mode: ClickGrounderMode): void {
@@ -253,7 +269,7 @@ export function rememberAsking(ask: boolean): void {
 
 export function getTtsOutputMode(): TtsOutputMode {
   const raw = readStorage(TTS_MODE_STORAGE_KEY);
-  return raw === "piper" || raw === "reverb" || raw === "off" || raw === "auto" ? raw : "auto";
+  return raw === "piper" || raw === "reverb" || raw === "off" || raw === "auto" ? raw : startSet().config.ttsMode;
 }
 
 export function setTtsOutputMode(mode: TtsOutputMode): void {
@@ -305,7 +321,7 @@ const isDictationProvider = (raw: unknown): raw is DictationProvider =>
 
 export function getDictationProvider(): DictationProvider {
   const raw = readStorage(DICTATION_PROVIDER_STORAGE_KEY);
-  return isDictationProvider(raw) ? raw : "local";
+  return isDictationProvider(raw) ? raw : startSet().dictation ?? "local";
 }
 
 /** The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there. */
@@ -317,12 +333,13 @@ export function setDictationProvider(provider: DictationProvider): void {
   writeStorage(DICTATION_PROVIDER_STORAGE_KEY, provider);
 }
 
-export function resolveTtsEngineForAgent(agent: string): "reverb" | "piper" | null {
+/** `agentCalled`: the agent called the person; the ringing gives Reverb the time that it needs to start. */
+export function resolveTtsEngineForAgent(agent: string, agentCalled = false): "reverb" | "piper" | null {
   const mode = getTtsOutputMode();
   if (mode === "off") return null;
   if (mode === "piper") return "piper";
   if (mode === "reverb") return "reverb";
-  return agent === "local" ? "reverb" : "piper";
+  return agentCalled || agent === "local" ? "reverb" : "piper";
 }
 
 export function getVoicePipelineConfig(): VoicePipelineConfig {

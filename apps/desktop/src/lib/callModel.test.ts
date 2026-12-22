@@ -202,8 +202,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
       title: "Claude dzwoni",
     });
     expect(backend.voiceStart).toHaveBeenCalledWith({ language: "pl-PL", owner: "call" });
-    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(1, "Testy przeszły.", "piper");
-    expect(backend.voiceSpeak).toHaveBeenNthCalledWith(2, "Czy uruchomić migrację?", "piper");
+    // Reverb splits the text itself, and gets the next sentence ready while it says the one before.
+    expect(backend.voiceSpeak).toHaveBeenCalledExactlyOnceWith("Testy przeszły. Czy uruchomić migrację?", "reverb");
 
     engine.handleVoiceFinal({ text: "Tak, sprawdź staging.", language: "pl-PL", durationMs: 900 });
     await Promise.resolve();
@@ -212,8 +212,8 @@ describe("CallEngine integration (mocked backends, silent)", () => {
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Jasne. " });
     engine.handleChatEvent({ chatId: "chat-live", type: "text_delta", text: "Uruchamiam" });
     engine.handleChatEvent({ chatId: "chat-live", type: "turn_end", sessionId: "s1", interrupted: false });
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.", "piper");
-    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam", "piper");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Jasne.", "reverb");
+    expect(backend.voiceSpeak).toHaveBeenCalledWith("Uruchamiam", "reverb");
 
     // Barge-in during TTS stops speaking and keeps listening.
     engine.handleVoiceSpeaking({ state: "start", text: "Jasne." });

@@ -9,12 +9,13 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { parseOrder } from "@/lib/bar";
 import { BarHost } from "@/lib/barHost";
 import { BarSpeech } from "@/lib/barSpeech";
+import { BarTalk } from "@/lib/barTalk";
 import { computerPolicy } from "@/lib/computerPolicy";
 import { displayCombo } from "@/lib/keys";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { isMac } from "@/lib/platform";
-import { rememberAsking, resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, rememberAsking,resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
 import { useDesk } from "./deskContext";
 import { useScreenLive } from "./live";
 import { usePrefs } from "./prefs";
@@ -62,9 +63,20 @@ export function SystemBar() {
     }, api.voiceSpeakStop);
     // One after another: what is taken away must not come back after a slower drawing.
     let drawing = Promise.resolve();
+    const talk = new BarTalk({
+      chosen: () => getDefaultVoiceAgent() === "claude",
+      start: async () => {
+        const { active } = await api.voiceLiveStart("claude", await api.chatDir());
+        if (active !== "claude") throw new Error("no conversation");
+      },
+      stop: () => void api.voiceLiveStop().catch(ignore),
+      say: (text) => void api.voiceLiveText(text).catch(ignore),
+      shown: (on) => void window.dispatchEvent(new CustomEvent("desk2:inline-native-live", { detail: on })),
+    });
     const bar = new BarHost({
       session,
       mic,
+      talk,
       start: () => {
         const { ask, takeover, draw } = session.getState().options;
         latest.current.live.start({ ask, takeover, draw, mic: false });
@@ -107,6 +119,7 @@ export function SystemBar() {
     };
     const offs = [
       api.onFreefallOrders(read),
+      api.onVoiceLive((ev) => talk.handle(ev as { kind?: string; mode?: string; text?: string })),
       api.onVoiceSpeaking((ev) => speech.handleSpeaking(ev)),
       api.onVoiceError((ev) => speech.handleError(ev)),
     ];

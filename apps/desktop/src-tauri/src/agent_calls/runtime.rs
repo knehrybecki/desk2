@@ -5,24 +5,38 @@ use chrono::Timelike;
 use std::cell::Cell;
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 pub struct Calls {
     pub store: Store,
-    active: Mutex<BTreeMap<String, Active>>,
+    pub(super) active: Mutex<BTreeMap<String, Active>>,
 }
 #[derive(Clone)]
-struct Active {
-    session: Session,
-    target: CallTarget,
+pub(super) struct Active {
+    pub(super) session: Session,
+    pub(super) target: CallTarget,
     waiter: Arc<crate::remote::TurnWaiter>,
+    /// The turn that nobody waits for any more: its end is a reason to call back. 0: none.
+    left: Arc<AtomicU64>,
+}
+impl Active {
+    /// The agent is still at it, so it calls back when it is done.
+    fn leave(&self) {
+        if self.waiter.in_progress() {
+            self.left.store(self.waiter.turn(), Ordering::Release);
+        }
+    }
+    fn is_left(&self, turn: u64) -> bool {
+        self.left.load(Ordering::Acquire) == turn
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CallTarget {
-    pane: CallPane,
-    agent: Agent,
+    pub(super) pane: CallPane,
+    pub(super) agent: Agent,
     claude_id: Option<String>,
 }
 
@@ -46,7 +60,7 @@ impl CallTarget {
         Ok(target)
     }
 
-    fn frame(&self, app: &AppHandle, history: u32) -> Result<CallFrame, String> {
+    pub(super) fn frame(&self, app: &AppHandle, history: u32) -> Result<CallFrame, String> {
         let frame = app
             .state::<crate::App>()
             .sessions
@@ -56,7 +70,7 @@ impl CallTarget {
         Ok(frame)
     }
 
-    fn hook(
+    pub(super) fn hook(
         &self,
         app: &AppHandle,
         session: &Session,
@@ -197,7 +211,7 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
                 .to_string_lossy();
             let _=app.emit_to("main","call://incoming",serde_json::json!({
             "id":r.id,"agent":r.session.agent,"title":format!("{} dzwoni",r.session.agent),
-            "subtitle":project,"reason":r.reason.text(),"cwd":r.session.path,"sessionSlug":r.session.slug,
+            "subtitle":project,"reason":r.spoken(),"cwd":r.session.path,"sessionSlug":r.session.slug,
         }));
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -268,6 +282,7 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
         })
         .cloned()
         .ok_or("To połączenie już nie dzwoni.")?;
+    let greeting = ring.spoken();
     let target = ring
         .target
         .ok_or("Brak działającego panelu tego połączenia.")?;
@@ -281,6 +296,7 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
             session: ring.session.clone(),
             target,
             waiter: Arc::new(crate::remote::TurnWaiter::default()),
+            left: Arc::default(),
         },
     );
     app.state::<crate::remote::PendingCalls>()
@@ -288,7 +304,7 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
     Ok(crate::remote::StartedCall {
         call_id: id.into(),
         project: Some(ring.session.path),
-        greeting: Some(ring.reason.text().into()),
+        greeting: Some(greeting),
     })
 }
 fn read_claude_hook(
@@ -393,9 +409,9 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
         let echoes = echoes.get();
         std::thread::spawn(move || {
             if let Some((path, pos, state)) = transcript {
-                follow_claude_reply(handle, call, a, path, pos, state);
+                follow_claude_reply(handle, call, a, turn, path, pos, state);
             } else {
-                follow_terminal_reply(handle, call, a, clean, echoes);
+                follow_terminal_reply(handle, call, a, turn, clean, echoes);
             }
         });
         turn
@@ -403,10 +419,54 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
     waiter.wait_turn(turn, crate::remote::CALL_TURN_TIMEOUT)
 }
 const TERMINAL_REPLY_HISTORY: u32 = 200;
+/// How long an agent may show no sign that it took the words.
 const REPLY_DEADLINE: Duration = Duration::from_secs(120);
+/// A job may take the whole night.
+pub(super) const WORK_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 const REPLY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
+/// Often while somebody listens, then seldom.
+fn pause(started: Instant) {
+    std::thread::sleep(if started.elapsed() < REPLY_DEADLINE {
+        REPLY_POLL_INTERVAL
+    } else {
+        Duration::from_secs(2)
+    });
+}
+
+/// Follow the turn as long as somebody is on the line, or has left it for the agent to call back.
+/// A lock does not matter here: it ends the call, and that is how the person leaves it.
+fn check_turn(app: &AppHandle, id: &str, a: &Active, turn: u64) -> Result<(), String> {
+    let on_the_line = app.state::<Calls>().active.lock().unwrap().contains_key(id);
+    if a.waiter.turn() == turn && (on_the_line || a.is_left(turn)) {
+        return Ok(());
+    }
+    Err("Połączenie zakończone.".into())
+}
+
+/// Waits for a free line and an unlocked Desk. In the quiet hours there is no call.
+pub(super) fn call_back(app: &AppHandle, session: &Session, words: &str) {
+    let until = Instant::now() + Duration::from_secs(60 * 60);
+    while Instant::now() < until {
+        if !app.state::<crate::lock::Lock>().is_locked() {
+            let calls = app.state::<Calls>();
+            let mut e = calls.store.engine.lock().unwrap();
+            if e.rules.quiet_at(minute()) {
+                return;
+            }
+            let event = Event::Done { words: words.into() };
+            if let Some(ring) = e.observe(session, event, crate::remote::now(), minute()) {
+                let _ = calls.store.save(&e);
+                drop(e);
+                let _ = dispatch(app, &ring);
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+pub(super) fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     if !app.state::<Calls>().active.lock().unwrap().contains_key(id) {
         return Err("Połączenie zakończone.".into());
@@ -414,7 +474,7 @@ fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_hook_permission(state: &crate::mirror::HookState) -> Result<(), String> {
+pub(super) fn check_hook_permission(state: &crate::mirror::HookState) -> Result<(), String> {
     if state.is_permission() {
         return Err("Agent czeka na zgodę. Otwórz okno zatwierdzenia.".into());
     }
@@ -425,11 +485,20 @@ fn fail_turn(waiter: &crate::remote::TurnWaiter, message: String) {
     waiter.fail(message);
     waiter.finish(false);
 }
-fn follow_terminal_reply(app: AppHandle, id: String, a: Active, prompt: String, echoes: usize) {
-    let deadline = Instant::now() + REPLY_DEADLINE;
+fn follow_terminal_reply(
+    app: AppHandle,
+    id: String,
+    a: Active,
+    turn: u64,
+    prompt: String,
+    echoes: usize,
+) {
+    let started = Instant::now();
+    // It is done, or has not begun, and its answer cannot be read.
+    let mut idle_since = started;
     let mut previous = None;
-    while Instant::now() < deadline {
-        let frame = match check_call_active(&app, &id)
+    while started.elapsed() < WORK_LIMIT && idle_since.elapsed() < REPLY_DEADLINE {
+        let frame = match check_turn(&app, &id, &a, turn)
             .and_then(|_| a.target.frame(&app, TERMINAL_REPLY_HISTORY))
         {
             Ok(frame) => frame,
@@ -438,13 +507,22 @@ fn follow_terminal_reply(app: AppHandle, id: String, a: Active, prompt: String, 
         let reply = a.target.agent.reply(&frame, &prompt, echoes);
         if let Some(text) = &reply {
             if reply == previous {
+                if a.is_left(turn) {
+                    return call_back(&app, &a.session, text);
+                }
                 a.waiter.push(text);
                 a.waiter.finish(false);
                 return;
             }
         }
+        if a.target.agent.check_input(&frame, None).is_err() {
+            idle_since = Instant::now();
+        }
         previous = reply;
-        std::thread::sleep(REPLY_POLL_INTERVAL);
+        pause(started);
+    }
+    if a.is_left(turn) {
+        return call_back(&app, &a.session, "");
     }
     fail_turn(
         &a.waiter,
@@ -456,19 +534,24 @@ fn follow_claude_reply(
     app: AppHandle,
     id: String,
     a: Active,
+    turn: u64,
     path: PathBuf,
     mut pos: u64,
     mut last_hook: crate::mirror::HookState,
 ) {
-    let deadline = Instant::now() + REPLY_DEADLINE;
+    let started = Instant::now();
     let mut replay = crate::mirror::Replay::new(a.target.claude_id.clone());
     let mut partial = String::new();
-    while Instant::now() < deadline {
-        let state = check_call_active(&app, &id)
+    // The words since its last step: the result, not the whole story.
+    let mut result = String::new();
+    let mut took_it = false;
+    while started.elapsed() < if took_it { WORK_LIMIT } else { REPLY_DEADLINE } {
+        let state = check_turn(&app, &id, &a, turn)
             .and_then(|_| a.target.hook(&app, &a.session))
             .and_then(|state| state.ok_or("Sesja zakończyła się.".into()));
         match &state {
-            Ok(hook) if hook.is_permission() => {
+            // Nobody is on the line: the consent waits on the screen, and the job goes on after it.
+            Ok(hook) if hook.is_permission() && !a.is_left(turn) => {
                 return fail_turn(
                     &a.waiter,
                     "Agent czeka na zgodę. Otwórz okno zatwierdzenia.".into(),
@@ -483,6 +566,7 @@ fn follow_claude_reply(
                 && f.take(2 * 1024 * 1024).read_to_end(&mut bytes).is_ok()
             {
                 pos += bytes.len() as u64;
+                took_it |= !bytes.is_empty();
                 partial.push_str(&String::from_utf8_lossy(&bytes));
                 if partial.len() > 2 * 1024 * 1024 {
                     fail_turn(&a.waiter, "Odpowiedź przekracza limit rozmowy.".into());
@@ -502,9 +586,17 @@ fn follow_claude_reply(
                     }
                     for event in events {
                         match event {
-                            crate::chat::ChatEvent::TextDelta { text } => a.waiter.push(&text),
+                            crate::chat::ChatEvent::TextDelta { text } => {
+                                a.waiter.push(&text);
+                                result.push_str(&text);
+                            }
+                            crate::chat::ChatEvent::ToolCall { .. } => result.clear(),
                             crate::chat::ChatEvent::TurnEnd { interrupted, .. } => {
-                                a.waiter.finish(interrupted);
+                                if !a.is_left(turn) {
+                                    a.waiter.finish(interrupted);
+                                } else if !interrupted {
+                                    call_back(&app, &a.session, &result);
+                                }
                                 return;
                             }
                             crate::chat::ChatEvent::Error { message } => {
@@ -526,12 +618,16 @@ fn follow_claude_reply(
                     .iter()
                     .any(|e| matches!(e, crate::chat::ChatEvent::TurnEnd { .. }))
                 {
-                    a.waiter.finish(false);
+                    if a.is_left(turn) {
+                        call_back(&app, &a.session, &result);
+                    } else {
+                        a.waiter.finish(false);
+                    }
                     return;
                 }
             }
         }
-        std::thread::sleep(REPLY_POLL_INTERVAL);
+        pause(started);
     }
     fail_turn(
         &a.waiter,
@@ -539,7 +635,16 @@ fn follow_claude_reply(
     );
 }
 pub fn end(app: &AppHandle, id: &str) {
-    if let Some(active) = app.state::<Calls>().active.lock().unwrap().remove(id) {
+    let active = {
+        let calls = app.state::<Calls>();
+        let mut on_the_line = calls.active.lock().unwrap();
+        // Before the line is free: the one who follows the turn must never see neither.
+        if let Some(a) = on_the_line.get(id) {
+            a.leave();
+        }
+        on_the_line.remove(id)
+    };
+    if let Some(active) = active {
         fail_turn(&active.waiter, "Połączenie zakończone.".into());
     }
     let _ = finish(app, id, "ended");

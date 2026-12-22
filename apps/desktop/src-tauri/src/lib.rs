@@ -84,6 +84,7 @@ pub mod wg_tunnel;
 mod window_place;
 pub mod update;
 pub mod usage;
+mod claude_call;
 #[cfg(feature = "voice")]
 mod voice;
 mod within;
@@ -3427,6 +3428,8 @@ pub fn run() {
             agent_calls::agent_call_answer,
             agent_calls::agent_call_say,
             agent_calls::agent_call_end,
+            agent_calls::talk::agent_call_talk,
+            agent_calls::talk::agent_call_mute,
             remote_start,
             remote_stop,
             remote_status,
@@ -3786,6 +3789,7 @@ pub fn run() {
             }
             if let RunEvent::Exit = event {
                 handle.state::<agent_browser::AgentBrowser>().shutdown();
+                agent_calls::talk::hang_up_all(handle);
                 #[cfg(feature = "voice")]
                 voice::cancel(handle);
                 if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {

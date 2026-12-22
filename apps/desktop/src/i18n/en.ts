@@ -49,6 +49,7 @@ export const en: Record<MessageKey, string> = {
   "agentCalls.reason.deploy": "Deployment finished",
   "agentCalls.reason.limit": "90% of the limit used",
   "agentCalls.reason.test": "Test call",
+  "agentCalls.reason.done": "The job is done",
   "agentCalls.ringing": "Ringing",
   "agentCalls.answered": "Answered",
   "agentCalls.declined": "Declined",

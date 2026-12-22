@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it } from "vitest";
 import { CallEngine, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";
+import { setTtsOutputMode } from "./voiceDefaults";
 
 function make(opts: { mic?: MicLease; interruptClears?: boolean; backend?: Partial<CallBackend>; claim?: boolean | (() => Promise<boolean>) } = {}) {
   const dismissed: string[] = [];
@@ -61,6 +63,50 @@ describe("CallEngine stops the phone ringing", () => {
     d.engine.handleIncoming(incoming({ id: "r3" }));
     d.engine.decline();
     expect(d.dismissed).toEqual(["r3"]);
+  });
+});
+
+describe("the voice of an agent that calls", () => {
+  const listen = () => {
+    const said: [string, string | undefined][] = [];
+    const warmed: string[] = [];
+    const a = make({ backend: {
+      voiceSpeak: async (text, engine) => void said.push([text, engine]),
+      voiceWarm: async () => void warmed.push("reverb"),
+      agentCallAnswer: async () => "s1",
+    } });
+    return { ...a, said, warmed };
+  };
+  afterEach(() => localStorage.clear());
+
+  it("is Reverb, which gets ready while the phone still rings, and hears the whole text at once", async () => {
+    const a = listen();
+    a.engine.handleIncoming(incoming({ sessionSlug: "p", reason: "Testy przeszły. Scalić?" }));
+    expect(a.warmed).toEqual(["reverb"]);
+    a.engine.handleIncoming(incoming({ id: "c2", sessionSlug: "p" })); // busy: nothing to get ready for
+    expect(a.warmed).toHaveLength(1);
+    await a.engine.answer();
+    expect(a.said).toEqual([["Testy przeszły. Scalić?", "reverb"]]);
+  });
+
+  it("stays the one chosen in Options", async () => {
+    for (const [mode, said] of [["piper", [["Gotowe.", "piper"]]], ["off", []]] as const) {
+      setTtsOutputMode(mode);
+      const a = listen();
+      a.engine.handleIncoming(incoming({ sessionSlug: "p", reason: "Gotowe." }));
+      await a.engine.answer();
+      expect(a.warmed, mode).toEqual([]);
+      expect(a.said, mode).toEqual(said);
+    }
+  });
+
+  it("does not change a conversation that the person starts", async () => {
+    const a = listen();
+    a.engine.handleIncoming(incoming());
+    a.engine.decline();
+    await a.engine.startLive(incoming({ id: "l1" }), undefined, { greeting: "Słucham." });
+    expect(a.said).toEqual([["Słucham.", "piper"]]);
+    a.engine.end();
   });
 });
 
@@ -207,6 +253,74 @@ describe("CallEngine answer needs the one atomic claim", () => {
   });
 });
 
+describe("Claude talks in the session that called", () => {
+  const ring = (talk: (id: string) => Promise<void>, agent = "claude") => {
+    const did: string[] = [];
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      agentCallTalk: (id) => { did.push(`talk ${id}`); return talk(id); },
+      agentCallMute: async (id) => void did.push(`mute ${id}`),
+      agentCallEnd: async (id) => void did.push(`end ${id}`),
+    } });
+    a.engine.handleIncoming(incoming({ agent, sessionSlug: "p", reason: "Testy przeszły." }));
+    return { ...a, did };
+  };
+
+  it("says why it calls and, once it listens, that one can speak; Desk opens no microphone", async () => {
+    const a = ring(async () => {});
+    await a.engine.answer();
+    expect(a.did).toEqual(["talk c1"]);
+    expect(a.spoken).toEqual(["Testy przeszły.", "Słucham."]);
+    expect(a.calls).not.toContain("voiceStart");
+
+    a.engine.handleAgentTalk({ id: "c1", mode: "listening", text: "Ty: Popraw opis." });
+    a.engine.handleAgentTalk({ id: "c1", mode: "speaking", text: "Claude: Już poprawiam." });
+    a.engine.handleAgentTalk({ id: "other", mode: "listening", text: "Ty: Nie do mnie." });
+    const s = a.engine.getSnapshot();
+    expect(s.lines.map((l) => [l.role, l.text])).toEqual([["a", "Testy przeszły."], ["u", "Popraw opis."], ["a", "Już poprawiam."]]);
+    expect(s.speaking).toBe(true);
+    // Claude says its own words itself.
+    expect(a.spoken).toHaveLength(2);
+
+    a.engine.toggleMute();
+    a.engine.end();
+    expect(a.did).toEqual(["talk c1", "mute c1", "end c1"]);
+    expect(a.calls).not.toContain("voiceStart");
+  });
+
+  it("ends here when Claude has hung up, and says why", async () => {
+    const a = ring(async () => {});
+    await a.engine.answer();
+    a.engine.handleAgentTalk({ id: "c1", ended: true, text: "Claude rozłączył się po dłuższej ciszy." });
+    expect(a.engine.getSnapshot().phase).toBe("ended");
+    expect(a.engine.getSnapshot().error).toContain("ciszy");
+  });
+
+  it("without such a call it is Desk that listens and speaks, as with the other agents", async () => {
+    const none = ring(async () => { throw "Rozmowy głosowe nie są dostępne."; });
+    await none.engine.answer();
+    expect(none.calls).toContain("voiceStart");
+    expect(none.spoken).toEqual(["Testy przeszły."]);
+    expect(none.engine.getSnapshot().error).toBeNull();
+
+    const codex = ring(async () => {}, "codex");
+    await codex.engine.answer();
+    expect(codex.did).toEqual([]);
+    expect(codex.calls).toContain("voiceStart");
+  });
+
+  it("hanging up while it connects opens no microphone afterwards", async () => {
+    let fail!: (e: string) => void;
+    const a = ring(() => new Promise<void>((_, no) => (fail = no)));
+    const answering = a.engine.answer();
+    await new Promise((r) => setTimeout(r, 0));
+    a.engine.end();
+    fail("Połączenie zakończone.");
+    await answering;
+    expect(a.calls).not.toContain("voiceStart");
+  });
+});
+
 describe("managed calls keep the exact live session", () => {
   it.each(["claude", "codex", "agy", "opencode"])("replies by text to the %s call without opening a new chat or microphone", async (agent) => {
     const sent: [string, string][] = [];
@@ -236,6 +350,51 @@ describe("managed calls keep the exact live session", () => {
     await a.engine.sendUserMessage("Wyjaśnij wynik.");
     expect(sent).toEqual([["c1","Wyjaśnij wynik."],["c1",""]]);
     expect(a.engine.getSnapshot().lines.map(l=>l.text)).toContain("Gotowe.");
+  });
+  it("a longer job: says once that it is working, keeps waiting, and passes on what was added meanwhile", async () => {
+    const sent: string[] = [];
+    const said: string[] = [];
+    let finish: () => void = () => {};
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      voiceSpeak: async (text) => void said.push(text),
+      agentCallSay: async (_id, text) => {
+        sent.push(text);
+        if (sent.length <= 9) throw "timeout";
+        if (sent.length === 10) await new Promise<void>((r) => (finish = r));
+        return "Zrobione.";
+      },
+    } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    const job = a.engine.sendUserMessage("Popraw testy.");
+    await new Promise((r) => setTimeout(r, 0));
+    await a.engine.sendUserMessage("I dopisz opis.", true, true);
+    expect(sent.filter(Boolean)).toEqual(["Popraw testy."]);
+    finish();
+    await job;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent.filter(Boolean)).toEqual(["Popraw testy.", "I dopisz opis."]);
+    const working = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
+    expect(said).toEqual([working, "Zrobione.", "Zrobione."]);
+    expect(a.engine.getSnapshot().error).toBeNull();
+  });
+  it("what was added to a job is not sent after hanging up", async () => {
+    const sent: string[] = [];
+    let finish: () => void = () => {};
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      agentCallSay: async (_id, text) => { sent.push(text); await new Promise<void>((r) => (finish = r)); throw "Połączenie zakończone."; },
+    } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    const job = a.engine.sendUserMessage("Popraw testy.");
+    await a.engine.sendUserMessage("I dopisz opis.");
+    a.engine.end();
+    finish();
+    await job;
+    expect(sent).toEqual(["Popraw testy."]);
+    expect(a.engine.getSnapshot().error).toBeNull();
   });
   it("failed claim never starts a microphone or creates a substitute conversation",async()=>{
     const a=make({backend:{agentCallAnswer:async()=>{throw new Error("Sesja zakończona");}}});

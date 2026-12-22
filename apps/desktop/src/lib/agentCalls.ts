@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { AgentTalkEvent } from "./callEngine";
 import { isTauriRuntime } from "./runtime";
 export interface CallRules {
   approval: boolean; approvalMinutes: number; tests: boolean; deploy: boolean; limit: boolean;
@@ -33,5 +35,9 @@ export const agentCalls = {
   finish: (id: string, status: "declined" | "later" | "ended"): Promise<void> => invoke("agent_call_finish", { id, status }),
   answer: (id: string): Promise<string> => invoke("agent_call_answer", { id }),
   say: (id: string, text: string): Promise<string> => invoke("agent_call_say", { id, text }),
+  talk: (id: string): Promise<void> => invoke("agent_call_talk", { id }),
+  mute: (id: string): Promise<void> => invoke("agent_call_mute", { id }),
+  onTalk: async (cb: (ev: AgentTalkEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<AgentTalkEvent>("agent-call://talk", (ev) => cb(ev.payload)) : () => {},
   end: (id: string): Promise<void> => invoke("agent_call_end", { id }),
 };

@@ -55,11 +55,17 @@ export interface CallBackend {
   voiceStop(which?: VoiceStopOptions): Promise<void>;
   voiceSpeak(text: string, engine?: "reverb" | "piper"): Promise<void>;
   voiceSpeakStop(): Promise<void>;
+  /** Gets Reverb ready to speak, without a sound. */
+  voiceWarm?(): Promise<void>;
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
   callPendingDismiss?(id: string): Promise<boolean>;
   agentCallAnswer?(id: string): Promise<string>;
   agentCallSay?(id: string, text: string): Promise<string>;
+  /** Claude's own spoken conversation in that session; resolves when it listens, fails when there can be none. */
+  agentCallTalk?(id: string): Promise<void>;
+  /** Switches the microphone of that conversation off, or on again. */
+  agentCallMute?(id: string): Promise<void>;
   agentCallEnd?(id: string): Promise<void>;
   agentCallFinish?(id: string, status: "declined" | "later" | "ended"): Promise<void>;
   /** Captures the live screen for Freefall (voice + screen vision) mode. */
@@ -73,10 +79,20 @@ export interface CallBackend {
   onError?: (message: string) => void;
 }
 
+/** What happens in the conversation that Claude leads itself in the session that called. */
+export interface AgentTalkEvent {
+  id: string;
+  mode?: "thinking" | "listening" | "speaking" | "muted";
+  /** "Ty: …" or "Claude: …"; at the end the reason, if there is one. */
+  text?: string;
+  ended?: boolean;
+}
+
 const IDLE_POLL_MS = 25;
 const IDLE_POLLS = 200;
 const ECHO_GUARD_WINDOW_MS = 5500;
 const VOICE_DEDUPE_WINDOW_MS = 8000;
+const WORKING = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
 
 const WHISPER_NOISE_PATTERNS = [
   "napisy stworzone przez",
@@ -133,6 +149,14 @@ export class CallEngine {
   private micCaptureId: number | null = null;
   private pendingVoiceLines: string[] = [];
   private localInFlight = false;
+  /** The call whose session is working on what the person has said. */
+  private sessionTurn: string | null = null;
+  /** The agent called, not the person. */
+  private agentCalled = false;
+  /** The call in which Claude listens and speaks itself, so Desk does neither. */
+  private talk: string | null = null;
+  /** That conversation is connected, so it can be muted. */
+  private talkReady = false;
   private lastSpokenText = "";
   private lastSpokenAt = 0;
   private lastVoiceSentNorm = "";
@@ -206,7 +230,7 @@ export class CallEngine {
   }
 
   private preferredTtsEngine(): "reverb" | "piper" | null {
-    return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude");
+    return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude", this.agentCalled);
   }
 
   private recordSpoken(text: string): void {
@@ -220,7 +244,7 @@ export class CallEngine {
 
   private speakText(text: string): void {
     const engine = this.preferredTtsEngine();
-    if (!engine) return;
+    if (!engine || !text.trim()) return;
     this.recordSpoken(text);
     void this.backend.voiceSpeak(text, engine).catch((e) => this.reportError(e));
   }
@@ -228,6 +252,8 @@ export class CallEngine {
   private speakSentences(text: string): void {
     const engine = this.preferredTtsEngine();
     if (!engine) return;
+    // Reverb splits the text itself, and gets the next sentence ready while it says the one before.
+    if (engine === "reverb") return this.speakText(text);
     for (const sentence of splitSentences(text)) {
       this.recordSpoken(sentence);
       void this.backend.voiceSpeak(sentence, engine).catch((e) => this.reportError(e));
@@ -264,6 +290,10 @@ export class CallEngine {
     const busy = this.state.phase === "ringing" || this.state.phase === "active";
     if (busy && this.state.call?.id !== call.id) void this.backend.callPendingDismiss?.(call.id)?.catch(() => {});
     this.dispatch({ type: "incoming", call, at: this.now() });
+    if (busy) return;
+    this.agentCalled = true;
+    // After a longer silence Reverb needs some seconds, and the ringing is the time for them.
+    if (this.preferredTtsEngine() === "reverb") void this.backend.voiceWarm?.().catch(() => {});
   };
 
   /** Another device answered, declined, or the backend expired this ring. Never echo a decline. */
@@ -320,6 +350,9 @@ export class CallEngine {
         this.dispatch({type:"append_line",role:"a",text:call.reason,at:this.now()});
         if (writtenReply) {
           await this.sendUserMessage(writtenReply, false);
+        } else if (call.agent === "claude" && this.backend.agentCallTalk) {
+          this.speakSentences(call.reason);
+          await this.startTalk(call.id);
         } else {
           if (!this.state.muted) this.micStart({language:"pl-PL"});
           this.speakSentences(call.reason);
@@ -368,6 +401,48 @@ export class CallEngine {
     }
   }
 
+  /** Claude takes the conversation over. Where it cannot, Desk listens and reads the answers, as with the other agents. */
+  private async startTalk(id: string): Promise<void> {
+    const here = () => this.state.phase === "active" && this.state.call?.id === id;
+    this.talk = id;
+    this.talkReady = false;
+    this.dispatch({ type: "set_listening", listening: false });
+    this.dispatch({ type: "set_thinking", thinking: true });
+    try {
+      await this.backend.agentCallTalk?.(id);
+    } catch {
+      if (this.talk === id) this.talk = null;
+      if (!here()) return;
+      this.dispatch({ type: "set_thinking", thinking: false });
+      this.dispatch({ type: "set_listening", listening: !this.state.muted });
+      if (!this.state.muted) this.micStart({ language: "pl-PL" });
+      return;
+    }
+    if (!here()) return;
+    this.talkReady = true;
+    this.dispatch({ type: "set_thinking", thinking: false });
+    this.dispatch({ type: "set_listening", listening: !this.state.muted });
+    // Switched off while it was connecting.
+    if (this.state.muted) void this.backend.agentCallMute?.(id).catch((e) => this.reportError(e));
+    else this.speakText("Słucham.");
+  }
+
+  handleAgentTalk = (ev: AgentTalkEvent): void => {
+    if (this.talk !== ev.id || this.state.phase !== "active" || this.state.call?.id !== ev.id) return;
+    if (ev.ended) {
+      if (ev.text) this.reportError(ev.text);
+      this.end();
+      return;
+    }
+    const said = /^(Ty|Claude): ([\s\S]+)$/.exec(ev.text ?? "");
+    if (said) this.dispatch({ type: "append_line", role: said[1] === "Ty" ? "u" : "a", text: said[2], at: this.now() });
+    if (!ev.mode) return;
+    if (this.state.muted !== (ev.mode === "muted")) this.dispatch({ type: "set_muted", muted: ev.mode === "muted" });
+    this.dispatch({ type: "set_thinking", thinking: ev.mode === "thinking" });
+    this.dispatch({ type: "set_speaking", speaking: ev.mode === "speaking" });
+    this.dispatch({ type: "set_listening", listening: ev.mode === "listening" });
+  };
+
   async startLive(
     call: IncomingCallEvent,
     wakeWord?: string,
@@ -414,6 +489,7 @@ export class CallEngine {
         ...(opts?.account ? { account: opts.account } : {}),
       });
     }
+    this.agentCalled = false;
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
     this.pendingVoiceLines = [];
@@ -492,6 +568,7 @@ export class CallEngine {
 
   end(): void {
     if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
+    this.talk = null;
     this.stopTurn();
     this.sentenceBuf = emptySentenceBuffer();
     this.pendingVoiceLines = [];
@@ -516,6 +593,11 @@ export class CallEngine {
   toggleMute(): void {
     this.dispatch({ type: "toggle_mute" });
     if (this.state.phase !== "active") return;
+    if (this.talk) {
+      // While it connects there is nothing to switch yet: startTalk does it then.
+      if (this.talkReady) void this.backend.agentCallMute?.(this.talk).catch((e) => this.reportError(e));
+      return;
+    }
     if (this.state.muted) this.micStop();
     else this.micStart({ language: "pl-PL" });
   }
@@ -598,31 +680,13 @@ export class CallEngine {
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
-    this.dispatch({ type: "set_thinking", thinking: true });
     if (this.state.call?.sessionSlug) {
-      try {
-        if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
-        let reply = "";
-        let words = text;
-        for (let wait = 0; ; wait++) {
-          try { reply = await this.backend.agentCallSay(chatId, words); break; }
-          catch (e) {
-            if (String(e) !== "timeout" || wait >= 5 ||
-                this.state.phase !== "active" || this.state.chatId !== chatId) throw e;
-            words = ""; // collect the same running turn, never resend the user's words
-          }
-        }
-        this.dispatch({ type: "set_thinking", thinking: false });
-        if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
-          this.dispatch({type:"append_line",role:"a",text:reply,at:this.now()});
-          if (speakReply) this.speakSentences(reply);
-        }
-      } catch (e) {
-        this.dispatch({ type: "set_thinking", thinking: false });
-        this.reportError(e);
-      }
+      // The session takes one thing at a time: what is added to a running job goes right after it.
+      if (this.sessionTurn === chatId) this.pendingVoiceLines.push(text);
+      else await this.saySession(chatId, text, speakReply);
       return;
     }
+    this.dispatch({ type: "set_thinking", thinking: true });
     this.chat.flush();
     if (this.chat.isBusy(chatId)) {
       await this.chat.interrupt(chatId).catch(() => {});
@@ -656,6 +720,45 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: false });
       this.reportError(e);
     });
+  }
+
+  /** Gives the words to the session that called and waits as long as it works. After hanging up it calls back itself. */
+  private async saySession(chatId: string, text: string, speakReply: boolean): Promise<void> {
+    const here = () => this.state.phase === "active" && this.state.chatId === chatId;
+    const answer = (said: string) => {
+      this.dispatch({ type: "append_line", role: "a", text: said, at: this.now() });
+      if (speakReply) this.speakSentences(said);
+    };
+    this.sessionTurn = chatId;
+    this.pendingVoiceLines = [];
+    try {
+      if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
+      for (let words = text; words; words = this.pendingVoiceLines.splice(0).join(" ")) {
+        this.dispatch({ type: "set_thinking", thinking: true });
+        let reply: string | null = null;
+        let told = false;
+        while (reply === null) {
+          try {
+            reply = await this.backend.agentCallSay(chatId, words);
+          } catch (e) {
+            if (String(e) !== "timeout") throw e;
+            if (!here()) return;
+            words = ""; // collect the same running turn, never resend the user's words
+            if (!told) answer(WORKING);
+            told = true;
+          }
+        }
+        if (!here()) return;
+        this.dispatch({ type: "set_thinking", thinking: false });
+        if (reply) answer(reply);
+      }
+    } catch (e) {
+      if (!here()) return;
+      this.dispatch({ type: "set_thinking", thinking: false });
+      this.reportError(e);
+    } finally {
+      if (this.sessionTurn === chatId) this.sessionTurn = null;
+    }
   }
 
   private async waitIdle(chatId: string): Promise<boolean> {

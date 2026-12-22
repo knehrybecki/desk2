@@ -84,12 +84,7 @@ export function ChatPane({
         if (!alive || !nativeOwnedHereRef.current) return;
         const raw = ev as unknown as { kind?: string; engine?: string; mode?: string; text?: string };
         const isNativeEngine = raw.engine === "gemini" || raw.engine === "openai" || raw.engine === "claude";
-        const defaultStartText =
-          raw.engine === "gemini"
-            ? "Antigravity Live…"
-            : raw.engine === "claude"
-              ? "Claude /voice…"
-              : "Codex Voice…";
+        const defaultStartText = "Łączę…";
         if (raw.kind === "start" && isNativeEngine && raw.engine) {
           const mode = raw.mode === "listening" || raw.mode === "speaking" || raw.mode === "muted" ? raw.mode : "thinking";
           setNativeLive({
@@ -307,10 +302,10 @@ export function ChatPane({
               state: "thinking",
               text:
                 defaultAgent === "gemini"
-                  ? "Łączę z Antigravity Live…"
+                  ? "Łączę z Antigravity…"
                   : defaultAgent === "claude"
-                    ? "Łączę z Claude /voice…"
-                    : "Łączę z Codex Voice…",
+                    ? "Łączę z Claude…"
+                    : "Łączę z Codex…",
             });
             void api
               .voiceLiveStart(defaultAgent, thread.meta.projectPath || thread.meta.cwd || undefined)
@@ -376,12 +371,6 @@ export function ChatPane({
         toggleLiveMute: () => {
           if (nativeLive) {
             void api.voiceLiveText("__MUTE__").catch(() => {});
-            const label =
-              nativeLive.engine === "gemini"
-                ? "Antigravity Live"
-                : nativeLive.engine === "claude"
-                  ? "Claude /voice"
-                  : "Codex Voice";
             setNativeLive((prev) =>
               prev
                 ? {
@@ -389,8 +378,8 @@ export function ChatPane({
                     state: prev.state === "muted" ? "listening" : "muted",
                     text:
                       prev.state === "muted"
-                        ? `Słucham po polsku — mów teraz (${label})`
-                        : `Mikrofon wyciszony (${label})`,
+                        ? "Słucham, mów teraz"
+                        : "Mikrofon wyciszony",
                   }
                 : prev,
             );
