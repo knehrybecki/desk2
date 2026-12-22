@@ -44,6 +44,7 @@ import {
 } from "./voiceFixture";
 import { liveFixtureActivity, liveFixtureCapture, liveFixtureDo } from "./liveFixture";
 import {
+  AUTOMATIONS_RUN_EVENT,
   VOICE_DOWNLOAD_EVENT,
   VOICE_FINAL_EVENT,
   VOICE_LEVEL_EVENT,
@@ -1923,11 +1924,20 @@ export const api = {
   },
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
-  automationsMemory: async (id: string): Promise<string> => invoke<string>("automations_memory", { id }),
-  automationsSaveMemory: async (id: string, memory: string): Promise<void> => invoke<void>("automations_save_memory", { id, memory }),
+  automationsMemory: async (id: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("automations_memory", { id }) : "",
+  automationsSaveMemory: async (id: string, memory: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("automations_save_memory", { id, memory });
+  },
+  automationsWorkspace: async (id: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("automations_workspace", { id }) : "",
   automationsWebhook: async (id: string): Promise<{ url: string; secret: string }> => invoke("automations_webhook", { id }),
   automationsTemplates: async (): Promise<BotTemplate[]> =>
     isTauriRuntime() ? invoke<BotTemplate[]>("automations_templates") : [],
+  onAutomationsRun: (cb: (run: BotRun) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<BotRun>(AUTOMATIONS_RUN_EVENT, cb) : Promise.resolve(() => {}),
+  onAutomationsChanged: (cb: () => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<unknown>("automations://changed", () => cb()) : Promise.resolve(() => {}),
 
   // --- docker (docker.rs) ---
   dockerSnapshot: async (): Promise<DockerSnapshot> =>

@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { buildHandoffMessage, buildTeamTurnPrompt, resolveMentionedBots } from "./botTeam";
+
+const BOTS = [
+  { id: "b1", name: "Szef Sztabu" },
+  { id: "b2", name: "Badacz" },
+  { id: "b3", name: "Recenzent Kodu" },
+];
+
+describe("botTeam helpers", () => {
+  it("resolves exact, hyphenated, prefix, and @wszyscy mentions", () => {
+    expect(resolveMentionedBots("@Badacz sprawdź konkurencję", BOTS).targets.map((b) => b.id)).toEqual(["b2"]);
+    expect(resolveMentionedBots("@Szef-Sztabu i @Recenzent-Kodu sprawdźcie PR", BOTS).targets.map((b) => b.id)).toEqual([
+      "b3",
+      "b1",
+    ]);
+    expect(resolveMentionedBots("@wszyscy podajcie status dnia", BOTS)).toMatchObject({
+      allMentioned: true,
+      targets: BOTS,
+    });
+    expect(resolveMentionedBots("@recen zobacz ten diff", BOTS).targets.map((b) => b.id)).toEqual(["b3"]);
+    expect(resolveMentionedBots("zwykła wiadomość bez wzmianki", BOTS).targets).toEqual([]);
+  });
+
+  it("builds shared team transcript prompt and clean handoff prompt", () => {
+    const prompt = buildTeamTurnPrompt({
+      bot: BOTS[2],
+      history: [
+        { id: "1", role: "user", text: "Sprawdźcie repo", createdAt: 1 },
+        { id: "2", role: "bot", botId: "b2", botName: "Badacz", text: "Znalazłem 3 zmiany w API.", createdAt: 2, status: "done" },
+      ],
+      userText: "@Recenzent Kodu oceń ryzyko zmian",
+      otherTargetNames: ["Badacz"],
+    });
+    expect(prompt).toContain("@Recenzent Kodu");
+    expect(prompt).toContain("Badacz: Znalazłem 3 zmiany w API.");
+    expect(prompt).toContain("@Badacz");
+
+    const handoff = buildHandoffMessage("Badacz", "Raport z rynku AI", "Przygotuj z tego 3 punkty na spotkanie");
+    expect(handoff).toContain("Przygotuj z tego 3 punkty na spotkanie");
+    expect(handoff).toContain("> Od @Badacz:");
+    expect(handoff).toContain("Raport z rynku AI");
+  });
+});

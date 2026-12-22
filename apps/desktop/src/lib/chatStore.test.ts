@@ -741,3 +741,73 @@ describe("ChatStore answerQuestion", () => {
     expect(await s.answerQuestion(id, "gone", { a: "b" })).toBe(false);
   });
 });
+
+describe("ChatStore botContext and autoFailover", () => {
+  it("injects botContext once per version and re-injects automatically when updated", async () => {
+    const { b } = backend();
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({
+      id: "bot:b1",
+      cwd: "/tmp/ws",
+      projectPath: null,
+      projectName: "",
+      botContext: "[Tożsamość bota: Badacz]\nPamięć: lubię zwięzłe raporty",
+    });
+
+    await s.send(id, "Cześć");
+    expect(vi.mocked(b.send).mock.calls[0][1]).toContain("[Tożsamość bota: Badacz]");
+    expect(vi.mocked(b.send).mock.calls[0][1]).toContain("Cześć");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    // Second turn with unchanged botContext must not repeat the system context.
+    await s.send(id, "Kolejne pytanie");
+    expect(vi.mocked(b.send).mock.calls[1][1]).toBe("Kolejne pytanie");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    // Updating botContext (e.g. new MEMORY.md entry) does not restart the process and injects once on next turn.
+    expect(s.configure(id, { botContext: "[Tożsamość bota: Badacz]\nPamięć: dodano nowy fakt" })).toBe(true);
+    expect(b.close).not.toHaveBeenCalled();
+    await s.send(id, "Sprawdź status");
+    expect(vi.mocked(b.send).mock.calls[2][1]).toContain("dodano nowy fakt");
+  });
+
+  it("automatically fails over a manual-agent bot with autoFailover on usage limit error", async () => {
+    const { b } = backend();
+    const resolveAuto = vi.fn(async (_prompt: string, opts: { excluded?: string[] }) => {
+      expect(opts.excluded).toContain("account:claude-default");
+      return {
+        agent: "claude",
+        accountId: "claude-firma2",
+        model: "sonnet",
+        effort: "medium",
+        reason: "Failover na drugie konto",
+        skipped: ["account:claude-default"],
+      };
+    });
+    b.resolveAuto = resolveAuto;
+
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({
+      id: "bot:b2",
+      cwd: "/tmp/ws",
+      projectPath: null,
+      projectName: "",
+      modelIdx: 0,
+      autoModel: false,
+      autoFailover: true,
+    });
+
+    await s.send(id, "Zrób raport");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "error", message: "You've hit your weekly limit · resets 10pm" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    await vi.waitFor(() => expect(resolveAuto).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(b.start).toHaveBeenCalledTimes(2));
+    expect(s.get(id)!.meta.account).toBe("claude-firma2");
+    expect(b.send).toHaveBeenCalledTimes(2);
+  });
+});

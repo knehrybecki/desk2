@@ -258,6 +258,7 @@
     "allow-automations-memory",
     "allow-automations-save-memory",
     "allow-automations-webhook",
+    "allow-automations-workspace",
     "allow-docker-snapshot",
     "allow-docker-start-container",
     "allow-docker-stop-container",

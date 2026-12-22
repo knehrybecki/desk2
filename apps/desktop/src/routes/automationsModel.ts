@@ -151,6 +151,11 @@ export interface JobDraft {
   accountId: string;
   model: string;
   effort: string;
+  autoFailover: boolean;
+  fallbackAgent: string;
+  fallbackModel: string;
+  fallbackEffort: string;
+  quietWhenNoAction: boolean;
   tokenBudget: string;
   templateId: string;
   name: string;
@@ -184,6 +189,11 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     accountId: spec?.accountId ?? "",
     model: spec?.model ?? "",
     effort: spec?.effort ?? "",
+    autoFailover: spec?.autoFailover ?? false,
+    fallbackAgent: spec?.fallbackAgent ?? "",
+    fallbackModel: spec?.fallbackModel ?? "",
+    fallbackEffort: spec?.fallbackEffort ?? "",
+    quietWhenNoAction: spec?.quietWhenNoAction ?? false,
     tokenBudget: spec?.tokenBudget ? String(spec.tokenBudget) : "",
     name: spec?.name ?? "",
     avatar: spec?.avatar ?? "#34d399",
@@ -233,6 +243,11 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
     ...(d.emailTo ? { emailTo: d.emailTo.trim() } : {}),
     ...(d.reviewWithGrok ? { reviewWithGrok: true } : {}),
     ...(d.remoteReport ? { remoteReport: true } : {}),
+    ...(d.autoFailover ? { autoFailover: true } : {}),
+    ...(d.fallbackAgent ? { fallbackAgent: d.fallbackAgent } : {}),
+    ...(d.fallbackModel?.trim() ? { fallbackModel: d.fallbackModel.trim() } : {}),
+    ...(d.fallbackEffort?.trim() ? { fallbackEffort: d.fallbackEffort.trim() } : {}),
+    ...(d.quietWhenNoAction ? { quietWhenNoAction: true } : {}),
     agent: d.agent,
     accountId: d.agent === "auto" ? "" : d.accountId,
     model: d.model.trim(),

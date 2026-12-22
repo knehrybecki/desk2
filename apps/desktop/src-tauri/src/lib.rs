@@ -1725,6 +1725,16 @@ fn automations_webhook(
 }
 
 #[tauri::command]
+fn automations_workspace(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<String, String> {
+    lock.require_unlocked()?;
+    Ok(a.0.workspace_dir(&id)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn automations_channels(lock: State<lock::Lock>) -> Result<automations::channels::Status, String> {
     lock.require_unlocked()?;
     automations::channels::status(&env::support_dir())
@@ -3552,6 +3562,7 @@ pub fn run() {
             automations_memory,
             automations_save_memory,
             automations_webhook,
+            automations_workspace,
             docker_snapshot,
             docker_start_container,
             docker_stop_container,
@@ -4192,6 +4203,7 @@ mod acl_tests {
             "review_graph",
             "review_undo",
             "review_untracked_diff",
+            "automations_workspace",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);
@@ -4433,6 +4445,9 @@ mod automations_lock_tests {
             super::automations_webhook(app.state(), app.state(), bot.id.clone())
                 .err()
                 .expect("automations_webhook must fail while locked")
+        ));
+        assert!(locked_err(
+            super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
             super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()

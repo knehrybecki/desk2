@@ -33,6 +33,10 @@ export interface ThreadMeta {
   acpModel?: string;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
+  /** Automatic failover to another account/provider when this thread hits a usage/rate limit (OpenBot bots). */
+  autoFailover?: boolean;
+  /** Persistent bot identity, instructions, MEMORY.md and routine context injected transparently on send. */
+  botContext?: string;
   /** Lead orchestrator mode: the chosen model plans and delegates subtasks to other available models/CLIs. */
   managerMode?: boolean;
   /** Snapshot of installed coding CLI names available for Kierownik delegation. */
@@ -124,6 +128,8 @@ interface AutoAttempt {
   retries: number;
   limitError: string | null;
   retrying: boolean;
+  /** True after a manual-agent bot hit a limit and switched to resolveAuto failover. */
+  failoverRoute?: boolean;
 }
 
 export interface CreateOptions {
@@ -144,6 +150,8 @@ export interface CreateOptions {
   usage?: ChatUsage | null;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
+  autoFailover?: boolean;
+  botContext?: string;
   managerMode?: boolean;
   availableAgents?: string[];
   fastMode?: boolean;
@@ -256,7 +264,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.forkContext, this.notes]) kept.delete(id);
+    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -342,9 +350,9 @@ export class ChatStore {
       const attempt = this.autoAttempt.get(id);
       if (!t || !attempt || !this.isCurrent(id, attempt.gen) || attempt.retrying) continue;
       if (t.chat.busy) continue;
-      if (attempt.limitError && t.meta.autoModel && !t.meta.mirror) {
+      if (attempt.limitError && (t.meta.autoModel || t.meta.autoFailover) && !t.meta.mirror) {
         const { hasRealAnswer } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
-        if (!hasRealAnswer && attempt.retries < MAX_AUTO_RETRIES) {
+        if (!hasRealAnswer && attempt.retries < MAX_AUTO_RETRIES && this.backend.resolveAuto) {
           void this.retryAutoFallback(id, attempt, attempt.limitError);
           continue;
         }
@@ -368,7 +376,7 @@ export class ChatStore {
     const t = this.threads.get(e.chatId);
     if (t?.meta.started === false && e.type !== "persistent") return;
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
-    if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel) {
+    if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
       void this.activateFallback(e.chatId, e.resetsAt);
     }
   };
@@ -401,6 +409,12 @@ export class ChatStore {
     if (d?.agent) return d.agent;
     const m = threadModel(meta);
     if (m.agent === "gemini" && meta.selectedModel?.program === "agy") return "agy";
+    // When a manual-agent bot hits a limit on its default account (e.g. Claude),
+    // first exclude the builtin default account so a secondary profile (e.g. Claude · Firma2) can take over.
+    if (!meta.autoModel && meta.autoFailover && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini")) {
+      const defaultAccKey = `account:${m.agent}-default`;
+      if (!this.activeExcluded(meta.id).includes(defaultAccKey)) return defaultAccKey;
+    }
     return m.agent || null;
   }
 
@@ -427,8 +441,8 @@ export class ChatStore {
 
   private async retryAutoFallback(id: string, attempt: AutoAttempt, _reason: string): Promise<void> {
     const t = this.threads.get(id);
-    if (!t || !t.meta.autoModel || t.meta.mirror || !this.isCurrent(id, attempt.gen) || attempt.retrying) return;
-    if (attempt.retries >= MAX_AUTO_RETRIES) {
+    if (!t || (!t.meta.autoModel && !t.meta.autoFailover) || t.meta.mirror || !this.isCurrent(id, attempt.gen) || attempt.retrying) return;
+    if (attempt.retries >= MAX_AUTO_RETRIES || !this.backend.resolveAuto) {
       this.autoAttempt.delete(id);
       return;
     }
@@ -470,8 +484,10 @@ export class ChatStore {
       retries: attempt.retries + 1,
       limitError: null,
       retrying: false,
+      failoverRoute: true,
     };
     this.memoryInjected.delete(id);
+    this.injectedBotContext.delete(id);
     this.autoAttempt.set(id, nextAttempt);
     this.threads.set(id, {
       meta: { ...t.meta, started: false, autoDecision: undefined },
@@ -536,7 +552,7 @@ export class ChatStore {
       createdAt: this.now(),
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
-      selectedModel:o.selectedModel,autoModel:o.autoModel,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
+      selectedModel:o.selectedModel,autoModel:o.autoModel,autoFailover:o.autoFailover,botContext:o.botContext,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
       fastMode: o.fastMode, ultracode: o.ultracode,
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
@@ -565,6 +581,7 @@ export class ChatStore {
   }
   private forkContext=new Map<string,string>();
   private memoryInjected=new Set<string>();
+  private injectedBotContext = new Map<string, string>();
   private notes = new Map<string, string>();
 
   /** Something the agent must know with the next message. The owner does not see it in the conversation. */
@@ -627,7 +644,7 @@ export class ChatStore {
    * (closing would kill it, and its late events would bring back the old session): returns false then.
    * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
-  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
+  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
@@ -635,15 +652,15 @@ export class ChatStore {
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
     const acp = isAcp(t.meta.tileAgent);
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
     if (t.meta.tile && p.cwd !== undefined && p.cwd !== t.meta.cwd) return false;
     if (t.meta.tileAgent && (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent)) return false;
     if (t.chat.busy) return false;
-    // Pure prompt-modifier toggles (managerMode / availableAgents) don't need to restart an already-running process.
-    const onlySoftFlags = (Object.keys(p) as (keyof typeof p)[]).every((k) => k === "managerMode" || k === "availableAgents" || k === "fastMode" || k === "ultracode");
+    // Pure prompt-modifier / context updates don't need to restart an already-running process.
+    const onlySoftFlags = (Object.keys(p) as (keyof typeof p)[]).every((k) => k === "managerMode" || k === "availableAgents" || k === "fastMode" || k === "ultracode" || k === "botContext" || k === "autoFailover");
     if (onlySoftFlags) {
       this.threads.set(id, { ...t, meta: { ...t.meta, ...p } });
       this.publish();
@@ -666,7 +683,10 @@ export class ChatStore {
     const sameIdentity = threadModel(meta).agent === threadModel(t.meta).agent
       && meta.selectedModel?.program === t.meta.selectedModel?.program
       && meta.account === t.meta.account && meta.cwd === t.meta.cwd;
-    if (!sameIdentity) meta.fileBase = undefined;
+    if (!sameIdentity) {
+      meta.fileBase = undefined;
+      this.injectedBotContext.delete(id);
+    }
     const chat = { ...t.chat, sessionId: sameIdentity ? t.chat.sessionId : null };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
@@ -785,7 +805,7 @@ export class ChatStore {
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
-    const autoAttempt: AutoAttempt | null = t.meta.autoModel
+    const autoAttempt: AutoAttempt | null = (t.meta.autoModel || t.meta.autoFailover)
       ? { gen: g, userTurnId, text, attachments, retries: 0, limitError: null, retrying: false }
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
@@ -830,7 +850,7 @@ export class ChatStore {
         return;
       }
       let m = threadModel(cur.meta);
-      if (cur.meta.autoModel && !cur.meta.autoDecision) {
+      if ((cur.meta.autoModel && !cur.meta.autoDecision) || (autoAttempt?.failoverRoute && !cur.meta.autoDecision)) {
         if (!this.backend.resolveAuto) throw new Error("Auto jest niedostępne. Wybierz model ręcznie.");
         const excluded = this.activeExcluded(id);
         const routeOpts: ChatRouteOptions = {
@@ -909,6 +929,11 @@ export class ChatStore {
       const note = this.notes.get(id);
       const notes = this.deskNotes(id, cur.meta, text);
       if (note) notes.unshift(note);
+      const botContext = cur.meta.botContext?.trim() ?? "";
+      if (botContext && this.injectedBotContext.get(id) !== botContext) {
+        notes.unshift(botContext);
+        this.injectedBotContext.set(id, botContext);
+      }
       if (context) notes.push("Context of the forked conversation:\n" + context);
       await this.backend.send(id, withNotes(notes, text), attachments);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
@@ -919,12 +944,13 @@ export class ChatStore {
         const latest = this.threads.get(id);
         if (
           autoAttempt
-          && latest?.meta.autoModel
+          && (latest?.meta.autoModel || latest?.meta.autoFailover)
           && !latest.meta.mirror
-          && latest.meta.autoDecision
+          && (latest.meta.autoDecision || latest.meta.autoFailover)
           && isLimitErrorMessage(msg)
           && autoAttempt.retries < MAX_AUTO_RETRIES
           && !mySend.interrupted
+          && this.backend.resolveAuto
         ) {
           if (this.activeSend.get(id) === mySend) this.activeSend.delete(id);
           await this.retryAutoFallback(id, autoAttempt, msg);
@@ -1083,7 +1109,10 @@ export class ChatStore {
   private async stop(id: string, keep: boolean): Promise<void> {
     if (!this.threads.has(id)) return;
     this.autoAttempt.delete(id);
-    if (!keep) this.threadAutoExcluded.delete(id);
+    if (!keep) {
+      this.threadAutoExcluded.delete(id);
+      this.injectedBotContext.delete(id);
+    }
     const prevGen = this.gen.get(id) ?? 0;
     const started = this.threads.get(id)!.meta.started;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {

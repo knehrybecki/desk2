@@ -100,4 +100,20 @@ describe("real automation channels and review", () => {
     expect(specFromDraft(draftFromSpec("", original))).toMatchObject({ host: "reports", remoteReport: true });
     expect(jobView(original, [], 0).supported).toBe(true);
   });
+  it("round trips OpenBot failover and quiet proactive alert settings", () => {
+    const original = bot({
+      autoFailover: true,
+      fallbackAgent: "codex",
+      fallbackModel: "gpt-5.3-codex",
+      fallbackEffort: "medium",
+      quietWhenNoAction: true,
+    });
+    expect(specFromDraft(draftFromSpec("work/project", original))).toMatchObject({
+      autoFailover: true,
+      fallbackAgent: "codex",
+      fallbackModel: "gpt-5.3-codex",
+      fallbackEffort: "medium",
+      quietWhenNoAction: true,
+    });
+  });
 });

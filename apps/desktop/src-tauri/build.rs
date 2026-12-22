@@ -292,6 +292,7 @@ const COMMANDS: &[&str] = &[
     "automations_memory",
     "automations_save_memory",
     "automations_webhook",
+    "automations_workspace",
     "docker_snapshot",
     "docker_start_container",
     "docker_stop_container",

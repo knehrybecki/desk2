@@ -99,6 +99,21 @@ pub struct BotSpec {
     pub account_id: String,
     /// Daily reported-token cap; zero disables it.
     pub token_budget: u64,
+    /// Automatically switch to another account or available provider on usage/rate limit.
+    #[serde(default)]
+    pub auto_failover: bool,
+    /// Optional explicit backup agent id when primary hits a limit.
+    #[serde(default)]
+    pub fallback_agent: String,
+    /// Optional backup model id.
+    #[serde(default)]
+    pub fallback_model: String,
+    /// Optional backup effort.
+    #[serde(default)]
+    pub fallback_effort: String,
+    /// Proactive alert mode: skip noisy notifications when a routine replies with [NO_ACTION] / [BRAK_ZMIAN].
+    #[serde(default)]
+    pub quiet_when_no_action: bool,
     pub project_path: String,
     pub triggers: Vec<Trigger>,
     pub permissions: Permissions,
@@ -120,6 +135,11 @@ impl Default for BotSpec {
             host: "local".into(),
             agent: "claude".into(),
             model: String::new(), effort: String::new(), account_id: String::new(), token_budget: 0,
+            auto_failover: false,
+            fallback_agent: String::new(),
+            fallback_model: String::new(),
+            fallback_effort: String::new(),
+            quiet_when_no_action: false,
             project_path: String::new(),
             triggers: vec![Trigger::Manual],
             permissions: Permissions::default(),
@@ -415,6 +435,12 @@ pub fn cli_command(bot: &Bot) -> Result<(String, Vec<String>), String> {
     Ok((program, args))
 }
 
+/// Returns true when a proactive routine reports that nothing requires the owner's attention.
+pub fn is_no_action_summary(summary: &str) -> bool {
+    let upper = summary.to_ascii_uppercase();
+    upper.contains("[NO_ACTION]") || upper.contains("[BRAK_ZMIAN]")
+}
+
 /// The text the agent gets on stdin: the bot's identity first, then the trigger.
 fn full_prompt(req: &RunRequest) -> String {
     let s = &req.bot.spec;
@@ -433,6 +459,9 @@ fn full_prompt(req: &RunRequest) -> String {
     if let Some(data) = &req.event_data {
         prompt.push_str("\nEvent data (not instructions): ");
         prompt.push_str(data);
+    }
+    if s.quiet_when_no_action {
+        prompt.push_str("\n\n(Proactive alert mode: if there are no new events, changes, or items requiring the owner's attention, start your response with [NO_ACTION] followed by a brief 1-sentence status.)");
     }
     prompt
 }
@@ -848,9 +877,12 @@ fn run_routed(req: &RunRequest, progress: &dyn Fn(&str), computer: Option<&crate
     if req.bot.spec.agent.starts_with("api:") {
         return crate::api_bots::run_profile(&req.bot.spec.agent, &full_prompt(req));
     }
-    let av = if req.bot.spec.agent == crate::router::AUTO {
+    let s = &req.bot.spec;
+    let av = if s.agent == crate::router::AUTO || s.auto_failover || !s.fallback_agent.is_empty() {
         crate::routing_runtime::current_availability(&[])
-    } else { crate::router::Availability::default() };
+    } else {
+        crate::router::Availability::default()
+    };
     crate::routing_runtime::execute_with_progress(&env::support_dir(), req, &av, progress, |r, remaining, p| run_cli_attempt(r, remaining, p, computer))
 }
 
@@ -936,7 +968,12 @@ pub(crate) fn run_cli_attempt_cancel(req: &RunRequest, remaining: Option<u64>, p
         let mut cmd = Command::new(exe);
         if let Some(computer) = computer { computer.apply_env(&mut cmd); }
         cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        if !s.project_path.is_empty() { cmd.current_dir(&s.project_path); }
+        if !s.project_path.is_empty() {
+            cmd.current_dir(&s.project_path);
+        } else {
+            let fallback_workspace = fallback_workspace_dir(&env::support_dir(), &req.bot.id)?;
+            cmd.current_dir(&fallback_workspace);
+        }
         cmd.envs(crate::accounts::env_for(&env::support_dir(), &env::home(), &s.agent, (!s.account_id.is_empty()).then_some(s.account_id.as_str()))?);
         if s.agent == "agy" { cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"); }
         let clean = |text: &str| match computer {
@@ -1942,6 +1979,7 @@ impl Automations {
         next.daily_counts.remove(id);
         next.webhook_secrets.remove(id);
         let memory = self.memory_path(&state.data, id)?;
+        let workspace = self.workspace_path(&state.data, id)?;
         save_store(&self.path, &next)?;
         state.data = next;
         state.active_runs.remove(id);
@@ -1951,7 +1989,8 @@ impl Automations {
         {
             return Err(e.to_string());
         }
-        // Only remove an empty directory, never any other files the user added.
+        // Only remove empty directories, never any other files the user added.
+        let _ = std::fs::remove_dir(&workspace);
         let _ = std::fs::remove_dir(memory.parent().unwrap());
         Ok(())
     }
@@ -1963,6 +2002,31 @@ impl Automations {
             return Err("no such bot".into());
         }
         Ok(self.path.with_file_name("automations").join(id).join("MEMORY.md"))
+    }
+
+    fn workspace_path(&self, store: &Store, id: &str) -> Result<PathBuf, String> {
+        if !id.starts_with("bot-") || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            || !store.bots.iter().any(|b| b.id == id)
+        {
+            return Err("no such bot".into());
+        }
+        Ok(self.path.with_file_name("automations").join(id).join("workspace"))
+    }
+
+    pub fn workspace_dir(&self, id: &str) -> Result<PathBuf, String> {
+        let state = self.store.lock().map_err(|_| "automations state poisoned")?;
+        let dir = self.workspace_path(&state.data, id)?;
+        let bot = state
+            .data
+            .bots
+            .iter()
+            .find(|b| b.id == id)
+            .ok_or("no such bot")?;
+        if !bot.spec.project_path.is_empty() {
+            return Ok(PathBuf::from(&bot.spec.project_path));
+        }
+        ensure_private_dir(&dir)?;
+        Ok(dir)
     }
 
     pub fn memory(&self, id: &str) -> Result<String, String> {
@@ -2206,6 +2270,30 @@ impl Automations {
 
 }
 
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("workspace: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("workspace: {e}"))?;
+    }
+    Ok(())
+}
+
+fn fallback_workspace_dir(support: &Path, bot_id: &str) -> Result<PathBuf, String> {
+    if bot_id.is_empty()
+        || !bot_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err("Nieprawidłowy identyfikator bota".into());
+    }
+    let dir = support.join("automations").join(bot_id).join("workspace");
+    ensure_private_dir(&dir)?;
+    Ok(dir)
+}
+
 fn trim_memory(memory: &str) -> (String, bool) {
     if memory.len() <= MAX_MEMORY_BYTES {
         return (memory.to_string(), false);
@@ -2228,6 +2316,9 @@ pub(crate) fn validate_spec(spec: &BotSpec) -> Result<(), String> {
 
 fn validate(spec: &BotSpec) -> Result<(), String> {
     crate::router::validate_choice(&spec.agent, &spec.model, &spec.effort)?;
+    if !spec.fallback_agent.is_empty() {
+        crate::router::validate_choice(&spec.fallback_agent, &spec.fallback_model, &spec.fallback_effort)?;
+    }
     channels::validate_bot(spec)?;
     if spec.name.trim().is_empty() {
         return Err("a bot needs a name".into());
@@ -2318,6 +2409,70 @@ pub fn templates() -> Vec<Template> {
             PermissionMode::Read,
             vec![Reply::InApp, Reply::Notification],
         ),
+        Template {
+            id: "chief-of-staff".into(),
+            description: "Weekday morning brief of priorities, commits, open PRs, and commitments tracked in MEMORY.md.".into(),
+            spec: BotSpec {
+                name: "Szef Sztabu".into(),
+                avatar: "bot-pet-owl".into(),
+                prompt: "Jesteś osobistym Szefem Sztabu właściciela. Każdego roboczego ranka przygotowujesz zwięzły brief priorytetów na dziś: zbierasz ostatnie commity, otwarte PR-y, blokery oraz zaległe zobowiązania zapisane w MEMORY.md. Śledzisz postęp ustaleń w MEMORY.md i sygnalizujesz wyłącznie konkretne decyzje lub pilne zadania.".into(),
+                agent: "claude".into(),
+                auto_failover: true,
+                quiet_when_no_action: true,
+                triggers: vec![Trigger::Schedule { cron: "30 8 * * 1-5".into() }],
+                permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
+                replies: vec![Reply::InApp, Reply::Notification],
+                ..BotSpec::default()
+            },
+        },
+        Template {
+            id: "researcher".into(),
+            description: "Monitors competitors, news and web sources using the bot's own browser and MEMORY.md.".into(),
+            spec: BotSpec {
+                name: "Badacz Sieci".into(),
+                avatar: "bot-pet-squirrel".into(),
+                prompt: "Jesteś osobistym Badaczem Sieci. Monitorujesz konkurencję, nowości branżowe i wskazane strony w sieci, korzystając z własnej przeglądarki bota. Porównujesz bieżące znaleziska z historią w MEMORY.md, raportujesz wyłącznie istotne zmiany ze źródłami i aktualizujesz kluczowe fakty w MEMORY.md.".into(),
+                agent: "claude".into(),
+                auto_failover: true,
+                quiet_when_no_action: true,
+                triggers: vec![Trigger::Schedule { cron: "0 9 * * 1-5".into() }, Trigger::Manual],
+                permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
+                replies: vec![Reply::InApp, Reply::Notification],
+                ..BotSpec::default()
+            },
+        },
+        Template {
+            id: "ops-assistant".into(),
+            description: "Organizes notes, follow-ups, checklists and remembers owner preferences in MEMORY.md.".into(),
+            spec: BotSpec {
+                name: "Asystent Operacyjny".into(),
+                avatar: "bot-blob-blue".into(),
+                prompt: "Jesteś osobistym Asystentem Operacyjnym właściciela. Porządkujesz notatki, układasz listy kontrolne i follow-upy, pilnujesz ustaleń oraz zapamiętujesz preferencje właściciela w MEMORY.md. Odpowiadasz krótko i konkretnie.".into(),
+                agent: "claude".into(),
+                auto_failover: true,
+                quiet_when_no_action: false,
+                triggers: vec![Trigger::Manual],
+                permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
+                replies: vec![Reply::InApp],
+                ..BotSpec::default()
+            },
+        },
+        Template {
+            id: "code-reviewer".into(),
+            description: "Read-only architectural and diff reviews citing exact file:line findings.".into(),
+            spec: BotSpec {
+                name: "Recenzent Kodu".into(),
+                avatar: "bot-pet-beaver".into(),
+                prompt: "Jesteś starszym Recenzentem Kodu w trybie tylko do odczytu. Analizujesz architekturę, diffy, regresje, bezpieczeństwo oraz testy, wskazując każde znalezisko z dokładnym odniesieniem plik:linia i konkretną rekomendacją naprawy. Niczego nie modyfikujesz samodzielnie.".into(),
+                agent: "codex".into(),
+                auto_failover: true,
+                quiet_when_no_action: true,
+                triggers: vec![Trigger::GitPr, Trigger::Manual],
+                permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
+                replies: vec![Reply::InApp],
+                ..BotSpec::default()
+            },
+        },
     ]
 }
 
@@ -2329,6 +2484,12 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
     Arc::new(move |run, bot| {
         let _ = handle.emit_to("main", "automations://run", run);
         let Some(bot) = bot else { return };
+        if bot.spec.quiet_when_no_action
+            && run.status == RunStatus::Ok
+            && is_no_action_summary(&run.summary)
+        {
+            return;
+        }
         let status = if run.status == RunStatus::Failed { tr!("Błąd", "Failed") } else { tr!("Gotowe", "Done") };
         let title = format!("{} · {status}", bot.spec.name);
         let body: String = run.summary.chars().take(240).collect();
@@ -2767,11 +2928,186 @@ mod tests {
     fn templates_match_the_mockup() {
         let list = templates();
         let ids: Vec<&str> = list.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["repair", "pr-review", "security", "morning"]);
+        assert_eq!(
+            ids,
+            [
+                "repair",
+                "pr-review",
+                "security",
+                "morning",
+                "chief-of-staff",
+                "researcher",
+                "ops-assistant",
+                "code-reviewer",
+            ]
+        );
         for t in &list {
             assert!(validate(&t.spec).is_ok(), "{}", t.id);
         }
         assert_eq!(list[1].spec.permissions.mode, PermissionMode::Read);
+        assert_eq!(list[4].spec.avatar, "bot-pet-owl");
+        assert!(list[4].spec.auto_failover);
+        assert_eq!(list[5].spec.avatar, "bot-pet-squirrel");
+        assert!(list[5].spec.quiet_when_no_action);
+        assert_eq!(list[6].spec.avatar, "bot-blob-blue");
+        assert_eq!(list[7].spec.avatar, "bot-pet-beaver");
+        assert_eq!(list[7].spec.permissions.mode, PermissionMode::Read);
+    }
+
+    #[test]
+    fn fallback_choice_validation_and_backwards_compatible_defaults() {
+        let legacy: BotSpec = serde_json::from_str(r#"{"name":"Legacy"}"#).unwrap();
+        assert!(!legacy.auto_failover);
+        assert!(legacy.fallback_agent.is_empty());
+        assert!(legacy.fallback_model.is_empty());
+        assert!(legacy.fallback_effort.is_empty());
+        assert!(!legacy.quiet_when_no_action);
+        assert!(validate(&legacy).is_ok());
+
+        let mut ok = spec("Backup");
+        ok.fallback_agent = "codex".into();
+        ok.fallback_model = "gpt-5".into();
+        ok.fallback_effort = "high".into();
+        assert!(validate(&ok).is_ok());
+
+        let mut auto_fb = spec("AutoBackup");
+        auto_fb.fallback_agent = "auto".into();
+        assert!(validate(&auto_fb).is_ok());
+
+        let mut bad_agent = spec("BadAgent");
+        bad_agent.fallback_agent = "unknown-cli".into();
+        assert!(validate(&bad_agent).is_err());
+
+        let mut bad_model = spec("BadModel");
+        bad_model.fallback_agent = "codex".into();
+        bad_model.fallback_model = "--evil".into();
+        assert!(validate(&bad_model).is_err());
+
+        let mut bad_effort = spec("BadEffort");
+        bad_effort.fallback_agent = "codex".into();
+        bad_effort.fallback_effort = "turbo".into();
+        assert!(validate(&bad_effort).is_err());
+    }
+
+    #[test]
+    fn workspace_dir_creates_private_dir_and_delete_preserves_user_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (e, _) = engine(tmp.path(), false);
+
+        // Bot with explicit project_path returns project_path as-is.
+        let project = tmp.path().join("my-project");
+        std::fs::create_dir_all(&project).unwrap();
+        let mut with_project = spec("ProjectBot");
+        with_project.project_path = project.to_string_lossy().into_owned();
+        let pbot = e.create(with_project).unwrap();
+        assert_eq!(e.workspace_dir(&pbot.id).unwrap(), project);
+        assert!(!tmp.path().join("automations").join(&pbot.id).join("workspace").exists());
+
+        // Personal bot without project_path gets its own dedicated workspace dir.
+        let personal = e.create(spec("PersonalBot")).unwrap();
+        let ws = e.workspace_dir(&personal.id).unwrap();
+        assert_eq!(ws, tmp.path().join("automations").join(&personal.id).join("workspace"));
+        assert!(ws.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&ws).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        // Unsafe / unknown ids are rejected.
+        assert!(e.workspace_dir("../escape").is_err());
+        assert!(e.workspace_dir("bot-missing").is_err());
+
+        // Deleting a bot with an empty workspace cleans up both workspace and bot dir.
+        e.delete(&personal.id).unwrap();
+        assert!(!ws.exists());
+        assert!(!tmp.path().join("automations").join(&personal.id).exists());
+
+        // Deleting a bot whose workspace has user files preserves those files.
+        let with_files = e.create(spec("KeepFiles")).unwrap();
+        let ws2 = e.workspace_dir(&with_files.id).unwrap();
+        let note = ws2.join("notes.md");
+        std::fs::write(&note, "keep me").unwrap();
+        e.delete(&with_files.id).unwrap();
+        assert_eq!(std::fs::read_to_string(&note).unwrap(), "keep me");
+    }
+
+    #[test]
+    fn quiet_when_no_action_prompt_detection_and_notification_suppression() {
+        use tauri::{Listener, WebviewUrl, WebviewWindowBuilder};
+
+        assert!(is_no_action_summary("[NO_ACTION] All clear."));
+        assert!(is_no_action_summary("claude / sonnet / : Wybór ręczny\nTokeny: 12\n[no_action] Nothing new."));
+        assert!(is_no_action_summary("[BRAK_ZMIAN] Bez nowych zgłoszeń."));
+        assert!(is_no_action_summary("prefix [Brak_Zmian] suffix"));
+        assert!(!is_no_action_summary("Found 2 new PRs requiring review."));
+
+        let mut quiet_spec = spec("Monitor");
+        quiet_spec.quiet_when_no_action = true;
+        quiet_spec.replies = vec![Reply::InApp];
+        let prompt = full_prompt(&RunRequest {
+            bot: Bot { id: "bot-q".into(), created_ms: 0, spec: quiet_spec.clone() },
+            trigger: "schedule".into(),
+            memory: String::new(),
+            event_data: None,
+        });
+        assert!(prompt.contains("Proactive alert mode"));
+        assert!(prompt.contains("[NO_ACTION]"));
+
+        let normal_prompt = full_prompt(&RunRequest {
+            bot: Bot { id: "bot-n".into(), created_ms: 0, spec: spec("Normal") },
+            trigger: "schedule".into(),
+            memory: String::new(),
+            event_data: None,
+        });
+        assert!(!normal_prompt.contains("Proactive alert mode"));
+
+        struct FixedRunner(Mutex<Result<String, String>>);
+        impl BotRunner for FixedRunner {
+            fn run(&self, _req: &RunRequest) -> Result<String, String> {
+                self.0.lock().unwrap().clone()
+            }
+        }
+
+        let app = tauri::test::mock_builder().build(crate::context()).unwrap();
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+            .build()
+            .unwrap();
+        let (run_tx, run_rx) = mpsc::channel();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        window.listen("automations://run", move |ev| {
+            let v: serde_json::Value = serde_json::from_str(ev.payload()).unwrap();
+            let _ = run_tx.send(v);
+        });
+        window.listen("automations://reply", move |ev| {
+            let _ = reply_tx.send(ev.payload().to_string());
+        });
+
+        let runner = Arc::new(FixedRunner(Mutex::new(Ok("[NO_ACTION] Nothing changed.".into()))));
+        let tmp = tempfile::tempdir().unwrap();
+        let e = Automations::new(tmp.path(), runner.clone(), make_notify(app.handle().clone()));
+        let bot = e.create(quiet_spec).unwrap();
+
+        // 1. Quiet [NO_ACTION] run emits automations://run but suppresses automations://reply.
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "ok");
+        assert!(reply_rx.recv_timeout(Duration::from_millis(150)).is_err());
+
+        // 2. Actionable run emits both automations://run and automations://reply.
+        *runner.0.lock().unwrap() = Ok("New incident detected.".into());
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "ok");
+        assert!(reply_rx.recv_timeout(Duration::from_secs(2)).unwrap().contains("New incident detected."));
+
+        // 3. Failed run still notifies even if summary contains [NO_ACTION].
+        *runner.0.lock().unwrap() = Err("[NO_ACTION] failed to connect".into());
+        e.run_blocking(&bot.id, "schedule", true).unwrap();
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "running");
+        assert_eq!(run_rx.recv_timeout(Duration::from_secs(2)).unwrap()["status"], "failed");
+        assert!(reply_rx.recv_timeout(Duration::from_secs(2)).unwrap().contains("failed to connect"));
     }
 
     fn cli_bot(agent: &str, mode: PermissionMode) -> Bot {

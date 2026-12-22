@@ -786,6 +786,16 @@ export interface BotSpec {
   effort?: string;
   accountId?: string;
   tokenBudget?: number;
+  /** Automatically switch to another account or available provider on usage/rate limit. */
+  autoFailover?: boolean;
+  /** Optional explicit backup agent id when primary hits a limit (e.g. "codex", "agy", "claude"). */
+  fallbackAgent?: string;
+  /** Optional backup model id. */
+  fallbackModel?: string;
+  /** Optional backup effort. */
+  fallbackEffort?: string;
+  /** Proactive alert mode: skip noisy notifications when a routine replies with [NO_ACTION] / [BRAK_ZMIAN]. */
+  quietWhenNoAction?: boolean;
   name: string;
   /** Dot colour (#rrggbb) or an animal id */
   avatar: string;
