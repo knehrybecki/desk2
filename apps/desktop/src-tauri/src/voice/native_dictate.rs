@@ -355,7 +355,15 @@ impl NativeDictateHub {
 pub fn saved_provider() -> Option<NativeDictateProvider> {
     let layout_path = crate::layout::desk2_path(&crate::env::support_dir());
     let layout = crate::layout::load(&layout_path);
-    NativeDictateProvider::parse(&layout.dictation_provider)
+    chosen_provider(&layout.dictation_provider, find_provider_bin(NativeDictateProvider::Claude).is_some())
+}
+
+/// Until the person chooses, the recommended Claude, like `voiceDefaults.ts` does.
+fn chosen_provider(saved: &str, has_claude: bool) -> Option<NativeDictateProvider> {
+    if saved.trim().is_empty() {
+        return has_claude.then_some(NativeDictateProvider::Claude);
+    }
+    NativeDictateProvider::parse(saved)
 }
 
 fn find_provider_bin(provider: NativeDictateProvider) -> Option<PathBuf> {
@@ -3123,6 +3131,16 @@ fn run_native_dictation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictation_starts_with_claude_and_keeps_what_was_chosen() {
+        let claude = Some(NativeDictateProvider::Claude);
+        assert_eq!(chosen_provider("", true), claude, "never chosen: the recommended one");
+        assert_eq!(chosen_provider("", false), None, "no Claude here: the local model");
+        assert_eq!(chosen_provider("local", true), None);
+        assert_eq!(chosen_provider("codex", true), Some(NativeDictateProvider::Codex));
+        assert_eq!(chosen_provider("claude", false), claude, "a choice gets an error, not another engine");
+    }
 
     #[test]
     fn stopping_one_recording_leaves_anybody_elses_alone() {

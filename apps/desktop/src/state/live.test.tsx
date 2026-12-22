@@ -80,9 +80,11 @@ vi.mock("@tanstack/react-router", () => {
 vi.mock("@/components/lockContext", () => ({ useDeskLocked: () => false }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 vi.mock("./chats", () => ({ useChats: () => ({ store: chats }) }));
-vi.mock("./deskContext", () => ({ useDesk: () => ({ layout }) }));
+/** A computer without Claude: what nobody has chosen is local, also the correction of the place of a click. */
+const agents = vi.hoisted(() => [{ id: "claude", installed: false }, { id: "codex", installed: true }]);
+vi.mock("./deskContext", () => ({ useDesk: () => ({ layout, agents }) }));
 
-import { setClickApprovalMode, setClickGrounderMode, setDictationProvider } from "@/lib/voiceDefaults";
+import { getDefaultVoiceAgent, setClickApprovalMode, setClickGrounderMode, setDictationProvider } from "@/lib/voiceDefaults";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 
 let root: Root;
@@ -129,6 +131,10 @@ afterEach(async () => {
 describe("a Live session on the Mac", () => {
   it("a window of Desk that opens does not end the session of another one", () => {
     expect(api.liveGuard).not.toHaveBeenCalled();
+  });
+
+  it("does not start with Claude's voice on a computer without Claude", () => {
+    expect(getDefaultVoiceAgent()).toBe("local");
   });
 
   it("runs a plain command without an agent, and starts one chat for the rest of the session", async () => {
