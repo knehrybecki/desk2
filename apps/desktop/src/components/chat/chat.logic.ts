@@ -15,7 +15,7 @@ import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
-import { brandAvatarId, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
+import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import type { ChatView } from "@/lib/answerParts";
 import { alwaysText, approvalText, contextPercent, workedLabel, type AgentTurn, type Block } from "@/lib/chatModel";
@@ -68,6 +68,8 @@ export interface ChatPaneProps {
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
+    /** The last change starts to work only when the agent is done with what it does now. */
+    changeWaits?: () => boolean;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
@@ -601,7 +603,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       : acp ? meta.selectedModel?.name ?? chat.models.find((m) => m.id === chosenModel)?.name ?? model.name : model.name;
     const effortName = meta.mirror
       ? CHAT_EFFORTS.find((_, i) => effortArg("claude", i) === meta.mirrorEffort) ?? mirrorEffortNames[meta.mirrorEffort ?? ""] ?? meta.mirrorEffort ?? "Wysiłek z terminala"
-      : meta.selectedModel?.effort ?? CHAT_EFFORTS[meta.effort];
+      : meta.selectedModel?.effort ? effortLabel(meta.selectedModel.effort) : CHAT_EFFORTS[meta.effort];
     const tileAgent = meta.tileAgent;
     const claudeMirror = meta.mirror && (tileAgent ?? model.agent) === "claude";
     const effectiveProgram = meta.selectedModel?.program ?? (model.agent === "gemini" && this.props.agyInstalled ? "agy" : undefined);
@@ -646,14 +648,16 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
     const menu = (name: string) => () => this.setState({ menu: s.menu === name ? "" : name });
+    const waitsText = this.tr("Zapisane. Zadziała, gdy agent skończy to, co robi teraz.");
     const set = async (
       patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>,
       msg?: string,
       keepMenu = false,
     ) => {
       if (!keepMenu) this.setState({ menu: "" });
-      if (!await actions.configure(patch)) return this.props.toast(this.tr("Poczekaj, aż agent skończy odpowiedź"));
-      if (msg) this.props.toast(msg);
+      if (!await actions.configure(patch)) return this.props.toast(this.tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+      if (actions.changeWaits?.()) this.props.toast(waitsText);
+      else if (msg) this.props.toast(msg);
     };
     const activeEffortRaw = meta.mirror
       ? meta.mirrorEffort
@@ -806,8 +810,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
       skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({
-        name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging || chat.busy,
+        name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging,
         toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
+          .then(() => { if (actions.changeWaits?.()) this.props.toast(waitsText); })
           .catch((error) => this.props.toast(error instanceof Error ? error.message : String(error))),
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),

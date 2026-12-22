@@ -57,7 +57,14 @@ if mode == "claude":
         """The next line that is not a question to the CLI itself. Such a question gets its answer at once."""
         while True:
             msg = read()
-            if msg.get("request", {}).get("subtype") != "get_context_usage":
+            asked = msg.get("request", {})
+            if asked.get("subtype") in ["set_model", "set_permission_mode", "apply_flag_settings"]:
+                with open("adjusted", "a") as log:
+                    print(json.dumps(asked, sort_keys=True), file=log)
+                kind = "error" if asked.get("model") == "unknown" else "success"
+                send(type="control_response", response={"subtype": kind, "request_id": msg["request_id"]})
+                continue
+            if asked.get("subtype") != "get_context_usage":
                 return msg
             send(type="control_response", response={"subtype": "success", "request_id": msg["request_id"], "response": {"totalTokens": 5}})
 

@@ -1017,8 +1017,77 @@ fn review_prompt_available(agent: &str, title: &str, screen: &str, hook: Option<
     !shows_permission_dialog(screen) && dialog::Dialog::read(agent, title, screen).is_none()
 }
 
+/// Claude's empty or written input line: it stands under a rule, which no line of its questions does.
+fn shows_input(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    lines.windows(2).rev().take(40).any(|pair| pair[0].starts_with("──") && pair[1].starts_with('❯'))
+}
+
+/// Claude asks once more before it changes the model of a conversation that it has in its cache.
+fn asks_about_model(screen: &str) -> bool {
+    let tail: Vec<&str> = screen.lines().rev().take(20).map(str::trim).collect();
+    tail.contains(&"Switch model?") && tail.iter().any(|line| line.starts_with("❯ 1. Yes, switch"))
+}
+
+/// The person chose the model in Desk already, so that question gets its yes. Without one there is nothing to do.
+fn confirm_model(tmux: &crate::tmux::Tmux, pane: &ChatPane) {
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(125));
+        let Ok((_, screen)) = tmux.chat_screen(pane) else { return };
+        if asks_about_model(&screen) {
+            let _ = tmux.answer_chat_permission(pane, "Enter", |_, screen| {
+                if asks_about_model(screen) { Ok(()) } else { Err("expired".into()) }
+            });
+            return;
+        }
+    }
+}
+
+/// `/model` and `/effort` work also while Claude answers. Not while it asks: the text would land in its question.
+fn takes_choice(agent: &str, current: Option<&HookState>, title: &str, screen: &str) -> bool {
+    !current.is_some_and(HookState::is_permission)
+        && !shows_permission_dialog(screen)
+        && dialog::Dialog::read(agent, title, screen).is_none()
+        && shows_input(screen)
+}
+
+fn is_choice(message: &str) -> bool {
+    matches!(message.split_whitespace().next(), Some("/model" | "/effort"))
+}
+
+/// Types a `/model` or `/effort` command. `open`: whether the chat that sends it still follows this terminal.
+fn choose(state: &crate::App, pane: &ChatPane, slug: &str, message: &str, open: impl Fn() -> bool) -> Result<(), String> {
+    let tmux = state.sessions.chat_tmux()?;
+    tmux.paste_text_checked(pane, message, || {
+        let current = read_hook_state(&state.hooks.state_dir, slug);
+        let (title, screen) = tmux.chat_screen(pane)?;
+        if !open() || !takes_choice(&pane.agent, current.as_ref(), &title, &screen) {
+            return Err(tr!(
+                "mirror_busy: Terminal czeka na Twoją odpowiedź",
+                "mirror_busy: The terminal waits for your answer"
+            ).into());
+        }
+        Ok(())
+    })?;
+    if message.starts_with("/model") {
+        confirm_model(tmux, pane);
+    }
+    Ok(())
+}
+
+/// A message from the phone to a terminal that no chat of the window follows.
+pub(crate) fn say(state: &crate::App, slug: &str, message: &str) -> Result<(), String> {
+    if is_choice(message) {
+        let pane = state.sessions.chat_tmux()?.chat_pane(slug, &crate::env::home())?;
+        if pane.agent == "claude" {
+            return choose(state, &pane, slug, message, || true).map_err(|e| e.trim_start_matches("mirror_busy: ").into());
+        }
+    }
+    state.sessions.paste_text(slug, message)
+}
+
 /// Types the message into the tile's pane, exactly as if written in the terminal.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mirror_send(
     app: AppHandle,
     mirrors: State<Mirrors>,
@@ -1049,7 +1118,6 @@ pub fn mirror_send(
     }
     let state = app_state(&app);
     let tmux = state.sessions.chat_tmux()?;
-    let configuration = matches!(message.split_whitespace().next(), Some("/model" | "/effort"));
     let sent = if review_path.is_some() {
         tmux.paste_text_checked(&pane, &message, || {
             crate::unlocked(&lock)?;
@@ -1060,17 +1128,8 @@ pub fn mirror_send(
             }
             Ok(())
         })
-    } else if configuration {
-        tmux.paste_text_checked(&pane, &message, || {
-            let current = read_hook_state(&state.hooks.state_dir, slug);
-            if m.as_ref().is_none_or(|m| !m.can_configure(current.as_ref())) {
-                return Err(tr!(
-                    "mirror_busy: Poczekaj, aż agent skończy odpowiedź",
-                    "mirror_busy: Wait until the agent finishes its response"
-                ).into());
-            }
-            Ok(())
-        })
+    } else if is_choice(&message) {
+        choose(&state, &pane, slug, &message, || m.as_ref().is_some_and(|m| !m.stop.load(Ordering::Relaxed)))
     } else { tmux.paste_text(&pane, &message) };
     if sent.is_err()
         && let Some(m) = &m
@@ -1288,6 +1347,24 @@ mod tests {
         replay.line(&line.to_string(), &mut |_| false, &mut out);
         replay.hook(&HookState { event: "Stop".into(), ts: 1, ..HookState::default() }, &mut out);
         assert!(replay.running);
+    }
+
+    #[test]
+    fn a_choice_goes_in_while_claude_works_but_never_into_its_question() {
+        let takes = |hook: Option<&HookState>, screen: &str| takes_choice("claude", hook, "", screen);
+        let working = "❯ Run bash\n\n  Sleeping\n\n✳ Hatching… (3s)\n\n────────\n❯ \n────────\n  Haiku 5.5 | desk\n  esc to interrupt";
+        let prompt = HookState { event: "PreToolUse".into(), ts: 1, ..HookState::default() };
+        assert!(takes(Some(&prompt), working));
+        assert!(takes(None, &working.replace("❯ \n", "❯ /effort high\n")));
+        let permission = HookState { event: "PermissionRequest".into(), ts: 2, ..HookState::default() };
+        assert!(!takes(Some(&permission), working));
+        assert!(!takes(None, "Do you want to proceed?\n❯ 1. Yes\n  2. No"));
+        let switch = "▔▔▔▔\n  Switch model?\n  Your next response will be slower\n\n  ❯ 1. Yes, switch to Sonnet 5.6\n    2. No, go back\n\n  enter to confirm · esc to cancel";
+        assert!(!takes(None, switch));
+        assert!(asks_about_model(switch));
+        assert!(!asks_about_model(&switch.replace("  ❯ 1.", "    1.").replace("    2.", "  ❯ 2.")));
+        assert!(!asks_about_model(working));
+        assert!(is_choice("/model sonnet") && is_choice("/effort high") && !is_choice("/models") && !is_choice("zmień /model"));
     }
 
     #[test]

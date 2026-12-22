@@ -34,11 +34,18 @@ describe("ACP composer catalog", () => {
     expect(b.start).toHaveBeenLastCalledWith(id, "gemini", "/project", catalog[1].id, null, "ask", "session-1");
     expect(b.close).toHaveBeenCalledWith(id);
   });
-  it("rejects unknown models, permission changes and changing models during a turn", async () => {
-    const { s, id, event } = setup();
+  it("rejects unknown models and permission changes; a model chosen during a turn starts after it", async () => {
+    const { b, s, id, event } = setup();
     await s.send(id, "first");
     event({ type: "models", models: catalog, current: catalog[0].id });
-    expect(s.configure(id, { acpModel: catalog[1].id })).toBe(false);
+    expect(await s.configure(id, { acpModel: catalog[1].id })).toBe(true);
+    expect(s.waits(id)).toBe(true);
+    expect(b.close).not.toHaveBeenCalled();
+    event({ type: "turn_end", sessionId: "session-1", interrupted: false });
+    expect(s.waits(id)).toBe(false);
+    expect(b.close).toHaveBeenCalledWith(id);
+    await s.send(id, "next");
+    expect(b.start).toHaveBeenLastCalledWith(id, "gemini", "/project", catalog[1].id, null, "ask", "session-1");
     event({ type: "turn_end", sessionId: "session-1", interrupted: false });
     expect(s.configure(id, { acpModel: "unlisted" })).toBe(false);
     expect(s.configure(id, { perm: "yolo" })).toBe(false);

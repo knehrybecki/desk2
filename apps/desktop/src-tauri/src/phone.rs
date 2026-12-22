@@ -118,7 +118,10 @@ pub enum Action {
     SetModel { slug: String, agent: String, model: String, effort: String },
     /// Conversations without a project (Rozmowy).
     Talks,
-    NewTalk { text: String, #[serde(default)] files: Vec<String>, #[serde(default)] agent: String, #[serde(default)] model: String },
+    NewTalk {
+        text: String, #[serde(default)] files: Vec<String>,
+        #[serde(default)] agent: String, #[serde(default)] model: String, #[serde(default)] effort: String,
+    },
     RenameTalk { id: String, title: String },
     MoveTalk { id: String, project: String },
     DeleteTalk { id: String },

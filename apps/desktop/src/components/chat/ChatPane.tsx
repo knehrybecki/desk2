@@ -214,6 +214,7 @@ export function ChatPane({
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         configure: (patch) => store.configure(id, patch),
+        changeWaits: () => store.waits(id),
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);

@@ -70,6 +70,8 @@ export interface ChatBackend {
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
   answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
+  /** Changes a working agent at once. False: this change needs a new process. */
+  adjust?(chatId: string, change: { model?: string; effort?: string; perm?: ChatPermission }): Promise<boolean>;
   close(chatId: string): Promise<void>;
 }
 
@@ -119,6 +121,13 @@ function isLimitErrorMessage(msg: string | null | undefined): boolean {
   const lower = msg.toLowerCase();
   return LIMIT_ERROR_PATTERNS.some((p) => lower.includes(p));
 }
+
+/** What a person can change in a conversation. */
+export type ChatChange = Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>;
+
+/** Only the text that Desk adds to a message: the process does not know about these. */
+const SOFT: ReadonlySet<string> = new Set(["managerMode", "availableAgents", "fastMode", "ultracode", "botContext", "autoFailover"]);
+const effortOf = (meta: ThreadMeta) => (meta.selectedModel ? meta.selectedModel.effort : effortArg(threadModel(meta).agent, meta.effort));
 
 interface AutoAttempt {
   gen: number;
@@ -218,6 +227,11 @@ export class ChatStore {
   private starting = new Set<string>();
   private configuring = new Set<string>();
   private mirrorRevision = new Map<string, number>();
+  /** Changes made while the agent works. The thread shows them already; `from` is what the process runs with. */
+  private later = new Map<string, { from: ThreadMeta; patch: ChatChange; waits: boolean }>();
+  private adjusting = new Map<string, Promise<boolean>>();
+  /** Choices for a terminal that cannot take them now, the newest of each kind. */
+  private held = new Map<string, Map<string, () => unknown>>();
   private lateCloseResolve = new Map<string, { gen: number; resolve: () => void }>();
   private autoAttempt = new Map<string, AutoAttempt>();
   private threadAutoExcluded = new Map<string, Set<string>>();
@@ -279,7 +293,8 @@ export class ChatStore {
     this.listeners.forEach((l) => l());
   }
 
-  private turnStamp(t: Thread): { agent: string; program?: string; model: string; account?: string } {
+  private turnStamp(shown: Thread): { agent: string; program?: string; model: string; account?: string } {
+    const t = { ...shown, meta: this.acting(shown) };
     const m = threadModel(t.meta);
     const chosenId = t.meta.selectedModel?.id ?? t.meta.acpModel ?? t.chat.currentModel;
     const modelName = t.meta.mirror
@@ -344,8 +359,10 @@ export class ChatStore {
         }
       }
     }
+    for (const id of touched) this.settle(id);
     this.publish();
     for (const id of touched) {
+      this.releaseHeld(id);
       const t = this.threads.get(id);
       const attempt = this.autoAttempt.get(id);
       if (!t || !attempt || !this.isCurrent(id, attempt.gen) || attempt.retrying) continue;
@@ -457,6 +474,7 @@ export class ChatStore {
       return;
     }
     attempt.retrying = true;
+    this.later.delete(id);
     this.recordAutoExcluded(id, failedKey);
 
     const g = ++this.nextGen;
@@ -560,6 +578,7 @@ export class ChatStore {
     this.gen.set(id, ++this.nextGen);
     // A tile opened again has the id of the last one there.
     this.forgetNotes(id);
+    this.forgetChanges(id);
     this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null, turns: o.turns ?? [], usage: o.usage ?? null } });
     this.order = [id, ...this.order.filter((x) => x !== id)];
     this.publish();
@@ -568,8 +587,9 @@ export class ChatStore {
 
   /** A fork has its own process and permissions; it never reuses pending tool approvals. */
   fork(source: string, turnId: string): string | null {
-    this.flush(); const from=this.get(source); if(!from || from.chat.busy)return null;
+    this.flush(); const from=this.get(source); if(!from)return null;
     const at=from.chat.turns.findIndex(t=>t.id===turnId); if(at<0)return null;
+    const last=from.chat.turns[at]; if(last.role==="agent"&&last.running)return null;
     const turns=from.chat.turns.slice(0,at+1);
     const context=turns.map(t=>t.role==="user" ? "User: "+t.text : "Assistant: "+t.blocks.filter(b=>b.kind==="text").map(b=>b.kind==="text"?b.text:"").join("\n")).join("\n\n");
     const m=threadModel(from.meta);
@@ -623,6 +643,7 @@ export class ChatStore {
     this.gen.set(id, ++this.nextGen);
     if (meta.started) void this.closeProcess(id);
     this.forgetNotes(id);
+    this.forgetChanges(id);
     this.autoAttempt.delete(id);
     this.threadAutoExcluded.delete(id);
     this.threads.set(id, {
@@ -640,11 +661,11 @@ export class ChatStore {
   /**
    * Changes model / effort / permission. A running agent process keeps its flags, so it is closed and the next
    * message starts a new process that resumes the same agent session (`send` waits for the close). A session
-   * cannot move to another agent or folder: then the next message starts a fresh one. Not while a turn runs
-   * (closing would kill it, and its late events would bring back the old session): returns false then.
+   * cannot move to another agent or folder: then the next message starts a fresh one. While a turn runs nothing is
+   * closed: Claude takes what it can at once, the rest waits for the end of the turn (`waits`). False: not possible here.
    * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
-  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
+  configure(id: string, p: ChatChange): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
@@ -658,14 +679,91 @@ export class ChatStore {
     if(p.autoModel && t.meta.mirror)return false;
     if (t.meta.tile && p.cwd !== undefined && p.cwd !== t.meta.cwd) return false;
     if (t.meta.tileAgent && (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent)) return false;
-    if (t.chat.busy) return false;
     // Pure prompt-modifier / context updates don't need to restart an already-running process.
-    const onlySoftFlags = (Object.keys(p) as (keyof typeof p)[]).every((k) => k === "managerMode" || k === "availableAgents" || k === "fastMode" || k === "ultracode" || k === "botContext" || k === "autoFailover");
-    if (onlySoftFlags) {
-      this.threads.set(id, { ...t, meta: { ...t.meta, ...p } });
-      this.publish();
+    if (Object.keys(p).every((k) => SOFT.has(k))) {
+      this.patch(id, p);
       return true;
     }
+    if (t.chat.busy || this.later.has(id)) {
+      const before = this.later.get(id);
+      this.later.set(id, { from: before?.from ?? t.meta, patch: { ...before?.patch, ...p }, waits: true });
+      this.patch(id, p);
+      return this.adjust(id);
+    }
+    return this.restart(id, p);
+  }
+
+  /** The last change waits until the agent is done with what it does now. */
+  waits(id: string): boolean {
+    return !!this.held.get(id)?.size || !!this.later.get(id)?.waits;
+  }
+
+  private forgetChanges(id: string) {
+    this.later.delete(id);
+    this.held.delete(id);
+  }
+
+  /** The settings that the process of a thread runs with. */
+  private acting({ meta }: Thread): ThreadMeta {
+    const later = this.later.get(meta.id);
+    if (!later) return meta;
+    return { ...meta, ...Object.fromEntries(Object.keys(later.patch).map((k) => [k, later.from[k as keyof ThreadMeta]])) };
+  }
+
+  /** Tells a working Claude its new model, effort and permissions, one change after another. */
+  private adjust(id: string): boolean | Promise<boolean> {
+    if (!this.backend.adjust) return true;
+    const run: Promise<boolean> = (this.adjusting.get(id) ?? Promise.resolve(true)).then(() => this.adjustNow(id)).finally(() => {
+      if (this.adjusting.get(id) === run) this.adjusting.delete(id);
+    });
+    this.adjusting.set(id, run);
+    return run;
+  }
+
+  private async adjustNow(id: string): Promise<boolean> {
+    const t = this.threads.get(id);
+    const later = this.later.get(id);
+    if (!t || !later || !t.meta.started || t.meta.autoModel) return true;
+    const [now, next] = [this.acting(t), t.meta];
+    const [had, wants] = [threadModel(now), threadModel(next)];
+    if (had.agent !== "claude" || wants.agent !== "claude") return true;
+    const effort = effortOf(next);
+    // Without a name the CLI goes back to its own choice, which only a new process does.
+    if (!wants.id || !effort) return true;
+    const perm = next.perm !== now.perm;
+    const change = { ...(wants.id !== had.id && { model: wants.id }), ...(effort !== effortOf(now) && { effort }), ...(perm && { perm: next.perm }) };
+    const taken = !Object.keys(change).length || await this.backend.adjust!(id, change).catch(() => false);
+    if (!taken || this.later.get(id)?.from !== later.from) return true;
+    const latest = this.later.get(id)!;
+    // The tools of Desk learn the permissions only from a new process, so these stay for the end of the turn as well.
+    const from = { ...later.from, autoModel: next.autoModel, modelIdx: next.modelIdx, selectedModel: next.selectedModel, effort: next.effort, fastMode: next.fastMode, ultracode: next.ultracode };
+    const patch = Object.fromEntries(Object.entries(latest.patch).filter(([k, v]) => from[k as keyof ThreadMeta] !== v)) as ChatChange;
+    if (Object.keys(patch).length) this.later.set(id, { from, patch, waits: Object.keys(patch).some((k) => k !== "perm" || patch.perm !== next.perm) });
+    else this.later.delete(id);
+    return true;
+  }
+
+  /** The turn is over, or no process runs yet (`idle`): what the person changed meanwhile is applied. */
+  private settle(id: string, idle = false) {
+    const t = this.threads.get(id);
+    const later = this.later.get(id);
+    // Persistent mode starts its next round by itself, and a closed process would pause it.
+    if (!t || !later || !idle && (t.chat.busy || t.chat.persistent?.status === "active")) return;
+    const meta = this.acting(t);
+    this.later.delete(id);
+    this.threads.set(id, { ...t, meta });
+    const attempt = this.autoAttempt.get(id);
+    const current = !!attempt && this.isCurrent(id, attempt.gen);
+    this.restart(id, later.patch);
+    if (!current || this.autoAttempt.get(id) !== attempt) return;
+    // A limit that ended this turn still moves the message to another account, unless the person chose another agent.
+    if (threadModel(this.threads.get(id)!.meta).agent === threadModel(meta).agent) attempt.gen = this.gen.get(id)!;
+    else this.autoAttempt.delete(id);
+  }
+
+  private restart(id: string, p: ChatChange): boolean {
+    const t = this.threads.get(id)!;
+    if (!(Object.keys(p) as (keyof ChatChange)[]).some((k) => t.meta[k] !== p[k])) return true;
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
       void this.closeProcess(id);
@@ -700,7 +798,7 @@ export class ChatStore {
   /** A picker sends one local Claude command, never restarts the terminal. */
   private configureMirror(id: string, p: Partial<ThreadMeta>): boolean | Promise<boolean> {
     const t = this.threads.get(id)!;
-    if (!this.mirror || !t.meta.started || t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id)) return false;
+    if (!this.mirror || !t.meta.started) return false;
     const keys = Object.keys(p);
     if (keys.length !== 1 || !["modelIdx", "effort", "selectedModel"].includes(keys[0])) return false;
     const selected = p.modelIdx === undefined ? undefined : CHAT_MODELS[p.modelIdx];
@@ -711,10 +809,15 @@ export class ChatStore {
     const isModel = keys[0] === "modelIdx" || keys[0] === "selectedModel";
     const value = keys[0] === "selectedModel" ? pickedModel!.id : selected?.id ?? effortArg("claude", p.effort!);
     const key = isModel ? "mirrorModel" : "mirrorEffort";
+    const again = () => this.configureMirror(id, p);
+    // Typed now, the command would answer the question that the terminal shows.
+    if (t.chat.pending || t.meta.mcpChanging || this.configuring.has(id)) return this.hold(id, key, again);
+    this.held.get(id)?.delete(key);
     if (t.meta[key] === value) return true;
     const g = this.gen.get(id) ?? 0;
     const revision = this.mirrorRevision.get(`${id}:${key}`) ?? 0;
     this.configuring.add(id);
+    let refused = false;
     return this.mirror.send(id, `/${isModel ? "model" : "effort"} ${value}`, []).then(() => {
       this.flush();
       // A newer transcript/hook is stronger evidence than completion of paste.
@@ -722,22 +825,46 @@ export class ChatStore {
       return true;
     }).catch((e: unknown) => {
       if (this.isCurrent(id, g)) {
-        if (String(e).includes("mirror_busy")) return false;
+        if (String(e).includes("mirror_busy")) {
+          refused = true;
+          if (!this.held.get(id)?.has(key)) this.hold(id, key, again);
+          return true;
+        }
         const current = this.threads.get(id)!;
         this.threads.set(id, { ...current, chat: { ...current.chat, error: String(e) } });
         this.publish();
       }
       return true; // Transport errors are shown in the chat, not as a false busy toast.
-    }).finally(() => { this.configuring.delete(id); });
+    }).finally(() => {
+      this.configuring.delete(id);
+      // A terminal that refused is asked again when it shows something new.
+      if (!refused) this.releaseHeld(id);
+    });
+  }
+
+  private hold(id: string, key: string, run: () => unknown): true {
+    if (!this.held.has(id)) this.held.set(id, new Map());
+    this.held.get(id)!.set(key, run);
+    return true;
+  }
+
+  /** One choice for each piece of news from the terminal: the next one follows the answer to it. */
+  private releaseHeld(id: string) {
+    const held = this.held.get(id);
+    const t = this.threads.get(id);
+    if (!held?.size || !t || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id) || this.suspended.has(id)) return;
+    const next = [...held].find(([key]) => !key.startsWith("mcp:") || !t.chat.busy);
+    if (!next) return;
+    held.delete(next[0]);
+    void next[1]();
   }
 
   async setMcp(id: string, name: string, enabled: boolean): Promise<void> {
     this.flush();
     const t = this.get(id);
-    if (!t || t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id) || this.suspended.has(id)) {
-      throw new Error("Poczekaj, aż agent skończy odpowiedź.");
-    }
+    if (!t || this.suspended.has(id)) throw new Error("Czat nie jest otwarty.");
     const disabled = new Set(t.meta.disabledMcp);
+    this.held.get(id)?.delete(`mcp:${name}`);
     if (enabled === !disabled.has(name)) return;
     if (enabled) disabled.delete(name);
     else disabled.add(name);
@@ -747,13 +874,20 @@ export class ChatStore {
       return;
     }
     if (!t.meta.started || !this.mirror?.setMcp) throw new Error("Czat terminala nie jest otwarty.");
+    if (t.chat.busy || t.chat.pending || t.meta.mcpChanging || this.configuring.has(id)) {
+      this.hold(id, `mcp:${name}`, () => this.setMcp(id, name, enabled).catch((e) => this.handleEvent({ chatId: id, type: "error", message: String(e) })));
+      return;
+    }
     const generation = this.gen.get(id)!;
     this.patch(id, { mcpChanging: true });
     try {
       await this.mirror.setMcp(id, name, enabled);
       if (this.isCurrent(id, generation)) this.patch(id, { disabledMcp });
     } finally {
-      if (this.isCurrent(id, generation)) this.patch(id, { mcpChanging: false });
+      if (this.isCurrent(id, generation)) {
+        this.patch(id, { mcpChanging: false });
+        this.releaseHeld(id);
+      }
     }
   }
 
@@ -765,9 +899,10 @@ export class ChatStore {
 
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
     this.flush();
+    this.settle(id);
     // Live and held-Fn screenshots both come from Desk's capture directory.
     // A changed model or permission must not expose a screenshot to tools.
-    if (attachments.some((path) => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path))) {
+    if (!this.threads.get(id)?.chat.busy && attachments.some((path) => typeof path === "string" && /[\\/]live[\\/]live-\d+\.png$/.test(path))) {
       this.configure(id, { perm: "read", cwd: "", projectPath: null, projectName: "" });
     }
     const t = this.threads.get(id);
@@ -844,6 +979,7 @@ export class ChatStore {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
+      if (!this.threads.get(id)?.meta.started) this.settle(id, true);
       let cur = this.threads.get(id);
       if (!cur) {
         if (requireDelivery) throw new Error("review_chat_unavailable");
@@ -866,16 +1002,22 @@ export class ChatStore {
         if (excluded.length && chosenKey && excluded.includes(chosenKey)) {
           throw new Error("Auto: brak kolejnego dostępnego modelu po przekroczeniu limitu.");
         }
-        const selected = routedModel(d);
-        if (isAcp(selected.agent) && cur.meta.perm !== "ask") throw new Error("Wybrany przez Auto agent wymaga trybu Pytaj o zgodę. Zmień uprawnienia.");
-        const account = d.accountId || undefined;
-        const sameIdentity = selected.agent === m.agent && selected.program === cur.meta.selectedModel?.program && account === cur.meta.account;
-        cur = {
-          meta: { ...cur.meta, selectedModel: selected, account, autoDecision: d, fileBase: sameIdentity ? cur.meta.fileBase : undefined },
-          chat: sameIdentity ? cur.chat : { ...cur.chat, sessionId: null, currentModel: null, models: [] },
-        };
-        this.threads.set(id, cur);
-        this.publish();
+        // Chosen by the person while Auto was choosing: that counts.
+        const changed = this.later.has(id);
+        this.settle(id, true);
+        cur = this.threads.get(id)!;
+        if (!changed || cur.meta.autoModel) {
+          const selected = routedModel(d);
+          if (isAcp(selected.agent) && cur.meta.perm !== "ask") throw new Error("Wybrany przez Auto agent wymaga trybu Pytaj o zgodę. Zmień uprawnienia.");
+          const account = d.accountId || undefined;
+          const sameIdentity = selected.agent === m.agent && selected.program === cur.meta.selectedModel?.program && account === cur.meta.account;
+          cur = {
+            meta: { ...cur.meta, selectedModel: selected, account, autoDecision: d, fileBase: sameIdentity ? cur.meta.fileBase : undefined },
+            chat: sameIdentity ? cur.chat : { ...cur.chat, sessionId: null, currentModel: null, models: [] },
+          };
+          this.threads.set(id, cur);
+          this.publish();
+        }
         m = threadModel(cur.meta);
       }
       if (!cur.meta.started) {
@@ -936,6 +1078,7 @@ export class ChatStore {
       }
       if (context) notes.push("Context of the forked conversation:\n" + context);
       await this.backend.send(id, withNotes(notes, text), attachments);
+      if (this.later.has(id)) void this.adjust(id);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
       if (this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
@@ -1136,7 +1279,9 @@ export class ChatStore {
         type: "event", event: { type: "turn_end", chatId: id, sessionId: t.chat.sessionId, interrupted: true }, at: this.now(),
       }) : t.chat;
       this.threads.set(id, { chat, meta: { ...t.meta, started: false } });
+      this.settle(id, true);
     } else {
+      this.forgetChanges(id);
       this.threads.delete(id);
       this.order = this.order.filter((x) => x !== id);
     }

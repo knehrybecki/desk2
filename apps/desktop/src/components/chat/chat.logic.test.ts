@@ -424,17 +424,25 @@ describe("Claude terminal model picker", () => {
     expect(s.view().efforts.every((e: { on: boolean }) => !e.on)).toBe(true);
     expect(screen(true, { mirrorModel: "sonnet", mirrorEffort: "max" }).view().model).toBe("Sonnet 5.6");
   });
-  it("uses the existing refusal toast on a busy turn", async () => {
+  it("says when a change is not possible here, and when it waits for the agent", async () => {
     const s = screen();
     vi.mocked(s.actions.configure).mockReturnValue(false);
     await s.view().models[1].use();
-    expect(s.toast).toHaveBeenCalledWith("Poczekaj, aż agent skończy odpowiedź");
+    expect(s.toast).toHaveBeenLastCalledWith("Tej zmiany nie da się zrobić w tej rozmowie.");
+    vi.mocked(s.actions.configure).mockReturnValue(true);
+    s.actions.changeWaits = () => true;
+    await s.view().models[1].use();
+    expect(s.toast).toHaveBeenLastCalledWith("Zapisane. Zadziała, gdy agent skończy to, co robi teraz.");
   });
   it("leaves headless model, effort and permission controls unchanged", () => {
     const s = screen(false, { modelIdx: 2 });
     expect(s.view().model).toBe("GPT-6.3-Astra");
     expect(s.view().canConfigure).toBe(true);
     expect(s.view().models).toHaveLength(7);
+    expect(s.view().effortName).toBe("Wysoki");
+  });
+  it("names the effort of a chosen model in words, not with its raw level", () => {
+    const s = screen(false, { selectedModel: { agent: "claude", id: "sonnet", name: "Sonnet 5.6", efforts: ["low", "medium", "high", "max"], effort: "high" } });
     expect(s.view().effortName).toBe("Wysoki");
   });
   it("shows live native status text inside the inline composer bar when present", () => {

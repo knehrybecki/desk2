@@ -32,6 +32,7 @@ const agentChats: ChatBackend = {
   resolveAuto: (prompt, options) => chooseAuto(invoke, prompt, options),
   send: api.chatSend,
   interrupt: api.chatInterrupt,
+  adjust: api.chatAdjust,
   answer: api.chatAnswerPermission,
   answerQuestion: api.chatAnswerQuestion,
   close: api.chatClose,

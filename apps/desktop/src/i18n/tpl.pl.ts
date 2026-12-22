@@ -398,6 +398,8 @@ export const tplPl = {
   "rz.133": "Katalog: {cwd}",
   "rz.134": "Anulowano",
   "rz.135": "Poza projektem",
+  "rz.339": "Tej zmiany nie da się zrobić w tej rozmowie.",
+  "rz.340": "Zapisane. Zadziała, gdy agent skończy to, co robi teraz.",
   "wf.000": "Workflow · {{projectName}}",
   "wf.001": "Sub-agenci · {{saRoot.project}}",
   "wf.002": "Zespół agentów",

@@ -380,15 +380,93 @@ describe("ChatStore", () => {
     expect(calls.indexOf("closed")).toBeLessThan(calls.findIndex((c) => c.startsWith("start c1 claude opus high ask")));
   });
 
-  it("refuses to switch model, effort or permission while a turn runs", async () => {
-    const { s, id, calls } = mk();
-    await s.send(id, "long task");
-    expect(s.get(id)!.chat.busy).toBe(true);
-    expect(s.configure(id, { modelIdx: 2 })).toBe(false);
-    expect(s.configure(id, { perm: "ask" })).toBe(false);
-    expect(calls.some((c) => c.startsWith("close"))).toBe(false);
-    expect(s.get(id)!.meta.modelIdx).toBe(0);
-    expect(s.get(id)!.meta.started).toBe(true);
+  describe("a change while the agent works", () => {
+    const working = async (adjust?: ChatBackend["adjust"]) => {
+      const all = mk();
+      all.b.adjust = adjust;
+      await all.s.send(all.id, "long task");
+      expect(all.s.get(all.id)!.chat.busy).toBe(true);
+      const end = () => { all.s.handleEvent(ev(all.id, { type: "turn_end", sessionId: "sess-1", interrupted: false })); all.s.flush(); };
+      return { ...all, end };
+    };
+
+    it("reaches a working Claude at once: no restart, not even after the answer", async () => {
+      const adjust = vi.fn(async () => true);
+      const { s, id, calls, end } = await working(adjust);
+      expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+      expect(await s.configure(id, { effort: 0 })).toBe(true);
+      expect(adjust.mock.calls).toEqual([[id, { model: "sonnet" }], [id, { effort: "low" }]]);
+      expect(s.waits(id)).toBe(false);
+      end();
+      await s.send(id, "next");
+      expect(calls).toEqual([`start ${id} claude opus high yolo`, `send ${id} long task`, `send ${id} next`]);
+    });
+
+    it("gives permissions at once and to the tools of Desk with the next message", async () => {
+      const adjust = vi.fn(async () => true);
+      const { s, id, calls, end } = await working(adjust);
+      expect(await s.configure(id, { perm: "ask" })).toBe(true);
+      expect(adjust).toHaveBeenCalledWith(id, { perm: "ask" });
+      expect(s.waits(id)).toBe(false);
+      expect(calls.some((c) => c.startsWith("close"))).toBe(false);
+      end();
+      await s.send(id, "next");
+      expect(calls.at(-2)).toBe(`start ${id} claude opus high ask resume sess-1`);
+    });
+
+    it("waits for the end of the answer where the agent cannot take it, and shows the choice already", async () => {
+      const { s, id, calls, end } = await working(vi.fn(async () => false));
+      expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+      expect([s.waits(id), s.get(id)!.meta.modelIdx, s.get(id)!.chat.busy]).toEqual([true, 1, true]);
+      expect(calls.some((c) => c.startsWith("close"))).toBe(false);
+      end();
+      expect(s.waits(id)).toBe(false);
+      await s.send(id, "next");
+      expect(calls.at(-2)).toBe(`start ${id} claude sonnet high yolo resume sess-1`);
+    });
+
+    it("moves to another agent after the answer, whose session stays with the first one", async () => {
+      const adjust = vi.fn(async () => true);
+      const { s, id, calls, end } = await working(adjust);
+      expect(await s.configure(id, { modelIdx: 2 })).toBe(true);
+      expect(adjust).not.toHaveBeenCalled();
+      expect(s.waits(id)).toBe(true);
+      end();
+      expect(s.get(id)!.chat.sessionId).toBeNull();
+      await s.send(id, "next");
+      expect(calls.at(-2)).toBe(`start ${id} codex gpt-6.3-astra high yolo`);
+    });
+
+    it("changes nothing when the first choice comes back", async () => {
+      const { s, id, calls, end } = await working();
+      await s.configure(id, { modelIdx: 1 });
+      await s.configure(id, { modelIdx: 0 });
+      end();
+      await s.send(id, "next");
+      expect(calls.filter((c) => c.startsWith("start"))).toHaveLength(1);
+      expect(calls.some((c) => c.startsWith("close"))).toBe(false);
+    });
+
+    it("keeps connectors for the next message instead of refusing them", async () => {
+      const { s, id, calls, end } = await working(vi.fn(async () => true));
+      await s.setMcp(id, "docs", false);
+      expect([s.get(id)!.meta.disabledMcp, s.waits(id)]).toEqual([["docs"], true]);
+      expect(calls.some((c) => c.startsWith("close"))).toBe(false);
+      end();
+      expect(calls).toContain(`close ${id}`);
+    });
+
+    it("forks an earlier answer, but not the one that is being written", async () => {
+      const { s, id, end } = await working();
+      const running = () => s.get(id)!.chat.turns.at(-1)!.id;
+      s.handleEvent(ev(id, { type: "text_delta", text: "Hej" }));
+      s.flush();
+      expect(s.fork(id, running())).toBeNull();
+      end();
+      const first = running();
+      await s.send(id, "next");
+      expect(s.fork(id, first)).toBeTruthy();
+    });
   });
 
   it("ignores a late turn_end of the closed process: no Claude session id for Codex", async () => {
@@ -672,13 +750,41 @@ describe("mirror model and effort controls", () => {
     expect(m.close).not.toHaveBeenCalled();
     expect(s.get(id)!.chat.busy).toBe(false);
   });
-  it("refuses a change during a queued turn or permission prompt and sends nothing", async () => {
+  it("sends a change also while Claude works in the terminal", async () => {
     const { s, id, m } = setup();
     await s.attach(id);
     s.handleEvent(ev(id, { type: "turn_start" }));
-    expect(await s.configure(id, { modelIdx: 1 })).toBe(false);
-    expect(await s.configure(id, { effort: 0 })).toBe(false);
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+    expect(await s.configure(id, { effort: 0 })).toBe(true);
+    expect(m.send.mock.calls).toEqual([[id, "/model sonnet", []], [id, "/effort low", []]]);
+    expect(s.waits(id)).toBe(false);
+  });
+  it("types nothing into a question of the terminal: the last choice of each kind follows the answer", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "permission_request", id: "perm:t1", tool: "Bash", summary: "rm x" }));
+    expect(await s.configure(id, { effort: 0 })).toBe(true);
+    expect(await s.configure(id, { effort: 1 })).toBe(true);
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+    expect(s.waits(id)).toBe(true);
     expect(m.send).not.toHaveBeenCalled();
+    await s.answer(id, "perm:t1", true);
+    s.handleEvent(ev(id, { type: "text_delta", text: "Dalej" }));
+    s.flush();
+    await vi.waitFor(() => expect(m.send.mock.calls).toEqual([[id, "/effort medium", []], [id, "/model sonnet", []]]));
+    expect(s.waits(id)).toBe(false);
+  });
+  it("asks a terminal that refused again when it shows something new", async () => {
+    const { s, id, m } = setup();
+    await s.attach(id);
+    m.send.mockRejectedValueOnce(new Error("mirror_busy: Terminal czeka na Twoją odpowiedź"));
+    expect(await s.configure(id, { modelIdx: 1 })).toBe(true);
+    expect([s.waits(id), s.get(id)!.chat.error, m.send.mock.calls.length]).toEqual([true, null, 1]);
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.flush();
+    await vi.waitFor(() => expect(m.send).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(s.get(id)!.meta.mirrorModel).toBe("sonnet"));
   });
   it("does not offer Codex, permission or folder changes through a mirror", async () => {
     const { s, id, m } = setup();

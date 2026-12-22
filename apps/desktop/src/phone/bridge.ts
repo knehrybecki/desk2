@@ -281,8 +281,8 @@ export class PhoneBridge {
   private async setModel({ slug, agent, model, effort }: Extract<PhoneAction, { kind: "setModel" }>) {
     const { store, desk } = this.p;
     const { meta } = await this.open(slug);
-    if (!await store.configure(meta.id, await this.picked(agent, model, effort))) throw new Error(desk().tr("Poczekaj, aż agent skończy odpowiedź"));
-    return {};
+    if (!await store.configure(meta.id, await this.picked(agent, model, effort))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    return { waits: store.waits(meta.id) };
   }
 
   private async picked(agent: string, model: string, effort: string) {
@@ -415,10 +415,10 @@ export class PhoneBridge {
     return made;
   }
 
-  private async newTalk({ text, files, agent, model }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
+  private async newTalk({ text, files, agent, model, effort }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
     const { store, desk } = this.p;
     const { layout, home } = desk();
-    const settings = agent ? await this.picked(agent, model ?? "", "") : {};
+    const settings = agent ? await this.picked(agent, model ?? "", effort ?? "") : {};
     const cwd = (await this.cleanDir()) || home || "/";
     const id = store.create({ cwd, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", ...settings });
     await this.deliver(id, text, files);
@@ -433,7 +433,7 @@ export class PhoneBridge {
     const place = project
       ? { cwd: project.path, projectPath: project.path, projectName: project.name }
       : { cwd: await this.cleanDir(), projectPath: null, projectName: "" };
-    if (!await store.configure(id, place)) throw new Error(desk().tr("Poczekaj, aż agent skończy odpowiedź"));
+    if (!await store.configure(id, place)) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     return {};
   }
 

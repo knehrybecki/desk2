@@ -1192,9 +1192,10 @@ export type PhoneAction =
   /** Yes or no to `PhoneChat.pending`, or the answers by the text of each question. */
   | { kind: "answer"; slug: string; request: string; allow: boolean; answers?: Record<string, string> }
   | { kind: "models"; slug: string }
+  /** Answers `{ waits }`: true when it starts to work only after what the agent does now. */
   | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
   | { kind: "talks" }
-  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string }
+  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string }
   | { kind: "renameTalk"; id: string; title: string }
   | { kind: "moveTalk"; id: string; project: string }
   | { kind: "deleteTalk"; id: string }

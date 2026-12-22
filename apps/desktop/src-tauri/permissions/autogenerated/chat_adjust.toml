@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-adjust"
+description = "Enables the chat_adjust command without any pre-configured scope."
+commands.allow = ["chat_adjust"]
+
+[[permission]]
+identifier = "deny-chat-adjust"
+description = "Denies the chat_adjust command without any pre-configured scope."
+commands.deny = ["chat_adjust"]

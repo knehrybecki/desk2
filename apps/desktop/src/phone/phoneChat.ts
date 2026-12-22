@@ -5,7 +5,7 @@ import { approvalText, describeTool, sentMessage, type AgentTurn, type ChatState
 import type { Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import type { QueuedMessage } from "@/lib/messageQueue";
-import { CHAT_EFFORTS } from "@/lib/chatCatalog";
+import { effortArg } from "@/lib/chatCatalog";
 import { threadModel } from "@/lib/tileChat";
 
 // Conversations of the window as the phone reads them. The limits are those of `phone.rs`, which does the same
@@ -156,7 +156,7 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     agent: threadAgent(thread),
     title: title || meta.title,
     model: meta.autoModel ? "Auto" : meta.selectedModel?.name ?? model.name,
-    effort: meta.autoModel ? null : meta.selectedModel ? meta.selectedModel.effort : tr(CHAT_EFFORTS[meta.effort] ?? "") || null,
+    effort: meta.autoModel ? null : meta.selectedModel ? meta.selectedModel.effort : ["claude", "codex"].includes(model.agent) ? effortArg(model.agent, meta.effort) : null,
     turns: phoneTurns(chat.turns, tr),
     window: true,
     pending: phoneAsk(chat.pending, tr),

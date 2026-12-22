@@ -1671,6 +1671,9 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_interrupt", { chatId });
     else fixtureInterrupt(chatId);
   },
+  /** False: the change waits for a new process. */
+  chatAdjust: async (chatId: string, { model, effort, perm }: { model?: string; effort?: string; perm?: ChatPermission }): Promise<boolean> =>
+    isTauriRuntime() ? invoke<boolean>("chat_adjust", { chatId, model: model ?? null, effort: effort ?? null, permission: perm ?? null }) : true,
   chatAnswerPermission: async (chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_answer_permission", { chatId, requestId, allow, always });
     else fixtureAnswer(chatId, allow);

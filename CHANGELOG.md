@@ -3,6 +3,18 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The model, effort, permissions and MCP servers of a conversation can be changed while the agent is writing. Claude takes a new model, effort and permissions at once; Codex and other agents take them with the next message, and Desk says so.
+- Phone: effort can be chosen for a new conversation and for Claude in a terminal.
+
+### Changed
+- Phone: one panel for the agent, model and effort, opened from a button by the message field that always shows the current choice. It stays open while you choose and says when a change starts to work.
+
+### Fixed
+- The effort of a chosen model is shown in words, not as "high" or "medium".
+
 ## [2.0.4] - 2026-12-22
 
 The first public version of the phone app. It also has everything listed for the phone in 2.0.3.

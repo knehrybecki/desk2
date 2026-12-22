@@ -44,7 +44,7 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
                 return Ok(answer);
             }
             match &action {
-                Action::Say { slug, text, files } => app.state::<App>().sessions.paste_text(slug, &mirror::compose(text, files))?,
+                Action::Say { slug, text, files } => mirror::say(&app.state::<App>(), slug, &mirror::compose(text, files))?,
                 Action::Interrupt { slug } => app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?,
                 _ => {}
             }

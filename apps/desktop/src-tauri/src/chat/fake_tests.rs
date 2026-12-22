@@ -135,6 +135,39 @@ fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
 }
 
 #[test]
+fn claude_changes_model_effort_and_permissions_in_the_middle_of_an_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "claude", false);
+    let shared = chats.get("tile:x").unwrap();
+    let adjust = |model: Option<&str>, effort: Option<&str>, permission| Chat::adjust(&shared, model.map(Into::into), effort.map(Into::into), permission);
+    assert_eq!(adjust(Some("other"), None, None), Ok(false), "no process to tell");
+
+    chats.send_text("tile:x", "allow".into()).unwrap();
+    let id = loop {
+        if let PermissionRequest { id, .. } = next(&rx) { break id; }
+    };
+    assert_eq!(adjust(Some("other"), Some("low"), Some(Permission::Edit)), Ok(true));
+    assert_eq!(adjust(Some("unknown"), None, None), Ok(false));
+    assert_eq!(adjust(None, None, Some(Permission::Read)), Ok(false));
+    assert!(adjust(Some("--flag"), None, None).is_err() && adjust(None, Some("huge"), None).is_err());
+    chats.answer("tile:x", &id, true).unwrap();
+    assert!(matches!(next(&rx), TurnEnd { interrupted: false, .. }), "the answer goes on");
+
+    let told: Vec<serde_json::Value> = fs::read_to_string(dir.path().join("adjusted")).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(told[..3], [
+        json!({"subtype": "set_permission_mode", "mode": "acceptEdits"}),
+        json!({"subtype": "set_model", "model": "other"}),
+        json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "low"}}),
+    ]);
+    // A process that starts later has the same choice.
+    let chat = shared.lock().unwrap();
+    assert_eq!((chat.config.model.as_deref(), chat.config.effort.as_deref(), chat.config.permission), (Some("other"), Some("low"), Permission::Edit));
+    drop(chat);
+    chats.shutdown();
+}
+
+#[test]
 fn claude_answers_by_itself_when_its_helper_in_the_background_is_done() {
     let dir = tempfile::tempdir().unwrap();
     let chats = Chats::default();

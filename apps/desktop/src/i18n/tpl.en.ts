@@ -398,6 +398,8 @@ export const tplEn = {
   "rz.133": "Directory: {cwd}",
   "rz.134": "Cancelled",
   "rz.135": "Outside project",
+  "rz.339": "This change is not possible in this conversation.",
+  "rz.340": "Saved. It starts to work when the agent is done with what it does now.",
   "wf.000": "Workflow · {{projectName}}",
   "wf.001": "Sub-agents · {{saRoot.project}}",
   "wf.002": "Agent team",

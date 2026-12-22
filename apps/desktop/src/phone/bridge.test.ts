@@ -99,6 +99,23 @@ describe("sessions", () => {
     expect(backend.send).toHaveBeenCalledTimes(1);
   });
 
+  it("changes the model and effort of a working agent, and says whether that waits", async () => {
+    const { bridge, backend, store, chat } = setup();
+    const adjust = vi.fn(async () => true);
+    Object.assign(backend, { adjust });
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "low" })).toEqual({ waits: false });
+    expect(adjust).toHaveBeenCalledWith("seschat:a", { model: "sonnet", effort: "low" });
+    expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
+    expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ agent: "claude", model: "sonnet", effort: "low" });
+    adjust.mockResolvedValue(false);
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "opus", effort: "high" })).toEqual({ waits: true });
+    store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    store.flush();
+    expect(backend.close).toHaveBeenCalledWith("seschat:a");
+  });
+
   it("answers the question that is open, and no other", async () => {
     const { bridge, backend, store, chat } = setup();
     await bridge.answer({ kind: "say", slug: "a", text: "Usuń" });
@@ -157,6 +174,13 @@ describe("conversations without a project", () => {
     await expect(bridge.answer({ kind: "moveTalk", id, project: "/obcy" })).rejects.toThrow();
     await bridge.answer({ kind: "deleteTalk", id });
     expect(store.get(id.slice(5))).toBeUndefined();
+  });
+
+  it("starts one with the model and effort chosen on the phone", async () => {
+    const { bridge, backend } = setup();
+    await bridge.answer({ kind: "newTalk", text: "Hej", agent: "claude", model: "sonnet", effort: "low" });
+    await vi.waitFor(() => expect(backend.start).toHaveBeenCalled());
+    expect((backend.start.mock.calls[0] as unknown[]).slice(1, 5)).toEqual(["claude", "/talks", "sonnet", "low"]);
   });
 
   it("keeps a temporary conversation to the window", async () => {

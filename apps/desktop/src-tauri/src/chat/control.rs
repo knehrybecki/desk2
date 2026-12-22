@@ -129,6 +129,10 @@ fn answer(mut response: Value) -> Result<Value, String> {
 impl Chat {
     /// Asks the CLI of this chat. `None`: it has no process now.
     pub(super) fn ask(shared: &Shared, subtype: &str, wait: Duration) -> Result<Option<Value>, String> {
+        Self::request(shared, json!({ "subtype": subtype }), wait)
+    }
+
+    fn request(shared: &Shared, request: Value, wait: Duration) -> Result<Option<Value>, String> {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let id = format!("ask-{}", SERIAL.fetch_add(1, Ordering::Relaxed));
         let (send, receive) = mpsc::sync_channel(1);
@@ -144,7 +148,8 @@ impl Chat {
             chat.asked.insert(id.clone(), send);
             (input, chat.generation)
         };
-        let response = write_line(shared, input, generation, question(&id, subtype).to_string(), false).and_then(|()| {
+        let line = json!({"type":"control_request","request_id":id,"request":request}).to_string();
+        let response = write_line(shared, input, generation, line, false).and_then(|()| {
             receive.recv_timeout(wait).map_err(|e| match e {
                 RecvTimeoutError::Timeout => too_slow(),
                 RecvTimeoutError::Disconnected => no_answer(),
@@ -152,6 +157,42 @@ impl Chat {
         });
         shared.lock().unwrap().asked.remove(&id);
         answer(response?).map(Some)
+    }
+
+    /// Changes what a running Claude works with, also in the middle of an answer: its next step uses it. False: this
+    /// agent, or this change, needs a new process.
+    pub(super) fn adjust(shared: &Shared, model: Option<String>, effort: Option<String>, permission: Option<Permission>) -> Result<bool, String> {
+        const WAIT: Duration = Duration::from_secs(5);
+        {
+            let chat = shared.lock().unwrap();
+            // Without tools Claude runs with other flags, which no request changes.
+            if chat.config.agent != Agent::Claude || permission.is_some() && [Some(chat.config.permission), permission].contains(&Some(Permission::Read)) {
+                return Ok(false);
+            }
+        }
+        if model.as_deref().is_some_and(|m| !super::valid_model(m)) || effort.as_deref().is_some_and(|e| !super::EFFORTS.contains(&e)) {
+            return Err("Invalid model or effort".into());
+        }
+        let done = |request| matches!(Self::request(shared, request, WAIT), Ok(Some(_)));
+        if let Some(permission) = permission {
+            if !done(json!({"subtype": "set_permission_mode", "mode": live_mode(permission)})) {
+                return Ok(false);
+            }
+            shared.lock().unwrap().config.permission = permission;
+        }
+        if let Some(model) = model {
+            if !done(json!({"subtype": "set_model", "model": model})) {
+                return Ok(false);
+            }
+            shared.lock().unwrap().config.model = Some(model);
+        }
+        if let Some(effort) = effort {
+            if !done(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}})) {
+                return Ok(false);
+            }
+            shared.lock().unwrap().config.effort = Some(effort);
+        }
+        Ok(true)
     }
 
     /// Takes the answer to `ask`. It may come between two turns, when every other line is skipped.
@@ -167,6 +208,31 @@ impl Chat {
         let _ = waiting.try_send(message["response"].take());
         true
     }
+}
+
+/// The CLI's name of a mode, the same that `claude_args` starts it with.
+fn live_mode(permission: Permission) -> &'static str {
+    match permission {
+        Permission::Ask => "default",
+        Permission::Edit => "acceptEdits",
+        Permission::Yolo if crate::agents::claude_full().ends_with(" auto") => "auto",
+        Permission::Yolo => "bypassPermissions",
+        Permission::Read => "dontAsk",
+    }
+}
+
+/// Changes the model, effort or permissions of a chat while its agent works. False: they wait for a new process.
+#[tauri::command(async)]
+pub fn chat_adjust(
+    chats: State<Chats>,
+    lock: State<crate::lock::Lock>,
+    chat_id: String,
+    model: Option<String>,
+    effort: Option<String>,
+    permission: Option<Permission>,
+) -> Result<bool, String> {
+    super::unlocked(&lock)?;
+    Chat::adjust(&chats.get(&chat_id)?, model, effort, permission)
 }
 
 /// The Claude CLI as a chat with these settings starts it.
