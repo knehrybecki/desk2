@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { RemotePushSubscription, ServerHost, ServerInventory } from "@desk2/protocol";
+import type { PhoneRights, RemoteDevice, RemotePushSubscription, ServerHost, ServerInventory } from "@desk2/protocol";
 
 export type PushEvent = "approval" | "finished" | "botReply" | "call";
 export interface PushPreferences { events: PushEvent[]; quiet: boolean; quietStart: number; quietEnd: number }
@@ -14,7 +14,7 @@ export const remoteNative = {
   savePush: (settings: { server: string; token: string | null; preferences: PushPreferences }) =>
     invoke<void>("remote_set_push_settings", { settings }),
   device: (nodeId: string, enabled: boolean) => invoke<void>("remote_set_push_device", { nodeId, enabled }),
-  terminal: (nodeId: string, enabled: boolean) => invoke<boolean>("remote_set_terminal_access", { nodeId, enabled }),
+  rights: (nodeId: string, rights: PhoneRights) => invoke<boolean>("remote_set_rights", { nodeId, rights }),
   channel: (channel: { kind: string; enabled: boolean; endpoint?: string; token?: string; target?: string }) =>
     invoke<void>("remote_set_push_channel", { channel }),
   testPush: () => invoke<PushDelivery>("remote_test_push"),
@@ -24,6 +24,11 @@ export const remoteNative = {
   testHost: (alias: string) => invoke<{ ok: boolean; code: string }>("remote_test_host", { alias }),
   sshCommand: (alias: string) => invoke<string>("remote_ssh_command", { alias }),
 };
+/** What a phone may do now. One paired before the rights existed had a single switch for sessions and approvals. */
+export function rightsOf(d: Pick<RemoteDevice, "terminalAccess" | "rights">): PhoneRights {
+  const sessions = !!d.terminalAccess;
+  return { ...(d.rights ?? { approvals: sessions, screen: false, power: false, files: false }), sessions };
+}
 export function deliveryLabel(value: PushDelivery): string {
   return `Serwer przyjął: ${value.accepted}. Błędy: ${value.failed}${value.code ? " (" + value.code + ")" : ""}. To nie jest potwierdzenie odbioru telefonu.`;
 }

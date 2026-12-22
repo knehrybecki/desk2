@@ -344,14 +344,14 @@ pub fn too_hot(milli_c: impl IntoIterator<Item = i64>) -> bool {
     milli_c.into_iter().any(|t| t >= HOT_MILLI_C)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Battery {
     pub percent: u8,
     pub charging: bool,
 }
 
 #[cfg(target_os = "macos")]
-fn battery() -> Option<Battery> {
+pub fn battery() -> Option<Battery> {
     let out = Command::new("/usr/bin/pmset")
         .args(["-g", "batt"])
         .output()
@@ -360,7 +360,7 @@ fn battery() -> Option<Battery> {
 }
 
 #[cfg(windows)]
-fn battery() -> Option<Battery> {
+pub fn battery() -> Option<Battery> {
     use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     let mut s = SYSTEM_POWER_STATUS::default();
     // SAFETY: fills the struct it is given.
@@ -377,7 +377,7 @@ pub fn windows_battery(flag: u8, percent: u8, ac_line: u8) -> Option<Battery> {
 }
 
 #[cfg(target_os = "linux")]
-fn battery() -> Option<Battery> {
+pub fn battery() -> Option<Battery> {
     let dir = std::fs::read_dir("/sys/class/power_supply")
         .ok()?
         .flatten()

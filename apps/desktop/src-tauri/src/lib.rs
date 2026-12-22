@@ -61,6 +61,8 @@ pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
+pub mod phone;
+mod phone_host;
 pub mod remote;
 pub mod remote_delivery;
 pub mod remote_hosts;
@@ -544,6 +546,10 @@ impl remote::Bridge for AppBridge {
         self.app.state::<remote::PendingCalls>().list(remote::now())
     }
 
+    fn phone(&self, action: phone::Action) -> Result<serde_json::Value, String> {
+        phone_host::run(&self.app, action)
+    }
+
     fn decline_pending_call(&self, id: &str) -> bool {
         if agent_calls::is_call(&self.app, id) { return agent_calls::finish(&self.app, id, "declined").is_ok(); }
         let taken = self
@@ -603,6 +609,18 @@ fn remote_set_terminal_access(
     enabled: bool,
 ) -> Result<bool, String> {
     r.set_terminal_access(&node_id, enabled)
+}
+
+/// What a paired phone may do. Only the owner at the computer gives rights.
+#[tauri::command]
+fn remote_set_rights(
+    r: State<remote::RemoteState>,
+    lock: State<lock::Lock>,
+    node_id: String,
+    rights: phone::Rights,
+) -> Result<bool, String> {
+    unlocked(&lock)?;
+    r.set_rights(&node_id, rights)
 }
 
 #[tauri::command]
@@ -3369,6 +3387,7 @@ pub fn run() {
             remote_devices,
             remote_revoke,
             remote_set_terminal_access,
+            remote_set_rights,
             remote_push_settings,
             remote_set_push_settings,
             remote_set_push_device,

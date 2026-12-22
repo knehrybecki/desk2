@@ -29,6 +29,8 @@ mod input_target;
 mod ocr;
 #[cfg(target_os = "macos")]
 mod picture;
+#[cfg(target_os = "macos")]
+mod remote_hand;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
@@ -246,6 +248,46 @@ where
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The picture for a paired phone. `after`: the picture it shows; then only the pointer is told.
+pub(crate) fn phone_look(app: &AppHandle, width: u32, after: Option<&str>) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use base64::Engine;
+        use sha2::Digest;
+        let epoch = begin_unlocked(app)?;
+        let shot = remote_hand::look(width)?;
+        app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
+        let id: String = sha2::Sha256::digest(&shot.jpeg).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let same = after == Some(id.as_str());
+        Ok(serde_json::json!({
+            "id": id,
+            "jpeg": (!same).then(|| base64::engine::general_purpose::STANDARD.encode(&shot.jpeg)),
+            "width": shot.size.0,
+            "height": shot.size.1,
+            "screen": { "w": shot.area.w, "h": shot.area.h },
+            "pointer": { "x": shot.pointer.0 - shot.area.x, "y": shot.pointer.1 - shot.area.y },
+        }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, width, after);
+        Err(UNSUPPORTED.into())
+    }
+}
+
+pub(crate) fn phone_input(app: &AppHandle, events: &[crate::phone::Input]) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let epoch = begin_unlocked(app)?;
+        remote_hand::act(events, &|| app.state::<crate::lock::Lock>().still_unlocked(epoch)).map(|_| ())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, events);
+        Err(UNSUPPORTED.into())
+    }
 }
 
 #[tauri::command]

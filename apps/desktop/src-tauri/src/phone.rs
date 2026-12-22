@@ -1,0 +1,464 @@
+//! What a paired phone may do with this computer: the rights the owner chose when pairing
+//! and the actions behind them. `remote.rs` checks the right, the lock and that the device
+//! is still paired; this module only carries an action out.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// One switch per line of the phone's "full access" screen. All off unless the phone asked
+/// for them with the one-time code that the owner showed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Rights {
+    pub sessions: bool,
+    pub approvals: bool,
+    pub screen: bool,
+    pub power: bool,
+    pub files: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Right {
+    /// Any paired phone: what the computer is and whether it is awake.
+    Paired,
+    Sessions,
+    Screen,
+    Power,
+    Files,
+}
+
+impl Rights {
+    /// Only what both have.
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            sessions: self.sessions && other.sessions,
+            approvals: self.approvals && other.approvals,
+            screen: self.screen && other.screen,
+            power: self.power && other.power,
+            files: self.files && other.files,
+        }
+    }
+
+    pub fn allows(&self, right: Right) -> bool {
+        match right {
+            Right::Paired => true,
+            Right::Sessions => self.sessions,
+            Right::Screen => self.screen,
+            Right::Power => self.power,
+            Right::Files => self.files,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PowerAct {
+    ScreenOn,
+    Lock,
+    Sleep,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Input {
+    /// Points on the desktop, relative to where the pointer is.
+    Move { dx: f64, dy: f64 },
+    Click { #[serde(default)] right: bool, #[serde(default)] double: bool },
+    /// Holds or lets go of the left button, to drag.
+    Hold { down: bool },
+    Scroll { dx: f64, dy: f64 },
+    Type { text: String },
+    /// `escape`, `cmd+t`, ...
+    Keys { combo: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Action {
+    /// Name, battery, temperature, awake, and which rights this phone has.
+    Computer,
+    /// Sessions with the title and the last words of each.
+    Overview,
+    /// The conversation of a session. `after`: the revision the phone already shows.
+    Chat { slug: String, #[serde(default)] after: Option<String> },
+    /// A message to the agent, pasted as one piece also when it has many lines.
+    /// `files`: what `Upload` put on the computer.
+    Say { slug: String, text: String, #[serde(default)] files: Vec<String> },
+    Interrupt { slug: String },
+    /// A key of the terminal: `Escape`, `Tab`, `Up`, `C-c`, ...
+    Key { slug: String, key: String },
+    CloseSession { slug: String },
+    /// What a new session can be: projects and agents.
+    Choices,
+    NewSession { project: String, agent: String, #[serde(default)] branch: Option<String>, #[serde(default)] task: Option<String> },
+    Bots,
+    RunBot { id: String },
+    Usage,
+    Power { act: PowerAct },
+    /// "Always available": the computer does not fall asleep by itself.
+    KeepAwake { on: bool },
+    /// A picture of the display the pointer is on. `after`: the picture the phone shows.
+    Screen { width: u32, #[serde(default)] after: Option<String> },
+    Input { events: Vec<Input> },
+    Clipboard,
+    SetClipboard { text: String },
+    /// Folders and files of a known project.
+    Files { path: String },
+    ReadFile { path: String },
+    /// One piece of a file from the phone, base64.
+    Upload { id: String, name: String, offset: u64, data: String },
+}
+
+/// Longest list of movements in one request.
+pub const MAX_EVENTS: usize = 64;
+pub const MAX_TEXT: usize = 8 * 1024;
+const MAX_CLIPBOARD: usize = 128 * 1024;
+
+impl Action {
+    pub fn right(&self) -> Right {
+        match self {
+            Self::Computer => Right::Paired,
+            Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
+            | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage => Right::Sessions,
+            Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
+            Self::Screen { .. } | Self::Input { .. } => Right::Screen,
+            Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
+            | Self::Upload { .. } => Right::Files,
+        }
+    }
+
+    /// Desk's own lock guards sessions, screen and files. Whether the computer is awake is no secret,
+    /// and turning the screen on, locking it or putting it to sleep opens nothing.
+    pub fn while_locked(&self) -> bool {
+        matches!(self, Self::Computer | Self::Power { .. })
+    }
+
+    /// Refused before anything is done.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let long = match self {
+            Self::Input { events } => events.len() > MAX_EVENTS
+                || events.iter().any(|e| match e {
+                    Input::Type { text } => text.len() > MAX_TEXT,
+                    Input::Keys { combo } => combo.len() > 40,
+                    Input::Move { dx, dy } | Input::Scroll { dx, dy } => !dx.is_finite() || !dy.is_finite(),
+                    _ => false,
+                }),
+            Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
+            Self::Say { text, files, .. } => (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > 10,
+            Self::Upload { id, .. } => id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()),
+            Self::SetClipboard { text } => text.len() > MAX_CLIPBOARD,
+            Self::Key { key, .. } => !terminal_key(key),
+            _ => false,
+        };
+        if long { Err("not a valid request") } else { Ok(()) }
+    }
+}
+
+/// The keys the phone shows under the terminal, and Ctrl with one letter. Nothing else reaches tmux as a key.
+pub fn terminal_key(key: &str) -> bool {
+    matches!(key, "Escape" | "Tab" | "Enter" | "Up" | "Down" | "Left" | "Right" | "BSpace")
+        || key.strip_prefix("C-").is_some_and(|c| c.len() == 1 && c.as_bytes()[0].is_ascii_lowercase())
+}
+
+// ------------------------------------------------------------ conversation ----
+
+/// One message of the owner and all that the agent did about it.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Turn {
+    pub user: String,
+    /// Unix ms.
+    pub started: i64,
+    pub ended: i64,
+    pub blocks: Vec<Block>,
+    pub files: Vec<File>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Block {
+    Text { text: String },
+    Step { name: String, detail: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct File {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+    pub lines: Vec<String>,
+}
+
+/// A conversation on a phone: the newest turns that fit one answer.
+const MAX_TURNS: usize = 30;
+const MAX_BYTES: usize = 600 * 1024;
+const MAX_FILE_LINES: usize = 200;
+
+fn head(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+pub fn one_line(text: &str, max: usize) -> String {
+    head(&text.split_whitespace().collect::<Vec<_>>().join(" "), max)
+}
+
+/// What the agent calls its conversation, without its status mark. None while it only shows its own name.
+pub fn title(pane: &str) -> Option<String> {
+    let text = pane.trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
+    let own = matches!(text.to_lowercase().as_str(), "" | "claude" | "claude code" | "codex" | "gemini" | "agy" | "antigravity" | "opencode");
+    let id = text.split_whitespace().any(crate::conversations::is_session_id);
+    // tmux puts the name of the computer there until the agent sets something.
+    let host = !text.contains(' ') && text.ends_with(".local");
+    (!own && !id && !host).then(|| text.to_string())
+}
+
+/// What a step was about, in one line: the file, the command or the words it looked for.
+fn step_detail(input: &str, files: &[String]) -> String {
+    if let Some(file) = files.first() {
+        return file.rsplit(['/', '\\']).next().unwrap_or(file).to_string();
+    }
+    let value: Value = serde_json::from_str(input).unwrap_or_default();
+    let named = ["command", "cmd", "file_path", "path", "pattern", "query", "url", "description"]
+        .iter()
+        .find_map(|k| value[*k].as_str());
+    let text = named.unwrap_or(if value.is_object() { "" } else { input });
+    head(text.lines().next().unwrap_or_default().trim(), 160)
+}
+
+pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Option<String>) {
+    use crate::chat::ChatEvent as E;
+    let mut out: Vec<Turn> = Vec::new();
+    let (mut model, mut effort) = (None, None);
+    let mut paragraph = false;
+    for crate::mirror::Past { at, event } in past {
+        if let E::UserMessage { text } = event {
+            out.push(Turn { user: text, started: at, ended: at, ..Turn::default() });
+            paragraph = false;
+            continue;
+        }
+        if let E::Configuration { model: m, effort: e } = event {
+            model = m.or(model);
+            effort = e.or(effort);
+            continue;
+        }
+        // The tail of a long conversation can begin in the middle of an answer.
+        if out.is_empty() {
+            out.push(Turn { started: at, ended: at, ..Turn::default() });
+        }
+        let Some(turn) = out.last_mut() else { continue };
+        match event {
+            E::TextDelta { text } => {
+                turn.ended = at;
+                match turn.blocks.last_mut() {
+                    Some(Block::Text { text: before }) if paragraph => before.push_str(&text),
+                    _ if text.trim().is_empty() => {}
+                    _ => turn.blocks.push(Block::Text { text }),
+                }
+                paragraph = true;
+            }
+            E::ToolCall { name, input, file_paths, parent: None, .. } => {
+                turn.ended = at;
+                paragraph = false;
+                turn.blocks.push(Block::Step { detail: step_detail(&input, &file_paths), name });
+            }
+            E::ToolResult { ok: true, changes, .. } => {
+                turn.ended = at;
+                for change in changes {
+                    let lines: Vec<String> = change.hunks.into_iter().flat_map(|h| h.lines).collect();
+                    match turn.files.iter_mut().find(|f| f.path == change.path) {
+                        Some(file) => {
+                            file.added += change.added;
+                            file.removed += change.removed;
+                            file.lines.extend(lines);
+                        }
+                        None => turn.files.push(File { path: change.path, added: change.added, removed: change.removed, lines }),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for file in out.iter_mut().flat_map(|t| &mut t.files) {
+        file.lines.truncate(MAX_FILE_LINES);
+        for line in &mut file.lines {
+            *line = head(line, 400);
+        }
+    }
+    // The newest turns are kept; the phone says that there is more on the computer.
+    let mut size = 0;
+    let keep = out.iter().rev().take(MAX_TURNS).take_while(|turn| {
+        size += serde_json::to_string(turn).map_or(0, |s| s.len());
+        size <= MAX_BYTES
+    }).count().max(1).min(out.len());
+    (out.split_off(out.len() - keep), model, effort)
+}
+
+// ------------------------------------------------------------------- files ----
+
+const MAX_FILE: u64 = 400 * 1024;
+const MAX_ENTRIES: usize = 500;
+
+/// `path` with links resolved, only when it lies in one of `roots`. Keys and passwords stay out:
+/// the phone reads projects, not the hidden files of the account.
+pub fn allowed_path(path: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    let real = std::path::Path::new(path).canonicalize().map_err(|e| e.to_string())?;
+    let root = roots.iter().filter_map(|r| r.canonicalize().ok()).find(|r| real.starts_with(r))
+        .ok_or("this folder is not a project in Desk")?;
+    let secret = real.strip_prefix(&root).ok().into_iter().flat_map(|p| p.iter()).any(|part| {
+        let name = part.to_string_lossy().to_lowercase();
+        name == ".git" || name == ".ssh" || name.starts_with(".env") || name.ends_with(".pem") || name.ends_with(".p12") || name.ends_with(".key")
+    });
+    if secret { Err("Desk does not send keys and passwords to the phone".into()) } else { Ok(real) }
+}
+
+pub fn list_files(path: &std::path::Path) -> Result<Value, String> {
+    let mut entries: Vec<(bool, String, u64)> = std::fs::read_dir(path).map_err(|e| e.to_string())?.flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let kind = e.file_type().ok()?;
+            (name != ".git" && name != ".DS_Store").then(|| (kind.is_dir(), name, e.metadata().map_or(0, |m| m.len())))
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
+    let cut = entries.len() > MAX_ENTRIES;
+    entries.truncate(MAX_ENTRIES);
+    Ok(json!({
+        "path": path,
+        "cut": cut,
+        "entries": entries.into_iter().map(|(folder, name, size)| json!({ "name": name, "folder": folder, "size": size })).collect::<Vec<_>>(),
+    }))
+}
+
+pub fn read_file(path: &std::path::Path) -> Result<Value, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.contains(&0) {
+        return Ok(json!({ "path": path, "size": size, "binary": true, "text": "" }));
+    }
+    Ok(json!({ "path": path, "size": size, "cut": size > MAX_FILE, "text": String::from_utf8_lossy(&bytes) }))
+}
+
+/// Largest file from a phone.
+const MAX_UPLOAD: u64 = 40 * 1024 * 1024;
+
+/// Appends one piece to the file `id`. Pieces come in order; anything else is refused.
+pub fn upload(dir: &std::path::Path, id: &str, name: &str, offset: u64, data: &[u8]) -> Result<std::path::PathBuf, String> {
+    use std::io::Write;
+    // Only the last part of the name and only plain characters: it becomes a path.
+    let name: String = name.rsplit(['/', '\\']).next().unwrap_or_default().chars()
+        .map(|c| if c.is_alphanumeric() || "._- ".contains(c) { c } else { '_' }).take(80).collect();
+    let name = name.trim_matches(['.', ' ']);
+    let folder = dir.join(id);
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(if name.is_empty() { "plik" } else { name });
+    let mut open = std::fs::OpenOptions::new();
+    open.append(true);
+    // The first piece makes the file and never writes into one that is there.
+    let mut file = if offset == 0 { open.create_new(true) } else { &mut open }.open(&path).map_err(|e| e.to_string())?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    if size != offset || size + data.len() as u64 > MAX_UPLOAD {
+        return Err("the file came in the wrong order or is too large".into());
+    }
+    file.write_all(data).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{chat::ChatEvent as E, mirror::Past};
+
+    #[test]
+    fn every_action_needs_its_own_right() {
+        let only = |f: fn(&mut Rights)| { let mut r = Rights::default(); f(&mut r); r };
+        let screen = Action::Screen { width: 800, after: None };
+        let sleep = Action::Power { act: PowerAct::Sleep };
+        let chat = Action::Chat { slug: "a".into(), after: None };
+        assert!(only(|r| r.screen = true).allows(screen.right()));
+        assert!(!only(|r| r.sessions = true).allows(screen.right()));
+        assert!(!only(|r| r.screen = true).allows(sleep.right()));
+        assert!(!only(|r| r.power = true).allows(chat.right()));
+        assert!(!only(|r| r.sessions = true).allows(Action::Clipboard.right()));
+        assert!(Rights::default().allows(Action::Computer.right()));
+        assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
+        // "Always available" changes a setting of the owner.
+        assert!(!Action::KeepAwake { on: true }.while_locked());
+    }
+
+    #[test]
+    fn actions_read_the_json_of_the_phone() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        assert_eq!(read(json!({ "kind": "power", "act": "screenOn" })), Action::Power { act: PowerAct::ScreenOn });
+        assert_eq!(
+            read(json!({ "kind": "input", "events": [{ "kind": "move", "dx": 1.5, "dy": -2 }, { "kind": "click" }] })),
+            Action::Input { events: vec![Input::Move { dx: 1.5, dy: -2. }, Input::Click { right: false, double: false }] }
+        );
+        assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
+    }
+
+    #[test]
+    fn odd_keys_and_floods_are_refused() {
+        let key = |key: &str| Action::Key { slug: "s".into(), key: key.into() }.check().is_ok();
+        assert!(key("Escape") && key("C-c"));
+        assert!(!key("C-C") && !key("; kill-server") && !key("C-"));
+        let click = Input::Click { right: false, double: false };
+        assert!(Action::Input { events: vec![click.clone(); MAX_EVENTS] }.check().is_ok());
+        assert!(Action::Input { events: vec![click; MAX_EVENTS + 1] }.check().is_err());
+    }
+
+    #[test]
+    fn a_turn_keeps_its_steps_text_and_files() {
+        let call = |id: &str, name: &str, input: &str| E::ToolCall {
+            id: id.into(), name: name.into(), input: input.into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![],
+        };
+        let past = [
+            (1, E::UserMessage { text: "napraw".into() }),
+            (2, E::TextDelta { text: "Patrzę.".into() }),
+            (3, call("1", "Bash", r#"{"command":"pnpm test\nls"}"#)),
+            (9, E::TextDelta { text: "Go".into() }),
+            (9, E::TextDelta { text: "towe".into() }),
+        ];
+        let (turns, ..) = turns(past.into_iter().map(|(at, event)| Past { at, event }).collect());
+        assert_eq!(turns.len(), 1);
+        assert_eq!((turns[0].user.as_str(), turns[0].started, turns[0].ended), ("napraw", 1, 9));
+        assert_eq!(turns[0].blocks, vec![
+            Block::Text { text: "Patrzę.".into() },
+            Block::Step { name: "Bash".into(), detail: "pnpm test".into() },
+            Block::Text { text: "Gotowe".into() },
+        ]);
+    }
+
+    #[test]
+    fn an_upload_grows_in_order_and_stays_in_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = upload(dir.path(), "a1", "../../.ssh/zdjęcie 1.jpg", 0, b"ab").unwrap();
+        assert_eq!(path, dir.path().join("a1").join("zdjęcie 1.jpg"));
+        assert_eq!(upload(dir.path(), "a1", "zdjęcie 1.jpg", 2, b"cd").unwrap(), path);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcd");
+        assert!(upload(dir.path(), "a1", "zdjęcie 1.jpg", 9, b"x").is_err());
+        assert!(upload(dir.path(), "a1", "zdjęcie 1.jpg", 0, b"x").is_err());
+    }
+
+    #[test]
+    fn files_stay_inside_projects_and_away_from_secrets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (project, other) = (tmp.path().join("project"), tmp.path().join("other"));
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        for file in [project.join("a.txt"), project.join(".env.local"), other.join("b.txt")] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let roots = [project.clone()];
+        let ok = |p: &std::path::Path| allowed_path(p.to_str().unwrap(), &roots).is_ok();
+        assert!(ok(&project) && ok(&project.join("a.txt")));
+        assert!(!ok(&project.join(".env.local")));
+        assert!(!ok(&project.join("../other/b.txt")));
+    }
+}

@@ -304,6 +304,13 @@ async fn read_frame_with_limits<R: AsyncRead + Unpin, T: for<'de> Deserialize<'d
 pub enum Request {
     /// The only call an unpaired device may make.
     Pair { token: String, name: String },
+    /// Pairing with the rights the owner left on in the phone. It needs the same one-time code.
+    /// An older Desk does not know it, and the phone then pairs with `Pair`.
+    Connect { token: String, name: String, rights: crate::phone::Rights },
+    /// Gives up rights. A phone can only take from itself; the computer gives.
+    KeepRights { rights: crate::phone::Rights },
+    /// Everything beyond the terminals and approvals: see `phone.rs`.
+    Do { action: crate::phone::Action },
     ListSessions,
     DeskInfo,
     ReadLines { slug: String, lines: u32 },
@@ -329,6 +336,7 @@ pub enum Request {
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Response {
     Paired,
+    Done { data: serde_json::Value },
     PushSubscription { subscription: Option<crate::remote_delivery::Subscription> },
     Sessions { sessions: Vec<RemoteSession> },
     DeskInfo { info: DeskInfo },
@@ -704,6 +712,10 @@ pub trait Bridge: Send + Sync {
     fn pending_calls(&self) -> Vec<PendingCall> {
         Vec::new()
     }
+    /// Carries out an action the device has the right to.
+    fn phone(&self, _action: crate::phone::Action) -> Result<serde_json::Value, String> {
+        Err("not available on this computer".into())
+    }
     /// Declines a ring; false when there is none by that id.
     fn decline_pending_call(&self, _id: &str) -> bool {
         false
@@ -722,6 +734,20 @@ pub struct Device {
     /// Defaults to false until explicitly enabled on desktop.
     #[serde(default)]
     pub terminal_access: bool,
+    /// What else it may do. None: paired before these rights existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rights: Option<crate::phone::Rights>,
+}
+
+impl Device {
+    /// `terminal_access` stays the switch for sessions. It used to cover approvals too,
+    /// and for a device paired back then it still does.
+    pub fn rights(&self) -> crate::phone::Rights {
+        crate::phone::Rights {
+            sessions: self.terminal_access,
+            ..self.rights.unwrap_or(crate::phone::Rights { approvals: self.terminal_access, ..Default::default() })
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -786,6 +812,10 @@ impl DeviceStore {
     }
 
     pub fn add(&mut self, name: &str, node_id: &str, now: u64) -> Result<(), String> {
+        self.add_with(name, node_id, now, None)
+    }
+
+    pub fn add_with(&mut self, name: &str, node_id: &str, now: u64, rights: Option<crate::phone::Rights>) -> Result<(), String> {
         let mut next = self.devices.clone();
         next.retain(|d| d.node_id != node_id);
         next.push(Device {
@@ -793,11 +823,28 @@ impl DeviceStore {
             node_id: node_id.to_string(),
             paired_at: now,
             last_seen: now,
-            terminal_access: false,
+            terminal_access: rights.is_some_and(|r| r.sessions),
+            rights,
         });
         save_devices(&self.path, &next)?;
         self.devices = next;
         Ok(())
+    }
+
+    pub fn rights(&self, node_id: &str) -> crate::phone::Rights {
+        self.devices.iter().find(|d| d.node_id == node_id).map(Device::rights).unwrap_or_default()
+    }
+
+    pub fn set_rights(&mut self, node_id: &str, rights: crate::phone::Rights) -> Result<bool, String> {
+        let Some(idx) = self.devices.iter().position(|d| d.node_id == node_id) else {
+            return Ok(false);
+        };
+        let mut next = self.devices.clone();
+        next[idx].terminal_access = rights.sessions;
+        next[idx].rights = Some(rights);
+        save_devices(&self.path, &next)?;
+        self.devices = next;
+        Ok(true)
     }
 
     pub fn revoke(&mut self, node_id: &str) -> Result<bool, String> {
@@ -893,6 +940,9 @@ pub struct PairingPayload {
     pub node: String,
     pub relay: Option<String>,
     pub token: String,
+    /// Shown on the phone before it connects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 const PAYLOAD_PREFIX: &str = "desk://pair/";
@@ -1245,6 +1295,21 @@ impl Core {
         Ok(updated)
     }
 
+    pub fn set_rights(&self, node_id: &str, rights: crate::phone::Rights) -> Result<bool, String> {
+        let updated = {
+            let mut store = self.store.lock().unwrap();
+            let before = store.rights(node_id);
+            let updated = store.set_rights(node_id, rights)?;
+            updated && before.and(rights) != before
+        };
+        if updated {
+            // Something was taken away: work begun under the old rights is void.
+            self.invalidate(node_id);
+        }
+        self.publish();
+        Ok(self.store.lock().unwrap().list().iter().any(|d| d.node_id == node_id))
+    }
+
     fn set_route(&self, node_id: &str, route: Option<RouteInfo>) {
         {
             let mut routes = self.routes.lock().unwrap();
@@ -1264,11 +1329,16 @@ impl Core {
         if self.stopped.load(Ordering::SeqCst) {
             return error("stopped", "remote access is switched off");
         }
-        if let Request::Pair { token, name } = req {
-            if !self.tokens.lock().unwrap().redeem(&token, now) {
+        let pairing = match &req {
+            Request::Pair { token, name } => Some((token, name, None)),
+            Request::Connect { token, name, rights } => Some((token, name, Some(*rights))),
+            _ => None,
+        };
+        if let Some((token, name, rights)) = pairing {
+            if !self.tokens.lock().unwrap().redeem(token, now) {
                 return error("token", "pairing code is wrong, spent or expired");
             }
-            if let Err(e) = self.store.lock().unwrap().add(&name, peer, now) {
+            if let Err(e) = self.store.lock().unwrap().add_with(name, peer, now, rights) {
                 return error("internal", format!("could not save paired device: {e}"));
             }
             let _ = self.push.revoke(peer);
@@ -1278,15 +1348,51 @@ impl Core {
             self.publish();
             return Response::Paired;
         }
-        let terminal_access = {
+        // Taken before the rights are read: a right withdrawn in between voids the result.
+        let epoch = self.generation(peer);
+        let rights = {
             let mut store = self.store.lock().unwrap();
             if !store.touch(peer, now) {
                 return error("unauthorized", "device is not paired");
             }
-            store.has_terminal_access(peer)
+            store.rights(peer)
         };
+        let terminal_access = rights.sessions;
         match req {
-            Request::Pair { .. } => unreachable!(),
+            Request::Pair { .. } | Request::Connect { .. } => unreachable!(),
+            Request::KeepRights { rights: wanted } => {
+                let kept = rights.and(wanted);
+                match self.set_rights(peer, kept) {
+                    Ok(_) => Response::Done { data: serde_json::json!({ "rights": kept }) },
+                    Err(e) => error("internal", e),
+                }
+            }
+            Request::Do { action } => {
+                if !rights.allows(action.right()) {
+                    return error("forbidden", "this phone does not have the right to do this");
+                }
+                if let Err(e) = action.check() {
+                    return error("bad_request", e);
+                }
+                if !action.while_locked() && self.bridge.locked() {
+                    return locked_error();
+                }
+                let about = action == crate::phone::Action::Computer;
+                let result = self.bridge.phone(action);
+                // A picture or a conversation is released only to a device that may still see it.
+                if self.stopped.load(Ordering::SeqCst) || self.generation(peer) != epoch {
+                    return error("forbidden", "the right to do this was withdrawn");
+                }
+                match result {
+                    Ok(mut data) => {
+                        if about {
+                            data["rights"] = serde_json::json!(rights);
+                        }
+                        Response::Done { data }
+                    }
+                    Err(e) => error("action", e),
+                }
+            }
             Request::PushSubscription => {
                 if self.bridge.locked() { return locked_error(); }
                 let store = self.store.lock().unwrap();
@@ -1347,7 +1453,7 @@ impl Core {
                 Response::BotReplies { replies: out }
             }
             Request::ListPermissions => {
-                if !terminal_access {
+                if !rights.approvals {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
                 Response::Permissions {
@@ -1471,7 +1577,7 @@ impl Core {
                 Response::PendingCalls { calls: self.bridge.pending_calls() }
             }
             Request::AnswerPermission { id, allow } => {
-                if !terminal_access {
+                if !rights.approvals {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
                 if self.bridge.locked() {
@@ -1686,6 +1792,7 @@ impl Remote {
             node: self.node_id(),
             relay: self.relay_url(),
             token,
+            name: Some(crate::computer_name()).filter(|n| !n.is_empty()),
         }
     }
 
@@ -2109,6 +2216,10 @@ impl RemoteState {
         self.core.set_terminal_access(node_id, enabled)
     }
 
+    pub fn set_rights(&self, node_id: &str, rights: crate::phone::Rights) -> Result<bool, String> {
+        self.core.set_rights(node_id, rights)
+    }
+
     pub fn tunnel_status(&self) -> TunnelStatus {
         let bin = find_cloudflared(None);
         self.cloudflared.lock().unwrap().status(bin.as_deref())
@@ -2350,6 +2461,50 @@ mod tests {
         assert_eq!(events.lock().unwrap().len(), before_events);
     }
 
+    /// Pairs `peer` with these rights, as the phone app does.
+    fn connect(core: &Core, peer: &str, rights: crate::phone::Rights) {
+        let (token, _) = core.issue_token(0);
+        assert_eq!(core.handle(peer, Request::Connect { token, name: peer.into(), rights }, 0), Response::Paired);
+    }
+
+    fn refused(resp: Response) -> String {
+        match resp { Response::Error { code, .. } => code, other => format!("{other:?}") }
+    }
+
+    #[test]
+    fn a_phone_gets_exactly_the_rights_chosen_with_the_one_time_code() {
+        use crate::phone::{Action, Rights};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let core = Core::new(DeviceStore::load(&path), Arc::new(Fake::default()), Box::new(|_| {}));
+        let full = Rights { sessions: true, approvals: true, screen: true, power: true, files: true };
+        let bad = Request::Connect { token: "guess".into(), name: "x".into(), rights: full };
+        assert_eq!(refused(core.handle("stranger", bad, 0)), "token");
+        assert_eq!(refused(core.handle("stranger", Request::Do { action: Action::Computer }, 0)), "unauthorized");
+
+        connect(&core, "phone", Rights { screen: false, ..full });
+        assert_eq!(DeviceStore::load(&path).rights("phone"), Rights { screen: false, ..full });
+        let screen = || Request::Do { action: Action::Screen { width: 100, after: None } };
+        assert_eq!(refused(core.handle("phone", screen(), 0)), "forbidden");
+        // The bridge of this test carries nothing out, so "action" means that it was asked.
+        assert_eq!(refused(core.handle("phone", Request::Do { action: Action::Clipboard }, 0)), "action");
+
+        // It can give rights up, and cannot take any for itself.
+        core.handle("phone", Request::KeepRights { rights: Rights { files: false, ..full } }, 0);
+        assert_eq!(core.store.lock().unwrap().rights("phone"), Rights { screen: false, files: false, ..full });
+        assert_eq!(refused(core.handle("phone", screen(), 0)), "forbidden");
+        assert!(core.set_rights("phone", full).unwrap());
+        assert_eq!(refused(core.handle("phone", screen(), 0)), "action");
+    }
+
+    #[test]
+    fn a_phone_paired_before_the_rights_keeps_what_it_had() {
+        let old: Device = serde_json::from_str(r#"{"name":"a","nodeId":"n","pairedAt":1,"lastSeen":1,"terminalAccess":true}"#).unwrap();
+        let rights = old.rights();
+        assert!(rights.sessions && rights.approvals);
+        assert!(!rights.screen && !rights.power && !rights.files);
+    }
+
     #[test]
     fn legacy_device_json_defaults_terminal_access_off() {
         let dir = tempfile::tempdir().unwrap();
@@ -2496,6 +2651,7 @@ mod tests {
             node: "abc".into(),
             relay: Some("https://relay.example.com/".into()),
             token: "t".into(),
+            name: Some("Studio Łukasza".into()),
         };
         let s = encode_payload(&p);
         assert!(s.starts_with("desk://pair/"));

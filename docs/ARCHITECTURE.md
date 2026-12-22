@@ -17,8 +17,8 @@ Backend to Rust.
 
 Aplikacja na telefon to Expo.
 Telefon łączy się z komputerem przez sieć.
-Telefon pokazuje sesje i prośby o zgodę.
-Telefon jest jeszcze prototypem.
+Telefon pokazuje sesje, czat, terminal i prośby o zgodę, a także steruje komputerem: ekran, mysz, klawiatura, pliki, schowek, blokada, uśpienie i budzenie.
+Każdy telefon ma pięć praw (sesje, zgody, ekran, zasilanie, pliki), które właściciel włącza przy parowaniu i zmienia w Desku.
 Jego transport `IrohTransport` to jeszcze stub.
 W `App.tsx` działa na razie `createMockTransport`.
 
@@ -796,17 +796,23 @@ Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymien
 
 ## 11. Telefon przez iroh i rozmowy głosowe
 
-Aplikacja mobilna używa już realnego transportu iroh na iOS; `apps/mobile/App.tsx` wywołuje `useDeskTransport()` i przełącza się z `MockTransport` na `IrohTransport` po sparowaniu.
+Aplikacja na telefon działa na iOS i Androidzie z jednego kodu; `apps/mobile/App.tsx` (powłoka: odczyty, nawigacja, arkusze) bierze połączenie z `useDeskTransport()`, a ekrany są w `apps/mobile/src/desk/`.
+
+- **`apps/desktop/src-tauri/src/phone.rs`** — Prawa telefonu (`Rights`: `sessions`, `approvals`, `screen`, `power`, `files`), lista poleceń (`Action`), ich limity i to, co wolno, gdy Desk jest zablokowany (`computer`, `power`).
+- **`apps/desktop/src-tauri/src/phone_host.rs`** — Wykonuje polecenia: lista sesji z ostatnim zdaniem, czat, nowa sesja, boty, limity, zasilanie, pliki znanych projektów, schowek, pliki z telefonu.
+- **`apps/desktop/src-tauri/src/screen/remote_hand.rs`** — Obraz ekranu, mysz i klawiatura. Trzymany przycisk puszcza się sam po 20 s ciszy telefonu.
+- Protokół: `connect` (parowanie z prawami; starszy Desk odpowiada `bad_request` i telefon używa `pair`), `do` (jedno polecenie), `keepRights` (telefon może sobie prawa tylko odebrać). Prawa daje właściciel w ustawieniach zdalnego dostępu (`remote_set_rights`).
+- Budzenie: telefon pamięta karty sieciowe komputera (`src/desk/memory.ts`) i wysyła pakiet Wake-on-LAN (`wake` w `desk-iroh`). Działa w tej samej sieci; iOS bez zgody Apple nie wysyła go na adres rozgłoszeniowy, tylko na adres komputera.
 
 - **`apps/mobile/native/desk-iroh`** (`src/lib.rs`, `desk_iroh.h`, `Cargo.toml`) — Biblioteka Rust (`staticlib`, `iroh 1.7.0`, ALPN `desk/1`, ramki `u32` big-endian + JSON, ponawia połączenie raz po zerwaniu).
   Eksportuje C ABI: `desk_iroh_generate_key`, `desk_iroh_public_id`, `desk_iroh_connect`, `desk_iroh_request`, `desk_iroh_close`, `desk_iroh_free_string`.
 - **`apps/mobile/modules/desk-iroh`** — Moduł Expo `DeskIroh` (`expo-module.config.json`, `src/index.ts`).
   `ios/DeskIrohModule.swift` wywołuje C ABI na kolejce w tle (`DispatchQueue`).
   `android/src/main/java/expo/modules/deskiroh/DeskIrohModule.kt` wywołuje tę samą bibliotekę przez JNI, a Gradle buduje ją przez NDK dla arm64-v8a i x86_64. Opis budowania: `docs/ANDROID.md`.
-- **`apps/mobile/src/irohTransport.ts`** — `IrohTransport` wysyła JSON `RemoteRequest` przez moduł natywny i mapuje błędy na `DeskRemoteError`; brakujące metadane pozostają puste, bez przejścia na atrapę.
-- **`apps/mobile/src/pairingPayload.ts`** — Parsuje kod QR `desk://pair/<base64url>` (`v: 1`, `node`, `relay`, `token`, opcjonalnie `addrs`).
+- **`apps/mobile/src/irohTransport.ts`** — `IrohTransport` wysyła JSON `RemoteRequest` przez moduł natywny i mapuje błędy na `DeskRemoteError`; po zerwaniu połączenia powtarza tylko polecenia, które niczego nie zmieniają.
+- **`apps/mobile/src/pairingPayload.ts`** — Parsuje kod QR `desk://pair/<base64url>` (`v: 1`, `node`, `relay`, `token`, opcjonalnie `name` i `addrs`).
 - **`apps/mobile/src/pairingStore.ts`** — Zapisuje klucz prywatny (`desk2.iroh.secretKey`) i hosta (`desk2.iroh.pairedHost`) przez `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`, Keychain / Keystore).
-- **`apps/mobile/src/useDeskTransport.ts`** — Wznawia zapisane parowanie (test przez `listSessions`), obsługuje linki `desk://pair/...` przez `Linking` i odmawia RPC przed sparowaniem, bez danych demonstracyjnych.
+- **`apps/mobile/src/useDeskTransport.ts`** — Wznawia zapisane parowanie bez czekania na komputer, przy linku `desk://pair/...` najpierw pyta o zgodę i prawa, i odmawia RPC przed sparowaniem, bez danych demonstracyjnych.
 
 Rozmowy głosowe z telefonu działają tekstowo nad `desk/1` (wymagają `terminal_access` na desktopie):
 

@@ -563,6 +563,64 @@ pub fn past(agent: &str, id: &str, text: &str, cut: bool) -> Vec<Past> {
     times.into_iter().zip(events).skip(from).map(|(at, event)| Past { at, event }).collect()
 }
 
+/// A live session read for a phone.
+pub(crate) struct Conversation {
+    pub agent: String,
+    pub title: String,
+    /// Changes whenever the transcript or the state of the session does.
+    pub rev: String,
+    pub found: bool,
+    pub cut: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// None: nothing new since `after`.
+    pub past: Option<Vec<Past>>,
+}
+
+/// The last `bytes` of the conversation in a session, from exactly its own transcript.
+pub(crate) fn conversation(tmux: &crate::tmux::Tmux, state_dir: &Path, slug: &str, after: Option<&str>, bytes: u64) -> Result<Conversation, String> {
+    let pane = tmux.chat_pane(slug, &crate::env::home())?;
+    let (title, _) = tmux.chat_screen(&pane)?;
+    let hook = read_hook_state(state_dir, slug);
+    let file = if pane.agent == "claude" {
+        hook.as_ref().filter(|h| h.ts >= pane.created as u64)
+            .and_then(|h| Some(files::Transcript { path: h.transcript.clone()?, id: h.session_id.clone()? }))
+    } else {
+        files::find(&pane, &files::Selector::for_pane(&pane, &title, hook.as_ref())).ok().flatten()
+    };
+    let mut open = file.as_ref().and_then(|t| std::fs::File::open(&t.path).ok());
+    let stamp = open.as_ref().and_then(|f| f.metadata().ok()).map(|m| {
+        let at = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+        format!("{}-{at}", m.len())
+    });
+    let rev = format!(
+        "{}/{}/{}/{title}",
+        file.as_ref().map_or("", |t| t.id.as_str()),
+        stamp.unwrap_or_default(),
+        hook.as_ref().map_or(String::new(), |h| format!("{}{}", h.ts, h.event)),
+    );
+    let mut talk = Conversation {
+        agent: pane.agent.clone(),
+        title,
+        found: open.is_some(),
+        cut: false,
+        model: hook.as_ref().and_then(|h| h.model.clone()),
+        effort: hook.as_ref().and_then(|h| h.effort.clone()),
+        past: None,
+        rev,
+    };
+    if after == Some(talk.rev.as_str()) {
+        return Ok(talk);
+    }
+    talk.past = Some(Vec::new());
+    if let (Some(t), Some(file)) = (&file, &mut open) {
+        let (text, cut) = crate::conversations::history::tail(file, bytes).map_err(|e| e.to_string())?;
+        talk.cut = cut;
+        talk.past = Some(past(&pane.agent, &t.id, &text, cut));
+    }
+    Ok(talk)
+}
+
 /// The time of a transcript line, from its own field and not one inside a tool's answer.
 fn line_time(line: &str) -> Option<i64> {
     #[derive(serde::Deserialize)]

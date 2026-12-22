@@ -1062,6 +1062,8 @@ export interface RemoteDevice {
   lastSeen: number;
   /** Defaults to false until explicitly enabled on desktop. */
   terminalAccess?: boolean;
+  /** Absent for a phone paired before these rights existed. */
+  rights?: PhoneRights | null;
   /** null while the device is not connected. */
   route: RemoteRouteInfo | null;
 }
@@ -1157,9 +1159,153 @@ export interface RemoteBotReply {
   ts: number;
 }
 
+/** What a paired phone may do; one switch each on the phone and on the computer (`phone.rs`). */
+export interface PhoneRights {
+  sessions: boolean;
+  approvals: boolean;
+  screen: boolean;
+  power: boolean;
+  files: boolean;
+}
+
+export type PhoneInput =
+  | { kind: "move"; dx: number; dy: number }
+  | { kind: "click"; right?: boolean; double?: boolean }
+  | { kind: "hold"; down: boolean }
+  | { kind: "scroll"; dx: number; dy: number }
+  | { kind: "type"; text: string }
+  | { kind: "keys"; combo: string };
+
+/** Everything a phone can ask for beyond the terminals and approvals. */
+export type PhoneAction =
+  | { kind: "computer" }
+  | { kind: "overview" }
+  | { kind: "chat"; slug: string; after?: string | null }
+  | { kind: "say"; slug: string; text: string; files?: string[] }
+  | { kind: "interrupt"; slug: string }
+  | { kind: "key"; slug: string; key: string }
+  | { kind: "closeSession"; slug: string }
+  | { kind: "choices" }
+  | { kind: "newSession"; project: string; agent: string; branch?: string | null; task?: string | null }
+  | { kind: "bots" }
+  | { kind: "runBot"; id: string }
+  | { kind: "usage" }
+  | { kind: "power"; act: "screenOn" | "lock" | "sleep" }
+  | { kind: "keepAwake"; on: boolean }
+  | { kind: "screen"; width: number; after?: string | null }
+  | { kind: "input"; events: PhoneInput[] }
+  | { kind: "clipboard" }
+  | { kind: "setClipboard"; text: string }
+  | { kind: "files"; path: string }
+  | { kind: "readFile"; path: string }
+  /** One piece of a file, base64. The first has `offset` 0; the answer names the file on the computer. */
+  | { kind: "upload"; id: string; name: string; offset: number; data: string };
+
+export interface PhoneComputer {
+  name: string;
+  os: "macos" | "windows" | "linux";
+  /** Desk itself is locked. */
+  locked: boolean;
+  battery: { percent: number; charging: boolean } | null;
+  celsius: number | null;
+  /** "Always available" is on. */
+  awake: boolean;
+  seesScreen: boolean;
+  controls: boolean;
+  /** Where a wake-up packet goes. */
+  network: { mac: string; ip: string; broadcast: string }[];
+  rights: PhoneRights;
+}
+
+export interface PhoneSession extends RemoteSession {
+  title: string;
+  /** The last thing that the agent wrote. */
+  said: string;
+}
+
+export type PhoneBlock = { kind: "text"; text: string } | { kind: "step"; name: string; detail: string };
+
+export interface PhoneTurn {
+  user: string;
+  /** Unix ms. */
+  started: number;
+  ended: number;
+  blocks: PhoneBlock[];
+  files: { path: string; added: number; removed: number; lines: string[] }[];
+}
+
+export type PhoneChat =
+  | { rev: string; same: true; state: RemoteSession["state"] }
+  | {
+      rev: string;
+      same?: undefined;
+      state: RemoteSession["state"];
+      agent: string;
+      title: string | null;
+      /** The agent already has a transcript. */
+      found: boolean;
+      /** Older messages stayed on the computer. */
+      cut: boolean;
+      model: string | null;
+      effort: string | null;
+      /** "ask" | "edits" | "auto" | "yolo": how Desk starts this agent. */
+      permission: string;
+      turns: PhoneTurn[];
+    };
+
+export interface PhoneChoices {
+  projects: { path: string; name: string; git: boolean; active: number }[];
+  agents: { id: string; name: string }[];
+}
+
+export interface PhoneBot {
+  id: string;
+  name: string;
+  avatar: string;
+  agent: string;
+  last: { status: "running" | "ok" | "failed" | "skipped"; started: number; ended: number | null; summary: string } | null;
+}
+
+export interface PhoneUsage {
+  agent: string;
+  account: string;
+  name: string | null;
+  windows: { label: string; usedPercent: number; resetsAt: number }[];
+}
+
+export interface PhoneScreen {
+  id: string;
+  /** Base64; null when the picture is the one that the phone already has. */
+  jpeg: string | null;
+  width: number;
+  height: number;
+  /** The display and the pointer on it, in points. */
+  screen: { w: number; h: number };
+  pointer: { x: number; y: number };
+}
+
+export interface PhoneFolder {
+  path: string;
+  cut: boolean;
+  entries: { name: string; folder: boolean; size: number }[];
+}
+
+export interface PhoneFile {
+  path: string;
+  size: number;
+  binary?: boolean;
+  cut?: boolean;
+  text: string;
+}
+
 /** Wire format of ALPN `desk/1`: u32 big-endian length + JSON, one request per stream. */
 export type RemoteRequest =
   | { type: "pair"; token: string; name: string }
+  /** `pair` with the rights left on in the phone. A Desk older than these rights answers `bad_request`. */
+  | { type: "connect"; token: string; name: string; rights: PhoneRights }
+  /** A phone can only give rights up. */
+  | { type: "keepRights"; rights: PhoneRights }
+  | { type: "do"; action: PhoneAction }
   | { type: "listSessions" }
   | { type: "deskInfo" }
   | { type: "readLines"; slug: string; lines: number }
@@ -1177,6 +1323,7 @@ export type RemoteRequest =
 
 export type RemoteResponse =
   | { type: "paired" }
+  | { type: "done"; data: unknown }
   | { type: "pushSubscription"; subscription: RemotePushSubscription | null }
   | { type: "sessions"; sessions: RemoteSession[] }
   | { type: "deskInfo"; info: RemoteDeskInfo }

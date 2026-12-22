@@ -97,6 +97,7 @@ const COMMANDS: &[&str] = &[
     "remote_devices",
     "remote_revoke",
     "remote_set_terminal_access",
+    "remote_set_rights",
     "remote_push_settings",
     "remote_set_push_settings",
     "remote_set_push_device",

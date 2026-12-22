@@ -8,7 +8,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { qrFor } from "./remoteModel";
 import { ServeHosts } from "./remoteServe";
-import { deliveryLabel, minuteInput, minuteValue, remoteNative, type PushEvent } from "./remoteNativeApi";
+import { deliveryLabel, minuteInput, minuteValue, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
 const EVENTS: [PushEvent, string][] = [
   ["approval", "Agent czeka na zgodę"],
@@ -16,6 +16,13 @@ const EVENTS: [PushEvent, string][] = [
   ["botReply", "Raport bota"],
   ["call", "Agent dzwoni"],
 ];
+const RIGHTS = [
+  ["sessions", "Sesje, czat i terminal"],
+  ["approvals", "Odpowiadanie na zgody"],
+  ["screen", "Ekran, mysz i klawiatura"],
+  ["power", "Budzenie, blokada i uśpienie"],
+  ["files", "Pliki i schowek"],
+] as const;
 const MAIL_CHANNEL = "mail";
 
 function formatCountdown(expiresAt: number, nowSec: number): { text: string; expired: boolean } {
@@ -288,17 +295,22 @@ export function NativeRemoteView() {
                           />
                           <span>{tr("Powiadomienia o zgodach")}</span>
                         </label>
-                        <label className="row" style={{ gap: 8 }}>
-                          <button
-                            type="button"
-                            className="switch"
-                            role="switch"
-                            aria-checked={!!d.terminalAccess}
-                            aria-label={`${d.name} · ${tr("Terminal na telefonie")}`}
-                            onClick={() => void run(() => remoteNative.terminal(d.nodeId, !d.terminalAccess))}
-                          />
-                          <span>{tr("Terminal na telefonie")}</span>
-                        </label>
+                        {RIGHTS.map(([right, label]) => {
+                          const rights = rightsOf(d);
+                          return (
+                            <label key={right} className="row" style={{ gap: 8 }}>
+                              <button
+                                type="button"
+                                className="switch"
+                                role="switch"
+                                aria-checked={rights[right]}
+                                aria-label={`${d.name} · ${tr(label)}`}
+                                onClick={() => void run(() => remoteNative.rights(d.nodeId, { ...rights, [right]: !rights[right] }))}
+                              />
+                              <span>{tr(label)}</span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
                   ))}

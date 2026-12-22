@@ -9,6 +9,7 @@
 //! simulator with `xcrun simctl openurl booted '<code>'`. Stop it by killing the process.
 
 use base64::Engine;
+use desk_lib::phone::Action;
 use desk_lib::remote::{
     Bridge, Core, DeviceStore, PendingCall, PendingCalls, PermissionRequest, Remote, RemoteSession,
     StartedCall, now,
@@ -26,6 +27,7 @@ struct DemoBridge {
     rings: PendingCalls,
     next: AtomicU32,
     late: Mutex<Option<String>>,
+    said: Mutex<Vec<String>>,
 }
 
 impl Bridge for DemoBridge {
@@ -61,6 +63,92 @@ impl Bridge for DemoBridge {
     }
     fn decline_pending_call(&self, id: &str) -> bool {
         self.rings.take(id, now()).is_some()
+    }
+
+    /// DEMO_SCREEN=<jpeg>: the picture of the computer's screen.
+    fn phone(&self, action: Action) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        let ms = now() * 1000;
+        Ok(match action {
+            Action::Computer => json!({
+                "name": "Mac Studio", "os": "macos", "locked": false, "battery": { "percent": 82, "charging": true }, "celsius": 54,
+                "awake": true, "seesScreen": true, "controls": true,
+                "network": [{ "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.5", "broadcast": "192.168.1.255" }],
+            }),
+            Action::Overview => {
+                let told = [
+                    ("Szybsze łączenie telefonu", "Sprawdzam, czemu pierwsze połączenie trwa 3 sekundy."),
+                    ("Testy koszyka", "Chcę uruchomić pnpm test."),
+                    ("Opis instalacji", "Gotowe. Dodałem rozdział o iPhonie."),
+                ];
+                let rows: Vec<_> = self.sessions().iter().zip(told).enumerate().map(|(i, (s, (title, said)))| {
+                    let mut row = serde_json::to_value(s).unwrap();
+                    row["title"] = json!(title);
+                    row["said"] = json!(said);
+                    row["lastActiveTs"] = json!(now() - 60 * (1 + 40 * i as u64));
+                    row
+                }).collect();
+                json!({ "sessions": rows })
+            }
+            Action::Chat { slug, after } => {
+                let said = self.said.lock().unwrap();
+                let rev = said.len().to_string();
+                let state = self.sessions().into_iter().find(|s| s.slug == slug).and_then(|s| s.state);
+                if after.as_deref() == Some(&rev) {
+                    return Ok(json!({ "rev": rev, "same": true, "state": state }));
+                }
+                let mut turns = vec![json!({
+                    "user": "Popraw pierwsze połączenie z telefonem. Trwa za długo.", "started": ms - 400_000, "ended": ms - 266_000,
+                    "blocks": [
+                        { "kind": "text", "text": "Zaczynam od **pomiaru**. Potem sprawdzę `remote.rs`." },
+                        { "kind": "step", "name": "Read", "detail": "src/remote.rs", "failed": false },
+                        { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "failed": false },
+                        { "kind": "text", "text": "## Przyczyna\n\nTelefon czekał na przekaźnik, zanim spróbował sieci lokalnej.\n\n- pierwsze połączenie: 3,1 s\n- po zmianie: 0,4 s\n\n```rust\nlet limit = Duration::from_millis(400);\n```\n\n| próba | przed | po |\n|---|---|---|\n| Wi-Fi | 3,1 s | 0,4 s |\n| LTE | 3,4 s | 1,2 s |" },
+                    ],
+                    "files": [{ "path": "/Users/dev/projects/desk_2.0/src/remote.rs", "added": 12, "removed": 4, "lines": ["-let limit = Duration::from_secs(3);", "+let limit = Duration::from_millis(400);"] }],
+                })];
+                turns.extend(said.iter().map(|text| json!({
+                    "user": text, "started": ms, "ended": ms, "files": [], "blocks": [{ "kind": "text", "text": format!("Robię: {text}") }],
+                })));
+                json!({
+                    "rev": rev, "state": state, "agent": "claude", "title": null, "found": true, "cut": false,
+                    "model": "claude-opus-5-6", "effort": "high", "permission": "auto", "turns": turns,
+                })
+            }
+            Action::Say { text, .. } => {
+                self.said.lock().unwrap().push(text);
+                json!({})
+            }
+            Action::Choices => json!({
+                "projects": [{ "path": "/Users/dev/projects/desk_2.0", "name": "desk_2.0", "git": true, "active": true }, { "path": "/Users/dev/projects/shop-api", "name": "shop-api", "git": true, "active": false }],
+                "agents": [{ "id": "claude", "name": "Claude Code" }, { "id": "codex", "name": "Codex" }, { "id": "shell", "name": "Terminal" }],
+            }),
+            Action::NewSession { .. } => json!({ "slug": "desk-iroh-1" }),
+            Action::Bots => json!({ "bots": [
+                { "id": "1", "name": "Poranny raport", "avatar": "bot-pet-owl", "agent": "claude", "last": { "status": "ok", "started": ms - 7_300_000, "ended": ms - 7_200_000, "summary": "3 nowe zamówienia, 1 zwrot. Magazyn bez braków." } },
+                { "id": "2", "name": "Pilnuje testów", "avatar": "bot-blob-blue", "agent": "codex", "last": null },
+            ] }),
+            Action::Usage => json!({ "accounts": [
+                { "agent": "claude", "account": "default", "name": null, "windows": [{ "label": "5h", "usedPercent": 42.0, "resetsAt": now() + 6000 }, { "label": "7d", "usedPercent": 81.0, "resetsAt": now() + 260_000 }] },
+            ] }),
+            Action::Screen { width, .. } => {
+                let jpeg = std::env::var("DEMO_SCREEN").ok().and_then(|p| std::fs::read(p).ok()).ok_or("DEMO_SCREEN is not set")?;
+                json!({
+                    "id": "demo", "jpeg": base64::engine::general_purpose::STANDARD.encode(jpeg), "width": width, "height": width * 10 / 16,
+                    "screen": { "w": 1728, "h": 1080 }, "pointer": { "x": 800, "y": 500 },
+                })
+            }
+            Action::Files { path } => json!({
+                "path": path, "cut": false, "entries": [{ "name": "src", "folder": true, "size": 0 }, { "name": "README.md", "folder": false, "size": 2048 }],
+            }),
+            Action::ReadFile { path } => json!({ "path": path, "size": 2048, "text": "# Desk\n\nPlik z komputera.", "cut": false }),
+            Action::Clipboard => json!({ "text": "tekst ze schowka komputera" }),
+            Action::Upload { name, .. } => json!({ "path": format!("/tmp/{name}") }),
+            other => {
+                eprintln!("{other:?}");
+                json!({})
+            }
+        })
     }
 
     fn sessions(&self) -> Vec<RemoteSession> {

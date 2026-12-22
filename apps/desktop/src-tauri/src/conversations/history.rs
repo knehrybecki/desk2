@@ -326,7 +326,7 @@ fn count_messages(path: &Path, from: u64, agent: &str) -> io::Result<(u64, u32)>
 }
 
 /// The last `bytes` of a file, from the first whole line. The flag tells that something came before.
-fn tail(file: &mut File, bytes: u64) -> io::Result<(String, bool)> {
+pub(crate) fn tail(file: &mut File, bytes: u64) -> io::Result<(String, bool)> {
     let size = file.metadata()?.len();
     let start = size.saturating_sub(bytes);
     file.seek(SeekFrom::Start(start))?;

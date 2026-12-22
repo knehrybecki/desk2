@@ -103,7 +103,7 @@ windows-future = "0.3"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
 sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "static", "tts"], optional = true }
-core-graphics = { version = "0.25", features = ["elcapitan"] }
+core-graphics = { version = "0.25", features = ["elcapitan", "highsierra"] }
 core-foundation = "0.10"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGEvent", "CGEventTypes", "CGImage", "CGWindow"] }
 objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"], optional = true }

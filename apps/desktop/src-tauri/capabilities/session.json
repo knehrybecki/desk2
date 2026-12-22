@@ -85,6 +85,7 @@
     "allow-remote-devices",
     "allow-remote-revoke",
     "allow-remote-set-terminal-access",
+    "allow-remote-set-rights",
     "allow-remote-push-settings",
     "allow-remote-set-push-settings",
     "allow-remote-set-push-device",

@@ -8,9 +8,9 @@ use objc2::{
     rc::{Allocated, Retained, autoreleasepool},
     runtime::{AnyClass, AnyObject},
 };
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImageCompressionFactor};
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use std::{
     ffi::CStr,
     sync::{OnceLock, mpsc},
@@ -72,6 +72,15 @@ fn shareable_content(kit: &Kit) -> Option<Retained<AnyObject>> {
 /// PNG of `area` (global points) of `display`, `size` pixels large, without
 /// the windows in `hidden`. None: not available here, use another way.
 pub(super) fn take(display: &Display, area: Rect, size: (u32, u32), hidden: &[u32]) -> Option<Vec<u8>> {
+    take_as(display, area, size, hidden, png)
+}
+
+/// The same as a JPEG with everything in it: small and quick enough to show the screen on a phone.
+pub(super) fn take_jpeg(display: &Display, area: Rect, size: (u32, u32)) -> Option<Vec<u8>> {
+    take_as(display, area, size, &[], jpeg)
+}
+
+fn take_as(display: &Display, area: Rect, size: (u32, u32), hidden: &[u32], encode: fn(&CGImage) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let kit = kit()?;
     autoreleasepool(|_| {
         let content = shareable_content(kit)?;
@@ -108,7 +117,7 @@ pub(super) fn take(display: &Display, area: Rect, size: (u32, u32), hidden: &[u3
         let (tx, rx) = mpsc::channel();
         let done = RcBlock::new(move |image: *mut CGImage, _error: *mut NSError| {
             // SAFETY: the handler gets a valid image or null, valid during the call.
-            let _ = tx.send(unsafe { image.as_ref() }.and_then(png));
+            let _ = tx.send(unsafe { image.as_ref() }.and_then(encode));
         });
         // SAFETY: selector and types as in SCScreenshotManager.h; the framework copies the block.
         let _: () = unsafe {
@@ -121,6 +130,17 @@ pub(super) fn take(display: &Display, area: Rect, size: (u32, u32), hidden: &[u3
         };
         rx.recv_timeout(WAIT).ok().flatten()
     })
+}
+
+fn jpeg(image: &CGImage) -> Option<Vec<u8>> {
+    let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), image);
+    let quality: Retained<AnyObject> = NSNumber::new_f64(0.55).into();
+    // SAFETY: the compression factor is a number, as AppKit wants it.
+    unsafe {
+        let properties = NSDictionary::from_slices(&[NSImageCompressionFactor], &[&*quality]);
+        bitmap.representationUsingType_properties(NSBitmapImageFileType::JPEG, &properties)
+    }
+    .map(|data| data.to_vec())
 }
 
 fn png(image: &CGImage) -> Option<Vec<u8>> {
