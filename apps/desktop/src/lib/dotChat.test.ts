@@ -36,10 +36,10 @@ describe("strony rozmowy z Dotem", () => {
     expect(withOlder(page(5, 6, "m5"), page(5, 6, "m5"), "m5")).toEqual({ ...page(5, 6), older: null });
   });
 
-  it("przyjmuje też samą listę ze starszej aplikacji", async () => {
-    invoke.mockResolvedValueOnce([msg(1)]);
+  it("pyta o stronę przed podaną wiadomością", async () => {
+    invoke.mockResolvedValueOnce(page(1, 1));
     expect(await readDotPage("d", "m9")).toEqual(page(1, 1));
-    expect(invoke).toHaveBeenCalledWith("chatgpt_dot_history", { dotId: "d", before: "m9", limit: 20 });
+    expect(invoke).toHaveBeenCalledWith("chatgpt_dot_history", { dotId: "d", before: "m9" });
   });
 
   it("czeka na odpowiedź tylko po świeżej wiadomości człowieka", () => {

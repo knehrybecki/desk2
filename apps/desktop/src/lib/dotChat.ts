@@ -34,11 +34,7 @@ const ANSWER_MS = 3 * 60_000;
 export const dotHistoryKey = (dotId: string | null) => ["chatgpt-dot-history", dotId];
 export const dotOutgoingKey = (dotId: string | null) => ["chatgpt-dot-outgoing", dotId];
 
-export async function readDotPage(dotId: string | null, before?: string): Promise<DotPage> {
-  // An app built before the pages existed takes `limit` and returns the bare list.
-  const page = await invoke<DotPage | DotMessage[]>("chatgpt_dot_history", { dotId, before, limit: 20 });
-  return Array.isArray(page) ? { messages: page, older: null } : page;
-}
+export const readDotPage = (dotId: string | null, before?: string) => invoke<DotPage>("chatgpt_dot_history", { dotId, before });
 
 /** The newest page over what is already here. Older messages stay as long as the page still touches them. */
 export function withNewest(known: DotPage | undefined, page: DotPage): DotPage {
