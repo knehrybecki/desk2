@@ -336,12 +336,32 @@ fn without_items_a_round_is_empty_when_nothing_was_committed() {
     assert_eq!(s.run.state, RunState::Done);
 }
 
+/// Seen with real agents: the work is done and the list of cases comes along, empty.
 #[test]
-fn a_session_that_says_nothing_new_makes_the_round_empty_despite_commits() {
+fn an_empty_list_next_to_work_does_not_skip_the_next_session() {
     let mut s = Sim::new(two_devs());
     s.found("a", &[]);
-    s.found("a", &[]);
-    assert_eq!((s.run.state, s.commits.len()), (RunState::Done, 2));
+    assert_eq!(s.working(), ["b"]);
+    s.found("b", &[]);
+    assert_eq!((s.run.round, s.run.empty_rounds, s.commits.len()), (2, 0, 1));
+    // Nobody changed anything: that is what an empty round is.
+    s.nothing_changed = true;
+    for _ in 0..2 {
+        s.found("a", &[]);
+        s.found("b", &[]);
+    }
+    assert_eq!((s.run.state, s.commits.len()), (RunState::Done, 1));
+}
+
+#[test]
+fn an_empty_list_from_a_checker_is_a_check_like_any_other() {
+    let mut v = two_devs();
+    v["roles"][1]["access"] = json!("czyta");
+    let mut s = Sim::new(v);
+    s.report("a", "ok");
+    s.found("b", &[]);
+    assert_eq!((s.run.round, s.run.empty_rounds, s.commits.len()), (2, 0, 1));
+    assert!(!s.run.bus.iter().any(|m| m.text.contains("nic nowego")));
 }
 
 #[test]

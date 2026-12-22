@@ -40,7 +40,7 @@ pub fn definitions() -> Vec<Value> {
                 "summary": { "type": "string", "description": "What was done and what the next session must know." },
                 "items": {
                     "type": "array",
-                    "description": "Cases found or planned; each goes on by itself. Empty: nothing new.",
+                    "description": "Only when looking for or planning cases for others; each goes on by itself. Empty: nothing new. Otherwise leave it out.",
                     "items": {
                         "type": "object",
                         "properties": { "title": { "type": "string" }, "detail": { "type": "string" } },

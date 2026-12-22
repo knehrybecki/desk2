@@ -57,8 +57,8 @@ fn hand_in(run: &Run, role: &Role, splits: bool) -> String {
     ));
     if splits {
         out.push_str(tr!(
-            "- items: jeśli znajdujesz lub rozpisujesz kilka spraw, lista {title, detail}; każda pójdzie dalej osobno. Pusta lista znaczy: nic nowego.\n",
-            "- items: if you find or plan several things, a list of {title, detail}; each goes on by itself. An empty list means: nothing new.\n"
+            "- items: tylko gdy szukasz albo rozpisujesz sprawy dla innych: lista {title, detail}, każda pójdzie dalej osobno, a pusta znaczy: nic nowego. W innym razie pomiń to pole.\n",
+            "- items: only if you look for or plan cases for others: a list of {title, detail}, each goes on by itself, and an empty one means: nothing new. Otherwise leave this field out.\n"
         ));
     }
     out.push_str(tr!(

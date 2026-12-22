@@ -1137,7 +1137,13 @@ impl Run {
         let hand = |items: Vec<ReportItem>| Handover { role: id.into(), result: report.result.clone(), text: report.summary.clone(), items };
         let given = report.items.clone().unwrap_or_default();
 
-        if item.is_none() && report.items.is_some() {
+        // Agents add an empty list also next to work they have done. It says "nothing new"
+        // only where nobody who changes files has had the case.
+        let worked = || {
+            let writes = |r: &String| self.def.role(r).is_some_and(|r| r.access == Access::Zmienia);
+            self.jobs.iter().any(|j| j.id == case && j.visited.iter().any(writes))
+        };
+        if item.is_none() && report.items.is_some() && (!given.is_empty() || !worked()) {
             let new = self.take_items(id, given, now);
             if new.is_empty() {
                 self.nothing_new = true;
