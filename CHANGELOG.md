@@ -3,11 +3,13 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.2] - 2026-12-22
+## [2.0.3] - 2026-12-22
 
-On computers version 2.0.1 was not published; its changes are in this one. The phone app stays at 2.0.1.
+On computers versions 2.0.1 and 2.0.2 were not published; their changes are in this one. The phone app stays at 2.0.1.
 
 ### Added
+- Typing mistakes are corrected while you write, in the chat and with bots. Cmd+Z right after a correction takes it back, and Desk remembers the word. It can be turned off in Settings.
+- The Claude model of a live conversation can be chosen in Settings. It is Opus unless you pick another one.
 - Claude speaks with its own voice in a live conversation, in a chat, on the Voice screen, in Desk bar, after "Hej Desk" and when you answer its call on the Mac.
 - An agent or a bot that calls introduces itself and says what it is calling about. You can give it more work, and it calls back with the result.
 - Phone: sessions by project, conversations, chat with bots, the team channel, Dot and making new bots.
@@ -23,7 +25,8 @@ On computers version 2.0.1 was not published; its changes are in this one. The p
 
 ### Fixed
 - Stopping an agent no longer shows a technical message as an error.
-- Hand and face recognition accept the camera models again.
+- The camera no longer turns off right after it starts: hand and face recognition refused their own model files in the built app.
+- When a hook of Claude Code refuses a question in a live conversation, Desk says why instead of leaving only the voice.
 - Phone: zooming while controlling the computer, and the picture no longer flickers.
 - A status line of Claude is no longer read aloud as an answer.
 - Bot pictures have no background or frame.
