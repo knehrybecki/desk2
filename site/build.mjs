@@ -25,6 +25,24 @@ const action = (system, t) =>
   : testflight ? `<a href="${testflight}">${t.join}</a>`
   : `<span class="soon">${t.joinSoon}</span>`;
 
+/** The quick tour of the film: what the window shows (one per caption), and what the camera and the phone beside it show. */
+const desktop = (t) => `<i class="w a"></i><i class="w b"></i><i class="w c"></i><b class="ok">${t.approve}</b>`;
+const windows = (t) => [
+  `<div class="view desktop">${desktop(t)}</div>`,
+  `<div class="view agent"><b>Claude Code</b><span class="state"><span class="before">${t.waits}</span><span class="after done">${t.works}</span></span></div>`,
+  `<div class="view limits"><p><b>Claude Code</b><span class="amber">${t.limit}</span><i class="meter"><i class="full"></i></i></p><p><b>Codex</b><span class="done">${t.takes}</span><i class="meter"><i class="part"></i></i></p></div>`,
+  `<div class="view team">${t.team.map(([name, says], i) => `<p class="m${i + 1}"><i class="dot"></i><b>${name}</b><span>${says}</span></p>`).join("")}</div>`,
+  `<div class="view web"><p class="says">${t.chat}</p><div class="site"><i class="address"></i><i class="photo"></i><i class="l1"></i><i class="l2"></i><b class="ok">${t.order}</b></div></div>`,
+  `<div class="view typo"><p>${t.typo[0]} <span class="word"><s>${t.typo[1]}</s><b>${t.typo[2]}</b></span> ${t.typo[3]}</p></div>`,
+  `<div class="view tools">${t.tools.map(([name, state]) => `<p><b>${name}</b><span class="done">${state}</span></p>`).join("")}</div>`,
+  `<div class="view bar"><p>${t.bar}</p></div>`,
+].join("\n      ");
+/** "pointer" of Lucide (lucide.dev, ISC licence). */
+const HAND = "M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15";
+const beside = (t) => `<div class="view camera"><svg viewBox="0 0 24 24"><path d="${HAND}"/></svg></div>
+      <div class="view pad"><div class="mini">${desktop(t)}</div><i class="finger"></i></div>
+      <div class="view ask-me"><p>${t.question}</p><b class="yes">${t.yes}</b><b>${t.no}</b></div>`;
+
 const page = (lang, t) => `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -59,8 +77,13 @@ const page = (lang, t) => `<!doctype html>
     <p class="clock">23:00</p>
     <i class="wire w1"></i><i class="wire w2"></i>
     ${t.steps.map(([agent, doing, done], i) => `<div class="step s${i + 1}"><b>${agent}</b><span class="doing">${doing}</span><span class="done">${done}</span></div>`).join("\n    ")}
-    <div class="slab"><img src="/assets/workflow-${lang}.webp" alt=""><i class="white"></i></div>
-    <div class="steel"><i class="metal"></i><div class="talk"><p class="who"><b>${t.callName}</b><span>${t.callState}</span></p><div class="voice">${"<i></i>".repeat(5)}</div><p class="says">${t.call}</p><p class="says you">${t.you}</p></div></div>
+    ${t.tour.captions.map((c) => `<p class="cap">${c}</p>`).join("")}
+    <div class="slab"><img src="/assets/workflow-${lang}.webp" alt="">
+      ${windows(t.tour)}
+      <i class="white"></i></div>
+    <div class="steel">
+      ${beside(t.tour)}
+      <i class="metal"></i><div class="talk"><p class="who"><b>${t.callName}</b><span>${t.callState}</span></p><div class="voice">${"<i></i>".repeat(5)}</div><p class="says">${t.call}</p><p class="says you">${t.you}</p></div></div>
     <div class="petal"><i class="eye"></i></div>
   </div>
   <div class="end">
