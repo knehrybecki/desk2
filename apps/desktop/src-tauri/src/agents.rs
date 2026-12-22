@@ -226,6 +226,15 @@ pub fn with_permission(id: &str, command: &str, setting: &str) -> (String, Vec<(
     (command, env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
 }
 
+/// The command with more arguments, each quoted for the shell of the terminal.
+pub(crate) fn with_arguments(mut command: String, extra: &[String]) -> String {
+    for arg in extra {
+        command.push(' ');
+        command.push_str(&if cfg!(windows) { ps_quote(arg) } else { crate::tmux::shell_quote(arg) });
+    }
+    command
+}
+
 fn is_installed(id: &str, command: &str) -> bool {
     if id == "claude" {
         return resolve_claude(crate::env::claude_bin(), which).is_some();
@@ -789,6 +798,9 @@ printf 'started\n'
         assert_eq!(with_permission("claude", "claude", "ask").0, "claude --permission-mode default");
         assert_eq!(with_permission("claude", "claude --permission-mode default", "ask").0, "claude --permission-mode default");
         assert_eq!(with_permission("codex", "codex", "auto").0, "codex --approve-for-me");
+        let task = task_args("codex", "run it with -y and --sandbox").unwrap();
+        let started = with_arguments(with_permission("codex", "codex", "auto").0, &task);
+        assert!(started.starts_with("codex --approve-for-me '") && started.contains("-y and --sandbox"), "{started}");
         assert_eq!(with_permission("claude", "claude", "").0, "claude");
         // Unknown agent or unknown setting: nothing added.
         assert_eq!(with_permission("mine", "mine --x", "yolo"), ("mine --x".to_string(), vec![]));

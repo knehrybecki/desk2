@@ -285,6 +285,38 @@ fn message_text(entry: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Until when the prompt cache of this conversation lives, Unix ms. Every answer renews it; for how long, only the
+/// newest write to it tells.
+pub(crate) fn cache_expires_ms(transcript: &Path) -> Option<u64> {
+    let mut file = File::open(transcript).ok()?;
+    let start = file.metadata().ok()?.len().saturating_sub(TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    let tail = String::from_utf8_lossy(&tail);
+    let mut used = None;
+    for line in tail.lines().skip(usize::from(start > 0)).collect::<Vec<_>>().into_iter().rev().filter(|l| l.contains("cache_creation")) {
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if entry["type"] != "assistant" || entry["isSidechain"] == true {
+            continue;
+        }
+        let usage = &entry["message"]["usage"];
+        let tokens = |v: &serde_json::Value| v.as_u64().unwrap_or(0) > 0;
+        let written = &usage["cache_creation"];
+        let (hour, minutes) = (tokens(&written["ephemeral_1h_input_tokens"]), tokens(&written["ephemeral_5m_input_tokens"]));
+        if !hour && !minutes && !tokens(&usage["cache_read_input_tokens"]) {
+            continue;
+        }
+        if used.is_none() {
+            used = Some(chrono::DateTime::parse_from_rfc3339(entry["timestamp"].as_str()?).ok()?.timestamp_millis());
+        }
+        if hour || minutes {
+            return u64::try_from(used? + if hour { 3_600_000 } else { 300_000 }).ok();
+        }
+    }
+    None
+}
+
 /// What the conversation in this transcript is called, if it has a title yet.
 pub(crate) fn title_of(transcript: &Path) -> Option<String> {
     title(&mut File::open(transcript).ok()?)
@@ -599,6 +631,30 @@ mod tests {
             assert_eq!(prepare_transfer(&from, &to, &cwd, None).unwrap(), None);
             assert!(!to.join("projects").exists());
         }
+    }
+
+    #[test]
+    fn the_life_of_the_prompt_cache_comes_from_its_newest_write() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("t.jsonl");
+        let row = |second: u32, hour: u64, minutes: u64, read: u64| json!({"type":"assistant","timestamp":format!("2026-12-22T20:00:{second:02}.000Z"),
+            "message":{"usage":{"cache_read_input_tokens":read,"cache_creation":{"ephemeral_1h_input_tokens":hour,"ephemeral_5m_input_tokens":minutes}}}});
+        let at = |second: i64| chrono::DateTime::parse_from_rfc3339("2026-12-22T20:00:00Z").unwrap().timestamp_millis() + second * 1000;
+        let expires = |rows: &[serde_json::Value]| {
+            fs::write(&path, rows.iter().map(|r| format!("{r}\n")).collect::<String>()).unwrap();
+            cache_expires_ms(&path).map(|ms| ms as i64)
+        };
+        assert_eq!(expires(&[row(1, 9, 0, 0)]), Some(at(1) + 3_600_000));
+        assert_eq!(expires(&[row(1, 9, 0, 0), row(2, 0, 9, 5)]), Some(at(2) + 300_000));
+        // An answer that only read it renews it.
+        assert_eq!(expires(&[row(1, 9, 0, 0), row(7, 0, 0, 5)]), Some(at(7) + 3_600_000));
+        // Not known, and a sub-agent has a cache of its own.
+        assert_eq!(expires(&[row(1, 0, 0, 5)]), None);
+        assert_eq!(expires(&[json!({"type":"assistant","timestamp":"2026-12-22T20:00:01Z","message":{"usage":{"cache_creation_input_tokens":5}}})]), None);
+        let mut side = row(3, 0, 9, 0);
+        side["isSidechain"] = json!(true);
+        assert_eq!(expires(&[row(1, 9, 0, 0), side]), Some(at(1) + 3_600_000));
+        assert_eq!(cache_expires_ms(&tmp.path().join("none")), None);
     }
 
     #[test]

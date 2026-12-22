@@ -977,11 +977,7 @@ fn open_session_selected(
         agents::command_for(&agent, &saved_layout.agents)
             .ok_or_else(|| format!("unknown agent: {agent}"))?
     };
-    let mut command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
-    for arg in extra {
-        command.push(' ');
-        command.push_str(&if cfg!(windows) { agents::ps_quote(arg) } else { tmux::shell_quote(arg) });
-    }
+    let command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
     if owners.chats.contains_key(&slug) || app.sessions.has(&slug) {
         return Err(format!(
             "tmux session {slug} already belongs to another folder"
@@ -1002,21 +998,24 @@ fn open_session_selected(
     // A slug is used again: what ran under it before had a parent, this one does not.
     if !restore {
         tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
+        tiles::forget_children(&app.hooks.state_dir, &slug)?;
     }
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
-        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
+        start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     Ok(slug)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_terminal(
     handle: &AppHandle,
     app: &App,
     info: &tmux::SessionInfo,
     mut command: String,
+    extra: &[String],
     acct_env: &[(String, String)],
     nesting_depth: u32,
     perm_default: &str,
@@ -1039,7 +1038,8 @@ fn start_terminal(
     }
     // Desk's default permission mode (Options), as each agent's own flags and environment (agent catalog).
     let (with_flags, permission_env) = agents::with_permission(agent, &command, perm_default);
-    command = with_flags;
+    // After the permissions: a word of a task must not pass for a permission flag that the owner wrote.
+    command = agents::with_arguments(with_flags, extra);
     let env = [
         ("DESK_SLUG", slug.clone()),
         ("DESK_STATE_DIR", app.hooks.state_dir.display().to_string()),
@@ -1124,7 +1124,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent), lock::Permit::Unlocked)
+            start_terminal(&handle, &app, info, command.into(), &[], &env, 0, saved_layout.perm_for(&info.agent), lock::Permit::Unlocked)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;

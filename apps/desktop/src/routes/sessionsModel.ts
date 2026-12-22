@@ -110,14 +110,14 @@ export function tabStatus(hook: SessionState | undefined, program: ProgramStatus
 
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-const CLAUDE_CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_SHOWN_MS = 10 * 60 * 1000;
 
-/** 5-minute Claude prompt cache countdown (`M:SS`) while Claude is idle/waiting, or "" when disabled/expired. */
-export function claudeCacheCountdown(enabled: boolean | undefined, agent: string, status: TabStatus, lastTs: number | undefined, now: number): string {
+/** The last 10 minutes of Claude's prompt cache (`M:SS`) while Claude is idle/waiting, or "". */
+export function claudeCacheCountdown(enabled: boolean | undefined, agent: string, status: TabStatus, expiresMs: number | null | undefined, now: number): string {
   if (!enabled || agent !== "claude" || (status !== "idle" && status !== "waiting")) return "";
-  if (!lastTs || lastTs <= 0) return "";
-  const leftMs = CLAUDE_CACHE_TTL_MS - (now - lastTs);
-  if (leftMs <= 0 || leftMs > CLAUDE_CACHE_TTL_MS) return "";
+  if (!expiresMs) return "";
+  const leftMs = expiresMs - now;
+  if (leftMs <= 0 || leftMs > CACHE_SHOWN_MS) return "";
   const totalSec = Math.ceil(leftMs / 1000);
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
@@ -247,7 +247,7 @@ export function buildSesModel(input: SesInput): SesModel {
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
       title, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
-      cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.ts, i.now),
+      cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),

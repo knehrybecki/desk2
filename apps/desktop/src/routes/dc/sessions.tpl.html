@@ -53,9 +53,9 @@
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 </div>
 <sc-for list="{{entry.helpers}}" as="helper" hint-placeholder-count="0">
-<div class="se-helper row" data-depth="{{entry.helperDepth}}" data-status="{{helper.status}}" title="{{helper.task}}">
+<button type="button" class="se-helper row" data-depth="{{entry.helperDepth}}" data-status="{{helper.status}}" title="{{helper.task}}" aria-haspopup="dialog" onClick="{{helper.open}}">
 <span class="se-branch" aria-hidden="true">↳</span><span class="cut">{{helper.name}}</span><span class="muted cut grow">{{helper.task}}</span><span class="se-meta mono">{{helper.stateText}}</span>
-</div>
+</button>
 </sc-for>
 </sc-for>
 </sc-if>

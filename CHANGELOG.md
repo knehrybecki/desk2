@@ -7,13 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Manager mode: the lead session gives work to other agents in sessions of their own, and the list of sessions shows them under it. When they are done, the lead merges their work and closes them. Desk refuses to close one whose changes are not committed or merged.
+- A click on a sub-agent in the list of sessions shows its work.
 - "During work" in the message queue: the agent gets the message while it works. It appears in the conversation where the agent read it.
 
 ### Changed
-- A message written while the agent works goes to it at once. Claude reads it at its next step, other agents when they finish. "When done" and "For later" are still there.
+- A message written while the agent works goes to it at once. Claude reads it at its next step, other agents when they finish. The other choices stay until the agent has read it: choosing one takes the message back first.
 - Stop takes back a message that the agent has not read yet; it waits in the queue.
 
 ### Fixed
+- The prompt cache timer of a Claude session knows whether the cache lives 5 minutes or an hour, and appears only for the last 10 minutes.
 - "Auto" in the choice of a model can be turned off again.
 
 ## [2.0.5] - 2026-12-22

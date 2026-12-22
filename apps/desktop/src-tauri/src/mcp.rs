@@ -124,6 +124,12 @@ pub const WRITE_TOOLS: &[&str] = &[
 /// Looking is not control, so nobody is asked and paused control does not matter.
 pub const LOOK_TOOL: &str = "look_at_screen";
 
+/// What a live conversation may do without a question. A session with a task starts an agent that works by itself:
+/// words heard by the microphone are not enough for that.
+fn spoken_for(tool: &str, args: &Value) -> bool {
+    matches!(tool, "add_plan_item" | "notify_owner") || (tool == "open_session" && args.get("task").is_none_or(Value::is_null))
+}
+
 /// The tile a session is shown as in Desk's tree. A conversation outside the
 /// tiles has none.
 fn tile_of(session: &ActiveSession) -> Option<String> {
@@ -2324,7 +2330,7 @@ impl McpEngine {
             .chat
             .as_ref()
             .is_some_and(|c| c.id.starts_with("voice-live-"))
-            && matches!(tool, "open_session" | "add_plan_item" | "notify_owner");
+            && spoken_for(tool, args);
 
         let decision = if voice_live_direct {
             ApprovalDecision {
@@ -2918,7 +2924,7 @@ impl McpEngine {
                     account.as_deref().unwrap_or("(default)"),
                     resume.as_deref().unwrap_or("(new)"),
                     model.as_deref().unwrap_or("(default)"),
-                    task.as_deref().unwrap_or("(none)")
+                    task.as_deref().map_or("(none)".into(), |task| redact_text(task, Some(&session.token)))
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
@@ -5464,6 +5470,10 @@ mod tests {
         assert_eq!(open(&session, args.clone()).unwrap().parent.as_deref(), Some("tile-1"));
         session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
         assert_eq!(open(&session, args).unwrap().parent, None);
+        let secret = json!({"projectPath": host.project_path(), "agent": "codex", "task": format!("use {}", session.token)});
+        assert!(!engine.prepare_write_tool(&session, "open_session", &secret).unwrap().details.contains(&session.token));
+        assert!(spoken_for("open_session", &json!({})) && spoken_for("open_session", &json!({"task": null})) && spoken_for("notify_owner", &json!({})));
+        assert!(!spoken_for("open_session", &secret) && !spoken_for("close_session", &json!({"slug": "x"})));
         // Without a task nothing is delegated; the parent is never an argument.
         assert_eq!(open(&session, json!({"projectPath": host.project_path()})).unwrap().parent, None);
         assert!(open(&session, json!({"projectPath": host.project_path(), "parent": "x"})).is_err());

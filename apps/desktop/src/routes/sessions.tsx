@@ -37,6 +37,7 @@ import { TerminalTile } from "@/components/TerminalTile";
 import { disposeAllLiveTerminals, retainLiveTerminals, setLiveTerminalsDocumentVisible } from "@/lib/liveTerminal";
 import {ChatLauncher,type LaunchChoice} from "@/components/chat/ChatLauncher";
 import { ChatPane } from "@/components/chat/ChatPane";
+import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
 import { sessionOverrides } from "@/lib/sessionOverrides";
@@ -95,6 +96,7 @@ export function SessionsView() {
   const historyOpen = !!useHistory();
   const [now, setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
+  const [helper, setHelper] = useState<{ slug: string; id: string } | null>(null);
   const [dialog, setDialog] = useState<"remove" | "edit" | "group" | null>(null);
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
   const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
@@ -606,6 +608,7 @@ export function SessionsView() {
             setNewProjectOpen(true);
           },
           openRun: () => setRunOpen(true),
+          openHelper: (slug: string, id: string) => setHelper({ slug, id }),
           openHistory: () => openHistory(pathOf(activeSlug ?? "") ?? ""),
           changesOpen,
           toggleChanges: activeSlug && chatHosts[activeSlug] && activeThread ? () => toggleChanges(activeChat) : undefined,
@@ -646,6 +649,15 @@ export function SessionsView() {
           s.slug,
         );
       })}
+      {helper && (
+        <HelperDialog
+          chatId={tileChatId(helper.slug)}
+          turns={store.get(tileChatId(helper.slug))?.chat.turns ?? []}
+          root={pathOf(helper.slug) ?? ""}
+          helperId={helper.id}
+          onClose={() => setHelper(null)}
+        />
+      )}
       <SessionContextMenu
         menu={menu}
         layout={layout}

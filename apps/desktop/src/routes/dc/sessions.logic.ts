@@ -1198,6 +1198,7 @@ export class Component extends DCLogic {
                 const helpers = (en.helpers || []).map((h) => ({
                   name: h.name,
                   task: h.task,
+                  open: () => this.props.openHelper?.(en.slug, h.id),
                   status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
                   stateText: h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony',
                 }));

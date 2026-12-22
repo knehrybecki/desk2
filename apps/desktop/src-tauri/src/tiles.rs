@@ -115,9 +115,13 @@ fn marker(state: &Path, slug: &str) -> Option<std::path::PathBuf> {
 /// own folder the files are the parent's already.
 pub(crate) fn work_taken_over(child: &Path, parent: &Path) -> Result<(), String> {
     use crate::orchestrator::git;
-    let same = child.canonicalize().ok().is_some_and(|c| parent.canonicalize().ok() == Some(c));
-    if same || git(child, &["rev-parse", "--git-dir"]).is_err() {
+    let real = child.canonicalize().map_err(|e| e.to_string())?;
+    if parent.canonicalize().is_ok_and(|parent| parent == real) {
         return Ok(());
+    }
+    if let Err(e) = git(child, &["rev-parse", "--git-dir"]) {
+        // Only a folder that really has no repository has nothing to check.
+        return if real.ancestors().any(|dir| dir.join(".git").exists()) { Err(e) } else { Ok(()) };
     }
     if !git(child, &["status", "--porcelain"])?.trim().is_empty() {
         return Err("the session has uncommitted changes: commit them there and merge its branch first".into());
@@ -144,6 +148,17 @@ pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) ->
         None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
     };
     done.map_err(|e| e.to_string())
+}
+
+/// A new session under a used slug did not open what the old one did, so it may not close it either.
+pub(crate) fn forget_children(state: &Path, parent: &str) -> Result<(), String> {
+    for entry in std::fs::read_dir(state).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "parent") && std::fs::read_to_string(&path).is_ok_and(|p| p == parent) {
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn remember(state: &Path, slug: &str, id: Option<&str>) -> Result<(), String> {
@@ -296,5 +311,22 @@ mod tests {
         assert!(work_taken_over(&kid, &lead).unwrap_err().contains("not merged"));
         git(&lead, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "m", "kid"]).unwrap();
         assert!(work_taken_over(&kid, &lead).is_ok());
+        // A folder without a repository has nothing to lose; a broken one is not known to.
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert!(work_taken_over(&plain, &lead).is_ok());
+        std::fs::write(plain.join(".git"), "gitdir: /nowhere").unwrap();
+        assert!(work_taken_over(&plain, &lead).is_err());
+        assert!(work_taken_over(&tmp.path().join("gone"), &lead).is_err());
+    }
+
+    #[test]
+    fn a_new_session_does_not_inherit_the_children_of_its_slug() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (kid, lead) in [("a", "lead"), ("b", "other")] {
+            remember_parent(tmp.path(), kid, Some(lead)).unwrap();
+        }
+        forget_children(tmp.path(), "lead").unwrap();
+        assert_eq!((parent_of(tmp.path(), "a"), parent_of(tmp.path(), "b").as_deref()), (None, Some("other")));
     }
 }

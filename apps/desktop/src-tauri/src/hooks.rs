@@ -479,6 +479,8 @@ pub struct SessionState {
     pub message: Option<String>,
     /// The Claude Code conversation in the tile (⌘S shows it as open).
     pub session_id: Option<String>,
+    /// Until when Claude keeps the conversation in its prompt cache, Unix ms. `None`: not known.
+    pub cache_expires_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -623,12 +625,19 @@ pub fn parse_state(slug: &str, text: &str) -> Option<SessionState> {
         ts: r.ts,
         message: field("message"),
         session_id: field("session_id"),
+        cache_expires_ms: None,
     })
 }
 
 pub fn read_state(path: &Path) -> Option<SessionState> {
     let slug = state_slug(path)?;
-    parse_state(&slug, &std::fs::read_to_string(path).ok()?)
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut state = parse_state(&slug, &text)?;
+    if matches!(state.state, State::Idle | State::Waiting) {
+        let record: Record = serde_json::from_str(text.trim()).ok()?;
+        state.cache_expires_ms = record.payload["transcript_path"].as_str().and_then(|p| crate::conversations::cache_expires_ms(Path::new(p)));
+    }
+    Some(state)
 }
 
 /// The Claude conversation session `slug` had last, while Claude still keeps

@@ -219,6 +219,8 @@ export interface SessionState {
   ts: number;
   message: string | null;
   sessionId: string | null;
+  /** Until when Claude keeps the conversation in its prompt cache, Unix ms; null when it is not known. */
+  cacheExpiresMs?: number | null;
 }
 
 export interface Conversation {

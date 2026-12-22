@@ -1382,6 +1382,7 @@ mod tests {
             ts: 1,
             message: None,
             session_id: None,
+            cache_expires_ms: None,
         };
         g.observe_event(IncomingEvent::SessionState(event)).unwrap();
         assert_eq!(model.calls.load(Ordering::Relaxed), 0);
@@ -1400,6 +1401,7 @@ mod tests {
             ts: 1000,
             message: Some("Run migration?".into()),
             session_id: None,
+            cache_expires_ms: None,
         };
         g.process_event(IncomingEvent::SessionState(waiting.clone()))
             .unwrap();

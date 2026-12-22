@@ -68,7 +68,7 @@ describe("sessions model", () => {
     const before = (minutes: number) => now / 1000 - minutes * 60;
     const m = buildSesModel({
       projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm")], hidden: [], branches: new Map(), now,
-      states: [state("a", "working", before(5)), state("b", "idle", before(2))], layout: { ...layout, promptCacheTimer: true },
+      states: [state("a", "working", before(5)), { ...state("b", "idle", before(2)), cacheExpiresMs: now + 180_000 }], layout: { ...layout, promptCacheTimer: true },
     });
     expect(m.sessions.map((s) => [s.elapsed, s.age, s.cacheCountdown])).toEqual([[300, "5 min", ""], [0, "2 min", "3:00"]]);
   });
@@ -354,11 +354,12 @@ describe("tab status", () => {
   });
   it("computes the 5-minute Claude prompt cache countdown only when enabled and idle", () => {
     const now = 1_000_000;
-    expect(claudeCacheCountdown(false, "claude", "idle", now - 30_000, now)).toBe("");
-    expect(claudeCacheCountdown(true, "codex", "idle", now - 30_000, now)).toBe("");
-    expect(claudeCacheCountdown(true, "claude", "working", now - 30_000, now)).toBe("");
-    expect(claudeCacheCountdown(true, "claude", "idle", now - 30_000, now)).toBe("4:30");
-    expect(claudeCacheCountdown(true, "claude", "idle", now - 301_000, now)).toBe("");
+    const left = (ms: number | null | undefined, on = true, agent = "claude", is: "idle" | "working" = "idle") => claudeCacheCountdown(on, agent, is, ms && now + ms, now);
+    expect([left(270_000, false), left(270_000, true, "codex"), left(270_000, true, "claude", "working")]).toEqual(["", "", ""]);
+    expect(left(270_000)).toBe("4:30");
+    expect(left(600_000)).toBe("10:00");
+    // An hour of cache is shown only near its end; an unknown time never.
+    expect([left(3_600_000), left(600_001), left(-1), left(null), left(undefined)]).toEqual(["", "", "", "", ""]);
   });
   it("a hook that works or waits wins over a stale program report, idle hook does not hide an error", () => {
     expect(status([state("a", "waiting", 1)], { a: prog("working") })).toBe("waiting");
