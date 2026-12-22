@@ -3,6 +3,28 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-alpha.4] - 2026-12-22
+
+### Added
+- Desk bar above the whole system, in place of Freefall.
+- Custom workflows described in words: several agents work in rounds, survive a restart, hand over at an account limit and can start at a chosen hour.
+- Richer chat: file changes, plan, steps and time, a command list under `/`, a context panel, attachments and a message queue.
+- Browser beside the session and beside each bot, with sign-in through Chrome or Brave.
+- Bot team channel, bot memory and a bot panel.
+- Session history and `/resume`.
+- CPU temperature in the bottom bar.
+- English texts for all screens.
+- Separate release of the Android and iPhone apps.
+
+### Changed
+- **Bots work without asking.** A new bot has full access. Bots saved with "Ask for permission" are switched to full access once, when the default permission in Desk is full access. "Read only" bots stay as they were, and both limits can still be chosen for each bot.
+- Routines on Antigravity only read and plan.
+
+### Fixed
+- A bot stays silent only when its answer starts with `[NO_ACTION]`, so a quoted marker no longer hides a notification.
+- Text written by another bot is marked as data, not as the owner's command.
+- An approval request shows everything that the agent asks for.
+
 ## [2.0.0-alpha.3] - 2026-12-21
 
 ### Changed

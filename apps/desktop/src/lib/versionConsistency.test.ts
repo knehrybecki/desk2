@@ -42,7 +42,7 @@ describe("version consistency and dev isolation", () => {
 
     const unique = new Set(versions.map((v) => v.version));
     expect(unique.size, JSON.stringify(versions)).toBe(1);
-    expect(versions[0].version).toBe("2.0.0-alpha.3");
+    expect(versions[0].version).toBe("2.0.0-alpha.4");
   });
 
   it("keeps tauri.dev.conf.json isolated from stable Desk", () => {
