@@ -2983,8 +2983,13 @@ impl McpEngine {
                 let task = required_str(obj, "task", MAX_TASK_CHARS)?.replace("\r\n", "\n");
                 // It may be pasted into a terminal, where these end the paste and press keys. Refused, not removed:
                 // the person agrees to exactly what the agent gets.
-                if task.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
-                    return Err("task must not contain control characters".into());
+                // Invisible and bidirectional marks could make the text the person reads differ from the text sent.
+                // ZWJ and ZWNJ (U+200C, U+200D) stay: emoji and some scripts need them.
+                if task.chars().any(|c| {
+                    (c.is_control() && !matches!(c, '\n' | '\t'))
+                        || matches!(c, '\u{61c}' | '\u{200b}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+                }) {
+                    return Err("task must not contain control or invisible formatting characters".into());
                 }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.child_depth(session)?;
@@ -5598,9 +5603,10 @@ mod tests {
         assert!(send(&session, json!({ "slug": "kid", "task": "  " })).is_err());
         assert!(send(&session, json!({ "slug": "kid", "task": "x".repeat(MAX_TASK_CHARS + 1) })).is_err());
         // A terminal would take these for the end of the paste and for keys.
-        for keys in ["a\u{1b}[201~\rrm -rf x", "a\rb", "a\u{3}", "a\u{9b}201~"] {
-            assert!(send(&session, json!({ "slug": "kid", "task": keys })).err().unwrap().contains("control characters"), "{keys:?}");
+        for keys in ["a\u{1b}[201~\rrm -rf x", "a\rb", "a\u{3}", "a\u{9b}201~", "a\u{202e}b", "a\u{200b}b", "a\u{feff}", "a\u{e0041}"] {
+            assert!(send(&session, json!({ "slug": "kid", "task": keys })).err().unwrap().contains("characters"), "{keys:?}");
         }
+        assert!(send(&session, json!({ "slug": "kid", "task": "👨‍👩 zażółć" })).is_ok());
         let WriteAction::SendTask { task, .. } = send(&session, json!({ "slug": "kid", "task": "a\r\n\tb" })).unwrap().action else { panic!("wrong action") };
         assert_eq!(task, "a\n\tb");
         session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
