@@ -1182,9 +1182,25 @@ export type PhoneInput =
 export type PhoneAction =
   | { kind: "computer" }
   | { kind: "overview" }
+  /** `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `dot:` with an id, or `team:`. */
   | { kind: "chat"; slug: string; after?: string | null }
   | { kind: "say"; slug: string; text: string; files?: string[] }
   | { kind: "interrupt"; slug: string }
+  /** Yes or no to `PhoneChat.pending`, or the answers by the text of each question. */
+  | { kind: "answer"; slug: string; request: string; allow: boolean; answers?: Record<string, string> }
+  | { kind: "models"; slug: string }
+  | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
+  | { kind: "talks" }
+  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string }
+  | { kind: "renameTalk"; id: string; title: string }
+  | { kind: "moveTalk"; id: string; project: string }
+  | { kind: "deleteTalk"; id: string }
+  | { kind: "botChoices" }
+  | { kind: "saveBot"; id?: string; bot: PhoneBotForm }
+  | { kind: "deleteBot"; id: string }
+  | { kind: "pauseBot"; id: string; paused: boolean }
+  | { kind: "botMemory"; id: string }
+  | { kind: "saveBotMemory"; id: string; text: string }
   | { kind: "key"; slug: string; key: string }
   | { kind: "closeSession"; slug: string }
   | { kind: "choices" }
@@ -1227,11 +1243,46 @@ export interface PhoneSession extends RemoteSession {
   title: string;
   /** The last thing that the agent wrote. */
   said: string;
+  /** The project as the window of Desk shows it; absent from older desktops and while the window does not answer. */
+  project?: PhoneProject;
+}
+
+export interface PhoneProject { path: string; name: string; color: string; group: string | null }
+
+/** What the agent in a chat waits for. */
+export interface PhoneAsk {
+  id: string;
+  title: string;
+  text: string;
+  /** `text` was shortened: the phone must not approve what it cannot show. */
+  cut: boolean;
+  /** Questions with ready answers; empty for a yes or no. */
+  questions: { question: string; header: string; options: string[]; multi: boolean }[];
+}
+
+export interface PhoneModel { id: string; name: string; efforts: string[] }
+export interface PhoneAgent { id: string; name: string; models: PhoneModel[] }
+export interface PhoneModels { agent: string; model: string; effort: string; agents: PhoneAgent[] }
+
+/** A conversation without a project. `id` is its slug. */
+export interface PhoneTalk {
+  id: string;
+  title: string;
+  agent: string;
+  /** Unix ms. */
+  at: number;
+  state: RemoteSession["state"];
+  said: string;
+  project: string;
+  /** False: only the agent's own record of it exists, which Desk does not delete. */
+  canDelete: boolean;
 }
 
 export type PhoneBlock = { kind: "text"; text: string } | { kind: "step"; name: string; detail: string };
 
 export interface PhoneTurn {
+  /** Whose answer it is, where several bots write. */
+  by?: string;
   user: string;
   /** Unix ms. */
   started: number;
@@ -1257,6 +1308,12 @@ export type PhoneChat =
       /** "ask" | "edits" | "auto" | "yolo": how Desk starts this agent. */
       permission: string;
       turns: PhoneTurn[];
+      /** The conversation runs in the window of Desk, not in a terminal: `answer`, `models` and `setModel` work. */
+      window?: boolean;
+      pending?: PhoneAsk | null;
+      /** Messages that wait until the agent is free. */
+      queued?: string[];
+      error?: string | null;
     };
 
 export interface PhoneChoices {
@@ -1270,6 +1327,47 @@ export interface PhoneBot {
   avatar: string;
   agent: string;
   last: { status: "running" | "ok" | "failed" | "skipped"; started: number; ended: number | null; summary: string } | null;
+  /** When it works, in words. This and the rest: absent from older desktops. */
+  schedule?: string;
+  paused?: boolean;
+  /** What its chat does now. */
+  state?: RemoteSession["state"];
+  routines?: string[];
+  form?: PhoneBotForm;
+}
+
+/** The bot as the form of the phone has it. */
+export interface PhoneBotForm {
+  name: string;
+  prompt: string;
+  avatar: string;
+  agent: string;
+  /** "" = chosen by Desk. */
+  model: string;
+  effort: string;
+  accountId: string;
+  permission: BotPermissionMode;
+  /** "" = the bot's own folder. */
+  projectPath: string;
+  when: BotTrigger;
+  replies: "phone" | "desk" | "email";
+  emailTo: string;
+  /** Agent that takes over at a limit; "" = chosen by Desk, "off" = none. */
+  fallback: string;
+}
+
+export interface PhoneBots {
+  bots: PhoneBot[];
+  /** ChatGPT's Dot, when this computer has it. */
+  dot?: { id: string; name: string; connected: boolean } | null;
+}
+
+export interface PhoneBotChoices {
+  agents: PhoneAgent[];
+  accounts: { id: string; agent: string; name: string }[];
+  projects: { path: string; name: string }[];
+  avatars: string[];
+  templates: { id: string; note: string; form: PhoneBotForm }[];
 }
 
 export interface PhoneUsage {

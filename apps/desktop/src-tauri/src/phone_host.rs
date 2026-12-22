@@ -2,13 +2,13 @@
 //! `remote.rs` has already checked the right, Desk's lock and that the phone is still paired.
 
 use crate::phone::{self, Action, Block, PowerAct};
-use crate::{App, AppCoffee, accounts, agents, automations, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, remote, screen};
+use crate::{App, AppCoffee, accounts, agents, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, phone_window, remote, screen};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
@@ -16,22 +16,38 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 const CHAT_BYTES: u64 = 6 * 1024 * 1024;
 const LINE_BYTES: u64 = 256 * 1024;
 
+/// How long the phone waits for the window of Desk. A reading that comes late is not worth more:
+/// the terminal answers instead.
+const READ: Duration = Duration::from_secs(4);
+const WRITE: Duration = Duration::from_secs(20);
+
 pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
+    if let Action::Say { files, .. } | Action::NewTalk { files, .. } = &action {
+        // Only what this phone sent: the message must not point the agent at any other file.
+        let sent = uploads();
+        if files.iter().any(|f| !Path::new(f).starts_with(&sent) || f.contains("..")) {
+            return Err("not a file from this phone".into());
+        }
+    }
+    if action.in_window() {
+        return Ok(phone_window::ask(app, &with_pictures(&action)?, WRITE)?);
+    }
     match action {
         Action::Computer => Ok(computer(app)),
         Action::Overview => Ok(overview(app)),
         Action::Chat { slug, after } => chat(app, &slug, after.as_deref()),
-        Action::Say { slug, text, files } => {
-            // Only what this phone sent: the message must not point the agent at any other file.
-            let sent = uploads();
-            if files.iter().any(|f| !Path::new(f).starts_with(&sent) || f.contains("..")) {
-                return Err("not a file from this phone".into());
+        Action::Say { .. } | Action::Interrupt { .. } => {
+            // A tile that shows the chat has a conversation of its own, apart from its terminal: the phone writes
+            // where the owner looks. No answer is an error, never a second delivery to the terminal.
+            let answer = phone_window::ask(app, &with_pictures(&action)?, WRITE)?;
+            if !answer.is_null() {
+                return Ok(answer);
             }
-            app.state::<App>().sessions.paste_text(&slug, &mirror::compose(&text, &files))?;
-            done()
-        }
-        Action::Interrupt { slug } => {
-            app.state::<App>().sessions.chat_tmux()?.send_key(&slug, "Escape")?;
+            match &action {
+                Action::Say { slug, text, files } => app.state::<App>().sessions.paste_text(slug, &mirror::compose(text, files))?,
+                Action::Interrupt { slug } => app.state::<App>().sessions.chat_tmux()?.send_key(slug, "Escape")?,
+                _ => {}
+            }
             done()
         }
         Action::Key { slug, key } => {
@@ -44,7 +60,6 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
         }
         Action::Choices => Ok(choices(app)),
         Action::NewSession { project, agent, branch, task } => new_session(app, project, agent, branch, task),
-        Action::Bots => Ok(bots(app)),
         Action::RunBot { id } => {
             crate::automations_run_now(app.clone(), app.state(), app.state(), id)?;
             done()
@@ -81,7 +96,19 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
             Ok(json!({ "path": phone::upload(&uploads(), &id, &name, offset, &data)? }))
         }
+        // The rest went to the window.
+        _ => Err("not a valid request".into()),
     }
+}
+
+/// The action as the page gets it: with the bytes of the pictures, which the page itself may not read.
+fn with_pictures(action: &Action) -> Result<Value, String> {
+    let mut ask = json!(action);
+    if let Action::Say { files, .. } | Action::NewTalk { files, .. } = action {
+        let picked = files.iter().map(|f| crate::chat::picked_attachment(Path::new(""), f.into())).collect::<Result<Vec<_>, _>>()?;
+        ask["files"] = json!(picked);
+    }
+    Ok(ask)
 }
 
 fn done() -> Result<Value, String> {
@@ -288,10 +315,43 @@ fn overview(app: &AppHandle) -> Value {
         })
         .collect();
     *LINES.lock().unwrap_or_else(|e| e.into_inner()) = Some(lines);
-    json!({ "sessions": rows })
+    json!({ "sessions": as_in_window(rows, asked_window(app)) })
+}
+
+/// The list as the window shows it. A window that does not answer is not asked again for a while: the list is read
+/// every few seconds and would each time wait for nothing.
+fn asked_window(app: &AppHandle) -> Value {
+    static QUIET: Mutex<Option<Instant>> = Mutex::new(None);
+    let quiet = || QUIET.lock().unwrap_or_else(|e| e.into_inner());
+    if quiet().is_some_and(|since| since.elapsed() < Duration::from_secs(20)) {
+        return Value::Null;
+    }
+    let answer = phone_window::ask(app, &json!(Action::Overview), READ);
+    *quiet() = matches!(answer, Err(phone_window::Miss::Silent)).then(Instant::now);
+    answer.unwrap_or_default()
+}
+
+/// `window`: `[{ slug, ... }]` in the order of the desktop. Its fields go over those from the terminal.
+/// Sessions that it does not list stay, at the end.
+fn as_in_window(mut rows: Vec<Value>, window: Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for shown in window.as_array().into_iter().flatten().filter_map(Value::as_object) {
+        let Some(at) = rows.iter().position(|r| Some(&r["slug"]) == shown.get("slug")) else { continue };
+        let mut row = rows.remove(at);
+        for (key, value) in shown {
+            row[key.as_str()] = value.clone();
+        }
+        out.push(row);
+    }
+    out.extend(rows);
+    out
 }
 
 fn chat(app: &AppHandle, slug: &str, after: Option<&str>) -> Result<Value, String> {
+    let shown = phone_window::ask(app, &json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) }), READ);
+    if let Ok(chat @ Value::Object(_)) = shown {
+        return Ok(chat);
+    }
     let state = app.state::<App>();
     let talk = mirror::conversation(state.sessions.chat_tmux()?, &state.hooks.state_dir, slug, after, CHAT_BYTES)?;
     let session = crate::build_remote_sessions(app).into_iter().find(|s| s.slug == slug);
@@ -356,6 +416,9 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
         None => project,
     };
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    // An agent whose tile opens as a chat gets the task in that chat.
+    let in_chat = phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent }), READ).is_ok_and(|v| v == json!(true));
+    let (for_chat, task) = if in_chat { (task, None) } else { (None, task) };
     // These two take the first message as an argument, so it cannot get lost while they start.
     let (extra, later) = match (agent.as_str(), task) {
         ("claude" | "codex", Some(t)) if !t.starts_with('-') => (vec![t], None),
@@ -378,31 +441,16 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
         });
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
+    if let Some(text) = for_chat {
+        phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text }), WRITE).map_err(|miss| {
+            let why = String::from(miss);
+            tr!("Sesja jest otwarta, ale zadanie do niej nie doszło: {why}", "The session is open, but the task did not reach it: {why}")
+        })?;
+    }
     Ok(json!({ "slug": slug }))
 }
 
-// ------------------------------------------------------------ bots, usage ----
-
-fn bots(app: &AppHandle) -> Value {
-    let engine = &app.state::<automations::AppAutomations>().0;
-    let bots: Vec<Value> = engine
-        .list()
-        .into_iter()
-        .map(|bot| {
-            let last = engine.runs(&bot.id).into_iter().next();
-            json!({
-                "id": bot.id,
-                "name": bot.spec.name,
-                "avatar": bot.spec.avatar,
-                "agent": bot.spec.agent,
-                "last": last.map(|r| json!({
-                    "status": r.status, "started": r.started_ms, "ended": r.ended_ms, "summary": phone::one_line(&r.summary, 300),
-                })),
-            })
-        })
-        .collect();
-    json!({ "bots": bots })
-}
+// ------------------------------------------------------------------ usage ----
 
 fn usage(app: &AppHandle) -> Value {
     let (support, home) = (env::support_dir(), env::home());
@@ -421,6 +469,15 @@ fn usage(app: &AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_follows_the_window_and_loses_no_session() {
+        let rows = vec![json!({ "slug": "a", "said": "terminal", "path": "/a" }), json!({ "slug": "b" }), json!({ "slug": "c" })];
+        let window = json!([{ "slug": "c" }, { "slug": "gone" }, { "slug": "a", "said": "chat" }]);
+        let list = as_in_window(rows.clone(), window);
+        assert_eq!(list, [json!({ "slug": "c" }), json!({ "slug": "a", "said": "chat", "path": "/a" }), json!({ "slug": "b" })]);
+        assert_eq!(as_in_window(rows.clone(), Value::Null), rows);
+    }
 
     #[test]
     fn only_real_network_cards_can_be_woken() {

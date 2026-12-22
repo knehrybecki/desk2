@@ -63,6 +63,7 @@ pub mod prompt_ai;
 pub mod pty;
 pub mod phone;
 mod phone_host;
+mod phone_window;
 pub mod remote;
 pub mod remote_delivery;
 pub mod remote_hosts;
@@ -3309,6 +3310,7 @@ pub fn run() {
             onboarding_save,
             onboarding_import_legacy,
             full_disk_access,
+            phone_window::phone_answer,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,

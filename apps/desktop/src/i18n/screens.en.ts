@@ -1279,4 +1279,16 @@ export const screensEn: Record<string, string> = {
   "Wpisz wiadomość": "Write a message",
   "Myślę…": "Thinking…",
   "Łączę…": "Connecting…",
+  // Asked from a phone
+  "To pytanie jest już nieaktualne.": "This question is no longer open.",
+  "Ta rozmowa działa w terminalu. Model zmienisz w nim.": "This conversation runs in a terminal. Change the model there.",
+  "Okno Deska nie pokazało jeszcze tej sesji.": "The Desk window has not shown this session yet.",
+  "Tego projektu nie ma w Desku.": "Desk does not know this project.",
+  "Tego bota już nie ma.": "This bot is gone.",
+  "Tego agenta nie ma na komputerze.": "This agent is not on the computer.",
+  "Tego konta nie ma w Desku.": "Desk does not know this account.",
+  "Poranny brief, priorytety i ustalenia": "Morning brief, priorities and decisions",
+  "Monitoring rynku, konkurencji i newsów": "Watches the market, competitors and news",
+  "Przegląd zmian, ryzyk i testów": "Reviews changes, risks and tests",
+  "Zadania, notatki, CRM i follow-upy": "Tasks, notes, CRM and follow-ups",
 };

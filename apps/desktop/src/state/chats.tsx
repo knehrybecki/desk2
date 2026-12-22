@@ -7,6 +7,9 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
 import { KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
+import { keepBotThreads } from "@/lib/botThread";
+import { TeamChannel } from "@/lib/teamChannel";
+import { usePhone } from "@/phone/usePhone";
 import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
@@ -18,6 +21,8 @@ interface ChatsValue {
   queue: MessageQueue;
   /** Conversations of Rozmowy and of the tiles, kept across a restart. */
   kept: KeptChats;
+  /** The channel shared by the bots. */
+  team: TeamChannel;
 }
 
 const agentChats: ChatBackend = {
@@ -59,11 +64,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
   const queue = useMemo(() => new MessageQueue(store, agentChats, storage()), [store]);
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
+  const team = useMemo(() => new TeamChannel(store), [store]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect()];
+    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store)];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -71,7 +77,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
       stop.forEach((fn) => fn());
     };
-  }, [store, queue, kept]);
+  }, [store, queue, kept, team]);
+  usePhone({ store, queue, kept, team });
   const { sessions, hiddenSessions } = useDesk();
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -104,7 +111,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc]);
-  const value = useMemo(() => ({ store, threads, queue, kept }), [store, threads, queue, kept]);
+  const value = useMemo(() => ({ store, threads, queue, kept, team }), [store, threads, queue, kept, team]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }
 

@@ -1,7 +1,7 @@
 import type { FileChange, HistorySession } from "@desk2/protocol";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
-import { tileChatId } from "./tileChat";
+import { threadModel, tileChatId } from "./tileChat";
 
 /** A conversation Desk keeps, on the screen or not. */
 export interface KeptRecord {
@@ -13,6 +13,7 @@ export interface KeptRecord {
   sessionId: string | null;
   /** Last message, Unix ms. */
   at: number;
+  agent: string;
 }
 
 const META_KEYS = [
@@ -36,8 +37,8 @@ const MAX_OUTPUT = 4_000;
 /** Characters of changed lines in one conversation. */
 const MAX_CHANGES = 100_000;
 
-/** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat. */
-export const isLoose = (t: Thread) => !t.meta.tile && !t.meta.id.startsWith("bot:");
+/** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat or its part in the team channel. */
+export const isLoose = (t: Thread) => !t.meta.tile && !/^bot(-team)?:/.test(t.meta.id);
 /** A tile's own chat, not a view of its terminal. */
 const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id === tileChatId(meta.tile);
 
@@ -253,7 +254,8 @@ export class KeptChats {
 }
 
 function record(id: string, { meta, turns, sessionId }: Stored): KeptRecord {
-  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt) };
+  const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
+  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt), agent };
 }
 
 export interface LooseRow {

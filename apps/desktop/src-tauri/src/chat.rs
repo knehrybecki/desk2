@@ -733,7 +733,7 @@ fn is_picture(path: &Path) -> bool {
     })
 }
 
-fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
+pub(crate) fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
     // Resolve only the directory. An alias in the project must not silently
     // grant an external target, even if a parent has changed since selection.

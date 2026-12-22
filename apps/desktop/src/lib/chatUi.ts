@@ -49,6 +49,12 @@ export class TileViewChoices {
     return view;
   }
 
+  /** What the tile shows, or would show once it is on the screen. */
+  peek(id: string, agent: string, layout: ChatLayout = {}, workflow = false): TileView {
+    if (workflow && !this.workflows.has(id)) return "term";
+    return this.views.get(id) ?? initialTileView(agent, layout);
+  }
+
   set(id: string, view: TileView): void { this.views.set(id, view); }
 
   retain(ids: string[]): void {

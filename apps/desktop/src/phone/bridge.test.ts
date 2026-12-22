@@ -1,0 +1,201 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+
+const api = vi.hoisted(() => ({
+  automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
+  automationsMemory: vi.fn(async () => ""), automationsWorkspace: vi.fn(async () => "/bots/b1"), automationsRuns: vi.fn(async () => []),
+  automationsTemplates: vi.fn(async () => []), chatDir: vi.fn(async () => "/talks"),
+  sessionHistory: vi.fn(), sessionTranscript: vi.fn(async () => [{ at: 1, type: "user_message", text: "stare pytanie" }]),
+}));
+vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+
+import { ChatStore } from "@/lib/chatStore";
+import { sessionTileViews } from "@/lib/chatUi";
+import { KeptChats } from "@/lib/keptChats";
+import { MessageQueue } from "@/lib/messageQueue";
+import { TeamChannel } from "@/lib/teamChannel";
+import { buildSesModel } from "@/routes/sessionsModel";
+import { PhoneBridge, type PhoneDesk } from "./bridge";
+
+type Full = Extract<PhoneChat, { turns: unknown }>;
+
+const session = (slug: string, path: string, agent = "claude"): SessionInfo => ({ slug, path, agent, instance: 0 }) as SessionInfo;
+const project = (path: string, worktreeOf: string | null = null): Project =>
+  ({ path, name: path.slice(1), lastActiveMs: 0, isGit: true, worktreeOf, claudeSessions: 0 });
+const layout = { titles: {}, colors: { "/b": 1 }, lanes: [], autostart: [], permDefault: "yolo" } as unknown as Layout;
+const bot = (over: Partial<Bot> = {}): Bot => ({
+  id: "b1", createdMs: 1, name: "Naprawy", avatar: "bot-pet-owl", prompt: "Naprawiaj", host: "local", agent: "claude", projectPath: "",
+  triggers: [{ kind: "schedule", cron: "0 7 * * *" }, { kind: "gitPr" }], permissions: { mode: "yolo", allowedTools: [] }, replies: ["inApp"],
+  dailyLimit: null, paused: false, ...over,
+}) as Bot;
+
+function setup() {
+  const backend = { start: vi.fn(async () => null), send: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}), answerQuestion: vi.fn(async () => {}), close: vi.fn(async () => {}) };
+  const store = new ChatStore(backend);
+  const saved = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => void saved.set(k, v), removeItem: (k: string) => void saved.delete(k),
+    key: (i: number) => [...saved.keys()][i] ?? null, get length() { return saved.size; },
+  };
+  const kept = new KeptChats(store, storage);
+  const queue = new MessageQueue(store, backend, null);
+  const team = new TeamChannel(store);
+  kept.connect(); queue.connect(); team.connect();
+  const sessions = [session("a", "/b"), session("t", "/a"), session("w", "/b-wt", "codex")];
+  const projects = [project("/a"), project("/b"), project("/b-wt", "/b")];
+  const now: PhoneDesk = {
+    sessions, hiddenSessions: [], layout, accounts: [], projects, home: "/home", flows: new Map(), tr: (t) => t,
+    agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
+    model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
+  };
+  const bridge = new PhoneBridge({ store, kept, queue, team, qc: new QueryClient(), desk: () => now });
+  const chat = async (slug: string, after?: string) => await bridge.answer({ kind: "chat", slug, after }) as Full;
+  return { backend, store, bridge, now, chat, kept };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionTileViews.retain([]);
+  api.automationsList.mockResolvedValue([bot()]);
+  api.automationsUpdate.mockImplementation(async (id: string, spec: Bot) => ({ ...spec, id }));
+  api.automationsCreate.mockImplementation(async (spec: Bot) => ({ ...spec, id: "b2" }));
+  api.sessionHistory.mockResolvedValue([{ id: "s9", agent: "codex", account: "", path: "/talks", title: "Dawna", last: { mine: false, text: "koniec" }, model: null, branch: null, messages: null, modifiedMs: 5, tile: null } satisfies HistorySession]);
+});
+
+describe("sessions", () => {
+  it("writes and reads in the conversation that the tile shows", async () => {
+    const { bridge, backend, store, chat } = setup();
+    expect(await bridge.answer({ kind: "say", slug: "a", text: "Cześć" })).toEqual({});
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:a", expect.stringContaining("Cześć"), []));
+    store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Hej" });
+    store.flush();
+    const read = await chat("a");
+    expect(read).toMatchObject({ window: true, state: "working", agent: "claude", turns: [{ user: "Cześć", blocks: [{ kind: "text", text: "Hej" }] }] });
+    expect(await chat("a", read.rev)).toEqual({ rev: read.rev, same: true, state: "working" });
+  });
+
+  it("leaves a tile that shows its terminal, and a workflow's session, to the terminal", async () => {
+    const { bridge, store, now } = setup();
+    sessionTileViews.set("a", "term");
+    now.flows = new Map([["w", {}]]);
+    for (const slug of ["a", "w", "gone"]) {
+      expect(await bridge.answer({ kind: "say", slug, text: "x" })).toBeNull();
+      expect(await bridge.answer({ kind: "chat", slug })).toBeNull();
+    }
+    expect(store.getSnapshot()).toEqual([]);
+  });
+
+  it("queues what comes while the agent works", async () => {
+    const { bridge, backend, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Pierwsza" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+    await bridge.answer({ kind: "say", slug: "a", text: "Druga" });
+    expect((await chat("a")).queued).toEqual(["Druga"]);
+    expect(backend.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the question that is open, and no other", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Usuń" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    store.handleEvent({ chatId: "seschat:a", type: "permission_request", id: "p1", tool: "Bash", summary: JSON.stringify({ command: "rm x" }), cwd: "/b" } as never);
+    const { state, pending } = await chat("a");
+    expect([state, pending?.id, pending?.text, pending?.cut]).toEqual(["waiting", "p1", "rm x", false]);
+    await expect(bridge.answer({ kind: "answer", slug: "a", request: "old", allow: true })).rejects.toThrow();
+    await bridge.answer({ kind: "answer", slug: "a", request: "p1", allow: true });
+    expect(backend.answer).toHaveBeenCalledWith("seschat:a", "p1", true, false);
+  });
+
+  it("lists sessions by project and branch like the desktop", async () => {
+    const { bridge } = setup();
+    const rows = await bridge.answer({ kind: "overview" }) as { slug: string; branch: string; project: { name: string; color: string } }[];
+    expect(rows.map((r) => [r.project.name, r.branch, r.slug])).toEqual([["a", "main", "t"], ["b", "main", "a"], ["b", "nowe", "w"]]);
+    expect(rows[1].project.color).toMatch(/^#/);
+  });
+
+  it("gives a new session its first message once the window has it", async () => {
+    const { bridge, backend, now } = setup();
+    const done = bridge.answer({ kind: "begin", slug: "new", text: "Zadanie" });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(backend.send).not.toHaveBeenCalled();
+    now.sessions = [...now.sessions, session("new", "/a")];
+    await done;
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:new", expect.stringContaining("Zadanie"), []));
+  });
+});
+
+describe("conversations without a project", () => {
+  it("starts one, finds it in the list, moves it and deletes it", async () => {
+    const { bridge, store } = setup();
+    const { id } = await bridge.answer({ kind: "newTalk", text: "Pomysły na kolację" }) as { id: string };
+    const { talks } = await bridge.answer({ kind: "talks" }) as { talks: PhoneTalk[] };
+    expect(talks.map((t) => [t.id, t.title, t.agent, t.canDelete])).toEqual([[id, "Pomysły na kolację", "claude", true], ["talk:session:s9", "Dawna", "codex", false]]);
+    await bridge.answer({ kind: "renameTalk", id, title: " Kolacja " });
+    expect(store.get(id.slice(5))?.meta).toMatchObject({ title: "Kolacja", cwd: "/talks", projectPath: null });
+    await expect(bridge.answer({ kind: "moveTalk", id, project: "/obcy" })).rejects.toThrow();
+    await bridge.answer({ kind: "deleteTalk", id });
+    expect(store.get(id.slice(5))).toBeUndefined();
+  });
+
+  it("opens a conversation known from its transcript once", async () => {
+    const { store, chat } = setup();
+    const [first, second] = await Promise.all([chat("talk:session:s9"), chat("talk:session:s9")]);
+    expect(first.turns[0].user).toBe("stare pytanie");
+    expect(second.rev).toBe(first.rev);
+    expect(store.getSnapshot()).toHaveLength(1);
+  });
+
+  it("does not reach a tile or a bot through the list of conversations", async () => {
+    const { bridge, store } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "x" });
+    await expect(bridge.answer({ kind: "deleteTalk", id: "talk:seschat:a" })).rejects.toThrow();
+    await expect(bridge.answer({ kind: "say", slug: "talk:seschat:a", text: "x" })).rejects.toThrow();
+    expect(store.get("seschat:a")).toBeDefined();
+  });
+});
+
+describe("bots", () => {
+  const form = async (bridge: PhoneBridge) => ((await bridge.answer({ kind: "bots" })) as PhoneBots).bots[0].form!;
+
+  it("writes to a bot whose screen was never opened, with its settings", async () => {
+    const { bridge, backend, store } = setup();
+    await bridge.answer({ kind: "say", slug: "bot:b1", text: "Sprawdź testy" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("bot:b1", expect.stringContaining("Sprawdź testy"), []));
+    expect(store.get("bot:b1")?.meta).toMatchObject({ cwd: "/bots/b1", perm: "yolo", title: "Naprawy" });
+  });
+
+  it("changes only what the form shows", async () => {
+    const { bridge } = setup();
+    const shown = await form(bridge);
+    expect(shown.when).toEqual({ kind: "gitPr" });
+    await bridge.answer({ kind: "saveBot", id: "b1", bot: { ...shown, name: "Nowa nazwa" } });
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({ name: "Nowa nazwa", triggers: bot().triggers, replies: ["inApp"] }));
+    await bridge.answer({ kind: "saveBot", id: "b1", bot: { ...shown, when: { kind: "schedule", cron: "0 * * * *" }, replies: "phone" } });
+    expect(api.automationsUpdate).toHaveBeenLastCalledWith("b1", expect.objectContaining({
+      triggers: [{ kind: "schedule", cron: "0 * * * *" }, { kind: "schedule", cron: "0 7 * * *" }], replies: ["inApp", "phonePush"],
+    }));
+  });
+
+  it("creates a bot and refuses a folder that Desk does not know", async () => {
+    const { bridge } = setup();
+    const fresh: PhoneBotForm = { ...await form(bridge), name: "Nowy", when: { kind: "manual" }, projectPath: "/a" };
+    expect(await bridge.answer({ kind: "saveBot", bot: fresh })).toMatchObject({ id: "b2" });
+    expect(api.automationsCreate).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Nowy", projectPath: "/a", triggers: [{ kind: "manual" }], host: "local" }));
+    await expect(bridge.answer({ kind: "saveBot", bot: { ...fresh, projectPath: "/etc" } })).rejects.toThrow();
+  });
+
+  it("sends a message of the channel to the mentioned bot and shows who answered", async () => {
+    api.automationsList.mockResolvedValue([bot(), bot({ id: "b3", name: "Poranek" })]);
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "team:", text: "@Poranek co dziś?" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledTimes(1));
+    store.handleEvent({ chatId: "bot-team:b3", type: "text_delta", text: "Dwa zadania" });
+    store.handleEvent({ chatId: "bot-team:b3", type: "turn_end", sessionId: "x", interrupted: false } as never);
+    const read = await chat("team:");
+    expect(read.turns.map((t) => [t.user, t.by, t.blocks[0]])).toEqual([["@Poranek co dziś?", undefined, undefined], ["", "Poranek", { kind: "text", text: "Dwa zadania" }]]);
+    expect(read.state).toBe("idle");
+  });
+});

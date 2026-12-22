@@ -1,39 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, ArrowUp, Loader2, Sparkles, Trash2, Users } from "lucide-react";
-import type { Bot } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { useChats } from "@/state/chats";
 import { useTr } from "@/dc/useTr";
-import { api } from "@/lib/api";
-import { buildBotSystemContext } from "@/lib/botMemory";
-import {
-  buildTeamTurnPrompt,
-  loadTeamMessages,
-  resolveMentionedBots,
-  saveTeamMessages,
-  type TeamMessage,
-} from "@/lib/botTeam";
-import type { Catalog } from "@/lib/chatChoices";
-import {
-  baseName,
-  formatBotModelBadge,
-  resolveBotThreadModel,
-} from "@/routes/automationsModel";
-
-interface PendingBotReply {
-  messageId: string;
-  botId: string;
-  threadId: string;
-  beforeCount: number;
-}
+import type { BotWorld } from "@/lib/botThread";
+import { teamTargets } from "@/lib/teamChannel";
 
 export interface TeamChannelPaneProps {
-  bots: readonly Bot[];
-  cleanDir: string;
-  home: string;
-  catalog?: Catalog;
-  geminiProgram?: string;
+  world: BotWorld;
   onSelectBot: (botId: string) => void;
   onHandoffToBot: (fromBotName: string, content: string, targetBotId: string) => void;
 }
@@ -44,81 +19,26 @@ function fmtClock(ms: number): string {
 }
 
 export function TeamChannelPane({
-  bots,
-  cleanDir,
-  home,
-  catalog,
-  geminiProgram,
+  world,
   onSelectBot,
   onHandoffToBot,
 }: TeamChannelPaneProps) {
   const tr = useTr();
-  const { store, threads } = useChats();
-  const [messages, setMessages] = useState<TeamMessage[]>(() => loadTeamMessages());
+  const { bots } = world;
+  const { team } = useChats();
+  const messages = useSyncExternalStore(team.subscribe, team.list);
+  const busy = useSyncExternalStore(team.subscribe, team.busy);
   const [draft, setDraft] = useState("");
   const [selectedBotIds, setSelectedBotIds] = useState<string[]>([]);
-  const [pending, setPending] = useState<PendingBotReply[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    saveTeamMessages(messages);
-  }, [messages]);
-
-  useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, pending.length]);
-
-  // Sync live streaming text & completion from each participating bot's `bot-team:<id>` ChatStore thread.
-  useEffect(() => {
-    if (!pending.length) return;
-    let completedIds: string[] = [];
-
-    setMessages((prev) => {
-      let changed = false;
-      const next = prev.map((msg) => {
-        const job = pending.find((p) => p.messageId === msg.id);
-        if (!job) return msg;
-        const thread = threads.find((t) => t.meta.id === job.threadId);
-        if (!thread) return msg;
-        const newerTurns = thread.chat.turns.slice(job.beforeCount);
-        const agentTurn = [...newerTurns].reverse().find((t) => t.role === "agent");
-        const streamedText = agentTurn
-          ? agentTurn.blocks
-              .filter((b): b is Extract<typeof b, { kind: "text" }> => b.kind === "text")
-              .map((b) => b.text)
-              .join("")
-          : "";
-        const err = agentTurn?.error || thread.chat.error || null;
-        const finished = !thread.chat.busy && (Boolean(agentTurn) || Boolean(err));
-        if (finished) completedIds.push(job.messageId);
-
-        const nextStatus: TeamMessage["status"] = finished ? (err && !streamedText ? "error" : "done") : "running";
-        const nextText = streamedText || (err ? err : msg.text);
-        if (nextText !== msg.text || nextStatus !== msg.status || (err ?? undefined) !== msg.error) {
-          changed = true;
-          return { ...msg, text: nextText, status: nextStatus, error: err ?? undefined };
-        }
-        return msg;
-      });
-      return changed ? next : prev;
-    });
-
-    if (completedIds.length) {
-      setPending((prev) => prev.filter((p) => !completedIds.includes(p.messageId)));
-    }
-  }, [pending, threads]);
+  }, [messages.length, busy]);
 
   // Active target bots based on `@mention` in draft, manual pill toggles, or all bots.
-  const activeTargets = useMemo(() => {
-    const mentioned = resolveMentionedBots(draft, bots);
-    if (mentioned.targets.length > 0) return mentioned.targets;
-    if (selectedBotIds.length > 0) {
-      const picked = bots.filter((b) => selectedBotIds.includes(b.id));
-      if (picked.length > 0) return picked;
-    }
-    return bots.slice(0, 3);
-  }, [bots, draft, selectedBotIds]);
+  const activeTargets = useMemo(() => teamTargets(draft, bots, selectedBotIds), [bots, draft, selectedBotIds]);
 
   const mentionMatch = /(?:^|\s)@([\p{L}\p{N}_-]*)$/u.exec(draft);
   const mentionSuggestions = useMemo(() => {
@@ -145,121 +65,11 @@ export function TeamChannelPane({
     );
   };
 
-  const sendToTeam = useCallback(async () => {
-    const text = draft.trim();
-    if (!text || !activeTargets.length || pending.length > 0) return;
-
-    const now = Date.now();
-    const userMsg: TeamMessage = {
-      id: `tm-u-${now}`,
-      role: "user",
-      text,
-      createdAt: now,
-      status: "done",
-    };
-
-    const newPlaceholders: TeamMessage[] = activeTargets.map((bot, i) => ({
-      id: `tm-b-${now}-${i}-${bot.id}`,
-      role: "bot",
-      botId: bot.id,
-      botName: bot.name,
-      botAvatar: bot.avatar || "bot-blob-yellow",
-      modelBadge: formatBotModelBadge(bot, catalog, geminiProgram),
-      text: "",
-      createdAt: now + i + 1,
-      status: "running",
-    }));
-
-    const historySnapshot = [...messages];
+  const sendToTeam = () => {
+    if (!draft.trim() || !activeTargets.length || busy) return;
     setDraft("");
-    setMessages((prev) => [...prev, userMsg, ...newPlaceholders]);
-
-    const launched: PendingBotReply[] = [];
-
-    await Promise.all(
-      activeTargets.map(async (bot, idx) => {
-        const placeholder = newPlaceholders[idx];
-        const threadId = `bot-team:${bot.id}`;
-        try {
-          const [memory, workspaceDir] = await Promise.all([
-            api.automationsMemory(bot.id).catch(() => ""),
-            api.automationsWorkspace(bot.id).catch(() => bot.projectPath || cleanDir || home),
-          ]);
-          const cwd = bot.projectPath || workspaceDir || cleanDir || home;
-          const resolved = resolveBotThreadModel(bot, catalog, geminiProgram);
-          const botContext = buildBotSystemContext({
-            bot,
-            memory,
-            workspaceDir: cwd,
-            teammates: bots,
-          });
-          const perm = bot.permissions.mode === "yolo" ? "yolo" : bot.permissions.mode === "read" ? "read" : "ask";
-
-          if (!store.get(threadId)) {
-            store.create({
-              id: threadId,
-              title: `${bot.name} (Zespół)`,
-              cwd,
-              projectPath: bot.projectPath || null,
-              projectName: bot.projectPath ? baseName(bot.projectPath) : "",
-              modelIdx: resolved.modelIdx,
-              effort: resolved.effort,
-              selectedModel: resolved.selectedModel,
-              autoModel: resolved.autoModel,
-              autoFailover: bot.autoFailover ?? true,
-              account: bot.accountId || undefined,
-              botContext,
-              perm,
-              mirror: false,
-            });
-          } else {
-            await store.configure(threadId, {
-              cwd,
-              modelIdx: resolved.modelIdx,
-              effort: resolved.effort,
-              selectedModel: resolved.selectedModel,
-              autoModel: resolved.autoModel,
-              autoFailover: bot.autoFailover ?? true,
-              account: bot.accountId || undefined,
-              botContext,
-              perm,
-            });
-          }
-
-          const beforeCount = store.get(threadId)?.chat.turns.length ?? 0;
-          const others = activeTargets.filter((b) => b.id !== bot.id).map((b) => b.name);
-          const teamPrompt = buildTeamTurnPrompt({
-            bot,
-            history: historySnapshot,
-            userText: text,
-            otherTargetNames: others,
-          });
-
-          launched.push({
-            messageId: placeholder.id,
-            botId: bot.id,
-            threadId,
-            beforeCount,
-          });
-          void store.send(threadId, teamPrompt);
-        } catch (err) {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === placeholder.id
-                ? { ...m, status: "error", text: String(err), error: String(err) }
-                : m,
-            ),
-          );
-        }
-      }),
-    );
-
-    if (launched.length) {
-      setPending((prev) => [...prev, ...launched]);
-    }
-  }, [activeTargets, bots, catalog, cleanDir, draft, geminiProgram, home, messages, pending.length, store]);
-
-  const busy = pending.length > 0;
+    void team.send(draft, activeTargets, world);
+  };
 
   return (
     <div className="bots-team-pane grow">
@@ -286,7 +96,7 @@ export function TeamChannelPane({
               type="button"
               className="btn-ghost btn-sm"
               disabled={busy}
-              onClick={() => setMessages([])}
+              onClick={() => team.clear()}
             >
               <Trash2 size={12} /> {tr("Wyczyść")}
             </button>
@@ -440,7 +250,7 @@ export function TeamChannelPane({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void sendToTeam();
+                sendToTeam();
               }
             }}
           />
@@ -459,7 +269,7 @@ export function TeamChannelPane({
               disabled={busy || !draft.trim() || !activeTargets.length}
               title={tr("Wyślij do zespołu")}
               aria-label={tr("Wyślij do zespołu")}
-              onClick={() => void sendToTeam()}
+              onClick={sendToTeam}
             >
               {busy ? <Loader2 size={14} className="bots-spin" /> : <ArrowUp size={15} />}
             </button>

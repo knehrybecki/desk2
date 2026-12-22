@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "onboarding_save",
     "onboarding_import_legacy",
     "full_disk_access",
+    "phone_answer",
     "onboarding_open_permission",
     "voice_model_status",
     "voice_model_download",

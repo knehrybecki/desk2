@@ -80,6 +80,7 @@ export interface AttentionInput {
 }
 
 const QUESTION_TOOLS = /^(AskUserQuestion|ask_user|request_user_input)$/i;
+export const isQuestionTool = (tool: string): boolean => QUESTION_TOOLS.test(tool);
 
 /** Everything that waits for the owner right now: chat approvals, questions, failed commands, terminal agents that wait. */
 export function attentionCards(i: AttentionInput): AttentionCard[] {

@@ -40,7 +40,7 @@ export function isJob(bot: BotSpec): boolean {
   return bot.triggers.every((t) => t.kind === "schedule" || t.kind === "manual");
 }
 
-function primaryTrigger(spec: BotSpec): BotTrigger {
+export function primaryTrigger(spec: BotSpec): BotTrigger {
   return spec.triggers.find((t) => t.kind in EVENTS)
     ?? spec.triggers.find((t) => t.kind === "schedule")
     ?? { kind: "manual" };

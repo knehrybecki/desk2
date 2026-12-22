@@ -42,15 +42,11 @@ import {
   readCachedCatalog,
   readCachedCatalogTimestamp,
 } from "@/lib/modelCatalogCache";
-import { keptTurns, reopened } from "@/lib/keptChats";
-import {
-  appendBotMemoryBullet,
-  buildBotSystemContext,
-  parseBotMemory,
-  parseBotMemoryCommand,
-} from "@/lib/botMemory";
+import { buildBotSystemContext, parseBotMemory } from "@/lib/botMemory";
 import { buildHandoffMessage } from "@/lib/botTeam";
-import { addRoutine, applyRoutineRequest, removeRoutine as withoutRoutine, routineNote, routineRequest, type RoutineResult } from "@/lib/botRoutines";
+import { addRoutine, removeRoutine as withoutRoutine } from "@/lib/botRoutines";
+import { BOT_AVATARS, OPENBOT_QUICK_PRESETS, type QuickBotPreset } from "@/lib/botPresets";
+import { botThreadId, botThreadSettings, manageByMessage, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { botSession } from "@/lib/nativeBrowser";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
@@ -67,7 +63,6 @@ import {
   installedBotAgentIds,
   isPersonalBot,
   resolveBotModelIdForEffort,
-  resolveBotThreadModel,
   specFromDraft,
   specOf,
 } from "./automationsModel";
@@ -78,60 +73,6 @@ const TEAM_CHANNEL_ID = "__bots_team__";
 const FULL_ACCESS_KEY = "desk2.bots.fullAccess.v1";
 const CHATGPT_DOT_URL = "https://chatgpt.com";
 
-interface QuickBotPreset {
-  id: string;
-  name: string;
-  role: string;
-  avatar: string;
-  prompt: string;
-  cron?: string;
-  perm: BotPermissionMode;
-  quiet?: boolean;
-}
-
-const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
-  {
-    id: "chief-of-staff",
-    name: "Szef Sztabu",
-    role: "Poranny brief, priorytety i ustalenia",
-    avatar: "bot-pet-owl",
-    prompt:
-      "Jesteś moim Szefem Sztabu. Pilnujesz priorytetów dnia, zbierasz postępy z projektów, nowych PR i zaległych ustaleń. Odpowiadasz krótko, konkretnie w punktach i zapisujesz ważne decyzje w pamięci.",
-    cron: "30 8 * * 1-5",
-    perm: "read",
-    quiet: true,
-  },
-  {
-    id: "researcher",
-    name: "Badacz Sieci",
-    role: "Monitoring rynku, konkurencji i newsów",
-    avatar: "bot-pet-squirrel",
-    prompt:
-      "Jesteś moim Badaczem Sieci. Monitorujesz wskazane strony, nowości AI, ceny i działania konkurencji (korzystając z własnej przeglądarki bota). Zawsze podajesz źródła i konkretne wnioski do działania.",
-    perm: "yolo",
-    quiet: true,
-  },
-  {
-    id: "code-reviewer",
-    name: "Recenzent Kodu",
-    role: "Przegląd zmian, ryzyk i testów",
-    avatar: "bot-pet-beaver",
-    prompt:
-      "Jesteś starszym inżynierem od code review. Czytasz diffy, testy i architekturę, wskazujesz konkretne ryzyka z plikiem i linią oraz proponujesz najprostsze poprawki bez zbędnego lania wody.",
-    perm: "read",
-    quiet: true,
-  },
-  {
-    id: "ops-assistant",
-    name: "Asystent Operacyjny",
-    role: "Zadania, notatki, CRM i follow-upy",
-    avatar: "bot-blob-blue",
-    prompt:
-      "Jesteś moim Asystentem Operacyjnym. Pomagasz porządkować zadania, przygotowywać maile, follow-upy, checklisty oraz pilnować terminów. Pamiętasz moje preferencje i styl pracy między rozmowami.",
-    perm: "yolo",
-  },
-];
-
 interface ChatGptDotStatus {
   available: boolean;
   connected: boolean;
@@ -141,22 +82,6 @@ interface ChatGptDotStatus {
   transport: string;
   detail: string;
 }
-
-const BOT_AVATARS = [
-  "bot-blob-yellow",
-  "bot-pet-beaver",
-  "bot-pet-owl",
-  "bot-pet-bison",
-  "bot-pet-squirrel",
-  "bot-pet-stork",
-  "bot-blob-blue",
-  "bot-blob-green",
-  "bot-blob-orange",
-  "bot-blob-pink",
-  "bot-blob-teal",
-  "bot-blob-violet",
-  "bot-blob-grey",
-];
 
 /** The hour, with the day in front when it was not today. */
 function fmtMsgClock(ms: number): string {
@@ -724,54 +649,18 @@ export function BotsView() {
       blocked={modalOpen || locked || paletteOpen || runOpen || newProjectOpen} />
   );
 
-  const saveRoutines = async (bot: Bot, result: RoutineResult) => {
-    if (!result.patch) return;
-    await api.automationsUpdate(bot.id, { ...specOf(bot), ...result.patch });
-    await qc.invalidateQueries({ queryKey: ["automations"] });
-  };
-  const saveRoutine = (bot: Bot, cron: string, task = "") => saveRoutines(bot, addRoutine(bot, cron, task));
+  const saveRoutine = (bot: Bot, cron: string, task = "") => saveRoutines(qc, bot, addRoutine(bot, cron, task));
 
-  const saveBotMemory = async (bot: Bot, nextMemory: string) => {
-    await api.automationsSaveMemory(bot.id, nextMemory);
-    qc.setQueryData(["automation-memory", bot.id], nextMemory);
-  };
-
-  /** Desk manages the bot's routines and MEMORY.md natively; the agent only receives a hidden confirmation note. */
   const handleBotUserMessage = (text: string): Promise<string> | null => {
     if (!activeBot) return null;
-
-    const request = routineRequest(text);
-    if (request) {
-      const result = applyRoutineRequest(activeBot, request);
-      return saveRoutines(activeBot, result).then(() => {
-        if (result.patch) {
-          setInspectorOpen(true);
-          setInspectorTab("routines");
-          const message = { added: tr("Dodano rutynę · {label}"), changed: tr("Zmieniono rutynę · {label}"), removed: tr("Usunięto rutynę."), paused: tr("Wstrzymano rutyny bota."), which: "", talk: "" }[result.kind];
-          if (message) toast(message.replace("{label}", result.previous ? `${result.previous} → ${result.label}` : result.label));
-        }
-        return routineNote(result);
-      }).catch((e) => {
-        toast(String(e));
-        return `[Desk: nie udało się zapisać rutyny (${String(e)}). Powiedz o tym właścicielowi. Nie twórz własnej pętli ani crona.]`;
-      });
-    }
-
-    const memFact = parseBotMemoryCommand(text);
-    if (memFact) {
-      const { next, added } = appendBotMemoryBullet(activeMemory, memFact);
-      return (added ? saveBotMemory(activeBot, next) : Promise.resolve())
-        .then(() => {
-          if (added) toast(tr("Zapisano w pamięci bota (MEMORY.md)."));
-          return `[Desk: zapisano ten fakt w trwałej pamięci bota MEMORY.md („${memFact}”). Będzie dostępny w kolejnych rozmowach i rutynach. Potwierdź krótko właścicielowi.]`;
-        })
-        .catch((e) => {
-          toast(String(e));
-          return `[Desk: nie udało się zapisać pamięci (${String(e)}).]`;
-        });
-    }
-
-    return null;
+    return manageByMessage(qc, activeBot, () => Promise.resolve(activeMemory), text, tr)?.then(({ note, toast: said, routines }) => {
+      if (said) toast(said);
+      if (routines) {
+        setInspectorOpen(true);
+        setInspectorTab("routines");
+      }
+      return note;
+    }) ?? null;
   };
 
   const toggleBotPaused = async (bot: Bot) => {
@@ -808,7 +697,7 @@ export function BotsView() {
 
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
-      await saveRoutines(bot, withoutRoutine(bot, cron));
+      await saveRoutines(qc, bot, withoutRoutine(bot, cron));
       toast(tr("Usunięto rutynę."));
     } catch (e) {
       toast(String(e));
@@ -888,83 +777,13 @@ export function BotsView() {
     }
   }, [activeBot, activeBotContext, activeThread, store]);
 
-  // Persist bot sessionId + turns in localStorage so every bot keeps its conversation history across restarts.
-  const activeChat = activeThread?.chat;
+  const world = useMemo(
+    () => ({ bots, projects: roots, catalog, geminiProgram, cleanDir, home }),
+    [bots, roots, catalog, geminiProgram, cleanDir, home],
+  );
   useEffect(() => {
-    if (!activeBot || !activeChat) return;
-    const key = `desk2.bot.chat.${activeBot.id}`;
-    try {
-      localStorage.setItem(key, JSON.stringify({ sessionId: activeChat.sessionId, turns: keptTurns(activeChat.turns) }));
-    } catch {
-      // Ignore quota errors
-    }
-    // Streamed text changes the turns many times a second: written when a message is added or an answer ends.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeBot, activeChat?.sessionId, activeChat?.turns.length, activeChat?.busy]);
-
-  useEffect(() => {
-    if (!activeBot || activeThread) return;
-    const cwd = activeBot.projectPath || activeWorkspace || cleanDir || home;
-    if (!cwd) return; // Wait for real workspace / chatDir / home instead of falling back to a nonexistent path.
-    const proj = activeBot.projectPath ? roots.find((p) => p.path === activeBot.projectPath) : undefined;
-    let savedSessionId: string | null = null;
-    let savedTurns: NonNullable<ReturnType<typeof store.get>>["chat"]["turns"] = [];
-    try {
-      const raw = JSON.parse(localStorage.getItem(`desk2.bot.chat.${activeBot.id}`) || "null");
-      if (raw && typeof raw === "object") {
-        if (typeof raw.sessionId === "string" && raw.sessionId) savedSessionId = raw.sessionId;
-        if (Array.isArray(raw.turns)) savedTurns = raw.turns;
-      }
-    } catch {
-      // Ignore corrupt cache
-    }
-    const id = `bot:${activeBot.id}`;
-    const resolved = resolveBotThreadModel(activeBot, catalog, geminiProgram);
-    const botPerm = activeBot.permissions.mode;
-    if (savedTurns.length > 0) {
-      store.seed(
-        {
-          id,
-          title: activeBot.name,
-          cwd,
-          projectPath: proj ? proj.path : activeBot.projectPath || null,
-          projectName: proj ? proj.name : activeBot.projectPath ? baseName(activeBot.projectPath) : "",
-          modelIdx: resolved.modelIdx,
-          effort: resolved.effort,
-          selectedModel: resolved.selectedModel,
-          autoModel: resolved.autoModel,
-          autoFailover: activeBot.autoFailover ?? true,
-          botContext: activeBotContext,
-          account: activeBot.accountId || undefined,
-          perm: botPerm,
-          started: false,
-          createdAt: Date.now(),
-          tile: null,
-          mirror: false,
-          disabledMcp: [],
-        },
-        { ...reopened(id, savedTurns), sessionId: savedSessionId },
-      );
-    } else {
-      store.create({
-        id,
-        title: activeBot.name,
-        cwd,
-        projectPath: proj ? proj.path : activeBot.projectPath || null,
-        projectName: proj ? proj.name : activeBot.projectPath ? baseName(activeBot.projectPath) : "",
-        modelIdx: resolved.modelIdx,
-        effort: resolved.effort,
-        selectedModel: resolved.selectedModel,
-        autoModel: resolved.autoModel,
-        autoFailover: activeBot.autoFailover ?? true,
-        botContext: activeBotContext,
-        account: activeBot.accountId || undefined,
-        perm: botPerm,
-        sessionId: savedSessionId ?? undefined,
-        mirror: false,
-      });
-    }
-  }, [activeBot, activeBotContext, activeThread, activeWorkspace, catalog, cleanDir, geminiProgram, home, roots, store]);
+    if (activeBot && !activeThread) openBotThread(store, activeBot, activeBotContext, activeWorkspace, world);
+  }, [activeBot, activeBotContext, activeThread, activeWorkspace, store, world]);
 
   const discussRunInChat = (run: BotRun) => {
     if (!activeBot || !activeThread) return;
@@ -1146,21 +965,7 @@ export function BotsView() {
     try {
       if (editing) {
         await api.automationsUpdate(editing.id, baseSpec);
-        const proj = targetProject ? roots.find((p) => p.path === targetProject) : undefined;
-        const resolved = resolveBotThreadModel(baseSpec, catalog, geminiProgram);
-        const wsCwd = targetProject || activeWorkspace || cleanDir || home;
-        void store.configure(`bot:${editing.id}`, {
-          cwd: wsCwd,
-          projectPath: targetProject || null,
-          projectName: proj ? proj.name : targetProject ? baseName(targetProject) : "",
-          modelIdx: resolved.modelIdx,
-          effort: resolved.effort,
-          selectedModel: resolved.selectedModel,
-          autoModel: resolved.autoModel,
-          autoFailover: baseSpec.autoFailover ?? true,
-          account: cleanAccountId || undefined,
-          perm: permMode,
-        });
+        void store.configure(botThreadId(editing.id), botThreadSettings(baseSpec, activeWorkspace, world));
         toast(tr("Zapisano bota · {name}").replace("{name}", baseSpec.name));
       } else {
         const created = await api.automationsCreate(baseSpec);
@@ -1406,11 +1211,7 @@ export function BotsView() {
           />
         ) : isTeamSelected ? (
           <TeamChannelPane
-            bots={bots}
-            cleanDir={cleanDir}
-            home={home}
-            catalog={catalog}
-            geminiProgram={geminiProgram}
+            world={world}
             onSelectBot={(id) => setSelectedId(id)}
             onHandoffToBot={handoffToBot}
           />
@@ -1539,7 +1340,7 @@ export function BotsView() {
                   onRemoveSchedule={removeRoutine}
                   onTogglePaused={toggleBotPaused}
                   onRunNow={runBotNow}
-                  onSaveMemory={saveBotMemory}
+                  onSaveMemory={(b, next) => saveBotMemory(qc, b.id, next)}
                   onOpenBrowser={toggleBotBrowser}
                   onOpenWorkspace={(dir) => void api.revealPath(dir).catch((e) => toast(String(e)))}
                   onCopyWebhook={copyBotWebhook}

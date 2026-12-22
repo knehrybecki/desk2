@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 /// One switch per line of the phone's "full access" screen. All off unless the phone asked
 /// for them with the one-time code that the owner showed it.
@@ -35,6 +36,7 @@ pub enum Right {
     /// Any paired phone: what the computer is and whether it is awake.
     Paired,
     Sessions,
+    Approvals,
     Screen,
     Power,
     Unlock,
@@ -58,6 +60,7 @@ impl Rights {
         match right {
             Right::Paired => true,
             Right::Sessions => self.sessions,
+            Right::Approvals => self.approvals,
             Right::Screen => self.screen,
             Right::Power => self.power,
             Right::Unlock => self.unlock,
@@ -96,6 +99,7 @@ pub enum Action {
     /// Sessions with the title and the last words of each.
     Overview,
     /// The conversation of a session. `after`: the revision the phone already shows.
+    /// `slug` with a ":" is a conversation without a terminal: `talk:`, `bot:`, `team:`, `dot:` (see `in_window`).
     Chat { slug: String, #[serde(default)] after: Option<String> },
     /// A message to the agent, pasted as one piece also when it has many lines.
     /// `files`: what `Upload` put on the computer.
@@ -107,8 +111,27 @@ pub enum Action {
     /// What a new session can be: projects and agents.
     Choices,
     NewSession { project: String, agent: String, #[serde(default)] branch: Option<String>, #[serde(default)] task: Option<String> },
+    /// What the agent in a chat asks: yes or no, or the answers to its questions.
+    Answer { slug: String, request: String, allow: bool, #[serde(default)] answers: BTreeMap<String, String> },
+    /// The models that a conversation can change to.
+    Models { slug: String },
+    SetModel { slug: String, agent: String, model: String, effort: String },
+    /// Conversations without a project (Rozmowy).
+    Talks,
+    NewTalk { text: String, #[serde(default)] files: Vec<String>, #[serde(default)] agent: String, #[serde(default)] model: String },
+    RenameTalk { id: String, title: String },
+    MoveTalk { id: String, project: String },
+    DeleteTalk { id: String },
     Bots,
     RunBot { id: String },
+    /// What a bot can be made of: agents, models, accounts, projects, templates.
+    BotChoices,
+    /// `bot`: the fields of the form (`src/phone/bots.ts` reads them). No `id`: a new bot.
+    SaveBot { #[serde(default)] id: Option<String>, bot: Value },
+    DeleteBot { id: String },
+    PauseBot { id: String, paused: bool },
+    BotMemory { id: String },
+    SaveBotMemory { id: String, text: String },
     Usage,
     Power { act: PowerAct },
     /// Types the password on the lock screen of the computer, and only there.
@@ -131,13 +154,30 @@ pub enum Action {
 pub const MAX_EVENTS: usize = 64;
 pub const MAX_TEXT: usize = 8 * 1024;
 const MAX_CLIPBOARD: usize = 128 * 1024;
+const MAX_BOT: usize = 32 * 1024;
+const MAX_FILES: usize = 10;
 
 impl Action {
+    /// Only the page can do it: there is no terminal and no engine behind it.
+    pub fn in_window(&self) -> bool {
+        match self {
+            Self::Chat { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
+            Self::Answer { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
+            | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
+            | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } => true,
+            _ => false,
+        }
+    }
+
     pub fn right(&self) -> Right {
         match self {
             Self::Computer => Right::Paired,
             Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
-            | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage => Right::Sessions,
+            | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
+            | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
+            | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
+            | Self::SaveBotMemory { .. } => Right::Sessions,
+            Self::Answer { .. } => Right::Approvals,
             Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
@@ -164,7 +204,13 @@ impl Action {
                     _ => false,
                 }),
             Self::NewSession { task, .. } => task.as_ref().is_some_and(|t| t.len() > MAX_TEXT),
-            Self::Say { text, files, .. } => (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > 10,
+            Self::Say { text, files, .. } | Self::NewTalk { text, files, .. } => {
+                (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > MAX_FILES
+            }
+            Self::Answer { answers, .. } => answers.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() > MAX_BOT,
+            Self::RenameTalk { title, .. } => title.trim().is_empty() || title.len() > 400,
+            Self::SaveBot { bot, .. } => !bot.is_object() || bot.to_string().len() > MAX_BOT,
+            Self::SaveBotMemory { text, .. } => text.len() > MAX_CLIPBOARD,
             Self::Upload { id, .. } => id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()),
             Self::SetClipboard { text } => text.len() > MAX_CLIPBOARD,
             // Enter in the middle would send half of it.
@@ -425,6 +471,10 @@ mod tests {
         assert!(!only(|r| r.screen = true).allows(sleep.right()));
         assert!(!only(|r| r.power = true).allows(chat.right()));
         assert!(!only(|r| r.sessions = true).allows(Action::Clipboard.right()));
+        // Saying yes to an agent is not the same as writing to it.
+        let answer = Action::Answer { slug: "a".into(), request: "1".into(), allow: true, answers: BTreeMap::new() };
+        assert!(!only(|r| r.sessions = true).allows(answer.right()) && only(|r| r.approvals = true).allows(answer.right()));
+        assert!(!answer.while_locked());
         assert!(Rights::default().allows(Action::Computer.right()));
         assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
         // "Always available" changes a setting of the owner.
@@ -455,6 +505,18 @@ mod tests {
         let ok = |p: &str| Action::Unlock { password: Secret(p.into()) }.check().is_ok();
         assert!(ok("zażółć 1!"));
         assert!(!ok("") && !ok("a\nb") && !ok(&"a".repeat(257)));
+    }
+
+    #[test]
+    fn a_conversation_without_a_terminal_belongs_to_the_window() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        assert!(read(json!({ "kind": "chat", "slug": "talk:chat-1" })).in_window());
+        assert!(!read(json!({ "kind": "chat", "slug": "desk-claude-1" })).in_window());
+        let talk = read(json!({ "kind": "newTalk", "text": "cześć" }));
+        assert!(talk.in_window() && talk.check().is_ok());
+        assert!(read(json!({ "kind": "newTalk", "text": " " })).check().is_err());
+        assert!(read(json!({ "kind": "saveBot", "bot": { "name": "A" } })).check().is_ok());
+        assert!(read(json!({ "kind": "saveBot", "bot": "A" })).check().is_err());
     }
 
     #[test]

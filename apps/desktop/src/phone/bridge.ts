@@ -1,0 +1,489 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { QueryClient } from "@tanstack/react-query";
+import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import { api } from "@/lib/api";
+import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
+import type { Catalog } from "@/lib/chatChoices";
+import { effortArg } from "@/lib/chatCatalog";
+import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
+import { preparePicked } from "@/lib/attachments";
+import { initialTileView, sessionTileViews } from "@/lib/chatUi";
+import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
+import { forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
+import type { MessageQueue } from "@/lib/messageQueue";
+import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
+import { pastChat, resumeModel } from "@/lib/sessionHistory";
+import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
+import { supportsTileChat, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { BOT_AVATARS } from "@/lib/botPresets";
+import { botModelsForAgent, detectGeminiProgram, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotThreadModel } from "@/routes/automationsModel";
+import type { SesModel } from "@/routes/sessionsModel";
+import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
+import { chatState, dotChat, lastSaid, teamChat, threadAgent, threadChat } from "./phoneChat";
+
+/** What Desk's window knows now. Read again for each request. */
+export interface PhoneDesk {
+  sessions: SessionInfo[];
+  hiddenSessions: SessionInfo[];
+  layout: Layout | null;
+  agents: AgentInfo[];
+  accounts: Account[];
+  projects: Project[];
+  home: string;
+  /** Sessions that a workflow opened: they work in their terminals. */
+  flows: ReadonlyMap<string, unknown>;
+  /** The list on the Sesje screen. */
+  model: () => SesModel | null;
+  tr: (text: string) => string;
+}
+
+export interface PhoneParts {
+  store: ChatStore;
+  kept: KeptChats;
+  queue: MessageQueue;
+  team: TeamChannel;
+  qc: QueryClient;
+  desk: () => PhoneDesk;
+}
+
+/** Files come from Rust with the bytes of the pictures. */
+type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
+export type PhoneAskAction = Picked<PhoneAction>
+  | { kind: "startsInChat"; agent: string }
+  | { kind: "begin"; slug: string; text: string };
+
+interface DotStatus { available: boolean; connected: boolean; dotId: string | null; dotName: string | null }
+
+const CATALOG_MS = 6_000;
+const NEW_SESSION_MS = 15_000;
+
+const later = <T>(ms: number, value: T) => new Promise<T>((done) => setTimeout(() => done(value), ms));
+
+/** Answers what a paired phone asks this window for (`phone_window.rs`). `null`: the window has nothing to do with it. */
+export class PhoneBridge {
+  private opening = new Map<string, Promise<string>>();
+  /** Conversations known only from a transcript, by its session id: which chat goes on with it. */
+  private resumed = new Map<string, string>();
+
+  constructor(private p: PhoneParts) {}
+
+  async answer(ask: PhoneAskAction): Promise<unknown> {
+    // The store shows events once per frame, which a window behind others may not have had yet.
+    this.p.store.flush();
+    switch (ask.kind) {
+      case "overview": return this.overview();
+      case "chat": return this.chat(ask.slug, ask.after);
+      case "say": return this.say(ask.slug, ask.text, ask.files);
+      case "interrupt": return this.interrupt(ask.slug);
+      case "answer": return this.decide(ask);
+      case "models": return this.models(ask.slug);
+      case "setModel": return this.setModel(ask);
+      case "startsInChat": {
+        const { layout } = this.p.desk();
+        // The new session comes to the front with its chat asked for.
+        return initialTileView(ask.agent, layout ?? {}, "#?view=chat") === "chat";
+      }
+      case "begin": return this.begin(ask.slug, ask.text);
+      case "talks": return { talks: await this.talks() };
+      case "newTalk": return this.newTalk(ask);
+      case "renameTalk": {
+        const id = await this.talk(ask.id);
+        this.p.store.rename(id, ask.title.trim());
+        return {};
+      }
+      case "moveTalk": return this.moveTalk(ask.id, ask.project);
+      case "deleteTalk": return this.deleteTalk(ask.id);
+      case "bots": return this.bots();
+      case "botChoices": return this.botChoices();
+      case "saveBot": return this.saveBot(ask);
+      case "deleteBot": {
+        await api.automationsDelete(ask.id);
+        void this.p.store.close(botThreadId(ask.id));
+        void this.p.store.close(`bot-team:${ask.id}`);
+        return this.botsChanged();
+      }
+      case "pauseBot": {
+        await api.automationsPause(ask.id, ask.paused);
+        return this.botsChanged();
+      }
+      case "botMemory": return { text: await api.automationsMemory(ask.id) };
+      case "saveBotMemory": {
+        await saveBotMemory(this.p.qc, ask.id, ask.text);
+        return {};
+      }
+      default: throw new Error("not a valid request");
+    }
+  }
+
+  // ---- one conversation, wherever it is -----------------------------------------------------------------------
+
+  /** The chat of a tile that shows it, opened when it is not on the screen yet; null: the tile shows its terminal. */
+  private tile(slug: string): string | null {
+    const { sessions, hiddenSessions, layout, agents, flows } = this.p.desk();
+    const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
+    if (!session || !supportsTileChat(session.agent)) return null;
+    if (sessionTileViews.peek(slug, session.agent, layout ?? {}, flows.has(slug)) !== "chat") return null;
+    const id = tileChatId(slug);
+    if (!this.p.kept.open(id)) this.p.store.create(tileChatOptions(session, layout, agents));
+    return id;
+  }
+
+  /** Id of the thread behind a slug; null: a terminal. */
+  private async thread(slug: string): Promise<string | null> {
+    if (slug.startsWith("talk:")) return this.talk(slug);
+    if (slug.startsWith("bot:")) return this.bot(slug.slice(4));
+    return this.tile(slug);
+  }
+
+  private async chat(slug: string, after?: string | null) {
+    const { store, queue, team, desk } = this.p;
+    const { tr } = desk();
+    if (slug === "team:") return teamChat(team.list(), team.busy(), tr("Kanał zespołu"), after);
+    if (slug.startsWith("dot:")) return this.dot(slug.slice(4), after);
+    const id = await this.thread(slug);
+    const thread = id && store.get(id);
+    if (!thread) return null;
+    const row = desk().model()?.sessions.find((s) => s.slug === slug);
+    return threadChat(thread, row?.title ?? "", queue.list(thread.meta.id), tr, after);
+  }
+
+  private async say(slug: string, text: string, files: PickedAttachment[] = []) {
+    const { team, qc, store, desk } = this.p;
+    const { tr } = desk();
+    if (slug === "team:") {
+      const world = await this.world();
+      if (!await team.send(text, teamTargets(text, world.bots), world)) throw new Error(tr("Poczekaj, aż agent skończy odpowiedź"));
+      return {};
+    }
+    if (slug.startsWith("dot:")) {
+      void sendToDot(qc, slug.slice(4), { requestId: crypto.randomUUID(), text, createdAtMs: Date.now() });
+      return {};
+    }
+    const id = await this.thread(slug);
+    if (!id) return null;
+    if (slug.startsWith("bot:")) {
+      const bot = await this.findBot(slug.slice(4));
+      const done = await manageByMessage(qc, bot, () => api.automationsMemory(bot.id), text, tr);
+      if (done) store.note(id, done.note);
+    }
+    await this.deliver(id, text, files);
+    return {};
+  }
+
+  /** Like the composer: at once when the agent is free, else after its answer. Does not wait for the answer. */
+  private async deliver(id: string, text: string, files: PickedAttachment[] = []) {
+    const { store, queue } = this.p;
+    const ready = files.length ? await preparePicked(files) : [];
+    if (store.accepts(id) && !queue.list(id).some((m) => m.mode === "after")) void store.send(id, text, ready);
+    else queue.add(id, text, ready);
+  }
+
+  private async interrupt(slug: string) {
+    if (slug === "team:") {
+      this.p.team.interrupt();
+      return {};
+    }
+    if (slug.startsWith("dot:")) return {};
+    const id = await this.thread(slug);
+    if (!id) return null;
+    void this.p.store.interrupt(id);
+    return {};
+  }
+
+  private async decide({ slug, request, allow, answers }: Extract<PhoneAction, { kind: "answer" }>) {
+    const { store, desk } = this.p;
+    const id = await this.thread(slug);
+    const given = answers && Object.keys(answers).length > 0;
+    const done = !!id && (given && allow ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow));
+    if (!done) throw new Error(desk().tr("To pytanie jest już nieaktualne."));
+    return {};
+  }
+
+  // ---- models ------------------------------------------------------------------------------------------------
+
+  /** The models of the agents; what is known when they take too long to tell. */
+  private catalog(): Promise<Catalog | undefined> {
+    const known = readCachedCatalog("", undefined);
+    return Promise.race([
+      fetchChatCatalogCached(this.p.desk().home || "/", "", undefined, false).catch(() => known),
+      later(CATALOG_MS, known),
+    ]);
+  }
+
+  private async models(slug: string): Promise<PhoneModels> {
+    const thread = await this.open(slug);
+    const { agents } = this.p.desk();
+    const catalog = await this.catalog();
+    const program = detectGeminiProgram(agents, catalog);
+    const agent = threadAgent(thread);
+    const { meta } = thread;
+    const current = threadModel(meta);
+    const auto = agent === "auto";
+    return {
+      agent,
+      model: auto ? "" : findBotModelOption(botModelsForAgent(agent, catalog, program), current.id)?.id ?? current.id,
+      effort: auto ? "" : meta.selectedModel ? meta.selectedModel.effort ?? "" : effortArg(current.agent, meta.effort),
+      agents: phoneAgents(agents, catalog, program),
+    };
+  }
+
+  private async setModel({ slug, agent, model, effort }: Extract<PhoneAction, { kind: "setModel" }>) {
+    const { store, desk } = this.p;
+    const { meta } = await this.open(slug);
+    if (!await store.configure(meta.id, await this.picked(agent, model, effort))) throw new Error(desk().tr("Poczekaj, aż agent skończy odpowiedź"));
+    return {};
+  }
+
+  private async picked(agent: string, model: string, effort: string) {
+    const { agents, tr } = this.p.desk();
+    if (!installedBotAgentIds(agents).includes(agent)) throw new Error(tr("Tego agenta nie ma na komputerze."));
+    const catalog = await this.catalog();
+    return resolveBotThreadModel({ agent, model, effort }, catalog, detectGeminiProgram(agents, catalog));
+  }
+
+  private async open(slug: string): Promise<Thread> {
+    const id = await this.thread(slug);
+    const thread = id ? this.p.store.get(id) : undefined;
+    if (!thread) throw new Error(this.p.desk().tr("Ta rozmowa działa w terminalu. Model zmienisz w nim."));
+    return thread;
+  }
+
+  // ---- sessions ----------------------------------------------------------------------------------------------
+
+  private overview() {
+    const { desk, store } = this.p;
+    const model = desk().model();
+    if (!model) return null;
+    const { projects, sessions } = model;
+    const place = new Map(projects.flatMap((p) => p.worktrees.map((w) => `${p.id}\n${w.id}`)).map((key, i) => [key, i]));
+    const at = (s: (typeof sessions)[number]) => place.get(`${s.projId}\n${s.wtId}`) ?? projects.length * 1000;
+    return sessions.filter((s) => !s.slept).sort((a, b) => at(a) - at(b)).map((s) => {
+      const project = projects.find((p) => p.id === s.projId);
+      const branch = project?.worktrees.find((w) => w.id === s.wtId)?.branch;
+      const id = this.tile(s.slug);
+      const thread = id ? store.get(id) : undefined;
+      return {
+        slug: s.slug,
+        title: s.title,
+        ...(project && { project: { path: project.path, name: project.name, color: project.color, group: project.groupName } }),
+        ...(branch && { branch }),
+        ...(thread?.chat.turns.length && { state: chatState(thread.chat), said: lastSaid(thread.chat.turns), agent: threadAgent(thread) }),
+      };
+    });
+  }
+
+  /** The first message of a session that the phone has just opened. */
+  private async begin(slug: string, text: string) {
+    const { store, qc, desk } = this.p;
+    // A tile with this slug was here before: its conversation is not this one.
+    forgetTileChat(slug);
+    void qc.refetchQueries({ queryKey: ["sessions"] });
+    const until = Date.now() + NEW_SESSION_MS;
+    while (!desk().sessions.some((s) => s.slug === slug)) {
+      if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
+      await later(100, null);
+    }
+    sessionTileViews.set(slug, "chat");
+    const id = this.tile(slug);
+    if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
+    if (store.get(id)?.chat.turns.length) store.clear(id);
+    await this.deliver(id, text);
+    return {};
+  }
+
+  // ---- Rozmowy -----------------------------------------------------------------------------------------------
+
+  private cleanDir = () => this.p.qc.fetchQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
+
+  private async transcripts(): Promise<HistorySession[]> {
+    const [dir, all] = await Promise.all([
+      this.cleanDir(),
+      this.p.qc.fetchQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false), staleTime: 10_000 }).catch(() => []),
+    ]);
+    return all.filter((s) => s.path === dir);
+  }
+
+  private async talks(): Promise<PhoneTalk[]> {
+    const { store, kept } = this.p;
+    const transcripts = await this.transcripts();
+    const threads = store.getSnapshot().filter((t) => isLoose(t) && !t.meta.temporary && t.chat.turns.length > 0);
+    const agents = new Map([
+      ...transcripts.map((t) => [TRANSCRIPT_ROW + t.id, t.agent as string] as const),
+      ...kept.loose().map((r) => [r.id, r.agent] as const),
+    ]);
+    return looseRows(threads, kept.loose(), transcripts).map((r) => {
+      const thread = store.get(r.id);
+      const last = transcripts.find((t) => t.id === r.sessionId)?.last;
+      return {
+        id: `talk:${r.id}`,
+        title: r.title,
+        agent: thread ? threadAgent(thread) : agents.get(r.id) ?? "claude",
+        at: r.at,
+        state: thread ? chatState(thread.chat) : "idle",
+        said: thread ? lastSaid(thread.chat.turns) : last && !last.mine ? last.text : "",
+        project: r.projectName,
+        canDelete: !r.id.startsWith(TRANSCRIPT_ROW),
+      };
+    });
+  }
+
+  /** The chat of a conversation from the list, opened when it is not on the screen. */
+  private talk(slug: string): Promise<string> {
+    const id = slug.replace(/^talk:/, "");
+    const going = this.opening.get(id);
+    if (going) return going;
+    const open = this.openTalk(id).finally(() => this.opening.delete(id));
+    this.opening.set(id, open);
+    return open;
+  }
+
+  private async openTalk(id: string): Promise<string> {
+    const { store, kept, desk } = this.p;
+    const { tr, layout } = desk();
+    const known = id.startsWith(TRANSCRIPT_ROW) ? undefined : id;
+    if (known) {
+      // Only a conversation from this list: a tile or a bot has a slug of its own.
+      const thread = store.get(known);
+      if (thread ? isLoose(thread) : kept.loose().some((r) => r.id === known) && kept.open(known)) return known;
+      throw new Error(tr("Nie ma już zapisu tej rozmowy."));
+    }
+    const sessionId = id.slice(TRANSCRIPT_ROW.length);
+    const before = this.resumed.get(sessionId)
+      ?? store.getSnapshot().find((t) => isLoose(t) && t.chat.sessionId === sessionId)?.meta.id
+      ?? kept.loose().find((r) => r.sessionId === sessionId)?.id;
+    if (before && kept.open(before)) return before;
+    const session = (await this.transcripts()).find((s) => s.id === sessionId);
+    if (!session) throw new Error(tr("Nie ma już zapisu tej rozmowy."));
+    const { agent, account, path, title } = session;
+    const { turns, usage } = pastChat(await api.sessionTranscript(agent, account, sessionId), session);
+    const made = store.create({
+      cwd: path, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", account,
+      title, sessionId, turns, usage, ...resumeModel(session),
+    });
+    this.resumed.set(sessionId, made);
+    return made;
+  }
+
+  private async newTalk({ text, files, agent, model }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
+    const { store, desk } = this.p;
+    const { layout, home } = desk();
+    const settings = agent ? await this.picked(agent, model ?? "", "") : {};
+    const cwd = (await this.cleanDir()) || home || "/";
+    const id = store.create({ cwd, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", ...settings });
+    await this.deliver(id, text, files);
+    return { id: `talk:${id}` };
+  }
+
+  private async moveTalk(slug: string, path: string) {
+    const { store, desk } = this.p;
+    const id = await this.talk(slug);
+    const project = desk().projects.find((p) => p.path === path);
+    if (path && !project) throw new Error(desk().tr("Tego projektu nie ma w Desku."));
+    const place = project
+      ? { cwd: project.path, projectPath: project.path, projectName: project.name }
+      : { cwd: await this.cleanDir(), projectPath: null, projectName: "" };
+    if (!await store.configure(id, place)) throw new Error(desk().tr("Poczekaj, aż agent skończy odpowiedź"));
+    return {};
+  }
+
+  private deleteTalk(slug: string) {
+    const id = slug.replace(/^talk:/, "");
+    const { store, kept, desk } = this.p;
+    const thread = store.get(id);
+    if (thread ? !isLoose(thread) : !kept.loose().some((r) => r.id === id)) throw new Error(desk().tr("Nie ma już zapisu tej rozmowy."));
+    kept.remove(id);
+    return {};
+  }
+
+  // ---- bots --------------------------------------------------------------------------------------------------
+
+  private allBots = () => this.p.qc.fetchQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), staleTime: 2_000 });
+
+  private async findBot(id: string): Promise<Bot> {
+    const bot = (await this.allBots()).find((b) => b.id === id && isPersonalBot(b));
+    if (!bot) throw new Error(this.p.desk().tr("Tego bota już nie ma."));
+    return bot;
+  }
+
+  private async world(): Promise<BotWorld> {
+    const { projects, home, agents } = this.p.desk();
+    const [bots, cleanDir] = await Promise.all([this.allBots(), this.cleanDir()]);
+    const catalog = readCachedCatalog("", undefined);
+    return { bots: bots.filter(isPersonalBot), projects: projects.filter((p) => !p.worktreeOf), catalog, geminiProgram: detectGeminiProgram(agents, catalog), cleanDir, home };
+  }
+
+  private async bot(id: string): Promise<string> {
+    const thread = botThreadId(id);
+    return this.p.store.get(thread) ? thread : readyBotThread(this.p.store, await this.findBot(id), await this.world());
+  }
+
+  private async botsChanged() {
+    await this.p.qc.invalidateQueries({ queryKey: ["automations"] });
+    return {};
+  }
+
+  private dotStatus = () => this.p.qc.fetchQuery({
+    queryKey: ["chatgpt-dot-status"], staleTime: 60_000,
+    queryFn: () => invoke<DotStatus>("chatgpt_dot_status").catch(() => null),
+  });
+
+  private async bots(): Promise<PhoneBots> {
+    const { store, desk } = this.p;
+    const { tr } = desk();
+    const [{ bots, catalog, geminiProgram }, dot] = await Promise.all([this.world(), Promise.race([this.dotStatus(), later(3_000, null)])]);
+    const rows = await Promise.all(bots.map(async (bot) => {
+      const chat = store.get(botThreadId(bot.id))?.chat;
+      return phoneBot(bot, await api.automationsRuns(bot.id).catch(() => []), chat ? chatState(chat) : "idle", tr, catalog, geminiProgram);
+    }));
+    return { bots: rows, dot: dot?.available ? { id: dot.dotId ?? "", name: dot.dotName || "Dot", connected: dot.connected } : null };
+  }
+
+  private async botChoices(): Promise<PhoneBotChoices> {
+    const { agents, accounts, tr } = this.p.desk();
+    const [catalog, templates, { projects }] = await Promise.all([this.catalog(), api.automationsTemplates().catch(() => []), this.world()]);
+    return {
+      agents: phoneAgents(agents, catalog, detectGeminiProgram(agents, catalog)),
+      accounts: accounts.map(({ id, agent, name }) => ({ id, agent, name })),
+      projects: projects.map(({ path, name }) => ({ path, name })),
+      avatars: BOT_AVATARS,
+      templates: phoneTemplates(templates, installedBotAgentIds(agents), tr),
+    };
+  }
+
+  private async saveBot({ id, bot: form }: Extract<PhoneAction, { kind: "saveBot" }>) {
+    const { store, desk } = this.p;
+    const { tr, agents, accounts, projects } = desk();
+    const before = id ? await this.findBot(id) : undefined;
+    // The form comes from outside of this window: what it names must exist here.
+    if (!form.name?.trim()) throw new Error(tr("Wpisz nazwę bota."));
+    if (!["read", "ask", "yolo"].includes(form.permission)) throw new Error("not a valid request");
+    if (form.projectPath && form.projectPath !== before?.projectPath && !projects.some((p) => p.path === form.projectPath)) throw new Error(tr("Tego projektu nie ma w Desku."));
+    if (form.agent !== before?.agent && !installedBotAgentIds(agents).includes(form.agent)) throw new Error(tr("Tego agenta nie ma na komputerze."));
+    if (form.accountId && form.accountId !== before?.accountId && !accounts.some((a) => a.id === form.accountId)) throw new Error(tr("Tego konta nie ma w Desku."));
+    const catalog = await this.catalog();
+    const spec = specFromForm(form, before, catalog, detectGeminiProgram(agents, catalog));
+    const saved = before ? await api.automationsUpdate(before.id, spec) : await api.automationsCreate(spec);
+    await this.botsChanged();
+    if (store.get(botThreadId(saved.id))) {
+      const workspace = await api.automationsWorkspace(saved.id).catch(() => "");
+      await store.configure(botThreadId(saved.id), botThreadSettings(spec, workspace, await this.world()));
+      store.rename(botThreadId(saved.id), spec.name);
+    }
+    return { id: saved.id, form: formOf(spec, catalog) };
+  }
+
+  // ---- ChatGPT's Dot -----------------------------------------------------------------------------------------
+
+  private async dot(id: string, after?: string | null) {
+    const { qc } = this.p;
+    const key = dotHistoryKey(id);
+    const known = qc.getQueryData<DotPage>(key);
+    const page = await qc.fetchQuery<DotPage>({
+      queryKey: key,
+      staleTime: awaitsDot(known) ? 2_500 : 12_000,
+      queryFn: async () => withNewest(qc.getQueryData<DotPage>(key), await readDotPage(id)),
+    });
+    const status = await this.dotStatus();
+    return dotChat(page, qc.getQueryData<DotOutgoing[]>(dotOutgoingKey(id)) ?? [], awaitsDot(page), status?.dotName || "Dot", after);
+  }
+}

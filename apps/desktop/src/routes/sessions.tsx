@@ -39,16 +39,16 @@ import {ChatLauncher,type LaunchChoice} from "@/components/chat/ChatLauncher";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
-import { brandAvatarId } from "@/lib/chatChoices";
+import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { approvalLine } from "@/lib/chatModel";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
-import { threadModel, tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
+import { tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
-import { buildSesModel, type ChatPendingEntry, type SessionThreadOverride, type WorkflowLoadStatus } from "./sessionsModel";
+import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from "./sessionsModel";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import template from "./dc/sessions.tpl.html?raw";
@@ -163,38 +163,11 @@ export function SessionsView() {
   }, [tauri]);
 
   const programs = useProgramStatuses();
-  const agyInstalled = useMemo(
-    () => agents.some((a) => a.installed && (a.id === "antigravity" || a.command === "agy")),
-    [agents],
-  );
   const installedChatAgents = useMemo(
     () => agents.filter((a) => a.installed && ["claude", "codex", "gemini", "antigravity", "opencode"].includes(a.id)),
     [agents],
   );
-  const threadOverrides = useMemo(() => {
-    const map = new Map<string, SessionThreadOverride>();
-    for (const t of threads) {
-      if (!t.meta.tile || t.meta.mirror) continue;
-      const m = threadModel(t.meta);
-      const prog = t.meta.selectedModel?.program ?? (m.agent === "gemini" && agyInstalled ? "agy" : undefined);
-      const resolvedBrand = t.meta.autoModel && !t.meta.autoDecision
-        ? "auto"
-        : brandAvatarId(m.agent, prog);
-      const activeName = t.chat.models.find((cm) => cm.id === t.chat.currentModel)?.name ?? t.chat.currentModel;
-      const baseModelLabel = t.meta.autoModel
-        ? (t.meta.autoDecision ? `Auto · ${activeName || m.name}` : "Auto")
-        : (t.meta.selectedModel?.name ?? activeName ?? m.name);
-      const modelLabel = t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel;
-      map.set(t.meta.tile, {
-        brandAvatar: resolvedBrand,
-        modelLabel,
-        title: t.meta.title || undefined,
-        accountId: t.meta.account,
-        busy: t.chat.busy,
-      });
-    }
-    return map;
-  }, [threads, agyInstalled]);
+  const threadOverrides = useMemo(() => sessionOverrides(threads, agents), [threads, agents]);
 
   const { data: flowRuns } = useFlowRuns();
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
