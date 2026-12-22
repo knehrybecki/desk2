@@ -11,6 +11,7 @@ const env = vi.hoisted(() => ({
   alerts: [] as any[],
   wakes: [] as any[],
   clipboard: '',
+  known: true,
 }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
@@ -48,7 +49,7 @@ vi.mock('./approvalNotificationService', () => ({
   presentApprovalNotification: async () => {},
   presentBotReplyNotification: async (id: string, title: string) => { env.botNotifs.push([id, title]); },
   requestApprovalNotificationPermission: async () => true,
-  authenticateForApprovalAction: async () => true,
+  authenticateForApprovalAction: async () => env.known,
 }));
 // Strings come back as their own key, so a test can look for `approvalDetailsMissing`.
 vi.mock('./i18n', () => ({
@@ -70,13 +71,13 @@ vi.mock('./desk/FileScreens', () => names('FilesScreen'));
 vi.mock('./desk/ListScreens', () => names('HomeScreen', 'BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/MoreScreens', () => names('NotificationsScreen', 'SettingsScreen'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'ChangesScreen', 'TerminalScreen', 'Composer'));
-vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet'));
+vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'UnlockSheet'));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
 const slug = 'real-session';
 const askId = 'unit:tool:request-1';
 const nowSec = () => Math.floor(Date.now() / 1000);
-const rights = { sessions: true, approvals: true, screen: true, power: true, files: true };
+const rights = { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true };
 const refuse = (code: string) => ({ type: 'error', code, message: code });
 const session = (id: string, more = {}) => ({ slug: id, agent: 'claude', path: `/work/${id}`, instance: 0, state: 'idle', title: id, said: 'done', ...more });
 const ask = (more = {}) => ({ id: askId, slug, message: 'Write', tool: 'Write', input: 'file_path: a.txt', ts: nowSec(), ...more });
@@ -420,6 +421,48 @@ describe('computer', () => {
       expect(actions('screen')).toHaveLength(before);
       rt.unmount();
     }
+  });
+
+  it('unlocks the computer only with the right to it and after the phone knows its owner', async () => {
+    const { get, actions, settle, world, pass } = await shell();
+    world.computer = { ...world.computer, screenLocked: true };
+    get('Tabs').onOpen('computer');
+    await pass(4000);
+    expect(get('ComputerScreen').screenNote).toContain('locked');
+    get('ComputerScreen').onAct('unlock');
+    await settle();
+    expect(get('Toast').message).toContain('Remote and phone');
+
+    world.computer = { ...world.computer, rights: { ...rights, unlock: true } };
+    await pass(4000);
+    get('ComputerScreen').onAct('unlock');
+    await settle();
+    env.known = false;
+    expect(await get('UnlockSheet').onUnlock('tajne')).toBeTruthy();
+    expect(actions('unlock')).toEqual([]);
+
+    env.known = true;
+    world.on.unlock = () => ({ type: 'error', code: 'action', message: 'wrong password' });
+    expect(await get('UnlockSheet').onUnlock('zle')).toContain('wrong password');
+    world.on.unlock = () => { world.computer = { ...world.computer, screenLocked: false }; return { type: 'done', data: {} }; };
+    expect(await get('UnlockSheet').onUnlock('tajne')).toBe('');
+    await settle();
+    expect(actions('unlock').at(-1)).toEqual({ kind: 'unlock', password: 'tajne' });
+    expect(get('ComputerScreen').screenNote).toBeNull();
+  });
+
+  it('asks for a sharper picture only while it is zoomed', async () => {
+    const { get, actions, settle, pass } = await shell();
+    get('Tabs').onOpen('computer');
+    await settle();
+    get('ComputerScreen').onControl();
+    await settle();
+    get('RemoteScreen').onSharp(true);
+    await pass(200);
+    expect(actions('screen').at(-1).width).toBe(1920);
+    get('RemoteScreen').onSharp(false);
+    await pass(200);
+    expect(actions('screen').at(-1).width).toBe(1280);
   });
 
   it('puts to sleep only after a yes, then wakes the known network cards', async () => {

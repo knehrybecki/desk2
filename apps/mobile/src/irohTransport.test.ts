@@ -273,7 +273,7 @@ describe('IrohTransport native clients', () => {
 });
 
 describe('rights and actions', () => {
-  const rights = { sessions: true, approvals: false, screen: true, power: true, files: true };
+  const rights = { sessions: true, approvals: false, screen: true, power: true, unlock: false, files: true };
   const code = 'desk://pair/' + Buffer.from(JSON.stringify({ v: 1, node: 'n', relay: null, token: 'once' })).toString('base64url');
 
   it('connects with the chosen rights, and with the same token by the old request when Desk is older', async () => {

@@ -25,7 +25,7 @@ static HAND: Mutex<Option<Instant>> = Mutex::new(None);
 /// A phone that lost the connection cannot let go, so the button goes up by itself.
 const SILENCE: Duration = Duration::from_secs(20);
 
-fn hand() -> MutexGuard<'static, Option<Instant>> {
+pub(super) fn hand() -> MutexGuard<'static, Option<Instant>> {
     HAND.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -121,7 +121,7 @@ fn click(right: bool, double: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn type_text(text: &str) -> Result<(), String> {
+pub(super) fn type_text(text: &str) -> Result<(), String> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let mut at = 0;
     while at < units.len() {
@@ -141,7 +141,7 @@ fn type_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn press(combo: &str) -> Result<(), String> {
+pub(super) fn press(combo: &str) -> Result<(), String> {
     let (code, mods) = keys::parse_combo(combo)?;
     let mut flags = CGEventFlags::empty();
     for (on, flag) in [

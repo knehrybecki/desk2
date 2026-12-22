@@ -22,6 +22,7 @@ const RIGHTS = [
   ["screen", "Ekran, mysz i klawiatura"],
   ["power", "Budzenie, blokada i uśpienie"],
   ["files", "Pliki i schowek"],
+  ["unlock", "Odblokowanie komputera hasłem"],
 ] as const;
 const MAIL_CHANNEL = "mail";
 
@@ -305,7 +306,7 @@ export function NativeRemoteView() {
                                 type="button"
                                 className="switch"
                                 role="switch"
-                                aria-checked={rights[right]}
+                                aria-checked={!!rights[right]}
                                 aria-label={`${d.name} · ${tr(label)}`}
                                 onClick={() => void run(() => remoteNative.rights(d.nodeId, { ...rights, [right]: !rights[right] }))}
                               />
@@ -313,6 +314,9 @@ export function NativeRemoteView() {
                             </label>
                           );
                         })}
+                        {rightsOf(d).unlock && (
+                          <span className="muted">{tr("Hasło wpisujesz na telefonie za każdym razem. Desk go nie zapisuje i wpisuje je tylko na ekranie blokady Maca.")}</span>
+                        )}
                         {rightsOf(d).screen && (
                           <span className="muted">{tr("Kto steruje myszą i klawiaturą, może na tym komputerze wszystko, także zmienić te przełączniki.")}</span>
                         )}

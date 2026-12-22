@@ -4,7 +4,8 @@ import { squeeze } from './logic';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
 
-export interface Frame { uri: string; width: number; height: number; screen: { w: number; h: number } }
+/** `n` counts the pictures, so the same picture seen twice is still two of them. */
+export interface Frame { n: number; uri: string; width: number; height: number; screen: { w: number; h: number } }
 
 /** The picture of the screen, asked for again after each answer while `on`. */
 export function useScreen(act: Act, on: boolean, width: number, pause: number) {
@@ -13,6 +14,7 @@ export function useScreen(act: Act, on: boolean, width: number, pause: number) {
   const [error, setError] = useState('');
   /** Movements that the picture does not show yet: until they arrive its pointer is old. */
   const ahead = useRef(0);
+  const count = useRef(0);
   useEffect(() => {
     if (!on) return;
     let alive = true;
@@ -25,7 +27,7 @@ export function useScreen(act: Act, on: boolean, width: number, pause: number) {
         const shot = await act<PhoneScreen>({ kind: 'screen', width, after: last });
         if (!alive) return;
         last = shot.id;
-        if (shot.jpeg) setFrame({ uri: `data:image/jpeg;base64,${shot.jpeg}`, width: shot.width, height: shot.height, screen: shot.screen });
+        if (shot.jpeg) setFrame({ n: count.current += 1, uri: `data:image/jpeg;base64,${shot.jpeg}`, width: shot.width, height: shot.height, screen: shot.screen });
         if (moved === ahead.current) setPointer(shot.pointer);
         setError('');
       } catch (e) {

@@ -1165,6 +1165,8 @@ export interface PhoneRights {
   approvals: boolean;
   screen: boolean;
   power: boolean;
+  /** Typing the password on the lock screen of the computer. Off until the owner turns it on. */
+  unlock: boolean;
   files: boolean;
 }
 
@@ -1191,6 +1193,8 @@ export type PhoneAction =
   | { kind: "runBot"; id: string }
   | { kind: "usage" }
   | { kind: "power"; act: "screenOn" | "lock" | "sleep" }
+  /** Only on the lock screen of macOS; the password is not kept anywhere. */
+  | { kind: "unlock"; password: string }
   | { kind: "keepAwake"; on: boolean }
   | { kind: "screen"; width: number; after?: string | null }
   | { kind: "input"; events: PhoneInput[] }
@@ -1206,6 +1210,8 @@ export interface PhoneComputer {
   os: "macos" | "windows" | "linux";
   /** Desk itself is locked. */
   locked: boolean;
+  /** The computer shows its lock screen. Missing in an older Desk. */
+  screenLocked?: boolean;
   battery: { percent: number; charging: boolean } | null;
   celsius: number | null;
   /** "Always available" is on. */

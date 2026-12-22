@@ -14,7 +14,20 @@ pub struct Rights {
     pub approvals: bool,
     pub screen: bool,
     pub power: bool,
+    /// Typing the password on the lock screen of the computer.
+    pub unlock: bool,
     pub files: bool,
+}
+
+/// The password of the owner. It cannot be printed, so it cannot end up in a log.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +37,7 @@ pub enum Right {
     Sessions,
     Screen,
     Power,
+    Unlock,
     Files,
 }
 
@@ -35,6 +49,7 @@ impl Rights {
             approvals: self.approvals && other.approvals,
             screen: self.screen && other.screen,
             power: self.power && other.power,
+            unlock: self.unlock && other.unlock,
             files: self.files && other.files,
         }
     }
@@ -45,6 +60,7 @@ impl Rights {
             Right::Sessions => self.sessions,
             Right::Screen => self.screen,
             Right::Power => self.power,
+            Right::Unlock => self.unlock,
             Right::Files => self.files,
         }
     }
@@ -95,6 +111,8 @@ pub enum Action {
     RunBot { id: String },
     Usage,
     Power { act: PowerAct },
+    /// Types the password on the lock screen of the computer, and only there.
+    Unlock { password: Secret },
     /// "Always available": the computer does not fall asleep by itself.
     KeepAwake { on: bool },
     /// A picture of the display the pointer is on. `after`: the picture the phone shows.
@@ -121,6 +139,7 @@ impl Action {
             Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage => Right::Sessions,
             Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
+            Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Upload { .. } => Right::Files,
@@ -128,9 +147,10 @@ impl Action {
     }
 
     /// Desk's own lock guards sessions, screen and files. Whether the computer is awake is no secret,
-    /// and turning the screen on, locking it or putting it to sleep opens nothing.
+    /// and turning the screen on, locking it or putting it to sleep opens nothing. Unlocking the
+    /// computer leaves Desk locked.
     pub fn while_locked(&self) -> bool {
-        matches!(self, Self::Computer | Self::Power { .. })
+        matches!(self, Self::Computer | Self::Power { .. } | Self::Unlock { .. })
     }
 
     /// Refused before anything is done.
@@ -147,6 +167,8 @@ impl Action {
             Self::Say { text, files, .. } => (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > 10,
             Self::Upload { id, .. } => id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()),
             Self::SetClipboard { text } => text.len() > MAX_CLIPBOARD,
+            // Enter in the middle would send half of it.
+            Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
             Self::Key { key, .. } => !terminal_key(key),
             _ => false,
         };
@@ -418,6 +440,21 @@ mod tests {
             Action::Input { events: vec![Input::Move { dx: 1.5, dy: -2. }, Input::Click { right: false, double: false }] }
         );
         assert!(serde_json::from_value::<Action>(json!({ "kind": "shell", "command": "ls" })).is_err());
+    }
+
+    #[test]
+    fn unlocking_needs_a_right_of_its_own_and_its_password_is_never_printed() {
+        let action = serde_json::from_value::<Action>(json!({ "kind": "unlock", "password": "tajne" })).unwrap();
+        assert!(!format!("{action:?}").contains("tajne"));
+        let rest = Rights { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true };
+        assert!(!rest.allows(action.right()));
+        assert!(Rights { unlock: true, ..rest }.allows(action.right()));
+        // A phone paired before this right existed does not have it.
+        let old: Rights = serde_json::from_value(json!({ "sessions": true, "power": true })).unwrap();
+        assert!(!old.unlock);
+        let ok = |p: &str| Action::Unlock { password: Secret(p.into()) }.check().is_ok();
+        assert!(ok("zażółć 1!"));
+        assert!(!ok("") && !ok("a\nb") && !ok(&"a".repeat(257)));
     }
 
     #[test]

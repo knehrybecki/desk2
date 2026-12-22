@@ -4,7 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, BackHandler, Linking, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
-import { configureApprovalNotificationHandler } from './src/approvalNotificationService';
+import { authenticateForApprovalAction, configureApprovalNotificationHandler } from './src/approvalNotificationService';
 import { Toast } from './src/components/Toast';
 import { AsleepScreen, ComputerScreen, RemoteScreen, type Act } from './src/desk/ComputerScreens';
 import { FilesScreen } from './src/desk/FileScreens';
@@ -14,7 +14,7 @@ import { loadComputer, saveComputer, forgetComputer, type LastComputer } from '.
 import { NotificationsScreen, SettingsScreen, type Notice } from './src/desk/MoreScreens';
 import { pickFile, type Pick } from './src/desk/pickFile';
 import { ChangesScreen, ChatScreen, Composer, TerminalScreen, type Ask } from './src/desk/SessionScreens';
-import { BotSheet, ClipboardSheet, ListSheet, ModelSheet, NewSessionSheet, type Item } from './src/desk/Sheets';
+import { BotSheet, ClipboardSheet, ListSheet, ModelSheet, NewSessionSheet, UnlockSheet, type Item } from './src/desk/Sheets';
 import { AccessScreen, HelloScreen } from './src/desk/StartScreens';
 import { C } from './src/desk/ui';
 import { MAX_UPLOAD, upload } from './src/desk/upload';
@@ -44,7 +44,7 @@ type Screen =
 type Sheet =
   | { k: 'new'; preset?: string }
   | { k: 'bot'; bot: PhoneBot }
-  | { k: 'menu' | 'tabs' | 'model' | 'more' | 'clipboard' | 'attach' };
+  | { k: 'menu' | 'tabs' | 'model' | 'more' | 'clipboard' | 'attach' | 'unlock' };
 interface Attached { id: string; name: string; path: string | null }
 interface Written { text: string; seen: number; at: number }
 
@@ -249,12 +249,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   // ------------------------------------------------------- the computer ----
 
   const remote = top?.k === 'remote';
+  const [sharp, setSharp] = useState(false);
   const screenNote = !computer ? null
-    : computer.locked ? w.deskLocked
+    : computer.screenLocked ? w.macLocked : computer.locked ? w.deskLocked
       : !computer.rights.screen ? w.noScreenRight
         : !computer.seesScreen || !computer.controls ? w.noScreenPermission : null;
   const watching = active && online !== false && !!computer && !screenNote && (remote || (!top && tab === 'computer'));
-  const { frame, pointer, error: screenError, nudge } = useScreen(act, watching, remote ? 1280 : 800, remote ? 60 : 2500);
+  const { frame, pointer, error: screenError, nudge } = useScreen(act, watching, !remote ? 800 : sharp ? 1920 : 1280,remote ? 60 : 2500);
   const send = useHand(act, (e) => notify(explain(e)));
   const move = useCallback((dx: number, dy: number) => {
     if (frame) nudge(dx, dy, frame.screen);
@@ -278,7 +279,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const onAct = (what: Act) => {
     if (what === 'files') { setTrail([]); open({ k: 'files' }); }
     else if (what === 'clipboard') setSheet({ k: 'clipboard' });
-    else if (what === 'terminal') {
+    else if (what === 'unlock') {
+      if (computer?.rights.unlock) setSheet({ k: 'unlock' });
+      else notify(w.noUnlockRight);
+    } else if (what === 'terminal') {
       const known = sessions?.find((s) => isShell(s.agent) && s.state !== 'exited');
       if (known) openSession(known.slug, known.agent);
       else setSheet({ k: 'new', preset: 'shell' });
@@ -293,6 +297,19 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         });
       });
     } else void attempt(() => act({ kind: 'power', act: what }), what === 'lock' ? w.lockDone : w.screenOnDone);
+  };
+
+  const unlock = async (password: string): Promise<string> => {
+    if (!(await authenticateForApprovalAction(true, { allowPrompt: w.unlockAsk, rejectPrompt: w.unlockAsk }))) return w.unlockUnknown;
+    try {
+      await act({ kind: 'unlock', password });
+    } catch (e) {
+      return explain(e);
+    }
+    setSheet(null);
+    notify(w.unlockDone);
+    askComputer();
+    return '';
   };
 
   const wake = () => {
@@ -505,7 +522,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'remote': return (
         <RemoteScreen
-          w={w} name={name} frame={frame} pointer={pointer} error={screenNote ?? (screenError && (online === false ? w.noConnection : w.failed(screenError)))} onMove={move} onSend={send} onClose={back}
+          w={w} name={name} frame={frame} pointer={pointer} error={screenNote ?? (screenError && (online === false ? w.noConnection : w.failed(screenError)))} onMove={move} onSend={send} onSharp={setSharp} onClose={back}
           dictating={dictation.recording} onDictate={() => { void dictation.toggle(); }} dictated={dictated}
         />
       );
@@ -605,6 +622,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'model': return <ModelSheet w={w} agent={current?.agent ?? chat?.agent ?? ''} model={modelName(chat?.model ?? null)} permission={chat?.permission ?? ''} onModel={changeModel} onClose={close} />;
       case 'attach': return <ListSheet w={w} title={w.attach} onClose={close} items={([['photo', w.photo], ['camera', w.camera], ['document', w.document]] as const).map(([kind, label]) => ({ name: label, run: () => { void attach(kind); } }))} />;
+      case 'unlock': return <UnlockSheet w={w} name={name} onUnlock={unlock} onClose={close} />;
       case 'clipboard': return (
         <ClipboardSheet
           w={w} act={act} explain={explain} onClose={close}
@@ -627,7 +645,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
             { name: w.notifications, note: w.newCount(unread), run: () => open({ k: 'notifications' }) },
             { name: w.talk, run: () => openCall.current() },
             { name: w.connectedComputer, note: name, run: () => open({ k: 'pair' }) },
-            { name: w.accessTitle, note: myRights ? (RIGHT_NAMES.every((r) => myRights[r]) ? w.fullAccess : w.partAccess) : undefined, run: () => open({ k: 'access' }) },
+            { name: w.accessTitle, note: myRights ? (RIGHT_NAMES.every((r) => r === 'unlock' || myRights[r]) ? w.fullAccess : w.partAccess) : undefined, run: () => open({ k: 'access' }) },
             { name: w.settings, run: () => open({ k: 'settings' }) },
           ]}
         />

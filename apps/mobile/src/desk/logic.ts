@@ -2,8 +2,9 @@ import type { PhoneInput, PhoneRights, PhoneSession, PhoneTurn, RemotePermission
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
 
-export const ALL_RIGHTS: PhoneRights = { sessions: true, approvals: true, screen: true, power: true, files: true };
-export const RIGHT_NAMES = ['sessions', 'approvals', 'screen', 'power', 'files'] as const;
+/** What a new phone asks for. Unlocking with the password is only for those who turn it on themselves. */
+export const ALL_RIGHTS: PhoneRights = { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true };
+export const RIGHT_NAMES = ['sessions', 'approvals', 'screen', 'power', 'files', 'unlock'] as const;
 
 const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', aider: 'Aider', opencode: 'OpenCode' };
 
@@ -138,6 +139,44 @@ export function squeeze(events: PhoneInput[]): PhoneInput[] {
 /** A finger covers a phone, the pointer a whole desk: fast movements go further. */
 export function pointerStep(d: number, speed: number): number {
   return d * Math.min(4, 1.2 + speed * 1.6);
+}
+
+/** What two fingers do: `spread` is how much their distance changed, `moved` how far both went together. */
+export function twoFingers(spread: number, moved: number): 'zoom' | 'scroll' | null {
+  if (spread > 12 && spread > moved) return 'zoom';
+  return moved > 8 ? 'scroll' : null;
+}
+
+/** The part of the screen that is shown: its left top corner as a share of the whole screen. */
+export interface View { zoom: number; x: number; y: number }
+export const MAX_ZOOM = 5;
+/** How close to the edge of the shown part the pointer may come, as a share of that part. */
+const EDGE = 0.2;
+
+/** The next part to show: zooming keeps the pointer in its place, and near the edge the picture follows it. */
+export function look(view: View, zoom: number, at: { x: number; y: number } | null): View {
+  const size = 1 / zoom;
+  const along = (from: number, to: number | null) => {
+    const still = to ?? from + 0.5 / view.zoom;
+    let start = still - (still - from) * (view.zoom / zoom);
+    if (to !== null) start = Math.max(to - (1 - EDGE) * size, Math.min(to - EDGE * size, start));
+    return Math.max(0, Math.min(1 - size, start));
+  };
+  return { zoom, x: along(view.x, at && at.x), y: along(view.y, at && at.y) };
+}
+
+/** Pictures of the screen on top of each other, so the old one stays until the new one can be drawn. */
+export interface Layers<F> { shown: F | null; coming: F | null; after: F | null }
+export const NO_LAYERS: Layers<never> = { shown: null, coming: null, after: null };
+
+/** A picture that is still being read is not replaced: with a fast stream none would ever be ready. */
+export function nextFrame<F>(l: Layers<F>, frame: F): Layers<F> {
+  return l.coming ? { ...l, after: frame } : { ...l, coming: frame };
+}
+
+export function frameReady<F extends { n: number }>(l: Layers<F>, n: number, ok: boolean): Layers<F> {
+  if (l.coming?.n !== n) return l;
+  return { shown: ok ? l.coming : l.shown, coming: l.after, after: null };
 }
 
 /** Bytes of a picture or a file as base64, without a native helper. */

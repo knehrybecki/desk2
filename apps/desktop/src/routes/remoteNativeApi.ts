@@ -27,7 +27,7 @@ export const remoteNative = {
 /** What a phone may do now. One paired before the rights existed had a single switch for sessions and approvals. */
 export function rightsOf(d: Pick<RemoteDevice, "terminalAccess" | "rights">): PhoneRights {
   const sessions = !!d.terminalAccess;
-  return { ...(d.rights ?? { approvals: sessions, screen: false, power: false, files: false }), sessions };
+  return { ...(d.rights ?? { approvals: sessions, screen: false, power: false, unlock: false, files: false }), sessions };
 }
 export function deliveryLabel(value: PushDelivery): string {
   return `Serwer przyjął: ${value.accepted}. Błędy: ${value.failed}${value.code ? " (" + value.code + ")" : ""}. To nie jest potwierdzenie odbioru telefonu.`;

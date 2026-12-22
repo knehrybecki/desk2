@@ -54,6 +54,10 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             power(act)?;
             done()
         }
+        Action::Unlock { password } => {
+            screen::phone_unlock(&password.0)?;
+            done()
+        }
         Action::KeepAwake { on } => {
             app.state::<lock::Lock>().begin_unlocked()?;
             app.state::<AppCoffee>().0.set(if on { coffee::Level::Awake } else { coffee::Level::Off })?;
@@ -104,6 +108,7 @@ fn computer(app: &AppHandle) -> Value {
         "name": crate::computer_name(),
         "os": remote::host_os(),
         "locked": app.state::<lock::Lock>().is_locked(),
+        "screenLocked": screen::computer_locked(),
         "battery": coffee::battery(),
         "celsius": app.try_state::<Arc<cpu::Monitor>>().and_then(|m| m.celsius()),
         "awake": app.state::<AppCoffee>().0.status().level != coffee::Level::Off,
@@ -173,7 +178,7 @@ fn start(program: &str, args: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn screen_on() -> Result<(), String> {
+pub(crate) fn screen_on() -> Result<(), String> {
     start("/usr/bin/caffeinate", &["-u", "-t", "2"])
 }
 

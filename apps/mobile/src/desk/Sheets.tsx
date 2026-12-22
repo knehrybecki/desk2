@@ -187,6 +187,38 @@ export function ClipboardSheet({ w, act, explain, onCopy, onSend, onClose }: {
   );
 }
 
+/** The password of the computer. It lives only in this field: neither the phone nor the computer keeps it. */
+export function UnlockSheet({ w, name, onUnlock, onClose }: {
+  w: Words; name: string;
+  /** What went wrong, or nothing. */
+  onUnlock: (password: string) => Promise<string>; onClose: () => void;
+}) {
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const send = async () => {
+    if (!password || busy) return;
+    setBusy(true);
+    setError('');
+    const wrong = await onUnlock(password);
+    setPassword('');
+    setError(wrong);
+    setBusy(false);
+  };
+  return (
+    <Sheet title={w.unlockTitle(name)} closeLabel={w.close} onClose={onClose}>
+      <View style={{ paddingHorizontal: 16, gap: 12 }}>
+        <TextInput
+          autoFocus secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" importantForAutofill="no" editable={!busy}
+          value={password} onChangeText={setPassword} onSubmitEditing={() => { void send(); }} accessibilityLabel={w.password} placeholder={w.password} placeholderTextColor={C.muted} style={s.field}
+        />
+        <T look="sm" muted={!error} color={error ? C.minus : undefined} accessibilityLiveRegion="polite">{error || w.unlockNote}</T>
+        <Button kind="main" label={busy ? w.unlocking : w.unlock} disabled={busy || !password} onPress={() => { void send(); }} />
+      </View>
+    </Sheet>
+  );
+}
+
 const s = StyleSheet.create({
   value: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   field: { minHeight: 48, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 16, paddingVertical: 12 },

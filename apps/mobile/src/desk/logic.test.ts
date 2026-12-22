@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blocks, spans } from './blocks';
-import { ago, allFiles, branchName, changes, combo, finished, lasted, modelName, pointerStep, sessionRows, squeeze, toBase64, typed } from './logic';
+import {
+  NO_LAYERS, ago, allFiles, branchName, changes, combo, finished, frameReady, lasted, look, modelName, nextFrame, pointerStep, sessionRows, squeeze, toBase64, twoFingers, typed, type Layers,
+} from './logic';
 import { upload } from './upload';
 import { words } from './words';
 
@@ -54,6 +56,58 @@ describe('hand', () => {
       .toEqual([{ kind: 'move', dx: 3, dy: 1 }, { kind: 'click' }, { kind: 'move', dx: 1, dy: 0 }, { kind: 'type', text: 'ab' }]);
     expect(pointerStep(10, 0)).toBeLessThan(pointerStep(10, 1));
     expect(pointerStep(1, 100)).toBe(4);
+  });
+  it('tells a pinch from a scroll, and waits while it could be either', () => {
+    expect(twoFingers(3, 3)).toBeNull();
+    expect(twoFingers(20, 9)).toBe('zoom');
+    expect(twoFingers(4, 12)).toBe('scroll');
+    expect(twoFingers(15, 40)).toBe('scroll');
+  });
+});
+
+describe('zoomed picture', () => {
+  const whole = { zoom: 1, x: 0, y: 0 };
+  it('shows everything at 1 and never leaves the screen', () => {
+    expect(look(whole, 1, { x: 0.9, y: 0.9 })).toEqual(whole);
+    const corner = look(whole, 4, { x: 1, y: 0 });
+    expect(corner).toEqual({ zoom: 4, x: 0.75, y: 0 });
+    expect(look(corner, 1, { x: 1, y: 0 })).toEqual(whole);
+  });
+  it('keeps what is under the pointer in its place while zooming', () => {
+    const before = look(whole, 2, { x: 0.5, y: 0.5 });
+    const after = look(before, 4, { x: 0.5, y: 0.5 });
+    expect((0.5 - after.x) * 4).toBeCloseTo((0.5 - before.x) * 2);
+  });
+  it('stays still while the pointer is in the middle and follows it to the edge', () => {
+    const view = look(whole, 2, { x: 0.5, y: 0.5 });
+    expect(look(view, 2, { x: 0.55, y: 0.45 })).toEqual(view);
+    const moved = look(view, 2, { x: 0.8, y: 0.5 });
+    expect(moved.x).toBeGreaterThan(view.x);
+    expect((0.8 - moved.x) * 2).toBeLessThanOrEqual(1);
+    expect(look(view, 2, null)).toEqual(view);
+  });
+});
+
+describe('live picture', () => {
+  const f = (n: number) => ({ n });
+  it('keeps the old picture until the new one is ready', () => {
+    let l = nextFrame(NO_LAYERS as Layers<{ n: number }>, f(1));
+    l = frameReady(l, 1, true);
+    l = nextFrame(l, f(2));
+    expect([l.shown?.n, l.coming?.n]).toEqual([1, 2]);
+    expect(frameReady(l, 2, true)).toMatchObject({ shown: f(2), coming: null });
+  });
+  it('does not start over with every picture that comes meanwhile, and shows the newest next', () => {
+    let l = [1, 2, 3].reduce((all, n) => nextFrame(all, f(n)), NO_LAYERS as Layers<{ n: number }>);
+    expect(l).toEqual({ shown: null, coming: f(1), after: f(3) });
+    l = frameReady(l, 1, true);
+    expect(l).toEqual({ shown: f(1), coming: f(3), after: null });
+    // A late word about an older picture changes nothing.
+    expect(frameReady(l, 1, true)).toBe(l);
+  });
+  it('drops a picture that cannot be read', () => {
+    const l = nextFrame(frameReady(nextFrame(NO_LAYERS as Layers<{ n: number }>, f(1)), 1, true), f(2));
+    expect(frameReady(l, 2, false)).toEqual({ shown: f(1), coming: null, after: null });
   });
 });
 

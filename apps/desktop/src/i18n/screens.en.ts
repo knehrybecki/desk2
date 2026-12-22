@@ -597,6 +597,9 @@ export const screensEn: Record<string, string> = {
     "Whoever controls the mouse and keyboard can do anything on this computer, and can change these switches too.",
   "Budzenie, blokada i uśpienie": "Wake, lock and sleep",
   "Pliki i schowek": "Files and clipboard",
+  "Odblokowanie komputera hasłem": "Unlocking the computer with its password",
+  "Hasło wpisujesz na telefonie za każdym razem. Desk go nie zapisuje i wpisuje je tylko na ekranie blokady Maca.":
+    "You type the password on the phone each time. Desk does not keep it and types it only on the lock screen of the Mac.",
   "Zeskanuj kod telefonem, aby dodać urządzenie.": "Scan the code with your phone to add it.",
   "Podgląd telefonów": "Phone preview",
   "Ekran iPhone’a 17 Pro": "iPhone 17 Pro screen",

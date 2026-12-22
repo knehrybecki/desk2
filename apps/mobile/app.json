@@ -49,7 +49,7 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "Allow $(PRODUCT_NAME) to verify your identity before answering agent approval requests."
+          "faceIDPermission": "Pozwól aplikacji $(PRODUCT_NAME) sprawdzić, że to Ty, zanim odpowie agentowi na prośbę o zgodę albo odblokuje komputer."
         }
       ],
       "expo-secure-store",

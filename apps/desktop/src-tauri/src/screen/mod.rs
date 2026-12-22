@@ -33,6 +33,9 @@ mod picture;
 mod remote_hand;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod unlock;
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod windows;
 
 #[derive(Serialize)]
@@ -256,8 +259,13 @@ pub(crate) fn phone_look(app: &AppHandle, width: u32, after: Option<&str>) -> Re
     {
         use base64::Engine;
         use sha2::Digest;
+        // In base64 it is a third longer, and an answer to a phone holds 1 MB.
+        const MOST: usize = 740_000;
         let epoch = begin_unlocked(app)?;
-        let shot = remote_hand::look(width)?;
+        let mut shot = remote_hand::look(width)?;
+        while shot.jpeg.len() > MOST && shot.size.0 > 640 {
+            shot = remote_hand::look(shot.size.0 * 3 / 4)?;
+        }
         app.state::<crate::lock::Lock>().still_unlocked(epoch)?;
         let id: String = sha2::Sha256::digest(&shot.jpeg).iter().take(8).map(|b| format!("{b:02x}")).collect();
         let same = after == Some(id.as_str());
@@ -286,6 +294,24 @@ pub(crate) fn phone_input(app: &AppHandle, events: &[crate::phone::Input]) -> Re
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, events);
+        Err(UNSUPPORTED.into())
+    }
+}
+
+/// The computer shows its own lock screen. Not the lock of Desk.
+pub(crate) fn computer_locked() -> bool {
+    #[cfg(target_os = "macos")]
+    return unlock::locked();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+pub(crate) fn phone_unlock(password: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return unlock::type_password(password);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = password;
         Err(UNSUPPORTED.into())
     }
 }

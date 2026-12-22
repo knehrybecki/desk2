@@ -2532,7 +2532,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("devices.json");
         let core = Core::new(DeviceStore::load(&path), Arc::new(Fake::default()), Box::new(|_| {}));
-        let full = Rights { sessions: true, approvals: true, screen: true, power: true, files: true };
+        let full = Rights { sessions: true, approvals: true, screen: true, power: true, unlock: true, files: true };
         let bad = Request::Connect { token: "guess".into(), name: "x".into(), rights: full };
         assert_eq!(refused(core.handle("stranger", bad, 0)), "token");
         assert_eq!(refused(core.handle("stranger", Request::Do { action: Action::Computer }, 0)), "unauthorized");

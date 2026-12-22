@@ -15,7 +15,8 @@ const pl = {
     screen: ['Ekran, mysz i klawiatura', 'Podgląd i sterowanie na żywo'],
     power: ['Zasilanie', 'Usypianie, blokada i włączanie ekranu'],
     files: ['Pliki i schowek', 'Pobieranie i wysyłanie'],
-  } as Record<'sessions' | 'approvals' | 'screen' | 'power' | 'files', [string, string]>,
+    unlock: ['Odblokowanie komputera', 'Hasło wpisujesz za każdym razem na telefonie'],
+  } as Record<'sessions' | 'approvals' | 'screen' | 'power' | 'files' | 'unlock', [string, string]>,
   fullAccess: 'Pełny', partAccess: 'Częściowy',
 
   tabSessions: 'Sesje', tabBots: 'Boty', tabComputer: 'Komputer', tabUsage: 'Zużycie', tabMore: 'Więcej', mainScreens: 'Główne ekrany',
@@ -63,6 +64,10 @@ const pl = {
   control: 'Steruj ekranem', openScreen: 'Otwórz ekran komputera', on: 'Włączony', battery: (n: number) => `${n}% baterii`, charging: (n: number) => `${n}% baterii, ładuje się`,
   deskLocked: 'Desk jest zablokowany. Odblokuj go na komputerze, aby zobaczyć sesje i ekran.',
   screenOn: 'Włącz ekran', lock: 'Zablokuj', sleep: 'Uśpij', filesTile: 'Pliki', clipboard: 'Schowek',
+  macLocked: 'Komputer jest zablokowany.', unlock: 'Odblokuj', unlocking: 'Odblokowuję…', unlockDone: 'Komputer odblokowany', unlockTitle: (name: string) => `Odblokuj ${name}`,
+  password: 'Hasło do komputera', unlockNote: 'Hasło idzie szyfrowanym połączeniem. Telefon i Desk go nie zapisują.', unlockAsk: 'Potwierdź, że to Ty odblokowujesz komputer',
+  unlockUnknown: 'Telefon nie potwierdził, że to Ty. Potrzebna jest blokada telefonu: Face ID, odcisk palca albo kod.',
+  noUnlockRight: 'Włącz „Odblokowanie komputera” dla tego telefonu w Desku na komputerze, w Ustawieniach, Zdalnie i telefon.',
   screenOnDone: 'Ekran się włącza', lockDone: 'Komputer zablokowany', sleepAsk: 'Uśpić komputer?', sleepText: 'Agenci przestaną pracować, dopóki komputer się nie obudzi.',
   always: 'Zawsze dostępny', alwaysNote: 'Ekran może zgasnąć, ale komputer nie zaśnie, gdy jest podłączony do prądu.',
   noScreenRight: 'Ten telefon nie ma dostępu do ekranu. Włącz go w Desku na komputerze.',
@@ -76,7 +81,7 @@ const pl = {
   wakeFailed: 'Komputer się nie obudził. Sprawdź, czy telefon jest w tej samej sieci Wi-Fi.', noAddress: 'Telefon nie zna jeszcze adresu tego komputera. Połącz się z nim raz, gdy jest włączony.',
 
   endControl: 'Zakończ sterowanie', controlling: 'Sterujesz ekranem', fullScreen: 'Obróć na cały ekran', leaveFull: 'Wyjdź z całego ekranu',
-  pad: 'Gładzik: przesuń palcem, aby ruszyć kursorem', padText: 'Przesuń palcem, aby ruszyć kursorem. Dotknij, aby kliknąć. Dwa palce przewijają.',
+  pad: 'Gładzik: przesuń palcem, aby ruszyć kursorem', padText: 'Przesuń palcem, aby ruszyć kursorem. Dotknij, aby kliknąć. Dwa palce przewijają, a rozsunięte przybliżają obraz.', wholeScreen: 'Pokaż cały ekran',
   leftButton: 'Lewy przycisk', rightButton: 'Prawy przycisk', typeThere: 'Pisz na komputerze', typeLabel: 'Tekst do wpisania na komputerze',
 
   noFiles: 'Ten folder jest pusty.', cutFiles: 'Pokazuję pierwsze 500 pozycji.', binary: 'Tego pliku nie da się pokazać na telefonie.', cutFile: 'Pokazuję początek pliku.', copy: 'Kopiuj', copied: 'Skopiowano',
@@ -118,6 +123,7 @@ const en: Words = {
     screen: ['Screen, mouse and keyboard', 'Live view and control'],
     power: ['Power', 'Sleep, lock and turning the screen on'],
     files: ['Files and clipboard', 'Getting and sending'],
+    unlock: ['Unlocking the computer', 'You type the password on the phone each time'],
   },
   fullAccess: 'Full', partAccess: 'Partial',
 
@@ -166,6 +172,10 @@ const en: Words = {
   control: 'Control the screen', openScreen: 'Open the screen of the computer', on: 'On', battery: (n) => `battery ${n}%`, charging: (n) => `battery ${n}%, charging`,
   deskLocked: 'Desk is locked. Unlock it on the computer to see sessions and the screen.',
   screenOn: 'Screen on', lock: 'Lock', sleep: 'Sleep', filesTile: 'Files', clipboard: 'Clipboard',
+  macLocked: 'The computer is locked.', unlock: 'Unlock', unlocking: 'Unlocking…', unlockDone: 'Computer unlocked', unlockTitle: (name) => `Unlock ${name}`,
+  password: 'Password of the computer', unlockNote: 'The password travels over an encrypted connection. Neither the phone nor Desk keeps it.', unlockAsk: 'Confirm that it is you unlocking the computer',
+  unlockUnknown: 'The phone did not confirm that it is you. It needs a phone lock: Face ID, a fingerprint or a code.',
+  noUnlockRight: 'Turn on “Unlocking the computer” for this phone in Desk on the computer, in Settings, Remote and phone.',
   screenOnDone: 'The screen is turning on', lockDone: 'Computer locked', sleepAsk: 'Put the computer to sleep?', sleepText: 'Agents stop working until the computer wakes up.',
   always: 'Always available', alwaysNote: 'The screen may turn off, but the computer stays awake while it is plugged in.',
   noScreenRight: 'This phone has no access to the screen. Turn it on in Desk on the computer.',
@@ -179,7 +189,7 @@ const en: Words = {
   wakeFailed: 'The computer did not wake up. Check that the phone is in the same Wi-Fi network.', noAddress: 'The phone does not know the address of this computer yet. Connect to it once while it is on.',
 
   endControl: 'Stop controlling', controlling: 'You control the screen', fullScreen: 'Turn to full screen', leaveFull: 'Leave full screen',
-  pad: 'Touchpad: move a finger to move the pointer', padText: 'Move a finger to move the pointer. Tap to click. Two fingers scroll.',
+  pad: 'Touchpad: move a finger to move the pointer', padText: 'Move a finger to move the pointer. Tap to click. Two fingers scroll, and spread apart they zoom in.', wholeScreen: 'Show the whole screen',
   leftButton: 'Left button', rightButton: 'Right button', typeThere: 'Type on the computer', typeLabel: 'Text to type on the computer',
 
   noFiles: 'This folder is empty.', cutFiles: 'Showing the first 500 items.', binary: 'This file cannot be shown on the phone.', cutFile: 'Showing the start of the file.', copy: 'Copy', copied: 'Copied',

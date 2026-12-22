@@ -46,7 +46,7 @@ export function HelloScreen({ w, onCode, onBack }: { w: Words; onCode: (code: st
   );
 }
 
-/** The five rights: chosen before connecting, or taken away later. */
+/** The rights: chosen before connecting, or taken away later. */
 export function AccessScreen({ w, title, text, button, rights, locked, busy, onChange, onConfirm, onBack }: {
   w: Words; title: string; text: string; button?: string; rights: PhoneRights;
   /** Rights that only the computer can turn on. */
@@ -64,7 +64,7 @@ export function AccessScreen({ w, title, text, button, rights, locked, busy, onC
         <Card>
           {RIGHT_NAMES.map((name) => (
             <SwitchRow
-              key={name} title={w.rights[name][0]} note={w.rights[name][1]} on={rights[name]}
+              key={name} title={w.rights[name][0]} note={w.rights[name][1]} on={!!rights[name]}
               disabled={busy || (locked && !rights[name])} onChange={() => onChange({ ...rights, [name]: !rights[name] })}
             />
           ))}
