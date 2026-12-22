@@ -791,8 +791,9 @@ export function BotsView() {
   // Bots saved with "ask" worked without asking when Desk's own default is full access, but said otherwise and their
   // routines could only read. They get what they had in the chat, once: "ask" chosen later stays.
   useEffect(() => {
-    if (!native || loading || layout?.permDefault !== "yolo" || localStorage.getItem(FULL_ACCESS_KEY)) return;
+    if (!native || loading || !layout || localStorage.getItem(FULL_ACCESS_KEY)) return;
     localStorage.setItem(FULL_ACCESS_KEY, "1");
+    if (layout.permDefault !== "yolo") return;
     const asking = bots.filter((bot) => bot.permissions.mode === "ask");
     void Promise.all(asking.map(async (bot) => {
       await api.automationsUpdate(bot.id, { ...specOf(bot), permissions: { ...bot.permissions, mode: "yolo" } });
@@ -803,7 +804,7 @@ export function BotsView() {
         localStorage.removeItem(FULL_ACCESS_KEY);
         toast(String(e));
       });
-  }, [bots, layout?.permDefault, loading, native, qc, store, toast]);
+  }, [bots, layout, loading, native, qc, store, toast]);
 
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
