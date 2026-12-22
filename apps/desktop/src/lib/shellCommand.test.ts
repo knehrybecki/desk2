@@ -38,6 +38,8 @@ describe("commands that only look", () => {
       "find . -name '*.log' -delete", "find . -exec rm {} ;", "fd log -x rm", "rg --pre ./run.sh foo", "cat $(ls)", "cat `ls`", "cat a | xargs rm",
       "cat a | tee b", "cat a & rm b", "ls && rm a", "ls\nrm a", "git checkout main", "git branch new", "git diff --output=a.txt", "git -c core.pager=./x log",
       "PAGER=./x git log", "sort a -o b", "cat a | sort -o b", "(cd a; rm b)", "awk '{print}' a", "cat 'a", "echo hej", "", "cat <(rm a)", "tree -o out.txt",
+      "./cat a", "/tmp/rg foo", "/tmp/zsh -c 'ls'", "fd -Hx rm", "fd --exec=rm log", "rg --hostname-bin=./x foo", "rg --pre=./x foo", "git grep -O./x foo", "git grep --open-files-in-pager=./x foo",
+      "git diff --outp=a.txt", "cat a | sort --compress-program=./x", "cat a | uniq - out.txt", "bat --pager=./x a", "less -oout.txt a", "less '+!rm a' b", "file -C -m a",
     ])
       expect(looks(command), command).toBeNull();
   });

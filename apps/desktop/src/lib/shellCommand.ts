@@ -60,7 +60,7 @@ function tokens(command: string): Token[] | null {
 
 /** The command itself, without the shell that some agents start it in: `/bin/zsh -lc 'pnpm test'`. */
 export function plainCommand(command: string): string {
-  const script = /^(?:\/\S*\/)?(?:ba|z|da)?sh\s+-\w*c\s+([\s\S]+)$/.exec(command.trim())?.[1];
+  const script = /^(?:\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/)?(?:ba|z|da)?sh\s+-\w*c\s+([\s\S]+)$/.exec(command.trim())?.[1];
   // A script is quoted: it can hold anything, but the words around it cannot.
   if (!script) return command;
   const quote = script[0];
@@ -92,20 +92,26 @@ function plain(words: string[], valued: RegExp): string[] {
 
 const read = (files: string[]): Look[] => files.map((target) => ({ kind: "read", target }));
 const SED_PRINT = /^(?:(?:\d+|\$|\/[^/]+\/)(?:,(?:\d+|\$|\/[^/]+\/))?p;?\s*)+$/;
+const SYSTEM_BIN = /^\/(?:usr\/(?:local\/)?|opt\/homebrew\/)?bin\/[^/]+$/;
 const GIT_LOOKS = /^(?:status|diff|log|show|blame|ls-files|ls-tree|rev-parse|rev-list|describe|shortlog|merge-base|cat-file|name-rev)$/;
 /** These look only when nothing follows but options. */
 const GIT_LISTS = /^(?:branch|tag|remote)$/;
 
 /** What one program of the command looks at, nothing for one that only helps others, null for all the rest. */
 function programLooks([path = "", ...args]: string[], piped: boolean): Look[] | null {
+  // `./cat` can be any program, only the folders of the system hold the ones meant here.
+  if (path.includes("/") && !SYSTEM_BIN.test(path)) return null;
   const name = path.split("/").pop()!;
   const has = (option: RegExp) => args.some((arg) => option.test(arg));
   switch (name) {
     case "cd": case "pwd": case "echo": case "printf": case "true": case "which": case "test": case "[":
       return [];
     case "sort": case "uniq": case "cut": case "tr": case "column":
-      return piped && !has(/^(?:-\w*o|--output)/) ? [] : null;
+      // The second file of `uniq` is the one it writes.
+      if (name === "uniq" && args.some((arg) => !arg.startsWith("-") || arg === "-")) return null;
+      return piped && !(name === "sort" && has(/^(?:-[^-]*o|--(?:o|c))/)) ? [] : null;
     case "cat": case "bat": case "nl": case "head": case "tail": case "wc": case "file": case "stat": case "less":
+      if (name === "bat" ? has(/^--pager/) : name === "less" ? has(/^(?:\+|-[^-]*[oO]|--(?:log|LOG))/) : name === "file" && has(/^(?:-[^-]*C|--c)/)) return null;
       return read(plain(args, VALUED.read));
     case "jq":
       return read(plain(args, VALUED.read).slice(1));
@@ -114,7 +120,7 @@ function programLooks([path = "", ...args]: string[], piped: boolean): Look[] | 
       return has(/^(?:-n|--quiet)$/) && !has(/^(?:-\w*[ief]|--(?:in-place|expression|file))/) && SED_PRINT.test(script) ? read(files) : null;
     }
     case "rg": case "grep": case "egrep": case "fgrep": case "ag": {
-      if (has(/^--pre\b/)) return null;
+      if (has(/^--(?:pre|hostname-bin|pager)(?:=|$)/)) return null;
       const words = plain(args, VALUED.search);
       if (has(/^--files$/)) return [{ kind: "list", target: words[0] ?? "" }];
       const given = args.findIndex((arg) => /^(?:-e|--regexp)$/.test(arg));
@@ -126,14 +132,15 @@ function programLooks([path = "", ...args]: string[], piped: boolean): Look[] | 
       return [by >= 0 ? { kind: "search", target: args[by + 1] ?? "" } : { kind: "list", target: args[0] ?? "" }];
     }
     case "fd":
-      return has(/^(?:-[xX]|--exec|--exec-batch)$/) ? null : [{ kind: "search", target: plain(args, VALUED.list)[0] ?? "" }];
+      return has(/^(?:-[^-]*[xX]|--exec)/) ? null : [{ kind: "search", target: plain(args, VALUED.list)[0] ?? "" }];
     case "ls": case "eza": case "tree": case "du":
-      return has(/^(?:-o|--output)/) && name === "tree" ? null : [{ kind: "list", target: plain(args, VALUED.list)[0] ?? "" }];
+      return name === "tree" && has(/^(?:-[^-]*o|--output)/) ? null : [{ kind: "list", target: plain(args, VALUED.list)[0] ?? "" }];
     case "git": {
       let i = 0;
       while (args[i] === "--no-pager" || args[i] === "-C") i += args[i] === "-C" ? 2 : 1;
       const [command = "", ...rest] = args.slice(i);
-      if (rest.some((arg) => /^--(?:output|ext-diff)\b/.test(arg))) return null;
+      if (rest.some((arg) => /^--(?:ou|ext)/.test(arg))) return null; // git also takes the beginning of an option
+      if (command === "grep" && rest.some((arg) => /^(?:-[^-]*O|--op)/.test(arg))) return null;
       if (command === "grep") return [{ kind: "search", target: plain(rest, VALUED.search)[0] ?? "" }];
       const lists = GIT_LISTS.test(command) ? rest.every((arg) => /^-(?:-?(?:a|r|v|vv|l|all|list|remotes|verbose|show-current))$/.test(arg))
         : /^(?:stash|worktree)$/.test(command) && rest[0] === "list";
