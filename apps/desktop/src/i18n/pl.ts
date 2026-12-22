@@ -224,7 +224,7 @@ export const pl = {
   "inbox.2.sub": "wt/tests · 48 testów, wszystkie zielone",
   "inbox.2.when": "6 min temu",
   "inbox.2.act": "Przegląd",
-  "inbox.3.title": "Bot naprawczy otworzył PR #218",
+  "inbox.3.title": "Majster otworzył PR #218",
   "inbox.3.sub": "z wiadomości na Slacku #dev · 2 workerów",
   "inbox.3.when": "22 min temu",
   "inbox.3.act": "Otwórz",

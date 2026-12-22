@@ -224,7 +224,7 @@ export const en: Record<MessageKey, string> = {
   "inbox.2.sub": "wt/tests · 48 tests, all green",
   "inbox.2.when": "6 min ago",
   "inbox.2.act": "Review",
-  "inbox.3.title": "The fix bot opened PR #218",
+  "inbox.3.title": "Fixer opened PR #218",
   "inbox.3.sub": "from a Slack message in #dev · 2 workers",
   "inbox.3.when": "22 min ago",
   "inbox.3.act": "Open",

@@ -604,7 +604,7 @@ export const tplPl = {
   "au.090": "Wybierz co najmniej jeden kanał odpowiedzi.",
   "au.091": "Zapisano automatyzację · {name}",
   "au.092": "Nie znaleziono bota.",
-  "au.093": "Bot naprawczy",
+  "au.093": "Majster",
   "au.094": "Bot przeglądu PR",
   "au.095": "Bot bezpieczeństwa",
   "au.096": "Poranne podsumowanie",

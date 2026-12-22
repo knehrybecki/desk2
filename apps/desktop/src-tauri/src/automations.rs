@@ -2394,7 +2394,7 @@ pub fn templates() -> Vec<Template> {
     vec![
         t(
             "repair",
-            "Bot naprawczy",
+            "Majster",
             "Fixes reported bugs in a separate worktree and opens a PR.",
             "bot-fix",
             "Naprawiam zgłoszenia błędów. Pracuję w osobnym worktree. Przed otwarciem PR uruchamiam testy. Nie scalam zmian.",

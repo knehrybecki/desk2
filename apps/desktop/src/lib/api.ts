@@ -554,7 +554,7 @@ const FALLBACK_BOTS: Bot[] = [
   fixtureBot("job-2", "Synchronizacja MCP Acme CRM", "acme-crm", "claude", { kind: "schedule", cron: "0 14 * * *" }),
   fixtureBot("job-3", "Cotygodniowe podbicie zależności", "shop-frontend", "codex", { kind: "schedule", cron: "0 7 * * 1" }),
   fixtureBot("job-4", "Zamiatanie niestabilnych testów", "desk_2.0", "codex", { kind: "schedule", cron: "0 9 * * 1-5" }, { paused: true }),
-  fixtureBot("bot-1", "Bot naprawczy", "shop-frontend", "claude", { kind: "gitPush", branch: null }, { avatar: "bot-fix", prompt: "Naprawiam zgłoszenia z kanału #dev i Linear." }),
+  fixtureBot("bot-1", "Majster", "shop-frontend", "claude", { kind: "gitPush", branch: null }, { avatar: "bot-fix", prompt: "Naprawiam zgłoszenia z kanału #dev i Linear." }),
   fixtureBot("bot-2", "Bot przeglądu PR", "acme-crm", "codex", { kind: "gitPr" }, { avatar: "bot-pr", permissions: { mode: "read", allowedTools: [] }, prompt: "Czytam diff i wyniki testów." }),
 ];
 

@@ -604,7 +604,7 @@ export const tplEn = {
   "au.090": "Select at least one reply channel.",
   "au.091": "Saved automation · {name}",
   "au.092": "Bot not found.",
-  "au.093": "Repair bot",
+  "au.093": "Fixer",
   "au.094": "PR review bot",
   "au.095": "Security bot",
   "au.096": "Morning summary",
