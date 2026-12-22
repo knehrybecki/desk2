@@ -3,7 +3,7 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.6] - 2026-12-22
 
 ### Added
 - Manager mode: the lead session gives work to other agents in sessions of their own, and the list of sessions shows them under it. When they are done, the lead merges their work and closes them. Desk refuses to close one whose changes are not committed or merged.
