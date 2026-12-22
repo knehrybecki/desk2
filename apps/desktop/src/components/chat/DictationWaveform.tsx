@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-const BAR_COUNT = 54;
+/** Enough for the widest composer (6 px each); what does not fit is cut off on the left. */
+const BAR_COUNT = 200;
 
 /** Live scrolling dot/bar waveform for chat dictation (isolated so 20fps updates never re-render chat history). */
 export function DictationWaveform() {

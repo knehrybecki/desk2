@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setPrefs } from "@/state/prefs";
 import { parseTemplate } from "@/dc/parse";
 import { renderTemplate } from "@/dc/render";
@@ -21,6 +21,53 @@ function screen(mirror = true, patch: Partial<ThreadMeta> = {}) {
   const html = () => renderToStaticMarkup(createElement("div", null, renderTemplate(parseTemplate(template), view(), tr)));
   return { logic, view, html, actions, toast };
 }
+
+describe("sending while dictating", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  type Vals = { working: boolean; showSend: boolean; disabled: boolean; send: () => void };
+  function dictating(partialDraft = "", busy = false) {
+    const s = screen(false);
+    s.actions.enqueue = vi.fn();
+    s.actions.queue = {} as never;
+    s.logic.props.thread.chat.busy = busy;
+    const dictation = { stop: vi.fn(async () => {}), dispose: vi.fn(async () => {}) };
+    const inner = s.logic as unknown as { dictation: typeof dictation; heard(text: string): void };
+    inner.dictation = dictation;
+    s.logic.setState({ listening: true, partialDraft });
+    return { ...s, dictation, heard: (text: string) => inner.heard(text), vals: () => s.logic.renderVals() as unknown as Vals };
+  }
+
+  it("the round button sends also while the agent works, and nothing there stops the agent", () => {
+    const s = dictating("", true);
+    expect(s.vals()).toMatchObject({ working: false, showSend: true, disabled: false });
+    s.vals().send();
+    expect(s.dictation.stop).toHaveBeenCalledOnce();
+    s.heard("Popraw testy.");
+    expect(s.actions.enqueue).toHaveBeenCalledWith("Popraw testy.", []);
+    expect(s.actions.interrupt).not.toHaveBeenCalled();
+  });
+
+  it("waits for the last words, once", () => {
+    const s = dictating("Popraw");
+    s.vals().send();
+    expect(s.actions.send).not.toHaveBeenCalled();
+    s.heard("Popraw testy.");
+    vi.advanceTimersByTime(10_000);
+    expect(vi.mocked(s.actions.send).mock.calls).toEqual([["Popraw testy.", []]]);
+  });
+
+  it("sends what is on the screen when nothing more comes, and nothing when nothing was said", () => {
+    const some = dictating("Popraw testy");
+    some.vals().send();
+    vi.advanceTimersByTime(2_000);
+    expect(vi.mocked(some.actions.send).mock.calls).toEqual([["Popraw testy", []]]);
+    const none = dictating();
+    none.vals().send();
+    vi.advanceTimersByTime(10_000);
+    expect(none.actions.send).not.toHaveBeenCalled();
+  });
+});
 
 describe("attachments in the composer", () => {
   const file = new File(["x"], "image.png", { type: "image/png" });

@@ -997,6 +997,20 @@ struct Chat {
     _isolated_dir: Option<tempfile::TempDir>,
 }
 
+/// Claude reports a turn the person stopped as a failed one ("[ede_diagnostic] …"): the end of the turn says it
+/// was stopped, and that is all there is to tell.
+fn settled(mut events: Vec<ChatEvent>, interrupting: bool) -> Vec<ChatEvent> {
+    if interrupting && events.iter().any(|event| matches!(event, ChatEvent::TurnEnd { .. })) {
+        events.retain(|event| !matches!(event, ChatEvent::Error { .. }));
+        for event in &mut events {
+            if let ChatEvent::TurnEnd { interrupted, .. } = event {
+                *interrupted = true;
+            }
+        }
+    }
+    events
+}
+
 impl Chat {
     fn spawn(&mut self, shared: &Shared, images: &[tempfile::NamedTempFile]) -> Result<(), String> {
         let agent = self.config.agent;
@@ -1137,14 +1151,12 @@ impl Chat {
             self.interrupting = false;
             (self.emit)(ChatEvent::TurnStart);
         }
+        let mut events = settled(events, self.interrupting);
         for event in &mut events {
             match event {
                 ChatEvent::Error { message } => *message = redact(message),
                 ChatEvent::PermissionRequest { cwd, .. } => {
                     cwd.get_or_insert_with(|| self.config.cwd.to_string_lossy().into_owned());
-                }
-                ChatEvent::TurnEnd { interrupted, .. } => {
-                    *interrupted |= self.interrupting;
                 }
                 _ => {}
             }
@@ -2513,6 +2525,20 @@ mod tests {
                 json!({"type":"result","subtype":"success","result":behavior})
             );
         }
+    }
+
+    #[test]
+    fn stopping_an_answer_is_no_error_of_it() {
+        let result = || vec![
+            Error { message: "[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use".into() },
+            TurnEnd { session_id: None, interrupted: false },
+        ];
+        let stopped = settled(result(), true);
+        assert_eq!(stopped, [TurnEnd { session_id: None, interrupted: true }]);
+        assert_eq!(settled(result(), false), result());
+        // Before the end of the turn an error still counts.
+        let error = vec![Error { message: "x".into() }];
+        assert_eq!(settled(error.clone(), true), error);
     }
 
     #[test]
