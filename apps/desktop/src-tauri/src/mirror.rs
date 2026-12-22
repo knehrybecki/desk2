@@ -7,6 +7,7 @@ mod dialog;
 mod files;
 pub(crate) mod launch;
 mod stream;
+pub(crate) mod turn;
 
 pub(crate) use files::codex_rollout_in_dir;
 use crate::chat::ChatEvent;

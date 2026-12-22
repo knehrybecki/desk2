@@ -1,0 +1,485 @@
+//! What a session does right now, for a workflow that waits for its turn to end.
+//! Claude says it through Desk's hooks; the others through the conversation file
+//! that belongs to exactly this launch, or, before there is one, through the screen.
+use super::{HookState, dialog, files, read_hook_state, read_new, shows_permission_dialog, stream};
+use crate::chat::ChatEvent;
+use crate::flow::run::{Turn, TurnState};
+use crate::hooks::{State, state_for};
+use crate::tmux::{ChatLook, ChatPane, Tmux};
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+use std::time::SystemTime;
+
+/// A working agent counts seconds on its screen. One that has not moved for this
+/// long, with its input free, was interrupted, or its last hook got lost.
+const STILL_MS: i64 = 30_000;
+/// How often to look for the conversation file until it is there.
+const SEARCH_MS: i64 = 4_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Screen {
+    /// The input field is on the screen. `empty`: nobody has typed anything there.
+    Ready { empty: bool },
+    /// It asks whether to trust the folder.
+    Trust,
+    /// Still coming up, or a question or a menu covers the input field.
+    Busy,
+}
+
+pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
+    let text = look.screen.to_lowercase();
+    if (text.contains("trust this folder?") || text.contains("do you trust the "))
+        && ["no, exit", "no, quit", "don't trust"].iter().any(|no| text.contains(no))
+    {
+        return Screen::Trust;
+    }
+    let mark = match agent {
+        "claude" => '❯',
+        "codex" => '›',
+        _ => '>',
+    };
+    let rows: Vec<&str> = look.screen.lines().collect();
+    let rule = |row: &str| row.trim().starts_with("────────");
+    let field = rows.iter().enumerate().rev().find_map(|(i, row)| {
+        let typed = row.trim_start().strip_prefix(mark)?.trim();
+        // A menu marks its choice the same way: "› 1. Update now".
+        let menu = typed.split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        let framed = i > 0 && rule(rows[i - 1]);
+        // Codex also draws its field without a frame. Gemini's own CLI names it.
+        (!menu && (framed || agent == "codex" || typed.contains("Type your message"))).then(|| (i, row.chars().take_while(|c| c.is_whitespace()).count()))
+    });
+    match field {
+        Some((row, indent)) => Screen::Ready { empty: look.row == row && look.col <= indent + 2 },
+        None => Screen::Busy,
+    }
+}
+
+/// The line every agent shows only while it works, near the input field.
+fn says_working(screen: &str) -> bool {
+    screen.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
+        let l = l.to_lowercase();
+        l.contains("esc to interrupt") || l.contains("esc to cancel")
+    })
+}
+
+/// The conversation file of this launch, read as it grows.
+struct Log {
+    file: files::Transcript,
+    stream: stream::Stream,
+    pos: u64,
+    partial: String,
+    stamp: Option<(u64, Option<SystemTime>)>,
+    running: bool,
+}
+
+impl Log {
+    fn new(file: files::Transcript) -> Self {
+        let stream = stream::Stream::new(file.id.clone());
+        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false }
+    }
+
+    fn read(&mut self, agent: &str) {
+        let mut out = Vec::new();
+        let mut echo = |_: &str| false;
+        if self.file.path.extension().is_some_and(|e| e == "json") {
+            let stamp = std::fs::metadata(&self.file.path).ok().map(|m| (m.len(), m.modified().ok()));
+            if stamp.is_some() && stamp != self.stamp {
+                self.stamp = stamp;
+                let text = std::fs::read_to_string(&self.file.path).unwrap_or_default();
+                self.stream.document(agent, &text, &mut echo, &mut out);
+            }
+        } else {
+            for line in read_new(&self.file.path, &mut self.pos, &mut self.partial) {
+                self.stream.line(agent, &line, &mut echo, &mut out);
+            }
+        }
+        for e in out {
+            match e {
+                ChatEvent::TurnStart => self.running = true,
+                ChatEvent::TurnEnd { .. } => self.running = false,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// One session a workflow opened, watched until it is closed.
+pub(crate) struct Watch {
+    slug: String,
+    pane: Option<ChatPane>,
+    /// The agent itself was seen running in the pane.
+    ran: bool,
+    ready: bool,
+    missing: u32,
+    log: Option<Log>,
+    searched_ms: i64,
+    mark: u64,
+    moved_ms: i64,
+    state: TurnState,
+}
+
+impl Watch {
+    pub fn new(slug: String) -> Self {
+        Self {
+            slug,
+            pane: None,
+            ran: false,
+            ready: false,
+            missing: 0,
+            log: None,
+            searched_ms: 0,
+            mark: 0,
+            moved_ms: 0,
+            state: TurnState::Starting,
+        }
+    }
+
+    pub fn poll(&mut self, tmux: &Tmux, home: &Path, state_dir: &Path, now_ms: i64) -> Turn {
+        let hook = read_hook_state(state_dir, &self.slug);
+        let look = match &self.pane {
+            Some(p) => tmux.chat_look(p),
+            None => tmux.chat_pane(&self.slug, home).and_then(|p| tmux.chat_look(self.pane.insert(p))),
+        };
+        self.see(look.ok(), hook, now_ms)
+    }
+
+    fn see(&mut self, look: Option<ChatLook>, hook: Option<HookState>, now_ms: i64) -> Turn {
+        match (look, self.pane.clone()) {
+            (Some(look), Some(pane)) if look.runs || !self.ran => {
+                (self.missing, self.ran) = (0, self.ran || look.runs);
+                self.state = self.judge(&pane, &look, hook, now_ms);
+            }
+            // tmux may fail once; twice in a row the session is closed.
+            _ => {
+                self.missing += 1;
+                if self.missing >= 2 {
+                    self.state = TurnState::Gone;
+                }
+            }
+        }
+        Turn { state: self.state, mark: self.mark }
+    }
+
+    fn judge(&mut self, pane: &ChatPane, look: &ChatLook, hook: Option<HookState>, now_ms: i64) -> TurnState {
+        // The state file may be left by an earlier session of the same name.
+        let hook = hook.filter(|h| h.ts as i64 >= pane.created);
+        if pane.agent != "claude" {
+            self.follow(pane, look, hook.as_ref(), now_ms);
+        }
+        let mut sum = std::hash::DefaultHasher::new();
+        (&look.screen, hook.as_ref().map(|h| (h.ts, &h.event)), self.log.as_ref().map(|l| (l.pos, l.stamp))).hash(&mut sum);
+        if self.mark != sum.finish() {
+            (self.mark, self.moved_ms) = (sum.finish(), now_ms);
+        }
+
+        let field = screen(&pane.agent, look);
+        self.ready |= matches!(field, Screen::Ready { .. });
+        if !self.ready {
+            return TurnState::Starting;
+        }
+        let state = if pane.agent == "claude" { self.claude(look, hook.as_ref()) } else { self.other(pane, look) };
+        let still = now_ms - self.moved_ms >= STILL_MS && matches!(field, Screen::Ready { .. });
+        if state == TurnState::Working && still { TurnState::Idle } else { state }
+    }
+
+    fn claude(&self, look: &ChatLook, hook: Option<&HookState>) -> TurnState {
+        let Some(h) = hook else {
+            return if says_working(&look.screen) { TurnState::Working } else { TurnState::Idle };
+        };
+        match state_for(&h.event, h.notification_type.as_deref()) {
+            // Answered: the tool runs now, and the next hook comes only after it.
+            Some(State::Waiting) if h.is_permission() && !shows_permission_dialog(&look.screen) => TurnState::Working,
+            Some(State::Waiting) => TurnState::Approval,
+            // Shortening a long conversation starts a new one in the middle of the turn.
+            Some(State::Idle) if h.event == "SessionStart" && self.state == TurnState::Working => TurnState::Working,
+            Some(State::Idle) => TurnState::Idle,
+            // /clear, or the agent is just closing: the pane tells which.
+            Some(State::Exited) => self.state,
+            Some(State::Working) | None => TurnState::Working,
+        }
+    }
+
+    fn other(&self, pane: &ChatPane, look: &ChatLook) -> TurnState {
+        if dialog::Dialog::read(&pane.agent, &look.title, &look.screen).is_some() {
+            return TurnState::Approval;
+        }
+        let working = self.log.as_ref().map_or_else(|| says_working(&look.screen), |l| l.running);
+        if working { TurnState::Working } else { TurnState::Idle }
+    }
+
+    /// Finds the conversation file of this launch, never a guess, and reads what is new in it.
+    fn follow(&mut self, pane: &ChatPane, look: &ChatLook, hook: Option<&HookState>, now_ms: i64) {
+        let selector = files::Selector::for_pane(pane, &look.title, hook);
+        let other = self.log.as_ref().is_some_and(|l| matches!(&selector, files::Selector::Id(id) if !l.file.id.starts_with(id.as_str())));
+        if (self.log.is_none() || other) && now_ms - self.searched_ms >= SEARCH_MS {
+            self.searched_ms = now_ms;
+            if let Ok(Some(file)) = files::find(pane, &selector) {
+                self.log = Some(Log::new(file));
+            }
+        }
+        if let Some(log) = &mut self.log {
+            log.read(&pane.agent);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::path::PathBuf;
+
+    // Screens of real sessions (22.12.2026), without the folder names.
+    const RULE: &str = "────────────────────────────────────────────────────────────";
+    const CLAUDE_TRUST: &str = " Trust this folder?\n /tmp/pusty\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel";
+    const CODEX_UPDATE: &str = "  Update available · 0.177.1 → 0.179.0\n\n  Release notes: https://github.com/openai/codex/releases/latest\n\n› 1. Update now (runs `npm install -g @openai/codex`)\n  2. Skip\n  3. Skip until next version\n\n  enter continue · esc skip";
+    const AGY_TRUST: &str = "Accessing workspace:\n/tmp/pusty\n\nDo you trust the contents of this project?\n\nAntigravity CLI requires permission to read, edit, and execute files here.\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm";
+    const GEMINI_TRUST: &str = " │ Do you trust the files in this folder?          │\n │ ● 1. Trust folder (empty)                       │\n │   2. Trust parent folder (screens)              │\n │   3. Don't trust                                │";
+
+    fn claude_idle() -> String {
+        format!(
+            " ▐▛███▛█   Claude Code v2.1.354\n  ~/projekt\n\n{RULE}\n❯\u{a0}Try \"how do I log an error?\"\n{RULE}\n  Opus 5.6 | projekt | main\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+        )
+    }
+
+    fn codex_idle() -> String {
+        format!("{RULE}\n› Ask Codex to do anything\n{RULE}\n  GPT-6.3-Astra low · ~/projekt\n  ← for agents · ? for shortcuts")
+    }
+
+    fn agy_idle() -> String {
+        format!("{RULE}\n>\n{RULE}\n? for shortcuts                  auto · Gemini Neon · xhigh")
+    }
+
+    fn look(text: &str) -> ChatLook {
+        // The cursor stands where the first line with an input mark begins.
+        let row = text.lines().position(|l| l.starts_with(['❯', '›', '>'])).unwrap_or(0);
+        ChatLook { title: String::new(), screen: text.into(), row, col: 2, runs: true }
+    }
+
+    fn hook(event: &str, ts: u64) -> Option<HookState> {
+        Some(HookState { event: event.into(), ts, ..Default::default() })
+    }
+
+    const CREATED: i64 = 1_000;
+
+    fn watch(agent: &str) -> Watch {
+        let mut w = Watch::new("s".into());
+        w.pane = Some(ChatPane { agent: agent.into(), created: CREATED, ..Default::default() });
+        w
+    }
+
+    /// Two seconds pass and the session is looked at again.
+    struct Eye {
+        w: Watch,
+        now: i64,
+    }
+
+    impl Eye {
+        fn new(agent: &str) -> Self {
+            Self { w: watch(agent), now: CREATED * 1000 }
+        }
+        fn see(&mut self, text: &str, hook: Option<HookState>) -> TurnState {
+            self.now += 2000;
+            self.w.see(Some(look(text)), hook, self.now).state
+        }
+    }
+
+    #[test]
+    fn the_input_field_is_found_on_real_screens() {
+        assert_eq!(screen("claude", &look(&claude_idle())), Screen::Ready { empty: true });
+        assert_eq!(screen("codex", &look(&codex_idle())), Screen::Ready { empty: true });
+        assert_eq!(screen("antigravity", &look(&agy_idle())), Screen::Ready { empty: true });
+        assert_eq!(screen("claude", &look("$ claude")), Screen::Busy);
+    }
+
+    #[test]
+    fn a_half_written_message_of_the_owner_is_noticed() {
+        let mut l = look(&claude_idle().replace("Try \"how do I log an error?\"", "poczekaj chwil"));
+        l.col = 16;
+        assert_eq!(screen("claude", &l), Screen::Ready { empty: false });
+        // The second line of a longer message.
+        let two = format!("{RULE}\n❯ pierwsza linia\n  druga\n{RULE}\n  stopka");
+        let l = ChatLook { row: 2, col: 2, ..look(&two) };
+        assert_eq!(screen("claude", &l), Screen::Ready { empty: false });
+    }
+
+    #[test]
+    fn the_trust_question_is_recognised() {
+        assert_eq!(screen("claude", &look(CLAUDE_TRUST)), Screen::Trust);
+        assert_eq!(screen("antigravity", &look(AGY_TRUST)), Screen::Trust);
+        assert_eq!(screen("gemini", &look(GEMINI_TRUST)), Screen::Trust);
+        assert_eq!(screen("codex", &look("Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit")), Screen::Trust);
+    }
+
+    /// A pasted prompt ends with Enter: here it would start an update.
+    #[test]
+    fn a_menu_is_not_an_input_field() {
+        assert_eq!(screen("codex", &look(CODEX_UPDATE)), Screen::Busy);
+        assert_eq!(screen("antigravity", &look(&format!("{RULE}\n> 1. Yes, run command\n  2. No\n{RULE}\n↑/↓ enter select"))), Screen::Busy);
+    }
+
+    #[test]
+    fn a_new_session_is_starting_until_the_prompt_shows() {
+        let mut e = Eye::new("claude");
+        assert_eq!(e.see("", None), TurnState::Starting);
+        assert_eq!(e.see(CLAUDE_TRUST, None), TurnState::Starting);
+        assert_eq!(e.see("", hook("SessionStart", 1_002)), TurnState::Starting, "the hook comes before the field");
+        assert_eq!(e.see(&claude_idle(), hook("SessionStart", 1_002)), TurnState::Idle);
+    }
+
+    #[test]
+    fn claude_stop_after_a_prompt_is_idle() {
+        let mut e = Eye::new("claude");
+        let s = claude_idle();
+        assert_eq!(e.see(&s, hook("SessionStart", 1_001)), TurnState::Idle);
+        assert_eq!(e.see(&s, hook("UserPromptSubmit", 1_003)), TurnState::Working);
+        assert_eq!(e.see(&s, hook("PostToolUse", 1_004)), TurnState::Working);
+        assert_eq!(e.see(&s, hook("Stop", 1_005)), TurnState::Idle);
+    }
+
+    #[test]
+    fn claude_permission_is_approval() {
+        let mut e = Eye::new("claude");
+        e.see(&claude_idle(), hook("UserPromptSubmit", 1_003));
+        let asks = format!("{RULE}\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No");
+        assert_eq!(e.see(&asks, hook("PermissionRequest", 1_004)), TurnState::Approval);
+        // Allowed: the command runs, and the next hook comes only after it.
+        assert_eq!(e.see(&claude_idle(), hook("PermissionRequest", 1_004)), TurnState::Working);
+    }
+
+    #[test]
+    fn hooks_of_an_earlier_launch_do_not_count() {
+        let mut e = Eye::new("claude");
+        assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 999)), TurnState::Idle);
+    }
+
+    /// Claude shortens a long conversation in the middle of a turn and starts a "new" session.
+    #[test]
+    fn a_shortened_conversation_does_not_end_the_turn() {
+        let mut e = Eye::new("claude");
+        e.see(&claude_idle(), hook("SessionStart", 1_001));
+        e.see(&claude_idle(), hook("PostToolUse", 1_003));
+        assert_eq!(e.see(&claude_idle(), hook("SessionStart", 1_009)), TurnState::Working);
+        assert_eq!(e.see(&claude_idle(), hook("Stop", 1_010)), TurnState::Idle);
+    }
+
+    #[test]
+    fn an_interrupted_turn_is_over_once_the_screen_stands_still() {
+        let mut e = Eye::new("claude");
+        for n in 0..40 {
+            assert_eq!(e.see(&format!("✻ Myślę… ({n}s)\n{}", claude_idle()), hook("UserPromptSubmit", 1_003)), TurnState::Working);
+        }
+        let states: Vec<_> = (0..16).map(|_| e.see(&claude_idle(), hook("UserPromptSubmit", 1_003))).collect();
+        assert_eq!((states[14], states[15]), (TurnState::Working, TurnState::Idle));
+        assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_090)), TurnState::Working, "a new prompt is a new turn");
+    }
+
+    const ID: &str = "019b0000-0000-7000-8000-00000000000a";
+
+    /// Appends lines to the conversation file, as the agent does.
+    fn write(path: &Path, lines: &[Value]) {
+        use std::io::Write;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+        for l in lines {
+            writeln!(f, "{l}").unwrap();
+        }
+    }
+
+    fn with_file(agent: &str) -> (tempfile::TempDir, Eye, PathBuf) {
+        let t = tempfile::tempdir().unwrap();
+        let cwd = t.path().join("projekt");
+        std::fs::create_dir(&cwd).unwrap();
+        let root = t.path().join("zapisy");
+        let file = if agent == "codex" {
+            let file = root.join(format!("2026/12/22/rollout-2026-12-22T10-00-00-{ID}.jsonl"));
+            write(&file, &[json!({"type":"session_meta","payload":{"id":ID,"cwd":cwd,"timestamp":"2026-12-22T10:00:00Z","source":"cli"}})]);
+            file
+        } else {
+            root.join(ID).join(".system_generated/logs/transcript.jsonl")
+        };
+        let mut e = Eye::new(agent);
+        let pane = e.w.pane.as_mut().unwrap();
+        (pane.root, pane.cwd, pane.selector) = (root, cwd, "title".into());
+        (t, e, file)
+    }
+
+    impl Eye {
+        fn titled(&mut self, text: &str) -> TurnState {
+            self.now += 5000;
+            self.w.see(Some(ChatLook { title: ID.into(), ..look(text) }), None, self.now).state
+        }
+    }
+
+    #[test]
+    fn codex_task_complete_is_idle() {
+        let (_t, mut e, file) = with_file("codex");
+        assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+        write(&file, &[json!({"type":"event_msg","payload":{"type":"user_message","message":"Napraw błąd"}})]);
+        assert_eq!(e.titled(&codex_idle()), TurnState::Working);
+        write(&file, &[json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Gotowe"}})]);
+        assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+        write(&file, &[
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Jeszcze test"}}),
+            json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
+        ]);
+        assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+    }
+
+    #[test]
+    fn gemini_answer_without_tools_is_idle() {
+        let (_t, mut e, file) = with_file("antigravity");
+        assert_eq!(e.titled(&agy_idle()), TurnState::Idle, "no conversation yet");
+        write(&file, &[
+            json!({"step_index":0,"type":"USER_INPUT","content":"Sprawdź"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","content":"Czytam","tool_calls":[{"name":"view_file","args":{}}]}),
+        ]);
+        assert_eq!(e.titled(&agy_idle()), TurnState::Working);
+        write(&file, &[json!({"step_index":2,"type":"VIEW_FILE","content":"…"}), json!({"step_index":3,"type":"PLANNER_RESPONSE","content":"W porządku"})]);
+        assert_eq!(e.titled(&agy_idle()), TurnState::Idle);
+    }
+
+    #[test]
+    fn without_a_conversation_file_the_screen_tells() {
+        let mut e = Eye::new("codex");
+        assert_eq!(e.see(&codex_idle(), None), TurnState::Idle);
+        assert_eq!(e.see(&format!("• Working (5s • esc to interrupt)\n\n{}", codex_idle()), None), TurnState::Working);
+        assert_eq!(e.see(&codex_idle(), None), TurnState::Idle);
+    }
+
+    #[test]
+    fn codex_asking_for_permission_is_approval() {
+        let mut e = Eye::new("codex");
+        e.see(&codex_idle(), None);
+        let asks = "Would you like to run the following command?\n $ pwd\n› 1. Yes, proceed (y)\n  2. Yes, always\n 3. No, and tell Codex what to do differently (esc)\n Press enter to confirm or esc to cancel";
+        assert_eq!(e.see(asks, None), TurnState::Approval);
+    }
+
+    #[test]
+    fn a_closed_session_or_an_agent_that_left_is_gone() {
+        let mut e = Eye::new("claude");
+        e.see(&claude_idle(), hook("SessionStart", 1_001));
+        // One failed look proves nothing.
+        assert_eq!(e.w.see(None, None, e.now + 1).state, TurnState::Idle);
+        assert_eq!(e.w.see(None, None, e.now + 2).state, TurnState::Gone);
+
+        let mut e = Eye::new("claude");
+        let shell = || Some(ChatLook { runs: false, ..look("$ ") });
+        assert_eq!(e.w.see(shell(), None, 1).state, TurnState::Starting, "not started yet");
+        assert_eq!(e.w.see(shell(), None, 2).state, TurnState::Starting);
+        e.see(&claude_idle(), hook("SessionStart", 1_001));
+        e.w.see(shell(), None, 3);
+        assert_eq!(e.w.see(shell(), None, 4).state, TurnState::Gone);
+    }
+
+    #[test]
+    fn every_sign_of_life_changes_the_mark() {
+        let mut w = watch("claude");
+        let mut at = |text: &str, ts: u64| w.see(Some(look(text)), hook("PostToolUse", ts), 2_000_000).mark;
+        let first = at(&claude_idle(), 1_001);
+        assert_eq!(at(&claude_idle(), 1_001), first);
+        let hooked = at(&claude_idle(), 1_002);
+        assert_ne!(hooked, first);
+        assert_ne!(at(&format!("nowa linia\n{}", claude_idle()), 1_002), hooked);
+    }
+}
