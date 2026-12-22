@@ -23,6 +23,23 @@ describe('mobile distribution contracts', () => {
     }
     expect(read('.github/workflows/release.yml')).not.toMatch(/android|ios/i);
   });
+  it('gives the stores a build number that they have not seen yet', async () => {
+    const { default: withBuildNumber } = await import('../app.config.js');
+    const { expo } = JSON.parse(read('apps/mobile/app.json'));
+    const store = withBuildNumber({ config: structuredClone(expo) }, { DESK_BUILD_NUMBER: '512' });
+    expect([store.android.versionCode, store.ios.buildNumber]).toEqual([512, '512']);
+    expect(store).toMatchObject({ version: expo.version, android: expo.android, ios: expo.ios });
+    // Without it (Expo Go, CI) nothing changes; a wrong one must not reach a store.
+    expect(withBuildNumber({ config: structuredClone(expo) }, {})).toEqual(expo);
+    expect(() => withBuildNumber({ config: structuredClone(expo) }, { DESK_BUILD_NUMBER: '1.2' })).toThrow('DESK_BUILD_NUMBER');
+  });
+  it('keeps the store builds out of the public draft', () => {
+    const local = read('scripts/release-mobile.sh');
+    expect(local).toContain('STORE="$MOBILE/build/store"');
+    expect(local).toContain('bundleRelease');
+    expect(local).toContain('native/export-store-ios.plist');
+    expect(read('apps/mobile/native/export-store-ios.plist')).toContain('app-store-connect');
+  });
   it('shows the Desk logo instead of the one from the Expo template', () => {
     const png = (name: string) => readFileSync(resolve(root, 'apps/mobile/assets', name));
     // The same picture as on the computer.
