@@ -328,7 +328,7 @@ Komendy Tauri: `servers_load`, `servers_scan_ssh`, `servers_save`.
 
 **`remote.rs`** — Telefon łączy się z Desk przez endpoint iroh.
 To QUIC, szyfrowane, po kluczu publicznym.
-Dostęp włącza się razem z Deskiem, gdy jest sparowany telefon; wyłączony przez właściciela zostaje wyłączony (`<support>/remote-off`), aż kliknie „Nowy kod”. Po Desku, który skończył pracę zablokowany (`<support>/desk-locked`), dostęp nie wraca sam, bo sama blokada nie przetrwa restartu.
+Dostęp włącza się razem z Deskiem, gdy jest sparowany telefon; wyłączony przez właściciela zostaje wyłączony (`<support>/remote-off`), aż kliknie „Nowy kod”. Po Desku, który skończył pracę zablokowany (brak `<support>/desk-open`), dostęp nie wraca sam, bo sama blokada nie przetrwa restartu.
 Na LAN to bezpośrednie połączenie.
 W internecie działa przebicie dziury albo przekaźnik.
 Ramka to długość `u32` big-endian plus JSON.

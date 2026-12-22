@@ -571,8 +571,11 @@ fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
 }
 
 #[tauri::command]
-async fn remote_start(r: State<'_, remote::RemoteState>) -> Result<remote::RemoteInfo, String> {
-    r.switch_on().await
+async fn remote_start(r: State<'_, remote::RemoteState>, lock: State<'_, lock::Lock>) -> Result<remote::RemoteInfo, String> {
+    unlocked(&lock)?;
+    let info = r.switch_on().await?;
+    lock.owner_is_here();
+    Ok(info)
 }
 
 #[tauri::command]
@@ -587,8 +590,11 @@ async fn remote_status(r: State<'_, remote::RemoteState>) -> Result<remote::Remo
 
 /// A fresh one-time code as the string for the QR code (valid 5 minutes).
 #[tauri::command]
-async fn remote_pairing(r: State<'_, remote::RemoteState>) -> Result<remote::PairingInfo, String> {
-    r.pairing().await
+async fn remote_pairing(r: State<'_, remote::RemoteState>, lock: State<'_, lock::Lock>) -> Result<remote::PairingInfo, String> {
+    unlocked(&lock)?;
+    let code = r.pairing().await?;
+    lock.owner_is_here();
+    Ok(code)
 }
 
 #[tauri::command]
@@ -630,8 +636,10 @@ fn remote_settings(r: State<remote::RemoteState>) -> remote::RemoteSettings {
 #[tauri::command]
 async fn set_remote_settings(
     r: State<'_, remote::RemoteState>,
+    lock: State<'_, lock::Lock>,
     settings: remote::RemoteSettings,
 ) -> Result<(), String> {
+    unlocked(&lock)?;
     r.set_settings(settings).await
 }
 
@@ -3081,7 +3089,7 @@ pub fn run() {
                         })
             });
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
-            app.manage(lock::Lock::default());
+            app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::default());
             {

@@ -2128,9 +2128,10 @@ impl RemoteState {
     pub async fn set_settings(&self, s: RemoteSettings) -> Result<(), String> {
         let relay_changed = self.settings().relay_url != s.relay_url;
         s.save(&self.settings_path())?;
-        if relay_changed && self.running.lock().await.is_some() {
-            self.stop().await;
-            self.start().await?;
+        let mut running = self.running.lock().await;
+        if relay_changed && running.is_some() {
+            self.stop_in(&mut running).await;
+            self.start_in(&mut running).await?;
         }
         Ok(())
     }
@@ -2141,22 +2142,26 @@ impl RemoteState {
         Ok(Remote::serve(endpoint, self.core.clone()))
     }
 
-    pub async fn start(&self) -> Result<RemoteInfo, String> {
-        let mut running = self.running.lock().await;
+    /// Starts under the lock of `running`, which `switch_off` holds too: never while the owner
+    /// keeps remote access off.
+    async fn start_in(&self, running: &mut Option<Remote>) -> Result<(), String> {
+        if self.off_path().exists() {
+            return Err(tr!("Zdalny dostęp jest wyłączony.", "Remote access is switched off.").into());
+        }
         if running.is_none() {
             *running = Some(self.bind().await?);
         }
-        // Somebody is at the computer and Desk is open for them.
-        let _ = std::fs::remove_file(self.dir.join(crate::lock::LOCKED_FILE));
-        Ok(self.info_of(running.as_ref()))
+        Ok(())
     }
 
     /// The owner's switch, the other way: only an explicit click ends "off".
     pub async fn switch_on(&self) -> Result<RemoteInfo, String> {
+        let mut running = self.running.lock().await;
         match std::fs::remove_file(self.off_path()) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-            _ => self.start().await,
+            _ => self.start_in(&mut running).await?,
         }
+        Ok(self.info_of(running.as_ref()))
     }
 
     /// There while the owner keeps remote access switched off.
@@ -2168,7 +2173,7 @@ impl RemoteState {
     /// switched it off: after a restart of the computer nobody may be there to open its screen.
     /// A Desk that was locked when it ended comes back unlocked, so it waits for the owner too.
     pub fn resumes(&self) -> bool {
-        self.wanted() && !self.dir.join(crate::lock::LOCKED_FILE).exists()
+        self.wanted() && self.dir.join(crate::lock::OPEN_FILE).exists()
     }
 
     fn wanted(&self) -> bool {
@@ -2179,24 +2184,18 @@ impl RemoteState {
     /// the lock of `running`, so that it cannot undo a switch-off made meanwhile.
     pub async fn resume(&self) -> bool {
         let mut running = self.running.lock().await;
-        if running.is_none() && self.wanted() {
-            match self.bind().await {
-                Ok(remote) => *running = Some(remote),
-                Err(_) => return false,
-            }
-        }
-        true
+        !self.wanted() || self.start_in(&mut running).await.is_ok()
     }
 
     /// The owner's switch: stays off after a restart.
     pub async fn switch_off(&self) -> Result<(), String> {
+        let mut running = self.running.lock().await;
         let saved = std::fs::write(self.off_path(), "").map_err(|e| e.to_string());
-        self.stop().await;
+        self.stop_in(&mut running).await;
         saved
     }
 
-    pub async fn stop(&self) {
-        let mut running = self.running.lock().await;
+    async fn stop_in(&self, running: &mut Option<Remote>) {
         self.core.stopped.store(true, Ordering::SeqCst);
         if let Some(r) = running.take() {
             r.shutdown().await;
@@ -2219,11 +2218,8 @@ impl RemoteState {
     /// A fresh one-time code. Starts remote access, but not when the owner switched it off:
     /// the settings page asks for a code by itself.
     pub async fn pairing(&self) -> Result<PairingInfo, String> {
-        if self.off_path().exists() {
-            return Err(tr!("Zdalny dostęp jest wyłączony.", "Remote access is switched off.").into());
-        }
-        self.start().await?;
-        let running = self.running.lock().await;
+        let mut running = self.running.lock().await;
+        self.start_in(&mut running).await?;
         let remote = running.as_ref().ok_or("remote access is not running")?;
         remote.wait_online(Duration::from_secs(5)).await;
         let (token, expires_at) = self.core.issue_token(now());
@@ -3087,6 +3083,9 @@ mod tests {
         let state = RemoteState::new(dir.path(), Arc::new(Fake::default()), Box::new(|_| {}));
         assert!(!state.resumes());
         state.core.store.lock().unwrap().add_with("phone", "node", 1, None).unwrap();
+        // Desk that ended locked leaves no such file.
+        assert!(!state.resumes());
+        std::fs::write(dir.path().join(crate::lock::OPEN_FILE), "").unwrap();
         assert!(state.resumes());
         state.switch_off().await.unwrap();
         let after_restart = RemoteState::new(dir.path(), Arc::new(Fake::default()), Box::new(|_| {}));
@@ -3094,9 +3093,6 @@ mod tests {
         // Neither a late attempt to come back nor the settings page undoes the switch.
         assert!(after_restart.resume().await && !after_restart.info().await.running);
         assert!(after_restart.pairing().await.is_err() && !after_restart.info().await.running);
-        std::fs::remove_file(dir.path().join("remote-off")).unwrap();
-        std::fs::write(dir.path().join(crate::lock::LOCKED_FILE), "").unwrap();
-        assert!(!after_restart.resumes());
     }
 
     #[test]

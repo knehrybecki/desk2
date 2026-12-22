@@ -25,12 +25,15 @@ use tauri::{AppHandle, Manager};
 /// Labels of the windows over the other screens: `lock-cover-0`, `-1`, ...
 const COVER: &str = "lock-cover";
 
-/// In the support folder while Desk is locked. The lock itself does not outlive Desk; this file
-/// keeps remote access from coming back by itself after a Desk that ended locked.
-pub const LOCKED_FILE: &str = "desk-locked";
+/// In the support folder while Desk is open for its owner. The lock itself does not outlive Desk;
+/// without this file remote access does not come back by itself after a restart. Locking removes
+/// it, which works on a full disk too.
+pub const OPEN_FILE: &str = "desk-open";
 
 #[derive(Default)]
 pub struct Lock {
+    /// `OPEN_FILE` with its folder; changes only while `state` is held. None in tests.
+    open_file: Option<std::path::PathBuf>,
     /// `(locked, epoch)`. `epoch` bumps on every transition so queued work can
     /// detect both an active lock and a lock+unlock that happened in between.
     state: Mutex<(bool, u64)>,
@@ -57,6 +60,28 @@ impl Permit {
 }
 
 impl Lock {
+    pub fn in_dir(dir: &std::path::Path) -> Self {
+        Self { open_file: Some(dir.join(OPEN_FILE)), ..Self::default() }
+    }
+
+    fn mark_open(&self, open: bool) {
+        let Some(file) = &self.open_file else { return };
+        let done = if open { std::fs::write(file, "") } else { std::fs::remove_file(file) };
+        if let Err(e) = done
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            eprintln!("desk: {}: {e}", file.display());
+        }
+    }
+
+    /// The owner used remote access at an open Desk, so it may come back after a restart.
+    pub fn owner_is_here(&self) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.0 {
+            self.mark_open(true);
+        }
+    }
+
     fn snapshot(&self) -> (bool, u64) {
         *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -107,6 +132,7 @@ impl Lock {
         }
         state.0 = true;
         state.1 = state.1.wrapping_add(1);
+        self.mark_open(false);
         true
     }
 
@@ -115,6 +141,7 @@ impl Lock {
         if state.0 {
             state.0 = false;
             state.1 = state.1.wrapping_add(1);
+            self.mark_open(true);
         }
     }
 
@@ -127,7 +154,6 @@ impl Lock {
         if !self.lock_transition() {
             return Ok(());
         }
-        let _ = std::fs::write(crate::env::support_dir().join(LOCKED_FILE), "");
         // The bar stands above every window, also above the lock.
         let _ = crate::freefall::close(app);
         if cfg!(target_os = "macos") {
@@ -171,9 +197,7 @@ impl Lock {
         let result = authenticate(app, tr!("odblokować desk", "unlock desk"), password);
         self.authenticating.store(false, Ordering::SeqCst);
         result?;
-        self.unlock_transition();
-        let _ = std::fs::remove_file(crate::env::support_dir().join(LOCKED_FILE));
-        {
+        self.unlock_transition();        {
             let _covers = self.covers.lock().unwrap_or_else(|e| e.into_inner());
             cover_screens(app, false);
         }
@@ -410,6 +434,21 @@ mod tests {
             .filter(|(_, n)| *n > 0)
             .collect();
         assert_eq!(given, [("flow/host.rs".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_locked_desk_leaves_no_open_file_whatever_the_page_asks_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || dir.path().join(OPEN_FILE).exists();
+        let lock = Lock::in_dir(dir.path());
+        assert!(!open());
+        lock.owner_is_here();
+        assert!(open());
+        lock.lock_transition();
+        lock.owner_is_here();
+        assert!(!open());
+        lock.unlock_transition();
+        assert!(open());
     }
 
     #[test]
