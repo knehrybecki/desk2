@@ -71,7 +71,7 @@ export interface VoicePipelineConfig {
 export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: string; hint: string }[] = [
   { id: "gemini", label: "Antigravity", hint: "Natywny głos Google Live (subskrypcja, bez API)" },
   { id: "codex", label: "Codex", hint: "Natywny głos ChatGPT Voice (subskrypcja, bez API)" },
-  { id: "claude", label: "Claude", hint: "Natywny głos Claude Code (/voice, subskrypcja, bez Whispera i bez API)" },
+  { id: "claude", label: "Claude", hint: "Słucha przez /voice z Claude Code (subskrypcja, bez API), odpowiedzi czyta głos Deska" },
   { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
 ];
 
@@ -103,7 +103,7 @@ export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: st
 ];
 
 export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string; recommended?: true }[] = [
-  { id: "auto", label: "Auto", hint: "Piper dla Claude (zaczyna mówić od razu), Reverb dla Lokalnego, własny głos Codexa i Antigravity w rozmowie na żywo", recommended: true },
+  { id: "auto", label: "Auto", hint: "Piper dla Claude (zaczyna mówić od razu), Reverb, gdy dzwoni agent, i dla Lokalnego, własny głos Codexa i Antigravity w rozmowie na żywo", recommended: true },
   { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
   { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" },
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
@@ -333,12 +333,13 @@ export function setDictationProvider(provider: DictationProvider): void {
   writeStorage(DICTATION_PROVIDER_STORAGE_KEY, provider);
 }
 
-export function resolveTtsEngineForAgent(agent: string): "reverb" | "piper" | null {
+/** `agentCalled`: the agent called the person; the ringing gives Reverb the time that it needs to start. */
+export function resolveTtsEngineForAgent(agent: string, agentCalled = false): "reverb" | "piper" | null {
   const mode = getTtsOutputMode();
   if (mode === "off") return null;
   if (mode === "piper") return "piper";
   if (mode === "reverb") return "reverb";
-  return agent === "local" ? "reverb" : "piper";
+  return agentCalled || agent === "local" ? "reverb" : "piper";
 }
 
 export function getVoicePipelineConfig(): VoicePipelineConfig {

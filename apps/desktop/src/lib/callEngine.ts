@@ -55,6 +55,8 @@ export interface CallBackend {
   voiceStop(which?: VoiceStopOptions): Promise<void>;
   voiceSpeak(text: string, engine?: "reverb" | "piper"): Promise<void>;
   voiceSpeakStop(): Promise<void>;
+  /** Gets Reverb ready to speak, without a sound. */
+  voiceWarm?(): Promise<void>;
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
   /** Stops the paired phone ringing for this call (answered, declined or ignored here). */
   callPendingDismiss?(id: string): Promise<boolean>;
@@ -133,6 +135,8 @@ export class CallEngine {
   private micCaptureId: number | null = null;
   private pendingVoiceLines: string[] = [];
   private localInFlight = false;
+  /** The agent called, not the person. */
+  private agentCalled = false;
   private lastSpokenText = "";
   private lastSpokenAt = 0;
   private lastVoiceSentNorm = "";
@@ -206,7 +210,7 @@ export class CallEngine {
   }
 
   private preferredTtsEngine(): "reverb" | "piper" | null {
-    return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude");
+    return resolveTtsEngineForAgent(this.state.call?.agent ?? "claude", this.agentCalled);
   }
 
   private recordSpoken(text: string): void {
@@ -228,6 +232,8 @@ export class CallEngine {
   private speakSentences(text: string): void {
     const engine = this.preferredTtsEngine();
     if (!engine) return;
+    // Reverb splits the text itself, and gets the next sentence ready while it says the one before.
+    if (engine === "reverb") return this.speakText(text);
     for (const sentence of splitSentences(text)) {
       this.recordSpoken(sentence);
       void this.backend.voiceSpeak(sentence, engine).catch((e) => this.reportError(e));
@@ -264,6 +270,10 @@ export class CallEngine {
     const busy = this.state.phase === "ringing" || this.state.phase === "active";
     if (busy && this.state.call?.id !== call.id) void this.backend.callPendingDismiss?.(call.id)?.catch(() => {});
     this.dispatch({ type: "incoming", call, at: this.now() });
+    if (busy) return;
+    this.agentCalled = true;
+    // After a longer silence Reverb needs some seconds, and the ringing is the time for them.
+    if (this.preferredTtsEngine() === "reverb") void this.backend.voiceWarm?.().catch(() => {});
   };
 
   /** Another device answered, declined, or the backend expired this ring. Never echo a decline. */
@@ -414,6 +424,7 @@ export class CallEngine {
         ...(opts?.account ? { account: opts.account } : {}),
       });
     }
+    this.agentCalled = false;
     this.sentenceBuf = emptySentenceBuffer();
     this.dropReply = false;
     this.pendingVoiceLines = [];

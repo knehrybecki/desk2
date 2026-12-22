@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it } from "vitest";
 import { CallEngine, type CallBackend } from "./callEngine";
 import { MicLease } from "./micLease";
+import { setTtsOutputMode } from "./voiceDefaults";
 
 function make(opts: { mic?: MicLease; interruptClears?: boolean; backend?: Partial<CallBackend>; claim?: boolean | (() => Promise<boolean>) } = {}) {
   const dismissed: string[] = [];
@@ -61,6 +63,50 @@ describe("CallEngine stops the phone ringing", () => {
     d.engine.handleIncoming(incoming({ id: "r3" }));
     d.engine.decline();
     expect(d.dismissed).toEqual(["r3"]);
+  });
+});
+
+describe("the voice of an agent that calls", () => {
+  const listen = () => {
+    const said: [string, string | undefined][] = [];
+    const warmed: string[] = [];
+    const a = make({ backend: {
+      voiceSpeak: async (text, engine) => void said.push([text, engine]),
+      voiceWarm: async () => void warmed.push("reverb"),
+      agentCallAnswer: async () => "s1",
+    } });
+    return { ...a, said, warmed };
+  };
+  afterEach(() => localStorage.clear());
+
+  it("is Reverb, which gets ready while the phone still rings, and hears the whole text at once", async () => {
+    const a = listen();
+    a.engine.handleIncoming(incoming({ sessionSlug: "p", reason: "Testy przeszły. Scalić?" }));
+    expect(a.warmed).toEqual(["reverb"]);
+    a.engine.handleIncoming(incoming({ id: "c2", sessionSlug: "p" })); // busy: nothing to get ready for
+    expect(a.warmed).toHaveLength(1);
+    await a.engine.answer();
+    expect(a.said).toEqual([["Testy przeszły. Scalić?", "reverb"]]);
+  });
+
+  it("stays the one chosen in Options", async () => {
+    for (const [mode, said] of [["piper", [["Gotowe.", "piper"]]], ["off", []]] as const) {
+      setTtsOutputMode(mode);
+      const a = listen();
+      a.engine.handleIncoming(incoming({ sessionSlug: "p", reason: "Gotowe." }));
+      await a.engine.answer();
+      expect(a.warmed, mode).toEqual([]);
+      expect(a.said, mode).toEqual(said);
+    }
+  });
+
+  it("does not change a conversation that the person starts", async () => {
+    const a = listen();
+    a.engine.handleIncoming(incoming());
+    a.engine.decline();
+    await a.engine.startLive(incoming({ id: "l1" }), undefined, { greeting: "Słucham." });
+    expect(a.said).toEqual([["Słucham.", "piper"]]);
+    a.engine.end();
   });
 });
 

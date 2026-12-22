@@ -35,6 +35,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           voiceStop: api.voiceStop,
           voiceSpeak: api.voiceSpeak,
           voiceSpeakStop: api.voiceSpeakStop,
+          voiceWarm: () => api.voiceSpeak("", "reverb"),
           voiceCallStart: api.voiceCallStart,
           callPendingDismiss: api.callPendingDismiss,
           agentCallAnswer: agentCalls.answer,
