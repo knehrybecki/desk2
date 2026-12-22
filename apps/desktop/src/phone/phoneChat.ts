@@ -1,7 +1,7 @@
 import type { PhoneAsk, PhoneChat, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
 import { isQuestionTool, parseQuestions } from "@/lib/attention";
-import { approvalText, describeTool, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
+import { approvalText, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import type { QueuedMessage } from "@/lib/messageQueue";
@@ -44,7 +44,13 @@ function addAnswer(out: PhoneTurn, turn: AgentTurn, tr: Tr) {
       if (b.text.trim()) out.blocks.push({ kind: "text", text: b.text });
       continue;
     }
+    if (b.kind === "peer") out.blocks.push({ kind: "peer", sent: false, who: b.from, text: b.text });
     if (b.kind !== "tool") continue;
+    const sent = sentMessage(b);
+    if (sent) {
+      out.blocks.push({ kind: "peer", sent: true, who: sent.who, text: sent.text });
+      continue;
+    }
     const { verb, target } = describeTool(b.name, b.input, tr);
     out.blocks.push({ kind: "step", name: verb ?? b.name, detail: oneLine(target, MAX_DETAIL) });
     if (b.status === "error") continue;

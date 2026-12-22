@@ -140,6 +140,28 @@ function Command({ part, view, tr, lang }: { part: Extract<AnswerPart, { kind: "
   return <Card head={head} open={view === "full"}>{told && <pre className="cx-out">{told}</pre>}</Card>;
 }
 
+function Peer({ part, root, tr }: { part: Extract<AnswerPart, { kind: "peer" }>; root: string; tr: Tr }) {
+  const { sent, status, output } = part;
+  const who = part.who || tr("inna sesja");
+  const head = (
+    <>
+      <Icon d={D.peer} />
+      <span className="muted">{sent ? tr("Do:") : tr("Od:")}</span>
+      <span className="cx-name" title={who}>{who}</span>
+      <span className="grow" />
+      <State status={status} tr={tr} />
+    </>
+  );
+  return (
+    <Card head={head} open>
+      <div className="cx-agent">
+        <div className="say"><RichMarkdown text={part.text} root={root} /></div>
+        {output.trim() && <pre className="cx-out">{output}</pre>}
+      </div>
+    </Card>
+  );
+}
+
 const PLAN = { done: { state: "done", icon: D.done }, running: { state: "now", icon: D.now }, pending: { state: "todo", icon: D.todo } };
 
 function Plan({ steps, tr }: { steps: Extract<AnswerPart, { kind: "plan" }>["steps"]; tr: Tr }) {
@@ -234,6 +256,7 @@ export const AnswerParts = memo(function AnswerParts({ chatId, turnId, blocks, v
       case "command": return <Command part={part} view={view} tr={tr} lang={lang} />;
       case "plan": return <Plan steps={part.steps} tr={tr} />;
       case "agent": return <SubAgent part={part} {...ids} root={root} view={view} tr={tr} />;
+      case "peer": return <Peer part={part} root={root} tr={tr} />;
       case "compaction":
         return <div role="status"><Line icon={D.condense} text={<span>{compactionText(part.block, tooShort, tr, lang)}</span>} end={part.block.state === "running" && <Dots />} /></div>;
       case "changes": return <Changes part={part} {...ids} root={root} tr={tr} />;

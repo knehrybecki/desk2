@@ -247,6 +247,17 @@ pub struct Turn {
 pub enum Block {
     Text { text: String },
     Step { name: String, detail: String },
+    /// A message between two sessions. `who`: the other one; empty when its name is not known.
+    Peer { sent: bool, who: String, text: String },
+}
+
+/// What a session wrote to another one with Claude's own tool.
+fn sent(name: &str, input: &str) -> Option<Block> {
+    let input: Value = (name == "SendMessage").then(|| serde_json::from_str(input).ok())??;
+    let to = input["to"].as_str()?;
+    // An address says nothing to a person.
+    let who = if to.contains(":/") { "" } else { to };
+    Some(Block::Peer { sent: true, who: who.into(), text: input["message"].as_str()?.into() })
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -331,7 +342,12 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
             E::ToolCall { name, input, file_paths, parent: None, .. } => {
                 turn.ended = at;
                 paragraph = false;
-                turn.blocks.push(Block::Step { detail: step_detail(&input, &file_paths), name });
+                turn.blocks.push(sent(&name, &input).unwrap_or_else(|| Block::Step { detail: step_detail(&input, &file_paths), name }));
+            }
+            E::PeerMessage { from, text, .. } => {
+                turn.ended = at;
+                paragraph = false;
+                turn.blocks.push(Block::Peer { sent: false, who: from, text });
             }
             E::ToolResult { ok: true, changes, .. } => {
                 turn.ended = at;
@@ -549,6 +565,21 @@ mod tests {
             Block::Step { name: "Bash".into(), detail: "pnpm test".into() },
             Block::Text { text: "Gotowe".into() },
         ]);
+    }
+
+    #[test]
+    fn messages_between_sessions_are_no_steps() {
+        let send = |to: &str| E::ToolCall {
+            id: "1".into(), name: "SendMessage".into(), input: json!({"to": to, "message": "Gotowe?"}).to_string(),
+            file_paths: vec![], recorded_at: None, parent: None, changes: vec![],
+        };
+        let past = [
+            E::PeerMessage { from: "Worker A".into(), address: "uds:/tmp/a.sock".into(), text: "Mam wynik".into() },
+            send("Worker A"), send("uds:/tmp/a.sock"),
+        ];
+        let (turns, ..) = turns(past.into_iter().map(|event| Past { at: 1, event }).collect());
+        let peer = |sent, who: &str, text: &str| Block::Peer { sent, who: who.into(), text: text.into() };
+        assert_eq!(turns[0].blocks, vec![peer(false, "Worker A", "Mam wynik"), peer(true, "Worker A", "Gotowe?"), peer(true, "", "Gotowe?")]);
     }
 
     #[test]

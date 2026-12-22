@@ -17,7 +17,11 @@ export interface ToolBlock {
   changes?: FileChange[];
   /** Since when it runs, and how long it ran. */
   at?: number; ms?: number;
+  /** A message to another session whose address was given: the name of that session. */
+  peer?: string;
 }
+/** What another session wrote to this one. */
+export interface PeerBlock { kind: "peer"; from: string; address: string; text: string }
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
@@ -25,7 +29,7 @@ export interface PermissionBlock extends PermissionDetails { kind: "permission";
 export interface CompactionBlock { kind: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
 /** The steps the agent works by. `id`: the number Claude gives a step. */
 export interface PlanBlock { kind: "plan"; steps: (PlanStep & { id?: string })[] }
-export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock;
+export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock | PeerBlock;
 
 export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
 export interface AgentTurn {
@@ -235,6 +239,8 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
         busy: true,
         turns: [...state.turns, { id: nextId("u"), role: "user", text: ev.text, attachments: [], at }],
       };
+    case "peer_message":
+      return answer(state, at, (t) => [...t.blocks, { kind: "peer", from: ev.from, address: ev.address, text: ev.text }]);
     case "reset":
       return { ...emptyChat(), persistent: state.persistent };
     case "text_delta":
@@ -248,6 +254,9 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
         ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
         ...(ev.changes && { changes: ev.changes }),
       };
+      const to = sentMessage(step)?.to;
+      const peer = to && state.turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).findLast((b): b is PeerBlock => b.kind === "peer" && b.address === to);
+      if (peer) step.peer = peer.from;
       const { parent } = ev;
       const next = parent === undefined ? state : inCard(state, at, parent, (card) => ({ ...card, children: [...card.children, step] }));
       // Nobody told about its agent: it is a step of the answer, when one is being written.
@@ -393,6 +402,15 @@ function parseInput(input: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** What the agent writes to another session or to its own helper; null: this step is something else. */
+export function sentMessage(b: Pick<ToolBlock, "name" | "input" | "peer">): { to: string; who: string; text: string } | null {
+  if (b.name !== "SendMessage") return null;
+  const { to, message } = parseInput(b.input);
+  if (!str(to) || !str(message)) return null;
+  // An address says nothing to a person.
+  return { to: str(to), who: b.peer || (str(to).includes(":/") ? "" : str(to)), text: str(message) };
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");

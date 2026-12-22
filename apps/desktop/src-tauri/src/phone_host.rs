@@ -296,7 +296,7 @@ fn overview(app: &AppHandle) -> Value {
                         let (turns, ..) = phone::turns(past.unwrap_or_default());
                         let said = turns.iter().rev().flat_map(|t| t.blocks.iter().rev()).find_map(|b| match b {
                             Block::Text { text } => Some(text.clone()),
-                            Block::Step { .. } => None,
+                            _ => None,
                         });
                         let asked = turns.iter().rev().find(|t| !t.user.is_empty()).map(|t| t.user.clone());
                         Line {
@@ -373,6 +373,53 @@ fn chat(app: &AppHandle, slug: &str, after: Option<&str>) -> Result<Value, Strin
         "effort": effort.or(talk.effort),
         "turns": turns,
     }))
+}
+
+/// Every conversation in Desk, for the agents that work in it (`mcp.rs`). The ids are those of a phone.
+pub(crate) fn conversations(app: &AppHandle) -> Result<Value, String> {
+    let sessions = overview(app);
+    let talks = phone_window::ask(app, &json!(Action::Talks), WRITE)?;
+    let bots = phone_window::ask(app, &json!(Action::Bots), WRITE)?;
+    Ok(listed(&sessions, &talks, &bots))
+}
+
+fn listed(sessions: &Value, talks: &Value, bots: &Value) -> Value {
+    let rows = |from: &Value, kind: &str, id: &dyn Fn(&Value) -> String| -> Vec<Value> {
+        from.as_array().into_iter().flatten().map(|row| {
+            let title = if row["title"].is_string() { &row["title"] } else { &row["name"] };
+            let mut out = json!({ "id": id(row), "kind": kind, "title": title });
+            for key in ["agent", "state", "said", "branch"] {
+                if row[key].as_str().is_some_and(|text| !text.is_empty()) { out[key] = row[key].clone(); }
+            }
+            let project = row["project"].as_str().or_else(|| row["project"]["name"].as_str()).filter(|name| !name.is_empty());
+            if let Some(name) = project { out["project"] = name.into(); }
+            out
+        }).collect()
+    };
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+    let mut out = rows(&sessions["sessions"], "session", &|row| text(row, "slug"));
+    out.extend(rows(&talks["talks"], "talk", &|row| text(row, "id")));
+    out.extend(rows(&bots["bots"], "bot", &|row| format!("bot:{}", text(row, "id"))));
+    if bots["bots"].as_array().is_some_and(|all| !all.is_empty()) {
+        out.push(json!({ "id": "team:", "kind": "team", "title": tr!("Kanał zespołu", "Team channel") }));
+    }
+    if bots["dot"]["connected"] == true {
+        out.push(json!({ "id": format!("dot:{}", text(&bots["dot"], "id")), "kind": "dot", "title": bots["dot"]["name"] }));
+    }
+    out.into()
+}
+
+pub(crate) fn conversation(app: &AppHandle, id: &str) -> Result<Value, String> {
+    let ask = Action::Chat { slug: id.into(), after: None };
+    ask.check()?;
+    if ["talk:", "bot:", "team:", "dot:"].iter().any(|kind| id.starts_with(kind)) {
+        // Only the window has these.
+        return match phone_window::ask(app, &json!(ask), WRITE)? {
+            chat @ Value::Object(_) => Ok(chat),
+            _ => Err("There is no such conversation".into()),
+        };
+    }
+    chat(app, id, None)
 }
 
 fn choices(app: &AppHandle) -> Value {
@@ -477,6 +524,19 @@ mod tests {
         let list = as_in_window(rows.clone(), window);
         assert_eq!(list, [json!({ "slug": "c" }), json!({ "slug": "a", "said": "chat", "path": "/a" }), json!({ "slug": "b" })]);
         assert_eq!(as_in_window(rows.clone(), Value::Null), rows);
+    }
+
+    #[test]
+    fn every_kind_of_conversation_is_on_the_list_of_an_agent() {
+        let sessions = json!({ "sessions": [{ "slug": "s1", "title": "VAT", "agent": "claude", "state": "idle", "said": "", "project": { "name": "shop", "path": "/p/shop" } }] });
+        let talks = json!({ "talks": [{ "id": "talk:t1", "title": "Pomysły", "agent": "codex", "project": "" }] });
+        let bots = json!({ "bots": [{ "id": "b1", "name": "Poranek" }], "dot": { "id": "d1", "name": "Dot", "connected": true } });
+        let list = listed(&sessions, &talks, &bots);
+        let ids: Vec<&str> = list.as_array().unwrap().iter().filter_map(|row| row["id"].as_str()).collect();
+        assert_eq!(ids, ["s1", "talk:t1", "bot:b1", "team:", "dot:d1"]);
+        assert_eq!(list[0], json!({ "id": "s1", "kind": "session", "title": "VAT", "agent": "claude", "state": "idle", "project": "shop" }));
+        assert_eq!(list[2]["title"], "Poranek");
+        assert_eq!(listed(&Value::Null, &Value::Null, &Value::Null), json!([]));
     }
 
     #[test]

@@ -77,6 +77,12 @@ pub enum ChatEvent {
     UserMessage {
         text: String,
     },
+    /// Another session wrote to this one. `address`: what an answer to it is sent to.
+    PeerMessage {
+        from: String,
+        address: String,
+        text: String,
+    },
     /// The tile's terminal moved to another conversation: start the chat over (mirror.rs).
     Reset,
     /// Terminal model/effort observed by the tile mirror; absent fields are unchanged.
@@ -251,7 +257,15 @@ impl ChatEvent {
 
     /// The agent itself says or asks something: this belongs to an answer.
     fn speaks(&self) -> bool {
-        matches!(self, Self::TextDelta { .. } | Self::ThinkingDelta { .. } | Self::ToolCall { parent: None, .. } | Self::PermissionRequest { .. })
+        matches!(self, Self::TextDelta { .. } | Self::ThinkingDelta { .. } | Self::ToolCall { parent: None, .. } | Self::PermissionRequest { .. }
+            | Self::PeerMessage { .. })
+    }
+
+    /// `origin`: what Claude tells about where a message came from, in its output and in a transcript.
+    pub(crate) fn from_peer(origin: &serde_json::Value) -> Option<Self> {
+        let field = |name: &str| origin[name].as_str().unwrap_or_default().trim().to_string();
+        let text = field("body");
+        (origin["kind"] == "peer" && !text.is_empty()).then(|| Self::PeerMessage { from: field("name"), address: field("from"), text })
     }
 
     /// The work of an agent in the background, which goes on between answers.
@@ -515,6 +529,8 @@ impl Config {
             "--input-format",
             "stream-json",
             "--include-partial-messages",
+            // Without it nothing tells what another session wrote to this one.
+            "--replay-user-messages",
         ]).args(claude_trust_flags(self.permission == Permission::Read));
         if self.permission != Permission::Read {
             cmd.args(["--permission-prompt-tool", "stdio"]);
@@ -2168,6 +2184,7 @@ mod tests {
                 "--input-format",
                 "stream-json",
                 "--include-partial-messages",
+                "--replay-user-messages",
             ];
             expected.extend(claude_trust_flags(mode == Permission::Read));
             if mode != Permission::Read {

@@ -2,6 +2,9 @@
 export const screensEn: Record<string, string> = {
   // Shared
   "aktywne": "active",
+  "Od:": "From:",
+  "Do:": "To:",
+  "inna sesja": "another session",
   "Logi": "Logs",
   "Rozmiar": "Size",
   "Zamknij kartę": "Close tab",

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { FileChange } from "@desk2/protocol";
+import type { ChatEventBody, FileChange } from "@desk2/protocol";
 import { answerParts, conversationChanges, hunkRows, lasted, plural, previewRows, totals, within, type AnswerOptions, type AnswerPart } from "./answerParts";
-import type { AgentTurn, Block, ToolBlock } from "./chatModel";
+import { emptyChat, reduceEvent, type AgentTurn, type Block, type ChatState, type ToolBlock } from "./chatModel";
+import { phoneTurns } from "@/phone/phoneChat";
 
 const tr = (text: string) => text;
 const parts = (blocks: Block[], more: Partial<AnswerOptions> = {}) => answerParts(blocks, { view: "normal", root: "/p", running: false, tr, ...more });
@@ -67,6 +68,32 @@ describe("the steps of an answer", () => {
   it("keeps plans, leaves out the calls that change them, and the text that repeats an error", () => {
     expect(parts([{ kind: "plan", steps: [{ text: "A", status: "done" }] }, tool("TodoWrite", { todos: [] }), say("limit")], { noText: true }).map((p) => p.kind)).toEqual(["plan"]);
     expect(parts([{ kind: "plan", steps: [] }, say("  ")])).toEqual([]);
+  });
+});
+
+describe("messages between sessions", () => {
+  const event = (state: ChatState, ev: ChatEventBody) => reduceEvent(state, { chatId: "c", ...ev }, 1);
+  const send = (id: string, to: string): ChatEventBody => ({ type: "tool_call", id, name: "SendMessage", input: JSON.stringify({ to, summary: "x", message: "Gotowe?" }) });
+
+  it("shows what came and what was sent, with names instead of addresses", () => {
+    let chat = event(emptyChat(), { type: "peer_message", from: "Worker A", address: "uds:/tmp/1.sock", text: "Mam wynik" });
+    chat = event(chat, send("1", "uds:/tmp/1.sock"));
+    chat = event(chat, { type: "tool_result", id: "1", ok: true, output: "{}" });
+    chat = event(chat, send("2", "uds:/tmp/2.sock"));
+    chat = event(chat, { type: "tool_result", id: "2", ok: false, output: "brak sesji" });
+    chat = event(chat, send("3", "Worker B"));
+    expect(chat.turns).toHaveLength(1);
+    const { blocks } = chat.turns[0] as AgentTurn;
+    expect(parts(blocks)).toMatchObject([
+      { kind: "peer", sent: false, who: "Worker A", text: "Mam wynik" },
+      { kind: "peer", sent: true, who: "Worker A", text: "Gotowe?", status: "ok", output: "" },
+      { kind: "peer", sent: true, who: "", status: "error", output: "brak sesji" },
+      { kind: "peer", sent: true, who: "Worker B", status: "running" },
+    ]);
+    expect(phoneTurns(chat.turns, tr)[0].blocks).toEqual([
+      { kind: "peer", sent: false, who: "Worker A", text: "Mam wynik" },
+      ...["Worker A", "", "Worker B"].map((who) => ({ kind: "peer", sent: true, who, text: "Gotowe?" })),
+    ]);
   });
 });
 

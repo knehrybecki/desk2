@@ -70,7 +70,12 @@ function Turn({ w, turn, busy, now, onFiles }: { w: Words; turn: PhoneTurn; busy
       <View style={{ gap: 12 }}>
         {turn.by ? <T look="xs" muted style={{ marginBottom: -8, ...STRONG }}>{turn.by}</T> : null}
         <Steps w={w} turn={turn} busy={busy} now={now} />
-        {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} text={b.text} /> : null))}
+        {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} text={b.text} /> : b.kind === 'peer' ? (
+          <View key={i} style={s.peer}>
+            <T look="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</T>
+            <Markdown text={b.text} />
+          </View>
+        ) : null))}
         {sum ? (
           <Pressable
             accessibilityRole="button" accessibilityLabel={`${w.changedFiles(sum.count)}, +${sum.added} −${sum.removed}`}
@@ -391,6 +396,7 @@ const s = StyleSheet.create({
   mine: { alignSelf: 'flex-end', maxWidth: '82%', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, backgroundColor: C.button },
   fold: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, marginVertical: -10 },
   steps: { gap: 6, paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.14)' },
+  peer: { gap: 6, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
   files: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
   ask: { marginHorizontal: 16, marginBottom: 4, borderRadius: 22, backgroundColor: C.button, borderWidth: 1, borderColor: C.edge, padding: 14, gap: 12 },
   option: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1, borderColor: C.edge, paddingVertical: 10, paddingHorizontal: 14 },

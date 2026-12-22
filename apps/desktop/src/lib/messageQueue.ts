@@ -34,7 +34,7 @@ const turnText = (t: Turn) =>
   t.role === "user"
     ? "User: " + t.text
     : "Assistant: " + t.blocks
-      .map((b) => (b.kind === "text" ? b.text : b.kind === "tool" ? `[${b.name} ${describeTool(b.name, b.input).target} - ${b.status}]` : ""))
+      .map((b) => (b.kind === "text" ? b.text : b.kind === "peer" ? `[Message from session ${b.from}: ${b.text}]` : b.kind === "tool" ? `[${b.name} ${describeTool(b.name, b.input).target} - ${b.status}]` : ""))
       .filter(Boolean)
       .join("\n");
 

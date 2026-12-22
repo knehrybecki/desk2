@@ -266,6 +266,7 @@ fn claude(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
         "system" if v["subtype"] == "task_notification" => turn.end_agent(field(v, "tool_use_id"), out),
         "system" if v["parent_tool_use_id"].is_null() => claude_compaction(turn, v, out),
         "stream_event" if v["parent_tool_use_id"].is_null() => claude_stream(turn, &v["event"], out),
+        "user" if v["origin"]["kind"] == "peer" => out.extend(ChatEvent::from_peer(&v["origin"])),
         "assistant" | "user" => claude_message(turn, v, out),
         "control_request" if v["request"]["subtype"] == "can_use_tool" => {
             claude_permission(turn, v, out);
@@ -817,6 +818,19 @@ mod tests {
                 json!({"type":"turn_end","sessionId":"0219c825-8eef-410e-8aa1-1b53352a32c1","interrupted":false}),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_replayed_message_of_another_session_is_shown() {
+        let own = json!({"type":"user","isReplay":true,"session_id":"s","parent_tool_use_id":null,"message":{"role":"user","content":"napraw"}});
+        let (turn, events) = line(Agent::Claude, Turn::default(), &own.to_string());
+        assert!(events.is_empty(), "{events:?}");
+        let peer = json!({"type":"user","isReplay":true,"isSynthetic":true,"session_id":"s","parent_tool_use_id":null,
+            "message":{"role":"user","content":"Another Claude session sent a message:\n<cross-session-message>…"},
+            "origin":{"kind":"peer","from":"uds:/tmp/cc-socks/1.sock","name":"Worker A","body":"Gotowe?"}});
+        let (_, events) = line(Agent::Claude, turn, &peer.to_string());
+        assert_eq!(events, [PeerMessage { from: "Worker A".into(), address: "uds:/tmp/cc-socks/1.sock".into(), text: "Gotowe?".into() }]);
+        assert!(events[0].speaks());
     }
 
     #[test]

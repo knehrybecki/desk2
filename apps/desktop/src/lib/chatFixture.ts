@@ -37,6 +37,9 @@ export function fixtureSend(chatId: string, text: string, ask: boolean) {
     { type: "tool_result", id: `${turn}-g`, ok: true, output: "src/webhooks/queue.ts:14" },
     { type: "tool_result", id: task, ok: true, output: "3 testy" },
     { type: "subagent_end", parentToolId: task, agent: "Codex · testy" },
+    { type: "peer_message", from: "Kolejka webhooków", address: "uds:/tmp/demo.sock", text: "Zmieniam `queue.ts`. Czy Twoje testy już przechodzą?" },
+    { type: "tool_call", id: `${turn}-m`, name: "SendMessage", input: '{"to":"uds:/tmp/demo.sock","summary":"Testy","message":"Tak, wszystkie **3 testy** przechodzą. Możesz scalać."}' },
+    { type: "tool_result", id: `${turn}-m`, ok: true, output: '{"success":true}' },
   ];
   /** The first step that asks: the change of a file. */
   const asks = steps.findIndex((step) => step.type === "tool_call" && step.name === "Edit");

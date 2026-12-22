@@ -361,6 +361,8 @@ export type ChatEventBody =
   | { type: "turn_start" }
   /** Tile chat (mirror): a message the owner wrote in the terminal. */
   | { type: "user_message"; text: string }
+  /** Another session wrote to this one. `address`: what an answer to it is sent to. */
+  | { type: "peer_message"; from: string; address: string; text: string }
   /** Tile chat (mirror): the terminal moved to another conversation; start over. */
   | { type: "reset" }
   /** Settings observed in the terminal, never inferred from chat defaults. */
@@ -1278,7 +1280,11 @@ export interface PhoneTalk {
   canDelete: boolean;
 }
 
-export type PhoneBlock = { kind: "text"; text: string } | { kind: "step"; name: string; detail: string };
+export type PhoneBlock =
+  | { kind: "text"; text: string }
+  | { kind: "step"; name: string; detail: string }
+  /** A message between two sessions. `who`: the other one; empty when its name is not known. */
+  | { kind: "peer"; sent: boolean; who: string; text: string };
 
 export interface PhoneTurn {
   /** Whose answer it is, where several bots write. */

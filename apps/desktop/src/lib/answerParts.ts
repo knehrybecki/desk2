@@ -1,7 +1,7 @@
 import type { FileChange, Hunk } from "@desk2/protocol";
 import { browserStep } from "./browserSteps";
 import {
-  describeTool, editedPaths, subagentCards,
+  describeTool, editedPaths, sentMessage, subagentCards,
   type Block, type CompactionBlock, type PlanBlock, type SubagentCard, type ToolBlock, type ToolKind, type ToolStatus, type Turn,
 } from "./chatModel";
 import { commandLooks } from "./shellCommand";
@@ -36,6 +36,8 @@ export type AnswerPart = { key: string } & (
   | { kind: "plan"; steps: PlanBlock["steps"] }
   | { kind: "agent"; card: SubagentCard; children: Block[] }
   | { kind: "compaction"; block: CompactionBlock }
+  /** A message between two sessions. `who`: the other one; empty when its name is not known. */
+  | { kind: "peer"; sent: boolean; who: string; text: string; status: ToolStatus; output: string }
   | { kind: "changes"; files: FileChange[] }
 );
 
@@ -237,6 +239,9 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
       case "compaction":
         show({ key, kind: "compaction", block: b });
         return;
+      case "peer":
+        show({ key, kind: "peer", sent: false, who: b.from, text: b.text, status: "ok", output: "" });
+        return;
       case "subagent":
         show({ key, kind: "agent", card: cards.find((card) => card.id === b.id)!, children: b.children });
         return;
@@ -248,6 +253,8 @@ export function answerParts(blocks: Block[], { view, root, running, tr, noText, 
       }
       case "tool": {
         if (withCard.has(b.id)) return;
+        const sent = sentMessage(b);
+        if (sent) return show({ key, kind: "peer", sent: true, who: sent.who, text: sent.text, status: b.status, output: b.status === "error" ? b.output ?? "" : "" });
         const steps = quietSteps(b, key, view, root, tr);
         if (steps) return add(steps);
         const info = describeTool(b.name, b.input, tr);

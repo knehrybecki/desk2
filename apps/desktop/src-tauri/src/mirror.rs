@@ -286,6 +286,9 @@ impl Replay {
             }
             return;
         }
+        if let Some(message) = ChatEvent::from_peer(&v["origin"]) {
+            return self.peer(message, out);
+        }
         let text = short::text(content);
         let trimmed = crate::conversations::without_note(&text);
         if trimmed.starts_with("[Request interrupted by user") {
@@ -345,8 +348,21 @@ impl Replay {
         out.push(ChatEvent::TurnStart);
     }
 
+    /// Another session wrote: Claude answers it like a prompt, or reads it in the middle of its work.
+    fn peer(&mut self, message: ChatEvent, out: &mut Vec<ChatEvent>) {
+        self.command = false;
+        if !self.running {
+            self.running = true;
+            out.push(ChatEvent::TurnStart);
+        }
+        out.push(message);
+    }
+
     /// What came while Claude worked and what it read between two steps, without a new turn.
     fn queued(&mut self, item: &Value, echo: &mut dyn FnMut(&str) -> bool, out: &mut Vec<ChatEvent>) {
+        if let Some(message) = ChatEvent::from_peer(&item["origin"]) {
+            return self.peer(message, out);
+        }
         let text = short::text(&item["prompt"]);
         let text = crate::conversations::without_note(&text);
         match (item["commandMode"].as_str(), item["origin"]["kind"].as_str()) {
@@ -1448,6 +1464,17 @@ mod tests {
         // The second one, without a text, ends the thought.
         assert_eq!(kinds, ["user", "start", "think", "think", "call", "result", "text", "usage", "end"]);
         assert!(matches!(&ev[8], ChatEvent::TurnEnd { session_id: Some(s), interrupted: false } if s == "s1"));
+    }
+
+    #[test]
+    fn a_message_of_another_session_begins_an_answer_or_comes_in_the_middle_of_one() {
+        // Shapes of real records of Claude 2.1.355.
+        let origin = serde_json::json!({"kind":"peer","from":"uds:/tmp/cc-socks/1.sock","name":"Worker A","msg_id":"m","fromMode":"prompting","body":"Gotowe?"});
+        let idle = serde_json::json!({"type":"user","uuid":"p1","isMeta":true,"origin":origin,"message":{"role":"user","content":"Another Claude session sent a message:\n<cross-session-message>…"}});
+        let busy = serde_json::json!({"type":"attachment","uuid":"p2","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"origin":origin,"prompt":"<cross-session-message>…"}});
+        let ev = run(&[idle, busy]);
+        let message = ChatEvent::PeerMessage { from: "Worker A".into(), address: "uds:/tmp/cc-socks/1.sock".into(), text: "Gotowe?".into() };
+        assert_eq!(ev, [ChatEvent::TurnStart, message.clone(), message]);
     }
 
     #[test]

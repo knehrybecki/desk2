@@ -116,6 +116,7 @@ const pl = {
   triggers: { manual: 'Tylko gdy go uruchomię', gitPush: 'Po każdym git push', gitPr: 'Po nowym pull requeście', fileChange: 'Po zmianie plików', webhook: 'Przez webhook' } as Record<'manual' | 'gitPush' | 'gitPr' | 'fileChange' | 'webhook', string>,
   hourly: 'Co godzinę', dailyAt: (t: string) => `Codziennie o ${t}`, weekdaysAt: (t: string) => `W dni robocze o ${t}`, ownTime: 'Własny termin', time: 'Godzina, np. 7:30', wrongTime: 'Wpisz godzinę, na przykład 7:30, i wybierz dzień.',
   days: ['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.'], done: 'Gotowe', pickEffort: 'Wysiłek modelu',
+  sentTo: (who: string) => `Do: ${who || 'inna sesja'}`, gotFrom: (who: string) => `Od: ${who || 'inna sesja'}`,
   asksYou: (agent: string) => `${agent} pyta`, reply: 'Odpowiedz', ownAnswer: 'Własna odpowiedź', askCut: 'Prośba jest za długa na telefon. Zatwierdź ją na komputerze.',
 };
 
@@ -243,6 +244,7 @@ const en: Words = {
   triggers: { manual: 'Only when I run it', gitPush: 'After every git push', gitPr: 'After a new pull request', fileChange: 'After files change', webhook: 'By webhook' },
   hourly: 'Every hour', dailyAt: (t) => `Every day at ${t}`, weekdaysAt: (t) => `On weekdays at ${t}`, ownTime: 'Own time', time: 'Time, e.g. 7:30', wrongTime: 'Type a time, for example 7:30, and choose a day.',
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], done: 'Done', pickEffort: 'Effort of the model',
+  sentTo: (who) => `To: ${who || 'another session'}`, gotFrom: (who) => `From: ${who || 'another session'}`,
   asksYou: (agent) => `${agent} asks`, reply: 'Answer', ownAnswer: 'Your own answer', askCut: 'The request is too long for the phone. Approve it on the computer.',
 };
 

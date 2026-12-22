@@ -2721,6 +2721,14 @@ impl mcp::McpHost for DesktopMcpHost {
         chat_mcp::handoff_conversation(&self.app, req)
     }
 
+    fn list_conversations(&self) -> Result<serde_json::Value, String> {
+        phone_host::conversations(&self.app)
+    }
+
+    fn read_conversation(&self, id: &str) -> Result<serde_json::Value, String> {
+        phone_host::conversation(&self.app, id)
+    }
+
     fn focus_session(&self, slug: &str) -> Result<(), String> {
         chat_mcp::focus_session(&self.app, slug, "", "", "")
     }
