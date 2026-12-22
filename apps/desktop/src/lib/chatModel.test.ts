@@ -55,11 +55,52 @@ describe("chat reducer", () => {
   it("appends text and thinking deltas to one block each", () => {
     const s = run([{ type: "turn_start" }, { type: "thinking_delta", text: "hm" }, { type: "thinking_delta", text: "m" }, { type: "text_delta", text: "Cze" }, { type: "text_delta", text: "ść" }], sent());
     expect(agent(s).blocks).toEqual([
-      { kind: "thinking", text: "hmm" },
+      { kind: "thinking", text: "hmm", from: 1000, to: 1200, marked: false },
       { kind: "text", text: "Cześć" },
     ]);
     expect(s.busy).toBe(true);
     expect(agent(s).running).toBe(true);
+  });
+
+  it("measures thinking that has no text, and keeps two thoughts apart", () => {
+    const thought = (text: string): Ev => ({ type: "thinking_delta", text });
+    const s = run([{ type: "turn_start" }, thought(""), thought(""), { type: "tool_call", id: "t", name: "Read", input: "{}" }, thought(""), thought("one"), thought(""), thought("two")]);
+    expect(agent(s).blocks).toMatchObject([
+      { kind: "thinking", text: "", from: 1000, to: 1200 },
+      { kind: "tool" },
+      { kind: "thinking", text: "one\n\ntwo", from: 1300, to: 1700 },
+    ]);
+  });
+
+  it("keeps what a step changed and how long it took, without the wait for the person", () => {
+    const changes = [{ path: "a.ts", kind: "update" as const, added: 1, removed: 0, hunks: [{ old: 1, new: 1, lines: ["+x"] }] }];
+    const call = (id: string): Ev => ({ type: "tool_call", id, name: "Edit", input: "{}", changes });
+    const asked = run([{ type: "turn_start" }, call("a"), call("b"), call("c"), { type: "permission_request", id: "p", tool: "Edit", summary: "{}" }]);
+    const allowed = chatReducer(asked, { type: "permission_answered", id: "p", allow: true, at: 60_000 });
+    const at = (id: string, ok: boolean, time: number, ms?: number) => (s: ChatState) =>
+      chatReducer(s, { type: "event", event: { chatId: "c", type: "tool_result", id, ok, output: "", ms }, at: time });
+    const s = [at("a", true, 60_300), at("b", false, 60_400), at("c", true, 60_500, 7)].reduce((state, step) => step(state), allowed);
+    expect(agent(s).blocks.slice(0, 3)).toMatchObject([{ id: "a", changes, ms: 300 }, { id: "b", status: "error", ms: 100 }, { id: "c", changes, ms: 7 }]);
+    expect(agent(s).blocks[1]).toMatchObject({ changes: undefined });
+  });
+
+  it("follows the plan of the agent, also when Claude keeps it with its tools", () => {
+    expect(agent(run([{ type: "plan", steps: [{ text: "Read", status: "running" }] }, { type: "plan", steps: [{ text: "Read", status: "done" }] }])).blocks)
+      .toEqual([{ kind: "plan", steps: [{ text: "Read", status: "done" }] }]);
+    const tool = (id: string, name: string, input: object, output = "ok"): Ev[] => [{ type: "tool_call", id, name, input: JSON.stringify(input) }, { type: "tool_result", id, ok: true, output }];
+    const plans = (s: ChatState) => s.turns.flatMap((t) => (t.role === "agent" ? t.blocks.filter((b) => b.kind === "plan") : []));
+    const first = run([
+      { type: "turn_start" },
+      ...tool("1", "TaskCreate", { subject: "Read" }, "Task #1 created successfully: Read"),
+      ...tool("2", "TaskCreate", { subject: "Fix" }, "Task #2 created successfully: Fix"),
+      ...tool("3", "TaskUpdate", { taskId: "1", status: "completed" }),
+      ...tool("4", "TaskUpdate", { taskId: "9", status: "completed" }),
+      { type: "turn_end", sessionId: "s", interrupted: false },
+    ], sent());
+    expect(plans(first)).toEqual([{ kind: "plan", steps: [{ id: "1", text: "Read", status: "done" }, { id: "2", text: "Fix", status: "pending" }] }]);
+    const next = run(tool("5", "TaskUpdate", { taskId: "2", status: "in_progress" }), chatReducer(first, { type: "user_send", id: "u2", text: "dalej", attachments: [], at: 5000 }));
+    expect(plans(next)[1]).toEqual({ kind: "plan", steps: [{ id: "2", text: "Fix", status: "running" }] });
+    expect(plans(run(tool("6", "TodoWrite", { todos: [{ content: "One", status: "in_progress" }] })))).toEqual([{ kind: "plan", steps: [{ text: "One", status: "running" }] }]);
   });
 
   it("keeps untouched turns and blocks referentially stable while streaming", () => {
@@ -86,14 +127,14 @@ describe("chat reducer", () => {
     ]);
   });
 
-  it("nests everything between subagent_start and subagent_end under the sub-agent", () => {
+  it("keeps the steps and words of a sub-agent in its card, and the agent's own beside it", () => {
     const s = run(
       [
         { type: "turn_start" },
         { type: "tool_call", id: "task1", name: "Task", input: "{}" },
         { type: "subagent_start", parentToolId: "task1", agent: "Explore" },
-        { type: "tool_call", id: "r1", name: "Read", input: '{"file_path":"x.md"}' },
-        { type: "text_delta", text: "found" },
+        { type: "tool_call", id: "r1", name: "Read", input: '{"file_path":"x.md"}', parent: "task1" },
+        { type: "subagent_text", parentToolId: "task1", text: "found" },
         { type: "tool_result", id: "r1", ok: true, output: "" },
         { type: "subagent_end", parentToolId: "task1", agent: "Explore" },
         { type: "text_delta", text: "done" },
@@ -113,24 +154,31 @@ describe("chat reducer", () => {
       [
         { type: "turn_start" },
         { type: "subagent_start", parentToolId: "a", agent: "one" },
+        { type: "tool_call", id: "b", name: "Agent", input: "{}", parent: "a" },
         { type: "subagent_start", parentToolId: "b", agent: "two" },
-        { type: "tool_call", id: "x", name: "Bash", input: '{"command":"ls"}' },
+        { type: "tool_call", id: "x", name: "Bash", input: '{"command":"ls"}', parent: "b" },
         { type: "subagent_end", parentToolId: "b", agent: "two" },
       ],
       sent(),
     );
     const one = agent(s).blocks[0] as Extract<ReturnType<typeof agent>["blocks"][number], { kind: "subagent" }>;
     expect(one.status).toBe("running");
-    expect(one.children[0]).toMatchObject({ kind: "subagent", id: "b", status: "done" });
+    expect(one.children[1]).toMatchObject({ kind: "subagent", id: "b", status: "done", children: [{ id: "x" }] });
+  });
+
+  it("does not open an answer for a step of an agent it does not know", () => {
+    const step: Ev = { type: "tool_call", id: "x", name: "Bash", input: "ls", parent: "gone" };
+    expect(run([step]).turns).toEqual([]);
+    expect(agent(run([{ type: "turn_start" }, step])).blocks).toMatchObject([{ id: "x" }]);
   });
 
   it("tracks the permission flow: pending, allowed, next pending", () => {
     let s = run([{ type: "turn_start" }, { type: "permission_request", id: "p1", tool: "Bash", summary: "rm x" }, { type: "permission_request", id: "p2", tool: "Edit", summary: "a.ts" }], sent());
     expect(s.pending).toEqual({ id: "p1", tool: "Bash", summary: "rm x" });
-    s = chatReducer(s, { type: "permission_answered", id: "p1", allow: true });
+    s = chatReducer(s, { type: "permission_answered", id: "p1", allow: true, at: 2000 });
     expect(agent(s).blocks[0]).toMatchObject({ id: "p1", state: "allowed" });
     expect(s.pending?.id).toBe("p2");
-    s = chatReducer(s, { type: "permission_answered", id: "p2", allow: false });
+    s = chatReducer(s, { type: "permission_answered", id: "p2", allow: false, at: 2100 });
     expect(agent(s).blocks[1]).toMatchObject({ id: "p2", state: "denied" });
     expect(s.pending).toBeNull();
   });
@@ -236,8 +284,8 @@ describe("tool description", () => {
         { type: "turn_start" },
         { type: "tool_call", id: "1", name: "Read", input: '{"file_path":"a"}' },
         { type: "subagent_start", parentToolId: "t", agent: "x" },
-        { type: "tool_call", id: "2", name: "Grep", input: '{"pattern":"q"}' },
-        { type: "tool_call", id: "3", name: "Edit", input: '{"file_path":"/q.ts"}' },
+        { type: "tool_call", id: "2", name: "Grep", input: '{"pattern":"q"}', parent: "t" },
+        { type: "tool_call", id: "3", name: "Edit", input: '{"file_path":"/q.ts"}', parent: "t" },
         { type: "subagent_end", parentToolId: "t", agent: "x" },
       ],
       sent(),
@@ -267,7 +315,7 @@ describe("subagent card", () => {
     { type: "turn_start" },
     { type: "tool_call", id: "t1", name: "Task", input: JSON.stringify({ description: "Locate docs", prompt: "Find the guide", subagent_type: "Explore" }) },
     { type: "subagent_start", parentToolId: "t1", agent: "Explore" },
-    { type: "tool_call", id: "t2", name: "Read", input: JSON.stringify({ file_path: "/a/b/guide.md" }) },
+    { type: "tool_call", id: "t2", name: "Read", input: JSON.stringify({ file_path: "/a/b/guide.md" }), parent: "t1" },
   ];
   const blocks = (s: ChatState) => agent(s).blocks;
 
@@ -295,7 +343,7 @@ describe("subagent card", () => {
   it("lists nested subagents too", () => {
     const s = run([
       ...events,
-      { type: "tool_call", id: "t3", name: "Task", input: JSON.stringify({ description: "Deeper" }) },
+      { type: "tool_call", id: "t3", name: "Task", input: JSON.stringify({ description: "Deeper" }), parent: "t1" },
       { type: "subagent_start", parentToolId: "t3", agent: "Explore" },
     ]);
     expect(subagentCards(blocks(s)).map((c) => c.id)).toEqual(["t1", "t3"]);

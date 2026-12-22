@@ -329,6 +329,30 @@ export type ChatPermission = "yolo" | "ask" | "read";
 /** CLI diagnosis. Only `credits_required` (with the CLI's own reset time) lets Desk use the owner's configured API fallback. */
 export type ClaudeQuotaStatus = "credits_required" | "wait_ended" | "cli_resumed" | "reset_awaiting_user";
 
+/** `old` and `new`: the number of the first line before and after the change, 0 when nobody tells it. */
+export interface Hunk {
+  old: number;
+  new: number;
+  /** Each begins with a space, `+` or `-`. */
+  lines: string[];
+}
+/** What a step of an agent did to one file, the same for every agent. */
+export interface FileChange {
+  path: string;
+  kind: "add" | "update" | "delete";
+  /** Where the file is now, when it was moved. */
+  moved?: string;
+  added: number;
+  removed: number;
+  hunks: Hunk[];
+  /** Some lines were left out; the counts are of the whole change. */
+  cut?: boolean;
+}
+export interface PlanStep {
+  text: string;
+  status: "pending" | "running" | "done";
+}
+
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
 export type ChatEvent = { chatId: string } & ChatEventBody;
 /** An event of a kept conversation; `at` in ms. */
@@ -342,9 +366,19 @@ export type ChatEventBody =
   /** Settings observed in the terminal, never inferred from chat defaults. */
   | { type: "configuration"; model?: string; effort?: string }
   | { type: "text_delta"; text: string }
+  /** An empty text only marks when the agent begins or stops thinking: most keep their thoughts to themselves. */
   | { type: "thinking_delta"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: string; filePaths?: string[]; recordedAt?: number }
-  | { type: "tool_result"; id: string; ok: boolean; output: string; filePaths?: string[] }
+  /**
+   * `input`: JSON, or the plain text of a command. `parent`: the call that started the sub-agent whose step this is.
+   * `changes`: what it is about to change.
+   */
+  | { type: "tool_call"; id: string; name: string; input: string; filePaths?: string[]; recordedAt?: number; parent?: string; changes?: FileChange[] }
+  /** `changes`: what it did change. `ms`: how long it took, when the agent tells it. */
+  | { type: "tool_result"; id: string; ok: boolean; output: string; filePaths?: string[]; changes?: FileChange[]; ms?: number }
+  /** The whole list of steps the agent works by, every time it changes. */
+  | { type: "plan"; steps: PlanStep[] }
+  /** What a sub-agent says, which is not the answer of the conversation. */
+  | { type: "subagent_text"; parentToolId: string; text: string }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
   /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */

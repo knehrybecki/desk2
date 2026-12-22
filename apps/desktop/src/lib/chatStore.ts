@@ -1010,7 +1010,7 @@ export class ChatStore {
     try {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);
       else await this.backend.answer(id, requestId, allow, always);
-      this.enqueue(id, { type: "permission_answered", id: requestId, allow });
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow, at: this.now() });
       return true;
     } catch (e) {
       this.flush();
@@ -1036,7 +1036,7 @@ export class ChatStore {
     this.answering.add(key);
     try {
       await this.backend.answerQuestion(id, requestId, answers);
-      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true });
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, at: this.now() });
       return true;
     } catch (e) {
       this.flush();

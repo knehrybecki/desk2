@@ -1,4 +1,4 @@
-import type { ChatEvent, ClaudeQuotaStatus, PersistentStatus } from "@desk2/protocol";
+import type { ChatEvent, ClaudeQuotaStatus, FileChange, PersistentStatus, PlanStep } from "@desk2/protocol";
 import { BROWSER_TOOL, browserStep, isBrowserRule } from "./browserSteps";
 
 /** Pure model of a chat thread: user messages and agent turns folded from the `chat://event` stream. */
@@ -7,17 +7,24 @@ export type ToolStatus = "running" | "ok" | "error";
 export type PermissionState = "pending" | "allowed" | "denied" | "cancelled";
 
 export interface TextBlock { kind: "text"; text: string }
-export interface ThinkingBlock { kind: "thinking"; text: string }
+/** Most agents tell only when they think, not what. `marked`: the next text is another thought. */
+export interface ThinkingBlock { kind: "thinking"; text: string; from?: number; to?: number; marked?: boolean }
 export interface ToolBlock {
   kind: "tool"; id: string; name: string; input: string; status: ToolStatus; output?: string;
   filePaths?: string[]; recordedAt?: number;
+  /** What it is changing; once it is done, what it did change. */
+  changes?: FileChange[];
+  /** Since when it runs, and how long it ran. */
+  at?: number; ms?: number;
 }
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
 /** From here on the agent knows only a summary of the conversation so far. Tokens of the context before and after. */
 export interface CompactionBlock { kind: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
-export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock;
+/** The steps the agent works by. `id`: the number Claude gives a step. */
+export interface PlanBlock { kind: "plan"; steps: (PlanStep & { id?: string })[] }
+export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock;
 
 export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
 export interface AgentTurn {
@@ -29,6 +36,8 @@ export interface AgentTurn {
   interrupted: boolean;
   at: number;
   endedAt: number | null;
+  /** When its last event came. */
+  seen?: number;
   error: string | null;
   /** Snapshot of the agent & model that actually produced this turn (never changes when user switches models later). */
   agent?: string;
@@ -64,7 +73,7 @@ export const emptyChat = (): ChatState => ({ turns: [], models: [], currentModel
 export type ChatAction =
   | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
   | { type: "event"; event: ChatEvent; at: number }
-  | { type: "permission_answered"; id: string; allow: boolean }
+  | { type: "permission_answered"; id: string; allow: boolean; at: number }
   | { type: "failed"; message: string; at: number };
 
 let seq = 0;
@@ -72,37 +81,38 @@ let seq = 0;
 const run = Date.now().toString(36);
 const nextId = (p: string) => `${p}${run}-${++seq}`;
 
-/** Applies `fn` to the innermost running sub-agent chain, copying only what changed. */
-function mapTarget(blocks: Block[], fn: (list: Block[]) => Block[]): Block[] {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.kind === "subagent" && b.status === "running") {
-      const next = blocks.slice();
-      next[i] = { ...b, children: mapTarget(b.children, fn) };
-      return next;
-    }
-  }
-  return fn(blocks);
+/** A new list only when something in it changed: what did not change is not drawn again. */
+function mapBlocks(blocks: Block[], fn: (b: Block) => Block): Block[] {
+  const out = blocks.map(fn);
+  return out.some((b, i) => b !== blocks[i]) ? out : blocks;
 }
 
-function appendText(list: Block[], kind: "text" | "thinking", text: string): Block[] {
-  const last = list[list.length - 1];
-  if (last && last.kind === kind) return [...list.slice(0, -1), { kind, text: last.text + text }];
-  return [...list, { kind, text }];
-}
-
-/** Maps over every block, descending into sub-agents; copies only the path to a changed block. */
-function mapDeep(blocks: Block[], fn: (b: Block) => Block): Block[] {
-  let changed = false;
-  const out = blocks.map((b) => {
-    let n = b.kind === "subagent" ? { ...b, children: mapDeep(b.children, fn) } : b;
-    if (b.kind === "subagent" && n.kind === "subagent" && n.children.every((c, i) => c === b.children[i])) n = b;
-    n = fn(n);
-    if (n !== b) changed = true;
-    return n;
+/** Applies `fn` to the list that holds the wanted block: the answer's own or a sub-agent's. */
+function inList(blocks: Block[], wanted: (b: Block) => boolean, fn: (list: Block[]) => Block[]): Block[] {
+  if (blocks.some(wanted)) return fn(blocks);
+  return mapBlocks(blocks, (b) => {
+    if (b.kind !== "subagent") return b;
+    const children = inList(b.children, wanted, fn);
+    return children === b.children ? b : { ...b, children };
   });
-  return changed ? out : blocks;
 }
+
+function appendText(list: Block[], text: string): Block[] {
+  const last = list[list.length - 1];
+  return last?.kind === "text" ? [...list.slice(0, -1), { kind: "text", text: last.text + text }] : [...list, { kind: "text", text }];
+}
+
+/** Thinking began when the agent was last heard of. An empty text only marks a beginning or an end. */
+function think(t: AgentTurn, text: string, at: number): Block[] {
+  const last = t.blocks[t.blocks.length - 1];
+  const known = last?.kind === "thinking" ? last : null;
+  const gap = known?.marked && known.text && text ? "\n\n" : "";
+  const block: ThinkingBlock = { kind: "thinking", text: (known?.text ?? "") + gap + text, from: known ? known.from : t.seen ?? t.at, to: at, marked: !text };
+  return [...(known ? t.blocks.slice(0, -1) : t.blocks), block];
+}
+
+/** What still runs waited for something that is over now, a question or the step before it: its time begins here. */
+const restarted = (b: Block, at: number): Block => (b.kind === "tool" && b.status === "running" ? { ...b, at } : b);
 
 function lastAgent(state: ChatState): [number, AgentTurn] | null {
   const i = state.turns.length - 1;
@@ -120,12 +130,66 @@ function withAgent(state: ChatState, fn: (t: AgentTurn) => AgentTurn): ChatState
 
 /** Finishes everything still running in a turn (tools without a result, open sub-agents). */
 function settle(blocks: Block[]): Block[] {
-  return mapDeep(blocks, (b) => {
+  return mapBlocks(blocks, (b) => {
     if (b.kind === "tool" && b.status === "running") return { ...b, status: "error" };
-    if (b.kind === "subagent" && b.status === "running") return { ...b, status: "done" };
     if (b.kind === "compaction" && b.state === "running") return { ...b, state: "failed" };
-    return b;
+    if (b.kind !== "subagent") return b;
+    const children = settle(b.children);
+    return b.status === "done" && children === b.children ? b : { ...b, status: "done", children };
   });
+}
+
+/** Adds to the answer that is being written; opens it when there is none yet. */
+const answer = (state: ChatState, at: number, fn: (t: AgentTurn) => Block[]): ChatState =>
+  withAgent(ensureTurn(state, at), (t) => ({ ...t, blocks: fn(t), seen: at }));
+
+/** Changes the list that holds a block, in the newest answer that has it: an agent in the background outlives the answer that started it. */
+function change(state: ChatState, at: number, wanted: (b: Block) => boolean, fn: (list: Block[]) => Block[]): ChatState {
+  const end = state.turns.length - 1;
+  for (let i = end; i >= 0; i--) {
+    const t = state.turns[i];
+    if (t.role !== "agent") continue;
+    // Codex numbers its steps from the start in every answer: in an older one only what still runs is meant.
+    const blocks = inList(t.blocks, i === end ? wanted : (b) => wanted(b) && "status" in b && b.status === "running", fn);
+    if (blocks === t.blocks) continue;
+    const turns = state.turns.slice();
+    turns[i] = { ...t, blocks, seen: at };
+    return { ...state, turns };
+  }
+  return state;
+}
+
+function inCard(state: ChatState, at: number, id: string, fn: (card: SubagentBlock) => SubagentBlock): ChatState {
+  const own = (b: Block): b is SubagentBlock => b.kind === "subagent" && b.id === id;
+  return change(state, at, own, (list) => list.map((b) => (own(b) ? fn(b) : b)));
+}
+
+/** Claude keeps its plan with tools: each call is one change of it. Null: this one changed nothing. */
+function planned(steps: PlanBlock["steps"], call: ToolBlock): PlanBlock["steps"] | null {
+  const i = parseInput(call.input);
+  const status = (s: unknown): PlanStep["status"] => (s === "completed" ? "done" : s === "in_progress" ? "running" : "pending");
+  if (call.name === "TodoWrite") {
+    return Array.isArray(i.todos) ? i.todos.map((todo: Record<string, unknown> | null) => ({ text: str(todo?.content), status: status(todo?.status) })) : null;
+  }
+  if (call.name === "TaskCreate") {
+    const id = /^Task #(\S+) created/.exec(call.output ?? "")?.[1];
+    return id ? [...steps, { id, text: str(i.subject), status: "pending" }] : null;
+  }
+  const id = String(i.taskId ?? "");
+  if (call.name !== "TaskUpdate" || !steps.some((s) => s.id === id)) return null;
+  if (i.status === "deleted") return steps.filter((s) => s.id !== id);
+  return steps.map((s) => (s.id === id ? { ...s, text: str(i.subject) || s.text, status: i.status === undefined ? s.status : status(i.status) } : s));
+}
+
+/** One plan in an answer, where it first appeared. A new answer goes on with the steps that an earlier one left. */
+function withPlan(state: ChatState, at: number, next: (steps: PlanBlock["steps"]) => PlanBlock["steps"] | null): ChatState {
+  const isPlan = (b: Block): b is PlanBlock => b.kind === "plan";
+  const own = lastAgent(state)?.[1].blocks.find(isPlan);
+  const earlier = () => state.turns.flatMap((t) => (t.role === "agent" ? t.blocks.filter(isPlan) : [])).at(-1)?.steps ?? [];
+  const steps = next(own?.steps ?? earlier().filter((s) => s.id && s.status !== "done"));
+  if (!steps) return state;
+  const plan: PlanBlock = { kind: "plan", steps };
+  return withAgent(state, (t) => ({ ...t, seen: at, blocks: own ? t.blocks.map((b) => (b === own ? plan : b)) : [...t.blocks, plan] }));
 }
 
 function ensureTurn(state: ChatState, at: number): ChatState {
@@ -156,46 +220,50 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "reset":
       return { ...emptyChat(), persistent: state.persistent };
     case "text_delta":
-    case "thinking_delta": {
-      const kind = ev.type === "text_delta" ? "text" : "thinking";
-      return withAgent(ensureTurn(state, at), (t) => ({ ...t, blocks: mapTarget(t.blocks, (l) => appendText(l, kind, ev.text)) }));
+      return answer(state, at, (t) => appendText(t.blocks, ev.text));
+    case "thinking_delta":
+      return answer(state, at, (t) => think(t, ev.text, at));
+    case "tool_call": {
+      const step: ToolBlock = {
+        kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running", at,
+        ...(ev.filePaths && { filePaths: ev.filePaths }),
+        ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
+        ...(ev.changes && { changes: ev.changes }),
+      };
+      const { parent } = ev;
+      const next = parent === undefined ? state : inCard(state, at, parent, (card) => ({ ...card, children: [...card.children, step] }));
+      // Nobody told about its agent: it is a step of the answer, when one is being written.
+      return next !== state || (parent !== undefined && !state.busy) ? next : answer(state, at, (t) => [...t.blocks, step]);
     }
-    case "tool_call":
-      return withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, {
-          kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running",
-          ...(ev.filePaths && { filePaths: ev.filePaths }),
-          ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
-        }]),
-      }));
-    case "tool_result":
-      return withAgent(state, (t) => ({
-        ...t,
-        blocks: mapDeep(t.blocks, (b) => (b.kind === "tool" && b.id === ev.id ? {
-          ...b, status: ev.ok ? "ok" : "error", output: ev.output,
-          ...(ev.filePaths && { filePaths: ev.filePaths }),
-        } : b)),
-      }));
-    case "subagent_start":
-      return withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] }]),
-      }));
+    case "tool_result": {
+      const own = (b: Block): b is ToolBlock => b.kind === "tool" && b.id === ev.id;
+      const next = change(state, at, own, (list) => list.map((b): Block => (own(b) ? {
+        ...b, status: ev.ok ? "ok" : "error", output: ev.output,
+        ...(ev.filePaths && { filePaths: ev.filePaths }),
+        changes: ev.ok ? ev.changes ?? b.changes : undefined,
+        ms: ev.ms ?? (b.at === undefined ? undefined : Math.max(0, at - b.at)),
+      } : restarted(b, at))));
+      const call = lastAgent(next)?.[1].blocks.find(own);
+      return ev.ok && call ? withPlan(next, at, (steps) => planned(steps, call)) : next;
+    }
+    case "plan":
+      return withPlan(ensureTurn(state, at), at, () => ev.steps);
+    case "subagent_text":
+      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, children: [...card.children, { kind: "text", text: ev.text }] }));
+    case "subagent_start": {
+      const card: SubagentBlock = { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] };
+      const call = (b: Block) => b.kind === "tool" && b.id === card.id;
+      const next = change(state, at, call, (list) => list.flatMap((b) => (call(b) ? [b, card] : [b])));
+      return next === state ? answer(state, at, (t) => [...t.blocks, card]) : next;
+    }
     case "subagent_end":
-      return withAgent(state, (t) => ({
-        ...t,
-        blocks: mapDeep(t.blocks, (b) => (b.kind === "subagent" && b.id === ev.parentToolId ? { ...b, status: "done", children: settle(b.children) } : b)),
-      }));
+      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, status: "done", children: settle(card.children) }));
     case "permission_request": {
-      const next = withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]),
-      }));
+      const next = answer(state, at, (t) => [...t.blocks, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]);
       return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule } };
     }
     case "permission_cancelled":
-      return resolvePermission(state, ev.id, "cancelled");
+      return resolvePermission(state, ev.id, "cancelled", at);
     case "usage": {
       const last = state.usage;
       const known = { contextUsed: ev.contextUsed, contextLimit: ev.contextLimit ?? last?.contextLimit ?? null };
@@ -244,7 +312,7 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
     case "event":
       return reduceEvent(state, a.event, a.at);
     case "permission_answered":
-      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied");
+      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied", a.at);
     case "failed": {
       const next = withAgent(state, (t) => (t.running ? { ...t, running: false, endedAt: a.at, error: a.message, blocks: settle(t.blocks) } : t));
       return { ...next, busy: false, pending: null, error: a.message };
@@ -252,24 +320,24 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
   }
 }
 
-function resolvePermission(state: ChatState, id: string, result: PermissionState): ChatState {
+function resolvePermission(state: ChatState, id: string, result: PermissionState, at: number): ChatState {
   const next = withAgent(state, (t) => ({
     ...t,
-    blocks: mapDeep(t.blocks, (b) => b.kind === "permission" && b.id === id && b.state === "pending" ? { ...b, state: result } : b),
+    seen: at,
+    blocks: mapBlocks(t.blocks, (b) => {
+      if (b.kind === "permission" && b.id === id && b.state === "pending") return { ...b, state: result };
+      if (b.kind !== "subagent") return restarted(b, at);
+      const children = mapBlocks(b.children, (c) => restarted(c, at));
+      return children === b.children ? b : { ...b, children };
+    }),
   }));
   return { ...next, pending: state.pending?.id === id ? nextPending(next) : state.pending };
 }
 
 /** The next unanswered permission request in the last turn. */
 function nextPending(state: ChatState): ChatState["pending"] {
-  const hit = lastAgent(state);
-  if (!hit) return null;
-  let found: ChatState["pending"] = null;
-  mapDeep(hit[1].blocks, (b) => {
-    if (!found && b.kind === "permission" && b.state === "pending") found = { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule };
-    return b;
-  });
-  return found;
+  const b = lastAgent(state)?.[1].blocks.find((block): block is PermissionBlock => block.kind === "permission" && block.state === "pending");
+  return b ? { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule } : null;
 }
 
 // ---- derived view data ------------------------------------------------------------------------

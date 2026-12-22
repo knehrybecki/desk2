@@ -32,7 +32,7 @@ export function fixtureSend(chatId: string, text: string, ask: boolean) {
     () => emit(chatId, { type: "tool_result", id: `${chatId}-r`, ok: true, output: "export async function enqueue(event) { ... }" }),
     () => emit(chatId, { type: "tool_call", id: `${chatId}-t`, name: "Task", input: '{"description":"Testy kolejki","subagent_type":"Codex"}' }),
     () => emit(chatId, { type: "subagent_start", parentToolId: `${chatId}-t`, agent: "Codex · testy" }),
-    () => emit(chatId, { type: "tool_call", id: `${chatId}-g`, name: "Grep", input: '{"pattern":"queue.add"}' }),
+    () => emit(chatId, { type: "tool_call", id: `${chatId}-g`, name: "Grep", input: '{"pattern":"queue.add"}', parent: `${chatId}-t` }),
     () => emit(chatId, { type: "tool_result", id: `${chatId}-g`, ok: true, output: "src/webhooks/queue.ts:14" }),
     () => emit(chatId, { type: "tool_result", id: `${chatId}-t`, ok: true, output: "3 testy" }),
     () => emit(chatId, { type: "subagent_end", parentToolId: `${chatId}-t`, agent: "Codex · testy" }),
