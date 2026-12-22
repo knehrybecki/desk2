@@ -203,6 +203,16 @@ pub fn store_id_for_session(session_id: &str) -> [u8; 16] {
     id
 }
 
+/// `lower`: a path on the disk, or an address with a scheme that is not for the web.
+fn is_local_address(lower: &str) -> bool {
+    let drive = lower.as_bytes().get(..3).is_some_and(|b| b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/'));
+    drive
+        || lower.starts_with(['/', '\\'])
+        || lower.starts_with("~/")
+        || ["file:", "data:", "javascript:", "blob:", "view-source:"].iter().any(|scheme| lower.starts_with(scheme))
+        || lower.split_once("://").is_some_and(|(scheme, _)| !scheme.is_empty() && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)))
+}
+
 /// Turns user address-bar input into a navigable `http(s)` URL or Google search.
 pub fn normalize_url_or_search(input: &str) -> Result<Url, String> {
     let trimmed = input.trim();
@@ -215,6 +225,14 @@ pub fn normalize_url_or_search(input: &str) -> Result<Url, String> {
         }
     }
     let lower = trimmed.to_ascii_lowercase();
+    // A file of this computer must not become a search: the search engine would get its path.
+    if is_local_address(&lower) {
+        return Err(tr!(
+            "Przeglądarka Deska nie otwiera plików z dysku. Uruchom lokalny serwer i podaj adres http://127.0.0.1:…",
+            "Desk's browser does not open files from the disk. Start a local server and give its http://127.0.0.1:… address"
+        )
+        .into());
+    }
     let has_space = trimmed.chars().any(char::is_whitespace);
     if !has_space {
         if lower == "localhost"
@@ -1134,6 +1152,18 @@ mod tests {
         let q = normalize_url_or_search("pogoda warszawa").unwrap();
         assert!(q.as_str().starts_with("https://www.google.com/search?q="));
         assert!(q.as_str().contains("pogoda"));
+        assert!(normalize_url_or_search("site:example.com cennik").unwrap().as_str().contains("google.com/search"));
+    }
+
+    #[test]
+    fn a_file_of_this_computer_never_becomes_a_search() {
+        for address in [
+            "file:///Users/jan/projekt/makieta.html", "FILE:///etc/passwd", "/Users/jan/projekt/makieta.html", "~/projekt/makieta.html",
+            "C:\\Users\\jan\\makieta.html", "\\\\serwer\\plik", "data:text/html,hej", "javascript:alert(1)", "chrome://settings",
+            "file:///Users/jan/moje pliki/makieta.html",
+        ] {
+            assert!(normalize_url_or_search(address).is_err(), "{address}");
+        }
     }
 
     #[test]

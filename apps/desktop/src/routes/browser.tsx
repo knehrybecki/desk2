@@ -387,6 +387,10 @@ export function BrowserView() {
         if (raw) {
           if (/^https?:\/\//i.test(raw)) {
             targetUrl = raw;
+          } else if (/^([/\\]|~\/|[a-z]:[\\/]|(file|data|javascript|blob|view-source):|[a-z][a-z0-9+.-]*:\/\/)/i.test(raw)) {
+            // Never a search: the search engine would get the path of the file.
+            setError(tr("Przeglądarka nie otwiera plików z dysku. Podaj adres strony."));
+            return;
           } else if (!/\s/.test(raw) && raw.includes(".")) {
             targetUrl = `https://${raw}`;
           } else if (/^(localhost|127\.0\.0\.1)/i.test(raw)) {

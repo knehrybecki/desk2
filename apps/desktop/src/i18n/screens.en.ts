@@ -1130,6 +1130,7 @@ export const screensEn: Record<string, string> = {
   "Podgląd przeglądarki": "Browser preview",
   "Strony otwierają się w aplikacji desktopowej Desk.": "Pages open in the Desk desktop app.",
   "Importuj z przeglądarek": "Import from browsers",
+  "Przeglądarka nie otwiera plików z dysku. Podaj adres strony.": "The browser does not open files from the disk. Give the address of a page.",
   "Przeglądarki zainstalowane na tym komputerze (Chrome, Brave, BrowserOS, Arc, Edge, Vivaldi…).": "Browsers installed on this computer (Chrome, Brave, BrowserOS, Arc, Edge, Vivaldi…).",
   "Zamknij": "Close",
   "macOS chroni dane Chrome / Brave.": "macOS protects the data of Chrome / Brave.",
