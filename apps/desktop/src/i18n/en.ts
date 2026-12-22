@@ -267,6 +267,7 @@ export const en: Record<MessageKey, string> = {
   "pal.waiting": "waiting",
   "pal.idle": "idle",
   "pal.none": "closed",
+  "pal.removed": "removed from the list",
   "act.sesje": "Show sessions",
   "act.newp": "New project",
   "act.conv": "Conversation without a project",

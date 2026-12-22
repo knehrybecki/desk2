@@ -3,6 +3,12 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- A new Claude session opened with one click starts on the project's account, or on the default one. Before, it always took the account that was not the default.
+- A project removed from the list can be found again in the palette (Cmd+P) by its name; opening it, or adding its folder in Settings, puts it back on the list.
+
 ## [2.0.5] - 2026-12-22
 
 ### Added

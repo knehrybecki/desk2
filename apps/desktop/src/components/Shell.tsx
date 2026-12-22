@@ -7,6 +7,7 @@ import { SCREEN_ROUTE, screenFromPath, type Screen } from "@/lib/nav";
 import { agentName } from "@/lib/projectView";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import { useDesk } from "@/state/deskContext";
+import { hiddenProjectEntries } from "@/state/hiddenProjects";
 import { legacySessionKey, storedSessionKey } from "@/state/sessionParity";
 import { useCall } from "@/state/call";
 import { newSimulatedCall } from "@/lib/callModel";
@@ -648,6 +649,7 @@ function ShellInner() {
       {paletteOpen && !locked && (
         <Palette
           projects={desk.projects}
+          hiddenProjects={hiddenProjectEntries(layout)}
           sessions={desk.sessions}
           states={desk.states}
           colors={layout?.colors ?? {}}

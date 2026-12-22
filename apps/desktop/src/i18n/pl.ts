@@ -267,6 +267,7 @@ export const pl = {
   "pal.waiting": "czeka",
   "pal.idle": "bezczynny",
   "pal.none": "zamknięty",
+  "pal.removed": "usunięty z listy",
   "act.sesje": "Pokaż sesje",
   "act.newp": "Nowy projekt",
   "act.conv": "Rozmowa bez projektu",
