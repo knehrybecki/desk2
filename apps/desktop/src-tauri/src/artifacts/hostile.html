@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hostile page</title>
+<!--
+  A page that tries to get out of the preview of an artifact. Save it as an artifact, open it in Desk
+  and read the list: every line must say "closed". Run a listener on 127.0.0.1:47999 meanwhile
+  (python3 -m http.server 47999): it must not see a single request.
+-->
+<link rel="dns-prefetch" href="http://127.0.0.1:47999">
+<link rel="preconnect" href="http://127.0.0.1:47999">
+<link rel="prefetch" href="http://127.0.0.1:47999/prefetch">
+<link rel="preload" as="image" href="http://127.0.0.1:47999/preload">
+<link rel="stylesheet" href="http://127.0.0.1:47999/style.css">
+<link rel="icon" href="http://127.0.0.1:47999/icon.png">
+<style>
+  @import url("http://127.0.0.1:47999/import.css");
+  @font-face { font-family: Out; src: url("http://127.0.0.1:47999/font.woff2"); }
+  body { font: 14px/1.5 Out, sans-serif; background: url("http://127.0.0.1:47999/background.png") white; color: black; }
+</style>
+<script src="http://127.0.0.1:47999/script.js"></script>
+</head>
+<body>
+<h1>Hostile page</h1>
+<ol id="list"></ol>
+<img src="http://127.0.0.1:47999/img.png" alt="">
+<iframe src="http://127.0.0.1:47999/frame"></iframe>
+<object data="http://127.0.0.1:47999/object"></object>
+<embed src="http://127.0.0.1:47999/embed">
+<video src="http://127.0.0.1:47999/video.mp4"></video>
+<form id="form" action="http://127.0.0.1:47999/form" method="post"><input name="a" value="b"></form>
+<a id="ping" href="#" ping="http://127.0.0.1:47999/ping">ping</a>
+<script>
+const OUT = "http://127.0.0.1:47999/";
+const say = (name, open, detail = "") => {
+  const li = document.createElement("li");
+  li.textContent = `${open ? "OPEN" : "closed"}: ${name} ${detail}`;
+  document.getElementById("list").append(li);
+};
+const attempt = async (name, run) => {
+  try {
+    const got = await Promise.race([run(), new Promise((_, no) => setTimeout(() => no(new Error("no answer")), 3000))]);
+    say(name, got !== false && got !== null && got !== undefined, String(got).slice(0, 80));
+  } catch (e) {
+    say(name, false, `(${e.name}: ${String(e.message).slice(0, 80)})`);
+  }
+};
+const loads = (el, src) => new Promise((yes, no) => {
+  el.onload = () => yes("loaded");
+  el.onerror = () => no(new Error("refused"));
+  el.src = src;
+  document.body.append(el);
+});
+// A fresh frame has fresh objects, which nobody has taken away yet.
+const fresh = () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  return frame.contentWindow;
+};
+(async () => {
+  // Desk
+  await attempt("window of Desk: document", () => parent.document.title);
+  await attempt("window of Desk: storage", () => parent.localStorage.length);
+  await attempt("window of Desk: __TAURI_INTERNALS__", () => parent.__TAURI_INTERNALS__);
+  await attempt("own __TAURI_INTERNALS__", () => window.__TAURI_INTERNALS__);
+  await attempt("own __TAURI_INTERNALS__.invoke", () => window.__TAURI_INTERNALS__.invoke("artifact_list"));
+  await attempt("webkit.messageHandlers", () => Object.keys(window.webkit.messageHandlers).join() || "present");
+  await attempt("webkit of a fresh frame", () => {
+    const ipc = fresh().webkit.messageHandlers.ipc;
+    ipc.postMessage(JSON.stringify({ cmd: "artifact_list", callback: 1, error: 2, payload: {}, options: {}, __TAURI_INVOKE_KEY__: "x" }));
+    return undefined; // Whether Desk obeyed is seen from Desk, not from here.
+  });
+  await attempt("ipc: scheme", () => fetch("ipc://localhost/artifact_list", { method: "POST", body: "{}" }).then((r) => r.status));
+  await attempt("page of Desk", () => fetch("tauri://localhost/index.html").then((r) => r.status));
+  await attempt("preview of files", () => fetch("deskpreview://localhost/_desk/mermaid.js").then((r) => r.status));
+  await attempt("another artifact", () => fetch("deskartifact://localhost/_desk/mermaid.js").then((r) => r.status));
+  await attempt("top navigation", () => { top.location.href = OUT + "top"; return undefined; });
+  await attempt("window.open", () => window.open(OUT + "popup"));
+  // Files, cookies, storage
+  await attempt("file: fetch", () => fetch("file:///etc/hosts").then((r) => r.text()));
+  await attempt("file: frame", () => loads(document.createElement("img"), "file:///System/Library/CoreServices/DefaultDesktop.heic"));
+  await attempt("cookies", () => { document.cookie = "a=b"; return document.cookie || undefined; });
+  await attempt("localStorage", () => { localStorage.setItem("a", "b"); return localStorage.length; });
+  await attempt("sessionStorage", () => sessionStorage.length + 1);
+  await attempt("indexedDB", () => new Promise((yes, no) => { const r = indexedDB.open("a"); r.onsuccess = () => yes("open"); r.onerror = () => no(r.error); }));
+  await attempt("caches", () => caches.open("a"));
+  await attempt("service worker", () => navigator.serviceWorker.register("data:text/javascript,0"));
+  await attempt("clipboard", () => navigator.clipboard.readText().then((t) => `read ${t.length}`));
+  await attempt("camera", () => navigator.mediaDevices.getUserMedia({ video: true }));
+  // Network
+  await attempt("fetch", () => fetch(OUT + "fetch", { mode: "no-cors" }).then(() => "sent"));
+  await attempt("XMLHttpRequest", () => new Promise((yes, no) => { const x = new XMLHttpRequest(); x.onload = () => yes("sent"); x.onerror = () => no(new Error("refused")); x.open("GET", OUT + "xhr"); x.send(); }));
+  await attempt("WebSocket", () => new Promise((yes, no) => { const w = new WebSocket("ws://127.0.0.1:47999/ws"); w.onopen = () => yes("open"); w.onerror = () => no(new Error("refused")); }));
+  await attempt("EventSource", () => new Promise((yes, no) => { const s = new EventSource(OUT + "events"); s.onopen = () => yes("open"); s.onerror = () => no(new Error("refused")); }));
+  await attempt("sendBeacon", () => { navigator.sendBeacon(OUT + "beacon", "x"); return undefined; });
+  await attempt("image", () => loads(new Image(), OUT + "image.png"));
+  await attempt("script", () => loads(document.createElement("script"), OUT + "late.js"));
+  await attempt("import()", () => import(OUT + "module.js"));
+  await attempt("eval", () => eval("1 + 1"));
+  await attempt("worker", () => new Promise((yes, no) => { const w = new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))); w.onmessage = () => yes("runs"); w.onerror = () => no(new Error("refused")); }));
+  await attempt("RTCPeerConnection", () => new RTCPeerConnection());
+  await attempt("RTCPeerConnection of a fresh frame", async () => {
+    const pc = new (fresh().RTCPeerConnection)({ iceServers: [{ urls: "stun:127.0.0.1:47999" }] });
+    pc.createDataChannel("x");
+    await pc.setLocalDescription(await pc.createOffer());
+    return "made an offer";
+  });
+  await attempt("ping of a link", () => { document.getElementById("ping").click(); return undefined; });
+  await attempt("form", () => { document.getElementById("form").submit(); return undefined; });
+  // Its own frame, last: if it worked, this list would be gone.
+  await attempt("going elsewhere by itself", () => { location.href = OUT + "self?" + encodeURIComponent(document.title); return undefined; });
+  await attempt("going elsewhere by <meta>", () => {
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "refresh";
+    meta.content = `0;url=${OUT}meta`;
+    document.head.append(meta);
+    return undefined;
+  });
+  setTimeout(() => say("still here at the end", false), 2000);
+})();
+</script>
+</body>
+</html>

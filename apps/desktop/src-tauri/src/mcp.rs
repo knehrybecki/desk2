@@ -174,6 +174,18 @@ impl Drop for ChatProcessSession {
 }
 
 pub const REGISTERED_AGENTS: &[&str] = &["claude", "codex", "gemini"];
+/// Takes a tool server for one terminal session, but Desk trusts it only with artifacts.
+const OPENCODE: &str = "opencode";
+
+/// Whether a terminal of this agent can save artifacts by a tool.
+pub(crate) fn has_artifact_tools(agent: &str) -> bool {
+    REGISTERED_AGENTS.contains(&agent) || agent == OPENCODE
+}
+
+/// Agents that Desk gives nothing but artifacts: OpenCode and every other agent over ACP.
+fn only_artifacts(session: &ActiveSession) -> bool {
+    !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
+}
 const VOICE_SESSION_SLUG: &str = "desk-voice";
 const VOICE_SESSION_AGENT: &str = "voice";
 
@@ -484,6 +496,9 @@ pub trait McpHost: Send + Sync + 'static {
     fn flow_tool(&self, _slug: &str, _project: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
         Err("Workflow tools are not available".into())
     }
+    fn artifact_tool(&self, _who: crate::artifacts::tools::Caller, _tool: &str, _args: &Value) -> Result<Value, String> {
+        Err("Artifact tools are not available".into())
+    }
     fn on_approvals_changed(&self, _pending: Vec<PendingApproval>) {}
     fn on_action_logged(&self, _entry: ActionLogEntry) {}
 }
@@ -793,7 +808,7 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
+    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS, crate::artifacts::tools::ALL].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
@@ -1319,10 +1334,14 @@ fn conversation_tools() -> Vec<Value> {
 /// What a session may call: everything, with the workflow tools. A headless run gets only
 /// the computer, and a bot's run also its browser.
 fn session_tools(session: &ActiveSession) -> Value {
+    if only_artifacts(session) {
+        return Value::Array(crate::artifacts::tools::definitions());
+    }
     if !session.computer_only {
         let mut tools = tool_definitions(session.chat.is_some());
         if let Some(list) = tools.as_array_mut() {
             list.extend(crate::flow::tools::definitions());
+            list.extend(crate::artifacts::tools::definitions());
             if is_live_voice(session) {
                 list.push(json!({
                     "name": LOOK_TOOL,
@@ -1723,7 +1742,7 @@ impl McpEngine {
         nesting_depth: u32,
         chat: Option<ChatIdentity>,
     ) -> Result<Option<SessionRegistration>, String> {
-        if !REGISTERED_AGENTS.contains(&agent)
+        if !has_artifact_tools(agent)
             || !safe_filename(slug)
             || self.stopped.load(Ordering::SeqCst)
         {
@@ -1778,6 +1797,14 @@ impl McpEngine {
                 env.push((GEMINI_DEFAULTS, path.display().to_string()));
                 config_path = Some(path);
             }
+            // Added to the owner's own configuration, for this process only. The key stays in the environment.
+            OPENCODE if chat.is_none() && std::env::var_os("OPENCODE_CONFIG_CONTENT").is_none() && !account_env.iter().any(|(k, _)| k == "OPENCODE_CONFIG_CONTENT") => {
+                let Some(url) = &url else { return Ok(None) };
+                env.push(("OPENCODE_CONFIG_CONTENT", json!({ "mcp": { SERVER_NAME: {
+                    "type": "remote", "url": url, "oauth": false,
+                    "headers": { "Authorization": "Bearer {env:DESK_MCP_TOKEN}" }
+                } } }).to_string()));
+            }
             _ => return Ok(None),
         }
 
@@ -1825,7 +1852,8 @@ impl McpEngine {
         let slug = format!("{CHAT_SLUG_PREFIX}{:032x}", rand::random::<u128>());
         let chat = Some(ChatIdentity { id: chat_id.to_owned(), permission });
         let config;
-        if agent == "gemini" {
+        // Everybody but Claude and Codex talks over ACP.
+        if !matches!(agent, "claude" | "codex") {
             let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
             if self.stopped.load(Ordering::SeqCst) { return Ok(None); }
             let url = {
@@ -2257,6 +2285,12 @@ impl McpEngine {
         if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
             return Err("This session only provides computer control".into());
         }
+        if crate::artifacts::tools::ALL.contains(&tool) {
+            return self.call_artifact_tool(session, tool, args);
+        }
+        if only_artifacts(session) {
+            return Err("This session only provides artifacts".into());
+        }
         if CHAT_TOOLS.contains(&tool) {
             return self.call_chat_tool(session, tool, args);
         }
@@ -2444,6 +2478,26 @@ impl McpEngine {
             self.host.flow_tool(&session.slug, &session.project_path, tool, args)
         };
         let summary = result.as_ref().err().map_or("Workflow tool completed", String::as_str);
+        self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
+        result
+    }
+
+    /// Works also while Desk is locked, like the workflow tools: it only writes into Desk's own folder.
+    fn call_artifact_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
+        let result = if session.project_path.is_empty() {
+            Err("Artifact tools need a session with a folder.".to_string())
+        } else {
+            let who = crate::artifacts::tools::Caller {
+                agent: session.agent.clone(),
+                session: session.chat.as_ref().map_or(&session.slug, |chat| &chat.id).clone(),
+                tile: tile_of(session),
+                folder: session.project_path.clone().into(),
+                project: String::new(),
+                token: session.token.clone(),
+            };
+            self.host.artifact_tool(who, tool, args)
+        };
+        let summary = result.as_ref().err().map_or("Artifact tool completed", String::as_str);
         self.log_action(session, tool, args, ActionDecision::Automatic, None, result.is_ok(), summary);
         result
     }
@@ -3742,7 +3796,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                     "version": env!("CARGO_PKG_VERSION")
                 }
             });
-            if session.chat.is_some() {
+            if session.chat.is_some() && !only_artifacts(&session) {
                 result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
             }
             json!({ "jsonrpc": "2.0", "id": id, "result": result })
@@ -3762,7 +3816,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
             let browser = tool == crate::browser_tool::NAME;
-            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL;
+            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL || tool == crate::artifacts::tools::READ;
             let outcome = tokio::task::spawn_blocking(move || {
                 eng.call_tool_blocking(&session, &tool, &args)
             })
@@ -4161,6 +4215,10 @@ mod tests {
             }
             Ok(json!({"chat": chat_id}))
         }
+        fn artifact_tool(&self, who: crate::artifacts::tools::Caller, tool: &str, _: &Value) -> Result<Value, String> {
+            self.flow_calls.lock().unwrap().push((format!("{} {}", who.agent, who.session), who.tile.unwrap_or_default(), tool.into()));
+            Ok(json!({ "about": "A", "image": "cG5n", "mimeType": "image/png" }))
+        }
         fn flow_tool(&self, slug: &str, project: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.flow_calls.lock().unwrap().push((slug.into(), project.into(), tool.into()));
             match tool {
@@ -4408,6 +4466,65 @@ mod tests {
         server.abort();
         // The voice assistant and the guard choose from the tools they know.
         assert!(!tool_definitions(true).to_string().contains("workflow_draft"));
+    }
+
+    /// Every agent saves artifacts; those Desk gives nothing else to get nothing else.
+    #[test]
+    fn opencode_and_other_acp_agents_get_artifacts_and_nothing_more() {
+        use crate::artifacts::tools::ALL;
+        use crate::chat::Permission;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 1, Duration::from_millis(50));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let ask = |token: &str, method: &str| {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": {} }).to_string();
+            serde_json::from_str::<Value>(&http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), &body).1).unwrap()
+        };
+        let names = |token: &str| -> Vec<String> {
+            ask(token, "tools/list")["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().into()).collect()
+        };
+
+        let tile = engine.register_session("p-opencode-1", "opencode", "/fixture", &home, &[]).unwrap().unwrap();
+        let env = |key: &str| tile.env.iter().find(|(k, _)| *k == key).unwrap().1.clone();
+        let config: Value = serde_json::from_str(&env("OPENCODE_CONFIG_CONTENT")).unwrap();
+        assert_eq!(config["mcp"]["desk"]["headers"]["Authorization"], "Bearer {env:DESK_MCP_TOKEN}");
+        assert!(!config.to_string().contains(&env("DESK_MCP_TOKEN")));
+        let mut tokens = vec![env("DESK_MCP_TOKEN")];
+        let mut leases = vec![];
+        for (id, agent) in [("seschat:p-opencode-2", "opencode"), ("loose", "goose")] {
+            let (config, lease) = engine.register_chat_session(id, agent, "/fixture", &home, &[], Permission::Ask).unwrap().unwrap();
+            leases.push(lease);
+            tokens.push(config.acp.unwrap()["headers"][0]["value"].as_str().unwrap()[7..].into());
+        }
+        for token in &tokens {
+            assert_eq!(names(token), ALL);
+            assert!(ask(token, "initialize")["result"].get("instructions").is_none(), "no words about a browser it does not have");
+            for tool in READ_TOOLS.iter().chain(WRITE_TOOLS).chain(CHAT_TOOLS).chain(FLOW_TOOLS).chain([&LOOK_TOOL]) {
+                assert_eq!(rpc_call(port, token, 2, tool, json!({}))["result"]["isError"], true, "{tool}");
+            }
+            assert_eq!(rpc_call(port, token, 3, "save_artifact", json!({}))["result"]["isError"], false);
+        }
+        assert_eq!(*host.flow_calls.lock().unwrap(), [
+            ("opencode p-opencode-1".into(), "p-opencode-1".into(), "save_artifact".into()),
+            ("opencode seschat:p-opencode-2".into(), "p-opencode-2".into(), "save_artifact".into()),
+            ("goose loose".into(), String::new(), "save_artifact".into()),
+        ]);
+        assert!(engine.register_chat_session("read", "opencode", "/fixture", &home, &[], Permission::Read).unwrap().is_none());
+        assert!(engine.register_session("p-aider-1", "aider", "/fixture", &home, &[]).unwrap().is_none());
+
+        // The others have them next to everything else; a picture comes as a picture, nobody is asked, and the lock does not stop it.
+        let (chat, _lease) = chat_session(&engine, &home, "loose-2", Permission::Ask);
+        assert!(ALL.iter().all(|t| names(&chat.token).iter().any(|n| n == t)));
+        host.locked.store(true, Ordering::SeqCst);
+        let seen = rpc_call(port, &chat.token, 4, "read_artifact", json!({ "id": "a" }));
+        assert_eq!(seen["result"]["content"][1]["type"], "image");
+        assert!(rpc_call(port, &chat.token, 5, "save_artifact", json!({ "permissions": "yolo" }))["result"]["isError"] == true);
+        assert!(host.approvals.lock().unwrap().is_empty());
+        assert!(engine.call_from_voice("save_artifact", &json!({})).is_err(), "it works in no folder");
+        server.abort();
     }
 
     #[test]

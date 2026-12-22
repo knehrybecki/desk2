@@ -301,7 +301,9 @@ impl Client {
             if cfg.agent == Agent::Opencode {
                 super::policy::check_opencode(init)?;
             }
-            let mut servers: Vec<Value> = cfg.mcp.acp.iter().cloned().collect();
+            // An agent that cannot reach a server over HTTP refuses the whole session.
+            let reaches = cfg.agent == Agent::Gemini || init["agentCapabilities"]["mcpCapabilities"]["http"] == true;
+            let mut servers: Vec<Value> = cfg.mcp.acp.iter().filter(|_| reaches).cloned().collect();
             if matches!(cfg.agent, Agent::Gemini | Agent::Opencode) {
                 servers.extend(super::connectors::for_session(cfg, init)?);
             }

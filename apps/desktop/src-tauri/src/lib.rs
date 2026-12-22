@@ -3,6 +3,7 @@
 pub mod i18n;
 pub mod accounts;
 pub mod api_bots;
+pub mod artifacts;
 pub mod agent_browser;
 pub mod agent_catalog;
 pub mod docker;
@@ -1081,7 +1082,7 @@ fn start_terminal(
         }
     });
     let claude_mcp_cfg = mcp_reg.as_ref().and_then(|r| r.claude_config.as_deref());
-    let mut command = command;
+    let mut command = agents::with_arguments(command, &artifacts::host::prepare(handle, agent, dir));
     if let Some(reg) = &mcp_reg {
         env.extend(reg.env.iter().map(|(k, v)| (*k, v.clone())));
         for arg in &reg.args {
@@ -2864,6 +2865,10 @@ impl mcp::McpHost for DesktopMcpHost {
         flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
     }
 
+    fn artifact_tool(&self, who: artifacts::tools::Caller, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        artifacts::host::tool(&self.app, who, tool, args)
+    }
+
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
     }
@@ -3151,7 +3156,8 @@ pub fn run() {
         // writes (OSC 52 from tmux) and reads outside a click.
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
-        .register_uri_scheme_protocol(preview::SCHEME, |_ctx, req| preview::serve(&req));
+        .register_uri_scheme_protocol(preview::SCHEME, |_ctx, req| preview::serve(&req))
+        .register_uri_scheme_protocol(artifacts::page::SCHEME, |ctx, req| artifacts::host::serve(ctx.app_handle(), ctx.webview_label(), req.uri().path()));
     // A menu only on macOS: on Windows and Linux it is a bar in the window whose
     // Edit > Copy (Ctrl+C) would take Ctrl+C away from the terminals.
     let builder = if cfg!(target_os = "macos") {
@@ -3367,6 +3373,7 @@ pub fn run() {
             app.manage(mcp::AppMcp(mcp_engine));
             // After the sessions and the tools they get.
             flow::host::setup(app.handle(), &support);
+            artifacts::host::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -3720,6 +3727,9 @@ pub fn run() {
             flow::host::flow_answer,
             flow::host::flow_peek,
             flow::host::flow_edit,
+            artifacts::host::artifact_list,
+            artifacts::host::artifact_decide,
+            artifacts::host::artifact_restore,
             orchestrator::workflow_pause,
             orchestrator::workflow_stop,
             orchestrator::workflow_approve,

@@ -1110,6 +1110,74 @@ pub(crate) fn redact_with_session(input: &str, session_token: Option<&str>) -> S
     }
 }
 
+/// The secrets of a page or a document whose every other letter must stay: only what
+/// surely is one. The words "password" and "token" alone are ordinary in a mockup of a form.
+pub(crate) fn redact_markup(input: &str, session_token: Option<&str>) -> String {
+    const PICTURE: &str = ";base64,";
+    let text = match session_token.filter(|token| !token.is_empty()) {
+        Some(token) => input.replace(token, "[REDACTED]"),
+        None => input.into(),
+    };
+    let text = redact_assignments(&redact_urls(&redact_private_keys(&text)));
+    // A picture inside a page is a long run of any letters, so a "key" in it is an accident.
+    let mut parts = text.split(PICTURE);
+    let mut out = redact_tokens(parts.next().unwrap_or_default());
+    for part in parts {
+        let end = part.find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))).unwrap_or(part.len());
+        out.push_str(PICTURE);
+        out.push_str(&part[..end]);
+        out.push_str(&redact_tokens(&part[end..]));
+    }
+    out
+}
+
+/// Also in the middle of a line, between tags.
+fn redact_private_keys(s: &str) -> String {
+    const HEAD: &str = "PRIVATE KEY-----";
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(begin) = rest.find("-----BEGIN ") {
+        let Some(head) = rest[begin..].find(HEAD).filter(|at| *at < 60).map(|at| begin + at + HEAD.len()) else {
+            out.push_str(&rest[..begin + 11]);
+            rest = &rest[begin + 11..];
+            continue;
+        };
+        let end = rest[head..].find("-----").into_iter().chain(rest[head..].find('<')).min().map_or(rest.len(), |at| head + at);
+        out.push_str(&rest[..head]);
+        let long = rest[head..end].bytes().filter(u8::is_ascii_alphanumeric).count() >= 40;
+        out.push_str(if long { "\n[REDACTED]\n" } else { &rest[head..end] });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `API_KEY=…` as in an .env file: a name in capitals with a value of some length.
+fn redact_assignments(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(eq) = rest.find('=') {
+        let (before, after) = (&rest[..eq], &rest[eq + 1..]);
+        out.push_str(before);
+        out.push('=');
+        rest = after;
+        let name = &before[before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).map_or(0, |at| at + before[at..].chars().next().map_or(1, char::len_utf8))..];
+        let capitals = name.len() > 3 && !name.bytes().any(|b| b.is_ascii_lowercase());
+        if !capitals || !(is_sensitive_key(name) || is_env_secret_key_name(name) || name.ends_with("_TOKEN") || name.ends_with("_SECRET") || name.ends_with("_PASSWORD")) {
+            continue;
+        }
+        let value = after.trim_start_matches(['"', '\'']);
+        let end = value.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '`' | '&')).unwrap_or(value.len());
+        if value[..end].chars().count() >= 8 && !value[..end].contains("[REDACTED]") && !value.starts_with(['$', '{']) {
+            out.push_str(&after[..after.len() - value.len()]);
+            out.push_str("[REDACTED]");
+            rest = &value[end..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn redact_pem_blocks(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_key = false;
@@ -3524,6 +3592,35 @@ mod tests {
         assert!(good.contains("INTEGRATION_TOKEN=[REDACTED]"));
         assert!(good.contains("DESK_MCP_URL=[REDACTED]"));
         assert!(good.contains("DESK_MCP_AUTH=Bearer [REDACTED]"));
+    }
+
+    #[test]
+    fn a_page_loses_its_secrets_and_nothing_else() {
+        let clean = |text: &str| redact_markup(text, Some("fixture-session-0123"));
+        for (page, secret) in [
+            ("<p>fixture-session-0123</p>", "fixture-session-0123"),
+            ("<b>ghp_1234567890abcdefghijklmnop</b>", "ghp_1234567890abcdefghijklmnop"),
+            ("const k = 'sk-proj-1234567890abcdef1234567890'", "sk-proj-1234567890abcdef1234567890"),
+            ("<pre>OPENAI_API_KEY=fixture-value-1</pre>", "fixture-value-1"),
+            ("export DB_PASSWORD=\"fixture value\"; X_TOKEN='fixture-value-2'", "fixture-value-2"),
+            ("<a href='https://alice:s3cr3t@db.internal/app?ok=1'>", "s3cr3t"),
+            ("<pre>-----BEGIN RSA PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwMIIEvQIBADANBg\n-----END RSA PRIVATE KEY-----</pre>", "MIIEvQIBADAN"),
+            ("<img src=\"data:image/png;base64,AAAA\"><i>ghp_1234567890abcdefghijklmnop</i>", "ghp_1234567890abcdefghijklmnop"),
+        ] {
+            let out = clean(page);
+            assert!(!out.contains(secret) && out.contains("[REDACTED]"), "{out}");
+        }
+        assert_eq!(clean("<pre>A_TOKEN=fixture-value-1</pre><p>ż</p>"), "<pre>A_TOKEN=[REDACTED]</pre><p>ż</p>");
+        for page in [
+            "<style>:root { --token: #fff; --password-gap: 12px }</style>",
+            "<input type=password name=\"password\" value=\"\" autocomplete=\"current-password\">",
+            "const state = { token: 'primary', password: 'wymagane pole', KEY: 1 }; if (KEY==\"Enter\") go()",
+            "<a href=\"https://example.com/?page=2#x\">żółć</a> -----BEGIN PRIVATE KEY----- to nagłówek <b>klucza</b>",
+            "TOKEN=$TOKEN API_KEY=<klucz> A_KEY=${A_KEY}",
+            "<img src=\"data:image/png;base64,/AIzaabcdefghijklmnopqrstuvwxyz0123456789+/==\">",
+        ] {
+            assert_eq!(clean(page), page);
+        }
     }
 
     #[test]
