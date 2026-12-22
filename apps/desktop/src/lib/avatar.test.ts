@@ -140,6 +140,8 @@ describe("audio level helpers", () => {
     expect(codexHtml).toContain('data-av-brand="codex"');
     expect(codexHtml).not.toContain("desk-av__eyes");
     expect(botHtml).toContain("desk-av__eyes");
+    expect(botHtml).toContain("desk-av--bot");
+    expect(claudeHtml).not.toContain("desk-av--bot");
   });
 
   it("clamps audio levels cleanly into 0..1", () => {

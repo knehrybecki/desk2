@@ -300,11 +300,13 @@ export function AgentAvatar({
   const clampedLevel = hasLevel ? clampAudioLevel(audioLevel) : 0;
   const isRound = round ?? (brand ? false : spec.isRound ?? false);
 
+  const isBotAvatar = !brand && (spec.id.startsWith("bot-") || spec.id.startsWith("#"));
   const sizeClass = typeof size === "string" ? `desk-av--${size}` : "";
   const classes = [
     "av",
     "desk-av",
     brand ? "desk-av--brand" : "",
+    isBotAvatar ? "desk-av--bot" : "",
     sizeClass,
     isRound ? "desk-av--round" : "",
     className ?? "",

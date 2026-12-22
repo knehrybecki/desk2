@@ -180,7 +180,7 @@
 .dc-talk .nb-dlg { width:min(560px,92%); background:var(--elevated); border:1px solid var(--hairline-strong); border-radius:18px; padding:22px 24px 20px; display:flex; flex-direction:column; gap:16px; box-shadow:0 24px 60px rgba(0,0,0,.45) }
 .dc-talk .nb-title { font-size:17px; font-weight:600; margin:0 }
 .dc-talk .nb-id { gap:18px; align-items:center }
-.dc-talk .nb-av { position:relative; padding:0; border-radius:30%; display:block }
+.dc-talk .nb-av { position:relative; padding:0; border:0; background:transparent; border-radius:0; display:block }
 .dc-talk .nb-pen { position:absolute; right:-6px; bottom:-6px; width:28px; height:28px; border-radius:50%; background:var(--elevated-2); border:1px solid var(--hairline-strong); display:grid; place-items:center; color:var(--fg) }
 .dc-talk .nb-name { flex:1; min-width:0; background:transparent; border:0; outline:0; font-size:26px; font-weight:600; color:var(--fg) }
 .dc-talk .nb-name::placeholder { color:var(--fg-subtle) }
