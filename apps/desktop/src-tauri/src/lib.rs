@@ -2831,6 +2831,8 @@ impl mcp::McpHost for DesktopMcpHost {
                 }
             }
         }
+        // A window behind others does not look for new sessions by itself, and the lead is told about this one from there.
+        let _ = self.app.emit_to("main", chat_mcp::PROJECTS_EVENT, req.project_path.clone());
         if let Some(suggestion) = &req.suggestion { delegation::remember(&slug, suggestion); }
         // Delegation goes on beside the conversation; it must not pull the person away from it.
         if extra.is_none() {
