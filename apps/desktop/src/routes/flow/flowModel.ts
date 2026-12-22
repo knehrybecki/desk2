@@ -1,11 +1,12 @@
-import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRun, FlowView } from "@desk2/protocol";
+import type { FlowBusMsg, FlowDef, FlowItem, FlowLink, FlowQuestion, FlowRole, FlowRun, FlowSeat, FlowView } from "@desk2/protocol";
+import { agentName } from "@/lib/projectView";
 
 export type Tr = (text: string) => string;
 
 // ── The diagram ──────────────────────────────────────────────────────────────
 
 /** Size of a session's card on the diagram. */
-export const CARD = { w: 196, h: 96 };
+export const CARD = { w: 196, h: 112 };
 /** Space between two columns: with enough room, at least, and in a diagram too wide to be seen whole. */
 export const GAP = { screen: 150, least: 30, scroll: 112 };
 const ROW = 32;
@@ -203,7 +204,20 @@ export function layoutIn(def: FlowDef, room: number): ReturnType<typeof layout> 
 // ── The rules ────────────────────────────────────────────────────────────────
 
 export const fill = (text: string, n: string | number): string => text.replace("{n}", () => String(n));
-const clockText = (at: string) => at.replace(/^0(?=\d)/, "");
+export const clockText = (at: string) => at.replace(/^0(?=\d)/, "");
+
+/** How the owner knows an account: by its name, else by the agent. */
+const seatName = (s: FlowSeat): string => s.account || agentName(s.agent);
+export const relayNames = (role: FlowRole): string => (role.relay ?? []).map(seatName).join(", ");
+
+/** Who finishes the work when an account runs out. */
+function relayText(def: FlowDef, tr: Tr): string {
+  const all = def.roles.filter((r) => r.relay?.length);
+  if (!all.length) return tr("Sprawa czeka na odnowienie limitu i sama rusza dalej");
+  const takes = fill(tr("Przy {n}% pracę kończy następne konto"), def.limitAt ?? 90);
+  if (all.length === def.roles.length && new Set(all.map(relayNames)).size === 1) return `${takes}: ${relayNames(all[0])}${tr(", i tak w kółko")}`;
+  return [takes, ...all.map((r) => `${r.name}: ${relayNames(r)}`), ...(all.length < def.roles.length ? [tr("Pozostałe sesje czekają na odnowienie limitu")] : [])].join(". ");
+}
 
 /** What Desk will do with this workflow, in the owner's words. `git`: the sessions work in copies of the code. */
 export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "koniec" | "utknie" | "main"; label: string; text: string }[] {
@@ -221,7 +235,7 @@ export function rules(def: FlowDef, tr: Tr, git = true): { key: "konto" | "konie
     zdecyduj: tr("Raz decyduje sama, potem odkłada sprawę dla Ciebie"),
   }[def.stuck];
   return [
-    { key: "konto", label: tr("Limit konta"), text: tr("Desk jeszcze go nie zmienia. Sprawa bez limitu czeka na Ciebie") },
+    { key: "konto", label: tr("Limit konta"), text: relayText(def, tr) },
     { key: "koniec", label: tr("Koniec"), text: end[0].toUpperCase() + end.slice(1) },
     { key: "utknie", label: tr("Gdy sesja utknie"), text: stuck },
     git
@@ -257,6 +271,8 @@ export function roleStatus(run: FlowRun, role: string): { tone: Tone; text: stri
   if (r.phase === "opening") return { tone: "work", text: say("Otwiera się") };
   if (r.phase === "sending") return { tone: "work", text: say("Dostaje zadanie") };
   if (r.phase === "working") return { tone: "work", text: say("Na żywo") };
+  if (r.phase === "handing") return { tone: "work", text: say("Przekazuje pracę") };
+  if (r.wakeMs) return { tone: "wait", text: say("Czeka na limit") };
   if (run.jobs.some((j) => j.role === role && j.state === "queued")) return { tone: "idle", text: say("W kolejce") };
   // A starting session is through with its part once it has handed the round in.
   if (r.done > 0 && run.def.start.includes(role)) return { tone: "done", text: say("Gotowe") };
@@ -268,9 +284,45 @@ export const clock = (ms: number): string => {
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
+/** The next time the clock shows `at` ("23:00"). */
+export function nextAt(at: string, now: number): number {
+  const [h, m] = at.split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+/** `dziś o 23:00`, `jutro o 1:00`, `27.12 o 7:00`. */
+export function dayText(ms: number, now: number, tr: Tr): string {
+  const [day, today] = [new Date(ms), new Date(now)];
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+  const time = clock(ms);
+  if (day.toDateString() === today.toDateString()) return fill(tr("dziś o {n}"), time);
+  if (day.toDateString() === tomorrow.toDateString()) return fill(tr("jutro o {n}"), time);
+  return `${day.getDate()}.${day.getMonth() + 1} ${fill(tr("o {n}"), time)}`;
+}
+
+/** The agent and the account that do the work of a session now. */
+export function seatOf(role: FlowRole, run?: FlowRun): FlowSeat {
+  const { agent, account, model } = role;
+  return role.relay?.[(run?.roles[role.id]?.seat ?? 0) - 1] ?? { agent, account, model };
+}
+
+/** How much of the limit of that account is gone; null when Desk does not know it. */
+export function limitOf(run: FlowRun, id: string, now: number): { name: string; percent: number; near: boolean } | null {
+  const role = run.def.roles.find((r) => r.id === id);
+  const limit = run.accounts[run.roles[id]?.account ?? ""]?.limit;
+  if (!role || !limit || limit.resetsMs <= now) return null;
+  return { name: seatName(seatOf(role, run)), percent: Math.min(100, Math.round(limit.used)), near: limit.used >= (run.def.limitAt ?? 90) };
+}
+
 export function runTitle(run: FlowRun, tr: Tr): string {
+  const roles = Object.values(run.roles);
+  const wakes = roles.flatMap((r) => r.wakeMs ?? []);
   switch (run.state) {
     case "running":
+      if (wakes.length && roles.every((r) => r.phase === "idle")) return fill(tr("Śpi do {n}"), clock(Math.min(...wakes)));
       return run.round > 0 ? fill(tr("Na żywo, runda {n}"), run.round) : tr("Na żywo");
     case "paused":
       return tr("Wstrzymany");
@@ -411,6 +463,7 @@ export function allFlows(flows: FlowView[], runs: FlowRun[], tr: Tr): FlowView[]
       warnings: [],
       error: tr("nie ma już jego pliku w projekcie."),
       run: r.id,
+      plan: null,
     }));
   const active = (f: FlowView) => Number(going.some((r) => r.flowId === f.id && r.project === f.project));
   return [...flows, ...lost].sort((a, b) => active(b) - active(a) || b.updatedMs - a.updatedMs);

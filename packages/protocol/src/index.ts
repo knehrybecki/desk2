@@ -519,13 +519,19 @@ export interface AgentBusMessage {
 
 // ── Desk 2.0: Custom workflows (apps/desktop/src-tauri/src/flow) ────────────
 
-export interface FlowRole {
-  id: string;
-  name: string;
+/** An agent on one account: who can sit down to the work of a session. */
+export interface FlowSeat {
   agent: string;
   model?: string;
   effort?: string;
   account?: string;
+}
+
+export interface FlowRole extends FlowSeat {
+  id: string;
+  name: string;
+  /** Who takes the work over at a limit, in order; after the last one comes the first again. */
+  relay?: FlowSeat[];
   task: string;
   access: "czyta" | "zmienia";
   /** Sessions with the same copy see each other's changes. */
@@ -556,6 +562,21 @@ export interface FlowDef {
   maxTries: number;
   /** What the agent assumed instead of asking. */
   assumptions: string[];
+  /** Percent of an account's limit at which the next one takes over. Left out: 90. */
+  limitAt?: number;
+  /** When the owner wants it started; the card offers that hour. */
+  startAt?: { at: string; daily: boolean };
+}
+
+/** The hour a workflow starts at by itself. */
+export interface FlowPlan {
+  at: string;
+  daily: boolean;
+  /** Null: it will not start any more, `why` says what happened. */
+  nextMs: number | null;
+  /** The workflow has changed since: the owner has to confirm the hour again. */
+  stale: boolean;
+  why: string | null;
 }
 
 /** A saved workflow; `def` is null when its file cannot be read (`error` says why). */
@@ -575,6 +596,7 @@ export interface FlowView {
   error: string | null;
   /** Its latest run. */
   run: string | null;
+  plan: FlowPlan | null;
 }
 
 export interface FlowHandover {
@@ -610,8 +632,15 @@ export interface FlowItem {
 export interface FlowRoleRun {
   slug: string | null;
   copy: string;
-  phase: "idle" | "opening" | "sending" | "working" | "approval";
-  turn: "starting" | "idle" | "working" | "approval" | "gone";
+  /** `handing`: near its limit, it describes the case for the next account. */
+  phase: "idle" | "opening" | "sending" | "working" | "approval" | "handing";
+  turn: "starting" | "idle" | "working" | "approval" | "limit" | "woke" | "gone";
+  /** Which of its accounts works now: 0 is its own, then `relay`. */
+  seat: number;
+  /** That account in `FlowRun.accounts`. */
+  account: string;
+  /** Every account has run out: the case waits until then. */
+  wakeMs: number | null;
   job: number | null;
   sinceMs: number;
   /** Cases this session has handed in. */
@@ -664,6 +693,8 @@ export interface FlowRun {
   copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number }>;
   bus: FlowBusMsg[];
   questions: FlowQuestion[];
+  /** What is known about the limits of its accounts. */
+  accounts: Record<string, { limit?: { used: number; resetsMs: number }; outUntilMs: number }>;
   /** Goes up with every visible change; older ones are dropped. */
   seq: number;
   git: boolean;
@@ -679,6 +710,7 @@ export interface FlowDraftEvent {
 
 export const FLOW_RUN_EVENT = "flow://run";
 export const FLOW_DRAFT_EVENT = "flow://draft";
+export const FLOW_PLAN_EVENT = "flow://plan";
 
 // ── Desk 2.0: Bots & Automations (apps/desktop/src-tauri/src/automations.rs) ─
 

@@ -70,7 +70,7 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { FLOW_DRAFT_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
 import { flowFixture } from "./flowFixture";
 import type {
   ScreenActivity,
@@ -1885,6 +1885,11 @@ export const api = {
     return invoke<string>("flow_edit", { project, id });
   },
   onFlowRun: (cb: (run: FlowRun) => void): Promise<() => void> => (isTauriRuntime() ? listen<FlowRun>(FLOW_RUN_EVENT, (ev) => cb(ev.payload)) : flowFixture.onRun(cb)),
+  /** Sets the hour the version with this hash starts at by itself. */
+  flowPlan: async (project: string, id: string, hash: string, at: string, daily: boolean): Promise<void> =>
+    isTauriRuntime() ? invoke("flow_plan", { project, id, hash, at, daily }) : flowFixture.plan(id, { at, daily }),
+  flowUnplan: async (project: string, id: string): Promise<void> => (isTauriRuntime() ? invoke("flow_unplan", { project, id }) : flowFixture.plan(id, null)),
+  onFlowPlan: (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listen(FLOW_PLAN_EVENT, () => cb()) : flowFixture.onPlan(cb)),
   onFlowDraft: (cb: (e: FlowDraftEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<FlowDraftEvent>(FLOW_DRAFT_EVENT, (ev) => cb(ev.payload)) : flowFixture.onDraft(cb),
 

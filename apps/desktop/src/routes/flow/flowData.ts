@@ -55,6 +55,7 @@ export function useFlows(): { flows: FlowView[]; runs: FlowRun[]; ready: boolean
   const flows = useQuery({ queryKey: FLOWS, enabled: !locked, queryFn: () => api.flowList(), retry: false });
   const runs = useFlowRuns();
   useAppEvent(api.onFlowDraft, () => void qc.invalidateQueries({ queryKey: FLOWS }));
+  useAppEvent<void>(api.onFlowPlan, () => void qc.invalidateQueries({ queryKey: FLOWS }));
   const error = flows.error ?? runs.error;
   return { flows: flows.data ?? [], runs: runs.data ?? [], ready: flows.isSuccess && runs.isSuccess, error: error ? String(error) : "" };
 }

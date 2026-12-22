@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { agentName } from "@/lib/projectView";
-import { CARD, doing, layoutIn, liveLinks, roleStatus, type FlowEdge, type Tone } from "./flowModel";
+import { CARD, doing, fill, isOver, layoutIn, limitOf, liveLinks, roleStatus, seatOf, type FlowEdge, type Tone } from "./flowModel";
 
 const DOT: Record<Tone, string> = { work: "dot--accent live-dot", done: "dot--emerald", wait: "dot--amber", idle: "" };
 
@@ -43,9 +43,26 @@ function Line({ edge, live }: { edge: FlowEdge; live: boolean }) {
   );
 }
 
-function Session({ role, no, run }: { role: FlowRole; no: number; run?: FlowRun }) {
+/** How much of the limit of its account is gone. */
+function LimitBar({ name, percent, near }: { name: string; percent: number; near: boolean }) {
+  const tr = useTr();
+  return (
+    <span className="fl-limit caption muted" data-near={near}>
+      <i role="meter" aria-label={fill(tr("Limit konta {n}"), name)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+        <i style={{ width: `${percent}%` }} />
+      </i>
+      <span>
+        {name}, {fill(tr("limit {n}%"), percent)}
+      </span>
+    </span>
+  );
+}
+
+function Session({ role, no, run, now }: { role: FlowRole; no: number; run?: FlowRun; now: number }) {
   const tr = useTr();
   const status = run && roleStatus(run, role.id);
+  const limit = run && !isOver(run) ? limitOf(run, role.id, now) : null;
+  const { agent } = seatOf(role, run);
   const line = run ? doing(run, role.id, tr) : role.task;
   return (
     <>
@@ -56,20 +73,21 @@ function Session({ role, no, run }: { role: FlowRole; no: number; run?: FlowRun 
         {status && <StatusText tone={status.tone} text={tr(status.text)} />}
       </span>
       <span className="fl-who">
-        <AgentAvatar id={role.agent} size={32} live={status?.tone === "work"} />
+        <AgentAvatar id={agent} size={32} live={status?.tone === "work"} />
         <span className="fl-text">
-          <span className="section">{agentName(role.agent)}</span>
+          <span className="section">{agentName(agent)}</span>
           <span className="caption muted" title={line}>
             {line}
           </span>
         </span>
       </span>
+      {limit && <LimitBar {...limit} />}
     </>
   );
 }
 
 /** The sessions of a workflow and what they hand to each other; with a run also what goes on right now. */
-export function FlowDiagram({ def, run, selected, onPick }: { def: FlowDef; run?: FlowRun; selected?: string; onPick?: (role: string) => void }) {
+export function FlowDiagram({ def, run, selected, onPick, now = Date.now() }: { def: FlowDef; run?: FlowRun; selected?: string; onPick?: (role: string) => void; now?: number }) {
   const [ref, width] = useWidth();
   const drawn = useMemo(() => layoutIn(def, width), [def, width]);
   const live = run ? liveLinks(run) : new Set<string>();
@@ -97,7 +115,7 @@ export function FlowDiagram({ def, run, selected, onPick }: { def: FlowDef; run?
             style: { left: n.x, top: n.y, width: CARD.w, height: CARD.h },
             "data-tone": run ? roleStatus(run, n.id).tone : undefined,
           };
-          const inside = <Session role={role} no={n.no} run={run} />;
+          const inside = <Session role={role} no={n.no} run={run} now={now} />;
           return onPick ? (
             <button key={n.id} type="button" {...look} aria-pressed={selected === n.id} onClick={() => onPick(n.id)}>
               {inside}

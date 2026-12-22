@@ -10,8 +10,9 @@ import { agentName } from "@/lib/projectView";
 import type { FlowDraft } from "./drafts";
 import { FlowDiagram } from "./FlowDiagram";
 import { FlowRules, FlowWarnings } from "./FlowRules";
+import { FlowStart } from "./FlowStart";
 import { useCommand, useFlows } from "./flowData";
-import { fill, flowKey, isOver, RUN_LOOK, runOf, runTitle } from "./flowModel";
+import { fill, flowKey, isOver, relayNames, RUN_LOOK, runOf, runTitle } from "./flowModel";
 
 /** The whole task of every session: this is what they will be told. */
 function Tasks({ def }: { def: FlowDef }) {
@@ -25,7 +26,7 @@ function Tasks({ def }: { def: FlowDef }) {
             <span className="row wrap">
               <AgentAvatar id={r.agent} size="xs" />
               <span className="section">{r.name}</span>
-              <span className="caption muted">{[agentName(r.agent), r.model, r.account, r.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki")].filter(Boolean).join(", ")}</span>
+              <span className="caption muted">{[agentName(r.agent), r.model, r.account, r.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki"), r.relay?.length && fill(tr("przy limicie: {n}"), relayNames(r))].filter(Boolean).join(", ")}</span>
             </span>
             <p>{r.task}</p>
           </li>
@@ -93,6 +94,7 @@ function Proposal({ view, def, run }: { view: FlowView; def: FlowDef; run?: Flow
               {own ? tr("Uruchom jeszcze raz") : tr("Uruchom teraz")}
             </button>
           )}
+          <FlowStart view={view} def={def} active={active} busy={busy} act={act} />
           {run && (
             <button
               type="button"
