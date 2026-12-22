@@ -1,12 +1,13 @@
 import { useState, useSyncExternalStore } from "react";
-import { Bookmark, Clock3, MessageCircleReply, Pencil, SendHorizontal, X } from "lucide-react";
+import { Bookmark, Clock3, CornerDownRight, MessageCircleReply, Pencil, SendHorizontal, X } from "lucide-react";
 import type { MessageQueue, QueuedMessage, QueueMode } from "@/lib/messageQueue";
 import { useT } from "@/state/prefs";
 import { RichMarkdown } from "./RichMarkdown";
 import "./queue.css";
 
-const MODES: { mode: QueueMode; label: "queue.now" | "queue.after" | "queue.later"; icon: typeof Clock3 }[] = [
+const MODES: { mode: QueueMode; label: "queue.now" | "queue.during" | "queue.after" | "queue.later"; icon: typeof Clock3 }[] = [
   { mode: "now", label: "queue.now", icon: MessageCircleReply },
+  { mode: "during", label: "queue.during", icon: CornerDownRight },
   { mode: "after", label: "queue.after", icon: Clock3 },
   { mode: "later", label: "queue.later", icon: Bookmark },
 ];
@@ -65,6 +66,16 @@ function QueueItem({ m, root, busy, onMode, onSend, onEdit, onRemove }: {
   const t = useT();
   const answering = m.state === "running";
   const answered = m.state === "done";
+  if (m.state === "sent") {
+    return (
+      <li className="queue-item" data-mode={m.mode} data-state={m.state}>
+        <div className="queue-head">
+          <p className="queue-text" title={m.text}>{m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ")}</p>
+        </div>
+        <p className="queue-note muted" role="status">{t("queue.duringSent")}</p>
+      </li>
+    );
+  }
   return (
     <li className="queue-item" data-mode={m.mode} data-state={m.state}>
       <div className="queue-head">

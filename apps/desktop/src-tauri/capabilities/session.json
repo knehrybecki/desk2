@@ -192,6 +192,7 @@
     "allow-chat-keep-image",
     "allow-pasted-paths",
     "allow-chat-interrupt",
+    "allow-chat-steer",
     "allow-chat-adjust",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",

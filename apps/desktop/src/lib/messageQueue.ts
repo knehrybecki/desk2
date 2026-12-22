@@ -6,9 +6,10 @@ import { isAcp, threadModel } from "./tileChat";
 /**
  * What happens with a message written while the agent works:
  * `after` - sent when the agent finishes, `later` - kept until the owner sends it,
- * `now` - answered beside the running work by a separate process that cannot change anything.
+ * `now` - answered beside the running work by a separate process that cannot change anything,
+ * `during` - given to the working agent as soon as it can take it (Claude at its next step, others when free).
  */
-export type QueueMode = "after" | "later" | "now";
+export type QueueMode = "after" | "later" | "now" | "during";
 
 export interface QueuedMessage {
   id: string;
@@ -17,8 +18,8 @@ export interface QueuedMessage {
   mode: QueueMode;
   /** `after`, but the owner stopped the agent or the turn failed: it does not start by itself. */
   held?: boolean;
-  /** Side answer (`now`). */
-  state?: "running" | "done" | "failed";
+  /** Side answer (`now`); `sent`: a `during` message the working agent already has. */
+  state?: "running" | "done" | "failed" | "sent";
   answer?: string;
   error?: string;
 }
@@ -97,6 +98,7 @@ export class MessageQueue {
   private sessions = new Map<string, string | null>();
   /** Turns that just ended: nothing is sent until it is known how. */
   private settling = new Set<string>();
+  private steering = new Set<string>();
   private listeners = new Set<() => void>();
   private scheduled = false;
   private n = 0;
@@ -136,7 +138,27 @@ export class MessageQueue {
     this.endSide(itemId);
     this.patch(threadId, itemId, { mode, held: false, state: mode === "now" ? "running" : undefined, answer: undefined, error: undefined });
     this.askNext(threadId);
+    if (mode === "during") this.steerSoon(threadId);
     if (mode !== "now") this.pumpSoon(threadId);
+  }
+
+  private steerSoon = (threadId: string) => queueMicrotask(() => void this.steer(threadId));
+
+  /** Gives the waiting `during` messages to the working agent, one after another. */
+  private async steer(threadId: string) {
+    if (this.steering.has(threadId)) return;
+    this.steering.add(threadId);
+    try {
+      for (;;) {
+        const chat = this.store.get(threadId)?.chat;
+        const item = this.list(threadId).find((m) => m.mode === "during" && m.state !== "sent" && !m.held);
+        if (!item || !chat?.busy || this.settling.has(threadId)) return;
+        if (!(await this.store.steer(threadId, item.text, item.attachments))) return;
+        if (this.list(threadId).some((m) => m.id === item.id)) this.patch(threadId, item.id, { state: "sent" });
+      }
+    } finally {
+      this.steering.delete(threadId);
+    }
   }
 
   /** Sends a kept message: at once when the agent is free, otherwise first in the queue. */
@@ -252,6 +274,7 @@ export class MessageQueue {
         this.settling.add(id);
         queueMicrotask(() => this.turnEnded(id));
       } else if (this.next(id) && this.ready(id)) this.pumpSoon(id);
+      else if (chat.busy && this.list(id).some((m) => m.mode === "during" && m.state !== "sent" && !m.held)) this.steerSoon(id);
     }
     for (const id of [...this.busy.keys()]) {
       if (open.has(id)) continue;
@@ -266,15 +289,21 @@ export class MessageQueue {
     this.settling.delete(id);
     const chat = this.store.get(id)?.chat;
     if (!chat || chat.busy) return;
+    // The agent read what it was given during the turn: it is part of the conversation now.
+    if (this.list(id).some((m) => m.state === "sent")) this.set(id, this.list(id).filter((m) => m.state !== "sent"));
     this.join(id);
     const stopped = wasStopped(chat);
-    if (this.list(id).some((m) => m.mode === "after" && !!m.held !== stopped)) {
-      this.set(id, this.list(id).map((m) => (m.mode === "after" ? { ...m, held: stopped } : m)));
+    const waits = (m: QueuedMessage) => m.mode === "after" || m.mode === "during";
+    if (this.list(id).some((m) => waits(m) && !!m.held !== stopped)) {
+      this.set(id, this.list(id).map((m) => (waits(m) ? { ...m, held: stopped } : m)));
     }
     this.pump(id);
   }
 
-  private next = (threadId: string) => this.list(threadId).find((m) => m.mode === "after" && !m.held);
+  /** A `during` message the agent could not take while working goes first. */
+  private next = (threadId: string) =>
+    this.list(threadId).find((m) => m.mode === "during" && m.state !== "sent" && !m.held) ??
+    this.list(threadId).find((m) => m.mode === "after" && !m.held);
   /** Persistent mode sends its own rounds: a queued message waits for the end of the whole run. */
   private ready = (threadId: string) => this.store.accepts(threadId) && this.store.get(threadId)!.chat.persistent?.status !== "active";
   private pumpSoon = (threadId: string) => queueMicrotask(() => this.pump(threadId));
@@ -315,8 +344,8 @@ export class MessageQueue {
     delete all[threadId];
     if (sessionId) delete all[sessionId];
     // Unfinished side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
-    const kept = this.list(threadId).filter((m) => m.mode !== "now" || m.state === "done")
-      .map((m) => ({ ...m, held: m.mode === "after" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
+    const kept = this.list(threadId).filter((m) => (m.mode !== "now" || m.state === "done") && m.state !== "sent")
+      .map((m) => ({ ...m, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
     if (kept.length) all[sessionId || threadId] = kept;
     try { this.storage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* full storage: the queue still works until restart */ }
   }

@@ -1299,6 +1299,33 @@ impl Chat {
         write_line(shared, input, generation, line, false)
     }
 
+    /// A message for the turn that runs now. Claude reads its input while it works and takes the
+    /// message in at its next step; other agents only read a message when a turn starts.
+    fn steer(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
+        let (input, generation, line) = {
+            let mut chat = shared.lock().unwrap();
+            if chat.closed {
+                return Err("Chat closed".into());
+            }
+            if chat.turn.is_none() || chat.interrupting {
+                return Err("No turn is running".into());
+            }
+            if chat.config.agent != Agent::Claude || chat.headless {
+                return Err("This agent takes messages only between turns".into());
+            }
+            let (line, images) = chat.config.prompt(text, attachments)?;
+            let process = chat.process.as_mut().ok_or("Chat closed")?;
+            if process.rpc.is_some() {
+                return Err("This agent takes messages only between turns".into());
+            }
+            let input = process.input.clone().ok_or("Chat closed")?;
+            // The pictures must live until Claude has read them.
+            process.images.extend(images);
+            (input, chat.generation, line)
+        };
+        write_line(shared, input, generation, line, false)
+    }
+
     /// Answers a Claude AskUserQuestion request with the chosen options or typed text.
     fn answer_question(shared: &Shared, id: &str, answers: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
         let (input, generation, response) = {
@@ -1881,6 +1908,18 @@ fn send_message<R: tauri::Runtime>(
     // The first message after the owner started persistent mode is round one.
     let text = crate::persistent_tools::first_round(handle, chat_id, text);
     Chat::send(&shared, text, attachments)
+}
+
+#[tauri::command(async)]
+pub fn chat_steer(
+    chats: State<Chats>,
+    lock: State<crate::lock::Lock>,
+    chat_id: String,
+    text: String,
+    attachments: Vec<Attachment>,
+) -> Result<(), String> {
+    unlocked(&lock)?;
+    Chat::steer(&chats.get(&chat_id)?, text, attachments)
 }
 
 #[tauri::command(async)]

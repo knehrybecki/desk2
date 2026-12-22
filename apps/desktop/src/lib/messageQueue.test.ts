@@ -14,6 +14,7 @@ const mk = (storage = memory(), create: Partial<Parameters<ChatStore["create"]>[
     start: vi.fn(async (id, agent, _cwd, _model, _effort, perm) => void calls.push(`start ${id.replace(/-.*/, "")} ${agent} ${perm}`)),
     send: vi.fn(async (id, text) => void calls.push(`send ${id.replace(/-.*/, "")} ${id.startsWith("side-") ? "…" : text}`)),
     interrupt: vi.fn(async () => {}),
+    steer: vi.fn(async (id, text) => void calls.push(`steer ${id.replace(/-.*/, "")} ${text}`)),
     answer: vi.fn(async (id, rid, allow) => void calls.push(`answer ${id.replace(/-.*/, "")} ${rid} ${allow}`)),
     close: vi.fn(async (id) => void calls.push(`close ${id.replace(/-.*/, "")}`)),
   };
@@ -51,6 +52,35 @@ describe("MessageQueue", () => {
     await end();
     expect(calls.at(-1)).toBe("send c1 third");
     expect(q.list(id)).toEqual([]);
+  });
+
+  it("gives a 'during' message to the working agent at once and drops it when the turn ends", async () => {
+    const { s, q, id, calls, end } = mk();
+    await s.send(id, "first");
+    q.add(id, "also check the tests", []);
+    q.setMode(id, q.list(id)[0].id, "during");
+    await tick();
+    await tick();
+    expect(calls.at(-1)).toBe("steer c1 also check the tests");
+    expect(q.list(id)[0].state).toBe("sent");
+    await end();
+    expect(q.list(id)).toEqual([]);
+    expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
+  });
+
+  it("sends a 'during' message first when the agent cannot take it while working", async () => {
+    const { s, q, b, id, calls, end } = mk();
+    vi.mocked(b.steer!).mockRejectedValue(new Error("This agent takes messages only between turns"));
+    await s.send(id, "first");
+    q.add(id, "queued", []);
+    q.add(id, "urgent", []);
+    q.setMode(id, q.list(id)[1].id, "during");
+    await tick();
+    await tick();
+    expect(q.list(id)[1].state).toBeUndefined();
+    await end();
+    expect(calls.at(-1)).toBe("send c1 urgent");
+    expect(q.list(id).map((m) => m.text)).toEqual(["queued"]);
   });
 
   it("keeps a message for later until the owner sends it, also after a restart", async () => {

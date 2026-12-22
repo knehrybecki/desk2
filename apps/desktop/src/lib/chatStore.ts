@@ -67,6 +67,8 @@ export interface ChatBackend {
   resolveAuto?: (prompt: string, options: ChatRouteOptions) => Promise<RouteDecision>;
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
+  /** A message for the running turn; rejects when the agent cannot take it now. */
+  steer?(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
   answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
@@ -895,6 +897,26 @@ export class ChatStore {
   accepts(id: string): boolean {
     const t = this.threads.get(id);
     return !!t && !t.chat.busy && !t.chat.pending && !t.meta.mcpChanging && !this.suspended.has(id) && !this.configuring.has(id);
+  }
+
+  /**
+   * Gives a message to the agent while it works. A terminal takes it like a typed line,
+   * Claude reads it at its next step. False: this agent only reads between turns.
+   */
+  async steer(id: string, text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
+    const t = this.threads.get(id);
+    if (!t?.chat.busy || t.meta.mcpChanging || this.suspended.has(id)) return false;
+    if (t.meta.mirror && this.mirror) {
+      await this.send(id, text, attachments);
+      return true;
+    }
+    if (!this.backend.steer || !t.meta.started || t.meta.apiFallback || threadModel(t.meta).agent !== "claude") return false;
+    try {
+      await this.backend.steer(id, text, attachments);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
