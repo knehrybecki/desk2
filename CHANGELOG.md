@@ -3,7 +3,9 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.4] - 2026-12-22
+
+The first public version of the phone app. It also has everything listed for the phone in 2.0.3.
 
 ### Added
 - Phone: "Check for updates" in Settings. It opens Google Play or TestFlight, or downloads the newer file from GitHub.
