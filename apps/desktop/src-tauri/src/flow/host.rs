@@ -270,9 +270,11 @@ fn send(app: &AppHandle, pane: Option<ChatPane>, slug: &str, text: &str) -> Resu
     tmux.paste_text(&pane, text)
 }
 
-/// The end of what is on the screen, without the empty rows under it.
+/// The end of what is on the screen, without the empty rows under it and the
+/// lines an agent draws across the whole terminal.
 fn last_lines(screen: &str, count: usize) -> String {
-    let rows: Vec<&str> = screen.trim_end().lines().collect();
+    let drawn = |row: &str| !row.is_empty() && row.chars().all(|c| matches!(c, '─' | '━' | '═'));
+    let rows: Vec<&str> = screen.trim_end().lines().filter(|r| !drawn(r.trim())).collect();
     rows[rows.len().saturating_sub(count)..].join("\n")
 }
 
@@ -468,5 +470,8 @@ mod tests {
         assert_eq!(last_lines("a\nb\n\nc\n\n  \n", 2), "\nc");
         assert_eq!(last_lines("a\nb", 14), "a\nb");
         assert_eq!(last_lines("\n\n", 14), "");
+        // A line drawn across a wide terminal would fill the small one with itself.
+        assert_eq!(last_lines("gotowe\n────────\n❯ \n━━━━━━━━\nauto\n", 3), "gotowe\n❯ \nauto");
+        assert_eq!(last_lines("│ a │\n- - -", 3), "│ a │\n- - -");
     }
 }

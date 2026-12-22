@@ -25,7 +25,7 @@ export function FlowPanel({ def, run, role: id, git, now, onWrite, onOpen }: { d
   const tags = [
     git ? fill(tr("kopia kodu: {n}"), own?.copy ?? role.copy) : tr("pracuje w folderze projektu"),
     role.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki"),
-    ...(own && own.done > 0 ? [fill(tr("oddane sprawy: {n}"), own.done)] : []),
+    ...(own && own.done > 0 ? [fill(tr("oddane wyniki: {n}"), own.done)] : []),
   ];
   return (
     <section className="fl-panel surface" aria-label={tr("Wybrana sesja")}>

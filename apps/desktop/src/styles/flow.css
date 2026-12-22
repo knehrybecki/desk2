@@ -98,7 +98,8 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 /* Before the start this is what the owner agrees to: all of it. */
 .fl-panel-body[data-screen="false"] .fl-task{max-height:none}
 .fl-tags{gap:6px}
-.fl-terminal{max-height:140px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--radius-lg);background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+/* Turned upside down like the Bus: the newest lines stay in view. */
+.fl-terminal{display:flex;flex-direction:column-reverse;max-height:140px;margin:0;padding:10px 12px;overflow:auto;border-radius:var(--radius-lg);background:var(--terminal-bg);color:var(--terminal-fg);font-size:11px;line-height:19px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .fl-cases{flex:none;gap:10px;padding:16px 20px 20px}
 .fl-cases ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(168px,100%),1fr));gap:10px;margin:0;padding:0;list-style:none}
 .fl-cases li{display:flex;flex-direction:column;justify-content:space-between;gap:7px;min-width:0;padding:10px 12px;border-radius:var(--radius-xl);font-size:12px;line-height:16px}

@@ -229,7 +229,7 @@ describe("the Workflow screen", () => {
   it("does not say the same thing twice about a session", async () => {
     await show();
     await click(button("Sprawdza", area("Schemat workflow")));
-    expect(area("Wybrana sesja").textContent!.match(/oddane sprawy: 11/g)).toHaveLength(1);
+    expect(area("Wybrana sesja").textContent!.match(/oddane wyniki: 11/g)).toHaveLength(1);
   });
 
   it("shows why a workflow did not start", async () => {

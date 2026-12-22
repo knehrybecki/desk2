@@ -7,7 +7,7 @@ export type Tr = (text: string) => string;
 /** Size of a session's card on the diagram. */
 export const CARD = { w: 196, h: 96 };
 /** Space between two columns: with enough room, at least, and in a diagram too wide to be seen whole. */
-export const GAP = { screen: 150, least: 36, scroll: 112 };
+export const GAP = { screen: 150, least: 30, scroll: 112 };
 const ROW = 32;
 const EDGE = 8;
 /** Distance between two lines that run beside each other. */
@@ -350,7 +350,7 @@ export function doing(run: FlowRun, role: string, tr: Tr): string {
   if (job) return run.items.find((i) => i.id === job.item)?.title ?? fill(tr("Runda {n}"), job.round);
   const queued = isOver(run) ? 0 : run.jobs.filter((j) => j.role === role && j.state === "queued").length;
   if (queued > 0) return fill(tr("czekają sprawy: {n}"), queued);
-  return r && r.done > 0 ? fill(tr("oddane sprawy: {n}"), r.done) : tr("jeszcze nic nie dostała");
+  return r && r.done > 0 ? fill(tr("oddane wyniki: {n}"), r.done) : tr("jeszcze nic nie dostała");
 }
 
 /** `pracuje od 6 min`, or how the session stands when it does not work. */

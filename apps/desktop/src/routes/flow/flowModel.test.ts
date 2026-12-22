@@ -91,7 +91,8 @@ describe("layout", () => {
   });
 
   it("moves closer together to fit, and leaves room for the names once it has to scroll", () => {
-    const room = 680;
+    // What a card in a conversation has inside.
+    const room = 673;
     const three = layoutIn(flowDef(), room);
     expect(three.w).toBeLessThanOrEqual(room);
     expectNoOverlap(three);
