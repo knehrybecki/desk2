@@ -123,7 +123,9 @@ import type {
   CoffeeStatus,
   Conversation,
   GithubRepo,
+  HistorySession,
   Layout,
+  PastEvent,
   PreviewBounds,
   Project,
   RunTarget,
@@ -1144,6 +1146,11 @@ export const api = {
   },
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
+  /** Every conversation on this Mac, newest first. `count` also counts the messages (slow the first time). */
+  sessionHistory: async (count: boolean): Promise<HistorySession[]> =>
+    isTauriRuntime() ? invoke<HistorySession[]>("session_history", { count }) : (await import("./historyFixture")).fixtureHistory(FIX_ROOT, count),
+  sessionTranscript: async (agent: string, account: string, id: string): Promise<PastEvent[]> =>
+    isTauriRuntime() ? invoke<PastEvent[]>("session_transcript", { agent, account, id }) : (await import("./historyFixture")).fixtureTranscript(id),
   projectFiles: async (path: string): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("project_files", { path }) : ["README.md", "package.json", "src/main.tsx"],
   projectDir: async (path: string, rel: string): Promise<string[]> =>

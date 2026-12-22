@@ -1,9 +1,12 @@
-import type { ChatAgent, Layout, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, ChatAgent, Layout, SessionInfo } from "@desk2/protocol";
 import { CHAT_MODELS, type ChatModelOption } from "./chatCatalog";
-import type { ChatStore, ThreadMeta } from "./chatStore";
+import type { ChatStore, CreateOptions, ThreadMeta } from "./chatStore";
 import {agentLabel} from "./chatChoices";
 
 export type TileView = "chat" | "term";
+
+/** Chat of a Sesje tile. Not `tile:`: Rust `chat_start` takes that for the tile's terminal. */
+export const tileChatId = (slug: string) => `seschat:${slug}`;
 
 const BUILTIN_CHAT = ["claude", "codex", "gemini", "opencode"];
 
@@ -41,6 +44,25 @@ export function threadModel(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "a
     return { agent, name, author: name, short: name, vendor: "", id: meta.acpModel ?? "" };
   }
   return CHAT_MODELS[meta.modelIdx] ?? CHAT_MODELS[0];
+}
+
+/**
+ * What a tile's own chat starts with. It is never locked to one agent: the person can switch between every installed
+ * provider, Auto, Kierownik and Claude profile.
+ */
+export function tileChatOptions(
+  { slug, path, agent, account }: Pick<SessionInfo, "slug" | "path" | "agent" | "account">, layout: Pick<Layout, "permDefault"> | null, agents: AgentInfo[],
+): CreateOptions {
+  const program = agent === "antigravity" || agent === "agy" ? "gemini" : agent;
+  const installed = agents.filter((a) => a.installed && [...BUILTIN_CHAT, "antigravity"].includes(a.id));
+  return {
+    id: tileChatId(slug), tile: slug, mirror: false, cwd: path, projectPath: path,
+    projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+    modelIdx: Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === program)),
+    perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+    account: account || undefined,
+    availableAgents: [...new Set(installed.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))],
+  };
 }
 
 export function openTileChat(store: ChatStore, session: SessionInfo) {

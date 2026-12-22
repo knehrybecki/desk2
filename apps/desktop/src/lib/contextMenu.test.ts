@@ -177,17 +177,20 @@ describe("context menu visibility", () => {
 
 describe("context menu actions", () => {
   it("sleep records live sessions and lists the slugs to stop", () => {
-    const next = applySleep(layout(), projectTarget(), [session("crm-claude-0"), session("other", "/p/shop")]);
+    const next = applySleep(layout(), projectTarget(), [{ ...session("crm-claude-0"), sessionId: "sess-1" }, session("other", "/p/shop")]);
     expect(next.kill).toEqual(["crm-claude-0"]);
-    expect(next.layout.slept).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null }]);
+    expect(next.layout.slept).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null, sessionId: "sess-1" }]);
     expect(next.layout.autostart).toEqual(["/p/crm"]);
+    // Only Claude and Codex can go on with a named conversation.
+    const gemini = applySleep(layout(), projectTarget(), [{ ...session("crm-gemini-0"), agent: "gemini", sessionId: "sess-2" }]);
+    expect(gemini.layout.slept![0].sessionId).toBeNull();
   });
 
   it("wake removes the slept record so the session can start again", () => {
     const slept = applySleep(layout(), sessionTarget(), [session("crm-claude-0")]).layout;
     const next = applyWake(slept, sessionTarget({ live: false, slept: true }));
     expect(next.slept).toEqual([]);
-    expect(next.wake).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null }]);
+    expect(next.wake).toEqual([{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0, account: null, sessionId: null }]);
   });
 
   it("marks a target unread and read again", () => {

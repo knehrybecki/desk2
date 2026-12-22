@@ -5,6 +5,7 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { sessionTileViews } from "@/lib/chatUi";
+import { forgetTileChat } from "@/lib/keptChats";
 import { type TileView } from "@/lib/tileChat";
 import { themeById } from "@/lib/themes";
 import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
@@ -28,6 +29,8 @@ export interface OpenOptions {
   input?: string;
   /** Project command for `agent === "run"` (validated by project::run_targets). */
   command?: string;
+  /** Conversation (agent session id) the terminal goes on with. */
+  resume?: string;
 }
 
 export interface AccountAsk {
@@ -397,12 +400,13 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
           agent,
           nextInstance,
           opts.command,
-          undefined,
+          opts.resume,
           false,
           account,
           "term", // Tile chat mirrors the terminal; the backend always starts a PTY.
           opts.model, opts.effort,
         );
+        forgetTileChat(slug);
         if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
         if (opts.input) await api.typeIntoSession(slug, opts.input);
         setHiddenSlugs((prev) => {
@@ -457,6 +461,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     if (lockedRef.current) return;
     const session = rawSessionsRef.current.find((s) => s.slug === slug);
     closedSessionsRef.current.delete(slug);
+    forgetTileChat(slug);
     setHiddenSlugs((prev) => {
       const next = new Set(prev);
       next.delete(slug);
@@ -533,6 +538,9 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (lockedRef.current) throw new Error("Desk jest zablokowany");
       const session = rawSessionsRef.current.find((s) => s.slug === slug);
       await api.killSession(slug);
+      // A session put to sleep gets its chat back when it wakes up.
+      const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
+      if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
       if (session) await persistLayout((layout) => {
         const patch = rememberTile(layout, session, false);
         return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };

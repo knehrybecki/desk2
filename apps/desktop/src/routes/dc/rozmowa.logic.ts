@@ -5,7 +5,7 @@ import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
-import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/looseChats";
+import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/keptChats";
 
 export type RzConversation = LooseRow & { time: string };
 export interface RzSaved { id: string; name: string; description: string }

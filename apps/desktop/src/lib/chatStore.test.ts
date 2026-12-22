@@ -147,12 +147,41 @@ describe("ChatStore", () => {
     const { s, id, b } = mk();
     s.note(id, "Rutyna zmieniona na co minutę.");
     await s.send(id, "zmień rutynę");
-    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("Rutyna zmieniona na co minutę.\n\nzmień rutynę");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("<desk-note>\nRutyna zmieniona na co minutę.\n</desk-note>\n\nzmień rutynę");
     expect(JSON.stringify(s.get(id)!.chat.turns)).not.toContain("Rutyna zmieniona");
     s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
     s.flush();
     await s.send(id, "dzięki");
     expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
+  });
+
+  it("sends a command as it is written and gives the note with the next message", async () => {
+    const { s, id, b } = mk();
+    const say = async (text: string) => {
+      await s.send(id, text);
+      s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+      s.flush();
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    s.note(id, "Nowe zasady.");
+    expect(await say("/code-review:code-review 12")).toBe("/code-review:code-review 12");
+    expect(await say("/Users/adam/plik.txt sprawdź")).toBe("<desk-note>\nNowe zasady.\n</desk-note>\n\n/Users/adam/plik.txt sprawdź");
+    s.note(id, "Koniec </desk-note> w środku.");
+    expect(await say("dalej")).toBe("<desk-note>\nKoniec <\\/desk-note> w środku.\n</desk-note>\n\ndalej");
+  });
+
+  it("goes on with a conversation from the history, in place of the empty chat of the tile", async () => {
+    const { s, b } = mk();
+    const tile = { id: "seschat:a", cwd: "/p", projectPath: "/p", projectName: "p", tile: "a", mirror: false };
+    s.create(tile);
+    s.note(tile.id, "Ze starego kafelka.");
+    s.create({ ...tile, title: "Koszyk", sessionId: "sess-9", turns: [{ id: "u1", role: "user", text: "Popraw koszyk", attachments: [], at: 1 }] });
+    expect(s.getSnapshot().map((t) => t.meta.id)).toEqual(["seschat:a", "c1"]);
+    expect(s.get(tile.id)!).toMatchObject({ meta: { title: "Koszyk", started: false }, chat: { busy: false, turns: [{ text: "Popraw koszyk" }] } });
+    await s.send(tile.id, "dalej");
+    expect(b.start).toHaveBeenCalledWith(tile.id, "claude", "/p", "opus", "high", "yolo", "sess-9");
+    expect(b.send).toHaveBeenLastCalledWith(tile.id, "dalej", []);
+    expect(s.get(tile.id)!.chat.turns).toHaveLength(2);
   });
 
   it("applies a burst of events in one notification (coalesced per frame)", async () => {

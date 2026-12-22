@@ -1,15 +1,18 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { api } from "@/lib/api";
+import { sessionTileViews } from "@/lib/chatUi";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
-import { isLoose, looseRows, TRANSCRIPT_ROW } from "@/lib/looseChats";
+import { isLoose, looseRows, SHOW_LOOSE, takeLoose, TRANSCRIPT_ROW } from "@/lib/keptChats";
+import { threadModel } from "@/lib/tileChat";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
+import { useResumeSession } from "@/state/resume";
 import { useToast } from "@/components/ui/toast";
 import { ChatPane } from "@/components/chat/ChatPane";
 import { Component, type RzConversation, type RzSaved } from "./dc/rozmowa.logic";
@@ -29,15 +32,16 @@ export function ConversationsView() {
   const tr = useTr();
   const toast = useToast();
   const navigate = useNavigate();
-  const qc = useQueryClient();
-  const { store, threads: all, loose } = useChats();
-  const { sessions, layout, updateLayout, home } = useDesk();
+  const resume = useResumeSession();
+  const { store, threads: all, kept } = useChats();
+  const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
   const [activeId, setActiveId] = useState("");
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [handoff, setHandoff] = useState<{ projectName: string; slug: string } | null>(null);
   const threads = useMemo(() => all.filter(isLoose), [all]);
-  const records = useSyncExternalStore(loose.subscribe, loose.list);
+  const records = useSyncExternalStore(kept.subscribe, kept.loose);
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
+  const { data: history } = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
 
   useEffect(() => {
     if (!threads.some((t) => t.meta.id === activeId)) setActiveId(threads[0]?.meta.id ?? "");
@@ -49,6 +53,16 @@ export function ConversationsView() {
     if (newest && newest !== seenNewest.current) setActiveId(newest);
     seenNewest.current = newest;
   }, [newest]);
+  // One chosen elsewhere, in the history of sessions.
+  useEffect(() => {
+    const show = () => {
+      const id = takeLoose();
+      if (id) setActiveId(id);
+    };
+    show();
+    window.addEventListener(SHOW_LOOSE, show);
+    return () => window.removeEventListener(SHOW_LOOSE, show);
+  }, []);
 
   // Saved names are kept per folder. Rozmowy shows those of its own folder and of the conversations it holds.
   const savedNames = useMemo(() => {
@@ -59,12 +73,8 @@ export function ConversationsView() {
     }
     return out;
   }, [layout?.saved, cleanDir, threads, records]);
-  const savedIds = useMemo(() => [...savedNames.keys()], [savedNames]);
-  const { data: transcripts = [] } = useQuery({
-    queryKey: ["recent-conv", cleanDir, savedIds],
-    queryFn: () => api.recentConversations(cleanDir, savedIds),
-    enabled: !!cleanDir,
-  });
+  // Those held in a terminal or by an earlier version of Desk.
+  const transcripts = useMemo(() => (history ?? []).filter((s) => s.path === cleanDir), [history, cleanDir]);
 
   const active = threads.find((t) => t.meta.id === activeId);
   const go = (s: Screen) => void navigate({ to: SCREEN_ROUTE[s] });
@@ -88,10 +98,21 @@ export function ConversationsView() {
     }).then((fn) => { off = fn; });
     return () => off?.();
   }, []);
-  const resumeInTile = async (path: string, id: string) => {
-    const same = sessions.filter((s) => s.path === path && s.agent === "claude").map((s) => s.instance);
-    await api.openSession(path, "claude", same.length ? Math.max(...same) + 1 : 1, undefined, id);
-    await qc.invalidateQueries({ queryKey: ["sessions"] });
+  const sessionId = active?.chat.sessionId ?? null;
+  const agent = active ? threadModel(active.meta).agent : "claude";
+  const project = active?.meta.projectPath;
+  const canResume = !!sessionId && !!project && !active.meta.temporary && !active.chat.busy && (agent === "claude" || agent === "codex");
+  const resumeInTile = async () => {
+    if (!canResume) return;
+    const { id, account = accounts.find((a) => a.agent === agent && a.isDefault)?.id } = active.meta;
+    // Only one process can hold the conversation: the chat lets go of it first.
+    await store.close(id);
+    const slug = await openProjectSession(project, agent, { view: "term", account, resume: sessionId }).catch((e) => toast(String(e)));
+    if (!slug) {
+      if (kept.open(id)) setActiveId(id);
+      return;
+    }
+    sessionTileViews.set(slug, "term");
     toast(tr("Wznawiam rozmowę w nowym kafelku"));
     go("sesje");
   };
@@ -104,23 +125,19 @@ export function ConversationsView() {
     void updateLayout({ saved });
   };
 
-  const rows = useMemo(
-    () => looseRows(threads, records, transcripts.map((c) => ({ id: c.id, title: c.title ?? c.prompt, at: c.modifiedMs }))),
-    [threads, records, transcripts],
-  );
+  const rows = useMemo(() => looseRows(threads, records, transcripts), [threads, records, transcripts]);
   const rz = useMemo(() => {
     const list: RzConversation[] = rows.map((r) => ({ ...r, time: stamp(r.at) }));
     const saved: RzSaved[] = [...savedNames].map(([id, { name }]) => ({ id, name, description: rows.find((r) => r.sessionId === id)?.title ?? name }));
     return { rows: list, saved };
   }, [rows, savedNames]);
 
-  /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat (`--resume`). */
+  /** The conversation from the list, in its tab. One known only from its transcript goes on in a new chat. */
   const open = (id: string) => {
-    if (loose.open(id)) return setActiveId(id);
-    const sessionId = id.slice(TRANSCRIPT_ROW.length);
-    const title = rows.find((r) => r.id === id)?.title ?? savedNames.get(sessionId)?.name;
-    setActiveId(store.create({ cwd: cleanDir, projectPath: null, projectName: "", sessionId, title, perm: defaultPerm }));
-    toast(tr("Wznawiam rozmowę"));
+    if (kept.open(id)) return setActiveId(id);
+    const session = transcripts.find((s) => TRANSCRIPT_ROW + s.id === id);
+    if (!session) return toast(tr("Nie ma już zapisu tej rozmowy."));
+    void resume(session, "chat").catch((e) => toast(String(e)));
   };
   const save = (sessionId: string | null | undefined, name: string) => {
     if (!sessionId) return toast(tr("Rozmowę można zapisać po pierwszej odpowiedzi agenta."));
@@ -133,7 +150,6 @@ export function ConversationsView() {
     toast(tr("Usunięto z zapisanych"));
   };
 
-  const sessionId = active?.chat.sessionId ?? null;
   const pinned = !!sessionId && savedNames.has(sessionId);
   const actions = {
     newChat,
@@ -160,7 +176,7 @@ export function ConversationsView() {
     },
     open,
     remove: (id: string) => {
-      const undo = loose.remove(id);
+      const undo = kept.remove(id);
       toast(tr("Usunięto rozmowę"), tr("Cofnij"), undo);
     },
     save: (id: string) => {
@@ -175,10 +191,8 @@ export function ConversationsView() {
     removeSaved: unsave,
     pinActive: () => (pinned ? unsave(sessionId) : save(active?.meta.temporary ? null : sessionId, active?.meta.title ?? "")),
     isPinned: pinned,
-    canResume: !!sessionId && !!active?.meta.projectPath,
-    resumeInTile: () => {
-      if (sessionId && active?.meta.projectPath) void resumeInTile(active.meta.projectPath, sessionId);
-    },
+    canResume,
+    resumeInTile: () => void resumeInTile(),
   };
 
   // The shared chat pane renders into the `.chat-host` the template leaves for it.

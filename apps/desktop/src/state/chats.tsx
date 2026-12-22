@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
-import { LooseChats } from "@/lib/looseChats";
+import { KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
@@ -16,8 +16,8 @@ interface ChatsValue {
   threads: Thread[];
   /** Messages the owner wrote while an agent was working. */
   queue: MessageQueue;
-  /** Conversations of Rozmowy, kept across a restart. */
-  loose: LooseChats;
+  /** Conversations of Rozmowy and of the tiles, kept across a restart. */
+  kept: KeptChats;
 }
 
 const agentChats: ChatBackend = {
@@ -58,12 +58,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [],
   );
   const queue = useMemo(() => new MessageQueue(store, agentChats, storage()), [store]);
-  const loose = useMemo(() => new LooseChats(store, storage()), [store]);
+  const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [loose.connect(), queue.connect()];
+    const stop = [kept.connect(), queue.connect()];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -71,7 +71,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
       stop.forEach((fn) => fn());
     };
-  }, [store, queue, loose]);
+  }, [store, queue, kept]);
   const { sessions, hiddenSessions } = useDesk();
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -104,7 +104,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc]);
-  const value = useMemo(() => ({ store, threads, queue, loose }), [store, threads, queue, loose]);
+  const value = useMemo(() => ({ store, threads, queue, kept }), [store, threads, queue, kept]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }
 

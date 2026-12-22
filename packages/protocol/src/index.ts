@@ -30,6 +30,8 @@ export interface SleptSession {
   agent: string;
   instance: number;
   account?: string | null;
+  /** Conversation of its terminal, to go on with when it wakes up. */
+  sessionId?: string | null;
 }
 
 export interface ProjectGroup {
@@ -224,6 +226,24 @@ export interface Conversation {
   modifiedMs: number;
 }
 
+/** One conversation of the session history: every folder, every account, Claude and Codex. */
+export interface HistorySession {
+  id: string;
+  agent: "claude" | "codex";
+  account: string;
+  path: string;
+  title: string;
+  /** The last message; `mine` = written by the person. */
+  last: { mine: boolean; text: string } | null;
+  model: string | null;
+  branch: string | null;
+  /** null: not counted yet. */
+  messages: number | null;
+  modifiedMs: number;
+  /** Terminal tile the conversation runs in now. */
+  tile: string | null;
+}
+
 export interface Bootstrap {
   layout: Layout;
   sessions: SessionInfo[];
@@ -309,7 +329,10 @@ export type ChatPermission = "yolo" | "ask" | "read";
 export type ClaudeQuotaStatus = "credits_required" | "wait_ended" | "cli_resumed" | "reset_awaiting_user";
 
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
-export type ChatEvent = { chatId: string } & (
+export type ChatEvent = { chatId: string } & ChatEventBody;
+/** An event of a kept conversation; `at` in ms. */
+export type PastEvent = { at: number } & ChatEventBody;
+export type ChatEventBody =
   | { type: "turn_start" }
   /** Tile chat (mirror): a message the owner wrote in the terminal. */
   | { type: "user_message"; text: string }
@@ -338,8 +361,7 @@ export type ChatEvent = { chatId: string } & (
   | { type: "models"; models: { id: string; name: string }[]; current: string | null }
   | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
-  | { type: "persistent"; status: PersistentStatus }
-);
+  | { type: "persistent"; status: PersistentStatus };
 
 // ── Desk 2.0: Auto-Import from Claude (MCP Servers & Skills) ────────────────
 

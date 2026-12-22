@@ -1,11 +1,15 @@
+import type { HistorySession } from "@desk2/protocol";
 import { chatReducer, emptyChat, type Block, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
+import { tileChatId } from "./tileChat";
 
-/** A conversation held in Rozmowy, as listed: open in a tab or not. */
-export interface LooseRecord {
+/** A conversation Desk keeps, on the screen or not. */
+export interface KeptRecord {
   id: string;
   title: string;
   projectName: string;
+  /** Slug of its Sesje tile; null: a conversation of Rozmowy. */
+  tile: string | null;
   sessionId: string | null;
   /** Last message, Unix ms. */
   at: number;
@@ -13,7 +17,7 @@ export interface LooseRecord {
 
 const META_KEYS = [
   "title", "modelIdx", "effort", "perm", "cwd", "projectPath", "projectName", "createdAt", "acpModel", "selectedModel",
-  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp",
+  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent",
 ] as const satisfies readonly (keyof ThreadMeta)[];
 
 interface Stored {
@@ -23,7 +27,7 @@ interface Stored {
   turns: Turn[];
 }
 
-type LooseStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+type KeptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
 const PREFIX = "desk2.loose.";
 const OPEN_KEY = "desk2.loose-open";
@@ -32,6 +36,8 @@ const MAX_OUTPUT = 4_000;
 
 /** Rozmowy holds every chat that is neither a Sesje tile nor a bot's own chat. */
 export const isLoose = (t: Thread) => !t.meta.tile && !t.meta.id.startsWith("bot:");
+/** A tile's own chat, not a view of its terminal. */
+const isTileChat = ({ meta }: Thread) => !!meta.tile && !meta.mirror && meta.id === tileChatId(meta.tile);
 
 const lastAt = (turns: Turn[], fallback: number) => turns.at(-1)?.at ?? fallback;
 
@@ -43,20 +49,39 @@ const slim = (blocks: Block[]): Block[] =>
     return b;
   });
 
+let wanted: string | null = null;
+/** Rozmowy shows this conversation: now, or as soon as the person is there. */
+export function showLoose(id: string) {
+  wanted = id;
+  window.dispatchEvent(new Event(SHOW_LOOSE));
+}
+export const SHOW_LOOSE = "desk2:show-loose";
+export function takeLoose(): string | null {
+  const id = wanted;
+  wanted = null;
+  return id;
+}
+
+/** A new session has the slug of an earlier one, or the tile was closed: its chat starts empty. */
+export function forgetTileChat(slug: string) {
+  try { localStorage.removeItem(PREFIX + tileChatId(slug)); } catch { /* no storage: nothing is kept */ }
+}
+
 /**
- * Keeps the conversations of Rozmowy across a restart or a page reload: the last turns, the settings and the agent
- * session, so the next message continues the same conversation. Temporary conversations are never written.
+ * Keeps the conversations of Rozmowy and of the chats in Sesje tiles across a restart or a page reload: the last turns,
+ * the settings and the agent session, so the next message continues the same conversation. Temporary conversations are
+ * never written.
  */
-export class LooseChats {
-  private records = new Map<string, LooseRecord>();
+export class KeptChats {
+  private records = new Map<string, KeptRecord>();
   private written = new Map<string, { meta: ThreadMeta; length: number; busy: boolean; sessionId: string | null }>();
   private listeners = new Set<() => void>();
-  private snap: LooseRecord[] = [];
+  private snap: KeptRecord[] = [];
   private restored = false;
 
-  constructor(private store: ChatStore, private storage: LooseStorage | null) {}
+  constructor(private store: ChatStore, private storage: KeptStorage | null) {}
 
-  /** Restores the open tabs and starts following the store. Returns the way to stop. */
+  /** Restores the open tabs of Rozmowy and starts following the store. Returns the way to stop. */
   connect(): () => void {
     if (!this.restored) {
       this.restored = true;
@@ -71,27 +96,28 @@ export class LooseChats {
     this.listeners.add(l);
     return () => void this.listeners.delete(l);
   };
-  /** Every kept conversation, newest first. */
-  list = (): LooseRecord[] => this.snap;
+  /** The conversations of Rozmowy, newest first. */
+  loose = (): KeptRecord[] => this.snap;
 
-  /** Puts a kept conversation back into a tab. False when it is not kept here. */
+  /** The conversation that continues this agent session, in Rozmowy or in a tile. */
+  find(sessionId: string): KeptRecord | undefined {
+    return [...this.records.values()].find((r) => r.sessionId === sessionId && this.read(r.id));
+  }
+
+  /** Puts a kept conversation back on the screen. False when it is not kept here. */
   open(id: string): boolean {
     if (this.store.get(id)) return true;
     const stored = this.read(id);
-    if (!stored) return false;
-    const last = stored.turns.at(-1);
-    const chat = { ...emptyChat(), turns: stored.turns, usage: stored.usage };
-    this.store.seed(
-      { ...stored.meta, id, started: false, tile: null, mirror: false },
-      {
-        // The app ended while the agent was answering: that answer will not go on.
-        ...(last?.role === "agent" && last.running
-          ? chatReducer(chat, { type: "event", event: { chatId: id, type: "turn_end", sessionId: null, interrupted: true }, at: last.at })
-          : chat),
-        sessionId: stored.sessionId,
-      },
-    );
-    return true;
+    if (stored) this.seed(id, stored);
+    return !!stored;
+  }
+
+  /** The chat of a tile that opens again and may get another slug: call the result with that slug. */
+  carry(slug: string): (to: string) => void {
+    const stored = this.read(tileChatId(slug));
+    return (to) => {
+      if (stored) this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to } });
+    };
   }
 
   /** Takes a conversation off the list. Returns the way back. */
@@ -109,8 +135,23 @@ export class LooseChats {
     };
   }
 
+  private seed(id: string, { meta, turns, usage, sessionId }: Stored) {
+    const last = turns.at(-1);
+    const chat = { ...emptyChat(), turns, usage };
+    this.store.seed(
+      { ...meta, id, started: false, tile: meta.tile ?? null, mirror: false },
+      {
+        // The app ended while the agent was answering: that answer will not go on.
+        ...(last?.role === "agent" && last.running
+          ? chatReducer(chat, { type: "event", event: { chatId: id, type: "turn_end", sessionId: null, interrupted: true }, at: last.at })
+          : chat),
+        sessionId,
+      },
+    );
+  }
+
   private onStore = () => {
-    const threads = this.store.getSnapshot().filter((t) => isLoose(t) && !t.meta.temporary);
+    const threads = this.store.getSnapshot().filter((t) => (isLoose(t) || isTileChat(t)) && !t.meta.temporary);
     let changed = false;
     for (const t of threads) {
       if (!t.chat.turns.length) continue;
@@ -121,7 +162,7 @@ export class LooseChats {
       this.write(t);
       changed = true;
     }
-    const open = JSON.stringify(threads.map((t) => t.meta.id));
+    const open = JSON.stringify(threads.filter(isLoose).map((t) => t.meta.id));
     if (open !== (this.storage?.getItem(OPEN_KEY) ?? "[]")) this.set(OPEN_KEY, open);
     if (changed) this.publish();
   };
@@ -182,17 +223,14 @@ export class LooseChats {
   }
 
   private publish() {
-    this.snap = [...this.records.values()].sort((a, b) => b.at - a.at);
+    this.snap = [...this.records.values()].filter((r) => !r.tile).sort((a, b) => b.at - a.at);
     this.listeners.forEach((l) => l());
   }
 }
 
-function record(id: string, s: Stored): LooseRecord {
-  return { id, title: s.meta.title, projectName: s.meta.projectName, sessionId: s.sessionId, at: lastAt(s.turns, s.meta.createdAt) };
+function record(id: string, { meta, turns, sessionId }: Stored): KeptRecord {
+  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt) };
 }
-
-/** A conversation started in a terminal in the folder of loose conversations. */
-export interface LooseTranscript { id: string; title: string; at: number }
 
 export interface LooseRow {
   /** Chat id, or `session:<id>` for a conversation known only from its transcript. */
@@ -207,8 +245,8 @@ export interface LooseRow {
 
 export const TRANSCRIPT_ROW = "session:";
 
-/** One list of Rozmowy: open tabs, conversations kept by Desk and those from the terminal, each once, newest first. */
-export function looseRows(threads: Thread[], records: LooseRecord[], transcripts: LooseTranscript[]): LooseRow[] {
+/** One list of Rozmowy: open tabs, conversations kept by Desk and those from the transcripts, each once, newest first. */
+export function looseRows(threads: Thread[], records: KeptRecord[], transcripts: Pick<HistorySession, "id" | "title" | "modifiedMs">[]): LooseRow[] {
   const rows: LooseRow[] = threads.map(({ meta, chat }) => ({
     id: meta.id, title: meta.title, projectName: meta.projectName, sessionId: chat.sessionId,
     at: lastAt(chat.turns, meta.createdAt), open: true, temporary: !!meta.temporary,
@@ -217,7 +255,7 @@ export function looseRows(threads: Thread[], records: LooseRecord[], transcripts
   for (const r of records) if (!ids.has(r.id)) rows.push({ ...r, open: false, temporary: false });
   const sessions = new Set(rows.map((r) => r.sessionId));
   for (const t of transcripts) {
-    if (!sessions.has(t.id)) rows.push({ id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.at, open: false, temporary: false });
+    if (!sessions.has(t.id)) rows.push({ id: TRANSCRIPT_ROW + t.id, title: t.title, projectName: "", sessionId: t.id, at: t.modifiedMs, open: false, temporary: false });
   }
   return rows.sort((a, b) => b.at - a.at);
 }

@@ -1,5 +1,5 @@
 import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
-import { chatReducer, emptyChat, type ChatAction, type ChatState } from "./chatModel";
+import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
@@ -138,6 +138,9 @@ export interface CreateOptions {
   tileAgent?: string;
   /** Agent session to continue with the first message (a recent or saved conversation). */
   sessionId?: string;
+  /** Its messages so far and how full its context was. */
+  turns?: Turn[];
+  usage?: ChatUsage | null;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
   managerMode?: boolean;
@@ -148,6 +151,13 @@ export interface CreateOptions {
   mirror?: boolean;
   temporary?: boolean;
 }
+
+/** `/name` or `/plugin:name` at the start, not a path. */
+const COMMAND = /^\/[\w:.-]+(\s|$)/;
+
+/** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
+const withNotes = (notes: string[], text: string) =>
+  notes.length ? `<desk-note>\n${notes.join("\n\n").replaceAll("</desk-note>", "<\\/desk-note>")}\n</desk-note>\n\n${text}` : text;
 
 /** `chat_start` arguments of a chat with these settings. */
 export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, resume: string | null): Parameters<ChatBackend["start"]> {
@@ -516,8 +526,10 @@ export class ChatStore {
       temporary: !!o.temporary,
     };
     this.gen.set(id, ++this.nextGen);
-    this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null } });
-    this.order = [id, ...this.order];
+    // A tile opened again has the id of the last one there.
+    for (const kept of [this.memoryInjected, this.forkContext, this.notes]) kept.delete(id);
+    this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null, turns: o.turns ?? [], usage: o.usage ?? null } });
+    this.order = [id, ...this.order.filter((x) => x !== id)];
     this.publish();
     return id;
   }
@@ -852,36 +864,17 @@ export class ChatStore {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
+      // The CLI knows a command only at the start of a message: what Desk adds waits for the next one.
+      if (m.agent === "claude" && COMMAND.test(text)) {
+        await this.backend.send(id, text, attachments);
+        return;
+      }
       const context = this.forkContext.get(id);
       const note = this.notes.get(id);
-      const prefixes: string[] = [];
-      if (note) prefixes.push(note);
-      if (cur.meta.projectPath) {
-        const explicitNote = parseExplicitMemoryNote(text);
-        if (explicitNote) addProjectMemoryItem(cur.meta.projectPath, explicitNote, "auto");
-        if (!this.memoryInjected.has(id)) {
-          const memPrompt = formatMemoryPrompt(cur.meta.projectPath);
-          if (memPrompt) prefixes.push(memPrompt);
-          this.memoryInjected.add(id);
-        }
-      }
-      if (cur.meta.managerMode) {
-        const peers = (cur.meta.availableAgents ?? []).filter(Boolean);
-        const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
-        prefixes.push(
-          `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
-        );
-      }
-      if (cur.meta.ultracode) {
-        prefixes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");
-      } else if (cur.meta.fastMode) {
-        prefixes.push("[Tryb Fast: odpowiadaj możliwie zwięźle i szybko, bez zbędnych wstępów.]");
-      }
-      if (context) {
-        prefixes.push("Context of the forked conversation:\n" + context);
-      }
-      const wireText = prefixes.length ? `${prefixes.join("\n\n")}\n\n${context ? "New user message:\n" : ""}${text}` : text;
-      await this.backend.send(id, wireText, attachments);
+      const notes = this.deskNotes(id, cur.meta, text);
+      if (note) notes.unshift(note);
+      if (context) notes.push("Context of the forked conversation:\n" + context);
+      await this.backend.send(id, withNotes(notes, text), attachments);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
       if (this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
@@ -917,6 +910,33 @@ export class ChatStore {
         pending.resolve();
       }
     }
+  }
+
+  /** The project's memory (once in a conversation) and the modes that are on. */
+  private deskNotes(id: string, meta: ThreadMeta, text: string): string[] {
+    const notes: string[] = [];
+    if (meta.projectPath) {
+      const explicitNote = parseExplicitMemoryNote(text);
+      if (explicitNote) addProjectMemoryItem(meta.projectPath, explicitNote, "auto");
+      if (!this.memoryInjected.has(id)) {
+        const memPrompt = formatMemoryPrompt(meta.projectPath);
+        if (memPrompt) notes.push(memPrompt);
+        this.memoryInjected.add(id);
+      }
+    }
+    if (meta.managerMode) {
+      const peers = (meta.availableAgents ?? []).filter(Boolean);
+      const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
+      notes.push(
+        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
+      );
+    }
+    if (meta.ultracode) {
+      notes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");
+    } else if (meta.fastMode) {
+      notes.push("[Tryb Fast: odpowiadaj możliwie zwięźle i szybko, bez zbędnych wstępów.]");
+    }
+    return notes;
   }
 
   async interrupt(id: string): Promise<void> {
