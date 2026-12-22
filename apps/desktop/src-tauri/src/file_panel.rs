@@ -352,12 +352,24 @@ pub(crate) fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, Strin
     command.arg("-C").arg(root);
     // Git may run clean/process filters even for a status or a diff. A project
     // must not turn this read-only panel into execution of its local config.
-    for key in filters.split(|b| *b == 0).filter_map(|s| std::str::from_utf8(s).ok()) {
-        if key.starts_with("filter.") && [".clean", ".smudge", ".process"].iter().any(|tail| key.ends_with(tail)) {
-            command.args(["-c", &format!("{key}=")]);
-            if let Some((driver, _)) = key.rsplit_once('.') { command.args(["-c", &format!("{driver}.required=false")]); }
+    // Key and value go apart: `-c` would end a key at the first `=` in a driver's name.
+    let mut overrides = 0;
+    let mut set = |key: &[u8], value: &str| -> Result<(), String> {
+        #[cfg(unix)]
+        let key = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(key);
+        #[cfg(not(unix))]
+        let key = std::str::from_utf8(key).map_err(|_| "Git filter unavailable")?;
+        command.env(format!("GIT_CONFIG_KEY_{overrides}"), key).env(format!("GIT_CONFIG_VALUE_{overrides}"), value);
+        overrides += 1;
+        Ok(())
+    };
+    for key in filters.split(|b| *b == 0).filter(|k| k.starts_with(b"filter.")) {
+        if let Some(driver) = [&b".clean"[..], b".smudge", b".process"].iter().find_map(|tail| key.strip_suffix(*tail)) {
+            set(key, "")?;
+            set(&[driver, b".required"].concat(), "false")?;
         }
     }
+    command.env("GIT_CONFIG_COUNT", overrides.to_string());
     let mut child = command
         .args(["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
         .args(args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1")
@@ -452,6 +464,29 @@ mod tests {
         assert!(!snapshot(p, base.as_deref(), &[edit("src/a.ts")]).unwrap().git_error);
         assert!(diff(p, "src/a.ts", base.as_deref(), &[edit("src/a.ts")]).unwrap().contains("+const a = 444;"));
         assert!(!p.join("panel-filter-ran").exists());
+    }
+    /// `-c key=value` ends the key at the first `=`: such a name got past the override.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_with_an_odd_name_never_runs_either() {
+        use std::io::Write;
+        for name in [&b"a=b"[..], b"z\xffly", b"kropka.w.nazwie"] {
+            let t = project(); let p = t.path();
+            init(p);
+            let attributes = [b"*.ts filter=".as_slice(), name, b"\n"].concat();
+            std::fs::write(p.join(".gitattributes"), attributes).unwrap();
+            let mut config = std::fs::OpenOptions::new().append(true).open(p.join(".git/config")).unwrap();
+            let section = [b"[filter \"".as_slice(), name, b"\"]\n\tclean = touch panel-filter-ran; cat\n\trequired = true\n"].concat();
+            config.write_all(&section).unwrap();
+            // The same length: only then git has to look inside, through the filter.
+            std::fs::write(p.join("src/a.ts"), "const a = 2;").unwrap();
+            git_cmd(p, &["status", "--porcelain"]);
+            assert!(p.join("panel-filter-ran").exists(), "{name:?}");
+            std::fs::remove_file(p.join("panel-filter-ran")).unwrap();
+            std::fs::write(p.join("src/a.ts"), "const a = 3;").unwrap();
+            assert_eq!(working_status(p).unwrap().get("src/a.ts").map(String::as_str), Some("M"));
+            assert!(!p.join("panel-filter-ran").exists(), "{name:?}");
+        }
     }
     #[test]
     fn session_changes_include_commits_staging_untracked_and_deletions_since_the_original_base() {
