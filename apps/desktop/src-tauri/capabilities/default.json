@@ -313,6 +313,7 @@
     "allow-review-list-prs",
     "allow-review-create-pr",
     "allow-review-pr-checks",
+    "allow-review-pr-diff",
     "allow-mcp-status",
     "allow-mcp-pending-approvals",
     "allow-mcp-answer-approval",

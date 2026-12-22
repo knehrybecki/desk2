@@ -85,6 +85,7 @@ function desk() {
     },
     openPermission: async (id) => void opened.push(id),
     openOptions: (tab) => void opened.push(tab),
+    remember: (ask) => session.updateOptions({ free: !ask }),
     speak: (text) => speech.speak(text),
     hush: () => speech.hush(),
     show: (view) => void views.push(JSON.parse(view)),
@@ -385,7 +386,7 @@ describe("the bar and what stands behind it", () => {
       await t.hear(word);
       return t;
     };
-    for (const yes of ["Tak.", "tak", "Kliknij!", "ok", "Zrób to"]) {
+    for (const yes of ["Tak.", "tak", "Kliknij!", "ok", "Zrób to", "tak, wpisuj, klikaj"]) {
       const t = await asked(yes);
       expect(t.done, yes).toEqual(["click Wyślij"]);
       // This one click, not every other one in the session.
@@ -397,17 +398,52 @@ describe("the bar and what stands behind it", () => {
       expect(t.bar(), no).toMatchObject({ mode: "done", ok: false });
     }
     // Somebody else talking in the room answers nothing.
-    for (const other of ["taksówka już czeka", "no wiesz, jutro", "wpisz"]) {
+    for (const other of ["taksówka już czeka", "no wiesz, jutro"]) {
       const t = await asked(other);
       expect(t.done, other).toEqual([]);
       expect(t.bar().mode, other).toBe("consent");
     }
     expect((await asked("stop")).bar()).toMatchObject({ mode: "done", text: "Zatrzymane" });
-    // Whoever writes the task gets no microphone with the question.
-    const typed = await opened(true);
-    typed.replies.push(click("Wyślij"));
-    await typed.order(say("wyślij to"));
-    expect(typed.bar()).toMatchObject({ mode: "consent", listening: false });
+    // Whoever writes the task can still say the answer, unless they want the microphone on demand.
+    for (const listens of [true, false]) {
+      const typed = desk();
+      typed.mac.listens = listens;
+      await typed.order(open);
+      typed.replies.push(click("Wyślij", { done: true }));
+      await typed.order(say("wyślij to"));
+      expect(typed.bar()).toMatchObject({ mode: "consent", listening: listens });
+      if (!listens) continue;
+      await typed.hear("tak");
+      expect(typed.done).toEqual(["click Wyślij"]);
+    }
+  });
+
+  it("waits longer for an answer to its question than for a task", async () => {
+    const t = await opened(true);
+    t.replies.push(click("Wyślij", { done: true }));
+    await t.hear("wyślij to");
+    await t.pass(60_000);
+    expect(t.bar()).toMatchObject({ mode: "consent", listening: true });
+    await t.hear("tak");
+    expect(t.done).toEqual(["click Wyślij"]);
+  });
+
+  it("told not to ask any more, with the button or out loud, it does not ask in any later task", async () => {
+    for (const aloud of [true, false]) {
+      const t = await opened(true);
+      t.replies.push(click("Dalej"), click("Wyślij", { done: true }));
+      await t.hear("wyślij to");
+      if (aloud) await t.hear("tak, i nie pytaj więcej");
+      else await t.order({ type: "answer", allow: true, always: true, frame: t.bar().frame });
+      expect(t.done).toEqual(["click Dalej", "click Wyślij"]);
+      t.session.stop();
+      await t.order({ type: "leave" });
+      await t.order(open);
+      expect(t.bar().options.ask).toBe(false);
+      t.replies.push(click("Zapisz", { done: true }));
+      await t.order(say("zapisz to"));
+      expect(t.done).toHaveLength(3);
+    }
   });
 
   it("a no with something to do instead goes to the agent", async () => {
@@ -667,7 +703,7 @@ describe("the bar and what stands behind it", () => {
     expect(idle.closed()).toBe(1);
   });
 
-  it("\"do not ask\" from its menu holds until the bar goes away", async () => {
+  it("\"do not ask\" from its menu holds until the person switches it back", async () => {
     const t = await opened();
     await t.order({ type: "options", ask: false });
     expect(t.bar().options.ask).toBe(false);
@@ -675,6 +711,11 @@ describe("the bar and what stands behind it", () => {
     await t.order({ type: "leave" });
     await t.order(open);
     await t.order(say("wyślij to"));
+    expect(t.done).toEqual(["click Wyślij"]);
+    await t.order({ type: "options", ask: true });
+    expect(t.bar().options.ask).toBe(true);
+    t.replies.push(click("Usuń", { done: true }));
+    await t.order(say("usuń to"));
     expect(t.bar().mode).toBe("consent");
   });
 

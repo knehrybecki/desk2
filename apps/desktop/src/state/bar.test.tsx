@@ -352,6 +352,27 @@ describe("the bar over the system", () => {
     expect(toast).toHaveBeenCalledWith("Pasek nie odpowiada");
   });
 
+  it("listens through the dictation saved in the settings, and out loud it can be told never to ask again", async () => {
+    world.layout = { ...world.layout, dictationProvider: "claude" };
+    await render();
+    await order({ type: "opened", voice: true });
+    expect(api.voiceStart).toHaveBeenLastCalledWith(expect.objectContaining({ owner: "live", provider: "claude" }));
+    chats.replies.push({ say: "", actions: [{ type: "click", x: 1, y: 1, why: "Zapisz" }], done: true });
+    await hear("zapisz to", 5);
+    expect(view().mode).toBe("consent");
+    await hear("tak, i nie pytaj więcej", 6);
+    expect(api.screenClick).toHaveBeenCalledTimes(1);
+    // Desk has started again.
+    await act(async () => root.unmount());
+    root = createRoot(document.createElement("div"));
+    await render();
+    await order({ type: "opened", voice: false });
+    expect(view().options.ask).toBe(false);
+    chats.replies.push({ say: "", actions: [{ type: "click", x: 1, y: 1, why: "Zapisz" }], done: true });
+    await order({ type: "say", text: "zapisz to" });
+    expect(api.screenClick).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves nothing behind that still takes orders or shows anything", async () => {
     await render();
     await order({ type: "opened", voice: false });

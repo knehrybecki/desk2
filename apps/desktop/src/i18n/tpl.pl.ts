@@ -761,7 +761,7 @@ export const tplPl = {
   "bar.pressNo": "Nie naciskaj",
   "bar.open": "Otwórz",
   "bar.openNo": "Nie otwieraj",
-  "bar.trust": "Nie pytaj w tej sesji",
+  "bar.trust": "Nie pytaj więcej",
   "bar.yours": "Teraz sterujesz Ty",
   "bar.resume": "Wznów",
   "bar.stopped": "Zatrzymane",

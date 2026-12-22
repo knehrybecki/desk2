@@ -351,6 +351,23 @@ describe("LiveSession", () => {
     t.session.stop();
   });
 
+  it("told not to ask at all it clicks, types and opens at once, also in the next session", async () => {
+    const t = setup([
+      reply([click()]), reply([{ type: "type", text: "10:00" }]), reply([{ type: "open", app: "Kalendarz" }], true), reply([click()], true),
+    ]);
+    await t.session.start({ ...opts, free: true });
+    t.session.say("dopisz godzinę");
+    await until(() => t.executed.length === 3);
+    t.session.stop();
+    await t.session.start(t.session.getState().options);
+    t.session.say("jeszcze raz");
+    await until(() => t.executed.length === 4);
+    // Asking again counts at once.
+    t.session.updateOptions({ free: false });
+    expect(t.session.getState().options).toMatchObject({ ask: true, free: false });
+    t.session.stop();
+  });
+
   it("in the preview it shows where it would click and touches nothing", async () => {
     const t = setup([reply([click(500, 250, "Wyślij")]), reply([{ type: "type", text: "tekst" }]), reply([], true)]);
     await t.session.start({ ...opts, ask: false, preview: true });

@@ -97,6 +97,9 @@ fn sessions(app: &AppHandle) -> Vec<Session> {
         })
         .collect()
 }
+const PHONE_BLOCKED: &str =
+    "Sparuj telefon i włącz przy nim „Terminal na telefonie” w „Zdalnie i telefon”.";
+
 fn ready(app: &AppHandle) -> bool {
     app.state::<crate::remote::RemoteState>()
         .devices()
@@ -143,7 +146,7 @@ pub struct IrohPhonePush<'a>(pub &'a AppHandle);
 impl PhonePush for IrohPhonePush<'_> {
     fn ring(&self, r: &Ring) -> Result<(), String> {
         if !ready(self.0) {
-            return Err("Najpierw sparuj telefon i włącz dostęp do swoich sesji.".into());
+            return Err(PHONE_BLOCKED.into());
         }
         self.0
             .state::<crate::remote::PendingCalls>()
@@ -213,7 +216,7 @@ pub fn agent_calls_test(app: AppHandle, slug: String) -> Result<(), String> {
     let calls = app.state::<Calls>();
     let mut e = calls.store.engine.lock().unwrap();
     if matches!(e.rules.destination, Destination::Phone | Destination::Both) && !ready(&app) {
-        return Err("Najpierw sparuj telefon i włącz dostęp do swoich sesji.".into());
+        return Err(PHONE_BLOCKED.into());
     }
     let ring = e
         .observe(&session, Event::Test, crate::remote::now(), minute())

@@ -14,7 +14,7 @@ import { displayCombo } from "@/lib/keys";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { onboardingApi } from "@/lib/onboardingApi";
 import { isMac } from "@/lib/platform";
-import { resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
+import { rememberAsking, resolveTtsEngineForAgent, useVoiceDefaults } from "@/lib/voiceDefaults";
 import { useDesk } from "./deskContext";
 import { useScreenLive } from "./live";
 import { usePrefs } from "./prefs";
@@ -70,6 +70,7 @@ export function SystemBar() {
         latest.current.live.start({ ask, takeover, draw, mic: false });
       },
       stop: () => latest.current.live.stop(true),
+      remember: rememberAsking,
       muted: () => latest.current.live.isMuted(),
       mute: (on) => latest.current.live.setMuted(on),
       front: async () => (await api.screenFront()).app,

@@ -3,6 +3,7 @@
 import type { Lang } from "@/i18n";
 import { barMarks, barView, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
 import type { LiveMic } from "./liveMic";
+import { plain, spokenAnswer } from "./spokenAnswer";
 import { IDLE_STATE, type LiveOutcome, type LiveSession, type LiveState } from "./liveSession";
 
 /** How long a task that is simply over stays on the screen. */
@@ -11,14 +12,11 @@ const DONE_MS = 3200;
 const DONE_LISTENING_MS = 12_000;
 /** A microphone nobody speaks to goes off. */
 const UNUSED_MIC_MS = 30_000;
+/** The same while a question waits: the person may be reading what is on the screen. */
+const UNANSWERED_MIC_MS = 120_000;
 const CHECK_MS = 1000;
 
-const YES = ["tak", "ok", "okej", "jasne", "dawaj", "potwierdzam", "zrób to"];
-const NO = ["nie", "nie rób tego", "odrzuć"];
 const STOP = ["stop", "anuluj", "przerwij", "zatrzymaj"];
-
-/** What was said, without the punctuation that dictation adds. */
-const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim();
 
 /** Desk works or the person has taken over: nobody talks to the bar then. */
 const busy = (s: LiveState) => s.phase === "paused" || (s.phase === "running" && s.status !== "listening" && !s.consent);
@@ -30,6 +28,8 @@ export interface BarHostDeps {
   /** Starts a session with the switches that the session has now. */
   start(): void;
   stop(): void;
+  /** Whether Desk asks before it clicks and types, from now on and in every later session. */
+  remember(ask: boolean): void;
   /** The microphone button of a session that somebody started outside of the bar. */
   muted(): boolean;
   mute(on: boolean): void;
@@ -151,12 +151,13 @@ export class BarHost {
         this.again?.();
         break;
       case "answer":
-        if (order.allow) session.allow(order.always, order.frame);
+        if (order.allow) this.allow(order.always, order.frame);
         else session.deny(order.frame);
         break;
       case "options": {
         const { type: _, ...patch } = order;
         session.updateOptions(patch);
+        if (patch.ask !== undefined) this.deps.remember(patch.ask);
         break;
       }
       case "permission":
@@ -245,14 +246,20 @@ export class BarHost {
     if (!consent) return this.say(text, true);
     // The person answers only what they see.
     if (this.view?.mode !== "consent") return;
-    // Only an exact answer counts: somebody else may be talking in the room.
-    if (YES.includes(words) || words === plain(this.view.yes)) session.allow(false, consent.frame);
-    else if (NO.includes(words) || words === plain(this.view.no)) session.deny(consent.frame);
-    else if (words.startsWith("nie ")) {
-      session.deny(consent.frame);
-      session.say(text);
-    }
+    const answer = spokenAnswer(text, this.view.text, this.view.yes, this.view.no);
+    if (answer === "yes" || answer === "always") this.allow(answer === "always", consent.frame);
+    else if (answer) session.deny(consent.frame);
+    if (answer === "instead") session.say(text);
   };
+
+  /** `always`: Desk does not ask any more, until the person switches it back. */
+  private allow(always: boolean, frame: string) {
+    const { session, remember } = this.deps;
+    // An answer to a question that is gone changes nothing.
+    if (session.getState().consent?.frame !== frame) return;
+    session.allow(always, frame);
+    if (always) remember(false);
+  }
 
   private micChanged = () => {
     this.micWorked ||= this.deps.mic.getState().on;
@@ -269,7 +276,7 @@ export class BarHost {
       this.fresh();
       this.again = null;
     } else if (now.consent && !before.consent) {
-      if (this.own && this.spoken && this.handsFree) this.listen(true);
+      if (this.own && this.handsFree) this.listen(true);
     } else if (now.outcome && now.outcome !== before.outcome) void this.finished(now.outcome.say);
     // Closed while Desk works, so that a late "tak" cannot answer the next question.
     else if (busy(now) && !this.foreign) this.deps.mic.close();
@@ -325,7 +332,7 @@ export class BarHost {
 
   /** The bar goes away, together with its own session. */
   private shut() {
-    const { session, mic } = this.deps;
+    const { mic } = this.deps;
     this.open = false;
     this.fresh();
     this.app = "";
@@ -336,8 +343,6 @@ export class BarHost {
       this.own = false;
       this.deps.stop();
     }
-    // "Do not ask" chosen before any task holds only as long as the bar.
-    if (!session.active) session.updateOptions({ ask: true });
     this.deps.close();
     this.show();
   }
@@ -351,7 +356,7 @@ export class BarHost {
     if (this.view?.mode === "permissions") this.timer = setTimeout(() => void this.check(), CHECK_MS);
     else if (this.view?.mode === "done") this.timer = setTimeout(() => this.shut(), on ? DONE_LISTENING_MS : DONE_MS);
     // Not closed at once: a dictation that shows no words on the way may be in the middle of a long sentence.
-    else if (on && !this.foreign) this.timer = setTimeout(() => mic.commit(), UNUSED_MIC_MS);
+    else if (on && !this.foreign) this.timer = setTimeout(() => mic.commit(), this.view?.mode === "consent" ? UNANSWERED_MIC_MS : UNUSED_MIC_MS);
   }
 
   private show() {

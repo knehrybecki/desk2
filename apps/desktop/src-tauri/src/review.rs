@@ -467,21 +467,40 @@ pub fn pr_checks(work_tree: &Path, pr: Option<u64>) -> Result<Vec<PrCheck>, GhEr
     args.push(PR_CHECKS_FIELDS.to_string());
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = gh_output(work_tree, &arg_refs, None)?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if out.status.success() {
-        return parse_pr_checks(&stdout);
+    read_pr_checks(
+        out.status.code(),
+        &String::from_utf8_lossy(&out.stdout),
+        &String::from_utf8_lossy(&out.stderr),
+    )
+}
+
+fn read_pr_checks(code: Option<i32>, stdout: &str, stderr: &str) -> Result<Vec<PrCheck>, GhError> {
+    if code == Some(0) {
+        return parse_pr_checks(stdout);
     }
-    let err = classify_gh_failure(&stderr);
+    // A repository without CI is not a failure, though `gh` exits 1 for it.
+    if stderr.trim_start().starts_with("no checks reported") {
+        return Ok(Vec::new());
+    }
+    let err = classify_gh_failure(stderr);
     if matches!(err, GhError::NotAuthenticated(_)) {
         return Err(err);
     }
     // `gh pr checks` exits 8 when checks are pending and 1 when checks fail,
     // while still writing the full JSON array to stdout.
-    if matches!(out.status.code(), Some(1 | 8)) && stdout.trim_start().starts_with('[') {
-        return parse_pr_checks(&stdout);
+    if matches!(code, Some(1 | 8)) && stdout.trim_start().starts_with('[') {
+        return parse_pr_checks(stdout);
     }
     Err(err)
+}
+
+/// Changes a pull request brings, read from GitHub without touching the working tree.
+pub fn pr_diff(work_tree: &Path, pr: u64) -> Result<Vec<DiffFile>, GhError> {
+    let out = gh_output(work_tree, &["pr", "diff", &pr.to_string(), "--color=never"], None)?;
+    if !out.status.success() {
+        return Err(classify_gh_failure(&String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(parse_diff(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// List GitHub Actions workflows defined in the repository via `gh workflow list`.
@@ -1910,6 +1929,24 @@ index 1111111..2222222 100644
         assert!(matches!(
             map_gh_io_error(std::io::Error::from(std::io::ErrorKind::NotFound)),
             GhError::Missing(_)
+        ));
+    }
+
+    #[test]
+    fn a_pr_without_checks_is_an_empty_list_and_real_failures_stay_errors() {
+        let none = "no checks reported on the 'docs/fresh-base-worktrees' branch\n";
+        assert_eq!(read_pr_checks(Some(1), "", none), Ok(vec![]));
+        // Failed and pending checks also exit non-zero, but bring their list.
+        let failed = r#"[{"name":"testy","state":"FAILURE","bucket":"fail"}]"#;
+        assert_eq!(read_pr_checks(Some(1), failed, "").unwrap().len(), 1);
+        assert_eq!(read_pr_checks(Some(8), failed, "").unwrap().len(), 1);
+        assert!(matches!(
+            read_pr_checks(Some(1), "", "error connecting to api.github.com"),
+            Err(GhError::CommandFailed(_))
+        ));
+        assert!(matches!(
+            read_pr_checks(Some(4), "", "run: gh auth login"),
+            Err(GhError::NotAuthenticated(_))
         ));
     }
 

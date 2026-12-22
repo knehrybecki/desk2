@@ -529,7 +529,7 @@ export class Component extends DCLogic {
     const liveMuted = sl ? sl.muted : s.liveMuted;
     const live = sl ? sl.state : IDLE_LIVE;
     const liveOpts = live.options || { model: "", ask: s.liveAsk, takeover: s.liveTakeover, draw: s.liveDraw };
-    const liveAsk = sl ? (liveOpts.ask && !live.trusted) : s.liveAsk;
+    const liveAsk = sl ? (liveOpts.ask && !liveOpts.free && !live.trusted) : s.liveAsk;
     const liveTakeover = sl ? liveOpts.takeover : s.liveTakeover;
     const liveDraw = sl ? liveOpts.draw : s.liveDraw;
     const agentName = CHAT_MODELS[0].short;
@@ -880,7 +880,8 @@ export class Component extends DCLogic {
       chooseCallSession:(e)=>this.setState({callSession:e.target.value}),
       callHistory:(this.props.callStatus?.history || []).map(h=>({id:h.id,title:h.session.agent+" · "+h.session.path.split("/").pop(),
         when:new Date(h.at*1000).toLocaleString(),status:tk("agentCalls."+h.status),reason:tk("agentCalls.reason."+h.reason)})),
-      phoneReady:!!this.props.callStatus?.phoneReady,
+      phoneBlocked:callRules.destination!=="mac" && !this.props.callStatus?.phoneReady,
+      noAutoCalls:!callRules.agents.length || !(callRules.approval || callRules.tests || callRules.deploy || callRules.limit),
       noCallSessions:!this.props.callStatus?.sessions?.length,
       noCallHistory:!this.props.callStatus?.history?.length,
       noCallAgents:!this.props.callStatus?.agents?.length,

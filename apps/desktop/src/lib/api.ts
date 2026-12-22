@@ -2214,6 +2214,8 @@ export const api = {
   },
   reviewPrChecks: async (path: string, pr: number | null = null): Promise<PrCheck[]> =>
     isTauriRuntime() ? invoke<PrCheck[]>("review_pr_checks", { path, pr }) : FALLBACK_CHECKS,
+  reviewPrDiff: async (path: string, pr: number): Promise<DiffFile[]> =>
+    isTauriRuntime() ? invoke<DiffFile[]>("review_pr_diff", { path, pr }) : FALLBACK_DIFFS_UNSTAGED,
   reviewListWorkflows: async (path: string): Promise<GhWorkflow[]> =>
     isTauriRuntime() ? invoke<GhWorkflow[]>("review_list_workflows", { path }) : [],
   reviewListRuns: async (path: string, limit = 20): Promise<GhWorkflowRun[]> =>

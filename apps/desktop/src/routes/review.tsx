@@ -132,8 +132,16 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
   const checksQuery = useQuery({
     queryKey: ["review-checks", projectPath, activePrNumber],
     queryFn: () => api.reviewPrChecks(projectPath, activePrNumber),
-    enabled: enabled && !prsQuery.isError,
+    enabled: enabled && activePrNumber !== null,
     refetchInterval: 30_000,
+    retry: false,
+  });
+
+  const prDiffQuery = useQuery({
+    queryKey: ["review-pr-diff", projectPath, activePrNumber],
+    queryFn: () => api.reviewPrDiff(projectPath, activePrNumber!),
+    enabled: enabled && activePrNumber !== null,
+    refetchInterval: 60_000,
     retry: false,
   });
 
@@ -178,6 +186,7 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
       Promise.all([
         qc.invalidateQueries({ queryKey: ["review-prs", projectPath] }),
         qc.invalidateQueries({ queryKey: ["review-checks", projectPath] }),
+        qc.invalidateQueries({ queryKey: ["review-pr-diff", projectPath] }),
       ]),
     [qc, projectPath],
   );
@@ -279,8 +288,12 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
 
   const prsError = useMemo(() => (prsQuery.isError ? parseGhError(prsQuery.error) : null), [prsQuery.isError, prsQuery.error]);
   const checksError = useMemo(
-    () => (checksQuery.isError ? parseGhError(checksQuery.error) : prsError),
-    [checksQuery.isError, checksQuery.error, prsError],
+    () => (checksQuery.isError ? parseGhError(checksQuery.error) : null),
+    [checksQuery.isError, checksQuery.error],
+  );
+  const prDiffError = useMemo(
+    () => (prDiffQuery.isError ? parseGhError(prDiffQuery.error) : null),
+    [prDiffQuery.isError, prDiffQuery.error],
   );
   const actionsError = useMemo(
     () => (workflowsQuery.isError ? parseGhError(workflowsQuery.error) : runsQuery.isError ? parseGhError(runsQuery.error) : null),
@@ -308,6 +321,9 @@ export function ReviewView({ tile, thread }: { tile?: string; thread?: string })
         prsError,
         checks: checksQuery.data ?? [],
         checksError,
+        prDiffs: prDiffQuery.data ?? [],
+        prDiffError,
+        prDiffLoading: prDiffQuery.isFetching && !prDiffQuery.data,
         workflows: workflowsQuery.data ?? [],
         runs: runsQuery.data ?? [],
         actionsError,

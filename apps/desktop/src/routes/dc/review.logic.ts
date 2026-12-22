@@ -21,6 +21,16 @@ function formatFileCount(tr, n) {
   return tr("{n} plików", { n });
 }
 
+const DIFF_FLAG = { added: "A", deleted: "D", renamed: "R", copied: "C", typeChanged: "T", modified: "M" };
+
+/** Pull request files in the shape of the status list, with nothing to stage or discard. */
+function prFile(diff) {
+  return {
+    path: diff.path, flag: DIFF_FLAG[diff.status] || "M",
+    staged: false, unstaged: false, untracked: false, conflicted: false,
+  };
+}
+
 function ghErrText(tr, err) {
   if (!err) return "";
   if (err.kind === "missing") return tr("Brak gh CLI. Zainstaluj gh i uruchom gh auth login.");
@@ -33,6 +43,8 @@ export class Component extends DCLogic {
     super(props);
     this.state = {
       tab: "changes",
+      /** "local" | "pr" once chosen; null shows the PR only when there are no local changes. */
+      view: null,
       diffMode: null,
       selectedFile: "",
       editId: "",
@@ -55,6 +67,7 @@ export class Component extends DCLogic {
   componentDidUpdate(prev) {
     if (prev.projectPath !== this.props.projectPath) {
       this.setState({
+        view: null,
         selectedFile: "",
         diffMode: null,
         editId: "",
@@ -95,10 +108,6 @@ export class Component extends DCLogic {
     const hasProject = !!projectPath;
 
     const status = this.props.status || null;
-    const statusError = this.props.statusError || "";
-    const statusFiles = status ? status.files : [];
-    const unstagedDiffs = this.props.unstagedDiffs || [];
-    const stagedDiffs = this.props.stagedDiffs || [];
     const commitsRaw = this.props.commits || [];
     const branchesRaw = this.props.branches || [];
     const prsRaw = this.props.prs || [];
@@ -106,6 +115,20 @@ export class Component extends DCLogic {
     const checksRaw = this.props.checks || [];
     const checksError = this.props.checksError || null;
     const selectedPrNumber = this.props.selectedPrNumber ?? null;
+
+    const localFiles = status ? status.files : [];
+    const hasPr = selectedPrNumber !== null && prsRaw.some((p) => p.number === selectedPrNumber);
+    const showsPr = hasPr && (s.view === "pr" || (s.view === null && !!status && localFiles.length === 0));
+    const viewPr = showsPr ? selectedPrNumber : null;
+    const prDiffs = this.props.prDiffs || [];
+    const statusError = showsPr ? ghErrText(tr, this.props.prDiffError || null) : this.props.statusError || "";
+    const statusFiles = showsPr ? prDiffs.map(prFile) : localFiles;
+    const unstagedDiffs = showsPr ? prDiffs : this.props.unstagedDiffs || [];
+    const stagedDiffs = showsPr ? [] : this.props.stagedDiffs || [];
+    const loadingFiles = showsPr ? !!this.props.prDiffLoading : !!this.props.isLoading;
+    const emptyFilesText = showsPr
+      ? loadingFiles ? tr("Wczytuję zmiany z PR…") : tr("Ten PR nie zmienia żadnych plików.")
+      : loadingFiles ? tr("Wczytuję zmiany git…") : tr("Czyste drzewo robocze.");
 
     const currentBranch = (status && status.branch) || (branchesRaw[0] ?? "");
     const branchOptions = Array.from(new Set([currentBranch, ...branchesRaw].filter(Boolean)));
@@ -123,7 +146,7 @@ export class Component extends DCLogic {
     const files = statusFiles.map((f) => {
       const sp = splitPath(f.path);
       const cnt = totals.byPath.get(f.path) || { added: 0, deleted: 0 };
-      const pending = pendingNotes.filter((n) => n.file === f.path).length;
+      const pending = pendingNotes.filter((n) => n.file === f.path && n.pr === viewPr).length;
       return {
         path: f.path,
         name: sp.name,
@@ -140,13 +163,13 @@ export class Component extends DCLogic {
         active: !!activeStatus && activeStatus.path === f.path,
         open: () => {
           const nextMode = !f.unstaged && f.staged ? "staged" : "unstaged";
-          actions.pickFile(f.path);
+          if (!showsPr) actions.pickFile(f.path);
           this.setState({ selectedFile: f.path, diffMode: nextMode, editId: "", noteText: "" });
         },
       };
     });
 
-    const isStagedMode = s.diffMode === "staged" || (s.diffMode === null && activeStatus?.staged && !activeStatus.unstaged);
+    const isStagedMode = !showsPr && (s.diffMode === "staged" || (s.diffMode === null && activeStatus?.staged && !activeStatus.unstaged));
     const diffList = isStagedMode ? stagedDiffs : unstagedDiffs;
     const activeDiff = activeStatus ? diffList.find((d) => d.path === activeStatus.path) || null : null;
     const activePathLabel = activeStatus
@@ -161,12 +184,12 @@ export class Component extends DCLogic {
 
     let diffNotice = "";
     if (!activeStatus) {
-      diffNotice = statusFiles.length ? tr("Wybierz plik z listy po lewej.") : tr("Czyste drzewo robocze.");
+      diffNotice = statusFiles.length ? tr("Wybierz plik z listy po lewej.") : statusError ? "" : emptyFilesText;
     } else if (activeDiff && activeDiff.isBinary) {
       diffNotice = tr("Plik binarny — brak podglądu tekstowego.");
-    } else if (!isStagedMode && this.props.activeDiffError) {
+    } else if (!showsPr && !isStagedMode && this.props.activeDiffError) {
       diffNotice = this.props.activeDiffError;
-    } else if (!isStagedMode && this.props.activeDiffLoading) {
+    } else if (!showsPr && !isStagedMode && this.props.activeDiffLoading) {
       diffNotice = tr("Wczytuję zmiany git…");
     } else if (!activeDiff || activeDiff.hunks.length === 0) {
       diffNotice = tr("Brak różnic w tym widoku.");
@@ -176,7 +199,7 @@ export class Component extends DCLogic {
       activeStatus && activeDiff && !activeDiff.isBinary
         ? activeDiff.hunks.map((hunk) => ({
             header: hunk.header,
-            canStage: !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged",
+            canStage: !showsPr && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged",
             stage: () => {
               void this.runAction(
                 () => actions.stageHunk(activeStatus.path, hunk),
@@ -184,7 +207,7 @@ export class Component extends DCLogic {
               );
             },
             lines: hunk.lines.map((line, li) => {
-              const id = JSON.stringify([activeStatus.path, isStagedMode, line.oldLine, line.newLine, line.content]);
+              const id = JSON.stringify([viewPr, activeStatus.path, isStagedMode, line.oldLine, line.newLine, line.content]);
               const lineNum = line.newLine ?? line.oldLine ?? 0;
               const isDel = line.kind === "del";
               const label = isDel
@@ -198,7 +221,7 @@ export class Component extends DCLogic {
                 number: lineNum,
                 removed: isDel,
                 noteFile: isDel ? activeDiff.oldPath || activeStatus.path : activeStatus.path,
-                canStageLine: !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged" && line.kind !== "context",
+                canStageLine: !showsPr && !isStagedMode && !activeStatus.conflicted && activeDiff.status !== "typeChanged" && line.kind !== "context",
                 stageLine: () => void this.runAction(
                   () => actions.stageHunk(activeStatus.path, hunk, li), tr("Dodano linię do stage."),
                 ),
@@ -227,7 +250,7 @@ export class Component extends DCLogic {
       this.setState((st) => ({
         notes: [
           ...st.notes,
-          { file: targetLine.noteFile, id: targetLine.id, line: targetLine.number, text, removed: targetLine.removed, code: targetLine.code, sent: false },
+          { pr: viewPr, file: targetLine.noteFile, id: targetLine.id, line: targetLine.number, text, removed: targetLine.removed, code: targetLine.code, sent: false },
         ],
         editId: "",
         noteText: "",
@@ -244,7 +267,7 @@ export class Component extends DCLogic {
       }, tr("Wysłano uwagi do sesji ({n}).", { n: pendingNotes.length }));
     };
 
-    const stagedCount = statusFiles.filter((f) => f.staged).length;
+    const stagedCount = localFiles.filter((f) => f.staged).length;
     const commitDisabled = !s.commitText.trim() || stagedCount === 0 || s.busy;
 
     const checks = checksRaw.map((ch) => {
@@ -285,7 +308,10 @@ export class Component extends DCLogic {
         checksText,
         checksBadgeCls,
         active: isSelected,
-        select: () => actions.selectPr(pr.number),
+        select: () => {
+          actions.selectPr(pr.number);
+          this.setState({ view: "pr", selectedFile: "", diffMode: null, editId: "", noteText: "" });
+        },
       };
     });
     const selectedPr = prs.find((p) => p.active) || prs[0] || null;
@@ -393,7 +419,7 @@ export class Component extends DCLogic {
           title: run.displayTitle || run.workflowName,
           branch: run.headBranch || "—",
           event: run.event || "",
-          time: run.createdAt ? formatRelativeDate(run.createdAt, lang) : "",
+          time: run.createdAt ? formatRelativeDate(run.createdAt, lang, nowMs) : "",
           tone,
           dotCls,
           label,
@@ -415,14 +441,22 @@ export class Component extends DCLogic {
       graphLoading: this.props.graphLoading,
       undoDisabled: !this.props.canUndo || s.busy,
       undo: () => void this.runAction(actions.undo),
-      noFiles: !this.props.isLoading && !statusError && statusFiles.length === 0,
-      emptyFilesText: this.props.isLoading ? tr("Wczytuję zmiany git…") : tr("Czyste drzewo robocze."),
+      hasPr,
+      showsPr,
+      showsLocal: !showsPr,
+      localLabel: tr("Lokalne ({n})", { n: localFiles.length }),
+      prViewLabel: hasPr ? `PR #${selectedPrNumber}` : "",
+      showLocal: () => this.setState({ view: "local", selectedFile: "", diffMode: null, editId: "", noteText: "" }),
+      showPr: () => this.setState({ view: "pr", selectedFile: "", diffMode: null, editId: "", noteText: "" }),
+      noFiles: !statusError && statusFiles.length === 0,
+      emptyFilesText,
       files,
       checks,
       checksError: ghErrText(tr, checksError),
       checksEmpty: !checksError && checks.length === 0,
       checksSummary,
       hasActiveFile: !!activeStatus,
+      showModes: !!activeStatus && !showsPr,
       activePathLabel,
       activeAdd: activeDiff ? activeDiff.added : 0,
       activeDel: activeDiff ? activeDiff.removed : 0,

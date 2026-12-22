@@ -157,7 +157,8 @@ Zadzwoń teraz (test)
 </div>
 <p class="muted">iPhone: lokalne powiadomienie pilne, bez PushKit/CallKit. Zamknięta aplikacja nie odbierze połączenia bez usługi push. Android wymaga natywnego transportu iroh i zgody systemu na pełny ekran.</p>
 <p class="muted">Odpowiedź trafia do sesji, która dzwoni. Gdy agent prosi o zgodę na narzędzie, użyj okna zatwierdzenia.</p>
-<sc-if value="{{!phoneReady}}"><p class="muted">Aby telefon dzwonił, sparuj go i włącz dostęp do sesji.</p></sc-if>
+<sc-if value="{{phoneBlocked}}"><p class="t-amber">Telefon nie zadzwoni: w „Zdalnie i telefon” włącz przy nim „Terminal na telefonie”.</p></sc-if>
+<sc-if value="{{noAutoCalls}}"><p class="t-amber">Agent sam nie zadzwoni: włącz co najmniej jeden powód i jednego agenta powyżej.</p></sc-if>
 <h3 class="subheading">Historia połączeń</h3>
 <sc-if value="{{noCallHistory}}"><p class="muted">Nie ma jeszcze połączeń</p></sc-if>
 <div class="list"><sc-for list="{{callHistory}}" as="h"><div class="li"><span class="grow">{{h.title}}<small class="muted">{{h.reason}}</small></span><span class="muted">{{h.when}}</span><b>{{h.status}}</b></div></sc-for></div>

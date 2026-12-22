@@ -76,6 +76,8 @@ export interface LiveOptions {
   takeover: boolean;
   /** Show labels the agent draws. */
   draw: boolean;
+  /** Nothing is asked, in any session: the setting "Działaj bez pytania". */
+  free?: boolean;
   /** Clicks run at once; Desk asks only before it types, presses a key or opens an application. */
   freeClicks?: boolean;
   /** Only shows what it would do. */
@@ -387,7 +389,7 @@ export class LiveSession {
   }
 
   private asks(type: LiveAction["type"]): boolean {
-    return this.opts.ask && !this.trusted && !this.opts.preview && !(this.opts.freeClicks && type === "click");
+    return this.opts.ask && !this.opts.free && !this.trusted && !this.opts.preview && !(this.opts.freeClicks && type === "click");
   }
 
   private waitUtterance(id: number): Promise<string | null> {

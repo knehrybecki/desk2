@@ -328,6 +328,7 @@ const COMMANDS: &[&str] = &[
     "review_list_prs",
     "review_create_pr",
     "review_pr_checks",
+    "review_pr_diff",
     "review_list_workflows",
     "review_list_runs",
     "review_dispatch_workflow",

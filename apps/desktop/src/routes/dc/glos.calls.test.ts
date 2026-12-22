@@ -19,6 +19,18 @@ describe("native Agent dzwoni settings",()=>{
     expect(v.agents.map((a:any)=>a.id)).toEqual(["custom-agent"]);
     expect(v.noCallHistory).toBe(true);
   });
+  it("says what still keeps the phone silent",()=>{
+    const a=make();
+    const hints=(rules:object,phoneReady:boolean)=>{
+      a.c.props={...a.c.props,callStatus:{...a.c.props.callStatus,rules:{...defaultCallRules(),...rules},phoneReady}};
+      const v=a.vals();return [v.phoneBlocked,v.noAutoCalls];
+    };
+    expect(hints({destination:"phone"},false)).toEqual([true,true]);
+    expect(hints({destination:"mac",approval:true,agents:["claude"]},false)).toEqual([false,false]);
+    expect(hints({destination:"both",approval:true},true)).toEqual([false,true]);
+    expect(hints({destination:"both",agents:["claude"]},true)).toEqual([false,true]);
+    expect(hints({destination:"both",approval:true,agents:["claude"]},true)).toEqual([false,false]);
+  });
   it("test call targets the selected actual session",()=>{
     const a=make();a.vals().callNow();expect(a.call).toHaveBeenCalledWith("s");
   });

@@ -292,7 +292,7 @@ describe("the page of the bar", () => {
     expect(core.sizes.at(-1)?.[2]).toBe(false);
     await click("Kliknij");
     await click("Nie klikaj");
-    await click("Nie pytaj w tej sesji");
+    await click("Nie pytaj więcej");
     expect(orders()).toEqual([
       { type: "answer", allow: true, always: false, frame: "/tmp/1.jpg" },
       { type: "answer", allow: false, always: false, frame: "/tmp/1.jpg" },
@@ -307,7 +307,7 @@ describe("the page of the bar", () => {
     await show(consent());
     clock.mockReturnValue(5300);
     await click("Kliknij");
-    await click("Nie pytaj w tej sesji");
+    await click("Nie pytaj więcej");
     expect(orders()).toEqual([]);
     clock.mockReturnValue(5600);
     await click("Kliknij");

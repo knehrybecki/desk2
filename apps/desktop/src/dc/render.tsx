@@ -11,6 +11,7 @@ const BLOCK_PARENTS = new Set(["table", "thead", "tbody", "tfoot", "tr", "colgro
 export const TRANSLATED_ATTRS = new Set(["title", "aria-label", "placeholder", "alt", "aria-description"]);
 
 function lookup(vals: Vals, scope: Scope, path: string): unknown {
+  if (path.startsWith("!")) return !lookup(vals, scope, path.slice(1));
   if (path === "true") return true;
   if (path === "false") return false;
   const parts = path.split(".");
@@ -28,7 +29,7 @@ function lookup(vals: Vals, scope: Scope, path: string): unknown {
 }
 
 const HOLE = /\{\{\s*([\w.$]+)\s*\}\}/g;
-const WHOLE = /^\s*\{\{\s*([\w.$]+)\s*\}\}\s*$/;
+const WHOLE = /^\s*\{\{\s*(!?[\w.$]+)\s*\}\}\s*$/;
 
 function interpolate(s: string, vals: Vals, scope: Scope): string {
   return s.replace(HOLE, (_, p: string) => {

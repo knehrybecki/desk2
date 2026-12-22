@@ -760,7 +760,7 @@ export const tplEn = {
   "bar.pressNo": "Don't press",
   "bar.open": "Open",
   "bar.openNo": "Don't open",
-  "bar.trust": "Don't ask in this session",
+  "bar.trust": "Don't ask again",
   "bar.yours": "You're in control now",
   "bar.resume": "Resume",
   "bar.stopped": "Stopped",

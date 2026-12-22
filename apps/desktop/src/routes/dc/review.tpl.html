@@ -64,6 +64,12 @@
               <span class="overline">Zmienione pliki</span>
               <span class="mono muted caption">{{count}}</span>
             </div>
+            <sc-if value="{{hasPr}}" hint-placeholder-val="{{false}}">
+              <div class="rv-seg" role="group" aria-label="Które zmiany pokazać" style="margin:0 7px;align-self:flex-start">
+                <button type="button" aria-pressed="{{showsLocal}}" onClick="{{showLocal}}">{{localLabel}}</button>
+                <button type="button" aria-pressed="{{showsPr}}" onClick="{{showPr}}">{{prViewLabel}}</button>
+              </div>
+            </sc-if>
             <sc-if value="{{statusError}}" hint-placeholder-val="{{false}}">
               <div class="rv-err-box" style="margin:0 7px">{{statusError}}</div>
             </sc-if>
@@ -131,10 +137,12 @@
               </div>
               <sc-if value="{{hasActiveFile}}" hint-placeholder-val="{{true}}">
                 <div class="row wrap" style="gap:6px">
-                  <div class="rv-seg" role="group">
-                    <button type="button" aria-pressed="{{modeUnstaged}}" onClick="{{showUnstaged}}">Nieindeksowane</button>
-                    <button type="button" aria-pressed="{{modeStaged}}" onClick="{{showStaged}}">W stage</button>
-                  </div>
+                  <sc-if value="{{showModes}}" hint-placeholder-val="{{true}}">
+                    <div class="rv-seg" role="group">
+                      <button type="button" aria-pressed="{{modeUnstaged}}" onClick="{{showUnstaged}}">Nieindeksowane</button>
+                      <button type="button" aria-pressed="{{modeStaged}}" onClick="{{showStaged}}">W stage</button>
+                    </div>
+                  </sc-if>
                   <sc-if value="{{canStageActive}}" hint-placeholder-val="{{true}}">
                     <button type="button" class="btn-ghost btn-sm" onClick="{{stageActive}}" disabled="{{busy}}">Stage</button>
                   </sc-if>
