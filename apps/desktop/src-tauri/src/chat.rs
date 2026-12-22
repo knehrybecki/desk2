@@ -83,6 +83,12 @@ pub enum ChatEvent {
         address: String,
         text: String,
     },
+    /// The agent read a message that it was given while it worked (`Chat::steer`).
+    MessageTaken {
+        id: String,
+        text: String,
+        attachments: Vec<PathBuf>,
+    },
     /// The tile's terminal moved to another conversation: start the chat over (mirror.rs).
     Reset,
     /// Terminal model/effort observed by the tile mirror; absent fields are unchanged.
@@ -258,7 +264,7 @@ impl ChatEvent {
     /// The agent itself says or asks something: this belongs to an answer.
     fn speaks(&self) -> bool {
         matches!(self, Self::TextDelta { .. } | Self::ThinkingDelta { .. } | Self::ToolCall { parent: None, .. } | Self::PermissionRequest { .. }
-            | Self::PeerMessage { .. })
+            | Self::PeerMessage { .. } | Self::MessageTaken { .. })
     }
 
     /// `origin`: what Claude tells about where a message came from, in its output and in a transcript.
@@ -993,6 +999,8 @@ struct Chat {
     closed: bool,
     /// Questions to the CLI that wait for an answer (control.rs).
     asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
+    /// Messages given to the working agent that it has not read yet, by the id Claude repeats when it reads one.
+    given: HashMap<String, (String, Vec<PathBuf>)>,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -1118,6 +1126,7 @@ impl Chat {
         if self.answered(line) {
             return Ok(None);
         }
+        let taken = self.taken(line);
         // Claude also answers without a message, when a command or an agent in the background is done.
         let resting = self.turn.is_none();
         if resting {
@@ -1137,6 +1146,7 @@ impl Chat {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
             turn.allow_looking(&mut events)
         };
+        events.splice(0..0, taken);
         self.session_id = turn.session_id.clone();
         if resting && !events.iter().any(ChatEvent::speaks) {
             let turn = self.turn.take().unwrap();
@@ -1166,11 +1176,27 @@ impl Chat {
             self.turn = None;
             self.turn_id = None;
             process.images.clear();
+            if self.interrupting {
+                self.given.clear(); // withdrawn by `interrupt`
+            }
         }
         for event in events {
             (self.emit)(event);
         }
         Ok(response)
+    }
+
+    /// Claude repeats a message when it reads it, with the id the message was given.
+    fn taken(&mut self, line: &str) -> Option<ChatEvent> {
+        if self.given.is_empty() || !line.contains("isReplay") {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        if v["type"] != "user" || v["isReplay"] != true {
+            return None;
+        }
+        let (id, (text, attachments)) = self.given.remove_entry(v["uuid"].as_str()?)?;
+        Some(ChatEvent::MessageTaken { id, text, attachments })
     }
 
     fn fail(&mut self, message: String) {
@@ -1184,6 +1210,7 @@ impl Chat {
         self.process.take();
         self.rest = Turn::default();
         self.asked.clear();
+        self.given.clear();
         self.turn_id = None;
         if let Some(turn) = self.turn.take() {
             self.session_id = turn.session_id;
@@ -1279,6 +1306,10 @@ impl Chat {
             let session = chat.session_id.clone();
             let serial = chat.turn_serial;
             let claude = chat.config.agent == Agent::Claude;
+            // Claude would go on with a message it has not read yet: take those back first.
+            let mut lines: Vec<_> = chat.given.keys().map(|id| {
+                json!({"type":"control_request","request_id":format!("cancel-{id}"),"request":{"subtype":"cancel_async_message","message_uuid":id}}).to_string()
+            }).collect();
             let message = chat.process.as_mut().and_then(|process| {
                 let id = session.as_deref()?;
                 let line = if claude {
@@ -1294,14 +1325,16 @@ impl Chat {
             };
             chat.interrupting = true;
             watchdog(shared, serial, true);
-            (input, chat.generation, line)
+            lines.push(line);
+            (input, chat.generation, lines.join("\n"))
         };
         write_line(shared, input, generation, line, false)
     }
 
     /// A message for the turn that runs now. Claude reads its input while it works and takes the
-    /// message in at its next step; other agents only read a message when a turn starts.
-    fn steer(shared: &Shared, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
+    /// message in at its next step (`MessageTaken`); other agents only read a message when a turn starts.
+    /// `id`: a new UUID.
+    fn steer(shared: &Shared, id: String, text: String, attachments: Vec<Attachment>) -> Result<(), String> {
         let (input, generation, line) = {
             let mut chat = shared.lock().unwrap();
             if chat.closed {
@@ -1313,7 +1346,15 @@ impl Chat {
             if chat.config.agent != Agent::Claude || chat.headless {
                 return Err("This agent takes messages only between turns".into());
             }
-            let (line, images) = chat.config.prompt(text, attachments)?;
+            if !crate::conversations::is_session_id(&id) {
+                return Err("Invalid message id".into());
+            }
+            let paths = attachments.iter().map(|a| match a {
+                Attachment::Path(path) | Attachment::Picked { path, .. } => path.clone(),
+            }).collect();
+            let (line, images) = chat.config.prompt(text.clone(), attachments)?;
+            let mut line: serde_json::Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            line["uuid"] = json!(id);
             let process = chat.process.as_mut().ok_or("Chat closed")?;
             if process.rpc.is_some() {
                 return Err("This agent takes messages only between turns".into());
@@ -1321,7 +1362,8 @@ impl Chat {
             let input = process.input.clone().ok_or("Chat closed")?;
             // The pictures must live until Claude has read them.
             process.images.extend(images);
-            (input, chat.generation, line)
+            chat.given.insert(id, (text, paths));
+            (input, chat.generation, line.to_string())
         };
         write_line(shared, input, generation, line, false)
     }
@@ -1558,6 +1600,7 @@ impl Chats {
                 session_id: resume,
                 closed: false,
                 asked: HashMap::new(),
+                given: HashMap::new(),
                 _isolated_dir: isolated_dir,
             })),
         );
@@ -1915,11 +1958,12 @@ pub fn chat_steer(
     chats: State<Chats>,
     lock: State<crate::lock::Lock>,
     chat_id: String,
+    id: String,
     text: String,
     attachments: Vec<Attachment>,
 ) -> Result<(), String> {
     unlocked(&lock)?;
-    Chat::steer(&chats.get(&chat_id)?, text, attachments)
+    Chat::steer(&chats.get(&chat_id)?, id, text, attachments)
 }
 
 #[tauri::command(async)]
@@ -2538,6 +2582,33 @@ mod tests {
             return;
         }
         let mut lines = std::io::stdin().lock().lines();
+        if kind == "steer" {
+            let mut read = || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+            let say = |v: Value| println!("{v}");
+            let repeat = |mut user: Value| { user["isReplay"] = json!(true); println!("{user}"); };
+            let text = |t: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":t}]}});
+            read();
+            say(json!({"type":"system","subtype":"init","session_id":"abc"}));
+            say(text("one"));
+            repeat(read());
+            say(text("two"));
+            // Not read before Stop: it is taken back first.
+            let unread = read();
+            let cancel = read();
+            assert_eq!(cancel["request"], json!({"subtype":"cancel_async_message","message_uuid":unread["uuid"]}));
+            assert_eq!(read()["request"]["subtype"], "interrupt");
+            say(json!({"type":"result","subtype":"error_during_execution","is_error":true}));
+            // Given at the last moment: the turn ends, then Claude goes on with it.
+            read();
+            say(text("three"));
+            let late = read();
+            say(json!({"type":"result","subtype":"success","result":"three"}));
+            repeat(late);
+            say(text("four"));
+            say(json!({"type":"result","subtype":"success","result":"four"}));
+            let _ = lines.next();
+            return;
+        }
         while let Some(Ok(line)) = lines.next() {
             let user: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(user["type"], "user");
@@ -2578,6 +2649,49 @@ mod tests {
         // Before the end of the turn an error still counts.
         let error = vec![Error { message: "x".into() }];
         assert_eq!(settled(error.clone(), true), error);
+    }
+
+    #[test]
+    fn a_message_given_while_the_agent_works() {
+        let id = |n: u8| format!("{n}{n}{n}{n}{n}{n}{n}{n}-1111-4111-8111-111111111111");
+        let taken = |n: u8, text: &str| MessageTaken { id: id(n), text: text.into(), attachments: vec![] };
+        let chats = Chats::default();
+        let (chat, rx) = start(&chats, "a", Agent::Claude);
+        launch_fixture(&chat, "steer");
+        // Without the thoughts, up to the wanted event.
+        let until = |wanted: ChatEvent| {
+            let mut seen = vec![];
+            loop {
+                let event = next(&rx);
+                if event == wanted { return seen; }
+                seen.push(event);
+            }
+        };
+        let said = |t: &str| TextDelta { text: t.into() };
+        let end = |interrupted| TurnEnd { session_id: Some("abc".into()), interrupted };
+
+        assert!(Chat::steer(&chat, id(1), "no turn".into(), vec![]).is_err());
+        Chat::send(&chat, "first".into(), vec![]).unwrap();
+        until(said("one"));
+        assert!(Chat::steer(&chat, "not a uuid".into(), "x".into(), vec![]).is_err());
+        Chat::steer(&chat, id(1), "also this".into(), vec![]).unwrap();
+        assert!(!until(taken(1, "also this")).iter().any(|e| matches!(e, TurnEnd { .. })));
+        until(said("two"));
+
+        Chat::steer(&chat, id(2), "never read".into(), vec![]).unwrap();
+        Chat::interrupt(&chat).unwrap();
+        until(end(true));
+        assert!(chat.lock().unwrap().given.is_empty());
+
+        Chat::send(&chat, "again".into(), vec![]).unwrap();
+        until(said("three"));
+        Chat::steer(&chat, id(3), "late".into(), vec![]).unwrap();
+        until(end(false));
+        assert_eq!(next(&rx), TurnStart);
+        assert_eq!(next(&rx), taken(3, "late"));
+        until(said("four"));
+        until(end(false));
+        chats.close("a");
     }
 
     #[test]

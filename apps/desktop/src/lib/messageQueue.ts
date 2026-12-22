@@ -4,7 +4,7 @@ import { schedule, startArgs, type ChatBackend, type ChatStore, type PickedAttac
 import { isAcp, threadModel } from "./tileChat";
 
 /**
- * What happens with a message written while the agent works:
+ * What happens with a message written while the agent works (`during` unless the owner picks another):
  * `after` - sent when the agent finishes, `later` - kept until the owner sends it,
  * `now` - answered beside the running work by a separate process that cannot change anything,
  * `during` - given to the working agent as soon as it can take it (Claude at its next step, others when free).
@@ -18,8 +18,10 @@ export interface QueuedMessage {
   mode: QueueMode;
   /** `after`, but the owner stopped the agent or the turn failed: it does not start by itself. */
   held?: boolean;
-  /** Side answer (`now`); `sent`: a `during` message the working agent already has. */
+  /** Side answer (`now`); `sent`: a `during` message given to the working agent, which has not read it yet. */
   state?: "running" | "done" | "failed" | "sent";
+  /** The id it was given to the agent with. */
+  givenId?: string;
   answer?: string;
   error?: string;
 }
@@ -30,6 +32,8 @@ interface Side { threadId: string; itemId: string; chat: ChatState }
 const STORAGE_KEY = "desk.chat-queue";
 const EMPTY: QueuedMessage[] = [];
 const SIDE_CONTEXT_LIMIT = 60_000;
+/** An agent that ended its turn goes on with a message it was given at the last moment. When it does not, the owner decides. */
+const TAKE_TIMEOUT_MS = 15_000;
 
 const turnText = (t: Turn) =>
   t.role === "user"
@@ -126,10 +130,15 @@ export class MessageQueue {
     // Written under a side answer: it goes on with that conversation.
     const before = this.list(threadId).findLast((m) => m.mode !== "later");
     const beside = before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
-    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: "after" }) };
+    // The agent runs a command only as the start of a turn.
+    const command = text.trimStart().startsWith("/");
+    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: command ? "after" : "during" }) };
     this.set(threadId, [...this.list(threadId), item]);
     if (beside) this.askNext(threadId);
-    else this.pumpSoon(threadId);
+    else {
+      if (!command) this.steerSoon(threadId);
+      this.pumpSoon(threadId);
+    }
   }
 
   setMode(threadId: string, itemId: string, mode: QueueMode) {
@@ -152,9 +161,15 @@ export class MessageQueue {
       for (;;) {
         const chat = this.store.get(threadId)?.chat;
         const item = this.list(threadId).find((m) => m.mode === "during" && m.state !== "sent" && !m.held);
-        if (!item || !chat?.busy || this.settling.has(threadId)) return;
-        if (!(await this.store.steer(threadId, item.text, item.attachments))) return;
-        if (this.list(threadId).some((m) => m.id === item.id)) this.patch(threadId, item.id, { state: "sent" });
+        if (!item || !chat?.busy || this.settling.has(threadId) || !this.store.canSteer(threadId)) return;
+        // Marked first: the agent can read it before the call returns.
+        const givenId = crypto.randomUUID();
+        this.patch(threadId, item.id, { state: "sent", givenId });
+        if (await this.store.steer(threadId, givenId, item.text, item.attachments)) continue;
+        this.patch(threadId, item.id, { state: undefined, givenId: undefined });
+        // The turn may have ended meanwhile.
+        this.pumpSoon(threadId);
+        return;
       }
     } finally {
       this.steering.delete(threadId);
@@ -165,7 +180,7 @@ export class MessageQueue {
   sendNow(threadId: string, itemId: string) {
     const item = this.take(threadId, itemId);
     if (!item) return;
-    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "after" }, ...this.list(threadId)]);
+    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "during" }, ...this.list(threadId)]);
     this.pumpSoon(threadId);
   }
 
@@ -180,9 +195,13 @@ export class MessageQueue {
     return item;
   }
 
-  /** Feed for the `chat://event` stream; only side answers are read here. */
+  /** Feed for the `chat://event` stream: side answers, and what the working agent read. */
   handleEvent = (event: ChatEvent) => {
     const id = event.chatId;
+    if (event.type === "message_taken") {
+      this.set(id, this.list(id).filter((m) => m.givenId !== event.id));
+      return;
+    }
     const side = this.sides.get(id);
     if (!side) return;
     if (event.type === "permission_request") void this.backend.answer(id, event.id, false, false).catch(() => {});
@@ -289,15 +308,25 @@ export class MessageQueue {
     this.settling.delete(id);
     const chat = this.store.get(id)?.chat;
     if (!chat || chat.busy) return;
-    // The agent read what it was given during the turn: it is part of the conversation now.
-    if (this.list(id).some((m) => m.state === "sent")) this.set(id, this.list(id).filter((m) => m.state !== "sent"));
     this.join(id);
     const stopped = wasStopped(chat);
+    if (this.list(id).some((m) => m.state === "sent")) {
+      // Stop takes back what the agent has not read.
+      if (stopped) this.giveUp(id);
+      else setTimeout(() => { if (!this.store.get(id)?.chat.busy) this.giveUp(id); }, TAKE_TIMEOUT_MS);
+    }
     const waits = (m: QueuedMessage) => m.mode === "after" || m.mode === "during";
-    if (this.list(id).some((m) => waits(m) && !!m.held !== stopped)) {
-      this.set(id, this.list(id).map((m) => (waits(m) ? { ...m, held: stopped } : m)));
+    if (this.list(id).some((m) => waits(m) && m.state !== "sent" && !!m.held !== stopped)) {
+      this.set(id, this.list(id).map((m) => (waits(m) && m.state !== "sent" ? { ...m, held: stopped } : m)));
     }
     this.pump(id);
+  }
+
+  /** What the agent was given and did not read waits for the owner. */
+  private giveUp(id: string) {
+    if (!this.list(id).some((m) => m.state === "sent")) return;
+    this.set(id, this.list(id).map((m) => (m.state === "sent" ? { ...m, state: undefined, held: true } : m)));
+    this.pumpSoon(id);
   }
 
   /** A `during` message the agent could not take while working goes first. */
@@ -311,6 +340,8 @@ export class MessageQueue {
   private pump(threadId: string) {
     const item = this.next(threadId);
     if (!item || this.settling.has(threadId) || !this.ready(threadId)) return;
+    // The agent goes on by itself with what it was given last.
+    if (this.list(threadId).some((m) => m.state === "sent")) return;
     this.set(threadId, this.list(threadId).filter((m) => m !== item));
     void this.store.send(threadId, item.text, item.attachments);
   }
@@ -344,8 +375,8 @@ export class MessageQueue {
     delete all[threadId];
     if (sessionId) delete all[sessionId];
     // Unfinished side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
-    const kept = this.list(threadId).filter((m) => (m.mode !== "now" || m.state === "done") && m.state !== "sent")
-      .map((m) => ({ ...m, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
+    const kept = this.list(threadId).filter((m) => (m.mode !== "now" || m.state === "done"))
+      .map((m) => ({ ...m, state: m.state === "sent" ? undefined : m.state, givenId: undefined, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
     if (kept.length) all[sessionId || threadId] = kept;
     try { this.storage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* full storage: the queue still works until restart */ }
   }

@@ -14,7 +14,8 @@ const mk = (storage = memory(), create: Partial<Parameters<ChatStore["create"]>[
     start: vi.fn(async (id, agent, _cwd, _model, _effort, perm) => void calls.push(`start ${id.replace(/-.*/, "")} ${agent} ${perm}`)),
     send: vi.fn(async (id, text) => void calls.push(`send ${id.replace(/-.*/, "")} ${id.startsWith("side-") ? "…" : text}`)),
     interrupt: vi.fn(async () => {}),
-    steer: vi.fn(async (id, text) => void calls.push(`steer ${id.replace(/-.*/, "")} ${text}`)),
+    // Like an agent that reads messages only between turns.
+    steer: vi.fn(async () => { throw new Error("This agent takes messages only between turns"); }),
     answer: vi.fn(async (id, rid, allow) => void calls.push(`answer ${id.replace(/-.*/, "")} ${rid} ${allow}`)),
     close: vi.fn(async (id) => void calls.push(`close ${id.replace(/-.*/, "")}`)),
   };
@@ -34,7 +35,13 @@ const mk = (storage = memory(), create: Partial<Parameters<ChatStore["create"]>[
     await tick();
   };
   const sideId = () => vi.mocked(b.start).mock.calls.map((c) => c[0]).filter((c) => c.startsWith("side-")).at(-1)!;
-  return { s, q, b, id, calls, emit, end, sideId, storage };
+  /** An agent that reads messages while it works. Returns the ids it was given them with. */
+  const reads = () => {
+    const ids: string[] = [];
+    vi.mocked(b.steer!).mockImplementation(async (_, given, text) => { ids.push(given); calls.push(`steer c1 ${text}`); });
+    return ids;
+  };
+  return { s, q, b, id, calls, emit, end, sideId, storage, reads };
 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -54,28 +61,75 @@ describe("MessageQueue", () => {
     expect(q.list(id)).toEqual([]);
   });
 
-  it("gives a 'during' message to the working agent at once and drops it when the turn ends", async () => {
-    const { s, q, id, calls, end } = mk();
+  it("gives a message to the working agent at once and shows it in the chat when it is read", async () => {
+    const { s, q, id, calls, emit, end, reads } = mk();
+    const given = reads();
     await s.send(id, "first");
+    emit(id, { type: "text_delta", text: "Working." });
     q.add(id, "also check the tests", []);
-    q.setMode(id, q.list(id)[0].id, "during");
-    await tick();
     await tick();
     expect(calls.at(-1)).toBe("steer c1 also check the tests");
-    expect(q.list(id)[0].state).toBe("sent");
-    await end();
+    expect(q.list(id)).toMatchObject([{ mode: "during", state: "sent" }]);
+    emit(id, { type: "message_taken", id: given[0], text: "also check the tests", attachments: [] });
+    emit(id, { type: "text_delta", text: "Checked." });
     expect(q.list(id)).toEqual([]);
+    const turns = s.get(id)!.chat.turns;
+    expect(turns.map((t) => (t.role === "user" ? t.text : t.blocks.map((b) => b.kind === "text" && b.text).join()))).toEqual(["first", "Working.", "also check the tests", "Checked."]);
+    expect(turns.map((t) => t.role === "agent" && t.running)).toEqual([false, false, false, true]);
+    await end();
     expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
   });
 
+  it("lets the agent go on by itself with a message given at the last moment", async () => {
+    const { s, q, id, calls, emit, end, reads } = mk();
+    const given = reads();
+    await s.send(id, "first");
+    q.add(id, "late", []);
+    q.add(id, "/compact", []);
+    await tick();
+    await end();
+    expect(q.list(id).map((m) => [m.text, m.state])).toEqual([["late", "sent"], ["/compact", undefined]]);
+    emit(id, { type: "turn_start" });
+    emit(id, { type: "message_taken", id: given[0], text: "late", attachments: [] });
+    expect(s.get(id)!.chat.turns.at(-1)).toMatchObject({ role: "user", text: "late" });
+    expect(calls.filter((c) => c.startsWith("send"))).toEqual(["send c1 first"]);
+    await end();
+    expect(calls.at(-1)).toBe("send c1 /compact");
+  });
+
+  it("keeps a given message that was not read before Stop, also after a restart", async () => {
+    const { s, q, id, calls, end, reads, storage } = mk();
+    reads();
+    await s.send(id, "first");
+    q.add(id, "second", []);
+    await tick();
+    expect(mk(storage, { id: "c1" }).q.list("c1")).toMatchObject([{ text: "second", held: true }]);
+    await end(true);
+    expect(q.list(id)).toMatchObject([{ text: "second", held: true }]);
+    expect(q.list(id)[0].state).toBeUndefined();
+    q.sendNow(id, q.list(id)[0].id);
+    await tick();
+    expect(calls.at(-1)).toBe("send c1 second");
+  });
+
+  it("leaves a message alone when the agent reads only between turns", async () => {
+    const { s, q, b, id, emit } = mk(memory(), { selectedModel: { agent: "codex", id: "x", name: "x", efforts: [], effort: null } });
+    await s.send(id, "first");
+    q.add(id, "second", []);
+    await tick();
+    const before = q.list(id);
+    emit(id, { type: "text_delta", text: "Working." });
+    await tick();
+    expect(b.steer).not.toHaveBeenCalled();
+    expect(q.list(id)).toBe(before);
+  });
+
   it("sends a 'during' message first when the agent cannot take it while working", async () => {
-    const { s, q, b, id, calls, end } = mk();
-    vi.mocked(b.steer!).mockRejectedValue(new Error("This agent takes messages only between turns"));
+    const { s, q, id, calls, end } = mk();
     await s.send(id, "first");
     q.add(id, "queued", []);
+    q.setMode(id, q.list(id)[0].id, "after");
     q.add(id, "urgent", []);
-    q.setMode(id, q.list(id)[1].id, "during");
-    await tick();
     await tick();
     expect(q.list(id)[1].state).toBeUndefined();
     await end();

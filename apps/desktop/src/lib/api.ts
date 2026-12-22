@@ -1667,9 +1667,9 @@ export const api = {
     if (isTauriRuntime()) await invoke("chat_send", { chatId, text, attachments });
     else fixtureSend(chatId, text, chatFixturePerm.get(chatId) === "ask");
   },
-  /** A message for the running turn (Claude only); rejects when the agent cannot take it now. */
-  chatSteer: async (chatId: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
-    if (isTauriRuntime()) await invoke("chat_steer", { chatId, text, attachments });
+  /** A message for the running turn (Claude only); `message_taken` with its id (a UUID) tells when it was read. Rejects when the agent cannot take it now. */
+  chatSteer: async (chatId: string, id: string, text: string, attachments: ChatAttachment[]): Promise<void> => {
+    if (isTauriRuntime()) await invoke("chat_steer", { chatId, id, text, attachments });
     else throw new Error("No turn is running");
   },
   chatInterrupt: async (chatId: string): Promise<void> => {

@@ -220,7 +220,7 @@ export class PhoneBridge {
   private async deliver(id: string, text: string, files: PickedAttachment[] = []) {
     const { store, queue } = this.p;
     const ready = files.length ? await preparePicked(files) : [];
-    if (store.accepts(id) && !queue.list(id).some((m) => m.mode === "after")) void store.send(id, text, ready);
+    if (store.accepts(id) && !queue.list(id).some((m) => m.mode === "after" || m.mode === "during")) void store.send(id, text, ready);
     else queue.add(id, text, ready);
   }
 

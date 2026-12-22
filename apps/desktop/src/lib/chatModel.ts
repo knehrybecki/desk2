@@ -239,6 +239,14 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
         busy: true,
         turns: [...state.turns, { id: nextId("u"), role: "user", text: ev.text, attachments: [], at }],
       };
+    case "message_taken": {
+      // It stands where the agent read it: what was written before is above it, what follows is a new part.
+      const last = lastAgent(state)?.[1];
+      const turns = last?.running && !last.blocks.length ? state.turns.slice(0, -1)
+        : last?.running ? withAgent(state, (t) => ({ ...t, running: false, endedAt: at, blocks: settleAnswer(t.blocks) })).turns
+        : state.turns;
+      return { ...state, busy: true, turns: [...turns, { id: nextId("u"), role: "user", text: ev.text, attachments: ev.attachments, at }] };
+    }
     case "peer_message":
       return answer(state, at, (t) => [...t.blocks, { kind: "peer", from: ev.from, address: ev.address, text: ev.text }]);
     case "reset":

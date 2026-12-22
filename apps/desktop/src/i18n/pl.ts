@@ -197,7 +197,7 @@ export const pl = {
   "queue.joins": "Agent dostanie tę rozmowę, gdy skończy pracę.",
   "queue.during": "W trakcie",
   "queue.duringHint": "Agent dostanie to, jak tylko będzie mógł: Claude przy następnym kroku, inni po skończeniu obecnej pracy.",
-  "queue.duringSent": "Agent dostał to w trakcie pracy.",
+  "queue.duringSent": "Wysłane. Agent przeczyta to przy następnym kroku.",
   "queue.after": "Po skończeniu",
   "queue.afterHint": "Agent weźmie to, gdy skończy obecną pracę.",
   "queue.later": "Na później",

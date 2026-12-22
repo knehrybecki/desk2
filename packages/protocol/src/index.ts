@@ -363,6 +363,8 @@ export type ChatEventBody =
   | { type: "user_message"; text: string }
   /** Another session wrote to this one. `address`: what an answer to it is sent to. */
   | { type: "peer_message"; from: string; address: string; text: string }
+  /** The agent read a message it was given while it worked. `id`: the one it was given with. */
+  | { type: "message_taken"; id: string; text: string; attachments: string[] }
   /** Tile chat (mirror): the terminal moved to another conversation; start over. */
   | { type: "reset" }
   /** Settings observed in the terminal, never inferred from chat defaults. */

@@ -68,7 +68,7 @@ export interface ChatBackend {
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   interrupt(chatId: string): Promise<void>;
   /** A message for the running turn; rejects when the agent cannot take it now. */
-  steer?(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
+  steer?(chatId: string, messageId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
   answer(chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void>;
   /** Answers an AskUserQuestion request: question text to the chosen option label or typed text. */
   answerQuestion?(chatId: string, requestId: string, answers: Record<string, string>): Promise<void>;
@@ -900,16 +900,21 @@ export class ChatStore {
   }
 
   /**
-   * Gives a message to the agent while it works; Claude reads it at its next step.
+   * The agent can be given a message while it works; Claude reads it at its next step.
    * False: the message waits for the end of the turn. So it does with an open permission
    * request or question, and in a terminal, where pasted text could answer such a dialog.
    */
-  async steer(id: string, text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
+  canSteer(id: string): boolean {
     const t = this.threads.get(id);
     if (!t?.chat.busy || t.chat.pending || t.meta.mirror || t.meta.mcpChanging || this.suspended.has(id) || this.configuring.has(id)) return false;
-    if (!this.backend.steer || !t.meta.started || t.meta.apiFallback || threadModel(t.meta).agent !== "claude") return false;
+    return !!this.backend.steer && !!t.meta.started && !t.meta.apiFallback && threadModel(t.meta).agent === "claude";
+  }
+
+  /** `messageId`: a new UUID, which `message_taken` repeats. False: the agent did not get it. */
+  async steer(id: string, messageId: string, text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
+    if (!this.canSteer(id)) return false;
     try {
-      await this.backend.steer(id, text, attachments);
+      await this.backend.steer!(id, messageId, text, attachments);
       return true;
     } catch {
       return false;

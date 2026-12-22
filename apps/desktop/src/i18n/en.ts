@@ -197,7 +197,7 @@ export const en: Record<MessageKey, string> = {
   "queue.joins": "The agent gets this conversation when it finishes its work.",
   "queue.during": "During work",
   "queue.duringHint": "The agent gets it as soon as it can: Claude at its next step, others when the current work is done.",
-  "queue.duringSent": "The agent got this while working.",
+  "queue.duringSent": "Sent. The agent reads it at its next step.",
   "queue.after": "When done",
   "queue.afterHint": "The agent takes it after the current work.",
   "queue.later": "For later",
