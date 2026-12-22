@@ -94,7 +94,7 @@ pub struct Status {
     history: Vec<Ring>,
     phone_ready: bool,
 }
-fn minute() -> u16 {
+pub(crate) fn minute() -> u16 {
     let n = chrono::Local::now();
     (n.hour() * 60 + n.minute()) as u16
 }

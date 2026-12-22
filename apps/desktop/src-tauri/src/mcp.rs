@@ -1025,7 +1025,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID", "default": "claude" },
                     "avatar": { "type": "string", "maxLength": 40 },
                     "triggers": { "type": "array", "items": { "type": "object" }, "description": "Bot triggers matching Desk BotTrigger schema." },
-                    "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush"] } },
+                    "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1, "description": "Optional bot run limit per day." },
                     "paused": { "type": "boolean", "default": false }
                 },
@@ -1046,7 +1046,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "agent": { "type": "string", "description": "claude, codex, gemini or an opted-in api_bot_profiles ID" },
                     "avatar": { "type": "string", "maxLength": 40 },
                     "triggers": { "type": "array", "items": { "type": "object" } },
-                    "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush"] } },
+                    "replies": { "type": "array", "items": { "type": "string", "enum": ["inApp", "notification", "phonePush", "call"] } },
                     "dailyLimit": { "type": ["integer", "null"], "minimum": 1 },
                     "paused": { "type": "boolean" }
                 },

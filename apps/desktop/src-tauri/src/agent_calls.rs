@@ -126,7 +126,7 @@ fn sentence(words: &str) -> Option<String> {
     })
 }
 /// Enough of the result to hear it: whole sentences, at most 600 characters.
-fn in_short(words: &str) -> String {
+pub(crate) fn in_short(words: &str) -> String {
     let words = words.trim();
     let Some((end, _)) = words.char_indices().nth(600) else {
         return words.into();

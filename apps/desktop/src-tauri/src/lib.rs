@@ -9,6 +9,7 @@ pub mod docker;
 pub mod review;
 pub mod agents;
 pub mod agent_calls;
+mod bot_calls;
 pub mod apns;
 pub mod automations;
 pub mod backend;
@@ -426,6 +427,7 @@ impl remote::Bridge for AppBridge {
     ) -> Result<remote::StartedCall, String> {
         use chat::{Agent, ChatEvent, Chats, Config, Permission};
         if let Some(id) = incoming_id.filter(|id| agent_calls::is_call(&self.app, id)) { return agent_calls::answer(&self.app, id); }
+        if let Some(id) = incoming_id.filter(|id| bot_calls::is_call(id)) { return bot_calls::answer(&self.app, id); }
         if self.app.state::<lock::Lock>().is_locked() {
             return Err("desk is locked".into());
         }
@@ -512,6 +514,7 @@ impl remote::Bridge for AppBridge {
             return Err("desk is locked".into());
         }
         if agent_calls::is_call(&self.app, call_id) { return agent_calls::say(&self.app, call_id, text); }
+        if bot_calls::is_call(call_id) { return bot_calls::say(&self.app, call_id, text); }
         let waiter = self.call_waiter(call_id)?;
         let chats = self.app.state::<chat::Chats>();
         let turn = if text.trim().is_empty() {
@@ -545,6 +548,7 @@ impl remote::Bridge for AppBridge {
 
     fn call_end(&self, call_id: &str) {
         if agent_calls::is_call(&self.app, call_id) { agent_calls::end(&self.app, call_id); return; }
+        if bot_calls::is_call(call_id) { bot_calls::end(call_id); return; }
         self.calls.lock().unwrap().remove(call_id);
         self.app.state::<chat::Chats>().close(call_id);
     }
@@ -559,11 +563,7 @@ impl remote::Bridge for AppBridge {
 
     fn decline_pending_call(&self, id: &str) -> bool {
         if agent_calls::is_call(&self.app, id) { return agent_calls::finish(&self.app, id, "declined").is_ok(); }
-        let taken = self
-            .app
-            .state::<remote::PendingCalls>()
-            .take(id, remote::now())
-            .is_some();
+        let taken = call_pending_dismiss(self.app.clone(), id.into());
         if taken {
             let _ = self.app.emit("call://remote-handled", id);
         }
@@ -574,6 +574,7 @@ impl remote::Bridge for AppBridge {
 /// The desk answered, declined or ignored a ring: the phone must stop ringing too.
 #[tauri::command]
 fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
+    if bot_calls::is_call(&id) { return bot_calls::claim(&app, &id); }
     app.state::<remote::PendingCalls>().take(&id, remote::now()).is_some()
 }
 

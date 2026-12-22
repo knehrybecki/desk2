@@ -1,0 +1,254 @@
+//! A bot with the reply "Dzwoni" calls when its run ends. It says its name, why it calls and what came out of the run.
+//! After that one talks in the bot's own conversation (`bot:<id>`), on the computer and on the phone alike.
+
+use crate::agent_calls::{Calls, Destination, in_short, minute};
+use crate::remote::{self, PendingCall, PendingCalls, StartedCall, TurnWaiter};
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+const PREFIX: &str = "bot-call-";
+const RINGS_FOR: Duration = Duration::from_secs(60);
+/// How long a call waits for a free line and an unlocked Desk.
+const WAITS_FOR: Duration = Duration::from_secs(60 * 60);
+/// A job given in the call may take long.
+const WORK_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub id: String,
+    pub name: String,
+    pub agent: String,
+    pub project: String,
+}
+
+#[derive(Clone)]
+struct Ring {
+    caller: Caller,
+    greeting: String,
+}
+
+/// Somebody answered on the phone. On the computer the window leads the conversation itself.
+#[derive(Clone)]
+struct Active {
+    caller: Caller,
+    /// What the bot said first. Its conversation learns it with the first words of the person.
+    greeting: Option<String>,
+    waiter: Arc<TurnWaiter>,
+}
+
+#[derive(Default)]
+struct Line {
+    ringing: HashMap<String, Ring>,
+    active: HashMap<String, Active>,
+}
+
+static LINE: LazyLock<Mutex<Line>> = LazyLock::new(Mutex::default);
+
+fn line() -> MutexGuard<'static, Line> {
+    LINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn is_call(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+/// Marks that belong on a screen, not in speech.
+fn plain(words: &str) -> String {
+    let lines = words.lines().map(|line| {
+        line.trim().trim_start_matches(['#', '-', '*', '>', ' ']).replace(['*', '`'], "")
+    });
+    lines.filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn introduce(name: &str, why: &str, words: &str) -> String {
+    format!("Siema, tu {}. {why} {}", name.trim(), in_short(&plain(words))).trim().into()
+}
+
+/// What the bot says about a run that has just ended.
+pub fn about_run(name: &str, trigger: &str, failed: bool, answer: &str) -> String {
+    let why = match trigger {
+        _ if failed => "Dzwonię, bo zadanie się nie udało.",
+        "schedule" | "catch-up" => "Dzwonię z wynikiem zaplanowanej pracy.",
+        "manual" => "Dzwonię, bo zlecona praca jest skończona.",
+        _ => "Dzwonię, bo coś się wydarzyło i jest już wynik.",
+    };
+    introduce(name, why, answer)
+}
+
+/// Rings as soon as the line is free. In the quiet hours there is no call; the result stays in the bot's history.
+pub fn call<R: Runtime>(app: AppHandle<R>, caller: Caller, greeting: String) {
+    std::thread::spawn(move || {
+        let until = Instant::now() + WAITS_FOR;
+        while Instant::now() < until {
+            let Some(calls) = app.try_state::<Calls>() else { return };
+            let (quiet, busy, destination) = {
+                let e = calls.store.engine.lock().unwrap();
+                let busy = e.history.iter().any(|r| r.status == "ringing" || r.status == "answered");
+                (e.rules.quiet_at(minute()), busy, e.rules.destination)
+            };
+            if quiet {
+                return;
+            }
+            let locked = app.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked());
+            let ring = Ring { caller: caller.clone(), greeting: greeting.clone() };
+            if !busy && !locked && let Some(id) = take_line(ring) {
+                return ring_out(&app, &id, &caller, &greeting, destination);
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    });
+}
+
+/// The id of the new call, or None while another bot is on the line.
+fn take_line(ring: Ring) -> Option<String> {
+    let mut line = line();
+    if !line.ringing.is_empty() || !line.active.is_empty() {
+        return None;
+    }
+    let id = format!("{PREFIX}{:016x}", rand::random::<u64>());
+    line.ringing.insert(id.clone(), ring);
+    Some(id)
+}
+
+fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting: &str, destination: Destination) {
+    let title = format!("{} dzwoni", caller.name.trim());
+    // The result is for the person who answers, not for a lock screen.
+    let reason = "Bot ma dla Ciebie wynik swojej pracy.";
+    let project = (!caller.project.is_empty()).then(|| caller.project.clone());
+    if matches!(destination, Destination::Phone | Destination::Both) {
+        if let Some(pending) = app.try_state::<PendingCalls>() {
+            pending.push(PendingCall {
+                id: id.into(),
+                agent: caller.agent.clone(),
+                title: title.clone(),
+                reason: reason.into(),
+                project: project.clone(),
+                initial_prompt: None,
+                ts: remote::now(),
+            });
+        }
+        crate::apns::notify_incoming_call_async(id.into(), title.clone(), reason.into());
+    }
+    if matches!(destination, Destination::Mac | Destination::Both) {
+        let _ = app.emit_to("main", "call://incoming", serde_json::json!({
+            "id": id, "agent": caller.agent, "title": title, "subtitle": "Bot", "reason": reason,
+            "greeting": greeting, "botId": caller.id, "cwd": project,
+        }));
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+        }
+    }
+    std::thread::sleep(RINGS_FOR);
+    if claim(app, id) {
+        let _ = app.emit("call://remote-handled", id);
+    }
+}
+
+fn take<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<Ring> {
+    let ring = line().ringing.remove(id)?;
+    if let Some(pending) = app.try_state::<PendingCalls>() {
+        pending.take(id, remote::now());
+    }
+    Some(ring)
+}
+
+/// Whoever claims the ring has it: it is answered, declined or over. Only one can.
+pub fn claim<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
+    take(app, id).is_some()
+}
+
+/// Answered on the phone.
+pub fn answer(app: &AppHandle, id: &str) -> Result<StartedCall, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let ring = take(app, id).ok_or("To połączenie już nie dzwoni.")?;
+    let greeting = Some(ring.greeting.clone());
+    line().active.insert(id.into(), Active { caller: ring.caller, greeting: greeting.clone(), waiter: Arc::default() });
+    Ok(StartedCall { call_id: id.into(), project: None, greeting })
+}
+
+pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
+    crate::unlocked(&app.state::<crate::lock::Lock>())?;
+    let (waiter, turn) = {
+        let mut line = line();
+        let active = line.active.get_mut(id).ok_or("Połączenie zakończone.")?;
+        let waiter = active.waiter.clone();
+        if text.trim().is_empty() {
+            // The phone's earlier request timed out: keep waiting for that turn.
+            let turn = waiter.running_turn().ok_or("Brak trwającej odpowiedzi.")?;
+            (waiter, turn)
+        } else {
+            let turn = waiter.begin()?;
+            let ask = serde_json::json!({
+                "kind": "botCallSay", "id": active.caller.id, "text": text, "greeting": active.greeting.take(),
+            });
+            let (app, id, active) = (app.clone(), id.to_string(), active.clone());
+            std::thread::spawn(move || work(&app, &id, &active, &ask));
+            (waiter, turn)
+        }
+    };
+    waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+}
+
+/// One turn of the bot in the window. When the person has hung up meanwhile, the bot calls back with the answer.
+fn work(app: &AppHandle, id: &str, active: &Active, ask: &serde_json::Value) {
+    let reply = crate::phone_window::ask(app, ask, WORK_LIMIT).map_err(String::from);
+    let line = line();
+    if !line.active.contains_key(id) {
+        drop(line);
+        let (why, words) = match &reply {
+            Ok(said) => ("Dzwonię, bo zlecona praca jest skończona.", said["text"].as_str().unwrap_or_default()),
+            Err(error) => ("Dzwonię, bo zadanie się nie udało.", error.as_str()),
+        };
+        return call(app.clone(), active.caller.clone(), introduce(&active.caller.name, why, words));
+    }
+    match reply {
+        Ok(said) => active.waiter.push(said["text"].as_str().unwrap_or_default()),
+        Err(error) => active.waiter.fail(error),
+    }
+    active.waiter.finish(false);
+}
+
+pub fn end(id: &str) {
+    if let Some(active) = line().active.remove(id) {
+        active.waiter.fail("Połączenie zakończone.".into());
+        active.waiter.finish(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bot_says_its_name_why_it_calls_and_the_result() {
+        assert_eq!(
+            about_run("Poranek", "schedule", false, "## Raport\n\n- **Testy** przechodzą.\n- `main` jest czysty."),
+            "Siema, tu Poranek. Dzwonię z wynikiem zaplanowanej pracy. Raport\nTesty przechodzą.\nmain jest czysty."
+        );
+        assert_eq!(about_run("Naprawy", "manual", false, ""), "Siema, tu Naprawy. Dzwonię, bo zlecona praca jest skończona.");
+        assert_eq!(
+            about_run("Naprawy", "gitPush", true, "Brak sieci."),
+            "Siema, tu Naprawy. Dzwonię, bo zadanie się nie udało. Brak sieci."
+        );
+        assert!(about_run("Naprawy", "gitPush", false, "").contains("coś się wydarzyło"));
+    }
+
+    #[test]
+    fn one_bot_calls_at_a_time_and_one_person_answers() {
+        let app = tauri::test::mock_app();
+        app.manage(PendingCalls::default());
+        let ring = || Ring {
+            caller: Caller { id: "b1".into(), name: "Naprawy".into(), agent: "claude".into(), project: String::new() },
+            greeting: "Siema, tu Naprawy.".into(),
+        };
+        let id = take_line(ring()).unwrap();
+        assert!(is_call(&id) && !is_call("agent-call-1"));
+        assert!(take_line(ring()).is_none());
+        assert!(claim(app.handle(), &id));
+        assert!(!claim(app.handle(), &id), "somebody has it already");
+        let next = take_line(ring()).unwrap();
+        assert!(claim(app.handle(), &next));
+    }
+}

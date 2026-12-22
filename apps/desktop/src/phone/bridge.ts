@@ -50,7 +50,9 @@ export interface PhoneParts {
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
   | { kind: "startsInChat"; agent: string }
-  | { kind: "begin"; slug: string; text: string };
+  | { kind: "begin"; slug: string; text: string }
+  /** Said to a bot that called. `greeting`: what the bot said first, only with the first words. */
+  | { kind: "botCallSay"; id: string; text: string; greeting: string | null };
 
 interface DotStatus { available: boolean; connected: boolean; dotId: string | null; dotName: string | null }
 
@@ -84,6 +86,7 @@ export class PhoneBridge {
         return initialTileView(ask.agent, layout ?? {}, "#?view=chat") === "chat";
       }
       case "begin": return this.begin(ask.slug, ask.text);
+      case "botCallSay": return { text: await this.botCallSay(ask.id, ask.text, ask.greeting) };
       case "talks": return { talks: await this.talks() };
       case "newTalk": return this.newTalk(ask);
       case "renameTalk": {
@@ -112,6 +115,39 @@ export class PhoneBridge {
         return {};
       }
       default: throw new Error("not a valid request");
+    }
+  }
+
+  // ---- a bot that called ------------------------------------------------------------------------------------------
+
+  /** The bot's own conversation, which now knows that the bot called and what it said. */
+  async openBotCall(id: string, greeting: string): Promise<string> {
+    const thread = await this.bot(id);
+    this.p.store.note(thread, `[Desk: właśnie dzwonisz do właściciela. Na początku padły Twoje słowa: „${greeting}”. Właściciel odebrał i odpowiada głosem, a Twoje odpowiedzi czyta lektor: mów krótko, zwykłymi zdaniami, bez formatowania.]`);
+    return thread;
+  }
+
+  /** Waits for the whole answer, because the phone reads it aloud. */
+  private async botCallSay(id: string, text: string, greeting: string | null): Promise<string> {
+    const { store } = this.p;
+    const thread = greeting ? await this.openBotCall(id, greeting) : await this.bot(id);
+    while (store.get(thread) && !store.accepts(thread)) {
+      await later(250, null);
+      store.flush();
+    }
+    const before = store.get(thread)?.chat.turns.length ?? 0;
+    const sent = store.send(thread, text).then(() => true);
+    for (let idle = 0; ; await later(250, null)) {
+      store.flush();
+      const chat = store.get(thread)?.chat;
+      if (!chat) throw new Error(this.p.desk().tr("Tego bota już nie ma."));
+      const turn = chat.turns.slice(before).findLast((t) => t.role === "agent");
+      const said = turn?.role === "agent" ? turn.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("") : "";
+      const error = (turn?.role === "agent" && turn.error) || chat.error;
+      if (chat.busy) idle = 0;
+      else if (said) return said;
+      else if (error) throw new Error(error);
+      else if (await Promise.race([sent, false]) && ++idle > 8) return "";
     }
   }
 
