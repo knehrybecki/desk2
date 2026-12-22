@@ -572,7 +572,7 @@ fn call_pending_dismiss(app: AppHandle, id: String) -> bool {
 
 #[tauri::command]
 async fn remote_start(r: State<'_, remote::RemoteState>) -> Result<remote::RemoteInfo, String> {
-    r.start().await
+    r.switch_on().await
 }
 
 #[tauri::command]
@@ -3186,8 +3186,10 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let remote = resume_handle.state::<remote::RemoteState>();
                 // Right after login the network may not be there yet.
-                while remote.resumes() && remote.start().await.is_err() {
-                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                if remote.resumes() {
+                    while !remote.resume().await {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    }
                 }
             });
             let push_handle = app.handle().clone();

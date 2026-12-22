@@ -207,6 +207,8 @@ export function NativeRemoteView() {
                       className="btn-ghost btn-sm"
                       onClick={() =>
                         void run(async () => {
+                          // The click also ends "Wyłącz"; a code asked for by the page itself does not.
+                          await api.remoteStart();
                           const next = await api.remotePairing();
                           setPairing(next);
                           setNowSec(Math.floor(Date.now() / 1000));

@@ -25,6 +25,10 @@ use tauri::{AppHandle, Manager};
 /// Labels of the windows over the other screens: `lock-cover-0`, `-1`, ...
 const COVER: &str = "lock-cover";
 
+/// In the support folder while Desk is locked. The lock itself does not outlive Desk; this file
+/// keeps remote access from coming back by itself after a Desk that ended locked.
+pub const LOCKED_FILE: &str = "desk-locked";
+
 #[derive(Default)]
 pub struct Lock {
     /// `(locked, epoch)`. `epoch` bumps on every transition so queued work can
@@ -123,6 +127,7 @@ impl Lock {
         if !self.lock_transition() {
             return Ok(());
         }
+        let _ = std::fs::write(crate::env::support_dir().join(LOCKED_FILE), "");
         // The bar stands above every window, also above the lock.
         let _ = crate::freefall::close(app);
         if cfg!(target_os = "macos") {
@@ -167,6 +172,7 @@ impl Lock {
         self.authenticating.store(false, Ordering::SeqCst);
         result?;
         self.unlock_transition();
+        let _ = std::fs::remove_file(crate::env::support_dir().join(LOCKED_FILE));
         {
             let _covers = self.covers.lock().unwrap_or_else(|e| e.into_inner());
             cover_screens(app, false);
