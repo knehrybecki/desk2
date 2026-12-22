@@ -1205,7 +1205,8 @@ export class Component extends DCLogic {
                 return {
                   depth: Math.min(depth, 3),
                   child: depth > 0,
-                  lead: depth === 0 && (helpers.length > 0 || pSess.some((x) => x.parent === en.id)),
+                  manager: !!en.manager,
+                  lead: depth === 0 && !en.manager && (helpers.length > 0 || pSess.some((x) => x.parent === en.id)),
                   helpers,
                   helperDepth: Math.min(depth + 1, 4),
                   id: en.id,

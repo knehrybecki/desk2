@@ -37,6 +37,11 @@
 .se .se-node[data-on=true]{background:var(--elevated-2);box-shadow:var(--specular),0 3px 9px color-mix(in srgb,var(--stage) 25%,transparent)}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
 .se .se-item{padding:5px 8px 6px 15px;gap:9px}
+/* The crown of a session in Manager mode sits on top of its avatar, clear of the logo. */
+.se .se-face{position:relative;display:inline-flex;flex:none}
+.se .se-crown{position:absolute;left:0;right:0;bottom:calc(100% - 4px);display:flex;justify-content:center;color:var(--amber)}
+.se .se-crown svg{width:13px;height:13px}
+.se .se-item:has(.se-crown){padding-top:12px}
 /* Delegated work hangs under the session that gave it. */
 .se [data-depth="1"]{padding-left:16px}
 .se [data-depth="2"]{padding-left:32px}

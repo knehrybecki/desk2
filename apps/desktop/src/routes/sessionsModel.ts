@@ -18,6 +18,8 @@ export interface SesSession {
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
+  /** Its chat is in Manager mode. */
+  manager?: boolean;
   /** The session that handed this one its task. */
   parent?: string;
   /** Agents working inside this session's chat, which have no tile of their own. */
@@ -61,6 +63,8 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** Whether Manager mode is on in the chat. */
+  manager?: boolean;
   helpers?: SesHelper[];
 }
 
@@ -254,6 +258,7 @@ export function buildSesModel(input: SesInput): SesModel {
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
       workflow: i.flows?.has(s.slug) ?? false,
+      manager: override?.manager,
       parent: s.parent,
       helpers: asleep ? undefined : override?.helpers,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,

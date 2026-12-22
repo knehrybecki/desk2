@@ -178,6 +178,26 @@ describe("sessions.logic controller regressions", () => {
     },
   );
 
+  it("crowns the avatar of a session in Manager mode instead of calling it the lead", () => {
+    const helpers = [{ id: "h", name: "x", task: "t", status: "running" }];
+    for (const [lang, manager, lead] of [["pl", "Kierownik", "główna"], ["en", "Manager", "lead"]] as const) {
+      const tr = makeTr(lang);
+      const openHelper = vi.fn();
+      const { c } = makeController({}, { tr, openHelper });
+      const html = () => renderToStaticMarkup(renderTemplate(compile(template), c.renderVals(), tr));
+      expect(html()).not.toContain("se-crown");
+      // On as soon as the mode is, also before it has any session under it.
+      c.state.sessions[0].manager = true;
+      expect(html()).toContain(`class="se-crown" role="img" aria-label="${manager}" title="${manager}"`);
+      c.state.sessions[0].helpers = helpers;
+      expect(html()).not.toContain(`<span class="badge">${lead}</span>`);
+      expect(html()).toContain('<button type="button" class="se-helper row"');
+      c.state.sessions[0].manager = false;
+      expect(html()).not.toContain("se-crown");
+      expect(html()).toContain(`<span class="badge">${lead}</span>`);
+    }
+  });
+
   it("keeps the single Claude tile header visible when it contains an account label", () => {
     const { c } = makeController();
     c.state.sessions[0].accountName = "Studio test";
