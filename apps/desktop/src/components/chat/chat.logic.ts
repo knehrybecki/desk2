@@ -829,7 +829,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       canConfigure: !meta.mirror && !acp,
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
-      routeReason: meta.autoDecision?.reason ?? "",
+      routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
       modelLabel: acp ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),

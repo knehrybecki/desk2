@@ -1226,7 +1226,7 @@ export class Component extends DCLogic {
                   stateText: tm.stateText,
                   icon: tm.icon,
                   active: en.id === s.focusedSess,
-                  tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title,
+                  tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
                   pick: () => this.focusSession(en.id)
                 };
               })

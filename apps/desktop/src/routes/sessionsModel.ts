@@ -23,6 +23,8 @@ export interface SesSession {
   manager?: boolean;
   /** The session that handed this one its task. */
   parent?: string;
+  /** Why Desk took this model for that task. */
+  why?: string;
   /** Agents working inside this session's chat, which have no tile of their own. */
   helpers?: SesHelper[];
 }
@@ -60,6 +62,8 @@ export interface SessionThreadOverride {
   modelLabel: string;
   /** Effort of the chat; shown at a session that another one gave work to. */
   effort?: string | null;
+  /** Why Desk took this model for work from another session. */
+  why?: string;
   /** Optional first-prompt title when user has not set a custom layout title. */
   title?: string;
   /** Active account id (for Claude profile display). */
@@ -263,6 +267,7 @@ export function buildSesModel(input: SesInput): SesModel {
       workflow: i.flows?.has(s.slug) ?? false,
       manager: override?.manager,
       parent: s.parent,
+      why: override?.why,
       helpers: asleep ? undefined : override?.helpers,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };

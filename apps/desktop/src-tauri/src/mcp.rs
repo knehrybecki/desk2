@@ -27,6 +27,7 @@ use crate::automations::{
     self, Bot, BotSpec, PermissionMode, Permissions, Reply, Trigger,
 };
 use crate::claude_import::{self, McpScope, McpSpec};
+use crate::delegation::{Advice, Fit, Suggestion};
 use crate::discovery::Project;
 use crate::orchestrator;
 use crate::remote::{PermissionRequest, RemoteSession};
@@ -381,6 +382,8 @@ pub struct OpenSessionRequest {
     pub model: Option<String>,
     /// Asked for with a task; without it the owner's setting for delegated sessions counts.
     pub effort: Option<String>,
+    /// Set by the engine when nobody named a model: what Desk took and why.
+    pub(crate) suggestion: Option<Suggestion>,
     /// Work handed to the new session as its first message.
     pub task: Option<String>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
@@ -464,6 +467,10 @@ pub trait McpHost: Send + Sync + 'static {
     }
     /// The account of a session that gets a task and for which none was named: the lead's, else the project's.
     fn account_for_task(&self, _lead: Option<&str>, _project_path: &str, _agent: &str) -> Option<String> { None }
+    /// Agent, account, model and effort for a task without a model. What was named stays as it is.
+    fn suggest(&self, _lead: Option<&str>, _project_path: &str, _agent: Option<&str>, _account: Option<&str>, _task: &str) -> Result<Option<Suggestion>, String> { Ok(None) }
+    /// Whether an open session still suits a further task.
+    fn fit_child_task(&self, _slug: &str, _task: &str) -> Fit { Fit::fits("") }
     /// Whether `slug` is an open session that the tile `parent` gave work to.
     fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
         let _ = (parent, slug);
@@ -1142,7 +1149,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "instance": { "type": "integer", "minimum": 0, "maximum": 64, "default": 1 },
                     "account": { "type": "string", "description": "Optional account id. With a task the default is your own account, else the project's." },
                     "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
-                    "model": { "type": "string", "description": "Optional model id for that agent." },
+                    "model": { "type": "string", "description": "Optional model id for that agent. With a task leave it out (and the agent too) unless the owner named one: Desk then takes them by the kind and size of the task, the limits of the account and the cost, and `why` in the answer says what it took." },
                     "effort": { "type": "string", "enum": EFFORTS, "description": "Thinking effort, only with a task. Leave it out to use the owner's setting for delegated sessions (low unless changed); raise it only for hard work." },
                     "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode)." }
                 },
@@ -1353,12 +1360,13 @@ fn delegation_tools() -> [Value; 3] {
         }),
         json!({
             "name": "send_task",
-            "description": "Give a further task to a session you opened with open_session and a task: a correction or the next step of the same topic, whose context it already has. A new topic gets a new session. Only your own delegated sessions. Answers at once: status \"delivered\" (the agent has it) or \"queued\" (it works; the task waits in its queue at `position` and starts by itself). Do not wait for the result; look later with list_sessions and read_conversation.",
+            "description": "Give a further task to a session you opened with open_session and a task: a correction or the next step of the same topic, whose context it already has. A new topic gets a new session. Only your own delegated sessions. Answers at once: status \"delivered\" (the agent has it) or \"queued\" (it works; the task waits in its queue at `position` and starts by itself). Do not wait for the result; look later with list_sessions and read_conversation. Desk first checks whether the session still suits the task (room in its context, limit of its account, model); `fit` says how. When it does not, nothing is sent and the error says whether to change its model or to open a fresh session with a summary.",
             "inputSchema": {
                 "type": "object",
                 "required": ["slug", "task"],
                 "properties": {
                     "slug": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The slug that open_session returned." },
+                    "anyway": { "type": "boolean", "default": false, "description": "Send it although the session does not suit the task. Only when the owner asked for exactly that." },
                     "task": { "type": "string", "minLength": 1, "maxLength": MAX_TASK_CHARS }
                 },
                 "additionalProperties": false
@@ -2947,7 +2955,17 @@ impl McpEngine {
                     .ok_or_else(|| "projectPath is required".to_string())?;
                 let project_path = self.resolve_known_project(&raw_project)?;
                 let nesting_depth = self.child_depth(session)?;
-                let requested_agent = optional_str(obj, "agent", 40)?.unwrap_or_else(|| {
+                let model = optional_str(obj, "model", 100)?;
+                let task = optional_str(obj, "task", MAX_TASK_CHARS)?;
+                let account = optional_str(obj, "account", 80)?;
+                let named_agent = optional_str(obj, "agent", 40)?;
+                let parent = task.as_ref().and_then(|_| tile_of(session));
+                // Settled before the person is asked, so that they see where the work will really go.
+                let suggestion = match &task {
+                    Some(task) if model.is_none() => self.host.suggest(parent.as_deref(), &project_path, named_agent.as_deref(), account.as_deref(), task)?,
+                    _ => None,
+                };
+                let requested_agent = named_agent.or_else(|| suggestion.as_ref().map(|s| s.agent.clone())).unwrap_or_else(|| {
                     self.orchestration.lock().unwrap_or_else(|e| e.into_inner()).leader_agent.clone()
                 });
                 let agent = if requested_agent.eq_ignore_ascii_case("agy")
@@ -2979,15 +2997,12 @@ impl McpEngine {
                     }
                     None => 1,
                 };
-                let account = optional_str(obj, "account", 80)?;
-                let resume = optional_str(obj, "resume", 100)?;
+                let resume =optional_str(obj, "resume", 100)?;
                 if let Some(id) = &resume
                     && (agent != "claude" || !crate::conversations::is_session_id(id))
                 {
                     return Err(format!("cannot resume {agent} conversation '{id}'"));
                 }
-                let model = optional_str(obj, "model", 100)?;
-                let task = optional_str(obj, "task", MAX_TASK_CHARS)?;
                 if task.is_some() && resume.is_some() {
                     return Err("task starts a new conversation and cannot be combined with resume".into());
                 }
@@ -3003,18 +3018,19 @@ impl McpEngine {
                         return Err(format!("effort must be one of: {}", EFFORTS.join(", ")));
                     }
                 }
-                let parent = task.as_ref().and_then(|_| tile_of(session));
-                // Settled before the person is asked, so that they see where the work will really go.
-                let account = match &task {
-                    Some(_) => account.or_else(|| self.host.account_for_task(parent.as_deref(), &project_path, &agent)),
-                    None => account,
+                let account = match (&task, &suggestion) {
+                    (Some(_), Some(s)) => account.or_else(|| s.account.clone()),
+                    (Some(_), None) => account.or_else(|| self.host.account_for_task(parent.as_deref(), &project_path, &agent)),
+                    _ => account,
                 };
+                let model = model.or_else(|| suggestion.as_ref()?.model.clone());
                 let details = format!(
-                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\ntask: {}",
+                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
                     account.as_deref().unwrap_or("(default)"),
                     resume.as_deref().unwrap_or("(new)"),
                     model.as_deref().unwrap_or("(default)"),
-                    effort.as_deref().unwrap_or("(default)"),
+                    effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)"),
+                    suggestion.as_ref().map(|s| format!("why: {}\n", s.reason)).unwrap_or_default(),
                     task.as_deref().map_or("(none)".into(), |task| redact_text(task, Some(&session.token)))
                 );
                 Ok(PreparedWrite {
@@ -3029,13 +3045,14 @@ impl McpEngine {
                         resume,
                         model,
                         effort,
+                        suggestion,
                         task,
                         parent,
                     }),
                 })
             }
             "send_task" => {
-                reject_unknown_keys(obj, &["slug", "task"])?;
+                reject_unknown_keys(obj, &["slug", "task", "anyway"])?;
                 let slug = required_str(obj, "slug", 200)?;
                 let task = required_str(obj, "task", MAX_TASK_CHARS)?.replace("\r\n", "\n");
                 // It may be pasted into a terminal, where these end the paste and press keys. Refused, not removed:
@@ -3046,10 +3063,21 @@ impl McpEngine {
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.child_depth(session)?;
                 self.host.check_child_session(&parent, &slug)?;
+                let fit = self.host.fit_child_task(&slug, &task);
+                let anyway = obj.get("anyway").map_or(Some(false), Value::as_bool).ok_or("anyway must be true or false")?;
+                let advice = match fit.advice {
+                    _ if anyway => None,
+                    Advice::Fits => None,
+                    Advice::ChangeModel => Some("change its model with set_session_model, then send the task again"),
+                    Advice::Fresh => Some("open a fresh session with open_session and a summary of the topic in its task"),
+                };
+                if let Some(advice) = advice {
+                    return Err(format!("nothing was sent to {slug}: {}. {advice}. If the owner wants it there all the same, repeat with anyway: true", fit.why));
+                }
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → send_task", session.agent, session.slug),
-                    details: format!("Give a task to delegated session\nsession: {slug}\ntask: {}", redact_text(&task, Some(&session.token))),
-                    action: WriteAction::SendTask { parent, slug, task },
+                    details: format!("Give a task to delegated session\nsession: {slug}\nfit: {}\ntask: {}", fit.why, redact_text(&task, Some(&session.token))),
+                    action: WriteAction::SendTask { parent, slug, task, fit: fit.why },
                 })
             }
             "set_session_model" => {
@@ -3243,15 +3271,21 @@ impl McpEngine {
                 }
                 let slug = self.host.open_session(req.clone())?;
                 let summary = format!("opened session {slug} ({} in {})", req.agent, req.project_path);
-                Ok((json!({ "slug": slug, "agent": req.agent, "projectPath": req.project_path }), summary))
+                let mut opened = json!({ "slug": slug, "agent": req.agent, "projectPath": req.project_path });
+                if let Some(s) = &req.suggestion {
+                    opened["model"] = json!(s.model);
+                    opened["why"] = json!(s.reason);
+                }
+                Ok((opened, summary))
             }
-            WriteAction::SendTask { parent, slug, task } => {
+            WriteAction::SendTask { parent, slug, task, fit } => {
                 self.child_depth(session)?;
                 let position = self.host.send_child_task(&parent, &slug, &task)?;
-                let (status, summary) = match position {
+                let (mut status, summary) = match position {
                     0 => (json!({ "slug": slug, "status": "delivered" }), format!("gave a task to {slug}")),
                     _ => (json!({ "slug": slug, "status": "queued", "position": position }), format!("queued a task for {slug}")),
                 };
+                status["fit"] = fit.into();
                 Ok((status, summary))
             }
             WriteAction::SetSessionModel { parent, slug, model, effort } => {
@@ -3401,6 +3435,8 @@ enum WriteAction {
         parent: String,
         slug: String,
         task: String,
+        /// How the session suits the task.
+        fit: String,
     },
     SetSessionModel {
         parent: String,
@@ -4240,6 +4276,17 @@ mod tests {
         fn account_for_task(&self, lead: Option<&str>, _project_path: &str, agent: &str) -> Option<String> {
             Some(format!("{agent}-of-{}", lead.unwrap_or("project")))
         }
+        fn suggest(&self, _lead: Option<&str>, _project_path: &str, agent: Option<&str>, account: Option<&str>, task: &str) -> Result<Option<Suggestion>, String> {
+            if task.contains("bez miejsca") { return Err("Brak dostępnego agenta: claude: wykorzystany limit (7d)".into()); }
+            Ok(task.contains("dobierz").then(|| Suggestion {
+                agent: agent.unwrap_or("codex").into(), account: Some(account.unwrap_or("of-lead").into()), model: Some("gpt-x".into()), effort: Some("high".into()), reason: "duże zadanie".into(),
+            }))
+        }
+        fn fit_child_task(&self, _slug: &str, task: &str) -> Fit {
+            if task.contains("za dużo") { Fit { advice: Advice::Fresh, why: "kontekst 90%".into() } }
+            else if task.contains("za trudne") { Fit { advice: Advice::ChangeModel, why: "za słaby model".into() } }
+            else { Fit::fits("kontekst 10%") }
+        }
         fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             let own = self.children.lock().unwrap().iter().any(|(p, s)| p == parent && s == slug);
             if own { Ok(()) } else { Err("only a session you opened with a task".into()) }
@@ -4309,6 +4356,7 @@ mod tests {
                 nesting_depth: 0,
                 model: None,
                 effort: None,
+                suggestion: None,
                 task: None,
                 parent: None,
             })?;
@@ -5722,6 +5770,48 @@ mod tests {
     }
 
     #[test]
+    fn a_task_without_a_model_gets_one_with_a_reason_and_what_was_named_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "root", "test-token");
+        let open = |more: Value| {
+            let mut args = json!({"projectPath": host.project_path(), "task": "dobierz model"});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let write = engine.prepare_write_tool(&session, "open_session", &args)?;
+            let WriteAction::OpenSession(req) = write.action else { panic!("wrong action") };
+            Ok::<_, String>((format!("{} {} {}", req.agent, req.account.unwrap(), req.model.unwrap()), req.effort, req.suggestion, write.details))
+        };
+        let (what, effort, suggestion, details) = open(json!({})).unwrap();
+        assert_eq!((&*what, effort, suggestion.unwrap().effort.as_deref()), ("codex of-lead gpt-x", None, Some("high")));
+        assert!(details.contains("model: gpt-x\neffort: high\nwhy: duże zadanie"), "{details}");
+        let (what, effort, _, details) = open(json!({"agent": "claude", "account": "mine", "effort": "low"})).unwrap();
+        assert_eq!((&*what, effort.as_deref()), ("claude mine gpt-x", Some("low")));
+        assert!(details.contains("effort: low"), "{details}");
+        let (what, _, suggestion, _) = open(json!({"agent": "claude", "model": "opus"})).unwrap();
+        assert_eq!((&*what, suggestion), ("claude claude-of-root opus", None), "a named model is not questioned");
+        assert!(open(json!({"task": "bez miejsca"})).unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn a_further_task_is_not_sent_to_a_session_that_does_not_suit_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "root", "test-token");
+        host.children.lock().unwrap().push(("root".into(), "kid".into()));
+        let send = |more: Value| {
+            let mut args = json!({"slug": "kid"});
+            args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            engine.prepare_write_tool(&session, "send_task", &args).map(|w| w.details)
+        };
+        assert!(send(json!({"task": "dalej"})).unwrap().contains("fit: kontekst 10%"));
+        let full = send(json!({"task": "za dużo"})).unwrap_err();
+        assert!(full.contains("nothing was sent") && full.contains("90%") && full.contains("open_session") && full.contains("summary"), "{full}");
+        assert!(send(json!({"task": "za trudne"})).unwrap_err().contains("set_session_model"));
+        assert!(send(json!({"task": "za dużo", "anyway": true})).is_ok());
+        assert!(send(json!({"task": "za dużo", "anyway": "yes"})).is_err());
+    }
+
+    #[test]
     fn a_task_goes_only_to_a_session_of_ones_own_and_says_whether_it_waits() {
         let tmp = tempfile::tempdir().unwrap();
         let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
@@ -5762,8 +5852,8 @@ mod tests {
             *host.waiting.lock().unwrap() = waiting;
             engine.exec_write_tool(&session, send(&session, args.clone()).unwrap().action).unwrap().0
         };
-        assert_eq!(run(0), json!({ "slug": "kid", "status": "delivered" }));
-        assert_eq!(run(2), json!({ "slug": "kid", "status": "queued", "position": 2 }));
+        assert_eq!(run(0), json!({ "slug": "kid", "status": "delivered", "fit": "kontekst 10%" }));
+        assert_eq!(run(2), json!({ "slug": "kid", "status": "queued", "position": 2, "fit": "kontekst 10%" }));
         assert_eq!(*host.tasks.lock().unwrap(), vec![("kid".to_string(), "Popraw nagłówek".to_string()); 2]);
         // Closed, or opened by somebody else, while the person considered the request.
         let late = send(&session, args.clone()).unwrap();

@@ -275,6 +275,52 @@ describe("sessions", () => {
     expect(await bridge.answer({ kind: "account", slug: "a" })).toBeNull();
   });
 
+  describe("how well a model fits a task", () => {
+    const catalog = { errors: [], models: [
+      { id: "opus", name: "Opus 5.6", agent: "claude", efforts: ["low", "high"] }, { id: "haiku", name: "Haiku 5.5", agent: "claude", efforts: ["low", "high"] },
+    ] };
+    const small = { id: "tiny", name: "Tiny", agent: "claude", efforts: ["low"] };
+
+    it("tells what a model costs and holds", async () => {
+      const { bridge } = setup();
+      fetchCatalog.mockResolvedValue(catalog);
+      const rate = (ask: object) => bridge.answer({ kind: "rate", agent: "claude", effort: "low", size: "small", ...ask } as never);
+      expect(await rate({ model: "haiku" })).toMatchObject({ model: "haiku", effort: "low", source: "Artificial Analysis", window: 1_000_000 });
+      expect(await rate({ model: "" })).toMatchObject({ model: "opus" });
+      expect(await rate({ model: "gone" })).toBeNull();
+    });
+
+    it("tells a stronger model only while Desk chose the present one", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue(catalog);
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "haiku", usualEffort: "low", reason: "małe zadanie" });
+      expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "kid", why: "małe zadanie" }));
+      store.handleEvent({ chatId: "seschat:kid", type: "usage", inputTokens: 1, outputTokens: 1, contextUsed: 900, contextLimit: 1000 } as never);
+      const fit = () => bridge.answer({ kind: "fit", slug: "kid", size: "large", model: "opus" });
+      expect(await fit()).toMatchObject({ agent: "claude", name: "Haiku 5.5", contextUsed: 900, window: 1000, byDesk: true, better: { model: "opus", name: "Opus 5.6" } });
+      // Another effort is not another model; a model that somebody picked stays.
+      await bridge.answer({ kind: "tune", slug: "kid", effort: "high" });
+      expect(await fit()).toMatchObject({ byDesk: true });
+      await bridge.answer({ kind: "tune", slug: "kid", model: "opus" });
+      await bridge.answer({ kind: "tune", slug: "kid", model: "haiku" });
+      expect(await fit()).toMatchObject({ byDesk: false, better: null });
+    });
+
+    it("does not let a lead put a long conversation into a model that cannot hold it", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue({ ...catalog, models: [...catalog.models, small] });
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "opus" });
+      const used = (contextUsed: number) => store.handleEvent({ chatId: "seschat:kid", type: "usage", inputTokens: 1, outputTokens: 1, contextUsed, contextLimit: 2_000_000 } as never);
+      used(1_200_000);
+      await expect(bridge.answer({ kind: "tune", slug: "kid", model: "haiku" })).rejects.toThrow(/1200 tys\..*1000 tys\./);
+      expect(store.get("seschat:kid")!.meta.selectedModel?.id).toBe("opus");
+      // The window of this one is not known: said, not guessed.
+      expect(await bridge.answer({ kind: "tune", slug: "kid", model: "tiny", effort: "low" })).toMatchObject({ note: expect.stringMatching(/1200 tys\..*nieznane/s) });
+    });
+  });
+
   it("tells a lead that the work of a session failed", async () => {
     const { bridge, backend, store, chat } = setup();
     await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });

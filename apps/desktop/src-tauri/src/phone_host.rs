@@ -1,7 +1,9 @@
 //! Carries out what a paired phone asked for (`phone.rs`), through the same code as the window.
 //! `remote.rs` has already checked the right, Desk's lock and that the phone is still paired.
 
+use crate::delegation::{Rate, Talk};
 use crate::phone::{self, Action, Block, PowerAct};
+use crate::router::Size;
 use crate::{App, AppCoffee, accounts, agents, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, phone_window, remote, screen};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -338,15 +340,27 @@ pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> R
 }
 
 /// The first message of a session just opened, in its chat. `effort`: asked for, a model without it is an error.
-/// `usual_effort`: used as far as the model has it.
-pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>) -> Result<(), phone_window::Miss> {
-    phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort }), WRITE).map(drop)
+/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did.
+pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>) -> Result<(), phone_window::Miss> {
+    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason });
+    phone_window::ask(app, &ask, WRITE).map(drop)
 }
 
 /// Agent and account that the chat of a tile works with. `None`: the tile shows its terminal, or nobody answered.
-pub(crate) fn chat_account(app: &AppHandle, slug: &str) -> Option<(String, String)> {
+pub(crate) fn chat_agent(app: &AppHandle, slug: &str) -> Option<(String, Option<String>)> {
     let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
-    Some((answer["agent"].as_str()?.into(), answer["account"].as_str()?.into()))
+    Some((answer["agent"].as_str()?.into(), answer["account"].as_str().map(Into::into)))
+}
+
+/// What the window knows of a model for new work. An empty `model` lets it take the one that suits the size.
+pub(crate) fn rate(app: &AppHandle, agent: &str, model: &str, effort: &str, size: Size) -> Option<Rate> {
+    let ask = json!({ "kind": "rate", "agent": agent, "model": model, "effort": effort, "size": size });
+    serde_json::from_value(phone_window::ask(app, &ask, WRITE).ok()?).ok()
+}
+
+/// The chat of a session before a further task. `model`: what the rules of Auto would take for it.
+pub(crate) fn fit(app: &AppHandle, slug: &str, size: Size, model: &str) -> Option<Talk> {
+    serde_json::from_value(phone_window::ask(app, &json!({ "kind": "fit", "slug": slug, "size": size, "model": model }), WRITE).ok()?).ok()
 }
 
 /// A further message for a session that is open already: where its tile works. Returns its place among what waits for
@@ -385,7 +399,7 @@ fn with_chats(sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Va
         let mut row = json!(session);
         if let Some(chat) = window.as_array().into_iter().flatten().find(|r| r["slug"] == session.slug.as_str()) {
             // The person may have changed the agent of the chat, and the model belongs to that one.
-            for key in ["agent", "model", "effort", "error"] {
+            for key in ["agent", "model", "effort", "error", "why"] {
                 if chat[key].as_str().is_some_and(|text| !text.is_empty()) { row[key] = chat[key].clone(); }
             }
             if row["state"] == "idle" && row["error"].is_string() { row["state"] = "error".into(); }
@@ -582,7 +596,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
     if let Some(text) = for_chat {
-        begin(app, &slug, &text, None, None, None).map_err(|miss| {
+        begin(app, &slug, &text, None, None, None, None).map_err(|miss| {
             let why = String::from(miss);
             tr!("Sesja jest otwarta, ale zadanie do niej nie doszło: {why}", "The session is open, but the task did not reach it: {why}")
         })?;

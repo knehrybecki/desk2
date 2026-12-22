@@ -64,6 +64,24 @@ Podsumowania przekazywane w workflow zachowują dotychczasowy ograniczony
 rozmiar. Nie dodano cache odpowiedzi modelu: wcześniejsza odpowiedź nie
 zastępuje nowej decyzji człowieka ani aktualnego stanu projektu.
 
+## Zadania zlecane przez sesje
+
+`open_session` z zadaniem i bez modelu bierze agenta, model i effort z tych
+samych reguł (`delegation.rs`). Wskazany agent, konto, model i effort wygrywają.
+
+- Konto: to samo co prowadzącego albo projektu. Inne konto tego samego agenta
+  tylko przy włączonym przełączaniu kont. Klucza API Desk sam nie wybiera, a
+  OpenCode bierze tylko wskazany, bo jego dostawca nie jest znany.
+- Reguła bez modelu: `modelFit.ts` bierze najtańszy model agenta, który
+  wystarcza na wielkość zadania, według Artificial Analysis (dane odświeżane
+  co 24 h, bez sieci wbudowane). Brak danych jest nazwany nieznanym.
+- Effort: ustawienie z Opcji; domyślny niski rośnie przy dużym zadaniu.
+- Koszt: przy abonamencie wykorzystanie limitu, przy kluczu API cena tokenów.
+
+`send_task` sprawdza przed wysłaniem kontekst (od 80% świeża sesja), limit
+konta, obrazy i model. Gdy sesja nie pasuje, nic nie wysyła i mówi, co zrobić;
+`anyway` wysyła mimo to. Model wybrany ręcznie nie jest podważany.
+
 ## Integracja launchera
 
 `routing_resolve` przyjmuje `agent`, `model`, `effort`, `accountId`, `prompt`,

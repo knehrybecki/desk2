@@ -33,6 +33,7 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
       brandAvatar: resolvedBrand,
       modelLabel: t.meta.managerMode ? `${baseModelLabel} · Kierownik` : baseModelLabel,
       effort: threadEffort(t.meta),
+      why: t.meta.routeReason,
       title: t.meta.title || undefined,
       accountId: t.meta.account,
       busy: t.chat.busy,
