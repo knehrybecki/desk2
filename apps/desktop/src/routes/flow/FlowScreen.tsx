@@ -212,9 +212,10 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
   const [picked, setPicked] = useState("");
   const [target, setTarget] = useState<BusTarget>({ kind: "all" });
   // The newer version being looked at. It stays as it was opened: only what was shown can be applied.
-  const [opened, setOpened] = useState<FlowView | null>(null);
+  const [opened, setOpened] = useState<{ view: FlowView; run: string } | null>(null);
   const active = Boolean(run && !isOver(run));
-  const next = active ? opened : null;
+  // Applied elsewhere, or another run has started since: back to what goes on.
+  const next = active && opened?.run === run!.id && opened.view.hash !== run!.hash ? opened.view : null;
   // A run goes by the version it was started with until a newer one is applied.
   const def = next?.def ?? (active ? run!.def : (view.def ?? run?.def));
   const shown = next ? undefined : run;
@@ -284,7 +285,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
             outdated && (
               <div className="row wrap fl-note">
                 <span className="muted">{tr("Ten workflow ma nowszą wersję.")}</span>
-                <button type="button" className="btn-ghost btn-sm" onClick={() => setOpened(view)}>
+                <button type="button" className="btn-ghost btn-sm" onClick={() => setOpened({ view, run: run!.id })}>
                   {tr("Zobacz nową wersję")}
                 </button>
               </div>

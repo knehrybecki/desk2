@@ -168,9 +168,23 @@ impl Sim {
         self.give(role, Report { result: result.into(), summary: format!("{role}: {result}"), items: None, question: None });
     }
 
-    pub fn found(&mut self, role: &str, items: &[&str]) {
+    fn list(items: &[&str]) -> Report {
         let items = items.iter().map(|t| ReportItem { title: (*t).into(), detail: format!("szczegóły: {t}") }).collect();
-        self.give(role, Report { result: "ok".into(), summary: "lista".into(), items: Some(items), question: None });
+        Report { result: "ok".into(), summary: "lista".into(), items: Some(items), question: None }
+    }
+
+    pub fn found(&mut self, role: &str, items: &[&str]) {
+        self.give(role, Self::list(items));
+    }
+
+    /// The same when the next session is not ready yet, so the run does not settle.
+    pub fn report_items(&mut self, role: &str, items: &[&str]) {
+        let slug = self.slug(role);
+        self.ev(Event::Reported { role: role.into(), report: Self::list(items) }).unwrap();
+        self.turn(&slug, TurnState::Idle);
+        for _ in 0..5 {
+            self.tick();
+        }
     }
 
     pub fn working(&self) -> Vec<&str> {

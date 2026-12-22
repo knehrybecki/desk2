@@ -6,7 +6,7 @@
 //! every new item becomes a case of its own. A case that comes back to a
 //! starting session ends, and its changes are committed. When all cases of a
 //! round have ended, the next round starts or the run ends.
-use super::def::{ASIDE, Access, Definition, Link, Stuck, slug};
+use super::def::{ASIDE, Access, Definition, Link, Role, Stuck, slug};
 use super::prompt;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -176,6 +176,9 @@ pub struct Job {
     pub tries: BTreeMap<String, u8>,
     /// Where its unfinished changes were put.
     pub branches: Vec<String>,
+    /// The same from the time before, while the newest ones are being put away.
+    #[serde(skip)]
+    earlier: Vec<String>,
     /// Questions it waits with, and once answered the ones to show in the next prompt.
     pub asked: Vec<u32>,
     pub decided: bool,
@@ -202,6 +205,7 @@ impl Job {
             visited: vec![],
             tries: BTreeMap::new(),
             branches: vec![],
+            earlier: vec![],
             asked: vec![],
             decided: false,
             reopened: 0,
@@ -423,6 +427,8 @@ pub enum Event {
     Apply { def: Box<Definition>, end_at_ms: Option<i64> },
     /// Something the owner should read in the Bus.
     Note { kind: BusKind, text: String },
+    /// Desk is locked, so nothing can help a session that is starting.
+    Locked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -515,6 +521,13 @@ impl Run {
         }
     }
 
+    /// A role as its session is to be opened: in the copy its case was given, also
+    /// when a newer definition already names another one.
+    pub fn to_open(&self, id: &str) -> Option<Role> {
+        let (role, r) = (self.def.role(id)?, self.roles.get(id)?);
+        Some(Role { copy: r.copy.clone(), ..role.clone() })
+    }
+
     /// Desk was closed in the middle of the run.
     pub fn interrupted(&mut self, now: i64) {
         self.end(RunState::Stopped, tr!("Desk został zamknięty w trakcie pracy.", "Desk was closed in the middle of the work.").into(), now);
@@ -581,6 +594,12 @@ impl Run {
             Event::Reported { role, report } => self.reported(&role, report)?,
             Event::Saved { job, copy, commit } => self.saved(job, &copy, commit, now),
             Event::Note { kind, text } => drop(self.say(now, kind, None, None, text)),
+            Event::Locked => {
+                for r in self.roles.values_mut().filter(|r| r.phase == Phase::Opening && r.turn == TurnState::Starting) {
+                    r.since_ms = now;
+                }
+                return Ok(fx);
+            }
             Event::SaveFailed { job, copy, error } => self.save_failed(job, &copy, &error, now, &mut fx),
             Event::Answer { question, text } => self.answer(question, &text, now)?,
             Event::Say { role, text } => self.owner_says(role.as_deref(), &text, now, &mut fx)?,
@@ -668,6 +687,8 @@ impl Run {
                 }
                 TurnState::Idle if now >= r.watch.retry_ms => self.send(id, now, fx),
                 TurnState::Working if quiet => {
+                    // It must not come back to life next to the new one.
+                    fx.extend(r.slug.clone().map(|slug| Effect::Interrupt { slug }));
                     let who = self.role_name(id);
                     let why = tr!(
                         format!("Sesja „{who}” od 15 minut stoi i nie przyjmuje polecenia. Desk otwiera dla tej sprawy nową."),
@@ -724,7 +745,8 @@ impl Run {
         let Some(r) = self.roles.get_mut(id) else { return };
         if r.watch.reminders >= REMINDERS {
             let text = tr!("Sesja skończyła bez oddania wyniku, mimo dwóch przypomnień.", "The session finished without handing in a result, despite two reminders.");
-            return self.stuck(id, text.into(), vec![], After::Keep, now, fx);
+            // Its result may still come: in a new session it cannot pass for the next case's.
+            return self.stuck(id, text.into(), vec![], After::Interrupt, now, fx);
         }
         r.watch.reminders += 1;
         if !r.watch.busy {
@@ -808,6 +830,11 @@ impl Run {
 
     fn send(&mut self, id: &str, now: i64, fx: &mut Vec<Effect>) {
         let Some(job) = self.roles.get(id).and_then(|r| r.job) else { return };
+        if self.def.role(id).is_none() {
+            return self.take_back(id);
+        }
+        // The rights may have changed since the case was given.
+        self.hold(self.case_of(job), id);
         let (Some(role), Some(job)) = (self.def.role(id), self.jobs.iter().find(|j| j.id == job)) else { return };
         let text = prompt::job_prompt(self, role, job);
         self.name_results(id);
@@ -954,11 +981,16 @@ impl Run {
 
     /// A case set aside goes on once its changes are off the copy and every question has an answer.
     fn revive(&mut self, case: u32) {
-        let Some(j) = self.jobs.iter().find(|j| j.id == case) else { return };
         let answered = |q: &u32| self.questions.iter().any(|x| x.id == *q && x.answer.is_some());
+        let Some(j) = self.jobs.iter_mut().find(|j| j.id == case) else { return };
         if j.state != JobState::Aside || !j.copies.is_empty() || j.asked.is_empty() || !j.asked.iter().all(answered) {
             return;
         }
+        let earlier = std::mem::take(&mut j.earlier);
+        if j.branches.is_empty() {
+            j.branches = earlier;
+        }
+        let Some(j) = self.jobs.iter().find(|j| j.id == case) else { return };
         let writes = |id: &String| self.def.role(id).is_some_and(|r| r.access == Access::Zmienia);
         let asker = self.questions.iter().find(|q| Some(&q.id) == j.asked.first()).map(|q| q.role.clone());
         let asker = asker.filter(|r| self.def.role(r).is_some()).unwrap_or_else(|| self.def.start[0].clone());
@@ -1028,15 +1060,22 @@ impl Run {
         (self.hash, self.name, self.end_at_ms) = (def.hash(), def.name.clone(), end_at_ms);
         self.def = def;
         // Not told anything yet and not part of it any more: the case goes to someone else.
-        for (_, r) in self.roles.iter_mut().filter(|(id, r)| r.phase == Phase::Opening && self.def.role(id).is_none()) {
-            r.phase = Phase::Idle;
-            let job = r.job.take();
-            if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
-                j.state = JobState::Queued;
-            }
+        let gone: Vec<String> = self.roles.iter().filter(|(id, r)| r.phase == Phase::Opening && self.def.role(id).is_none()).map(|(id, _)| id.clone()).collect();
+        for id in gone {
+            self.take_back(&id);
         }
         self.note(now, tr!("Nowa wersja workflow działa od następnego kroku.", "The new version of the workflow counts from the next step.").into());
         Ok(())
+    }
+
+    /// The session was not told about its case yet: the case waits in the queue again.
+    fn take_back(&mut self, id: &str) {
+        let Some(r) = self.roles.get_mut(id) else { return };
+        r.phase = Phase::Idle;
+        let job = r.job.take();
+        if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
+            j.state = JobState::Queued;
+        }
     }
 
     /// Sessions the new definition no longer has: their cases go back to whoever sent them.
@@ -1395,12 +1434,9 @@ impl Run {
     /// Past the hour: open turns finish, nothing new starts.
     fn wind_down(&mut self, reason: String, since: i64, now: i64, fx: &mut Vec<Effect>) {
         // Not told anything yet: do not start them.
-        for r in self.roles.values_mut().filter(|r| r.phase == Phase::Opening) {
-            let job = r.job.take();
-            r.phase = Phase::Idle;
-            if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
-                j.state = JobState::Queued;
-            }
+        let opening: Vec<String> = self.roles.iter().filter(|(_, r)| r.phase == Phase::Opening).map(|(id, _)| id.clone()).collect();
+        for id in opening {
+            self.take_back(&id);
         }
         if self.roles.values().any(|r| r.job.is_some()) {
             if now - since >= LAST_TURN_MS {
@@ -1442,8 +1478,9 @@ impl Run {
         }
         if let Some(j) = self.job_mut(job) {
             (j.state, j.halted, j.parts) = (JobState::Aside, false, vec![]);
-            if !copies.is_empty() {
-                j.branches.clear();
+            // Kept until there are newer changes: this time there may be none.
+            if !copies.is_empty() && !j.branches.is_empty() {
+                j.earlier = std::mem::take(&mut j.branches);
             }
         }
         if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item) {
@@ -1559,6 +1596,20 @@ impl Run {
         copy.and_then(|c| c.held_by).is_some_and(|h| h != case)
     }
 
+    /// A session that may change files keeps its copy for this case until they are saved.
+    fn hold(&mut self, case: u32, role: &str) {
+        if self.def.role(role).is_none_or(|r| r.access != Access::Zmienia) {
+            return;
+        }
+        let Some(copy) = self.roles.get(role).map(|r| r.copy.clone()) else { return };
+        if let Some(j) = self.job_mut(case).filter(|j| !j.copies.contains(&copy)) {
+            j.copies.push(copy.clone());
+        }
+        if let Some(c) = self.copies.get_mut(&copy) {
+            c.held_by = Some(case);
+        }
+    }
+
     fn give(&mut self, id: u32, now: i64, fx: &mut Vec<Effect>) {
         if self.roles.values().filter(|r| r.job.is_some()).count() >= usize::from(self.def.max_sessions) {
             return;
@@ -1580,6 +1631,7 @@ impl Run {
             if now - r.watch.alive_ms < QUIET_MS {
                 return;
             }
+            fx.extend(r.slug.clone().map(|slug| Effect::Interrupt { slug }));
             r.forget_session();
         }
         let copy = r.copy.clone();
@@ -1587,19 +1639,13 @@ impl Run {
         if taken || self.held(id) {
             return;
         }
-        let writes = self.def.role(&role).is_some_and(|r| r.access == Access::Zmienia);
         if let Some(j) = self.job_mut(id) {
             j.state = JobState::Active;
         }
         if let Some(j) = self.job_mut(case) {
             j.visited.push(role.clone());
-            if writes && !j.copies.contains(&copy) {
-                j.copies.push(copy.clone());
-            }
         }
-        if writes && let Some(c) = self.copies.get_mut(&copy) {
-            c.held_by = Some(case);
-        }
+        self.hold(case, &role);
         let Some(r) = self.roles.get_mut(&role) else { return };
         r.job = Some(id);
         r.report = None;

@@ -294,6 +294,29 @@ describe("the Workflow screen", () => {
     expect(area("Sprawy rundy").querySelectorAll("li")).toHaveLength(5);
   });
 
+  it("goes back to the live run once it works by the version being looked at, or another one starts", async () => {
+    const saved = flowSaved();
+    const live = () => area("Sprawy rundy")?.querySelectorAll("li").length === 5 && !host.textContent!.includes("Oglądasz nową wersję");
+    mocks.flows = [{ ...saved, hash: "h2" }];
+    await show();
+    await click(button("Zobacz nową wersję"));
+    expect(host.textContent).toContain("Oglądasz nową wersję");
+    // Applied from its card in the conversation.
+    await push({ ...flowRunning(), seq: 60, hash: "h2" });
+    expect(live()).toBe(true);
+
+    // A still newer one is open when this run is stopped and another one started.
+    mocks.flows = [{ ...saved, hash: "h3" }];
+    await step(() => mocks.drafted!());
+    await click(button("Zobacz nową wersję"));
+    expect(live()).toBe(false);
+    mocks.flows = [{ ...saved, hash: "h3", run: "run-2" }];
+    await push({ ...flowRunning(), seq: 62, state: "stopped" });
+    await push({ ...flowRunning(), id: "run-2", startedMs: flowRunning().startedMs + 1, hash: "h2" });
+    await step(() => mocks.drafted!());
+    expect(live()).toBe(true);
+  });
+
   it("says before every start what the owner should know, also the second time", async () => {
     mocks.flows = [{ ...flowSaved(), git: false, warnings: ["Projekt nie ma gita."] }];
     mocks.runs = [{ ...flowRunning(), state: "done", git: false, endedMs: FLOW_NOW }];

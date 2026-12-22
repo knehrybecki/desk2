@@ -36,10 +36,14 @@ fn a_turn_without_a_report_is_reminded_twice_then_asked_about() {
     assert!(s.last("naprawia").contains("Desk czeka na wynik"));
     turn_ends(&mut s, "naprawia");
     assert_eq!(s.sent.len(), sent + 2);
+    let silent = s.slug("naprawia");
     turn_ends(&mut s, "naprawia");
     assert_eq!(s.run.questions.len(), 1);
     assert_eq!(s.run.questions[0].text, "Sesja skończyła bez oddania wyniku, mimo dwóch przypomnień.");
     assert!(s.last("naprawia").contains("szczegóły: B"), "the next case goes on");
+    // In a new session: what the old one still hands in cannot pass for this case.
+    assert_ne!(s.slug("naprawia"), silent);
+    assert_eq!(s.interrupted, [silent]);
 }
 
 #[test]
@@ -495,6 +499,7 @@ fn a_hung_session_is_replaced_for_the_next_case() {
     s.settle();
     assert_ne!(s.slug("naprawia"), old);
     assert!(s.last("naprawia").contains("szczegóły: B"));
+    assert_eq!(s.interrupted, [old], "it must not come back to life in the same copy");
 }
 
 #[test]
@@ -578,6 +583,88 @@ fn a_session_that_hangs_before_its_prompt_is_replaced() {
     minutes(&mut s, 2);
     assert_ne!(s.slug("szuka"), first);
     assert_eq!((s.order(), s.run.questions.len()), (vec!["szuka"], 0));
+    assert_eq!(s.interrupted, [first], "it must not come back to life next to the new one");
+}
+
+#[test]
+fn a_session_removed_before_it_took_its_prompt_leaves_its_case_to_the_owner() {
+    let mut s = Sim::new(bugs());
+    s.busy.push("naprawia-2".into());
+    s.report_items("szuka", &["A"]);
+    assert_eq!(s.run.roles["naprawia"].slug.as_deref(), Some("naprawia-2"));
+    // Its prompt is on the way when the owner takes it out of the workflow.
+    s.now += 2000;
+    let fx = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
+    assert!(matches!(fx[0], Effect::Send { .. }));
+    let mut v = bugs();
+    v["roles"].as_array_mut().unwrap().remove(1);
+    v["links"] = json!([{"from": "szuka", "to": "sprawdza"}, {"from": "sprawdza", "to": "szuka"}]);
+    s.ev(Event::Apply { def: Box::new(crate::flow::def::parse(&v).unwrap()), end_at_ms: None }).unwrap();
+    s.ev(Event::SendFailed { role: "naprawia".into(), error: BUSY.into() }).unwrap();
+    s.settle();
+    assert_eq!(s.run.questions.len(), 1);
+    assert_eq!(s.working(), ["szuka"], "the next round goes on");
+}
+
+#[test]
+fn a_session_told_to_change_files_only_now_has_its_work_saved() {
+    let mut v = bugs();
+    v["roles"][1]["access"] = json!("czyta");
+    let mut s = Sim::new(v);
+    s.busy.push("naprawia-2".into());
+    s.report_items("szuka", &["A"]);
+    s.ev(Event::Apply { def: Box::new(crate::flow::def::parse(&bugs()).unwrap()), end_at_ms: None }).unwrap();
+    s.busy.clear();
+    s.settle();
+    assert!(s.last("naprawia").contains("Nie rób commitów"), "{}", s.last("naprawia"));
+    s.report("naprawia", "ok");
+    s.report("sprawdza", "ok");
+    assert_eq!(s.commits, ["A"]);
+}
+
+#[test]
+fn changes_set_aside_before_are_not_forgotten_when_the_case_gets_stuck_again() {
+    let mut s = fixing(bugs());
+    s.give("naprawia", ask("Usunąć stary koszyk?"));
+    let answer = |s: &mut Sim, n: usize| {
+        let id = s.run.questions[n].id;
+        s.ev(Event::Answer { question: id, text: "Tak.".into() }).unwrap();
+    };
+    answer(&mut s, 0);
+    s.report("naprawia", "ok");
+    s.report("sprawdza", "ok");
+    assert!(s.last("naprawia").contains("odlozone-1"));
+    // It asks again before it has brought its changes back: the copy is clean.
+    s.nothing_changed = true;
+    s.give("naprawia", ask("A nowy?"));
+    answer(&mut s, 1);
+    s.found("szuka", &[]);
+    assert!(s.last("naprawia").contains("A nowy?"));
+    assert!(s.last("naprawia").contains("git cherry-pick --no-commit wf/nocne-1/odlozone-1"), "{}", s.last("naprawia"));
+    // The next set of changes holds the earlier one.
+    s.nothing_changed = false;
+    s.give("naprawia", ask("A rabat?"));
+    answer(&mut s, 2);
+    s.found("szuka", &[]);
+    let p = s.last("naprawia");
+    assert!(p.contains("--no-commit wf/nocne-1/odlozone-3") && !p.contains("odlozone-1"), "{p}");
+}
+
+#[test]
+fn a_locked_desk_does_not_count_against_a_session_that_is_starting() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.tick();
+    let slug = s.slug("szuka");
+    s.turn(&slug, TurnState::Starting);
+    // Desk answers the question about trust, but only when it is open.
+    for _ in 0..60 * MIN / 2000 {
+        s.ev(Event::Locked).unwrap();
+        s.tick();
+    }
+    assert!(s.run.questions.is_empty());
+    s.turn(&slug, TurnState::Idle);
+    s.settle();
+    assert_eq!(s.order(), ["szuka"]);
 }
 
 #[test]
@@ -601,7 +688,11 @@ fn an_open_question_never_leaves_the_bus() {
     s.give("naprawia", ask("Usunąć stary koszyk?"));
     let id = s.run.questions[0].id;
     let asked = |s: &Sim| s.run.bus.iter().any(|m| m.kind == BusKind::Question && m.question == Some(id));
-    let noise = |s: &mut Sim| (0..2 * MAX_BUS).for_each(|n| drop(s.ev(Event::Note { kind: BusKind::Note, text: format!("{n}") }).unwrap()));
+    let noise = |s: &mut Sim| {
+        for n in 0..2 * MAX_BUS {
+            s.ev(Event::Note { kind: BusKind::Note, text: format!("{n}") }).unwrap();
+        }
+    };
     noise(&mut s);
     assert_eq!((asked(&s), s.run.bus.len()), (true, MAX_BUS));
     s.ev(Event::Answer { question: id, text: "Tak.".into() }).unwrap();

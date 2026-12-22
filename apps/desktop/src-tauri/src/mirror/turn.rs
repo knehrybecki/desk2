@@ -27,12 +27,6 @@ pub(crate) enum Screen {
 }
 
 pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
-    let text = look.screen.to_lowercase();
-    if (text.contains("trust this folder?") || text.contains("do you trust the "))
-        && ["no, exit", "no, quit", "don't trust"].iter().any(|no| text.contains(no))
-    {
-        return Screen::Trust;
-    }
     let mark = match agent {
         "claude" => '❯',
         "codex" => '›',
@@ -48,10 +42,12 @@ pub(crate) fn screen(agent: &str, look: &ChatLook) -> Screen {
         // Codex also draws its field without a frame. Gemini's own CLI names it.
         (!menu && (framed || agent == "codex" || typed.contains("Type your message"))).then(|| (i, row.chars().take_while(|c| c.is_whitespace()).count()))
     });
-    match field {
-        Some((row, indent)) => Screen::Ready { empty: look.row == row && look.col <= indent + 2 },
-        None => Screen::Busy,
+    if let Some((row, indent)) = field {
+        return Screen::Ready { empty: look.row == row && look.col <= indent + 2 };
     }
+    let text = look.screen.to_lowercase();
+    let asks = text.contains("trust this folder?") || text.contains("do you trust the ");
+    if asks && ["no, exit", "no, quit", "don't trust"].iter().any(|no| text.contains(no)) { Screen::Trust } else { Screen::Busy }
 }
 
 /// The next key towards "Yes, I trust this folder" on the question as it looks now.
@@ -355,6 +351,15 @@ mod tests {
         assert_eq!(screen("antigravity", &look(AGY_TRUST)), Screen::Trust);
         assert_eq!(screen("gemini", &look(GEMINI_TRUST)), Screen::Trust);
         assert_eq!(screen("codex", &look("Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit")), Screen::Trust);
+    }
+
+    /// An agent may print the same words while it works on something about them.
+    #[test]
+    fn the_trust_question_in_a_conversation_does_not_cover_the_input_field() {
+        for (agent, idle) in [("claude", claude_idle()), ("codex", codex_idle()), ("antigravity", agy_idle())] {
+            let text = format!("⏺ The dialog asks \"Do you trust the files in this folder?\" and offers \"No, exit\".\n\n{idle}");
+            assert_eq!(screen(agent, &look(&text)), Screen::Ready { empty: true }, "{agent}");
+        }
     }
 
     /// Claude puts "No, exit" first, Antigravity "Yes": Enter alone would close one of them.

@@ -2,7 +2,7 @@
 //! what they ask for through a [`Host`].
 use super::def::{Definition, End, Role, minute_of_day, slug as slug_of};
 use super::prompt::writes_results;
-use super::run::{BusKind, CopyRun, Effect, Event, Phase, Report, Run, RunState, Turn, TurnState};
+use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Phase, Report, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::written_report;
 use chrono::{Days, Local, TimeZone};
@@ -290,6 +290,9 @@ impl Flows {
         let slugs = |r: &Run| r.roles.values().filter_map(|x| x.slug.clone()).collect::<Vec<_>>();
         let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), slugs(&s.run))).collect();
         for (run, slugs) in active {
+            if self.host.locked() {
+                let _ = self.event(&run, Event::Locked);
+            }
             let turns = self.host.turns(&slugs);
             self.read_answers(&run, &turns);
             let _ = self.event(&run, Event::Tick(turns));
@@ -325,7 +328,7 @@ impl Flows {
         let Some(run) = lock(&self.slots).iter().find(|s| s.run.id == id && s.run.wants(&effect)).map(|s| s.run.clone()) else { return true };
         let missing = || tr!("nie ma kopii kodu", "there is no code copy").to_string();
         let answer = match effect {
-            Effect::Open { role } => match run.def.role(&role).map(|r| self.host.open(&run, r)) {
+            Effect::Open { role } => match run.to_open(&role).map(|r| self.host.open(&run, &r)) {
                 Some(Ok(o)) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
                 Some(Err(e)) if e == LOCKED => return false,
                 Some(Err(error)) => Event::OpenFailed { role, error },
@@ -339,10 +342,20 @@ impl Flows {
             Effect::Say { slug, text } => match self.host.send(&slug, &text) {
                 Ok(()) => return true,
                 Err(e) if e == LOCKED => return false,
-                Err(e) => Event::Note {
-                    kind: BusKind::Error,
-                    text: tr!(format!("Twoja wiadomość nie dotarła do sesji: {e}"), format!("Your message did not reach the session: {e}")),
-                },
+                Err(e) => {
+                    let why = if e == BUSY {
+                        tr!(
+                            "w jej polu jest już wpisany tekst albo czeka tam pytanie. Otwórz tę sesję i napisz w niej.",
+                            "something is already typed in it, or a question waits there. Open that session and write in it."
+                        )
+                    } else {
+                        &e
+                    };
+                    Event::Note {
+                        kind: BusKind::Error,
+                        text: tr!(format!("Twoja wiadomość nie dotarła do sesji: {why}"), format!("Your message did not reach the session: {why}")),
+                    }
+                }
             },
             Effect::Interrupt { slug } => {
                 self.host.interrupt(&slug);
@@ -453,6 +466,8 @@ pub(super) mod fake {
         pub locks_itself: Mutex<bool>,
         /// Locked between the runner's look and the act itself.
         pub refuses: Mutex<bool>,
+        /// Sessions with something typed in them already.
+        pub typing: Mutex<Vec<String>>,
         pub turns: Mutex<BTreeMap<String, Turn>>,
         pub sent: Mutex<Vec<(String, String)>>,
         pub done: Mutex<Vec<String>>,
@@ -503,6 +518,9 @@ pub(super) mod fake {
             Ok(Opened { slug, dir: format!("/w/{}/{}", run.id, role.copy), branch: Some(format!("wf/{}/{}", run.id, role.copy)) })
         }
         fn send(&self, slug: &str, text: &str) -> Result<(), String> {
+            if self.typing.lock().unwrap().iter().any(|s| s == slug) {
+                return Err(BUSY.into());
+            }
             self.sent.lock().unwrap().push((slug.into(), text.into()));
             self.turn(slug, TurnState::Working);
             Ok(())
@@ -673,6 +691,48 @@ mod tests {
         let second = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
         assert_ne!(id, second, "also when started in the same minute");
         assert_eq!(d.flows.list(&[])[0].run.as_deref(), Some(second.as_str()));
+    }
+
+    /// The case holds the copy it was given: the new one counts from the next case.
+    #[test]
+    fn a_copy_changed_while_a_session_opens_does_not_mix_two_copies() {
+        let (d, id) = Desk::started(&sample());
+        *d.host.refuses.lock().unwrap() = true;
+        d.hand_in(&id, "szuka", Some(&["Zły VAT"]), None);
+        let mut v = sample();
+        v["roles"][1]["copy"] = json!("druga");
+        let hash = d.draft(&v);
+        d.flows.apply(&id, &hash).unwrap();
+        *d.host.refuses.lock().unwrap() = false;
+        d.ticks(4);
+        let run = d.run(&id);
+        assert!(run.roles["naprawia"].slug.is_some());
+        assert_eq!(run.copies["wspolna"].path.as_deref(), Some(format!("/w/{id}/wspolna").as_str()));
+        assert_eq!(run.copies["druga"].path, None);
+    }
+
+    #[test]
+    fn a_message_that_cannot_be_typed_says_why() {
+        let (d, id) = Desk::started(&sample());
+        let slug = d.run(&id).roles["szuka"].slug.clone().unwrap();
+        d.host.typing.lock().unwrap().push(slug);
+        d.flows.event(&id, Event::Say { role: Some("szuka".into()), text: "Szukaj w koszyku.".into() }).unwrap();
+        d.ticks(1);
+        let said = d.run(&id).bus.last().unwrap().text.clone();
+        assert_eq!(said, "Twoja wiadomość nie dotarła do sesji: w jej polu jest już wpisany tekst albo czeka tam pytanie. Otwórz tę sesję i napisz w niej.");
+    }
+
+    #[test]
+    fn a_session_starting_under_a_locked_desk_is_not_called_stuck() {
+        let d = Desk::new();
+        let hash = d.draft(&sample());
+        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+        d.flows.do_queued();
+        let slug = d.run(&id).roles["szuka"].slug.clone().unwrap();
+        d.host.turn(&slug, TurnState::Starting);
+        *d.host.locked.lock().unwrap() = true;
+        d.ticks(400);
+        assert_eq!((d.run(&id).state, d.run(&id).questions.len()), (RunState::Running, 0));
     }
 
     /// Without git there are no copies: every session works in the folder itself.
