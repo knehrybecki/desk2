@@ -2,11 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { RefreshCw } from "lucide-react";
 import { api, isTauriRuntime } from "@/lib/api";
+import { cpuApi } from "@/lib/cpu";
 import { routingApi, statusSegments, type StatusSegment } from "@/lib/routing";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "./AgentAvatar";
+import { CpuChip } from "./CpuPanel";
 
 function segmentRoute(id: string): Screen | null {
   if (id.startsWith("usage-")) return "konta";
@@ -49,6 +51,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
   const { data: status } = useQuery({ queryKey: ["status-runtime"], queryFn: routingApi.status, enabled, refetchInterval: 30_000 });
   const { data: servers } = useQuery({ queryKey: ["status-servers"], queryFn: api.serversLoad, enabled, refetchInterval: 60_000 });
   const { data: docker } = useQuery({ queryKey: ["status-docker"], queryFn: api.dockerSnapshot, enabled, refetchInterval: 60_000, retry: false });
+  const { data: celsius } = useQuery({ queryKey: ["status-cpu"], queryFn: cpuApi.temperature, enabled, refetchInterval: 5_000, retry: false });
   if (!enabled) return null;
   const parts = statusSegments({
     usage,
@@ -59,7 +62,8 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
     containers: docker?.groups.flatMap(g => g.containers).filter(c => c.state === "running").length ?? 0,
     downloaded: status?.downloaded ?? null,
   }, tr);
-  if (!parts.length) return null;
+  const heat = typeof celsius === "number" ? <CpuChip celsius={celsius} /> : null;
+  if (!parts.length && !heat) return null;
 
   const usageParts = parts.filter(p => p.id.startsWith("usage-"));
   const rightParts = parts.filter(p => !p.id.startsWith("usage-"));
@@ -104,7 +108,7 @@ export function StatusBar({ coffee, locked }: { coffee: string; locked: boolean 
           </>
         )}
       </div>
-      <div className="statusbar-group">{rightParts.map(renderPart)}</div>
+      <div className="statusbar-group">{rightParts.map(renderPart)}{heat}</div>
     </footer>
   );
 }

@@ -181,6 +181,8 @@
     "allow-routing-get",
     "allow-routing-save",
     "allow-routing-status",
+    "allow-cpu-temperature",
+    "allow-cpu-details",
     "allow-account-api-add",
     "allow-account-usage-history",
     "allow-servers-activity",

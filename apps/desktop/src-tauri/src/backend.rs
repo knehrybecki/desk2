@@ -59,6 +59,14 @@ impl Backend {
         }
     }
 
+    /// The first process of every session.
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        match self {
+            Self::Tmux { tmux, .. } => tmux.pids(),
+            Self::Native(n) => n.pids(),
+        }
+    }
+
     pub fn has(&self, slug: &str) -> bool {
         match self {
             Self::Tmux { tmux, .. } => tmux.has_session(slug),

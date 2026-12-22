@@ -255,6 +255,12 @@ impl Tmux {
         .unwrap_or_default()
     }
 
+    /// The first process of every pane, with its session.
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        let out = self.run(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]).unwrap_or_default();
+        out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(slug, pid)| Some((slug.to_string(), pid.parse().ok()?))).collect()
+    }
+
     fn write_config(&self, menu: bool) -> std::io::Result<()> {
         let mut text = CONF.to_string();
         if menu {

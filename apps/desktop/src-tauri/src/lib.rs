@@ -27,6 +27,7 @@ pub mod claude_projects;
 pub mod coffee;
 pub mod context_open;
 pub mod conversations;
+mod cpu;
 pub mod discovery;
 pub mod drag;
 pub mod dropdown;
@@ -1377,6 +1378,26 @@ async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::A
     tauri::async_runtime::spawn_blocking(move || {
         let mut status = routing_runtime::status(); status.active_background = bots + workflows; status
     }).await.map_err(|e| e.to_string())
+}
+
+/// The temperature of the processor for the status bar, °C. None: no sensor here.
+#[tauri::command]
+fn cpu_temperature(cpu: State<Arc<cpu::Monitor>>) -> Option<f32> {
+    cpu.celsius()
+}
+
+/// The panel behind it: the page asks every 2 s while it is open.
+#[tauri::command(async)]
+fn cpu_details(
+    lock: State<lock::Lock>,
+    app: State<App>,
+    chats: State<chat::Chats>,
+    cpu: State<Arc<cpu::Monitor>>,
+) -> Result<cpu::Details, String> {
+    unlocked(&lock)?;
+    let mut roots = app.sessions.pids();
+    roots.extend(chats.pids());
+    Ok(cpu.details(&roots))
 }
 
 #[tauri::command]
@@ -3010,6 +3031,7 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
+            app.manage(cpu::Monitor::start());
             coffee::spawn_guard(app.handle().clone());
             app.manage(App {
                 sessions,
@@ -3433,6 +3455,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_status,
+            cpu_temperature, cpu_details,
             accounts_list,
             prepare_account_switch,
             account_add,

@@ -195,6 +195,8 @@ const COMMANDS: &[&str] = &[
     "routing_get",
     "routing_save",
     "routing_status",
+    "cpu_temperature",
+    "cpu_details",
     "account_api_add",
     "account_usage_history",
     "servers_activity",

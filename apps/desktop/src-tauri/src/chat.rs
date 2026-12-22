@@ -1356,6 +1356,12 @@ impl Chats {
         Ok(())
     }
 
+    /// The running agent processes. A chat that is busy right now is left out rather than waited for.
+    pub(crate) fn pids(&self) -> Vec<(String, u32)> {
+        let chats = self.0.lock().unwrap();
+        chats.iter().filter_map(|(id, chat)| Some((id.clone(), chat.try_lock().ok()?.process.as_ref()?.child.id()))).collect()
+    }
+
     /// Start a chat for another module (workflow nodes) with its own event sink.
     pub(crate) fn open(
         &self,
