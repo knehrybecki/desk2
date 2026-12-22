@@ -4,31 +4,37 @@ import type { CallPhase, CallTurnLine } from '../callLogic';
 import { useI18n } from '../i18n';
 import { liveTexts } from '../liveTexts';
 import { FONTS, useTheme } from '../theme';
-import { C, Icon, ICON, Page, Round, T } from './ui';
+import { C, Dot, Icon, ICON, Page, Round, T } from './ui';
 
-const PHONE = 'M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16 16 0 0 1 4.5 6.2 2 2 0 0 1 6.5 4Z';
 const SPEAKER = 'M4 10v4h4l5 4V6L8 10ZM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11';
 
-/** Five bars, the sign of the voice in Desk. They move only while something happens. */
-function Wave({ moving }: { moving: boolean }) {
+/** The dot of the logo, the voice of Desk. Its rings spread only while something happens. */
+function Voice({ moving, size }: { moving: boolean; size: number }) {
   const { reducedMotion } = useTheme();
-  const [bars] = useState(() => [0.4, 0.7, 1, 0.7, 0.4].map((v) => new Animated.Value(v)));
+  const [rings] = useState(() => [new Animated.Value(0), new Animated.Value(0)]);
   useEffect(() => {
     if (!moving || reducedMotion) return;
-    const loops = bars.map((bar, i) => Animated.loop(Animated.sequence([
-      Animated.delay([120, 0, 260, 60, 200][i]),
-      Animated.timing(bar, { toValue: 1, duration: 420, useNativeDriver: true }),
-      Animated.timing(bar, { toValue: 0.25, duration: 420, useNativeDriver: true }),
-    ])));
-    loops.forEach((l) => l.start());
+    const loops = rings.map((ring) => Animated.loop(Animated.timing(ring, { toValue: 1, duration: 2200, useNativeDriver: true })));
+    loops[0].start();
+    const later = setTimeout(() => loops[1].start(), 1100);
     return () => {
+      clearTimeout(later);
       loops.forEach((l) => l.stop());
-      bars.forEach((bar, i) => bar.setValue([0.4, 0.7, 1, 0.7, 0.4][i]));
+      rings.forEach((ring) => ring.setValue(0));
     };
-  }, [bars, moving, reducedMotion]);
+  }, [moving, reducedMotion, rings]);
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 72 }}>
-      {bars.map((bar, i) => <Animated.View key={i} style={{ width: 8, height: 72, borderRadius: 4, backgroundColor: C.text, transform: [{ scaleY: bar }] }} />)}
+    <View style={{ width: size * 1.7, height: size * 1.7, alignItems: 'center', justifyContent: 'center' }}>
+      {rings.map((ring, i) => (
+        <Animated.View
+          key={i}
+          style={{
+            position: 'absolute', width: size, height: size, borderRadius: size / 2, borderWidth: 2, borderColor: C.brand,
+            opacity: ring.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 0.5, 0] }), transform: [{ scale: ring.interpolate({ inputRange: [0, 1], outputRange: [1, 1.7] }) }],
+          }}
+        />
+      ))}
+      <Dot size={size} />
     </View>
   );
 }
@@ -61,7 +67,7 @@ export function CallScreen({ callState, callSec, callLines, callMuted, callSpeak
     return (
       <Page bottom>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, paddingHorizontal: 24 }}>
-          <Wave moving />
+          <Voice moving size={132} />
           <T accessibilityRole="header" look="big" style={{ textAlign: 'center', paddingTop: 12 }}>{title}</T>
           <T muted style={{ textAlign: 'center' }}>{subtitle}</T>
           <T look="sm" muted>{computer}</T>
@@ -69,7 +75,7 @@ export function CallScreen({ callState, callSec, callLines, callMuted, callSpeak
         <View style={s.row}>
           <Big d={ICON.close} label={t.callDecline} color={C.badge} ink="#fff" onPress={onDecline} />
           <Big d={ICON.sessions} label={t.callReplyText} color={C.button} ink={C.text} onPress={onReplyText} />
-          <Big d={PHONE} label={t.callAnswer} color={C.on} ink="#fff" onPress={onAnswer} />
+          <Big d={ICON.phone} label={t.callAnswer} color={C.on} ink="#fff" onPress={onAnswer} />
         </View>
       </Page>
     );
@@ -78,8 +84,8 @@ export function CallScreen({ callState, callSec, callLines, callMuted, callSpeak
   return (
     <Page bottom>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t.callTapToInterrupt} onPress={onBargeIn} style={{ alignItems: 'center', gap: 8, padding: 24 }}>
-          <Wave moving={phase === 'speaking' || phase === 'listening'} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t.callTapToInterrupt} onPress={onBargeIn} style={{ alignItems: 'center', gap: 6, paddingHorizontal: 24, paddingVertical: 12 }}>
+          <Voice moving={phase === 'speaking' || phase === 'listening'} size={88} />
           <T look="h2" one style={{ paddingTop: 8 }}>{liveTitle}</T>
           {status ? <T look="sm" color={error ? C.minus : C.muted} accessibilityLiveRegion="polite" style={{ textAlign: 'center' }}>{status}</T> : null}
           <T look="sm" muted>{`${two(Math.floor(callSec / 60))}:${two(callSec % 60)}`}</T>
@@ -108,7 +114,7 @@ export function CallScreen({ callState, callSec, callLines, callMuted, callSpeak
 const s = StyleSheet.create({
   big: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', justifyContent: 'space-evenly', paddingTop: 12, paddingBottom: 20 },
-  mine: { alignSelf: 'flex-end', maxWidth: '82%', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, backgroundColor: C.button },
-  pill: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginHorizontal: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, borderRadius: 27, padding: 7 },
+  mine: { alignSelf: 'flex-end', maxWidth: '82%', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: C.mine },
+  pill: { flexDirection: 'row', alignItems: 'flex-end', gap: 7, marginHorizontal: 16, borderWidth: 1, borderColor: C.edge, backgroundColor: C.field, borderRadius: 27, padding: 7 },
   input: { flex: 1, minHeight: 38, maxHeight: 120, paddingHorizontal: 10, paddingVertical: 8, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
 });

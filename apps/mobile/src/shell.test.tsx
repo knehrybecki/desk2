@@ -476,6 +476,29 @@ describe('conversations without a project, bots and Dot', () => {
     expect(actions('say').map((a) => a.slug)).toEqual(['bot:b1', 'team:', 'dot:d1']);
   });
 
+  it('the first screen has what waits, the bots and the call', async () => {
+    const { get, settle } = await shell({ on: bots, sessions: [session('one', { state: 'waiting' }), session('two')] });
+    await settle();
+    expect(get('HomeScreen').waiting.map((r: any) => r.session.slug)).toEqual(['one']);
+    get('HomeScreen').onBot(get('HomeScreen').bots[0]);
+    await settle();
+    expect(get('ChatScreen').chat).toMatchObject({ title: 'Fixer', bots: [{ id: 'b1' }] });
+    get('ChatScreen').onBack();
+    await settle();
+    get('HomeScreen').onCall();
+    await settle();
+    expect(get('CallScreen')).toBeTruthy();
+  });
+
+  it('each answer in the channel of the team can show the face of its bot', async () => {
+    const { get, settle } = await shell({ on: bots });
+    get('Tabs').onOpen('bots');
+    await settle();
+    get('BotsScreen').onTeam();
+    await settle();
+    expect(get('ChatScreen').chat.bots.map((b: any) => b.name)).toEqual(['Fixer']);
+  });
+
   it('creates a bot, opens its chat, and deletes it only after a yes', async () => {
     const { get, actions, settle } = await shell({ on: { ...bots, saveBot: () => ({ type: 'done', data: { id: 'b1', form } }) } });
     get('Tabs').onOpen('bots');

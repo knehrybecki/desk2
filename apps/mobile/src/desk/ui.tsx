@@ -4,15 +4,19 @@ import {
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { FONTS } from '../theme';
 
-/** Colours and sizes of `Mobilka.dc.html` in Claude Design. Colour only ever means a state. */
+/**
+ * The night blue of Desk and the light of its logo. The light (`brand`, `Glow`) marks what the user does: calls, sends, chooses.
+ * Every other colour means a state.
+ */
 export const C = {
-  bg: '#0E0E10', card: '#17171A', raised: '#1E1E22', button: '#26262B', round: '#29292E', field: '#1C1C1F',
-  text: '#F4F4F5', muted: '#A1A1AA', line: 'rgba(255,255,255,0.09)', edge: 'rgba(255,255,255,0.16)',
-  waiting: '#F0B45B', done: '#8CCBA8', minus: '#E59A92', online: '#5BB98C', on: '#3E8E68', off: '#3A3A40',
-  badge: '#C7362F', terminal: '#060709',
+  bg: '#0B0D14', card: '#131722', raised: '#1A1F2D', button: '#222839', round: '#252C3F', field: '#151A26',
+  text: '#F4F5F7', muted: '#A3AABC', line: 'rgba(160,180,255,0.11)', edge: 'rgba(165,185,255,0.22)',
+  brand: '#8FC1FF', ink: '#0A0E1A', mine: '#28386F', tint: 'rgba(120,165,255,0.16)',
+  waiting: '#F0B45B', done: '#8CCBA8', minus: '#E59A92', online: '#5BB98C', on: '#3E8E68', chosen: '#4C69D6', off: '#363D52',
+  badge: '#C7362F', terminal: '#070910',
 };
 
 export const ICON = {
@@ -27,7 +31,7 @@ export const ICON = {
   close: 'M6 6l12 12M18 6 6 18',
   stop: 'M8 8h8v8H8Z',
   mic: 'M12 4a2.5 2.5 0 0 0-2.5 2.5v5a2.5 2.5 0 0 0 5 0v-5A2.5 2.5 0 0 0 12 4ZM6 11.5a6 6 0 0 0 12 0M12 17.5V21',
-  wave: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4',
+  phone: 'M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16 16 0 0 1 4.5 6.2 2 2 0 0 1 6.5 4Z',
   enter: 'M20 6v6H5M10 7l-5 5 5 5',
   full: 'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5',
   sessions: 'M4 6h16v10H9l-5 4Z',
@@ -64,6 +68,30 @@ export function Icon({ d, size = 22, color = C.text, width = 1.8 }: { d: string;
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d={d} stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
+  );
+}
+
+/** The light of the logo, behind the content of the view that it lies in. */
+export function Glow({ radius }: { radius: number }) {
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id="desk" x1="0" y1="0" x2="1" y2="1"><Stop offset="0" stopColor="#6BDCFA" /><Stop offset="1" stopColor="#9C9BFF" /></LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill="url(#desk)" />
+      </Svg>
+    </View>
+  );
+}
+
+/** The dot of the logo. */
+export function Dot({ size, off }: { size: number; off?: boolean }) {
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: C.off }}>
+      {off ? null : <Glow radius={size / 2} />}
+      <View style={{ width: size * 0.3, height: size * 0.3, borderRadius: size * 0.15, backgroundColor: C.bg }} />
+    </View>
   );
 }
 
@@ -127,10 +155,26 @@ export function Round({ d, label, onPress, light, plain, disabled, width }: {
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} hitSlop={4}
       style={({ pressed }) => [
         s.round,
-        { backgroundColor: light ? C.text : plain ? 'transparent' : C.round, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
+        { backgroundColor: light || plain ? 'transparent' : C.round, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
       ]}
     >
-      <Icon d={d} size={20} width={width ?? (light ? 2.2 : 2)} color={light ? C.bg : C.text} />
+      {light ? <Glow radius={19} /> : null}
+      <Icon d={d} size={20} width={width ?? (light ? 2.2 : 2)} color={light ? C.ink : C.text} />
+    </Pressable>
+  );
+}
+
+/** The one big thing to do on a screen: to call, to send. `quiet`: without the light, to stop. */
+export function Action({ d, label, onPress, disabled, quiet, size = 52 }: {
+  d: string; label: string; onPress: () => void; disabled?: boolean; quiet?: boolean; size?: number;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [s.round, { width: size, height: size, borderRadius: size / 2, backgroundColor: quiet ? C.off : 'transparent', opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }]}
+    >
+      {quiet ? null : <Glow radius={size / 2} />}
+      <Icon d={d} size={24} width={2.1} color={quiet ? C.text : C.ink} />
     </Pressable>
   );
 }
@@ -143,14 +187,15 @@ export function Button({ label, onPress, kind, disabled, style }: {
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [
         s.button,
-        kind === 'main' && { backgroundColor: C.text },
+        kind === 'main' && { backgroundColor: 'transparent' },
         kind === 'line' && { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.edge },
         kind === 'soft' && { backgroundColor: C.off },
         { opacity: disabled ? 0.4 : pressed ? 0.8 : 1 },
         style,
       ]}
     >
-      <T bold color={kind === 'main' ? C.bg : C.text}>{label}</T>
+      {kind === 'main' ? <Glow radius={24} /> : null}
+      <T bold color={kind === 'main' ? C.ink : C.text}>{label}</T>
     </Pressable>
   );
 }
@@ -188,7 +233,7 @@ export function SwitchRow({ title, note, on, onChange, disabled }: {
         <T>{title}</T>
         {note ? <T look="xs" muted>{note}</T> : null}
       </View>
-      <View style={[s.switch, { backgroundColor: on ? C.on : C.off, justifyContent: on ? 'flex-end' : 'flex-start' }]}><View style={s.knob} /></View>
+      <View style={[s.switch, { backgroundColor: on ? C.chosen : C.off, justifyContent: on ? 'flex-end' : 'flex-start' }]}><View style={s.knob} /></View>
     </Pressable>
   );
 }
@@ -257,7 +302,7 @@ const s = StyleSheet.create({
   mark: { width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  pressed: { backgroundColor: 'rgba(255,255,255,0.05)' },
+  pressed: { backgroundColor: 'rgba(150,175,255,0.08)' },
   button: { minHeight: 48, borderRadius: 24, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: C.button },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 16 },
   rowText: { flex: 1, minWidth: 0, gap: 1 },
@@ -268,5 +313,5 @@ const s = StyleSheet.create({
   top: { height: 56, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8 },
   shade: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)' },
   sheet: { maxHeight: '88%', marginTop: -28, borderTopLeftRadius: 28, borderTopRightRadius: 28, backgroundColor: C.card, paddingTop: 10 },
-  grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#4A4A50', alignSelf: 'center', marginBottom: 10 },
+  grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.off, alignSelf: 'center', marginBottom: 10 },
 });

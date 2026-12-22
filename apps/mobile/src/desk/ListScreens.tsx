@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { BotFace } from './BotFace';
-import { ago, agentName, type Place, type TalkRow } from './logic';
-import { C, Card, Empty, Icon, IconButton, ICON, Mark, MEDIUM, Page, Row, Section, STRONG, T, Top } from './ui';
+import { ago, agentName, type Place, type SessionRow, type TalkRow } from './logic';
+import { Action, C, Card, Empty, Glow, Icon, IconButton, ICON, Mark, MEDIUM, Page, Row, Section, STRONG, T, Top } from './ui';
 import type { Words } from './words';
 
 export type Tab = 'home' | 'bots' | 'computer' | 'usage';
@@ -28,7 +28,7 @@ export function Tabs({ w, tab, waiting, onOpen, onMore }: {
             key={id} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={count ? `${name}, ${w.waitCount(count)}` : name}
             onPress={() => (id === 'more' ? onMore() : onOpen(id))} style={s.tab}
           >
-            <Icon d={icon} size={24} width={on ? 2.1 : 1.7} color={on ? C.text : C.muted} />
+            <View style={[s.tabIcon, on && { backgroundColor: C.tint }]}><Icon d={icon} size={23} width={on ? 2.1 : 1.7} color={on ? C.brand : C.muted} /></View>
             {count ? <View style={s.count}><T style={s.countText}>{String(count)}</T></View> : null}
             <T one color={on ? C.text : C.muted} style={{ fontSize: 12, lineHeight: 16, ...MEDIUM }}>{name}</T>
           </Pressable>
@@ -78,16 +78,49 @@ function PlaceBlock({ w, locale, now, place, onOpen, onNew }: {
 function Fab({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.fab, pressed && { opacity: 0.8 }]}>
-      <Icon d={ICON.plus} size={26} width={2} color={C.bg} />
+      <Glow radius={20} />
+      <Icon d={ICON.plus} size={26} width={2} color={C.ink} />
     </Pressable>
   );
 }
 
-export function HomeScreen({ w, locale, now, status, online, part, onPart, loading, message, places, talks, query, onQuery, onOpen, onNew, onNewTalk, onComputer }: {
+/** The way to talk instead of writing. The main agent on the computer answers. */
+function CallCard({ w, onCall }: { w: Words; onCall: () => void }) {
+  return (
+    <View style={s.call}>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <T style={{ fontSize: 18, lineHeight: 24, ...STRONG }}>{w.talk}</T>
+        <T look="sm" muted>{w.callNote}</T>
+      </View>
+      <Action d={ICON.phone} label={w.talk} size={56} onPress={onCall} />
+    </View>
+  );
+}
+
+/** The bots in one line, by their faces. */
+function BotStrip({ w, bots, onBot }: { w: Words; bots: PhoneBot[]; onBot: (bot: PhoneBot) => void }) {
+  return (
+    <>
+      <Section name={w.yourBots} />
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 4, paddingHorizontal: 10 }}>
+        {bots.map((bot) => (
+          <Pressable key={bot.id} accessibilityRole="button" accessibilityLabel={`${bot.name}, ${botLine(bot, w)}`} onPress={() => onBot(bot)} style={({ pressed }) => [s.stripBot, pressed && { opacity: 0.7 }]}>
+            <View style={[s.ring, { borderColor: bot.state === 'waiting' ? C.waiting : bot.state === 'working' ? C.brand : 'transparent' }]}><BotFace bot={bot} busy={botWorks(bot)} /></View>
+            <T look="xs" muted one style={{ textAlign: 'center' }}>{bot.name}</T>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </>
+  );
+}
+
+export function HomeScreen({ w, locale, now, status, online, part, onPart, loading, message, places, talks, waiting, bots, query, onQuery, onOpen, onBot, onCall, onNew, onNewTalk, onComputer }: {
   w: Words; locale: string; now: number; status: string; online: boolean; part: Part; onPart: (part: Part) => void; loading: boolean;
   /** Why there is nothing to show (no right, Desk locked, no connection). */
   message: string | null;
   places: Place[]; talks: TalkRow[]; query: string | null; onQuery: (q: string | null) => void;
+  /** The sessions that ask for something, from every project. */
+  waiting: SessionRow[]; bots: PhoneBot[]; onBot: (bot: PhoneBot) => void; onCall: () => void;
   onOpen: (slug: string) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onNewTalk: () => void; onComputer: () => void;
@@ -109,17 +142,33 @@ export function HomeScreen({ w, locale, now, status, online, part, onPart, loadi
         </Top>
       )}
       <Pressable accessibilityRole="button" onPress={onComputer} style={s.status}>
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: online ? C.online : '#6A6A72' }} />
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: online ? C.online : '#6A7083' }} />
         <T look="sm" muted one style={{ flex: 1 }}>{status}</T>
       </Pressable>
-      <View accessibilityRole="tablist" accessibilityLabel={w.kinds} style={s.seg}>
-        {([['projects', w.projects], ['talks', w.talks]] as const).map(([id, name]) => (
-          <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: id === part }} accessibilityLabel={name} onPress={() => onPart(id)} style={[s.segButton, id === part && { backgroundColor: '#2C2C31' }]}>
-            <T color={id === part ? C.text : C.muted} style={{ fontSize: 15, ...MEDIUM }}>{name}</T>
-          </Pressable>
-        ))}
-      </View>
-      <ScrollView key={part} keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 84 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 84 }}>
+        {query === null ? (
+          <>
+            {online ? <CallCard w={w} onCall={onCall} /> : null}
+            {waiting.length ? (
+              <>
+                <Section name={w.isWaiting} count={waiting.length} />
+                <Card style={{ borderColor: 'rgba(240,180,91,0.4)' }}>
+                  {waiting.map((row) => (
+                    <Row key={row.session.slug} left={<Mark agent={row.session.agent} />} title={row.title} note={row.line} noteColor={C.waiting} bold onPress={() => onOpen(row.session.slug)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
+                  ))}
+                </Card>
+              </>
+            ) : null}
+            {bots.length ? <BotStrip w={w} bots={bots} onBot={onBot} /> : null}
+          </>
+        ) : null}
+        <View accessibilityRole="tablist" accessibilityLabel={w.kinds} style={s.seg}>
+          {([['projects', w.projects], ['talks', w.talks]] as const).map(([id, name]) => (
+            <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: id === part }} accessibilityLabel={name} onPress={() => onPart(id)} style={[s.segButton, id === part && { backgroundColor: C.tint }]}>
+              <T color={id === part ? C.brand : C.muted} style={{ fontSize: 15, ...MEDIUM }}>{name}</T>
+            </Pressable>
+          ))}
+        </View>
         {message && !count ? <Empty text={message} /> : null}
         {!message && !count ? <Empty text={loading ? w.loading : query ? w.nothingFound : inTalks ? w.noTalks : w.noSessions} /> : null}
         {inTalks ? talks.map(({ talk, title, line }) => (
@@ -211,8 +260,8 @@ export function UsageScreen({ w, locale, now, accounts, message }: {
                     <T look="sm">{v.label === '5h' ? w.hours5 : v.label === '7d' ? w.week : v.label}</T>
                     <T look="sm" muted one style={{ flexShrink: 1 }}>{w.left(100 - used)}{v.resetsAt * 1000 > now ? `, ${w.resets(clock(v.resetsAt * 1000, now, locale))}` : ''}</T>
                   </View>
-                  <View style={{ height: 6, borderRadius: 3, backgroundColor: '#2B2B30' }}>
-                    <View style={{ height: 6, borderRadius: 3, width: `${used}%`, backgroundColor: used > 60 ? C.waiting : '#D4D4D8' }} />
+                  <View style={{ height: 6, borderRadius: 3, backgroundColor: C.round }}>
+                    <View style={{ height: 6, borderRadius: 3, width: `${used}%`, backgroundColor: used > 60 ? C.waiting : C.brand }} />
                   </View>
                 </View>
               );
@@ -225,18 +274,22 @@ export function UsageScreen({ w, locale, now, accounts, message }: {
 }
 
 const s = StyleSheet.create({
-  tabs: { flexDirection: 'row', paddingTop: 6, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)', backgroundColor: C.bg },
+  tabs: { flexDirection: 'row', paddingTop: 6, borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.bg },
   tab: { flex: 1, minHeight: 48, alignItems: 'center', gap: 3 },
-  count: { position: 'absolute', top: -4, left: '50%', marginLeft: 4, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: C.badge, alignItems: 'center' },
+  tabIcon: { width: 52, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  count: { position: 'absolute', top: -3, left: '50%', marginLeft: 6, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: C.badge, alignItems: 'center' },
   countText: { color: '#fff', fontSize: 11, lineHeight: 18 },
   status: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 32, paddingHorizontal: 16, marginTop: -6 },
   search: { flex: 1, height: 44, marginLeft: 8, borderRadius: 22, paddingHorizontal: 16, backgroundColor: C.raised, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
-  seg: { flexDirection: 'row', gap: 4, marginTop: 6, marginHorizontal: 16, marginBottom: 4, padding: 4, borderRadius: 22, backgroundColor: C.card },
+  call: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 8, marginHorizontal: 16, padding: 16, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.edge },
+  stripBot: { width: 80, alignItems: 'center', gap: 4 },
+  ring: { padding: 3, borderRadius: 28, borderWidth: 2 },
+  seg: { flexDirection: 'row', gap: 4, marginTop: 18, marginHorizontal: 16, marginBottom: 4, padding: 4, borderRadius: 22, backgroundColor: C.card },
   segButton: { flex: 1, minHeight: 40, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   place: { flexDirection: 'row', alignItems: 'center', paddingTop: 12, paddingLeft: 16, paddingRight: 8 },
   placeName: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   branch: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 4, paddingBottom: 2, paddingLeft: 36, paddingRight: 16 },
   when: { alignSelf: 'flex-start', paddingTop: 3 },
-  fab: { position: 'absolute', right: 16, bottom: 16, width: 56, height: 56, borderRadius: 20, backgroundColor: C.text, alignItems: 'center', justifyContent: 'center' },
+  fab: { position: 'absolute', right: 16, bottom: 16, width: 56, height: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   face: { width: 44, height: 44, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
 });

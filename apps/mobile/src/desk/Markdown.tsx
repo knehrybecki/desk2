@@ -56,7 +56,7 @@ export function Code({ text }: { text: string }) {
 const s = StyleSheet.create({
   line: { lineHeight: 25 },
   bold: STRONG,
-  link: { color: '#8AB4F8' },
+  link: { color: C.brand },
   inline: { fontFamily: FONTS.mono, fontSize: 14, backgroundColor: C.raised },
   code: { backgroundColor: C.card, borderRadius: 12, flexGrow: 0 },
 });

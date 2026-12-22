@@ -8,9 +8,12 @@ import { useTheme } from '../theme';
 const ROOM = 1.22;
 const GRAIN = { '#FFFFFF': [[29, 30, 1.4], [67, 28, 1.1], [24, 58, 1], [74, 54, 1.3], [48, 74, 1.1], [59, 37, 0.9]], '#15120F': [[34, 68, 1.2], [66, 72, 1.3], [78, 40, 0.9], [22, 42, 0.9], [46, 24, 0.9]] };
 
-/** The same character as on the desktop (`AgentAvatar`): its shape, shades and eyes; it breathes and blinks. */
-export function BotFace({ bot, big, busy }: { bot: Pick<PhoneBot, 'avatar'>; big?: boolean; busy?: boolean }) {
-  const { reducedMotion } = useTheme();
+/**
+ * The same character as on the desktop (`AgentAvatar`): its shape, shades and eyes; it breathes and blinks.
+ * `small`: next to an answer in a chat, where it moves only while it works.
+ */
+export function BotFace({ bot, big, small, busy }: { bot: Pick<PhoneBot, 'avatar'>; big?: boolean; small?: boolean; busy?: boolean }) {
+  const reducedMotion = useTheme().reducedMotion || (!!small && !busy);
   const [breath] = useState(() => new Animated.Value(0));
   const [lids] = useState(() => new Animated.Value(1));
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -34,7 +37,7 @@ export function BotFace({ bot, big, busy }: { bot: Pick<PhoneBot, 'avatar'>; big
     };
   }, [reducedMotion, busy, blinkDelayMs, breatheDurationMs, breath, lids]);
 
-  const box = big ? 56 : 44;
+  const box = big ? 56 : small ? 28 : 44;
   const size = box * ROOM;
   const { e1x, e2x, ey, ew, eh } = look.eyeLayout;
   const path = AVATAR_PATHS[look.shape];

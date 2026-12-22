@@ -19,6 +19,7 @@ const pl = {
   } as Record<'sessions' | 'approvals' | 'screen' | 'power' | 'files' | 'unlock', [string, string]>,
   fullAccess: 'Pełny', partAccess: 'Częściowy',
 
+  callNote: 'Powiedz głosem, co ma zrobić.',
   tabSessions: 'Sesje', tabBots: 'Boty', tabComputer: 'Komputer', tabUsage: 'Zużycie', tabMore: 'Więcej', mainScreens: 'Główne ekrany',
   search: 'Szukaj', searchField: 'Szukaj sesji', newSession: 'Nowa sesja',
   connected: (name: string) => `${name}, połączony`, offline: (name: string) => `${name}, brak połączenia`, reaching: 'Łączenie z komputerem…',
@@ -34,7 +35,7 @@ const pl = {
   files: (n: number) => (n === 1 ? '1 plik' : `${n} ${plural(n)}`),
   earlier: 'Pokaż wcześniejsze', cut: 'Starsze wiadomości są na komputerze.',
   chatEmpty: 'Napisz, co agent ma zrobić.', chatNone: 'Ta sesja nie ma jeszcze rozmowy. Zobacz ją w terminalu.',
-  ask: 'Zapytaj o cokolwiek', message: 'Wiadomość', send: 'Wyślij', sending: 'Wysyłanie…', addFile: 'Dodaj plik lub zdjęcie', voiceCall: 'Rozmowa głosowa',
+  ask: 'Zapytaj o cokolwiek', message: 'Wiadomość', send: 'Wyślij', sending: 'Wysyłanie…', addFile: 'Dodaj plik lub zdjęcie',
   dictate: 'Dyktuj', stopDictation: 'Zatrzymaj dyktowanie',
   photo: 'Zdjęcie',camera: 'Zrób zdjęcie', document: 'Plik', attach: 'Dodaj', removeFile: (name: string) => `Usuń ${name}`,
   tooLarge: 'Plik może mieć najwyżej 40 MB.', cameraDenied: 'Desk nie ma zgody na aparat. Włącz ją w ustawieniach telefonu.',
@@ -89,7 +90,7 @@ const pl = {
   project: 'Projekt', agent: 'Agent', computer: 'Komputer', branch: 'Gałąź', projectFolder: 'w folderze projektu', newCopy: 'nowa kopia', newCopyNote: 'Agent pracuje na osobnej gałęzi', projectFolderNote: 'Agent pracuje na tych samych plikach co Ty',
   choose: 'Wybierz', task: 'Co agent ma zrobić?', start: 'Zacznij', starting: 'Zaczynam…', loading: 'Wczytywanie…',
 
-  notifications: 'Powiadomienia', newCount: (n: number) => (n === 0 ? 'Nic nowego' : `Nowe: ${n}`), talk: 'Rozmowa z agentem',
+  notifications: 'Powiadomienia', newCount: (n: number) => (n === 0 ? 'Nic nowego' : `Nowe: ${n}`), talk: 'Zadzwoń do agenta',
   connectedComputer: 'Połączony komputer', changeComputer: 'Połącz inny komputer', settings: 'Ustawienia', language: 'Język', phoneNotifications: 'Powiadomienia z Deska',
   phoneNotificationsNote: 'Prośby o zgodę, połączenia i odpowiedzi botów, gdy aplikacja działa w tle.',
   disconnect: 'Rozłącz komputer', disconnectAsk: 'Rozłączyć ten komputer?', disconnectText: 'Aby połączyć go ponownie, zeskanujesz nowy kod.', version: (v: string) => `Desk ${v}`,
@@ -149,6 +150,7 @@ const en: Words = {
   },
   fullAccess: 'Full', partAccess: 'Partial',
 
+  callNote: 'Say out loud what it should do.',
   tabSessions: 'Sessions', tabBots: 'Bots', tabComputer: 'Computer', tabUsage: 'Usage', tabMore: 'More', mainScreens: 'Main screens',
   search: 'Search', searchField: 'Search sessions', newSession: 'New session',
   connected: (name) => `${name}, connected`, offline: (name) => `${name}, not connected`, reaching: 'Connecting to the computer…',
@@ -164,7 +166,7 @@ const en: Words = {
   files: (n) => (n === 1 ? '1 file' : `${n} files`),
   earlier: 'Show earlier', cut: 'Older messages are on the computer.',
   chatEmpty: 'Write what the agent should do.', chatNone: 'This session has no conversation yet. See it in the terminal.',
-  ask: 'Ask anything', message: 'Message', send: 'Send', sending: 'Sending…', addFile: 'Add a file or a photo', voiceCall: 'Voice call',
+  ask: 'Ask anything', message: 'Message', send: 'Send', sending: 'Sending…', addFile: 'Add a file or a photo',
   dictate: 'Dictate', stopDictation: 'Stop dictation',
   photo: 'Photo',camera: 'Take a photo', document: 'File', attach: 'Add', removeFile: (name) => `Remove ${name}`,
   tooLarge: 'A file can have at most 40 MB.', cameraDenied: 'Desk may not use the camera. Allow it in the phone settings.',

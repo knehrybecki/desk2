@@ -222,13 +222,13 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const askList = usePoll(async () => {
     try {
-      if (tab === 'bots') setBots(await act<PhoneBots>({ kind: 'bots' }));
+      if (tab !== 'usage') setBots(await act<PhoneBots>({ kind: 'bots' }));
       else setUsage((await act<{ accounts: PhoneUsage[] }>({ kind: 'usage' })).accounts);
       setListError(null);
     } catch (e) {
       setListError(explain(e));
     }
-  }, 10_000, active && (!top || kind === 'bot') && (tab === 'bots' || tab === 'usage'), tab);
+  }, 10_000, active && (!top || kind === 'bot') && tab !== 'computer', tab);
 
   const askTalks = usePoll(async () => {
     try {
@@ -436,6 +436,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     void attempt(() => act({ kind: 'setModel', slug, ...rest }), w.modelSent(name)).then(askChat);
   };
 
+  // An older Desk has no chat with a bot for the phone.
+  const openBot = (b: PhoneBot) => (b.form ? openSession(`bot:${b.id}`) : setSheet({ k: 'bot', bot: b }));
   const editBot = (b: PhoneBot) => { if (b.form) open({ k: 'botForm', id: b.id, form: b.form }); };
   const runBot = (b: PhoneBot) => { setBusy(true); return attempt(() => act({ kind: 'runBot', id: b.id }), w.botStarted).then((ok) => { askList(); return ok; }).finally(() => setBusy(false)); };
 
@@ -494,7 +496,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const name = computer?.name ?? last?.name ?? 'Desk';
   const placed = useMemo(() => places(sessionRows(sessions ?? NONE, approvals.requests, fresh, w, query ?? '')), [approvals.requests, fresh, query, sessions, w]);
-  const waitingCount = useMemo(() => sessionRows(sessions ?? NONE, approvals.requests, fresh, w).filter((r) => r.group === 'waiting').length, [approvals.requests, fresh, sessions, w]);
+  const waitingRows = useMemo(() => sessionRows(sessions ?? NONE, approvals.requests, fresh, w).filter((r) => r.group === 'waiting'), [approvals.requests, fresh, sessions, w]);
   const talked = useMemo(() => talkRows(talks ?? NONE, w, query ?? ''), [query, talks, w]);
   const when = (ms: number) => ago(ms, now, w, locale);
   const notices: Notice[] = [
@@ -562,7 +564,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <ChatScreen
           {...shared} key={top.slug} now={now} terminalHint={state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack([{ ...top, terminal: true }])} onFiles={(f) => open({ k: 'changes', files: f })}
           chat={{
-            agent: kind === 'bot' || shared1 || fresh1 ? '' : agent, title, note: place, tabs: shared.tabs, turns: chat?.turns ?? NONE, busy: state === 'working', cut: chat?.cut ?? false, message,
+            agent: kind === 'bot' || shared1 || fresh1 ? '' : agent, bots: bot ? [bot] : kind === 'team' ? bots?.bots ?? NONE : NONE, title, note: place, tabs: shared.tabs, turns: chat?.turns ?? NONE, busy: state === 'working', cut: chat?.cut ?? false, message,
             hello: fresh1 ? { title: w.talkTitle, text: w.talkText } : undefined, error: chat?.error,
             waiting: [...queued, ...(written[top.slug] ?? NONE).map((m) => m.text)],
           }}
@@ -642,6 +644,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           {tab === 'home' ? (
             <HomeScreen
               w={w} locale={locale} now={now} online={online === true} status={online === null ? w.reaching : online ? w.connected(name) : w.offline(name)} part={part} onPart={setPart}
+              waiting={waitingRows} bots={bots?.bots ?? NONE} onBot={openBot} onCall={() => openCall.current()}
               loading={part === 'talks' ? talks === null : sessions === null} message={part === 'talks' ? talkError : homeError} places={placed} talks={talked}
               query={query} onQuery={setQuery} onOpen={(id) => openSession(id, sessions?.find((s) => s.slug === id)?.agent)} onNew={(project) => setSheet({ k: 'new', place: project })}
               onNewTalk={() => openSession(NEW_TALK)} onComputer={() => setTab('computer')}
@@ -649,8 +652,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           ) : tab === 'bots' ? (
             <BotsScreen
               w={w} locale={locale} now={now} data={bots} message={listError} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
-              // An older Desk has no chat with a bot for the phone.
-              onOpen={(b) => (b.form ? openSession(`bot:${b.id}`) : setSheet({ k: 'bot', bot: b }))} onNew={() => open({ k: 'botForm', form: NEW_BOT })}
+              onOpen={openBot} onNew={() => open({ k: 'botForm', form: NEW_BOT })}
             />
           )
             : tab === 'usage' ? <UsageScreen w={w} locale={locale} now={now} accounts={usage} message={listError} />
@@ -670,7 +672,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
                 />
               )}
         </View>
-        <Tabs w={w} tab={tab} waiting={waitingCount} onOpen={(next) => { setListError(null); setTab(next); }} onMore={() => setSheet({ k: 'more' })} />
+        <Tabs w={w} tab={tab} waiting={waitingRows.length} onOpen={(next) => { setListError(null); setTab(next); }} onMore={() => setSheet({ k: 'more' })} />
       </>
     );
   };
