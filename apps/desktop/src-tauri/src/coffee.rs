@@ -52,10 +52,20 @@ pub struct Status {
     pub sleep_disabled: bool,
     /// Why coffee was last turned off automatically, if it was.
     pub stopped_because: Option<String>,
+    /// Desk keeps the computer awake by itself: a workflow has work.
+    pub held: bool,
+}
+
+/// Desk's own wish to stay awake, next to the owner's setting.
+#[derive(Default)]
+struct Hold {
+    wanted: bool,
+    child: Option<Child>,
 }
 
 pub struct Coffee {
     level: Mutex<Level>,
+    hold: Mutex<Hold>,
     /// caffeinate (macOS) or systemd-inhibit (Linux), tied to desk's lifetime.
     keepawake: Mutex<Option<Child>>,
     /// Lid mode's watchdog (macOS only).
@@ -71,6 +81,7 @@ impl Coffee {
     pub fn new(support_dir: &Path) -> Self {
         Self {
             level: Mutex::new(Level::Off),
+            hold: Mutex::default(),
             keepawake: Mutex::new(None),
             stop_file: support_dir.join("coffee.stop"),
             lid_file: support_dir.join("coffee-lid.txt"),
@@ -88,7 +99,43 @@ impl Coffee {
             helper_installed: cfg!(target_os = "macos") && helper_installed(),
             sleep_disabled: sleep_disabled() || (cfg!(windows) && self.lid_file.exists()),
             stopped_because: self.stopped_because.lock().unwrap().clone(),
+            held: self.held(),
         }
+    }
+
+    pub fn held(&self) -> bool {
+        self.hold.lock().unwrap().child.is_some()
+    }
+
+    /// Keeps the computer awake for Desk's own work, or stops doing so. The owner's
+    /// setting stays as it is, and the screen may go dark.
+    pub fn hold(&self, on: bool) {
+        let mut hold = self.hold.lock().unwrap();
+        hold.wanted = on;
+        if !on {
+            stop(hold.child.take());
+        } else if hold.child.is_none() {
+            hold.child = quietly(keepawake_command(Level::Awake, false, None)).inspect_err(|e| eprintln!("coffee: not held awake: {e}")).ok();
+        }
+    }
+
+    /// One look of the guard; true when something was turned off or on again.
+    fn guard(&self, reason: Option<String>) -> bool {
+        let Some(reason) = reason else {
+            let again = { self.hold.lock().unwrap().wanted } && !self.held();
+            if again {
+                self.hold(true);
+            }
+            return again && self.held();
+        };
+        let child = self.hold.lock().unwrap().child.take();
+        if child.is_none() && self.level() == Level::Off {
+            return false;
+        }
+        stop(child);
+        let _ = self.set(Level::Off);
+        *self.stopped_because.lock().unwrap() = Some(reason);
+        true
     }
 
     pub fn set(&self, level: Level) -> Result<Status, String> {
@@ -119,10 +166,7 @@ impl Coffee {
                 let _ = pmset_disablesleep(false);
             }
         }
-        if let Some(mut c) = self.keepawake.lock().unwrap().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        stop(self.keepawake.lock().unwrap().take());
         #[cfg(windows)]
         let restore = {
             if current == Level::Lid {
@@ -137,12 +181,7 @@ impl Coffee {
         #[cfg(not(windows))]
         let restore: Option<String> = None;
         if level != Level::Off {
-            let child = keepawake_command(level, restore.as_deref())
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("{e}"))?;
+            let child = quietly(keepawake_command(level, true, restore.as_deref()))?;
             *self.keepawake.lock().unwrap() = Some(child);
         }
         *self.level.lock().unwrap() = level;
@@ -176,24 +215,41 @@ impl Coffee {
         Ok(self.status())
     }
 
-    /// Turn everything off; used by the guard and on app exit.
-    pub fn shutdown(&self, reason: Option<String>) {
+    /// Turn everything off on app exit.
+    pub fn shutdown(&self) {
+        self.hold(false);
         let _ = self.set(Level::Off);
-        *self.stopped_because.lock().unwrap() = reason;
+        *self.stopped_because.lock().unwrap() = None;
+    }
+
+    fn watched(&self) -> bool {
+        self.level() != Level::Off || self.hold.lock().unwrap().wanted
     }
 }
 
-/// Background check every 20 s while coffee is on.
+fn quietly(mut command: Command) -> Result<Child, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())
+}
+
+fn stop(child: Option<Child>) {
+    if let Some(mut c) = child {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// How full the battery is, when the computer runs on it.
+pub fn on_battery() -> Option<u8> {
+    battery().filter(|b| !b.charging).map(|b| b.percent)
+}
+
+/// Background check every 20 s while coffee is on or a workflow has work.
 pub fn spawn_guard(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_secs(20));
             let coffee = app.state::<crate::AppCoffee>();
-            if coffee.0.level() == Level::Off {
-                continue;
-            }
-            if let Some(reason) = guard_reason(thermal_hot(), battery()) {
-                coffee.0.shutdown(Some(reason));
+            if coffee.0.watched() && coffee.0.guard(guard_reason(thermal_hot(), battery())) {
                 let _ = app.emit("coffee", coffee.0.status());
             }
         }
@@ -214,16 +270,17 @@ pub fn guard_reason(hot: bool, battery: Option<Battery>) -> Option<String> {
     }
 }
 
-/// `restore` (Windows lid mode): PowerShell that puts the lid actions back
-/// once desk is gone.
-fn keepawake_command(level: Level, restore: Option<&str>) -> Command {
+/// `screen`: keep it lit too. `restore` (Windows lid mode): PowerShell that puts
+/// the lid actions back once desk is gone.
+fn keepawake_command(level: Level, screen: bool, restore: Option<&str>) -> Command {
     let pid = std::process::id().to_string();
     if cfg!(windows) {
         // SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED |
         // ES_DISPLAY_REQUIRED) held by a PowerShell that lives as long as desk.
+        let flags: u32 = if screen { 0x8000_0003 } else { 0x8000_0001 };
         let script = format!(
             "Add-Type -Namespace Desk -Name Power -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; \
-             [Desk.Power]::SetThreadExecutionState([uint32]2147483651) | Out-Null; \
+             [Desk.Power]::SetThreadExecutionState([uint32]{flags}) | Out-Null; \
              Wait-Process -Id {pid}; {}",
             restore.unwrap_or("")
         );
@@ -240,7 +297,7 @@ fn keepawake_command(level: Level, restore: Option<&str>) -> Command {
     }
     if cfg!(target_os = "macos") {
         let mut c = Command::new("/usr/bin/caffeinate");
-        c.args(["-dims", "-w", &pid]);
+        c.args([if screen { "-dims" } else { "-ims" }, "-w", &pid]);
         c
     } else {
         let what = if level == Level::Lid {
@@ -662,6 +719,41 @@ mod tests {
             charging: true,
         });
         assert_eq!(guard_reason(false, low_charging), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn holding_awake_leaves_the_owners_setting_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Coffee::new(tmp.path());
+        // The screen may go dark; the owner's own setting keeps it on.
+        let args = |c: Command| c.get_args().next().unwrap().to_string_lossy().into_owned();
+        assert_eq!(args(keepawake_command(Level::Awake, false, None)), "-ims");
+        assert_eq!(args(keepawake_command(Level::Awake, true, None)), "-dims");
+        for level in [Level::Off, Level::Awake] {
+            *c.level.lock().unwrap() = level;
+            c.hold(true);
+            c.hold(true);
+            assert!(c.held() && c.level() == level);
+            c.hold(false);
+            assert!(!c.held() && c.level() == level);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_guard_also_ends_a_hold() {
+        let tmp = tempfile::tempdir().unwrap();
+        let c = Coffee::new(tmp.path());
+        assert!(!c.guard(Some("bateria 15%".into())), "nothing is on");
+        c.hold(true);
+        assert!(c.guard(Some("bateria 15%".into())) && !c.held());
+        assert_eq!(c.stopped_because.lock().unwrap().as_deref(), Some("bateria 15%"));
+        // Plugged in again while there is still work.
+        assert!(c.guard(None) && c.held());
+        assert!(!c.guard(None));
+        c.shutdown();
+        assert!(!c.held() && !c.guard(None), "Desk is closing");
     }
 
     #[test]

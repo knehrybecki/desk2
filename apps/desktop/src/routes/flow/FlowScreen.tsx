@@ -10,6 +10,7 @@ import { FlowBus, type BusTarget } from "./FlowBus";
 import { FlowDiagram, StatusText } from "./FlowDiagram";
 import { FlowPanel } from "./FlowPanel";
 import { FlowRules, FlowWarnings } from "./FlowRules";
+import { FlowStart } from "./FlowStart";
 import { useCommand, useFlows, useNow, useOpenSession } from "./flowData";
 import { allFlows, clock, fill, flowKey, isOver, itemStatus, roleToShow, roundItems, RUN_LOOK, rules, runOf, runTitle, type Tone } from "./flowModel";
 
@@ -274,6 +275,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
                   {run ? tr("Uruchom jeszcze raz") : tr("Uruchom teraz")}
                 </button>
               )}
+              {view.def && <FlowStart view={view} def={view.def} active={active} busy={busy} act={(work) => void perform(work)} />}
             </div>
           </div>
           {next ? (
@@ -307,7 +309,7 @@ function Flow({ view, run, flows, runs, onPick }: { view: FlowView; run?: FlowRu
           <>
             <section className="fl-stage dot-grid" aria-label={tr("Schemat workflow")}>
               {shown && <Progress run={shown} />}
-              <FlowDiagram def={def} run={shown} selected={role} onPick={setPicked} />
+              <FlowDiagram def={def} run={shown} selected={role} onPick={setPicked} now={now} />
             </section>
             <FlowPanel def={def} run={shown} role={role} git={git} now={now} onWrite={() => setTarget({ kind: "role", id: role })} onOpen={(slug) => void perform(() => openSession(slug))} />
             {shown && <Cases run={shown} />}

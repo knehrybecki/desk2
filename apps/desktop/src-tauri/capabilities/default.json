@@ -221,6 +221,8 @@
     "allow-flow-list",
     "allow-flow-runs",
     "allow-flow-run",
+    "allow-flow-plan",
+    "allow-flow-unplan",
     "allow-flow-apply",
     "allow-flow-pause",
     "allow-flow-resume",

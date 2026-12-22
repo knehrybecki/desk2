@@ -37,7 +37,7 @@ export const flowDef = (): FlowDef => ({
   assumptions: ["Koniec po dwóch pustych rundach dodałem sam, żeby sesje nie zużywały limitu na darmo."],
 });
 
-const at = (slug: string, more: Partial<FlowRoleRun>): FlowRoleRun => ({ slug, copy: "wspolna", phase: "idle", turn: "idle", job: null, sinceMs: min(30), done: 0, notes: [], ...more });
+const at = (slug: string, more: Partial<FlowRoleRun>): FlowRoleRun => ({ slug, copy: "wspolna", phase: "idle", turn: "idle", job: null, sinceMs: min(30), done: 0, notes: [], seat: 0, account: "", wakeMs: null, ...more });
 const msg = (seq: number, ago: number, kind: FlowBusMsg["kind"], from: string | null, to: string | null, text: string, more: Partial<FlowBusMsg> = {}): FlowBusMsg => ({
   seq,
   at: min(ago),
@@ -97,6 +97,7 @@ export function flowRunning(): FlowRun {
       msg(44, 7, "handover", "sprawdza", "szuka", "Poprawka przeszła, testy zielone.", { result: "ok" }),
     ],
     questions: [{ id: 1, job: 17, role: "naprawia", slug: "sklep-claude", text: "Jaki limit pamięci ma mieć podgląd zdjęć? Widzę dwa sensowne wyjścia, więc nie zgaduję.", options: ["200 MB", "Bez limitu"], askedMs: min(53), answer: null }],
+    accounts: {},
     seq: 44,
     git: true,
   };
@@ -114,6 +115,7 @@ export const flowSaved = (): FlowView => ({
   warnings: [],
   error: null,
   run: "run-1",
+  plan: null,
 });
 
 // ── The commands ─────────────────────────────────────────────────────────────
@@ -122,6 +124,7 @@ const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 const flows: FlowView[] = [flowSaved()];
 const runs = new Map<string, FlowRun>([["run-1", flowRunning()]]);
 const listeners = new Set<(run: FlowRun) => void>();
+const planners = new Set<() => void>();
 
 function change(id: string, edit: (run: FlowRun) => void) {
   assertBrowserPreview();
@@ -166,6 +169,22 @@ export const flowFixture = {
     const own = (run: FlowRun) => cb(run);
     listeners.add(own);
     return () => void listeners.delete(own);
+  },
+  plan: async (id: string, set: { at: string; daily: boolean } | null) => {
+    assertBrowserPreview();
+    const saved = flows.find((f) => f.id === id);
+    if (!saved) throw "Nie ma takiego workflow.";
+    const next = new Date();
+    if (set) next.setHours(...(set.at.split(":").map(Number) as [number, number]), 0, 0);
+    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
+    saved.plan = set && { ...set, nextMs: next.getTime(), stale: false, why: null };
+    planners.forEach((l) => l());
+  },
+  onPlan: async (cb: () => void) => {
+    assertBrowserPreview();
+    const own = () => cb();
+    planners.add(own);
+    return () => void planners.delete(own);
   },
   onDraft: async (_cb: (e: FlowDraftEvent) => void) => (assertBrowserPreview(), () => {}),
 };

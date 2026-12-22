@@ -32,6 +32,9 @@ vi.mock("@/lib/api", () => ({
     flowAnswer: vi.fn(async () => {}),
     flowPeek: vi.fn(async () => "$ pnpm test koszyk.test.ts\n3 z 4 przechodzą"),
     flowEdit: vi.fn(async () => "sklep-claude"),
+    flowPlan: vi.fn(async () => {}),
+    flowUnplan: vi.fn(async () => {}),
+    onFlowPlan: vi.fn(async () => () => {}),
     listSessions: vi.fn(async () => mocks.sessions),
     onFlowRun: vi.fn(async (cb: (run: unknown) => void) => ((mocks.push = cb), () => {})),
     onFlowDraft: vi.fn(async (cb: () => void) => ((mocks.drafted = cb), () => {})),
@@ -128,6 +131,36 @@ describe("the Workflow screen", () => {
     expect(cases[2]).toContain("Na żywo");
     expect(cases[4]).toContain("W kolejce");
     expect(host.textContent).toContain("desk/nocne-bledy/wspolna");
+  });
+
+  it("shows how much of the limit is gone, on the account that works now", async () => {
+    const run = flowRunning();
+    run.def.roles[1].relay = [{ agent: "codex", account: "firma2" }];
+    run.roles.naprawia = { ...run.roles.naprawia, seat: 1, account: "codex/firma2" };
+    run.accounts["codex/firma2"] = { limit: { used: 91, resetsMs: FLOW_NOW + 60_000 }, outUntilMs: 0 };
+    mocks.runs = [run];
+    await show();
+    const meters = area("Schemat workflow").querySelectorAll('[role="meter"]');
+    // Nothing is known about the others: no bar, not an empty one.
+    expect(meters).toHaveLength(1);
+    expect(meters[0].getAttribute("aria-valuenow")).toBe("91");
+    expect(meters[0].getAttribute("aria-label")).toBe("Limit konta firma2");
+    expect(button("Naprawia", area("Schemat workflow"))!.textContent).toContain("firma2, limit 91%");
+    expect(button("Naprawia", area("Schemat workflow"))!.textContent).toContain("Codex");
+    expect(area("Wybrana sesja").textContent).toContain("Codex, firma2");
+  });
+
+  it("an hour can be set here too, but not while it runs", async () => {
+    await show();
+    expect(button("O godzinie…")).toBeUndefined();
+    await push({ ...flowRunning(), state: "done", endedMs: FLOW_NOW, seq: 99 });
+    expect(button("O godzinie…")).toBeTruthy();
+  });
+
+  it("calls the common copy of the code by a name one can read", async () => {
+    await show();
+    expect(area("Wybrana sesja").textContent).toContain("wspólna kopia kodu");
+    expect(area("Wybrana sesja").textContent).not.toContain("wspolna");
   });
 
   it("loads the workflows once Desk is unlocked", async () => {

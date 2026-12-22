@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { FlowPlan } from "@desk2/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   flows: [] as unknown[],
   runs: [] as unknown[],
   drafted: null as ((e: unknown) => void) | null,
+  planned: null as (() => void) | null,
   navigate: vi.fn(),
   toast: vi.fn(),
 }));
@@ -25,6 +27,9 @@ vi.mock("@/lib/api", () => ({
     flowRuns: vi.fn(async () => mocks.runs),
     flowRun: vi.fn(async () => "run-2"),
     flowApply: vi.fn(async () => {}),
+    flowPlan: vi.fn(async () => {}),
+    flowUnplan: vi.fn(async () => {}),
+    onFlowPlan: vi.fn(async (cb: () => void) => ((mocks.planned = cb), () => {})),
     onFlowRun: vi.fn(async () => () => {}),
     onFlowDraft: vi.fn(async (cb: (e: unknown) => void) => ((mocks.drafted = cb), () => {})),
   },
@@ -156,6 +161,75 @@ describe("the card", () => {
     await card();
     await click("Uruchom teraz");
     expect(api.flowRun).toHaveBeenCalledWith(PROJECT, "nocne-bledy", "h1");
+  });
+
+  const plan = (more: Partial<FlowPlan> = {}): FlowPlan => ({ at: "23:00", daily: false, nextMs: new Date(2026, 11, 23, 23).getTime(), stale: false, why: null, ...more });
+  const field = (type: string) => host.querySelector<HTMLInputElement>(`input[type="${type}"]`)!;
+
+  it("lets the owner pick the hour it starts at", async () => {
+    await card();
+    expect(field("time")).toBeNull();
+    await click("O godzinie…");
+    await step(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field("time"), "22:30");
+      field("time").dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await step(() => field("checkbox").click());
+    await click("Ustaw");
+    expect(api.flowPlan).toHaveBeenCalledWith(PROJECT, "nocne-bledy", "h1", "22:30", true);
+    expect(api.flowRun).not.toHaveBeenCalled();
+    expect(field("time")).toBeNull();
+  });
+
+  it("offers the hour the owner asked for in the conversation", async () => {
+    const def = flowSaved().def!;
+    mocks.flows = [{ ...flowSaved(), run: null, def: { ...def, startAt: { at: "23:00", daily: false } } }];
+    await card();
+    await click("Uruchom dziś o 23:00");
+    expect(api.flowPlan).toHaveBeenCalledWith(PROJECT, "nocne-bledy", "h1", "23:00", false);
+    mocks.flows = [{ ...flowSaved(), run: null, def: { ...def, startAt: { at: "02:00", daily: true } } }];
+    await step(() => mocks.drafted!({}));
+    await click("O godzinie…");
+    expect([field("time").value, field("checkbox").checked]).toEqual(["02:00", true]);
+    await click("Anuluj");
+    await click("Uruchamiaj codziennie o 2:00");
+    expect(api.flowPlan).toHaveBeenLastCalledWith(PROJECT, "nocne-bledy", "h1", "02:00", true);
+  });
+
+  it("shows the hour that is set, and what went wrong with it", async () => {
+    mocks.flows = [{ ...flowSaved(), run: null, plan: plan() }];
+    await card();
+    expect(host.textContent).toContain("Ruszy sam dziś o 23:00");
+    expect(button("O godzinie…")).toBeUndefined();
+    await click("Anuluj start");
+    expect(api.flowUnplan).toHaveBeenCalledWith(PROJECT, "nocne-bledy");
+
+    mocks.flows = [{ ...flowSaved(), run: null, plan: plan({ daily: true }) }];
+    await step(() => mocks.planned!());
+    expect(host.textContent).toContain("Rusza sam codziennie o 23:00");
+
+    // The consent was for another version.
+    mocks.flows = [{ ...flowSaved(), run: null, hash: "h2", plan: plan({ stale: true }) }];
+    await step(() => mocks.planned!());
+    expect(host.textContent).toContain("Workflow zmienił się od czasu ustawienia godziny. Sam nie ruszy, dopóki jej nie potwierdzisz.");
+    await click("Potwierdź 23:00");
+    expect(api.flowPlan).toHaveBeenCalledWith(PROJECT, "nocne-bledy", "h2", "23:00", false);
+
+    const why = "Nie ruszył o 23:00, bo Mac spał albo Desk był zamknięty.";
+    mocks.flows = [{ ...flowSaved(), run: null, plan: plan({ nextMs: null, why }) }];
+    await step(() => mocks.planned!());
+    expect(host.textContent).toContain(why);
+    expect(host.textContent).not.toContain("Ruszy sam");
+    // The missed hour is over; another one can be set.
+    expect(button("O godzinie…")).toBeTruthy();
+  });
+
+  it("names who takes over from whom", async () => {
+    const def = flowSaved().def!;
+    def.roles[0].relay = [{ agent: "claude", account: "firma2" }];
+    mocks.flows = [{ ...flowSaved(), run: null, def }];
+    await card();
+    expect(host.querySelector(".fl-tasks")!.textContent).toContain("przy limicie: firma2");
   });
 
   it("a refusal is shown on the card", async () => {

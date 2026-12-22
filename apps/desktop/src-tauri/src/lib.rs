@@ -3506,6 +3506,8 @@ pub fn run() {
             flow::host::flow_list,
             flow::host::flow_runs,
             flow::host::flow_run,
+            flow::host::flow_plan,
+            flow::host::flow_unplan,
             flow::host::flow_apply,
             flow::host::flow_pause,
             flow::host::flow_resume,
@@ -3689,7 +3691,7 @@ pub fn run() {
                 save_restore_snapshots(handle, false);
                 handle.state::<App>().sessions.shutdown();
                 // Sleep goes back to normal (the lid watchdog also notices desk is gone).
-                handle.state::<AppCoffee>().0.shutdown(None);
+                handle.state::<AppCoffee>().0.shutdown();
             }
         });
 }

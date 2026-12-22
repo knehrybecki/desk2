@@ -66,6 +66,17 @@ pub(crate) fn trust_key(screen: &str) -> Option<&'static str> {
     })
 }
 
+/// The screen without what Claude draws under its input field: the status line is the
+/// owner's own program, and a clock in it would look like work.
+fn above_status(screen: &str) -> &str {
+    let rows: Vec<(usize, &str)> = screen.split_inclusive('\n').scan(0, |at, row| Some((std::mem::replace(at, *at + row.len()), row))).collect();
+    let rules: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].1.trim().starts_with("────────")).collect();
+    match rules[..] {
+        [.., top, bottom] if rows[top + 1].1.trim_start().starts_with('❯') => &screen[..rows[bottom].0],
+        _ => screen,
+    }
+}
+
 /// The line every agent shows only while it works, near the input field.
 fn says_working(screen: &str) -> bool {
     screen.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
@@ -298,13 +309,19 @@ impl Watch {
             self.end.look(file, now_ms);
         }
         let mut sum = std::hash::DefaultHasher::new();
-        (&look.screen, hook.as_ref().map(|h| (h.ts, &h.event)), self.log.as_ref().map(|l| (l.pos, l.stamp))).hash(&mut sum);
+        let shown = if pane.agent == "claude" { above_status(&look.screen) } else { &look.screen };
+        (shown, hook.as_ref().map(|h| (h.ts, &h.event)), self.log.as_ref().map(|l| (l.pos, l.stamp))).hash(&mut sum);
         if self.mark != sum.finish() {
             (self.mark, self.moved_ms) = (sum.finish(), now_ms);
         }
 
         let field = screen(&pane.agent, look);
-        self.ready |= matches!(field, Screen::Ready { .. });
+        // Work has begun before: a question covers the field now, after Desk was opened again.
+        let begun = match &self.log {
+            Some(l) => !l.prompt.is_empty(),
+            None => pane.agent == "claude" && hook.as_ref().is_some_and(|h| !matches!(h.event.as_str(), "SessionStart" | "SessionEnd")),
+        };
+        self.ready |= begun || matches!(field, Screen::Ready { .. });
         self.asks_trust = !self.ready && field == Screen::Trust;
         if !self.ready {
             return TurnState::Starting;
@@ -530,6 +547,21 @@ mod tests {
         assert_eq!(e.see(&claude_idle(), hook("PermissionRequest", 1_004)), TurnState::Working);
     }
 
+    /// Desk was closed and opened again: its first look finds the question over the input field.
+    #[test]
+    fn a_question_that_was_there_before_desk_is_approval() {
+        let mut e = Eye::new("claude");
+        let asks = format!("{RULE}\n Bash command\n   npm test\n Do you want to proceed?\n ❯ 1. Yes\n   2. No");
+        assert_eq!(e.see(&asks, hook("PermissionRequest", 1_004)), TurnState::Approval);
+
+        let (_t, mut e, file) = with_file("codex");
+        write(&file, &[json!({"type":"event_msg","payload":{"type":"user_message","message":"Napraw błąd"}})]);
+        let asks = "Would you like to run the following command?\n $ pwd\n› 1. Yes, proceed (y)\n  2. Yes, always\n 3. No, and tell Codex what to do differently (esc)\n Press enter to confirm or esc to cancel";
+        assert_eq!(e.titled(asks), TurnState::Approval);
+        // Before any work the same place on the screen belongs to the questions of the start.
+        assert_eq!(Eye::new("codex").see(CODEX_UPDATE, None), TurnState::Starting);
+    }
+
     #[test]
     fn hooks_of_an_earlier_launch_do_not_count() {
         let mut e = Eye::new("claude");
@@ -555,6 +587,20 @@ mod tests {
         let states: Vec<_> = (0..16).map(|_| e.see(&claude_idle(), hook("UserPromptSubmit", 1_003))).collect();
         assert_eq!((states[14], states[15]), (TurnState::Working, TurnState::Idle));
         assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_090)), TurnState::Working, "a new prompt is a new turn");
+    }
+
+    /// The owner's own status line may count seconds: that is no work.
+    #[test]
+    fn a_clock_in_the_status_line_does_not_keep_a_turn_going() {
+        let mut e = Eye::new("claude");
+        let screen = |n: u32| format!("  Interrupted · What should Claude do instead?\n{RULE}\n❯ \n{RULE}\n  Sonnet 5.6 | sklep | cache 58:{n:02}\n  ⏵⏵ auto mode on (shift+tab to cycle)");
+        let states: Vec<_> = (0..17).map(|n| e.see(&screen(59 - n), hook("PreToolUse", 1_003))).collect();
+        assert_eq!((states[14], states[16]), (TurnState::Working, TurnState::Idle));
+        let mark = e.w.mark;
+        e.see(&screen(10), hook("PreToolUse", 1_003));
+        assert_eq!(e.w.mark, mark, "nothing has moved");
+        e.see(&screen(9).replace("❯ ", "❯ poczekaj"), hook("PreToolUse", 1_003));
+        assert_ne!(e.w.mark, mark, "the owner types");
     }
 
     #[test]

@@ -5,7 +5,7 @@ import { AgentAvatar } from "@/components/AgentAvatar";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
 import { agentName } from "@/lib/projectView";
-import { doing, fill, isOver, roleStatus, workingFor } from "./flowModel";
+import { doing, fill, isOver, roleStatus, seatOf, workingFor } from "./flowModel";
 
 /** What the picked session is for, what it has in hand and the end of its terminal. */
 export function FlowPanel({ def, run, role: id, git, now, onWrite, onOpen }: { def: FlowDef; run?: FlowRun; role: string; git: boolean; now: number; onWrite: () => void; onOpen: (slug: string) => void }) {
@@ -22,8 +22,12 @@ export function FlowPanel({ def, run, role: id, git, now, onWrite, onOpen }: { d
   });
   if (!role) return null;
   const inHand = run ? doing(run, id, tr) : "";
+  const seat = seatOf(role, run);
+  const copy = own?.copy ?? role.copy;
+  // The name Desk itself gives to the copy of sessions that did not ask for their own.
+  const place = copy === "wspolna" ? tr("wspólna kopia kodu") : fill(tr("kopia kodu: {n}"), copy);
   const tags = [
-    git ? fill(tr("kopia kodu: {n}"), own?.copy ?? role.copy) : tr("pracuje w folderze projektu"),
+    git ? place : tr("pracuje w folderze projektu"),
     role.access === "czyta" ? tr("tylko czyta") : tr("zmienia pliki"),
     ...(own && own.done > 0 ? [fill(tr("oddane wyniki: {n}"), own.done)] : []),
   ];
@@ -31,9 +35,9 @@ export function FlowPanel({ def, run, role: id, git, now, onWrite, onOpen }: { d
     <section className="fl-panel surface" aria-label={tr("Wybrana sesja")}>
       <div className="between wrap">
         <div className="row fl-title">
-          <AgentAvatar id={role.agent} size="sm" live={works} />
+          <AgentAvatar id={seat.agent} size="sm" live={works} />
           <span className="section">{role.name}</span>
-          <span className="muted">{[agentName(role.agent), role.model, role.account].filter(Boolean).join(", ")}</span>
+          <span className="muted">{[agentName(seat.agent), seat.model, seat.account].filter(Boolean).join(", ")}</span>
           {run && (
             <>
               <span className="subtle">·</span>

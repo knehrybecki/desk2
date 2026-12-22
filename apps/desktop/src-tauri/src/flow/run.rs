@@ -716,6 +716,11 @@ impl Run {
         !matches!(self.state, RunState::Done | RunState::Stopped)
     }
 
+    /// Something goes on here without the owner, or will once a limit is back.
+    pub fn works(&self) -> bool {
+        self.state == RunState::Running || (self.active() && self.closing.is_some())
+    }
+
     /// The role a session has in this run.
     pub fn role_of(&self, slug: &str) -> Option<&str> {
         self.roles.iter().find(|(_, r)| r.slug.as_deref() == Some(slug)).map(|(id, _)| id.as_str())

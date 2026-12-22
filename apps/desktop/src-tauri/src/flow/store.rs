@@ -1,6 +1,7 @@
 //! Files: a definition lives in its project (`.desk/workflows/<id>.json`), so the
 //! next agent finds it there. Runs and who wrote what live in Desk's own folder.
 use super::def::{Definition, parse};
+use super::plans::{Plan, PlanView};
 use super::run::{Run, plural};
 use crate::accounts::write_atomic;
 use crate::orchestrator::{git, safe_id};
@@ -37,6 +38,8 @@ pub struct FlowView {
     pub error: Option<String>,
     /// Its latest run.
     pub run: Option<String>,
+    /// The hour it starts at by itself.
+    pub plan: Option<PlanView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,6 +105,15 @@ impl Store {
     fn cards(&self) -> Vec<Card> {
         let text = std::fs::read_to_string(self.dir.join("cards.json")).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn load_plans(&self) -> Vec<Plan> {
+        let text = std::fs::read_to_string(self.dir.join("plans.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    pub fn save_plans(&self, plans: &[Plan]) -> Result<(), String> {
+        write_atomic(&self.dir.join("plans.json"), &serde_json::to_vec(plans).map_err(|e| e.to_string())?)
     }
 
     fn run_file(&self, id: &str) -> Result<PathBuf, String> {
@@ -217,6 +229,7 @@ fn view(project: &Path, id: &str, cards: &[Card], ground: &Ground) -> FlowView {
         error: def.as_ref().err().cloned(),
         def: def.ok(),
         run: None,
+        plan: None,
     }
 }
 

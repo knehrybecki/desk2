@@ -29,6 +29,18 @@ button.fl-node:hover{border-color:var(--hairline-strong)}
 .fl-status[data-tone="done"]{color:var(--emerald)}
 .fl-status[data-tone="work"]{color:var(--accent)}
 .fl-status[data-tone="wait"]{color:var(--amber)}
+.fl-limit{display:flex;align-items:center;gap:8px;min-width:0;font-size:11px;line-height:14px}
+.fl-limit>i{display:block;flex:none;width:56px;height:4px;overflow:hidden;border-radius:2px;background:var(--hairline-strong)}
+.fl-limit>i>i{display:block;height:100%;background:var(--accent)}
+.fl-limit[data-near="true"]>i>i{background:var(--amber)}
+.fl-limit>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── The hour of a start (also in a conversation) ────────────────────────── */
+.fl-plan{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;min-width:0;font-size:12px;line-height:18px}
+.fl-plan>svg{flex:none;color:var(--fg-muted)}
+.fl-plan>p{min-width:0;overflow-wrap:anywhere}
+.fl-plan[data-tone="wait"]>p{color:var(--amber)}
+.fl-plan label{gap:7px;color:var(--fg-muted)}
 
 /* ── The rules (also in a conversation) ──────────────────────────────────── */
 .fl-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:14px 22px}

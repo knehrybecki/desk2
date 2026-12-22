@@ -2,8 +2,8 @@ import type { FlowDef, FlowLink, FlowRun } from "@desk2/protocol";
 import { describe, expect, it } from "vitest";
 import { makeTr } from "@/i18n/tpl";
 import { tplPl } from "@/i18n/tpl.pl";
-import { flowDef, flowRunning, flowSaved } from "@/lib/flowFixture";
-import { CARD, allFlows, busRows, layout, layoutIn, liveLinks, newer, roleStatus, rules, runOf, runTitle } from "./flowModel";
+import { FLOW_NOW, flowDef, flowRunning, flowSaved } from "@/lib/flowFixture";
+import { CARD, allFlows, busRows, dayText, layout, layoutIn, limitOf, liveLinks, newer, nextAt, seatOf, roleStatus, rules, runOf, runTitle } from "./flowModel";
 
 const tr = makeTr("pl");
 const link = (from: string, to: string, more: Partial<FlowLink> = {}): FlowLink => ({ from, to, on: "ok", label: "", split: false, ...more });
@@ -141,13 +141,19 @@ describe("rules", () => {
     expect(code(false)).toMatchObject({ label: "Kod", text: "Sesje zmieniają pliki od razu w folderze projektu" });
   });
 
-  it("the limit rule does not promise an account change", () => {
-    expect(text(flowDef(), "konto")).toBe("Desk jeszcze go nie zmienia. Sprawa bez limitu czeka na Ciebie");
+  it("the limit rule names who takes the work over", () => {
+    const relay = [{ agent: "claude", account: "firma2" }, { agent: "codex" }];
+    const with_ = (all: (typeof relay | undefined)[], more: Partial<FlowDef> = {}): FlowDef => ({ ...flowDef(), roles: flowDef().roles.map((r, i) => ({ ...r, relay: all[i] })), ...more });
+    expect(text(flowDef(), "konto")).toBe("Sprawa czeka na odnowienie limitu i sama rusza dalej");
+    expect(text(with_([relay, relay, relay]), "konto")).toBe("Przy 90% pracę kończy następne konto: firma2, Codex, i tak w kółko");
+    expect(text(with_([relay, relay, relay], { limitAt: 80 }), "konto")).toContain("Przy 80%");
+    // Every session may have its own order, or none at all.
+    expect(text(with_([undefined, relay, [{ agent: "gemini" }]]), "konto")).toBe("Przy 90% pracę kończy następne konto. Naprawia: firma2, Codex. Sprawdza: Gemini. Pozostałe sesje czekają na odnowienie limitu");
   });
 
   it("are translated", () => {
     expect(rules(flowDef(), makeTr("en")).map((r) => r.text)).toEqual([
-      "Desk does not switch it yet. A case out of limit waits for you",
+      "The case waits until the limit is back and goes on by itself",
       "At 6:00 or after 2 rounds without anything new",
       "Sets the case aside for you and takes the next one",
       "Nothing gets there without you",
@@ -186,6 +192,46 @@ describe("a run", () => {
     const endedMs = new Date(2026, 11, 23, 4, 5).getTime();
     expect(runTitle({ ...run, state: "done", endedMs }, tr)).toBe("Skończony o 4:05");
     expect(runTitle({ ...run, state: "stopped", endedMs }, makeTr("en"))).toBe("Stopped at 4:05");
+  });
+
+  const wakeMs = new Date(2026, 11, 23, 3, 10).getTime();
+
+  it("tells handing over and waiting for a limit from work", () => {
+    const run = flowRunning();
+    run.roles.naprawia = { ...run.roles.naprawia, phase: "handing" };
+    expect(roleStatus(run, "naprawia")).toEqual({ tone: "work", text: "Przekazuje pracę" });
+    expect(runTitle(run, tr)).toBe("Na żywo, runda 3");
+    run.roles.naprawia = { ...run.roles.naprawia, phase: "idle", job: null, wakeMs };
+    expect(roleStatus(run, "naprawia")).toEqual({ tone: "wait", text: "Czeka na limit" });
+    expect(runTitle(run, tr)).toBe("Śpi do 3:10");
+    // One session still works: the workflow does not sleep.
+    run.roles.szuka = { ...run.roles.szuka, phase: "working" };
+    expect(runTitle(run, tr)).toBe("Na żywo, runda 3");
+    expect(runTitle({ ...run, state: "paused" }, tr)).toBe("Wstrzymany");
+  });
+
+  it("knows who sits at the work now and how much of the limit is gone", () => {
+    const run = flowRunning();
+    run.def.roles[1].relay = [{ agent: "codex", account: "firma2", model: "gpt" }];
+    expect(seatOf(run.def.roles[1], run)).toMatchObject({ agent: "claude" });
+    expect(limitOf(run, "naprawia", FLOW_NOW)).toBeNull();
+    run.roles.naprawia = { ...run.roles.naprawia, seat: 1, account: "codex/firma2" };
+    run.accounts["codex/firma2"] = { limit: { used: 91.4, resetsMs: wakeMs }, outUntilMs: 0 };
+    expect(seatOf(run.def.roles[1], run)).toEqual({ agent: "codex", account: "firma2", model: "gpt" });
+    expect(limitOf(run, "naprawia", FLOW_NOW)).toEqual({ name: "firma2", percent: 91, near: true });
+    // Its window has ended since: the number says nothing any more.
+    expect(limitOf(run, "naprawia", wakeMs + 1)).toBeNull();
+    run.accounts["codex/firma2"].limit!.used = 22;
+    expect(limitOf(run, "naprawia", FLOW_NOW)).toMatchObject({ percent: 22, near: false });
+  });
+
+  it("names the day of a planned start", () => {
+    const at = (day: number, h: number) => new Date(2026, 11, day, h).getTime();
+    expect(dayText(at(23, 23), FLOW_NOW, tr)).toBe("dziś o 23:00");
+    expect(dayText(at(24, 1), at(23, 22), tr)).toBe("jutro o 1:00");
+    expect(dayText(at(27, 7), FLOW_NOW, tr)).toBe("27.12 o 7:00");
+    expect(nextAt("23:00", FLOW_NOW)).toBe(at(23, 23));
+    expect(nextAt("02:00", FLOW_NOW)).toBe(at(24, 2));
   });
 
   it("lights up the link the work came by", () => {
