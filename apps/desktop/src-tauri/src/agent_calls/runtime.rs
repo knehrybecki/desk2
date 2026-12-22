@@ -167,7 +167,7 @@ impl PhonePush for IrohPhonePush<'_> {
             .push(crate::remote::PendingCall {
                 id: r.id.clone(),
                 agent: r.session.agent.clone(),
-                title: format!("{} dzwoni", r.session.agent),
+                title: r.title(),
                 reason: r.reason.text().into(),
                 project: Some(r.session.path.clone()),
                 initial_prompt: None,
@@ -210,8 +210,9 @@ fn dispatch(app: &AppHandle, r: &Ring) -> Result<(), String> {
                 .unwrap_or_default()
                 .to_string_lossy();
             let _=app.emit_to("main","call://incoming",serde_json::json!({
-            "id":r.id,"agent":r.session.agent,"title":format!("{} dzwoni",r.session.agent),
-            "subtitle":project,"reason":r.spoken(),"cwd":r.session.path,"sessionSlug":r.session.slug,
+            "id":r.id,"agent":r.session.agent,"title":r.title(),
+            "subtitle":project,"reason":r.reason.text(),"greeting":r.spoken(&situation(app,&r.session)),
+            "cwd":r.session.path,"sessionSlug":r.session.slug,
         }));
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -282,7 +283,7 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
         })
         .cloned()
         .ok_or("To połączenie już nie dzwoni.")?;
-    let greeting = ring.spoken();
+    let greeting = ring.spoken(&situation(app, &ring.session));
     let target = ring
         .target
         .ok_or("Brak działającego panelu tego połączenia.")?;
@@ -306,6 +307,27 @@ pub fn answer(app: &AppHandle, id: &str) -> Result<crate::remote::StartedCall, S
         project: Some(ring.session.path),
         greeting: Some(greeting),
     })
+}
+/// Only Claude tells Desk about its conversation; the others give their name, project and reason.
+fn situation(app: &AppHandle, session: &Session) -> Situation {
+    if Agent::from_id(&session.agent) != Some(Agent::Claude) {
+        return Situation::default();
+    }
+    let Ok(hook) = read_claude_hook(app, session) else {
+        return Situation::default();
+    };
+    let ask = hook.is_permission().then(|| {
+        let input = hook.tool_input.as_ref();
+        input
+            .and_then(|input| input["description"].as_str())
+            .filter(|words| !words.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| hook.tool_name.as_ref().map(|tool| format!("zgodę na narzędzie {tool}")))
+    });
+    Situation {
+        topic: hook.transcript.as_deref().and_then(crate::conversations::title_of),
+        ask: ask.flatten(),
+    }
 }
 fn read_claude_hook(
     app: &AppHandle,

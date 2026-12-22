@@ -19,6 +19,15 @@ impl Agent {
         }
     }
 
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
     pub(super) fn check_command(self, command: &str) -> Result<(), String> {
         let matches = match self {
             Self::Claude => crate::tmux::is_claude_process_name(command),

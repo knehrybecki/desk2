@@ -285,6 +285,11 @@ fn message_text(entry: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// What the conversation in this transcript is called, if it has a title yet.
+pub(crate) fn title_of(transcript: &Path) -> Option<String> {
+    title(&mut File::open(transcript).ok()?)
+}
+
 /// The newest title near the end of the transcript, `/rename`'s first.
 fn title(file: &mut File) -> Option<String> {
     let len = file.metadata().ok()?.len();

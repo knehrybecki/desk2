@@ -266,6 +266,15 @@ describe("Claude talks in the session that called", () => {
     return { ...a, did };
   };
 
+  it.each(["claude", "codex"])("%s says who it is before why it calls", async (agent) => {
+    const a = make({ backend: { agentCallAnswer: async (id) => id, agentCallTalk: async () => {} } });
+    const greeting = "Siema, tu bot z projektu sklep. Dzwonię, bo testy nie przeszły.";
+    a.engine.handleIncoming(incoming({ agent, sessionSlug: "p", reason: "Testy nie przeszły.", greeting }));
+    await a.engine.answer();
+    expect(a.spoken.join(" ")).toContain(greeting);
+    expect(a.engine.getSnapshot().lines[0].text).toBe(greeting);
+  });
+
   it("says why it calls and, once it listens, that one can speak; Desk opens no microphone", async () => {
     const a = ring(async () => {});
     await a.engine.answer();

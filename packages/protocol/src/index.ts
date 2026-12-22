@@ -1853,6 +1853,8 @@ export interface IncomingCallEvent {
   title: string;
   subtitle?: string | null;
   reason: string;
+  /** What the caller says first: who it is, what goes on and why it calls. Without it: the reason. */
+  greeting?: string;
   cwd?: string | null;
   initialPrompt?: string | null;
   workflowId?: string | null;

@@ -347,15 +347,16 @@ export class CallEngine {
         }
         if (writtenReply) this.dispatch({ type: "set_muted", muted: true });
         this.dispatch({type:"answer",chatId,at:this.now()});
-        this.dispatch({type:"append_line",role:"a",text:call.reason,at:this.now()});
+        const greeting = call.greeting?.trim() || call.reason;
+        this.dispatch({type:"append_line",role:"a",text:greeting,at:this.now()});
         if (writtenReply) {
           await this.sendUserMessage(writtenReply, false);
         } else if (call.agent === "claude" && this.backend.agentCallTalk) {
-          this.speakSentences(call.reason);
+          this.speakSentences(greeting);
           await this.startTalk(call.id);
         } else {
           if (!this.state.muted) this.micStart({language:"pl-PL"});
-          this.speakSentences(call.reason);
+          this.speakSentences(greeting);
         }
       } catch (e) { this.reportError(e); }
       return;
