@@ -20,6 +20,8 @@ pub(super) struct Turn {
     sent_text: bool,
     context_used: Option<u64>,
     context_limit: Option<u64>,
+    /// What Claude's last model call read, its cache included. The total in `result` leaves the cache out: "4 tokens".
+    last_input: Option<u64>,
     /// The model of the conversation itself.
     model: Option<String>,
     /// Session the CLI announced in its `init` frame; the only one quota frames may belong to.
@@ -62,7 +64,7 @@ impl Turn {
     }
 
     fn usage(&mut self, usage: &Value, out: &mut Vec<ChatEvent>) {
-        let input_tokens = number(usage, "input_tokens");
+        let input_tokens = self.last_input.unwrap_or_else(|| number(usage, "input_tokens"));
         let output_tokens = number(usage, "output_tokens");
         self.context_used = usage["context_used"].as_u64().or(self.context_used);
         self.context_limit = usage["context_limit"]
@@ -335,17 +337,11 @@ fn claude_message(turn: &mut Turn, v: &Value, out: &mut Vec<ChatEvent>) {
     if usage["input_tokens"].is_number() && v["parent_tool_use_id"].is_null() && !synthetic {
         // Latest model call, including cached context. Result usage
         // totals every call in the turn.
-        let fields = [
-            "input_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-            "output_tokens",
-        ];
-        turn.context_used = Some(
-            fields
-                .iter()
-                .fold(0u64, |sum, key| sum.saturating_add(number(usage, key))),
-        );
+        let input = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
+            .iter()
+            .fold(0u64, |sum, key| sum.saturating_add(number(usage, key)));
+        turn.last_input = Some(input);
+        turn.context_used = Some(input.saturating_add(number(usage, "output_tokens")));
     }
     for block in blocks(&message["content"]) {
         match block["text"].as_str().filter(|text| synthetic && !text.is_empty()) {
@@ -753,7 +749,7 @@ mod tests {
                 json!({"type":"subagent_end","parentToolId":"task1","agent":"Explore"}),
                 json!({"type":"text_delta","text":"See "}),
                 json!({"type":"text_delta","text":"guide.md"}),
-                json!({"type":"usage","inputTokens":40,"outputTokens":19,"contextUsed":92,"contextLimit":200000}),
+                json!({"type":"usage","inputTokens":88,"outputTokens":19,"contextUsed":92,"contextLimit":200000}),
                 json!({"type":"turn_end","sessionId":"0219c825-8eef-410e-8aa1-1b53352a32c1","interrupted":false}),
             ]
         );
