@@ -3,6 +3,17 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
+- Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
+
+### Fixed
+- Manager mode: a session opened by the lead shows the view chosen in Settings, with the task and the progress in it. Before, the task ran in the chat while the session showed an empty terminal, and the lead read no answers from it.
+- Manager mode: work can be given to Antigravity together with a chosen model.
+- When the window of Desk does not answer, an agent that reads another session gets an error instead of an empty conversation.
+
 ## [2.0.6] - 2026-12-22
 
 ### Added

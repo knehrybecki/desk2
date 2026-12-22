@@ -369,7 +369,7 @@ fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, m
 }
 
 /// Types `text` into the session as one message, only into an empty input field.
-fn send(app: &AppHandle, pane: Option<ChatPane>, slug: &str, text: &str) -> Result<(), String> {
+pub(crate) fn send(app: &AppHandle, pane: Option<ChatPane>, slug: &str, text: &str) -> Result<(), String> {
     let state = app.state::<App>();
     let tmux = state.sessions.chat_tmux()?;
     let pane = match pane {

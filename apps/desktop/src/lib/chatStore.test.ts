@@ -212,6 +212,19 @@ describe("ChatStore", () => {
     expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
   });
 
+  it("tells the lead to keep one session for a topic, and to be free after it gave the work", async () => {
+    const { s, id, b } = mk();
+    await s.configure(id, { managerMode: true, availableAgents: ["claude", "codex"] });
+    await s.send(id, "popraw nagłówek");
+    const sent = vi.mocked(b.send).mock.lastCall![1];
+    expect(sent).toContain("(claude, codex)");
+    expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
+    expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
+    expect(sent).toMatch(/zostaje otwarta, dopóki temat żyje/i);
+    expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
+    expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
+  });
+
   it("sends a command as it is written and gives the note with the next message", async () => {
     const { s, id, b } = mk();
     const say = async (text: string) => {

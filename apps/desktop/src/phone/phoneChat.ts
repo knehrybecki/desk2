@@ -1,7 +1,7 @@
 import type { PhoneAsk, PhoneChat, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
 import { isQuestionTool, parseQuestions } from "@/lib/attention";
-import { approvalText, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
+import { approvalText, contextPercent, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import type { QueuedMessage } from "@/lib/messageQueue";
@@ -161,6 +161,7 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     window: true,
     pending: phoneAsk(chat.pending, tr),
     queued: queued.filter((m) => m.mode !== "now").map((m) => m.text),
+    context: chat.usage && chat.usage.contextUsed !== null ? contextPercent(chat.usage) : null,
     error: chat.error,
   }, chatState(chat), after);
 }

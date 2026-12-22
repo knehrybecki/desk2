@@ -35,7 +35,7 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
     match action {
         Action::Computer => Ok(computer(app)),
         Action::Overview => Ok(overview(app)),
-        Action::Chat { slug, after } => chat(app, &slug, after.as_deref()),
+        Action::Chat { slug, after } => chat(app, &slug, after.as_deref(), false),
         Action::Say { .. } | Action::Interrupt { .. } => {
             // A tile that shows the chat has a conversation of its own, apart from its terminal: the phone writes
             // where the owner looks. No answer is an error, never a second delivery to the terminal.
@@ -331,9 +331,10 @@ fn asked_window(app: &AppHandle) -> Value {
     answer.unwrap_or_default()
 }
 
-/// Whether a new session of this agent shows a chat. A window that does not answer cannot give it a message either.
-pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str) -> bool {
-    phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent }), READ).is_ok_and(|v| v == json!(true))
+/// Whether a new session of this agent shows a chat. `delegated`: another session opens it, in the background.
+pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> Result<bool, phone_window::Miss> {
+    let time = if delegated { WRITE } else { READ };
+    phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent, "delegated": delegated }), time).map(|v| v == json!(true))
 }
 
 /// The first message of a session just opened, in its chat.
@@ -341,12 +342,39 @@ pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>
     phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text, "model": model }), WRITE).map(drop)
 }
 
+/// A further message for a session that is open already: where its tile works. Returns its place among what waits for
+/// the agent, 0 when the agent has it.
+pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, String> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text }), WRITE) {
+        Ok(Value::Null) => {
+            // An agent that works in a terminal keeps what is typed until it is free.
+            let works = crate::build_remote_sessions(app).iter().any(|s| s.slug == slug && s.state.as_deref() == Some("working"));
+            match crate::flow::host::send(app, None, slug, text) {
+                Ok(()) => Ok(usize::from(works)),
+                Err(e) if e == crate::flow::run::BUSY => Err(format!("nothing was sent: session {slug} works in its terminal, which now shows a question or a text that somebody is writing. Try again later")),
+                Err(e) => Err(format!("nothing was sent to session {slug}: {e}")),
+            }
+        }
+        Ok(answer) => Ok(answer["waiting"].as_u64().unwrap_or_default() as usize),
+        // The chat may have it: a second delivery would do the work twice.
+        Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} got the task; check it with read_conversation before you send it again")),
+        Err(Miss::Failed(why)) => Err(format!("the task did not reach session {slug}: {why}")),
+    }
+}
+
 /// The hooks know only what happens in the terminal; a tile that shows a chat works there.
 pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Vec<crate::remote::RemoteSession> {
-    chat_states(sessions, &asked_window(app))
+    chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
 }
 
 fn chat_states(mut sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Vec<crate::remote::RemoteSession> {
+    if window.is_null() {
+        // A terminal at rest says nothing about the chat in its tile, which may be at work: better no state than a wrong one.
+        for session in &mut sessions {
+            session.state.take_if(|state| state == "idle");
+        }
+    }
     for row in window.as_array().into_iter().flatten() {
         if let (Some(state), Some(session)) = (row["state"].as_str(), sessions.iter_mut().find(|s| row["slug"] == s.slug.as_str())) {
             session.state = Some(state.into());
@@ -371,9 +399,19 @@ fn as_in_window(mut rows: Vec<Value>, window: Value) -> Vec<Value> {
     out
 }
 
-fn chat(app: &AppHandle, slug: &str, after: Option<&str>) -> Result<Value, String> {
-    let shown = phone_window::ask(app, &json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) }), READ);
-    if let Ok(chat @ Value::Object(_)) = shown {
+/// A conversation as the window has it; `None`: it goes on in the terminal. A window that does not answer leaves that
+/// open. The phone then gets what the terminal has, `sure` asks for an error instead of an answer that may be wrong.
+fn in_window(answer: Result<Value, phone_window::Miss>, sure: bool) -> Result<Option<Value>, String> {
+    match answer {
+        Ok(chat @ Value::Object(_)) => Ok(Some(chat)),
+        Err(miss) if sure => Err(miss.into()),
+        _ => Ok(None),
+    }
+}
+
+fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<Value, String> {
+    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) });
+    if let Some(chat) = in_window(phone_window::ask(app, &ask, if sure { WRITE } else { READ }), sure)? {
         return Ok(chat);
     }
     let state = app.state::<App>();
@@ -443,7 +481,7 @@ pub(crate) fn conversation(app: &AppHandle, id: &str) -> Result<Value, String> {
             _ => Err("There is no such conversation".into()),
         };
     }
-    chat(app, id, None)
+    chat(app, id, None, true)
 }
 
 fn choices(app: &AppHandle) -> Value {
@@ -487,8 +525,8 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
         None => project,
     };
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    // An agent whose tile opens as a chat gets the task in that chat.
-    let (for_chat, task) = if starts_in_chat(app, &agent) { (task, None) } else { (None, task) };
+    // An agent whose tile opens as a chat gets the task in that chat. A window that does not answer cannot give it one.
+    let (for_chat, task) = if starts_in_chat(app, &agent, false).unwrap_or_default() { (task, None) } else { (None, task) };
     // These two take the first message as an argument, so it cannot get lost while they start.
     let (extra, later) = match (agent.as_str(), task) {
         ("claude" | "codex", Some(t)) if !t.starts_with('-') => (vec![t], None),
@@ -557,7 +595,21 @@ mod tests {
         let window = json!([{ "slug": "chat", "state": "working" }, { "slug": "term" }, { "slug": "gone", "state": "working" }]);
         let states = |window: &Value| chat_states(vec![session("term"), session("chat")], window).into_iter().map(|s| s.state.unwrap()).collect::<Vec<_>>();
         assert_eq!(states(&window), ["idle", "working"]);
-        assert_eq!(states(&Value::Null), ["idle", "idle"]);
+        assert_eq!(states(&json!([])), ["idle", "idle"]);
+    }
+
+    #[test]
+    fn a_silent_window_does_not_make_a_working_chat_look_idle() {
+        let session = |slug: &str, state: &str| crate::remote::RemoteSession {
+            slug: slug.into(), path: "/a".into(), agent: "claude".into(), instance: 1, state: Some(state.into()), branch: None, last_active_ts: None,
+        };
+        let states = chat_states(vec![session("a", "idle"), session("b", "working"), session("c", "waiting")], &Value::Null).into_iter().map(|s| s.state);
+        assert_eq!(states.collect::<Vec<_>>(), [None, Some("working".to_string()), Some("waiting".to_string())]);
+        // The same for reading: what the terminal has is an answer only when the window says that the tile shows it.
+        assert_eq!(in_window(Ok(json!({ "turns": [] })), true), Ok(Some(json!({ "turns": [] }))));
+        assert_eq!(in_window(Ok(Value::Null), true), Ok(None));
+        assert!(in_window(Err(phone_window::Miss::Silent), true).is_err());
+        assert_eq!(in_window(Err(phone_window::Miss::Silent), false), Ok(None));
     }
 
     #[test]

@@ -1327,6 +1327,8 @@ export type PhoneChat =
       pending?: PhoneAsk | null;
       /** Messages that wait until the agent is free. */
       queued?: string[];
+      /** How much of the agent's context is used, in percent; null: not known yet. */
+      context?: number | null;
       error?: string | null;
     };
 

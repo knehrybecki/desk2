@@ -1192,7 +1192,19 @@ export class ChatStore {
       const peers = (meta.availableAgents ?? []).filter(Boolean);
       const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
       notes.push(
-        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Innym modelom zlecaj narzędziem open_session serwera MCP „desk” (agent, opcjonalnie model, pełna treść zadania w task), a nie po cichu z powłoki: właściciel widzi wtedy te sesje pod Twoją w drzewie sesji. Ich stan sprawdzisz przez list_sessions, a odpowiedź przez read_conversation z otrzymanym slug. Sesjom, które mają zmieniać kod równolegle, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę. Scalanie należy do Ciebie: gdy sesja skończy, przeczytaj wynik, scal jej gałąź do swojej, sprawdź testami i zamknij ją przez close_session, tak że zostajesz jako sesja główna. Scalaj i zamykaj tylko sesje, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
+        [
+          "[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Właściciel pisze Ci po kolei różne rzeczy. Każdą wiadomość od razu rozdziel na zadania i zleć je podsesjom.",
+          `- Zlecaj dostępnym lokalnym agentom/modelom (${peerList}) narzędziami serwera MCP „desk”, a nie po cichu z powłoki: właściciel widzi wtedy podsesje pod Twoją w drzewie sesji. Drobne kroki możesz też dać sub-agentom.`,
+          "- Nowy temat dostaje nową podsesję: open_session (agent, opcjonalnie model, pełna treść zadania w task). Niezależne tematy zlecaj równolegle.",
+          "- Poprawka albo dalszy ciąg tego samego tematu idzie do tej samej podsesji, bo zna już kontekst: send_task (jej slug i task). Gdy podsesja pracuje, zadanie czeka w jej kolejce.",
+          "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
+          "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
+          "- Przy następnej wiadomości właściciela sprawdź stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają.",
+          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesja zostaje otwarta, dopóki temat żyje; zamknij ją przez close_session dopiero, gdy temat jest skończony i scalony.",
+          "- Gdy contextPercent z read_conversation dochodzi do 80, nie dopisuj tam zadań: otwórz świeżą podsesję w tym samym miejscu, ze streszczeniem tematu w task, a starą zamknij, gdy skończy i jej praca jest scalona.",
+          "- Zadania dopisuj, scalaj i zamykaj tylko w sesjach, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj.",
+          "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
+        ].join("\n"),
       );
     }
     if (meta.ultracode) {

@@ -127,19 +127,21 @@ export class MessageQueue {
   };
   list = (threadId: string): QueuedMessage[] => this.items.get(threadId) ?? EMPTY;
 
-  add(threadId: string, text: string, attachments: PickedAttachment[]) {
+  /** `mode`: a task from another session, which starts a turn of its own and has no part in the talk beside the work. Returns its id. */
+  add(threadId: string, text: string, attachments: PickedAttachment[], mode?: "after"): string {
     // Written under a side answer: it goes on with that conversation.
     const before = this.list(threadId).findLast((m) => m.mode !== "later");
-    const beside = before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
+    const beside = !mode && before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
     // The agent runs a command only as the start of a turn.
-    const command = text.trimStart().startsWith("/");
-    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: command ? "after" : "during" }) };
+    const ownTurn = !!mode || text.trimStart().startsWith("/");
+    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: ownTurn ? "after" : "during" }) };
     this.set(threadId, [...this.list(threadId), item]);
     if (beside) this.askNext(threadId);
     else {
-      if (!command) this.steerSoon(threadId);
+      if (!ownTurn) this.steerSoon(threadId);
       this.pumpSoon(threadId);
     }
+    return item.id;
   }
 
   /** `release` first: what the agent was given can only be changed after it is taken back. */

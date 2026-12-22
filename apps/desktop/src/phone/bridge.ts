@@ -49,8 +49,9 @@ export interface PhoneParts {
 /** Files come from Rust with the bytes of the pictures. */
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
-  | { kind: "startsInChat"; agent: string }
+  | { kind: "startsInChat"; agent: string; delegated?: boolean }
   | { kind: "begin"; slug: string; text: string; model?: string | null }
+  | { kind: "assign"; slug: string; text: string }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
   | { kind: "botCallSay"; call: string; id: string; text: string; greeting: string | null };
 
@@ -82,10 +83,12 @@ export class PhoneBridge {
       case "setModel": return this.setModel(ask);
       case "startsInChat": {
         const { layout } = this.p.desk();
-        // The new session comes to the front with its chat asked for.
-        return initialTileView(ask.agent, layout ?? {}, "#?view=chat") === "chat";
+        // From a phone the new session comes to the front with its chat asked for. One that another session gives work
+        // to stays in the background: its tile opens as the owner set it, and the task has to go to the same place.
+        return initialTileView(ask.agent, layout ?? {}, ask.delegated ? "" : "#?view=chat") === "chat";
       }
       case "begin": return this.begin(ask.slug, ask.text, ask.model);
+      case "assign": return this.assign(ask.slug, ask.text);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "talks": return { talks: await this.talks() };
       case "newTalk": return this.newTalk(ask);
@@ -341,11 +344,28 @@ export class PhoneBridge {
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
     if (model) {
-      const { agent } = desk().sessions.find((s) => s.slug === slug)!;
-      if (!await store.configure(id, await this.picked(agent, model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+      const session = desk().sessions.find((s) => s.slug === slug)!;
+      // The models have Antigravity under the name of its command, and Gemini too when that command runs it.
+      const agy = session.agent === "antigravity" || desk().agents.some((a) => a.id === session.agent && a.command === "agy");
+      if (!await store.configure(id, await this.picked(agy ? "agy" : session.agent, model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     }
     await this.deliver(id, text);
     return {};
+  }
+
+  /**
+   * A further task for a session, from the one that opened it. `waiting`: its place among what waits for the agent,
+   * 0 when the agent has it already. Null: the tile shows its terminal.
+   */
+  private async assign(slug: string, text: string) {
+    const { queue } = this.p;
+    const id = this.tile(slug);
+    if (!id) return null;
+    const task = queue.add(id, text, [], "after");
+    // The queue gives a free agent its message right after this.
+    await Promise.resolve();
+    const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
+    return { waiting: waits.findIndex((m) => m.id === task) + 1 };
   }
 
   // ---- Rozmowy -----------------------------------------------------------------------------------------------

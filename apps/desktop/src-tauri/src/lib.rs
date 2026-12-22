@@ -1229,17 +1229,26 @@ fn kill_session(
     close_tile_session(&handle, &app, slug)
 }
 
+/// The folder of an open tile.
+fn tile_path(handle: &AppHandle, slug: &str) -> Option<PathBuf> {
+    let tiles = handle.state::<App>().tiles(&handle.state::<chat::Chats>());
+    tiles.into_iter().find(|t| t.info.slug == slug).map(|t| t.info.path.into())
+}
+
+/// The folder of a session that the tile `parent` gave work to and that is still open.
+fn own_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<PathBuf, String> {
+    if tiles::parent_of(&handle.state::<App>().hooks.state_dir, slug).as_deref() != Some(parent) {
+        return Err("only a session you opened with a task can be used this way".into());
+    }
+    tile_path(handle, slug).ok_or_else(|| "there is no such session, it was closed".into())
+}
+
 /// Closes a session a lead delegated to, once nothing of its work can be lost.
 fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
     let app = handle.state::<App>();
-    if tiles::parent_of(&app.hooks.state_dir, slug).as_deref() != Some(parent) {
-        return Err("only a session you opened with a task can be closed this way".into());
-    }
-    let tiles = app.tiles(&handle.state::<chat::Chats>());
-    let path = |slug: &str| tiles.iter().find(|t| t.info.slug == slug).map(|t| Path::new(&t.info.path).to_path_buf());
-    let child = path(slug).ok_or("there is no such session")?;
+    let child = own_child(handle, parent, slug)?;
     // With the parent's tile gone, its folder cannot vouch for anything.
-    tiles::work_taken_over(&child, &path(parent).unwrap_or_default())?;
+    tiles::work_taken_over(&child, &tile_path(handle, parent).unwrap_or_default())?;
     close_tile_session(handle, &app, slug.to_string())?;
     tiles::remember_parent(&app.hooks.state_dir, slug, None)
 }
@@ -2720,8 +2729,14 @@ impl mcp::McpHost for DesktopMcpHost {
             }
         }
         let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
-        // An agent whose tile opens as a chat gets the task in that chat, like a session opened by hand.
-        let for_chat = req.task.as_deref().filter(|_| phone_host::starts_in_chat(&self.app, &req.agent)).map(agents::task_text);
+        // The task goes to what the tile will show, chat or terminal. Without the window that is not known: a task in
+        // the terminal under an empty chat would look lost.
+        let for_chat = match &req.task {
+            Some(task) => phone_host::starts_in_chat(&self.app, &req.agent, true)
+                .map_err(|miss| format!("nothing was opened, try again in a moment: {}", String::from(miss)))?
+                .then(|| agents::task_text(task)),
+            None => None,
+        };
         // A task must start an agent of its own, never land in a tile that is already there.
         if let Some(task) = &mut extra {
             let tiles = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>());
@@ -2784,6 +2799,18 @@ impl mcp::McpHost for DesktopMcpHost {
             return Err("desk is locked".into());
         }
         close_child(&self.app, parent, slug)
+    }
+
+    fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        own_child(&self.app, parent, slug).map(drop)
+    }
+
+    fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        own_child(&self.app, parent, slug)?;
+        phone_host::assign(&self.app, slug, &agents::task_text(task))
     }
 
     fn create_worktree(

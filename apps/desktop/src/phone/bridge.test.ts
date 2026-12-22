@@ -18,6 +18,7 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
+import { setAcpAgents } from "@/lib/tileChat";
 import { buildSesModel } from "@/routes/sessionsModel";
 import { PhoneBridge, type PhoneDesk } from "./bridge";
 
@@ -170,6 +171,58 @@ describe("sessions", () => {
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
     expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "claude", "/a", "sonnet"]);
     expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
+  });
+
+  it("starts Antigravity on the chosen model, which the models know under another name", async () => {
+    const { bridge, backend, now } = setup();
+    now.agents = [...now.agents, { id: "antigravity", name: "Antigravity", command: "agy", installed: true, acp: true } as AgentInfo];
+    setAcpAgents(now.agents);
+    now.sessions = [...now.sessions, session("kid", "/a", "antigravity")];
+    await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "gemini-4-pro" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
+    expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "gemini", "/a", "gemini-4-pro"]);
+    setAcpAgents([]);
+  });
+
+  it("gives a further task to a free session at once, and one that works gets it after its work", async () => {
+    const { bridge, backend, store, chat } = setup();
+    const assign = (text: string) => bridge.answer({ kind: "assign", slug: "a", text });
+    const sent = () => backend.send.mock.calls.map((c) => (c as unknown[])[1] as string);
+    const end = () => {
+      store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Gotowe." });
+      store.handleEvent({ chatId: "seschat:a", type: "usage", inputTokens: 10, outputTokens: 1, contextUsed: 170_000, contextLimit: 200_000 } as never);
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
+      store.flush();
+    };
+    expect(await assign("Pierwsze")).toEqual({ waiting: 0 });
+    await vi.waitFor(() => expect(sent()).toEqual([expect.stringContaining("Pierwsze")]));
+    expect((await chat("a")).context).toBeNull();
+    expect(await assign("Drugie")).toEqual({ waiting: 1 });
+    expect(await assign("Trzecie")).toEqual({ waiting: 2 });
+    expect(await chat("a")).toMatchObject({ state: "working", queued: ["Drugie", "Trzecie"] });
+    end();
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toContain("Drugie");
+    expect(await chat("a")).toMatchObject({ queued: ["Trzecie"], context: 85 });
+    end();
+    await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  });
+
+  it("does not take a task for a session that works in its terminal", async () => {
+    const { bridge, store } = setup();
+    sessionTileViews.set("a", "term");
+    expect(await bridge.answer({ kind: "assign", slug: "a", text: "Zadanie" })).toBeNull();
+    expect(store.getSnapshot()).toEqual([]);
+  });
+
+  it("gives work from another session to the view that the owner set, and a phone's to the chat", async () => {
+    const { bridge, now } = setup();
+    const starts = (agent: string, delegated?: boolean) => bridge.answer({ kind: "startsInChat", agent, delegated });
+    expect([await starts("claude", true), await starts("shell", true)]).toEqual([true, false]);
+    now.layout = { ...layout, launchModes: { claude: "cli" } } as Layout;
+    expect([await starts("claude", true), await starts("claude")]).toEqual([false, true]);
+    now.layout = { ...layout, chatUi: false } as Layout;
+    expect([await starts("claude", true), await starts("claude")]).toEqual([false, false]);
   });
 
   it("gives it the permissions set for its agent, not those of the chat that had its slug before", async () => {
