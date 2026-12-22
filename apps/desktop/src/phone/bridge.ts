@@ -328,7 +328,7 @@ export class PhoneBridge {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
-    if (store.get(tileChatId(slug))?.chat.turns.length) this.p.kept.remove(tileChatId(slug));
+    if (store.get(tileChatId(slug))) this.p.kept.remove(tileChatId(slug));
     void qc.refetchQueries({ queryKey: ["sessions"] });
     const until = Date.now() + NEW_SESSION_MS;
     // The computer waits a little longer than this for the whole answer: the models are read in the meantime.

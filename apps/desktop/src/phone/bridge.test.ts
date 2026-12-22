@@ -178,6 +178,8 @@ describe("sessions", () => {
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
     expect(store.get("seschat:a")?.meta.perm).toBe("yolo");
     now.layout = { ...layout, agentPerms: { claude: "ask" } } as Layout;
+    // "/clear" leaves a chat without turns, but with its permissions.
+    store.clear("seschat:a");
     await bridge.answer({ kind: "begin", slug: "a", text: "Zadanie" });
     await vi.waitFor(() => expect(backend.send).toHaveBeenLastCalledWith("seschat:a", expect.stringContaining("Zadanie"), []));
     expect(store.get("seschat:a")?.meta.perm).toBe("ask");
