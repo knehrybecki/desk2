@@ -2,7 +2,7 @@ import type { Messages } from './pl';
 
 export const en: Messages = {
   approvalDetailsMissing: 'The computer did not say what will run. Approve it on the computer.',
-  approvalTruncated: 'The request is too long to show in full. Approve it on the computer.',
+  approvalTruncated: 'Not all of the request is shown: it is too long or a key in it was hidden. Approve it on the computer.',
   approvalStale: 'This request is out of date. Check the computer before approving.',
 
   callDecline: 'Decline',
