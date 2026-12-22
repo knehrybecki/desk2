@@ -2447,8 +2447,11 @@ impl McpEngine {
                 reject_unknown_keys(obj, &["id", "turns"])?;
                 let id = required_str(obj, "id", 300)?;
                 let turns = obj.get("turns").and_then(Value::as_u64).unwrap_or(10).clamp(1, 30);
-                let chat = self.host.read_conversation(&id)?;
-                Ok(redact_json_value(&short_conversation(&id, &chat, turns as usize), Some(&session.token)))
+                let read = self.host.read_conversation(&id);
+                let summary = read.as_ref().err().map_or("Conversation read", String::as_str);
+                self.log_action(session, tool, args, ActionDecision::Automatic, None, read.is_ok(), summary);
+                // Before anything is cut: half of a key would not be recognized.
+                Ok(short_conversation(&id, &redact_json_value(&read?, Some(&session.token)), turns as usize))
             }
             "list_bots" => {
                 let mut bots = self.host.list_bots();
@@ -3211,12 +3214,17 @@ fn short_conversation(id: &str, chat: &Value, max_turns: usize) -> Value {
     const MESSAGE: usize = 6_000;
     const ALL: usize = 60_000;
     let clip = |v: &Value| crate::chat::short::clip(v.as_str().unwrap_or_default().trim(), MESSAGE);
+    // A detail that was already cut can end with the beginning of a key.
+    let about = |v: &Value| {
+        let text = v.as_str().unwrap_or_default();
+        text.strip_suffix('…').map_or(text, |cut| cut.rsplit_once(char::is_whitespace).map_or("", |(whole, _)| whole)).to_string()
+    };
     let turns = chat["turns"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut left = ALL;
     let mut out = Vec::new();
     for turn in turns.iter().rev().take(max_turns) {
         let answer: Vec<Value> = turn["blocks"].as_array().into_iter().flatten().map(|b| match b["kind"].as_str() {
-            Some("step") => json!({ "step": b["name"], "about": b["detail"] }),
+            Some("step") => json!({ "step": b["name"], "about": about(&b["detail"]) }),
             Some("peer") if b["sent"] == true => json!({ "sentToSession": b["who"], "text": clip(&b["text"]) }),
             Some("peer") => json!({ "fromSession": b["who"], "text": clip(&b["text"]) }),
             _ => json!({ "text": clip(&b["text"]) }),
@@ -3865,6 +3873,10 @@ mod tests {
         }
         fn list_sessions(&self) -> Vec<RemoteSession> {
             self.sessions.lock().unwrap().clone()
+        }
+        fn read_conversation(&self, id: &str) -> Result<Value, String> {
+            if id != "bot:b1" { return Err("There is no such conversation".into()); }
+            Ok(json!({ "title": "Poranek", "turns": [{ "user": "token fixture-token", "started": 1, "blocks": [] }] }))
         }
         fn list_bots(&self) -> Vec<Bot> {
             self.bots.lock().unwrap().clone()
@@ -5216,6 +5228,23 @@ mod tests {
     }
 
     #[test]
+    fn reading_a_conversation_is_logged_hides_secrets_and_stops_with_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let session = consent_session(&engine, "fixture", "fixture-token");
+        let read = |id: &str| engine.call_tool_blocking(&session, "read_conversation", &json!({ "id": id }));
+        let owner = read("bot:b1").unwrap()["turns"][0]["owner"].as_str().unwrap().to_string();
+        assert!(owner.starts_with("token") && !owner.contains("fixture-token"), "{owner}");
+        assert!(read("nope").is_err());
+        let logged = engine.inner.lock().unwrap().state.action_log.iter().filter(|e| e.tool == "read_conversation").map(|e| e.ok).collect::<Vec<_>>();
+        assert_eq!(logged.len(), 2);
+        assert!(logged.contains(&true) && logged.contains(&false));
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(read("bot:b1").unwrap_err().contains("locked"));
+        assert!(engine.call_tool_blocking(&session, "list_conversations", &json!({})).unwrap_err().contains("locked"));
+    }
+
+    #[test]
     fn a_conversation_for_an_agent_is_short_and_keeps_the_newest() {
         let turn = |n: usize, text: &str| json!({ "user": format!("pytanie {n}"), "started": n, "ended": n, "files": [], "blocks": [
             { "kind": "step", "name": "Bash", "detail": "pnpm test" },
@@ -5227,6 +5256,8 @@ mod tests {
         assert_eq!((short["older"].as_bool(), short["turns"].as_array().unwrap().len()), (Some(true), 2));
         assert_eq!(short["turns"][0]["owner"], "pytanie 2");
         assert_eq!(short["turns"][1]["answer"], json!([{ "step": "Bash", "about": "pnpm test" }, { "sentToSession": "Worker A", "text": "Gotowe?" }, { "text": "c" }]));
+        let cut = json!({ "turns": [{ "user": "", "blocks": [{ "kind": "step", "name": "Bash", "detail": "curl -H secretsecr…" }] }] });
+        assert_eq!(short_conversation("s1", &cut, 1)["turns"][0]["answer"][0]["about"], "curl -H");
         let long = "x".repeat(9_000);
         let chat = json!({ "turns": (0..30).map(|n| turn(n, &long)).collect::<Vec<_>>() });
         let short = short_conversation("s1", &chat, 30);

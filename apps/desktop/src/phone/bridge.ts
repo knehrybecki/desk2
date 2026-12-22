@@ -347,14 +347,14 @@ export class PhoneBridge {
     const { tr, layout } = desk();
     const known = id.startsWith(TRANSCRIPT_ROW) ? undefined : id;
     if (known) {
-      // Only a conversation from this list: a tile or a bot has a slug of its own.
+      // Only a conversation from this list: a tile or a bot has a slug of its own, and a temporary one is for nobody else.
       const thread = store.get(known);
-      if (thread ? isLoose(thread) : kept.loose().some((r) => r.id === known) && kept.open(known)) return known;
+      if (thread ? isLoose(thread) && !thread.meta.temporary : kept.loose().some((r) => r.id === known) && kept.open(known)) return known;
       throw new Error(tr("Nie ma już zapisu tej rozmowy."));
     }
     const sessionId = id.slice(TRANSCRIPT_ROW.length);
     const before = this.resumed.get(sessionId)
-      ?? store.getSnapshot().find((t) => isLoose(t) && t.chat.sessionId === sessionId)?.meta.id
+      ?? store.getSnapshot().find((t) => isLoose(t) && !t.meta.temporary && t.chat.sessionId === sessionId)?.meta.id
       ?? kept.loose().find((r) => r.sessionId === sessionId)?.id;
     if (before && kept.open(before)) return before;
     const session = (await this.transcripts()).find((s) => s.id === sessionId);

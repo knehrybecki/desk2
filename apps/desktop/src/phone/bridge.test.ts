@@ -157,6 +157,12 @@ describe("conversations without a project", () => {
     expect(store.get(id.slice(5))).toBeUndefined();
   });
 
+  it("keeps a temporary conversation to the window", async () => {
+    const { store, chat } = setup();
+    const id = store.create({ cwd: "/talks", projectPath: null, projectName: "", perm: "ask", temporary: true });
+    await expect(chat(`talk:${id}`)).rejects.toThrow();
+  });
+
   it("opens a conversation known from its transcript once", async () => {
     const { store, chat } = setup();
     const [first, second] = await Promise.all([chat("talk:session:s9"), chat("talk:session:s9")]);
