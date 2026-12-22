@@ -249,6 +249,7 @@ export function isPermissionRequestExpired(
   ttlSec?: number
 ): boolean {
   if (nowSec === undefined || ttlSec === undefined) return false;
+  if (request.expiresAt) return nowSec >= request.expiresAt;
   if (!Number.isFinite(request.ts)) return true;
   return nowSec - request.ts >= ttlSec;
 }

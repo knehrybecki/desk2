@@ -1523,6 +1523,7 @@ export const en: Record<MessageKey, string> = {
   "mcp.approvalAria": "Agent approval request (desk MCP)",
   "mcp.approvalTitle": "Approval: {tool}",
   "mcp.approvalFrom": "Agent: {agent} · session: {session}",
+  "mcp.approvalFromChat": "Agent: {agent} · from a chat",
   "mcp.approvalTruncated": "Long details — approve on the computer only.",
   "mcp.approve": "Approve",
   "mcp.deny": "Deny",

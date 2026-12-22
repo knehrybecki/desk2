@@ -81,10 +81,11 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
             {t("mcp.approvalTitle", { tool: `desk.${current.tool}` })}
           </span>
         </span>
-        <span className="badge mono">{remaining}s</span>
+        <span className="badge mono">{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}</span>
       </div>
       <div className="row wrap caption muted" style={{ gap: 8 }}>
-        <span>{t("mcp.approvalFrom", { agent: current.agent, session: current.sessionSlug })}</span>
+        {/* A chat has no name here, only a random id. */}
+        <span>{current.sessionSlug.startsWith("chat-") ? t("mcp.approvalFromChat", { agent: current.agent }) : t("mcp.approvalFrom", { agent: current.agent, session: current.sessionSlug })}</span>
         {pending.length > 1 && (
           <span className="badge mono">+{pending.length - 1}</span>
         )}

@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Android: "Send a test" also goes to the phone and says whether the phone showed it, and if not, why. Desk shows when notifications are off on the phone.
 - iPhone: notifications can come through a server of Desk, so nobody needs an Apple key. It passes only a general text, and only the paired computer can send to a phone. It starts to work once the server is deployed and its address is in the release; one's own Apple key still works.
 - Android: after pairing, the phone asks whether to turn notifications on, and leads to its settings when they are blocked there.
+- Phone: approvals of Desk itself (for example a new task in the plan) are on the first screen under "Waiting for you", in full, also when a chat, a bot or the voice asks. An answer on the phone closes the card on the computer, and the other way round.
+
+### Changed
+- An approval of Desk waits up to 30 minutes instead of 55 seconds. It goes away sooner when the agent stops waiting, and then nothing is done. Agents that are already running keep their old limit until they start again.
 
 ### Fixed
 - Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.

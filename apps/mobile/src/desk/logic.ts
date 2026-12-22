@@ -75,6 +75,16 @@ export function sessionRows(
   });
 }
 
+export interface AskRow { id: string; agent: string; title: string; line: string }
+
+/** Questions from outside the listed sessions: a chat, a bot, the voice. Each one opens by itself. */
+export function askRows(sessions: PhoneSession[], asks: RemotePermissionRequest[], w: Words): AskRow[] {
+  return asks.filter((r) => !sessions.some((s) => s.slug === r.slug)).map((r) => {
+    const agent = r.agent || 'desk';
+    return { id: r.id, agent, title: w.wants(agentName(agent, w)), line: describePermission(r).headline };
+  });
+}
+
 export interface Place {
   path: string; name: string; color: string; waiting: number;
   branches: { name: string; rows: SessionRow[] }[];

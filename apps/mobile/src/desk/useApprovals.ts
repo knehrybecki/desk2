@@ -22,7 +22,8 @@ import type { Words } from './words';
 const POLL_MS = 5000;
 
 const same = (a: RemotePermissionRequest, b: RemotePermissionRequest) =>
-  a.id === b.id && a.slug === b.slug && a.message === b.message && a.ts === b.ts && a.tool === b.tool && a.input === b.input && a.inputTruncated === b.inputTruncated;
+  a.id === b.id && a.slug === b.slug && a.message === b.message && a.ts === b.ts && a.tool === b.tool && a.input === b.input && a.inputTruncated === b.inputTruncated
+  && a.agent === b.agent && a.expiresAt === b.expiresAt;
 const sameList = (a: RemotePermissionRequest[], b: RemotePermissionRequest[]) => a.length === b.length && a.every((r, i) => same(r, b[i]));
 
 function askForNotices(w: Words, blocked: boolean): Promise<boolean> {
@@ -175,7 +176,11 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
       tell(allow ? words.allowed : words.rejected);
       await settle(seen.id);
     } catch (e) {
-      tell(words.failed(e instanceof Error ? e.message : String(e)));
+      // Answered on the computer, lapsed, or the agent went away: nothing was done, and the card goes.
+      if (e instanceof DeskRemoteError && e.code === 'stale') {
+        tell(text.approvalStale);
+        await settle(seen.id);
+      } else tell(words.failed(e instanceof Error ? e.message : String(e)));
     } finally {
       busy.current = false;
       setAnswering(false);

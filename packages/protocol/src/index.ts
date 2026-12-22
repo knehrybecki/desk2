@@ -1146,6 +1146,10 @@ export interface RemotePermissionRequest {
   /** `input` was shortened: the phone must not approve what it cannot show. */
   inputTruncated?: boolean;
   ts: number;
+  /** Who asks, when `slug` need not be a session of the list: an approval of Desk itself. */
+  agent?: string | null;
+  /** When the question lapses, unix s. Without it the phone counts from `ts`. */
+  expiresAt?: number | null;
 }
 
 /** A call the desktop is ringing, offered to the paired phone. */
@@ -1897,6 +1901,8 @@ export interface McpPendingApproval {
   id: string;
   agent: string;
   sessionSlug: string;
+  /** The conversation as the phone lists it: a tile, `talk:…`, `bot:…`. */
+  conversation: string;
   tool: string;
   title: string;
   summary: string;

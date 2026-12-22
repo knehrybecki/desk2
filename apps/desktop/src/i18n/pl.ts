@@ -1523,6 +1523,7 @@ export const pl = {
   "mcp.approvalAria": "Prośba agenta o zgodę (MCP desk)",
   "mcp.approvalTitle": "Zgoda: {tool}",
   "mcp.approvalFrom": "Agent: {agent} · sesja: {session}",
+  "mcp.approvalFromChat": "Agent: {agent} · z czatu",
   "mcp.approvalTruncated": "Opis jest długi — zatwierdzenie możliwe tylko na komputerze.",
   "mcp.approve": "Zatwierdź",
   "mcp.deny": "Odrzuć",

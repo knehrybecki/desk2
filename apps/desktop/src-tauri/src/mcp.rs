@@ -53,13 +53,20 @@ pub const SERVER_NAME: &str = "desk";
 pub const MCP_PATH: &str = "/mcp";
 pub const DEFAULT_DAILY_LIMIT: u32 = crate::layout::DEFAULT_MCP_DAILY_LIMIT;
 pub const MAX_DAILY_LIMIT: u32 = 500;
-pub const APPROVAL_TIMEOUT_SECS: u64 = crate::hooks::PERMISSION_WAIT_SECS;
+/// How long an agent waits for the owner, who may only have the phone. An agent that gives up
+/// sooner closes its request, and the approval goes away with it.
+pub const APPROVAL_TIMEOUT_SECS: u64 = 30 * 60;
+/// In a voice call, and for the guardian, nobody can leave the wait: the owner is right here.
+const SPOKEN_APPROVAL_TIMEOUT: Duration = Duration::from_secs(55);
+/// Told to the agents that take it: a bit more than the wait, so the answer is always Desk's.
+const CLIENT_TIMEOUT_SECS: u64 = APPROVAL_TIMEOUT_SECS + 60;
 const MAX_LOG_ENTRIES: usize = 500;
 const MAX_PLAN_ITEMS: usize = 500;
 const MAX_SUMMARY_CHARS: usize = 400;
 /// A delegated task travels on the command line of the new session, which tmux caps.
 const MAX_TASK_CHARS: usize = 8000;
-const MAX_DETAIL_CHARS: usize = 1200;
+/// A phone may approve only what it shows whole, so a long task for a session has to fit.
+const MAX_DETAIL_CHARS: usize = 40_000;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -137,6 +144,22 @@ fn tile_of(session: &ActiveSession) -> Option<String> {
         None => Some(session.slug.clone()),
         Some(chat) => ["seschat:", "tile:"].iter().find_map(|prefix| chat.id.strip_prefix(prefix)).map(str::to_string),
     }
+}
+
+/// The id of the conversation in the lists of the phone.
+fn conversation_of(session: &ActiveSession) -> String {
+    tile_of(session).unwrap_or_else(|| {
+        let id = session.chat.as_ref().map_or("", |chat| chat.id.as_str());
+        if ["bot:", "team:", "dot:", "voice-live-"].iter().any(|kind| id.starts_with(kind)) { id.into() } else { format!("talk:{id}") }
+    })
+}
+
+thread_local! {
+    /// Set while this thread runs a call that came over HTTP; true once the agent has closed it.
+    static CALLER_LEFT: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+fn caller_left() -> bool {
+    CALLER_LEFT.with_borrow(|left| left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst)))
 }
 
 /// Claude only: the key of a Gemini conversation lies in a settings file that its other sessions read too.
@@ -269,6 +292,10 @@ pub struct PendingApproval {
     pub id: String,
     pub agent: String,
     pub session_slug: String,
+    /// The conversation it comes from, as the phone and the list of conversations know it.
+    /// `session_slug` of a chat is only a random name of its process.
+    #[serde(default)]
+    pub conversation: String,
     pub tool: String,
     pub title: String,
     pub summary: String,
@@ -573,6 +600,8 @@ struct ApprovalDecision {
 struct PendingEntry {
     info: PendingApproval,
     tx: mpsc::Sender<ApprovalDecision>,
+    /// Set once the agent no longer waits, a moment before the entry goes away.
+    left: Option<Arc<AtomicBool>>,
 }
 
 struct EngineInner {
@@ -759,6 +788,7 @@ fn claude_mcp_json(url: &str) -> Value {
             SERVER_NAME: {
                 "type": "http",
                 "url": url,
+                "timeout": CLIENT_TIMEOUT_SECS * 1000,
                 "headers": {
                     "Authorization": "Bearer ${DESK_MCP_TOKEN}"
                 }
@@ -885,7 +915,7 @@ fn codex_launch_args(
         args.extend([
             "--config".into(),
             format!(
-                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\" }}",
+                "mcp_servers.{SERVER_NAME}={{ url = {}, bearer_token_env_var = \"DESK_MCP_TOKEN\", tool_timeout_sec = {CLIENT_TIMEOUT_SECS} }}",
                 json!(url)
             ),
         ]);
@@ -919,7 +949,11 @@ fn gemini_tile_settings(url: Option<&str>, browser_servers: &[McpSpec]) -> Resul
     if let Some(url) = url {
         specs.push(mcp_spec_for_url(url));
     }
-    Ok(json!({ "mcpServers": claude_import::try_to_gemini_json(&specs)? }))
+    let mut servers = claude_import::try_to_gemini_json(&specs)?;
+    if let Some(desk) = servers.get_mut(SERVER_NAME).and_then(Value::as_object_mut) {
+        desk.insert("timeout".into(), json!(CLIENT_TIMEOUT_SECS * 1000));
+    }
+    Ok(json!({ "mcpServers": servers }))
 }
 
 /// The tools with JSON Schemas that the voice assistant and the guard know too.
@@ -1516,12 +1550,14 @@ impl McpEngine {
             .into_iter()
             .map(|p| PermissionRequest {
                 id: p.id,
-                slug: p.session_slug.clone(),
-                message: Some(format!("{} ({}) → desk.{}", p.agent, p.session_slug, p.tool)),
+                message: Some(format!("{} ({}) → desk.{}", p.agent, p.conversation, p.tool)),
+                slug: p.conversation,
                 tool: Some(format!("desk.{}", p.tool)),
                 input: Some(p.summary),
                 input_truncated: p.input_truncated,
                 ts: p.ts,
+                agent: Some(p.agent),
+                expires_at: Some(p.expires_at),
             })
             .collect()
     }
@@ -1532,8 +1568,8 @@ impl McpEngine {
         }
         let (tx, remaining) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let Some(entry) = g.pending.get(id) else {
-                return Err("no such pending MCP approval".into());
+            let Some(entry) = g.pending.get(id).filter(|e| !e.left.as_ref().is_some_and(|l| l.load(Ordering::SeqCst))) else {
+                return Err(NO_SUCH_APPROVAL.into());
             };
             if allow && decided_by == "phone" && entry.info.input_truncated {
                 return Err(
@@ -1549,7 +1585,7 @@ impl McpEngine {
             decided_by: decided_by.to_string(),
         });
         self.host.on_approvals_changed(remaining);
-        send_res.map_err(|_| "the request ended before the answer arrived".into())
+        send_res.map_err(|_| NO_SUCH_APPROVAL.into())
     }
 
     pub fn set_orchestration_policy(&self, policy: orchestrator::OrchPolicy) {
@@ -1695,7 +1731,7 @@ impl McpEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn register_tile_session_at_depth(
+    pub fn register_tile_session_at_depth(
         &self,
         slug: &str,
         agent: &str,
@@ -2097,12 +2133,15 @@ impl McpEngine {
     ) -> Result<ApprovalDecision, String> {
         let id = format!("mcp-{:016x}", rand::random::<u64>());
         let ts = now_secs();
-        let expires_at = ts + self.approval_timeout.as_secs();
+        let spoken = CALLER_LEFT.with_borrow(Option::is_none) || is_live_voice(session) || conversation_of(session).starts_with("voice-live-");
+        let timeout = if spoken { self.approval_timeout.min(SPOKEN_APPROVAL_TIMEOUT) } else { self.approval_timeout };
+        let expires_at = ts + timeout.as_secs();
         let (summary, input_truncated) = clip_chars(&details, MAX_DETAIL_CHARS);
         let info = PendingApproval {
             id: id.clone(),
             agent: session.agent.clone(),
             session_slug: session.slug.clone(),
+            conversation: conversation_of(session),
             tool: tool.to_string(),
             title,
             summary,
@@ -2116,12 +2155,22 @@ impl McpEngine {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             // Internal callers have the same revocable registration as tiles.
             check_session_registration(&g, session)?;
-            g.pending.insert(id.clone(), PendingEntry { info, tx });
+            g.pending.insert(id.clone(), PendingEntry { info, tx, left: CALLER_LEFT.with_borrow(Clone::clone) });
             sorted_pending(&g.pending)
         };
         self.host.on_approvals_changed(list);
 
-        match rx.recv_timeout(self.approval_timeout) {
+        let until = std::time::Instant::now() + timeout;
+        let answer = loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left.min(Duration::from_millis(500))) {
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() && !caller_left() => {}
+                answer => break answer,
+            }
+        };
+        match answer {
+            // Nobody would hear the result, and an agent that asks again would have it done twice.
+            Ok(_) if caller_left() => Err(CALLER_LEFT_MESSAGE.into()),
             Ok(decision) => Ok(decision),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 let remaining = {
@@ -2130,13 +2179,16 @@ impl McpEngine {
                     sorted_pending(&g.pending)
                 };
                 self.host.on_approvals_changed(remaining);
+                if caller_left() {
+                    return Err(CALLER_LEFT_MESSAGE.into());
+                }
                 // If an answer raced in right as the timeout fired, honor it.
                 if let Ok(decision) = rx.try_recv() {
                     Ok(decision)
                 } else {
                     Err(format!(
                         "Approval timed out after {}s; action desk.{tool} was not executed.",
-                        self.approval_timeout.as_secs()
+                        timeout.as_secs()
                     ))
                 }
             }
@@ -2983,7 +3035,8 @@ impl McpEngine {
                 let title = required_str(obj, "title", 200)?;
                 let notes = optional_str(obj, "notes", 2000)?.unwrap_or_default();
                 let details = format!(
-                    "Add plan item\nproject: {project_path}\ntitle: {title}{}",
+                    "Add plan item\nproject: {project_path}\ntitle: {}{}",
+                    redact_text(&title, Some(&session.token)),
                     if notes.is_empty() {
                         String::new()
                     } else {
@@ -3059,9 +3112,11 @@ impl McpEngine {
                     ));
                 }
                 let details = format!(
-                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}",
+                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}{}\ntranscript: {} characters, written to the project",
                     redact_text(&summary, Some(&session.token)),
-                    last_messages.len()
+                    last_messages.len(),
+                    last_messages.iter().map(|m| format!("\n- {}", redact_text(m, Some(&session.token)))).collect::<String>(),
+                    transcript.chars().count(),
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → handoff_conversation", session.agent, session.slug),
@@ -3306,6 +3361,10 @@ fn check_session_registration(g: &EngineInner, session: &ActiveSession) -> Resul
     }
     Ok(())
 }
+
+/// Answered elsewhere, out of time, or its agent left.
+pub const NO_SUCH_APPROVAL: &str = "no such pending MCP approval";
+const CALLER_LEFT_MESSAGE: &str = "The agent stopped waiting for the approval; action was not executed.";
 
 fn take_session_approvals(g: &mut EngineInner, slug: &str) -> Vec<mpsc::Sender<ApprovalDecision>> {
     let ids: Vec<String> = g.pending.iter()
@@ -3763,10 +3822,23 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let eng = engine.clone();
             let browser = tool == crate::browser_tool::NAME;
             let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL;
-            let outcome = tokio::task::spawn_blocking(move || {
-                eng.call_tool_blocking(&session, &tool, &args)
-            })
-            .await
+            let left = Arc::new(AtomicBool::new(false));
+            let caller = left.clone();
+            let mut call = tokio::task::spawn_blocking(move || {
+                CALLER_LEFT.set(Some(caller));
+                let outcome = eng.call_tool_blocking(&session, &tool, &args);
+                CALLER_LEFT.set(None);
+                outcome
+            });
+            // The agent gave up or was stopped: an approval it no longer waits for must go away.
+            let gone = async {
+                let mut rest = [0u8; 256];
+                while reader.read(&mut rest).await.is_ok_and(|n| n > 0) {}
+            };
+            let outcome = tokio::select! {
+                outcome = &mut call => outcome,
+                () = gone => { left.store(true, Ordering::SeqCst); call.await }
+            }
             .map_err(|e| format!("tool task failed: {e}"))
             .and_then(|r| r);
             match outcome {
@@ -4652,6 +4724,7 @@ mod tests {
             id: id.into(),
             agent: "claude".into(),
             session_slug: slug.into(),
+            conversation: slug.into(),
             tool: "notify_owner".into(),
             title: "Fixture notification".into(),
             summary: "Fixture notification".into(),
@@ -4660,7 +4733,7 @@ mod tests {
             ts: now_secs(),
             expires_at: now_secs() + 60,
         };
-        engine.inner.lock().unwrap().pending.insert(id.into(), PendingEntry { info, tx });
+        engine.inner.lock().unwrap().pending.insert(id.into(), PendingEntry { info, tx, left: None });
         rx
     }
 
@@ -4963,6 +5036,7 @@ mod tests {
         let parsed: Value = toml::from_str(&format!("{}\n{}", x1.args[1], x1.args[3])).unwrap();
         assert_eq!(parsed["mcp_servers"]["desk"]["url"], format!("http://127.0.0.1:{port}/mcp"));
         assert_eq!(parsed["mcp_servers"]["desk"]["bearer_token_env_var"], "DESK_MCP_TOKEN");
+        assert_eq!(parsed["mcp_servers"]["desk"]["tool_timeout_sec"], CLIENT_TIMEOUT_SECS);
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["command"], exe.display().to_string());
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["args"], json!(["--desk-browser-mcp"]));
         assert_eq!(parsed["mcp_servers"]["desk-browser"]["env_vars"], json!(["DESK_SUPPORT_DIR"]));
@@ -4993,6 +5067,9 @@ mod tests {
         let settings = gemini_tile_settings(Some("http://127.0.0.1:1234/mcp"), &browser).unwrap();
         let servers = &settings["mcpServers"];
         assert_eq!(servers["desk"]["headers"]["Authorization"], "$DESK_MCP_AUTH");
+        // Each agent waits longer than Desk does, so an approval ends with Desk's answer.
+        assert_eq!(servers["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
+        assert_eq!(claude_mcp_json("http://x")["mcpServers"]["desk"]["timeout"], CLIENT_TIMEOUT_SECS * 1000);
         assert_eq!(servers["desk-browser"]["env"]["DESK_SUPPORT_DIR"], "$DESK_SUPPORT_DIR");
     }
 
@@ -5504,6 +5581,92 @@ mod tests {
         let (code, payload) = http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), &body);
         assert_eq!(code, 200, "{payload}");
         serde_json::from_str(&payload).unwrap()
+    }
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if done() { return; }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("never: {what}");
+    }
+
+    /// An agent on HTTP whose request waits for the owner, and the phone at the other end.
+    #[test]
+    fn a_phone_answers_the_approval_of_a_chat_once_and_an_agent_that_left_gets_nothing_done() {
+        use std::io::Write;
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(20));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let (chat, _lease) = chat_session(&engine, &home, "seschat:tile-1", crate::chat::Permission::Ask);
+        let long = "x".repeat(5000);
+        let proj = host.project_path();
+        let ask = |title: &str| json!({ "projectPath": proj, "title": title, "notes": "secret=my-pass-123" });
+
+        // Allowed on the phone: the whole text is there, under the conversation the phone lists.
+        for allow in [true, false] {
+            let (token, args) = (chat.token.clone(), ask("Ship it"));
+            let call = std::thread::spawn(move || rpc_call(port, &token, 1, "add_plan_item", args));
+            wait_until("asked", || !engine.pending_as_remote_permissions().is_empty());
+            let seen = engine.pending_as_remote_permissions().remove(0);
+            assert_eq!((seen.slug.as_str(), seen.agent.as_deref()), ("tile-1", Some("claude")));
+            assert!(seen.expires_at.unwrap() > seen.ts && !seen.input_truncated);
+            let input = seen.input.unwrap();
+            assert!(input.contains("Ship it") && !input.contains("my-pass-123"), "{input}");
+            engine.answer_approval(&seen.id, allow, "phone").unwrap();
+            assert!(host.approvals.lock().unwrap().is_empty(), "the card on the computer closes too");
+            // The computer and the phone at the same moment: the second answer changes nothing.
+            assert_eq!(engine.answer_approval(&seen.id, !allow, "desktop").unwrap_err(), NO_SUCH_APPROVAL);
+            assert_eq!(call.join().unwrap()["result"]["isError"], !allow);
+            assert_eq!(engine.plan_items(Some(&proj)).len(), 1, "allowed once, then rejected");
+        }
+
+        // The agent closes its request: the card goes away and a late yes does nothing.
+        let body = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "add_plan_item", "arguments": ask("Late") } }).to_string();
+        let mut agent = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(agent, "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", chat.token, body.len()).unwrap();
+        wait_until("asked again", || !engine.pending_approvals().is_empty());
+        let id = engine.pending_approvals()[0].id.clone();
+        drop(agent);
+        wait_until("gone", || engine.pending_approvals().is_empty());
+        assert_eq!(engine.answer_approval(&id, true, "phone").unwrap_err(), NO_SUCH_APPROVAL);
+        wait_until("logged", || engine.action_log(1).first().is_some_and(|e| e.decision == ActionDecision::Timeout));
+        assert_eq!(engine.plan_items(Some(&proj)).len(), 1);
+
+        // A long task is shown whole, so the phone may allow it.
+        let (summary, cut) = clip_chars(&long, MAX_DETAIL_CHARS);
+        assert!(!cut && summary.len() == 5000);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn an_approval_names_its_conversation_and_waits_long_only_for_an_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _, _) = setup_engine(tmp.path(), 50, Duration::from_secs(APPROVAL_TIMEOUT_SECS));
+        let mut session = consent_session(&engine, "tile-9", "t");
+        assert_eq!(conversation_of(&session), "tile-9");
+        for (chat, conversation) in [("seschat:s1", "s1"), ("tile:s2", "s2"), ("bot:b1", "bot:b1"), ("team:", "team:"), ("thread-7", "talk:thread-7"), ("voice-live-claude-1", "voice-live-claude-1")] {
+            session.chat = Some(ChatIdentity { id: chat.into(), permission: crate::chat::Permission::Ask });
+            assert_eq!(conversation_of(&session), conversation);
+        }
+        // Without a caller that could leave, the wait is as short as it was.
+        session.chat = None;
+        for (over_http, wait) in [(false, 55), (true, APPROVAL_TIMEOUT_SECS)] {
+            let (engine, session) = (engine.clone(), session.clone());
+            let eng = engine.clone();
+            let call = std::thread::spawn(move || {
+                CALLER_LEFT.set(over_http.then(|| Arc::new(AtomicBool::new(false))));
+                eng.wait_for_approval(&session, "notify_owner", "T".into(), "D".into()).map(|d| d.allow)
+            });
+            wait_until("asked", || !engine.pending_approvals().is_empty());
+            let p = engine.pending_approvals().remove(0);
+            assert_eq!(p.expires_at - p.ts, wait);
+            engine.answer_approval(&p.id, false, "phone").unwrap();
+            assert_eq!(call.join().unwrap(), Ok(false));
+        }
     }
 
     fn tool_text(resp: &Value) -> String {

@@ -460,6 +460,12 @@ pub struct PermissionRequest {
     #[serde(default)]
     pub input_truncated: bool,
     pub ts: u64,
+    /// Who asks, when the phone may not have this conversation on its lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Until when it can be answered; without it the phone counts from `ts`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 /// A call the desktop is ringing (`call://incoming`), offered to the phone.
@@ -2458,6 +2464,8 @@ mod tests {
                 input: None,
                 input_truncated: false,
                 ts: 5,
+                agent: None,
+                expires_at: None,
             }]
         }
         fn answer_permission(&self, id: &str, allow: bool) -> Result<(), String> {
@@ -4182,8 +4190,11 @@ mod tests {
             input: Some("file_path: a.txt".into()),
             input_truncated: false,
             ts: 1,
+            agent: Some("codex".into()),
+            expires_at: Some(1801),
         };
         let v = serde_json::to_value(&p).unwrap();
+        assert_eq!((&v["agent"], &v["expiresAt"]), (&serde_json::json!("codex"), &serde_json::json!(1801)));
         assert_eq!(v["tool"], "Write");
         assert_eq!(v["input"], "file_path: a.txt");
         let old: PermissionRequest = serde_json::from_str(r#"{"id":"a","slug":"s","message":null,"ts":1}"#).unwrap();

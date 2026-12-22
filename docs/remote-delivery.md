@@ -41,6 +41,16 @@ Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) 
 - O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.
 - Po dłuższej niedostępności komputera telefon próbuje co 10 minut, a po otwarciu aplikacji od razu.
 
+## Zgody samego Deska
+
+Gdy agent prosi serwer MCP Deska o zmianę (np. `desk.add_plan_item`), prośba czeka na komputerze i w telefonie. Prośba spoza listy sesji (Rozmowa, bot, głos) stoi na pierwszym ekranie w „Czeka na Ciebie” i otwiera się osobno.
+
+- Pierwsza odpowiedź wygrywa i zamyka kartę w drugim miejscu. Druga dostaje `stale` i niczego nie zmienia.
+- Prośba czeka 30 minut (`expiresAt`), potem wygasa bez wykonania. Prośba z rozmowy głosowej czeka 55 s.
+- Gdy agent przestaje czekać i zamyka połączenie, karta znika, a spóźniona zgoda niczego nie wykonuje.
+- Desk ustawia agentom limit czekania na 31 minut: Claude i Gemini `timeout`, Codex `tool_timeout_sec`. Bez tego Claude 2.1.356 odchodzi po 60 s. Agentowi podłączonemu przez ACP limitu nie da się ustawić, więc o czasie decyduje on.
+- Telefon dostaje do 40 000 znaków treści z ukrytymi sekretami. Dłuższej nie pozwala zatwierdzić.
+
 ## Co jest rzeczywiste
 
 W Tauri ekran Zdalnie korzysta z osobnego widoku `NativeRemoteView`, a nie ze skryptu makiety. Parowanie jest jednorazowe i wygasa. Uprawnienie do terminala nadal włącza się oddzielnie przy konkretnym urządzeniu. Puste dane nie są zastępowane przykładami.

@@ -80,7 +80,7 @@ vi.mock('./desk/FileScreens', () => names('FilesScreen'));
 vi.mock('./desk/ListScreens', () => names('HomeScreen', 'BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/MoreScreens', () => names('NotificationsScreen', 'SettingsScreen'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'ChangesScreen', 'TerminalScreen', 'Composer'));
-vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet','TextSheet', 'UnlockSheet'));
+vi.mock('./desk/Sheets', () => names('AskSheet', 'BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet','TextSheet', 'UnlockSheet'));
 vi.mock('./desk/BotForm', () => ({ ...names('BotFormScreen'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
@@ -94,6 +94,7 @@ const ask = (more = {}) => ({ id: askId, slug, message: 'Write', tool: 'Write', 
 
 interface World {
   asks: any[] | 'forbidden';
+  answer: unknown;
   replies: (ack: string | null) => any[];
   sessions: any[];
   computer: any;
@@ -107,7 +108,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
   const { DeskMobileShell } = await import('../App');
   const { IrohTransport } = await import('./irohTransport');
   const world: World = {
-    asks: [], replies: () => [], sessions: [session(slug)], on: {}, down: false,
+    asks: [], answer: { type: 'answered' }, replies: () => [], sessions: [session(slug)], on: {}, down: false,
     computer: { name: 'Mac', os: 'macos', locked: false, battery: null, celsius: null, awake: false, seesScreen: true, controls: true, network: [{ mac: 'aa', ip: '192.168.1.5', broadcast: '192.168.1.255' }], rights },
     ...change,
   };
@@ -136,7 +137,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
         botReplies: () => ({ type: 'botReplies', replies: world.replies(r.ack ?? null) }),
         readLines: () => ({ type: 'lines', slug: r.slug, text: 'preview' }),
         sendText: () => ({ type: 'sent' }),
-        answerPermission: () => ({ type: 'answered' }),
+        answerPermission: () => world.answer,
         keepRights: () => { world.computer = { ...world.computer, rights: r.rights }; return { type: 'done', data: {} }; },
         callStart: () => ({ type: 'callStarted', callId: 'text-call', greeting: null }),
         callSay: () => ({ type: 'callReply', text: 'Real answer' }),
@@ -319,6 +320,51 @@ describe('what waits for the user', () => {
     }
     expect(answers(requests)).toEqual([]);
     expect(get('ChatScreen').ask.id).toBe(askId);
+  });
+
+  it('M09f a question of Desk from a chat waits on the first screen, is answered once and goes when the computer answers', async () => {
+    const desk = (id: string) => ask({ id, slug: 'talk:7', tool: 'desk.add_plan_item', input: 'title: Ship it', agent: 'codex', ts: nowSec() - 900, expiresAt: nowSec() + 900 });
+    const { get, requests, settle, pass, world } = await shell({ asks: [desk('mcp-1')] });
+    expect(get('HomeScreen').asks).toMatchObject([{ id: 'mcp-1', agent: 'codex', line: 'desk.add_plan_item · title: Ship it' }]);
+    expect(get('Tabs').waiting).toBe(1);
+    env.onDecision!({ type: 'open', requestId: 'mcp-1', reason: 'tap' }, {});
+    await settle();
+    // Asked 15 minutes ago, and still good: the computer says until when.
+    expect(get('AskSheet')).toMatchObject({ agent: 'codex', ask: { block: null, view: { full: 'desk.add_plan_item\ntitle: Ship it' } } });
+    const allow = get('AskSheet').onAnswer;
+    world.asks = [];
+    allow(true);
+    allow(true);
+    await settle();
+    expect(answers(requests)).toEqual([{ type: 'answerPermission', id: 'mcp-1', allow: true }]);
+    expect([get('AskSheet'), get('Tabs').waiting]).toEqual([undefined, 0]);
+
+    // Rejected here a moment after the computer answered: no error, the card goes.
+    world.asks = [desk('mcp-2')];
+    world.answer = refuse('stale');
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-2');
+    await settle();
+    world.asks = [];
+    get('AskSheet').onAnswer(false);
+    await settle();
+    expect([get('AskSheet'), get('Toast').message]).toEqual([undefined, 'approvalStale']);
+
+    // Answered on the computer while it is open here.
+    world.asks = [desk('mcp-3')];
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-3');
+    await settle();
+    expect(get('AskSheet').ask.id).toBe('mcp-3');
+    world.asks = [];
+    await pass(5000);
+    expect(get('AskSheet')).toBeUndefined();
+    // Lapsed: it cannot be allowed.
+    world.asks = [{ ...desk('mcp-4'), expiresAt: nowSec() - 1 }];
+    await pass(5000);
+    get('HomeScreen').onAsk('mcp-4');
+    await settle();
+    expect(get('AskSheet').ask.block).toBe('stale');
   });
 
   it('points at the terminal when the agent waits for something that is not an approval', async () => {

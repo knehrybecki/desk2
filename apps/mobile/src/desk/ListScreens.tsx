@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { BotFace } from './BotFace';
-import { ago, agentName, type Place, type SessionRow, type TalkRow } from './logic';
+import { ago, agentName, type AskRow, type Place, type SessionRow, type TalkRow } from './logic';
 import { Action, C, Card, Empty, Glow, Icon, IconButton, ICON, Mark, MEDIUM, Page, Row, Section, STRONG, T, Top } from './ui';
 import type { Words } from './words';
 
@@ -114,13 +114,16 @@ function BotStrip({ w, bots, onBot }: { w: Words; bots: PhoneBot[]; onBot: (bot:
   );
 }
 
-export function HomeScreen({ w, locale, now, status, online, part, onPart, loading, message, places, talks, waiting, bots, query, onQuery, onOpen, onBot, onCall, onNew, onNewTalk, onComputer }: {
+export function HomeScreen({ w, locale, now, status, online, part, onPart, loading, message, places, talks, waiting, asks, onAsk, bots, query, onQuery, onOpen, onBot, onCall, onNew, onNewTalk, onComputer }: {
   w: Words; locale: string; now: number; status: string; online: boolean; part: Part; onPart: (part: Part) => void; loading: boolean;
   /** Why there is nothing to show (no right, Desk locked, no connection). */
   message: string | null;
   places: Place[]; talks: TalkRow[]; query: string | null; onQuery: (q: string | null) => void;
   /** The sessions that ask for something, from every project. */
-  waiting: SessionRow[]; bots: PhoneBot[]; onBot: (bot: PhoneBot) => void; onCall: () => void;
+  waiting: SessionRow[];
+  /** Questions that belong to none of the sessions. */
+  asks: AskRow[]; onAsk: (id: string) => void;
+  bots: PhoneBot[]; onBot: (bot: PhoneBot) => void; onCall: () => void;
   onOpen: (slug: string) => void;
   /** `project`: the folder of the project whose plus was pressed. */
   onNew: (project?: string) => void; onNewTalk: () => void; onComputer: () => void;
@@ -149,10 +152,13 @@ export function HomeScreen({ w, locale, now, status, online, part, onPart, loadi
         {query === null ? (
           <>
             {online ? <CallCard w={w} onCall={onCall} /> : null}
-            {waiting.length ? (
+            {waiting.length + asks.length ? (
               <>
-                <Section name={w.isWaiting} count={waiting.length} />
+                <Section name={w.isWaiting} count={waiting.length + asks.length} />
                 <Card style={{ borderColor: 'rgba(240,180,91,0.4)' }}>
+                  {asks.map((row) => (
+                    <Row key={row.id} left={<Mark agent={row.agent} />} title={row.title} note={row.line} noteColor={C.waiting} bold onPress={() => onAsk(row.id)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
+                  ))}
                   {waiting.map((row) => (
                     <Row key={row.session.slug} left={<Mark agent={row.session.agent} />} title={row.title} note={row.line} noteColor={C.waiting} bold onPress={() => onOpen(row.session.slug)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
                   ))}
