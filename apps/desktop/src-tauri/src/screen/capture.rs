@@ -143,6 +143,8 @@ mod mac {
     /// Longest edge sent to the model; keeps the image cheap and the click
     /// coordinates easy to scale back to display points.
     const MAX_EDGE: f64 = 1568.;
+    /// The same for a whole display, which may be a very wide one.
+    const WHOLE_EDGE: f64 = 2000.;
     /// Times to look again when the person switches windows meanwhile.
     const TRIES: u32 = 3;
 
@@ -155,7 +157,7 @@ mod mac {
     }
 
     /// The system's own tool, for macOS older than 14. It shows Desk's bar too.
-    fn with_system_tool(path: &Path, area: Rect) -> Result<Vec<u8>, String> {
+    fn with_system_tool(path: &Path, area: Rect, edge: f64) -> Result<Vec<u8>, String> {
         let status = Command::new("/usr/sbin/screencapture")
             .args(["-x", "-t", "png", "-R"])
             .arg(format!("{},{},{},{}", area.x, area.y, area.w, area.h))
@@ -168,16 +170,18 @@ mod mac {
         // Best effort: shrink the long edge; the original is fine if sips is missing.
         let _ = Command::new("/usr/bin/sips")
             .arg("-Z")
-            .arg(MAX_EDGE.to_string())
+            .arg(edge.to_string())
             .arg(path)
             .output();
         fs::read(path).map_err(|e| e.to_string())
     }
 
     /// A picture without the windows in `hidden` (Desk's bar and drawings).
+    /// `whole`: all of the display, even a very wide one.
     pub fn capture_with_fence<C>(
         support: &Path,
         hidden: &[u32],
+        whole: bool,
         check_unlocked: C,
     ) -> Result<Capture, String>
     where
@@ -188,6 +192,7 @@ mod mac {
         if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
             return Err(denied());
         }
+        let (pick, edge): (fn(_, &[Rect]) -> _, _) = if whole { (frame::whole, WHOLE_EDGE) } else { (frame::view, MAX_EDGE) };
         run_capture_with_fence(support, &check_unlocked, |path| {
             for _ in 0..TRIES {
                 check_unlocked()?;
@@ -196,15 +201,15 @@ mod mac {
                 let displays = desktop::displays();
                 let bounds: Vec<Rect> = displays.iter().map(|display| display.bounds).collect();
                 let (index, area) =
-                    frame::view(window.map(|window| window.bounds), &bounds).ok_or_else(denied)?;
+                    pick(window.map(|window| window.bounds), &bounds).ok_or_else(denied)?;
                 let display: &Display = &displays[index];
-                let size = frame::picture_size(area, display.pixels_per_point, MAX_EDGE);
+                let size = frame::picture_size(area, display.pixels_per_point, edge);
                 let png = match picture::take(display, area, size, hidden) {
                     Some(png) => {
                         fs::write(path, &png).map_err(|e| e.to_string())?;
                         png
                     }
-                    None => with_system_tool(path, area)?,
+                    None => with_system_tool(path, area, edge)?,
                 };
                 let now = desktop::front().and_then(|front| front.window);
                 if window.map(|window| window.number) != now.map(|window| window.number) {

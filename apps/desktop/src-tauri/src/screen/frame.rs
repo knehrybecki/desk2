@@ -24,9 +24,9 @@ const WIDE: f64 = 2100.;
 /// The least area shown on such a display.
 const AREA: (f64, f64) = (1800., 1200.);
 
-/// The display to look at and the area of it to take. The first display is
-/// the main one.
-pub(super) fn view(front: Option<Rect>, displays: &[Rect]) -> Option<(usize, Rect)> {
+/// The display with the most of the window in front, and how much of it is
+/// there. The first display is the main one.
+fn display_of(front: Option<Rect>, displays: &[Rect]) -> (usize, f64) {
     let mut best = (0, 0.);
     if let Some(window) = front {
         for (index, display) in displays.iter().enumerate() {
@@ -36,6 +36,18 @@ pub(super) fn view(front: Option<Rect>, displays: &[Rect]) -> Option<(usize, Rec
             }
         }
     }
+    best
+}
+
+/// The same display as in `view`, always all of it: for looking, not for clicks.
+pub(super) fn whole(front: Option<Rect>, displays: &[Rect]) -> Option<(usize, Rect)> {
+    let (index, _) = display_of(front, displays);
+    Some((index, *displays.get(index)?))
+}
+
+/// The display to look at and the area of it to take.
+pub(super) fn view(front: Option<Rect>, displays: &[Rect]) -> Option<(usize, Rect)> {
+    let best = display_of(front, displays);
     let display = *displays.get(best.0)?;
     let Some(window) = front.filter(|_| best.1 > 0. && display.w > WIDE) else {
         return Some((best.0, display));
@@ -134,6 +146,13 @@ mod tests {
             view(Some(window), &[LAPTOP, WIDE]),
             Some((1, rect(-2013., -458., 1800., 1200.)))
         );
+    }
+
+    #[test]
+    fn a_whole_picture_shows_all_of_a_very_wide_display() {
+        let window = rect(-1869., -343., 1512., 858.);
+        assert_eq!(whole(Some(window), &[LAPTOP, WIDE]), Some((1, WIDE)));
+        assert_eq!(whole(None, &[LAPTOP, WIDE]), Some((0, LAPTOP)));
     }
 
     #[test]

@@ -432,25 +432,28 @@ pub async fn screen_window_at(app: AppHandle, x: f64, y: f64) -> Result<Front, S
     }
 }
 
-#[tauri::command]
-pub async fn screen_capture(app: AppHandle) -> Result<capture::Capture, String> {
-    let epoch = begin_unlocked(&app)?;
+/// The display the person works on, without Desk's own bar and drawings. Blocking.
+/// `whole`: all of it, even a very wide one.
+pub fn look(app: &AppHandle, whole: bool) -> Result<capture::Capture, String> {
+    let epoch = begin_unlocked(app)?;
     #[cfg(target_os = "macos")]
     {
-        let handle = app.clone();
-        return tauri::async_runtime::spawn_blocking(move || {
-            let check = || handle.state::<crate::lock::Lock>().still_unlocked(epoch);
-            let hidden = crate::freefall::own_windows();
-            capture::capture_with_fence(&crate::env::support_dir(), &hidden, check)
-        })
-        .await
-        .map_err(|e| e.to_string())?;
+        let check = || app.state::<crate::lock::Lock>().still_unlocked(epoch);
+        let hidden = crate::freefall::own_windows();
+        capture::capture_with_fence(&crate::env::support_dir(), &hidden, whole, check)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = epoch;
+        let _ = (epoch, whole);
         Err(UNSUPPORTED.into())
     }
+}
+
+#[tauri::command]
+pub async fn screen_capture(app: AppHandle) -> Result<capture::Capture, String> {
+    // Checked before the wait for a thread too.
+    begin_unlocked(&app)?;
+    tauri::async_runtime::spawn_blocking(move || look(&app, false)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -687,7 +690,7 @@ pub async fn screen_ground_target(
             let check = || handle.state::<crate::lock::Lock>().still_unlocked(epoch);
             let hidden = crate::freefall::own_windows();
             let Ok(cap) =
-                capture::capture_with_fence(&crate::env::support_dir(), &hidden, check)
+                capture::capture_with_fence(&crate::env::support_dir(), &hidden, false, check)
             else {
                 return Ok(None);
             };

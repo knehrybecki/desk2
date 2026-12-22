@@ -117,6 +117,14 @@ pub const WRITE_TOOLS: &[&str] = &[
     "handoff_conversation",
 ];
 
+/// Only for the live conversation, which the person has started themselves: Claude sees what they see.
+/// Looking is not control, so nobody is asked and paused control does not matter.
+pub const LOOK_TOOL: &str = "look_at_screen";
+
+fn is_live_voice(session: &ActiveSession) -> bool {
+    session.chat.as_ref().is_some_and(|c| c.id.starts_with("voice-live-"))
+}
+
 /// Agents that receive automatic per-session MCP registration.
 /// Reserved namespace for process-scoped headless chat registrations.
 const CHAT_SLUG_PREFIX: &str = "chat-";
@@ -385,6 +393,8 @@ pub trait McpHost: Send + Sync + 'static {
     fn computer_control(&self, _actor: &str, _action: crate::computer::Action, _alive: &dyn Fn() -> bool) -> Result<Value, String> {
         Err("Computer control is unavailable".into())
     }
+    /// `app`, `window` in front and the picture of the display (`image`, `mimeType`).
+    fn look_at_screen(&self) -> Result<Value, String> { Err("The screen is unavailable".into()) }
     fn api_bot_profiles(&self) -> Result<Value, String> { Ok(json!([])) }
     fn ask_web_chat(&self, _requester: &str, _provider: &str, _prompt: &str) -> Result<Value, String> { Err("Czaty w przeglądarce są niedostępne.".into()) }
     fn web_chat_result(&self, _requester: &str, _id: &str) -> Result<Value, String> { Err("Nie ma takiego zgłoszenia.".into()) }
@@ -753,7 +763,7 @@ fn remove_gemini_config_entry(path: &Path) -> Result<(), String> {
 /// Hard-limit guard enforced in Rust for every MCP tool call.
 /// Refuses unknown/forbidden tool names and forbidden keys anywhere in arguments.
 pub fn check_hard_limits(tool: &str, args: &Value) -> Result<(), String> {
-    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS].iter().any(|known| known.contains(&tool)) {
+    if ![READ_TOOLS, WRITE_TOOLS, CHAT_TOOLS, FLOW_TOOLS].iter().any(|known| known.contains(&tool)) && tool != LOOK_TOOL {
         return Err(format!(
             "hard limit: tool '{tool}' is forbidden or does not exist"
         ));
@@ -1271,6 +1281,16 @@ fn session_tools(session: &ActiveSession) -> Value {
         let mut tools = tool_definitions(session.chat.is_some());
         if let Some(list) = tools.as_array_mut() {
             list.extend(crate::flow::tools::definitions());
+            if is_live_voice(session) {
+                list.push(json!({
+                    "name": LOOK_TOOL,
+                    "description": "A picture of the person's whole screen as it is now, with the application and window in front. Read-only, no approval needed, works also when computer control is paused. Look before you answer anything that may be about what they see or do.",
+                    "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+                    "annotations": { "readOnlyHint": true },
+                    // Without this Claude Code first has to search for the tool.
+                    "_meta": { "anthropic/alwaysLoad": true }
+                }));
+            }
         }
         return tools;
     }
@@ -2198,6 +2218,14 @@ impl McpEngine {
         }
         if FLOW_TOOLS.contains(&tool) {
             return self.call_flow_tool(session, tool, args);
+        }
+
+        if tool == LOOK_TOOL {
+            if !is_live_voice(session) {
+                return Err("Only the live conversation sees the screen".into());
+            }
+            self.increment_read_count(&session.agent);
+            return self.host.look_at_screen();
         }
 
         if tool == "computer_control" {
@@ -3650,7 +3678,7 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
             let browser = tool == crate::browser_tool::NAME;
-            let pictures = browser || tool == "computer_control";
+            let pictures = browser || tool == "computer_control" || tool == LOOK_TOOL;
             let outcome = tokio::task::spawn_blocking(move || {
                 eng.call_tool_blocking(&session, &tool, &args)
             })
@@ -3855,6 +3883,9 @@ mod tests {
     impl McpHost for FakeHost {
         fn computer_control(&self, actor: &str, action: crate::computer::Action, alive: &dyn Fn()->bool) -> Result<Value,String> {
             self.computer.call(actor,action,&FakeComputer,alive)
+        }
+        fn look_at_screen(&self) -> Result<Value, String> {
+            Ok(json!({"app":"Brave","window":"Google Play","image":"cG5n","mimeType":"image/png"}))
         }
         fn api_bot_profiles(&self) -> Result<Value, String> {
             Ok(json!([{"id":"api:fixture","provider":"anthropic","model":"fixture","textOnly":true}]))
@@ -4431,6 +4462,38 @@ mod tests {
         assert!(engine.check_session(&session).is_ok());
         drop(lease);
         assert!(engine.check_session(&session).is_err());
+        server.abort();
+    }
+
+    #[test]
+    fn only_the_live_conversation_sees_the_screen_and_nobody_is_asked() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let cwd = tmp.path().display().to_string();
+        let mut leases = Vec::new();
+        let mut ask = |id: &str, method: &str, params: Value| {
+            let (reg, lease) = engine.register_chat_session(id, "claude", &cwd, &home, &[], crate::chat::Permission::Ask).unwrap().unwrap();
+            leases.push(lease);
+            let token = reg.env.iter().find(|(k, _)| k == "DESK_MCP_TOKEN").unwrap().1.clone();
+            let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+            let (_, answer) = http_post(port, &format!("127.0.0.1:{port}"), Some(&format!("Bearer {token}")), &body);
+            serde_json::from_str::<Value>(&answer).unwrap()
+        };
+        let listed = |tools: Value| tools["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == LOOK_TOOL);
+        let look = json!({ "name": LOOK_TOOL, "arguments": {} });
+
+        assert!(listed(ask("voice-live-claude-1", "tools/list", json!({}))));
+        let seen = ask("voice-live-claude-2", "tools/call", look.clone());
+        assert_eq!(seen["result"]["isError"], false, "{seen}");
+        assert!(seen["result"]["content"][0]["text"].as_str().unwrap().contains("Google Play"));
+        assert_eq!(seen["result"]["content"][1], json!({"type":"image","mimeType":"image/png","data":"cG5n"}));
+
+        assert!(!listed(ask("loose-1", "tools/list", json!({}))));
+        assert_eq!(ask("loose-2", "tools/call", look)["result"]["isError"], true);
         server.abort();
     }
 

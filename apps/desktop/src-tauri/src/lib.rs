@@ -2536,6 +2536,12 @@ impl mcp::McpHost for DesktopMcpHost {
     fn computer_control(&self, actor: &str, action: computer::Action, alive: &dyn Fn() -> bool) -> Result<serde_json::Value, String> {
         computer::run(&self.app, actor, action, alive)
     }
+    fn look_at_screen(&self) -> Result<serde_json::Value, String> {
+        let seen = screen::look(&self.app, true)?;
+        // Desk has no further use for the file: the picture goes with the answer.
+        let _ = std::fs::remove_file(&seen.path);
+        Ok(serde_json::json!({ "app": seen.target_app, "window": seen.target_window, "image": seen.png_base64, "mimeType": "image/png" }))
+    }
     fn api_bot_profiles(&self) -> Result<serde_json::Value, String> { api_bots::profiles_for_mcp() }
     fn ask_web_chat(&self, requester: &str, provider: &str, prompt: &str) -> Result<serde_json::Value, String> {
         serde_json::to_value(api_bots::enqueue_web(requester, provider, prompt)?).map_err(|e| e.to_string())
