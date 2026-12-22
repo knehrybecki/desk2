@@ -598,7 +598,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     if let Some(text) = for_chat {
         begin(app, &slug, &text, None, None, None, None).map_err(|miss| {
             let why = String::from(miss);
-            tr!("Sesja jest otwarta, ale zadanie do niej nie doszło: {why}", "The session is open, but the task did not reach it: {why}")
+            format!("{} {why}", tr!("Sesja jest otwarta, ale zadanie do niej nie doszło:", "The session is open, but the task did not reach it:"))
         })?;
     }
     Ok(json!({ "slug": slug }))

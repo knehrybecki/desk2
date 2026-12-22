@@ -5,7 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
+import { ChildReports } from "@/lib/childReports";
 import { KeptChats } from "@/lib/keptChats";
+import { pastChat } from "@/lib/sessionHistory";
+import { lastSaid } from "@/phone/phoneChat";
 import { MessageQueue } from "@/lib/messageQueue";
 import { keepBotThreads } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
@@ -71,11 +74,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const queue = useMemo(() => new MessageQueue(store, agentChats, storage()), [store]);
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
+  const { sessions, hiddenSessions, states } = useDesk();
+  const reports = useMemo(() => new ChildReports(store, queue, async ({ agent, account }, { sessionId }) => {
+    // Only these two keep a record that Desk reads.
+    if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
+    const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
+    return lastSaid(past.turns);
+  }), [store, queue]);
+  useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store)];
+    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect()];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -83,9 +94,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
       stop.forEach((fn) => fn());
     };
-  }, [store, queue, kept, team]);
+  }, [store, queue, kept, team, reports]);
   const phone = usePhone({ store, queue, kept, team });
-  const { sessions, hiddenSessions } = useDesk();
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const live = new Set([...sessions, ...hiddenSessions].map((s) => s.slug));
