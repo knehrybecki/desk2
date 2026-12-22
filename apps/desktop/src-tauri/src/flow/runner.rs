@@ -6,7 +6,7 @@ use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunSt
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::{Handed, written};
 use chrono::{Days, Local, TimeZone};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 pub const TICK: Duration = Duration::from_secs(2);
 /// How often the limits of the accounts are read.
 const LIMITS_MS: i64 = 60_000;
-/// A host's answer when Desk got locked in the meantime: do it after the lock is gone.
-pub const LOCKED: &str = "locked";
 
 /// A session that has just been opened.
 #[derive(Debug, Clone)]
@@ -39,11 +37,9 @@ pub trait Host: Send + Sync + 'static {
     fn accounts(&self) -> Vec<AccountName>;
     /// What is known about the limits of the accounts of this run, by `Seat::key`.
     fn limits(&self, run: &Run) -> BTreeMap<String, Limit>;
-    fn locked(&self) -> bool;
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn>;
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String>;
-    /// `Err(run::BUSY)`: someone writes there right now. Like `open`, it looks at
-    /// the lock itself right before the act: `Err(LOCKED)`.
+    /// `Err(run::BUSY)`: someone writes there right now.
     fn send(&self, slug: &str, text: &str) -> Result<(), String>;
     fn interrupt(&self, slug: &str);
     /// One commit with everything that changed in the copy; `None` when nothing did.
@@ -93,8 +89,6 @@ pub struct Flows {
     /// Something was put in the queue between two looks.
     news: Mutex<bool>,
     wake: Condvar,
-    /// Runs that already said they wait for the lock to go.
-    told_locked: Mutex<BTreeSet<String>>,
     /// When the limits were last read, for each run.
     limits_ms: Mutex<BTreeMap<String, i64>>,
 }
@@ -126,7 +120,6 @@ impl Flows {
             queue: Mutex::default(),
             news: Mutex::default(),
             wake: Condvar::new(),
-            told_locked: Mutex::default(),
             limits_ms: Mutex::default(),
         })
     }
@@ -316,9 +309,6 @@ impl Flows {
         self.do_queued();
         let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), s.run.slugs())).collect();
         for (run, slugs) in active {
-            if self.host.locked() {
-                let _ = self.event(&run, Event::Locked);
-            }
             self.read_limits(&run);
             let turns = self.host.turns(&slugs);
             self.read_answers(&run, &turns);
@@ -341,47 +331,31 @@ impl Flows {
     }
 
     fn do_queued(&self) {
-        if !self.host.locked() {
-            lock(&self.told_locked).clear();
-        }
-        let mut waiting = VecDeque::new();
         loop {
             let Some((run, effect)) = lock(&self.queue).pop_front() else { break };
-            let reaches_a_session = matches!(effect, Effect::Open { .. } | Effect::Send { .. } | Effect::Say { .. });
-            // Asked each time: opening a session takes seconds, and the owner may lock Desk meanwhile.
-            if !(reaches_a_session && self.host.locked()) && self.perform(&run, effect.clone()) {
-                continue;
+            if let Some(answer) = self.perform(&run, effect)
+                && let Err(e) = self.event(&run, answer)
+            {
+                eprintln!("workflow {run}: {e}");
             }
-            if lock(&self.told_locked).insert(run.clone()) {
-                let text = tr!("Desk jest zablokowany, workflow czeka.", "Desk is locked, the workflow waits.").into();
-                let _ = self.event(&run, Event::Note { kind: BusKind::Note, text });
-            }
-            waiting.push_back((run, effect));
         }
-        let mut queue = lock(&self.queue);
-        waiting.append(&mut queue);
-        *queue = waiting;
     }
 
-    /// False: Desk is locked, so nothing was done.
-    fn perform(&self, id: &str, effect: Effect) -> bool {
-        let Some(run) = lock(&self.slots).iter().find(|s| s.run.id == id && s.run.wants(&effect)).map(|s| s.run.clone()) else { return true };
+    /// Does one thing a run asked for; what came of it goes back to the run.
+    fn perform(&self, id: &str, effect: Effect) -> Option<Event> {
+        let run = lock(&self.slots).iter().find(|s| s.run.id == id && s.run.wants(&effect)).map(|s| s.run.clone())?;
         let missing = || tr!("nie ma kopii kodu", "there is no code copy").to_string();
-        let answer = match effect {
-            Effect::Open { role } => match run.to_open(&role).map(|r| self.host.open(&run, &r)) {
-                Some(Ok(o)) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
-                Some(Err(e)) if e == LOCKED => return false,
-                Some(Err(error)) => Event::OpenFailed { role, error },
-                None => return true,
+        Some(match effect {
+            Effect::Open { role } => match self.host.open(&run, &run.to_open(&role)?) {
+                Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
+                Err(error) => Event::OpenFailed { role, error },
             },
             Effect::Send { role, slug, text } => match self.host.send(&slug, &text) {
                 Ok(()) => Event::Sent { role },
-                Err(e) if e == LOCKED => return false,
                 Err(error) => Event::SendFailed { role, error },
             },
             Effect::Say { slug, text } => match self.host.send(&slug, &text) {
-                Ok(()) => return true,
-                Err(e) if e == LOCKED => return false,
+                Ok(()) => return None,
                 Err(e) => {
                     let why = if e == BUSY {
                         tr!(
@@ -399,7 +373,7 @@ impl Flows {
             },
             Effect::Interrupt { slug } => {
                 self.host.interrupt(&slug);
-                return true;
+                return None;
             }
             Effect::Brief { role, slug, dir } => Event::Briefed { role, text: self.host.brief(&slug, Path::new(&dir)) },
             Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(Path::new(&run.project), c, &message)) {
@@ -414,13 +388,9 @@ impl Flows {
             }
             Effect::Notify { title, body } => {
                 self.host.notify(&title, &body);
-                return true;
+                return None;
             }
-        };
-        if let Err(e) = self.event(id, answer) {
-            eprintln!("workflow {id}: {e}");
-        }
-        true
+        })
     }
 
     /// Copies of ended runs with nothing saved in them go, once their sessions are closed.
@@ -502,10 +472,7 @@ pub(super) mod fake {
     #[derive(Default)]
     pub struct Fake {
         pub now: Mutex<i64>,
-        pub locked: Mutex<bool>,
-        /// The owner locks Desk while a session is being opened.
-        pub locks_itself: Mutex<bool>,
-        /// Locked between the runner's look and the act itself.
+        /// Sessions do not open.
         pub refuses: Mutex<bool>,
         /// Sessions with something typed in them already.
         pub typing: Mutex<Vec<String>>,
@@ -541,19 +508,13 @@ pub(super) mod fake {
         fn now_ms(&self) -> i64 {
             *self.now.lock().unwrap()
         }
-        fn locked(&self) -> bool {
-            *self.locked.lock().unwrap()
-        }
         fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn> {
             let all = self.turns.lock().unwrap();
             slugs.iter().filter_map(|s| all.get(s).map(|t| (s.clone(), *t))).collect()
         }
         fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
             if *self.refuses.lock().unwrap() {
-                return Err(LOCKED.into());
-            }
-            if *self.locks_itself.lock().unwrap() {
-                *self.locked.lock().unwrap() = true;
+                return Err("nie ma agenta".into());
             }
             self.log(format!("open {}", role.id));
             let slug = format!("{}-{}", role.id, self.count("open"));
@@ -774,7 +735,7 @@ mod tests {
         let hash = d.draft(&v);
         d.flows.apply(&id, &hash).unwrap();
         *d.host.refuses.lock().unwrap() = false;
-        d.ticks(4);
+        d.ticks(6);
         let run = d.run(&id);
         assert!(run.roles["naprawia"].slug.is_some());
         assert_eq!(run.copies["wspolna"].path.as_deref(), Some(format!("/w/{id}/wspolna").as_str()));
@@ -790,19 +751,6 @@ mod tests {
         d.ticks(1);
         let said = d.run(&id).bus.last().unwrap().text.clone();
         assert_eq!(said, "Twoja wiadomość nie dotarła do sesji: w jej polu jest już wpisany tekst albo czeka tam pytanie. Otwórz tę sesję i napisz w niej.");
-    }
-
-    #[test]
-    fn a_session_starting_under_a_locked_desk_is_not_called_stuck() {
-        let d = Desk::new();
-        let hash = d.draft(&sample());
-        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
-        d.flows.do_queued();
-        let slug = d.run(&id).roles["szuka"].slug.clone().unwrap();
-        d.host.turn(&slug, TurnState::Starting);
-        *d.host.locked.lock().unwrap() = true;
-        d.ticks(400);
-        assert_eq!((d.run(&id).state, d.run(&id).questions.len()), (RunState::Running, 0));
     }
 
     /// Without git there are no copies: every session works in the folder itself.
@@ -832,64 +780,11 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_desk_waits() {
+    fn a_run_stopped_before_its_session_opened_opens_nothing_later() {
         let d = Desk::new();
         let hash = d.draft(&sample());
-        *d.host.locked.lock().unwrap() = true;
         let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
-        d.ticks(400);
-        assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (0, 0));
-        let said = |id: &str| d.run(id).bus.iter().filter(|m| m.text == "Desk jest zablokowany, workflow czeka.").count();
-        assert_eq!((said(&id), d.run(&id).questions.len()), (1, 0));
-        *d.host.locked.lock().unwrap() = false;
-        d.ticks(3);
-        assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (1, 1));
-    }
-
-    fn two_starts() -> Value {
-        let mut v = sample();
-        v["roles"].as_array_mut().unwrap().push(json!({"id": "czyta", "name": "Czyta", "agent": "claude", "task": "Przeczytaj.", "copy": "druga"}));
-        v["links"].as_array_mut().unwrap().push(json!({"from": "czyta", "to": "naprawia"}));
-        v["start"] = json!(["szuka", "czyta"]);
-        v
-    }
-
-    #[test]
-    fn a_lock_in_the_middle_of_the_queue_holds_the_rest_of_it() {
-        let d = Desk::new();
-        let hash = d.draft(&two_starts());
-        *d.host.locks_itself.lock().unwrap() = true;
-        d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
-        d.ticks(5);
-        assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (1, 0), "locked while the first session was opening");
-        *d.host.locks_itself.lock().unwrap() = false;
-        *d.host.locked.lock().unwrap() = false;
-        d.ticks(3);
-        assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (2, 2));
-    }
-
-    #[test]
-    fn a_refusal_because_of_the_lock_is_not_a_failure() {
-        let d = Desk::new();
-        let hash = d.draft(&sample());
-        *d.host.refuses.lock().unwrap() = true;
-        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
-        d.ticks(400);
-        assert_eq!((d.run(&id).state, d.run(&id).questions.len()), (RunState::Running, 0));
-        *d.host.refuses.lock().unwrap() = false;
-        d.ticks(3);
-        assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (1, 1));
-    }
-
-    #[test]
-    fn a_run_stopped_while_desk_was_locked_opens_nothing_later() {
-        let d = Desk::new();
-        let hash = d.draft(&sample());
-        *d.host.locked.lock().unwrap() = true;
-        let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
-        d.ticks(2);
         d.flows.event(&id, Event::Stop).unwrap();
-        *d.host.locked.lock().unwrap() = false;
         d.ticks(5);
         assert_eq!(d.host.count("open"), 0);
     }

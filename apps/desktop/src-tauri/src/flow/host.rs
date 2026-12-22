@@ -4,7 +4,7 @@ use super::def::{Definition, Role, Seat};
 use super::prompt::writes_results;
 use super::{brief, copies, limits};
 use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
-use super::runner::{AccountName, Flows, Host, LOCKED, Opened};
+use super::runner::{AccountName, Flows, Host, Opened};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -68,7 +68,6 @@ impl DeskHost {
         let turn = s.watch.poll(tmux, &crate::env::home(), &app.hooks.state_dir, now);
         if s.trusted
             && s.watch.asks_trust()
-            && !self.locked()
             && let Some(pane) = s.watch.pane()
         {
             answer_trust(tmux, pane);
@@ -92,10 +91,6 @@ fn answer_trust(tmux: &Tmux, pane: &ChatPane) {
 impl Host for DeskHost {
     fn now_ms(&self) -> i64 {
         chrono::Utc::now().timestamp_millis()
-    }
-
-    fn locked(&self) -> bool {
-        self.app.state::<lock::Lock>().is_locked()
     }
 
     fn brief(&self, slug: &str, dir: &Path) -> String {
@@ -142,9 +137,6 @@ impl Host for DeskHost {
     }
 
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
-        if self.locked() {
-            return Err(LOCKED.into());
-        }
         let (home, layout) = (crate::env::home(), self.layout());
         let agent = installed(&role.agent, &agents::list(&layout.agents))?;
         let project = Path::new(&run.project);
@@ -158,8 +150,7 @@ impl Host for DeskHost {
         };
         let trusted = run.git && trusts(agent, &home, &env, project);
         let path = dir.to_string_lossy().into_owned();
-        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path))
-            .map_err(|e| if self.locked() { LOCKED.into() } else { e })?;
+        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
         self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted });
         Ok(Opened { slug, dir: path, branch })
     }
@@ -284,10 +275,11 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 }
 
 /// Opens a session next to the ones already there; never takes over one of them.
-fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra)?;
+    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, permit)?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
@@ -304,9 +296,6 @@ fn send(app: &AppHandle, pane: Option<ChatPane>, slug: &str, text: &str) -> Resu
     };
     if screen(&pane.agent, &tmux.chat_look(&pane)?) != (Screen::Ready { empty: true }) {
         return Err(BUSY.into());
-    }
-    if app.state::<lock::Lock>().is_locked() {
-        return Err(LOCKED.into());
     }
     tmux.paste_text(&pane, text)
 }
@@ -423,7 +412,7 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     }
     let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
     let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
-    let slug = open_new(&app, &project, agent, None, None, None, &[])?;
+    let slug = open_new(&app, &project, agent, None, None, None, &[], lock::Permit::Unlocked)?;
     let text = tr!(
         format!("W pliku .desk/workflows/{id}.json jest workflow „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
         format!("The file .desk/workflows/{id}.json holds the workflow \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
@@ -432,7 +421,8 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     std::thread::spawn(move || {
         // It may ask about trust first: the owner is right there and answers.
         let until = Instant::now() + Duration::from_secs(120);
-        while Instant::now() < until && send(&app, None, &to, &text).is_err() {
+        let locked = || app.state::<lock::Lock>().is_locked();
+        while Instant::now() < until && (locked() || send(&app, None, &to, &text).is_err()) {
             std::thread::sleep(Duration::from_millis(500));
         }
     });

@@ -489,8 +489,6 @@ pub enum Event {
     Apply { def: Box<Definition>, end_at_ms: Option<i64> },
     /// Something the owner should read in the Bus.
     Note { kind: BusKind, text: String },
-    /// Desk is locked, so nothing can help a session that is starting.
-    Locked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -678,12 +676,6 @@ impl Run {
             }
             Event::Saved { job, copy, commit } => self.saved(job, &copy, commit, now),
             Event::Note { kind, text } => drop(self.say(now, kind, None, None, text)),
-            Event::Locked => {
-                for r in self.roles.values_mut().filter(|r| r.phase == Phase::Opening && r.turn == TurnState::Starting) {
-                    r.since_ms = now;
-                }
-                return Ok(fx);
-            }
             Event::SaveFailed { job, copy, error } => self.save_failed(job, &copy, &error, now, &mut fx),
             Event::Answer { question, text } => self.answer(question, &text, now)?,
             Event::Say { role, text } => self.owner_says(role.as_deref(), &text, now, &mut fx)?,

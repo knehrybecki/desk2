@@ -651,23 +651,6 @@ fn changes_set_aside_before_are_not_forgotten_when_the_case_gets_stuck_again() {
 }
 
 #[test]
-fn a_locked_desk_does_not_count_against_a_session_that_is_starting() {
-    let mut s = Sim::unstarted(bugs(), None);
-    s.tick();
-    let slug = s.slug("szuka");
-    s.turn(&slug, TurnState::Starting);
-    // Desk answers the question about trust, but only when it is open.
-    for _ in 0..60 * MIN / 2000 {
-        s.ev(Event::Locked).unwrap();
-        s.tick();
-    }
-    assert!(s.run.questions.is_empty());
-    s.turn(&slug, TurnState::Idle);
-    s.settle();
-    assert_eq!(s.order(), ["szuka"]);
-}
-
-#[test]
 fn a_result_handed_in_before_the_prompt_is_not_an_answer_to_it() {
     let mut s = Sim::unstarted(bugs(), None);
     s.tick();
