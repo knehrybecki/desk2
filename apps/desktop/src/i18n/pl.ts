@@ -194,6 +194,7 @@ export const pl = {
   "queue.choose": "Co zrobić z tą wiadomością",
   "queue.now": "Odpowiedz teraz",
   "queue.nowHint": "Osobna odpowiedź obok. Agent pracuje dalej bez przerwy.",
+  "queue.joins": "Agent dostanie tę rozmowę, gdy skończy pracę.",
   "queue.after": "Po skończeniu",
   "queue.afterHint": "Agent weźmie to, gdy skończy obecną pracę.",
   "queue.later": "Na później",

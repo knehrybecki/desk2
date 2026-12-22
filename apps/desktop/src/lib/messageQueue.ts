@@ -38,8 +38,30 @@ const turnText = (t: Turn) =>
       .filter(Boolean)
       .join("\n");
 
-/** The conversation so far (its newest part when long) and the question for a side answer. */
-export function sidePrompt(turns: Turn[], question: string): string {
+const spoken = (m: QueuedMessage) => m.text || m.attachments.map((a) => a.path.split(/[\\/]/).pop()).join(", ");
+
+/** The conversation beside the work becomes one message, so that the agent knows what was said and agreed there. */
+function joined(items: QueuedMessage[], held: boolean): QueuedMessage[] {
+  const talk = items.filter((m) => m.mode === "now" && m.state === "done");
+  // A question still being answered belongs to the same conversation.
+  if (!talk.length || items.some((m) => m.mode === "now" && m.state === "running")) return items;
+  const text = [
+    "Rozmawialiśmy obok, gdy pracowałeś:",
+    ...talk.map((m) => `Ja: ${spoken(m)}\n\nTy: ${m.answer ?? ""}`),
+    "To jest teraz część naszej rozmowy. Zrób to, o co w niej proszę, a na pytania, które mają już odpowiedź, nie odpowiadaj drugi raz.",
+  ].join("\n\n");
+  const one: QueuedMessage = { id: talk[0].id, text, attachments: talk.flatMap((m) => m.attachments), mode: "after", held };
+  return items.flatMap((m) => (m === talk[0] ? [one] : talk.includes(m) ? [] : [m]));
+}
+
+/** No agent turn at all: stopped before the agent started. */
+function wasStopped(chat: ChatState): boolean {
+  const last = chat.turns.at(-1);
+  return !!chat.error || last?.role !== "agent" || !!last.interrupted || !!last.error;
+}
+
+/** The conversation so far (its newest part when long), what was said beside it, and the question for a side answer. */
+export function sidePrompt(turns: Turn[], question: string, talk: QueuedMessage[] = []): string {
   const kept: string[] = [];
   let size = 0;
   for (const text of turns.map(turnText).reverse()) {
@@ -48,10 +70,11 @@ export function sidePrompt(turns: Turn[], question: string): string {
     kept.unshift(text.slice(-SIDE_CONTEXT_LIMIT));
   }
   return [
-    "Another copy of you is working on the conversation below and keeps working. Answer only the new message, briefly and in its language, from this conversation and what you know. Do not do the work, run commands or change files. If the message asks for work, say in one sentence that it can wait for the end of the current task.",
+    "Another copy of you is working on the conversation below and keeps working. Answer only the new message, briefly and in its language, from this conversation and what you know. Do not do the work, run commands or change files. If the message asks for work, say in one sentence that the working copy gets this whole side conversation when it finishes the current task.",
     "Conversation so far:\n" + kept.join("\n\n"),
+    talk.length ? "Side conversation with you until now (the new message continues it):\n" + talk.map((m) => `User: ${spoken(m)}\n\nAssistant: ${m.answer ?? ""}`).join("\n\n") : "",
     "New message:\n" + question,
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 }
 
 /** A terminal chat knows its model from the terminal, not from the picker. */
@@ -93,18 +116,22 @@ export class MessageQueue {
   list = (threadId: string): QueuedMessage[] => this.items.get(threadId) ?? EMPTY;
 
   add(threadId: string, text: string, attachments: PickedAttachment[]) {
-    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, mode: "after" };
+    // Written under a side answer: it goes on with that conversation.
+    const before = this.list(threadId).findLast((m) => m.mode !== "later");
+    const beside = before?.mode === "now" && before.state !== "failed" && !!this.store.get(threadId)?.chat.busy;
+    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, ...(beside ? { mode: "now", state: "running" } : { mode: "after" }) };
     this.set(threadId, [...this.list(threadId), item]);
-    this.pumpSoon(threadId);
+    if (beside) this.askNext(threadId);
+    else this.pumpSoon(threadId);
   }
 
   setMode(threadId: string, itemId: string, mode: QueueMode) {
     const item = this.list(threadId).find((m) => m.id === itemId);
     if (!item || (item.mode === mode && item.state !== "failed")) return;
     this.endSide(itemId);
-    this.patch(threadId, itemId, { mode, held: false, state: undefined, answer: undefined, error: undefined });
-    if (mode === "now") void this.ask(threadId, itemId);
-    else this.pumpSoon(threadId);
+    this.patch(threadId, itemId, { mode, held: false, state: mode === "now" ? "running" : undefined, answer: undefined, error: undefined });
+    this.askNext(threadId);
+    if (mode !== "now") this.pumpSoon(threadId);
   }
 
   /** Sends a kept message: at once when the agent is free, otherwise first in the queue. */
@@ -121,6 +148,8 @@ export class MessageQueue {
     if (!item) return;
     this.endSide(itemId);
     this.set(threadId, this.list(threadId).filter((m) => m !== item));
+    this.askNext(threadId);
+    this.join(threadId);
     return item;
   }
 
@@ -144,6 +173,23 @@ export class MessageQueue {
     for (const side of this.sides.values()) this.patch(side.threadId, side.itemId, { answer: answerOf(side.chat) });
   };
 
+  /** One side answer at a time: each knows the ones before it. */
+  private askNext(threadId: string) {
+    if ([...this.sides.values()].some((s) => s.threadId === threadId)) return;
+    const item = this.list(threadId).find((m) => m.mode === "now" && m.state === "running");
+    if (item) void this.ask(threadId, item.id);
+  }
+
+  /** The agent is free: what was said beside its work goes into the conversation. */
+  private join(threadId: string) {
+    const chat = this.store.get(threadId)?.chat;
+    if (!chat || chat.busy || this.settling.has(threadId)) return;
+    const items = joined(this.list(threadId), wasStopped(chat));
+    if (items === this.list(threadId)) return;
+    this.set(threadId, items);
+    this.pumpSoon(threadId);
+  }
+
   private async ask(threadId: string, itemId: string) {
     const t = this.store.get(threadId);
     const item = this.list(threadId).find((m) => m.id === itemId);
@@ -157,7 +203,7 @@ export class MessageQueue {
     const perm = isAcp(threadModel(meta).agent) && !agy ? "ask" : "read";
     try {
       await this.backend.start(...startArgs(id, meta, perm, null));
-      if (this.sides.has(id)) await this.backend.send(id, sidePrompt(t.chat.turns, item.text), item.attachments);
+      if (this.sides.has(id)) await this.backend.send(id, sidePrompt(t.chat.turns, item.text, this.list(threadId).filter((m) => m.mode === "now" && m.state === "done")), item.attachments);
       else await this.backend.close(id).catch(() => {}); // removed while the process was starting
     } catch (e) {
       this.finishSide(id, String(e));
@@ -171,6 +217,8 @@ export class MessageQueue {
     const answer = answerOf(side.chat);
     this.patch(side.threadId, side.itemId, error || !answer ? { state: "failed", answer, error } : { state: "done", answer });
     void this.backend.close(id).catch(() => {});
+    this.askNext(side.threadId);
+    this.join(side.threadId);
   }
 
   private endSide(itemId: string) {
@@ -213,9 +261,8 @@ export class MessageQueue {
     this.settling.delete(id);
     const chat = this.store.get(id)?.chat;
     if (!chat || chat.busy) return;
-    const last = chat.turns.at(-1);
-    // No agent turn at all: stopped before the agent started.
-    const stopped = !!chat.error || last?.role !== "agent" || last.interrupted || !!last.error;
+    this.join(id);
+    const stopped = wasStopped(chat);
     if (this.list(id).some((m) => m.mode === "after" && !!m.held !== stopped)) {
       this.set(id, this.list(id).map((m) => (m.mode === "after" ? { ...m, held: stopped } : m)));
     }
@@ -252,7 +299,8 @@ export class MessageQueue {
   private load(threadId: string, sessionId: string | null) {
     const all = this.stored();
     const items = (sessionId ? all[sessionId] : undefined) ?? all[threadId];
-    if (items?.length) this.items.set(threadId, items);
+    // After a restart the side conversation waits for the owner, like the rest of the queue.
+    if (items?.length) this.items.set(threadId, joined(items, true));
   }
 
   private save(threadId: string) {
@@ -261,8 +309,8 @@ export class MessageQueue {
     const sessionId = this.store.get(threadId)?.chat.sessionId;
     delete all[threadId];
     if (sessionId) delete all[sessionId];
-    // Side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
-    const kept = this.list(threadId).filter((m) => m.mode !== "now")
+    // Unfinished side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
+    const kept = this.list(threadId).filter((m) => m.mode !== "now" || m.state === "done")
       .map((m) => ({ ...m, held: m.mode === "after" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
     if (kept.length) all[sessionId || threadId] = kept;
     try { this.storage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* full storage: the queue still works until restart */ }

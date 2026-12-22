@@ -40,6 +40,7 @@ export function QueueBar({ queue, threadId, root, busy, onEdit }: {
   return (
     <section className="queue" aria-label={t("queue.title")}>
       {active.length > 0 && <ul>{active.map(row)}</ul>}
+      {active.some((m) => m.mode === "now" && m.state !== "failed") && <p className="queue-note muted">{t("queue.joins")}</p>}
       {later.length > 0 && (
         <>
           <button type="button" className="queue-later" aria-expanded={showLater} onClick={() => setShowLater((v) => !v)}>

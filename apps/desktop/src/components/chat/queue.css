@@ -12,5 +12,9 @@
 .queue-send{margin-left:auto;background:var(--cta-bg);color:var(--cta-fg);font-weight:600}
 .queue-later{align-self:flex-start}
 .queue-answer{max-height:240px;overflow:auto;padding:8px 4px 4px 0;border-top:1px solid var(--hairline);font-size:13px;line-height:1.52}
+/* Questions answered beside the work are one conversation, so their cards join into one. */
+.queue-item[data-mode="now"]+.queue-item[data-mode="now"]{margin-top:-7px;border-top-color:var(--hairline);border-top-left-radius:0;border-top-right-radius:0}
+.queue-item[data-mode="now"]:has(+.queue-item[data-mode="now"]){border-bottom-left-radius:0;border-bottom-right-radius:0}
+.queue-note{margin:0;padding-left:12px}
 .queue-error{margin:0;color:var(--rose);overflow-wrap:anywhere}
 @media (prefers-reduced-motion:reduce){.queue-modes button,.queue-send,.queue-later{transition:none}}
