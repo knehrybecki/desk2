@@ -43,6 +43,13 @@ pub struct Parked {
     pub turn: TurnState,
 }
 
+/// A session no role has any more. Its agent may still go on by itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Left {
+    turn: TurnState,
+    woke_ms: i64,
+}
+
 /// The way from "the limit is close" to a description for the next session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -317,6 +324,23 @@ impl Run {
         }
         self.take_back(id);
         true
+    }
+
+    /// Nobody gets a case in these sessions any more, but they are still looked at.
+    pub(super) fn let_go(&mut self, id: &str) {
+        let slugs: Vec<String> = self.roles.get(id).into_iter().flat_map(RoleRun::sessions).cloned().collect();
+        self.left.extend(slugs.into_iter().map(|slug| (slug, Left { turn: TurnState::Idle, woke_ms: 0 })));
+    }
+
+    pub(super) fn stop_left(&mut self, turns: &BTreeMap<String, Turn>, now: i64, fx: &mut Vec<Effect>) {
+        for (slug, l) in &mut self.left {
+            l.turn = turns.get(slug).map_or(l.turn, |t| t.state);
+            if l.turn == TurnState::Woke && now - l.woke_ms >= WOKE_MS {
+                l.woke_ms = now;
+                fx.push(Effect::Interrupt { slug: slug.clone() });
+            }
+        }
+        self.left.retain(|_, l| l.turn != TurnState::Gone);
     }
 
     /// A session that has no case, but works because its limit came back.

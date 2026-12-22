@@ -1,6 +1,6 @@
 # Własne workflow opisywane słowami
 
-Data: 2026-12-22. Gałąź: `feat/desk2-custom-workflows`. Stan: zaakceptowany przez właściciela 2026-12-22. Etap 1 gotowy, w budowie etap 2.
+Data: 2026-12-22. Gałąź: `feat/desk2-custom-workflows`. Stan: zaakceptowany przez właściciela 2026-12-22. Etapy 1 i 2 gotowe, etap 3 przed nami.
 Makieta: https://claude.ai/artifact/88Zi2kzq7nadAx2U7KJhTn (4 ekrany, dane przykładowe).
 
 ## Po co
@@ -147,11 +147,13 @@ Każdy etap da się używać osobno.
 Sprawdzone 22.12.2026 w próbnym Desku na repo z trzema podłożonymi błędami, na prawdziwych sesjach Claude: karta po 45 s, poprawka po 15 s; trzy role, trzy rundy, trzy błędy naprawione w osobnych commitach; pętla „do poprawy”, pytanie i odpowiedź w drugim przebiegu; koniec po rundzie bez nowych spraw, po liczbie rund i o godzinie (6 s po czasie, po dokończonej turze). Nie sprawdzone na żywo: role Codex i Gemini.
 
 **Etap 2: wytrzymuje noc.** Gotowe, gdy:
-- [ ] Przy progu limitu drugie konto kończy zaczętą pracę, a po odnowieniu pierwsze może ją przejąć z powrotem.
-- [ ] Przy wyczerpaniu wszystkich kont workflow śpi i sam rusza po odnowieniu.
-- [ ] Restart Deska w trakcie nie gubi ani nie powtarza kroku.
-- [ ] Zablokowany Desk nie zatrzymuje workflow.
-- [ ] Start o wybranej godzinie działa, jednorazowo i codziennie.
+- [x] Przy progu limitu drugie konto kończy zaczętą pracę, a po odnowieniu pierwsze może ją przejąć z powrotem.
+- [x] Przy wyczerpaniu wszystkich kont workflow śpi i sam rusza po odnowieniu.
+- [x] Restart Deska w trakcie nie gubi ani nie powtarza kroku.
+- [x] Zablokowany Desk nie zatrzymuje workflow.
+- [x] Start o wybranej godzinie działa, jednorazowo i codziennie.
+
+Sprawdzone 22.12.2026 w próbnym Desku na prawdziwych sesjach: start o ustawionej minucie przy zablokowanym Desku; Codex z wyczerpanym limitem oddał sprawę Claude po 44 s, a ten znalazł trzy podłożone błędy i naprawił je w osobnych commitach; Desk ubity w środku tury wrócił do tej samej sprawy, a sesja odcięta od jego narzędzi oddała wynik tekstem; Claude przerwany w połowie pracy napisał opis dla następcy; bez wolnego konta workflow zasnął z podaną godziną i sam ruszył na pierwszym koncie. W próbie progi były obniżone, a powrót limitu udawany. Blokada była włączona bez zasłaniania ekranu, żeby nie zająć komputera właściciela. Nie sprawdzone na żywo, tylko testami: start codzienny, praca Gemini po przejęciu (próbny folder nie miał jego zaufania), restart Maca, usypianie. Prawdziwa noc jeszcze przed nami.
 
 **Etap 3: duże workflow i poranek.** Gotowe, gdy:
 - [ ] Lider rozdaje zadania w trakcie, a limit sesji naraz jest zachowany.

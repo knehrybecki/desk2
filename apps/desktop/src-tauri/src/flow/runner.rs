@@ -499,7 +499,7 @@ impl Flows {
             }
             Effect::Say { slug, text } => (self.host.heard(slug, text) == Some(true)).then_some(None),
             // Escape in a session at rest means something else.
-            Effect::Interrupt { slug } => (state(slug) != Some(TurnState::Working)).then_some(None),
+            Effect::Interrupt { slug } => matches!(state(slug), None | Some(TurnState::Idle | TurnState::Starting | TurnState::Gone)).then_some(None),
             _ => None,
         }
     }
@@ -1155,6 +1155,47 @@ mod tests {
             d.ticks(4);
             let run = d.run(&id);
             assert_eq!((run.state, run.reason.as_str(), d.host.count("open")), (RunState::Done, "Minęła godzina końca.", 1), "{boot}");
+            assert_eq!(d.host.count("notify"), 1, "only that it has ended, {boot}");
+        }
+    }
+
+    /// What waited in the queue when Desk went down is too late as well.
+    #[test]
+    fn nothing_queued_starts_after_the_end_hour() {
+        for opened in [false, true] {
+            let mut v = sample();
+            v["end"] = json!({ "hours": 2 });
+            let mut d = Desk::new();
+            let hash = d.draft(&v);
+            let id = d.flows.start(&d.project, "nocne-bledy", &hash).unwrap();
+            if opened {
+                d.flows.do_queued();
+                d.flows.look();
+            }
+            assert_eq!(d.run(&id).pending.len(), 1);
+            *d.host.now.lock().unwrap() += 3 * 3_600_000;
+            d.restart();
+            d.ticks(4);
+            assert_eq!(d.run(&id).state, RunState::Done, "opened: {opened}");
+            assert_eq!((d.host.count("open"), d.host.sent.lock().unwrap().len()), (usize::from(opened), 0));
+        }
+    }
+
+    /// Claude at its limit goes on by itself later: the Escape must not get lost.
+    #[test]
+    fn an_interrupt_cut_off_by_a_restart_is_done_again_unless_the_session_rests() {
+        for (state, times) in [(TurnState::Limit, 1), (TurnState::Woke, 1), (TurnState::Working, 1), (TurnState::Idle, 0), (TurnState::Gone, 0)] {
+            let (mut d, _) = Desk::started(&sample());
+            {
+                let mut slots = lock(&d.flows.slots);
+                slots[0].run.pending.push_back(Effect::Interrupt { slug: "szuka-1".into() });
+                slots[0].run.doing = true;
+                slots[0].keep(&d.flows.store);
+            }
+            d.host.turn("szuka-1", state);
+            d.restart();
+            d.flows.do_queued();
+            assert_eq!(d.host.count("interrupt"), times, "{state:?}");
         }
     }
 

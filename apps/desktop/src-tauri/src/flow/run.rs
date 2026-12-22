@@ -484,6 +484,8 @@ pub struct Run {
     /// The start of the computer it was last seen in.
     #[serde(default)]
     pub boot: String,
+    #[serde(default)]
+    left: BTreeMap<String, seats::Left>,
 }
 
 pub enum Event {
@@ -604,6 +606,7 @@ impl Run {
             doing: false,
             cut: BTreeSet::new(),
             boot: String::new(),
+            left: BTreeMap::new(),
         }
     }
 
@@ -627,7 +630,7 @@ impl Run {
 
     /// Every session of the run, also the ones whose account rests.
     pub fn slugs(&self) -> Vec<String> {
-        self.roles.values().flat_map(RoleRun::sessions).cloned().collect()
+        self.roles.values().flat_map(RoleRun::sessions).chain(self.left.keys()).cloned().collect()
     }
 
     /// Desk was closed in the middle of the run, and its file does not say enough to go on.
@@ -666,10 +669,36 @@ impl Run {
                 Handing::Collecting => Handing::Collecting,
             });
         }
+        self.end_hour(now);
         if !same {
+            self.left.clear();
             self.lost_sessions(now);
         }
         self.doing &= same;
+        if self.closing.is_some() {
+            self.drop_late();
+        }
+    }
+
+    /// The hour passed while Desk was closed: what waited in the queue starts no more.
+    fn drop_late(&mut self) {
+        let now_pasted = self.pending.front().filter(|_| self.doing).cloned();
+        for e in &self.pending {
+            let Effect::Send { role, .. } = e else { continue };
+            let Some(r) = self.roles.get_mut(role).filter(|r| r.phase == Phase::Sending) else { continue };
+            if now_pasted.as_ref() == Some(e) || r.watch.reminders > 0 || r.handing.is_some() {
+                // It has work from before, or perhaps this prompt: its turn may still end.
+                (r.phase, r.handing) = (Phase::Working, None);
+            } else {
+                let job = r.leave(r.since_ms);
+                if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
+                    j.state = JobState::Queued;
+                }
+            }
+        }
+        let late = |e: &Effect| matches!(e, Effect::Open { .. } | Effect::Send { .. });
+        self.doing &= !self.pending.front().is_some_and(late);
+        self.pending.retain(|e| !late(e));
     }
 
     /// The computer was started again: every case waits for a new session, and all of
@@ -857,6 +886,7 @@ impl Run {
             }
             self.stop_woken(&id, now, fx);
         }
+        self.stop_left(turns, now, fx);
         // A session still to be opened has no turn to look at.
         let again: Vec<String> = self
             .roles
@@ -934,12 +964,16 @@ impl Run {
                     }
                 } else if let Some(report) = r.report.take() {
                     self.finish(id, report, now, fx);
-                } else if held {
+                } else if held && self.closing.is_none() {
                     r.watch.idle_since = None;
                 } else {
                     let (since, busy) = (*r.watch.idle_since.get_or_insert(now), r.watch.busy);
                     if now - since < if busy { ENDED_MS } else { STARTED_MS } {
                         return;
+                    }
+                    if self.closing.is_some() {
+                        // Past the hour nobody reminds it: its changes are set aside.
+                        return self.take_back(id);
                     }
                     if busy && self.relief(id, now) {
                         self.ask_handoff(id, now, fx);
@@ -1311,6 +1345,10 @@ impl Run {
             let text = tr!(format!("Sesji „{role}” nie ma już w tym workflow. Co zrobić z tą sprawą?"), format!("The session \"{role}\" is no longer in this workflow. What should happen to this case?"));
             self.ask_owner(job, &back, None, text, vec![], now, fx);
         }
+        let gone: Vec<String> = self.roles.iter().filter(|(id, r)| r.job.is_none() && self.def.role(id).is_none()).map(|(id, _)| id.clone()).collect();
+        for id in gone {
+            self.let_go(&id);
+        }
         let def = &self.def;
         self.roles.retain(|id, r| r.job.is_some() || def.role(id).is_some());
     }
@@ -1637,11 +1675,7 @@ impl Run {
     // ── Order, rounds and the end ───────────────────────────────────────────
 
     fn advance(&mut self, now: i64, fx: &mut Vec<Effect>) {
-        if self.closing.is_none() && self.end_at_ms.is_some_and(|t| now >= t) {
-            let reason = tr!("Minęła godzina końca.", "The end time has passed.").to_string();
-            self.note(now, reason.clone());
-            self.closing = Some((reason, now));
-        }
+        self.end_hour(now);
         if let Some((reason, since)) = self.closing.clone() {
             return self.wind_down(reason, since, now, fx);
         }
@@ -1658,6 +1692,14 @@ impl Run {
             }
         }
         self.assign(now, fx);
+    }
+
+    fn end_hour(&mut self, now: i64) {
+        if self.closing.is_none() && self.end_at_ms.is_some_and(|t| now >= t) {
+            let reason = tr!("Minęła godzina końca.", "The end time has passed.").to_string();
+            self.note(now, reason.clone());
+            self.closing = Some((reason, now));
+        }
     }
 
     /// Past the hour: open turns finish, nothing new starts.
@@ -1851,12 +1893,14 @@ impl Run {
             return;
         }
         if r.renew {
+            self.let_go(&role);
+            let Some(r) = self.roles.get_mut(&role) else { return };
             r.forget_session();
             r.renew = false;
             r.copy = new_copy.unwrap_or_else(|| r.copy.clone());
             (r.seat, r.parked) = (0, BTreeMap::new());
         }
-        let copy = r.copy.clone();
+        let Some(copy) = self.roles.get(&role).map(|r| r.copy.clone()) else { return };
         let taken = self.roles.values().any(|o| o.job.is_some() && o.copy == copy);
         if taken || self.held(id) {
             return;
