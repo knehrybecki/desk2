@@ -1,4 +1,6 @@
-import type { ChatEvent, ClaudeQuotaStatus, PersistentStatus } from "@desk2/protocol";
+import type { ChatEvent, ClaudeQuotaStatus, FileChange, PersistentStatus, PlanStep } from "@desk2/protocol";
+import { BROWSER_TOOL, browserStep, isBrowserRule } from "./browserSteps";
+import { plainCommand } from "./shellCommand";
 
 /** Pure model of a chat thread: user messages and agent turns folded from the `chat://event` stream. */
 
@@ -6,15 +8,24 @@ export type ToolStatus = "running" | "ok" | "error";
 export type PermissionState = "pending" | "allowed" | "denied" | "cancelled";
 
 export interface TextBlock { kind: "text"; text: string }
-export interface ThinkingBlock { kind: "thinking"; text: string }
+/** Most agents tell only when they think, not what. `marked`: the next text is another thought. */
+export interface ThinkingBlock { kind: "thinking"; text: string; from?: number; to?: number; marked?: boolean }
 export interface ToolBlock {
   kind: "tool"; id: string; name: string; input: string; status: ToolStatus; output?: string;
   filePaths?: string[]; recordedAt?: number;
+  /** What it is changing; once it is done, what it did change. */
+  changes?: FileChange[];
+  /** Since when it runs, and how long it ran. */
+  at?: number; ms?: number;
 }
 export interface SubagentBlock { kind: "subagent"; id: string; agent: string; status: "running" | "done"; children: Block[] }
 export interface PermissionDetails { id: string; tool: string; summary: string; cwd?: string; alwaysRule?: string }
 export interface PermissionBlock extends PermissionDetails { kind: "permission"; state: PermissionState }
-export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock;
+/** From here on the agent knows only a summary of the conversation so far. Tokens of the context before and after. */
+export interface CompactionBlock { kind: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
+/** The steps the agent works by. `id`: the number Claude gives a step. */
+export interface PlanBlock { kind: "plan"; steps: (PlanStep & { id?: string })[] }
+export type Block = TextBlock | ThinkingBlock | ToolBlock | SubagentBlock | PermissionBlock | CompactionBlock | PlanBlock;
 
 export interface UserTurn { id: string; role: "user"; text: string; attachments: string[]; at: number }
 export interface AgentTurn {
@@ -26,6 +37,8 @@ export interface AgentTurn {
   interrupted: boolean;
   at: number;
   endedAt: number | null;
+  /** When its last event came. */
+  seen?: number;
   error: string | null;
   /** Snapshot of the agent & model that actually produced this turn (never changes when user switches models later). */
   agent?: string;
@@ -61,52 +74,48 @@ export const emptyChat = (): ChatState => ({ turns: [], models: [], currentModel
 export type ChatAction =
   | { type: "user_send"; id: string; text: string; attachments: string[]; at: number }
   | { type: "event"; event: ChatEvent; at: number }
-  | { type: "permission_answered"; id: string; allow: boolean }
+  | { type: "permission_answered"; id: string; allow: boolean; at: number }
+  /** The process of the agent was closed. */
+  | { type: "closed" }
   | { type: "failed"; message: string; at: number };
 
 let seq = 0;
-const nextId = (p: string) => `${p}${++seq}`;
+/** Conversations outlive the page, so a turn from now must not get the id of a kept one. */
+const run = Date.now().toString(36);
+const nextId = (p: string) => `${p}${run}-${++seq}`;
 
-/** The blocks list that new content goes to: the innermost running sub-agent, else the turn itself. */
-function target(blocks: Block[]): Block[] {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.kind === "subagent" && b.status === "running") return target(b.children);
-  }
-  return blocks;
+/** A new list only when something in it changed: what did not change is not drawn again. */
+function mapBlocks(blocks: Block[], fn: (b: Block) => Block): Block[] {
+  const out = blocks.map(fn);
+  return out.some((b, i) => b !== blocks[i]) ? out : blocks;
 }
 
-/** Applies `fn` to the innermost running sub-agent chain, copying only what changed. */
-function mapTarget(blocks: Block[], fn: (list: Block[]) => Block[]): Block[] {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.kind === "subagent" && b.status === "running") {
-      const next = blocks.slice();
-      next[i] = { ...b, children: mapTarget(b.children, fn) };
-      return next;
-    }
-  }
-  return fn(blocks);
-}
-
-function appendText(list: Block[], kind: "text" | "thinking", text: string): Block[] {
-  const last = list[list.length - 1];
-  if (last && last.kind === kind) return [...list.slice(0, -1), { kind, text: last.text + text }];
-  return [...list, { kind, text }];
-}
-
-/** Maps over every block, descending into sub-agents; copies only the path to a changed block. */
-function mapDeep(blocks: Block[], fn: (b: Block) => Block): Block[] {
-  let changed = false;
-  const out = blocks.map((b) => {
-    let n = b.kind === "subagent" ? { ...b, children: mapDeep(b.children, fn) } : b;
-    if (b.kind === "subagent" && n.kind === "subagent" && n.children.every((c, i) => c === b.children[i])) n = b;
-    n = fn(n);
-    if (n !== b) changed = true;
-    return n;
+/** Applies `fn` to the list that holds the wanted block: the answer's own or a sub-agent's. */
+function inList(blocks: Block[], wanted: (b: Block) => boolean, fn: (list: Block[]) => Block[]): Block[] {
+  if (blocks.some(wanted)) return fn(blocks);
+  return mapBlocks(blocks, (b) => {
+    if (b.kind !== "subagent") return b;
+    const children = inList(b.children, wanted, fn);
+    return children === b.children ? b : { ...b, children };
   });
-  return changed ? out : blocks;
 }
+
+function appendText(list: Block[], text: string): Block[] {
+  const last = list[list.length - 1];
+  return last?.kind === "text" ? [...list.slice(0, -1), { kind: "text", text: last.text + text }] : [...list, { kind: "text", text }];
+}
+
+/** Thinking began when the agent was last heard of. An empty text only marks a beginning or an end. */
+function think(t: AgentTurn, text: string, at: number): Block[] {
+  const last = t.blocks[t.blocks.length - 1];
+  const known = last?.kind === "thinking" ? last : null;
+  const gap = known?.marked && known.text && text ? "\n\n" : "";
+  const block: ThinkingBlock = { kind: "thinking", text: (known?.text ?? "") + gap + text, from: known ? known.from : t.seen ?? t.at, to: at, marked: !text };
+  return [...(known ? t.blocks.slice(0, -1) : t.blocks), block];
+}
+
+/** What still runs waited for something that is over now, a question or the step before it: its time begins here. */
+const restarted = (b: Block, at: number): Block => (b.kind === "tool" && b.status === "running" ? { ...b, at } : b);
 
 function lastAgent(state: ChatState): [number, AgentTurn] | null {
   const i = state.turns.length - 1;
@@ -122,13 +131,83 @@ function withAgent(state: ChatState, fn: (t: AgentTurn) => AgentTurn): ChatState
   return { ...state, turns };
 }
 
-/** Finishes everything still running in a turn (tools without a result, open sub-agents). */
-function settle(blocks: Block[]): Block[] {
-  return mapDeep(blocks, (b) => {
+/** Finishes everything still running (tools without a result, open sub-agents), but not the cards that go on. */
+function settle(blocks: Block[], goesOn: (card: SubagentBlock) => boolean = () => false): Block[] {
+  return mapBlocks(blocks, (b) => {
     if (b.kind === "tool" && b.status === "running") return { ...b, status: "error" };
-    if (b.kind === "subagent" && b.status === "running") return { ...b, status: "done" };
-    return b;
+    if (b.kind === "compaction" && b.state === "running") return { ...b, state: "failed" };
+    if (b.kind !== "subagent" || goesOn(b)) return b;
+    const children = settle(b.children);
+    return b.status === "done" && children === b.children ? b : { ...b, status: "done", children };
   });
+}
+
+/** The answer is over. Claude's agents in the background work on: their calls were answered at once. */
+function settleAnswer(blocks: Block[]): Block[] {
+  const sent = new Set(blocks.flatMap((b) => (b.kind === "tool" && b.status === "ok" && /^(?:Agent|Task)$/.test(b.name) ? [b.id] : [])));
+  return settle(blocks, (card) => card.status === "running" && sent.has(card.id));
+}
+
+/** Nothing goes on any more: the agent is closed, or this conversation is from before. */
+export function ended(state: ChatState): ChatState {
+  const turns = state.turns.map((t) => {
+    const blocks = t.role === "agent" ? settle(t.blocks) : null;
+    return t.role === "agent" && blocks !== t.blocks ? { ...t, blocks: blocks! } : t;
+  });
+  return turns.some((t, i) => t !== state.turns[i]) ? { ...state, turns } : state;
+}
+
+/** Adds to the answer that is being written; opens it when there is none yet. */
+const answer = (state: ChatState, at: number, fn: (t: AgentTurn) => Block[]): ChatState =>
+  withAgent(ensureTurn(state, at), (t) => ({ ...t, blocks: fn(t), seen: at }));
+
+/** Changes the list that holds a block, in the newest answer that has it: an agent in the background outlives the answer that started it. */
+function change(state: ChatState, at: number, wanted: (b: Block) => boolean, fn: (list: Block[]) => Block[]): ChatState {
+  const end = state.turns.length - 1;
+  for (let i = end; i >= 0; i--) {
+    const t = state.turns[i];
+    if (t.role !== "agent") continue;
+    // Codex numbers its steps from the start in every answer: in an older one only what still runs is meant.
+    const blocks = inList(t.blocks, i === end ? wanted : (b) => wanted(b) && "status" in b && b.status === "running", fn);
+    if (blocks === t.blocks) continue;
+    const turns = state.turns.slice();
+    turns[i] = { ...t, blocks, seen: at };
+    return { ...state, turns };
+  }
+  return state;
+}
+
+function inCard(state: ChatState, at: number, id: string, fn: (card: SubagentBlock) => SubagentBlock): ChatState {
+  const own = (b: Block): b is SubagentBlock => b.kind === "subagent" && b.id === id;
+  return change(state, at, own, (list) => list.map((b) => (own(b) ? fn(b) : b)));
+}
+
+/** Claude keeps its plan with tools: each call is one change of it. Null: this one changed nothing. */
+function planned(steps: PlanBlock["steps"], call: ToolBlock): PlanBlock["steps"] | null {
+  const i = parseInput(call.input);
+  const status = (s: unknown): PlanStep["status"] => (s === "completed" ? "done" : s === "in_progress" ? "running" : "pending");
+  if (call.name === "TodoWrite") {
+    return Array.isArray(i.todos) ? i.todos.map((todo: Record<string, unknown> | null) => ({ text: str(todo?.content), status: status(todo?.status) })) : null;
+  }
+  if (call.name === "TaskCreate") {
+    const id = /^Task #(\S+) created/.exec(call.output ?? "")?.[1];
+    return id ? [...steps, { id, text: str(i.subject), status: "pending" }] : null;
+  }
+  const id = String(i.taskId ?? "");
+  if (call.name !== "TaskUpdate" || !steps.some((s) => s.id === id)) return null;
+  if (i.status === "deleted") return steps.filter((s) => s.id !== id);
+  return steps.map((s) => (s.id === id ? { ...s, text: str(i.subject) || s.text, status: i.status === undefined ? s.status : status(i.status) } : s));
+}
+
+/** One plan in an answer, where it first appeared. A new answer goes on with the steps that an earlier one left. */
+function withPlan(state: ChatState, at: number, next: (steps: PlanBlock["steps"]) => PlanBlock["steps"] | null): ChatState {
+  const isPlan = (b: Block): b is PlanBlock => b.kind === "plan";
+  const own = lastAgent(state)?.[1].blocks.find(isPlan);
+  const earlier = () => state.turns.flatMap((t) => (t.role === "agent" ? t.blocks.filter(isPlan) : [])).at(-1)?.steps ?? [];
+  const steps = next(own?.steps ?? earlier().filter((s) => s.id && s.status !== "done"));
+  if (!steps) return state;
+  const plan: PlanBlock = { kind: "plan", steps };
+  return withAgent(state, (t) => ({ ...t, seen: at, blocks: own ? t.blocks.map((b) => (b === own ? plan : b)) : [...t.blocks, plan] }));
 }
 
 function ensureTurn(state: ChatState, at: number): ChatState {
@@ -159,52 +238,70 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
     case "reset":
       return { ...emptyChat(), persistent: state.persistent };
     case "text_delta":
-    case "thinking_delta": {
-      const kind = ev.type === "text_delta" ? "text" : "thinking";
-      return withAgent(ensureTurn(state, at), (t) => ({ ...t, blocks: mapTarget(t.blocks, (l) => appendText(l, kind, ev.text)) }));
+      return answer(state, at, (t) => appendText(t.blocks, ev.text));
+    case "thinking_delta":
+      return answer(state, at, (t) => think(t, ev.text, at));
+    case "tool_call": {
+      const step: ToolBlock = {
+        kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running", at,
+        ...(ev.filePaths && { filePaths: ev.filePaths }),
+        ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
+        ...(ev.changes && { changes: ev.changes }),
+      };
+      const { parent } = ev;
+      const next = parent === undefined ? state : inCard(state, at, parent, (card) => ({ ...card, children: [...card.children, step] }));
+      // Nobody told about its agent: it is a step of the answer, when one is being written.
+      return next !== state || (parent !== undefined && !state.busy) ? next : answer(state, at, (t) => [...t.blocks, step]);
     }
-    case "tool_call":
-      return withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, {
-          kind: "tool", id: ev.id, name: ev.name, input: ev.input, status: "running",
-          ...(ev.filePaths && { filePaths: ev.filePaths }),
-          ...(ev.recordedAt !== undefined && { recordedAt: ev.recordedAt }),
-        }]),
-      }));
-    case "tool_result":
-      return withAgent(state, (t) => ({
-        ...t,
-        blocks: mapDeep(t.blocks, (b) => (b.kind === "tool" && b.id === ev.id ? {
-          ...b, status: ev.ok ? "ok" : "error", output: ev.output,
-          ...(ev.filePaths && { filePaths: ev.filePaths }),
-        } : b)),
-      }));
-    case "subagent_start":
-      return withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] }]),
-      }));
+    case "tool_result": {
+      const own = (b: Block): b is ToolBlock => b.kind === "tool" && b.id === ev.id;
+      const next = change(state, at, own, (list) => list.map((b): Block => (own(b) ? {
+        ...b, status: ev.ok ? "ok" : "error", output: ev.output,
+        ...(ev.filePaths && { filePaths: ev.filePaths }),
+        changes: ev.ok ? ev.changes ?? b.changes : undefined,
+        ms: ev.ms ?? (b.at === undefined ? undefined : Math.max(0, at - b.at)),
+      } : restarted(b, at))));
+      const call = lastAgent(next)?.[1].blocks.find(own);
+      return ev.ok && call ? withPlan(next, at, (steps) => planned(steps, call)) : next;
+    }
+    case "plan":
+      return withPlan(ensureTurn(state, at), at, () => ev.steps);
+    case "subagent_text":
+      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, children: [...card.children, { kind: "text", text: ev.text }] }));
+    case "subagent_start": {
+      const card: SubagentBlock = { kind: "subagent", id: ev.parentToolId, agent: ev.agent, status: "running", children: [] };
+      const call = (b: Block) => b.kind === "tool" && b.id === card.id;
+      const next = change(state, at, call, (list) => list.flatMap((b) => (call(b) ? [b, card] : [b])));
+      return next === state ? answer(state, at, (t) => [...t.blocks, card]) : next;
+    }
     case "subagent_end":
-      return withAgent(state, (t) => ({
-        ...t,
-        blocks: mapDeep(t.blocks, (b) => (b.kind === "subagent" && b.id === ev.parentToolId ? { ...b, status: "done", children: settle(b.children) } : b)),
-      }));
+      return inCard(state, at, ev.parentToolId, (card) => ({ ...card, status: "done", children: settle(card.children) }));
     case "permission_request": {
-      const next = withAgent(ensureTurn(state, at), (t) => ({
-        ...t,
-        blocks: mapTarget(t.blocks, (l) => [...l, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]),
-      }));
+      const next = answer(state, at, (t) => [...t.blocks, { kind: "permission", id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, state: "pending", alwaysRule: ev.alwaysRule }]);
       return { ...next, pending: next.pending ?? { id: ev.id, tool: ev.tool, summary: ev.summary, cwd: ev.cwd, alwaysRule: ev.alwaysRule } };
     }
     case "permission_cancelled":
-      return resolvePermission(state, ev.id, "cancelled");
+      return resolvePermission(state, ev.id, "cancelled", at);
     case "usage": {
-      const usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, contextUsed: ev.contextUsed, contextLimit: ev.contextLimit, costUsd: ev.costUsd };
+      const last = state.usage;
+      const known = { contextUsed: ev.contextUsed, contextLimit: ev.contextLimit ?? last?.contextLimit ?? null };
+      // "/compact" itself uses nothing: only the context is new.
+      if (last && !ev.inputTokens && !ev.outputTokens) return { ...state, usage: { ...last, ...known, costUsd: ev.costUsd ?? last.costUsd } };
+      const usage = { inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, ...known, costUsd: ev.costUsd };
       return withAgent({ ...state, usage }, (t) => ({ ...t, usage }));
     }
+    case "compaction": {
+      const { state: now, before, after } = ev;
+      const block: CompactionBlock = { kind: "compaction", state: now, ...(before !== undefined && { before }), ...(after !== undefined && { after }) };
+      const usage = after === undefined ? state.usage : { ...(state.usage ?? { inputTokens: 0, outputTokens: 0, contextLimit: null }), contextUsed: after };
+      // It can also come between two answers: that starts no new one.
+      return withAgent({ ...(state.busy ? ensureTurn(state, at) : state), usage }, (t) => {
+        const open = t.blocks.findIndex((b) => b.kind === "compaction" && b.state === "running");
+        return { ...t, blocks: open < 0 ? [...t.blocks, block] : t.blocks.map((b, i) => (i === open ? block : b)) };
+      });
+    }
     case "turn_end": {
-      const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settle(t.blocks) }));
+      const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settleAnswer(t.blocks) }));
       return { ...next, busy: false, pending: null, sessionId: ev.sessionId ?? state.sessionId };
     }
     case "claude_quota":
@@ -233,39 +330,61 @@ export function chatReducer(state: ChatState, a: ChatAction): ChatState {
     case "event":
       return reduceEvent(state, a.event, a.at);
     case "permission_answered":
-      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied");
+      return resolvePermission(state, a.id, a.allow ? "allowed" : "denied", a.at);
+    case "closed":
+      return ended(state);
     case "failed": {
-      const next = withAgent(state, (t) => (t.running ? { ...t, running: false, endedAt: a.at, error: a.message, blocks: settle(t.blocks) } : t));
+      const next = withAgent(ended(state), (t) => (t.running ? { ...t, running: false, endedAt: a.at, error: a.message } : t));
       return { ...next, busy: false, pending: null, error: a.message };
     }
   }
 }
 
-function resolvePermission(state: ChatState, id: string, result: PermissionState): ChatState {
+function resolvePermission(state: ChatState, id: string, result: PermissionState, at: number): ChatState {
   const next = withAgent(state, (t) => ({
     ...t,
-    blocks: mapDeep(t.blocks, (b) => b.kind === "permission" && b.id === id && b.state === "pending" ? { ...b, state: result } : b),
+    seen: at,
+    blocks: mapBlocks(t.blocks, (b) => {
+      if (b.kind === "permission" && b.id === id && b.state === "pending") return { ...b, state: result };
+      if (b.kind !== "subagent") return restarted(b, at);
+      const children = mapBlocks(b.children, (c) => restarted(c, at));
+      return children === b.children ? b : { ...b, children };
+    }),
   }));
   return { ...next, pending: state.pending?.id === id ? nextPending(next) : state.pending };
 }
 
 /** The next unanswered permission request in the last turn. */
 function nextPending(state: ChatState): ChatState["pending"] {
-  const hit = lastAgent(state);
-  if (!hit) return null;
-  let found: ChatState["pending"] = null;
-  mapDeep(hit[1].blocks, (b) => {
-    if (!found && b.kind === "permission" && b.state === "pending") found = { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule };
-    return b;
-  });
-  return found;
+  const b = lastAgent(state)?.[1].blocks.find((block): block is PermissionBlock => block.kind === "permission" && block.state === "pending");
+  return b ? { id: b.id, tool: b.tool, summary: b.summary, cwd: b.cwd, alwaysRule: b.alwaysRule } : null;
 }
 
 // ---- derived view data ------------------------------------------------------------------------
 
-export type ToolKind = "read" | "edit" | "skill" | "mcp" | "shell" | "task" | "other";
+export type ToolKind = "read" | "search" | "list" | "web" | "browser" | "skill" | "mcp" | "shell" | "edit" | "task" | "plan" | "other";
 
-export interface ToolInfo { kind: ToolKind; label: string; target: string }
+export interface ToolInfo {
+  kind: ToolKind; label: string; target: string;
+  /** The file or folder, as the agent named it. */
+  path?: string;
+  /** The words for this step when the kind says too little ("Kliknął"). */
+  verb?: string;
+}
+
+/** The names that Claude, Codex, Antigravity and the ACP agents have for the same tools. */
+const TOOL_KINDS: [ToolKind, RegExp][] = [
+  ["read", /^(?:Read|read_file|NotebookRead|view_image)$/i],
+  ["search", /^(?:Grep|Glob)$/i],
+  ["list", /^LS$/i],
+  ["web", /^(?:WebFetch|WebSearch|web_search|search_web)$/i],
+  ["edit", /^(?:Edit|Write|edit_file|write_file|replace|MultiEdit|NotebookEdit|apply_patch|file_change|fileChange)$/i],
+  ["skill", /^Skill$/i],
+  ["mcp", /^mcp__/],
+  ["shell", /^(?:Bash|shell|command_execution|commandExecution|exec_command|run_shell_command|run_command|exec)$/i],
+  ["task", /^(?:Task|Agent|spawn_agent|invoke_subagent)$/i],
+  ["plan", /^(?:TodoWrite|Task(?:Create|Update|List|Get))$/],
+];
 
 function parseInput(input: string): Record<string, unknown> {
   try {
@@ -279,20 +398,44 @@ function parseInput(input: string): Record<string, unknown> {
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
-/** Classifies a tool call for the "Przeczytał / Zmienił" rows. */
-export function describeTool(name: string, input: string): ToolInfo {
+/** Every file that the input of an editing tool names. */
+export function editedPaths(input: string): string[] {
   const i = parseInput(input);
-  const file = str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
-  if (/^(Read|read_file|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) return { kind: "read", label: name, target: file ? baseName(file) : str(i.pattern) || str(i.url) || str(i.query) };
-  if (/^(Edit|Write|edit_file|write_file|replace|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) return { kind: "edit", label: name, target: file ? baseName(file) : str(i.file) || baseName(patchText(input).match(/^\*\*\* (?:Add|Delete|Update) File: (.+)$/m)?.[1] ?? "") };
-  if (/^Skill$/i.test(name)) return { kind: "skill", label: name, target: str(i.skill) || str(i.command) };
-  if (/^mcp__/.test(name)) {
-    const [, server = "", tool = ""] = name.split("__");
-    return { kind: "mcp", label: name, target: `${server} · ${tool}` };
+  const list = Array.isArray(i) ? i : Array.isArray(i.changes) ? i.changes : [];
+  const named = [i.file_path, i.path, i.Path, i.notebook_path, i.file, ...list.map((change) => (change as { path?: unknown } | null)?.path)];
+  const patch = str(i.patch) || str(i.input) || input;
+  const paths = [...named.map(str), ...[...patch.matchAll(/^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm)].map((m) => m[1])];
+  return [...new Set(paths.filter(Boolean))];
+}
+
+/** What a tool call is about, for the parts of an answer. */
+export function describeTool(name: string, input: string, tr?: (text: string) => string): ToolInfo {
+  if (name === BROWSER_TOOL) {
+    const { verb, target } = browserStep(input, tr);
+    return { kind: "browser", label: name, verb, target };
   }
-  if (/^(Bash|shell|command_execution|exec_command|run_shell_command|run_command|exec)$/i.test(name)) return { kind: "shell", label: name, target: str(i.command) || str(i.cmd) || str(i.CommandLine) };
-  if (/^(Task|Agent|spawn_agent)$/i.test(name)) return { kind: "task", label: name, target: str(i.description) || str(i.subagent_type) };
-  return { kind: "other", label: name, target: file || "" };
+  const kind = TOOL_KINDS.find(([, names]) => names.test(name))?.[0] ?? "other";
+  const i = parseInput(input);
+  const path = kind === "edit" ? editedPaths(input)[0] : str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
+  const file = path ? baseName(path) : "";
+  const first = (...values: unknown[]) => values.map(str).find(Boolean) ?? "";
+  const [, server = "", tool = ""] = name.split("__");
+  const target = {
+    read: () => file || first(i.title),
+    search: () => first(i.pattern, i.query) || file || first(i.title),
+    list: () => path || first(i.title),
+    web: () => first(i.query, i.url, i.title),
+    browser: () => "",
+    skill: () => first(i.skill, i.command),
+    mcp: () => `${server} · ${tool}`,
+    // Codex sends the command itself.
+    shell: () => plainCommand(first(i.command, i.cmd, i.CommandLine, i.title) || (/^\s*\{/.test(input) ? "" : input)),
+    edit: () => file,
+    task: () => first(i.description, i.subagent_type, i.Role, i.TypeName) || first(i.prompt, i.Prompt).trim().split("\n")[0].slice(0, 120),
+    plan: () => "",
+    other: () => file || first(i.title),
+  }[kind]();
+  return { kind, label: name, target, ...(path && { path }) };
 }
 
 export interface SubagentCard {
@@ -325,7 +468,8 @@ export function subagentCards(blocks: Block[]): SubagentCard[] {
         task: info?.target ?? "",
         status: b.status === "running" ? "running" : call?.status === "error" ? "failed" : "done",
         step,
-        result: b.status === "running" ? "" : call?.output ?? "",
+        // An agent in the background gives its call no answer: its last words are the result.
+        result: b.status === "running" ? "" : call?.output || (b.children.filter((c): c is TextBlock => c.kind === "text").at(-1)?.text ?? ""),
       });
       walk(b.children);
     }
@@ -337,57 +481,124 @@ export function subagentCards(blocks: Block[]): SubagentCard[] {
 /** The shell command of the last turn that failed and was not followed by one that worked. */
 export function lastFailedCommand(state: ChatState): { id: string; command: string; output: string } | null {
   const turn = state.turns[state.turns.length - 1];
-  if (!turn || turn.role !== "agent" || turn.interrupted) return null;
-  const shells: ToolBlock[] = [];
-  const walk = (list: Block[]) => {
-    for (const b of list) {
-      if (b.kind === "tool" && describeTool(b.name, b.input).kind === "shell" && b.status !== "running") shells.push(b);
-      if (b.kind === "subagent") walk(b.children);
-    }
-  };
-  walk(turn.blocks);
-  const last = shells[shells.length - 1];
-  if (!last || last.status !== "error") return null;
-  return { id: last.id, command: describeTool(last.name, last.input).target || last.name, output: last.output ?? "" };
+  // An agent that still works tries something else, and one that wrote an answer after the failure has told about it.
+  if (!turn || turn.role !== "agent" || turn.interrupted || turn.running) return null;
+  const lastOf = (list: Block[], from: ToolBlock | null): ToolBlock | null =>
+    list.reduce<ToolBlock | null>((at, b) => {
+      if (b.kind === "subagent") return lastOf(b.children, at);
+      if (b.kind === "text") return b.text.trim() ? null : at;
+      return b.kind === "tool" && describeTool(b.name, b.input).kind === "shell" ? b : at;
+    }, from);
+  const last = lastOf(turn.blocks, null);
+  if (last?.status !== "error") return null;
+  // Codex numbers its commands from the start in every answer: only the turn tells two of them apart.
+  return { id: `${turn.id}:${last.id}`, command: describeTool(last.name, last.input).target || last.name, output: last.output ?? "" };
+}
+
+/** What Codex's requests carry for the program, not for the person. */
+const CODEX_INNER = new Set([
+  "threadId", "turnId", "itemId", "approvalId", "environmentId", "startedAtMs", "commandActions", "cwd",
+  "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments",
+]);
+
+/** A request of Codex in words; null when something in it is not known here, so that nothing stays untold. */
+function codexRequest(request: Record<string, unknown>, tr: (text: string) => string): string | null {
+  const { command, reason, networkApprovalContext: network, item, kind, ...rest } = request;
+  if (Object.entries(rest).some(([key, value]) => value != null && !CODEX_INNER.has(key)) || (kind != null && kind !== "command")) return null;
+  const step = (item ?? {}) as { command?: unknown; changes?: { path?: unknown; kind?: { type?: unknown; move_path?: unknown } }[] };
+  const files = (step.changes ?? []).map(({ path, kind: change }) => {
+    const what = { add: tr("nowy"), delete: tr("do usunięcia") }[str(change?.type)];
+    return [[str(path), str(change?.move_path)].filter(Boolean).join(" → "), what].filter(Boolean).join(" · ");
+  });
+  const { host, protocol } = (network ?? {}) as { host?: unknown; protocol?: unknown };
+  const about = str(command) || str(step.command) || files.join("\n");
+  if (network ? !str(host) : !about) return null;
+  return [
+    about,
+    network && tr("Dostęp do sieci: {host}").replace("{host}", () => [str(protocol), str(host)].filter(Boolean).join("://")),
+    str(reason) && tr("Powód: {reason}").replace("{reason}", () => str(reason)),
+  ].filter(Boolean).join("\n");
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One argument of a command, in quotes when a space or a sign in it could be read as something else. */
+const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+
+const ACP_REQUEST = new Set(["sessionId", "options", "toolCall", "_meta"]);
+/** The title is in the question itself, the id and the status say nothing about what will happen, the rest is shown. */
+const ACP_INNER = new Set(["toolCallId", "title", "kind", "status", "content", "locations", "rawInput"]);
+const ACP_PATH = new Set(["path", "file_path", "filePath"]);
+/** The text of a change: left out only when it is the one that the step in the chat shows as a diff. */
+const ACP_CHANGE = new Set(["old_string", "new_string", "oldString", "newString", "content"]);
+
+/**
+ * What an ACP agent (Gemini, OpenCode) asks about: its command, the files, and everything else it told about the step.
+ * Null when the request has something that is not known here, so that nothing stays untold. The title says the rest.
+ */
+function acpRequest(request: Record<string, unknown>): string | null {
+  const call = request.toolCall;
+  if (!isObject(call) || !str(call.toolCallId) || !Array.isArray(request.options)) return null;
+  if (Object.entries(request).some(([key, value]) => value != null && !ACP_REQUEST.has(key))) return null;
+  if (Object.entries(call).some(([key, value]) => value != null && !ACP_INNER.has(key))) return null;
+  const { rawInput: raw = {}, content = [], locations = [] } = call;
+  if (!isObject(raw) || !Array.isArray(content) || !Array.isArray(locations)) return null;
+  if (!content.every((part) => isObject(part) && part.type === "diff" && str(part.path)) || !locations.every((part) => isObject(part) && str(part.path))) return null;
+  const { command: told, ...rest } = raw;
+  const command = Array.isArray(told) && told.every((word) => typeof word === "string") ? told.map(shellWord).join(" ") : str(told);
+  const paths = [...new Set([...content, ...locations].map((part) => str(part.path)))];
+  const seen = content.flatMap((part) => [part.oldText, part.newText]);
+  const left = Object.entries(command ? rest : raw).filter(([key, value]) =>
+    value != null && !(ACP_PATH.has(key) && paths.includes(str(value))) && !(ACP_CHANGE.has(key) && seen.includes(value)));
+  // A command and a diff speak for themselves; of other steps only the kind may tell that files get deleted or moved.
+  const plain = call.kind == null || call.kind === "other" || (call.kind === "execute" && command) || (call.kind === "edit" && content.length);
+  return [plain ? "" : `kind: ${str(call.kind) || JSON.stringify(call.kind)}`, command, ...paths, left.length ? JSON.stringify(Object.fromEntries(left)) : ""].filter(Boolean).join("\n");
 }
 
 /** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */
-export function approvalSummary(name: string, input: string): string {
+export function approvalSummary(name: string, input: string, tr: (text: string) => string = (text) => text): string {
   const i = parseInput(input);
+  // The input of an MCP tool comes from the model, which could write it to look like such a request.
+  if (name.startsWith("mcp__")) return input;
+  if (i.toolCall && str(i.sessionId)) return acpRequest(i) ?? input;
+  if (/^(?:commandExecution|fileChange)$/.test(name) && i.itemId !== undefined) return codexRequest(i, tr) ?? input;
   const file = str(i.file_path) || str(i.path) || str(i.notebook_path) || str(i.file);
-  if (/^(Read|read_file|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) {
-    return file || str(i.pattern) || str(i.url) || str(i.query) || input;
+  switch (describeTool(name, input).kind) {
+    case "read": case "search": case "list": case "web":
+      return file || str(i.pattern) || str(i.url) || str(i.query) || input;
+    case "edit":
+      return file || input;
+    case "shell":
+      return str(i.command) || input;
+    default:
+      return input;
   }
-  if (/^(Edit|Write|edit_file|write_file|replace|MultiEdit|NotebookEdit|apply_patch|file_change)$/i.test(name)) {
-    return file || input;
-  }
-  if (/^(Bash|shell|command_execution|exec_command|run_shell_command|run_command|exec)$/i.test(name)) {
-    return str(i.command) || input;
-  }
-  return input;
 }
 
-export interface ToolSummary { read: number; edited: string[]; skills: string[]; mcp: string[]; shell: number; failed: number }
+/** The question of a permission request: a short title and what else the person needs to decide. */
+export function approvalText(tool: string, summary: string, tr: (text: string) => string): { title: string; text: string } {
+  if (tool === BROWSER_TOOL) {
+    const { ask, details } = browserStep(summary, tr);
+    return { title: ask, text: details };
+  }
+  const info = describeTool(tool, summary);
+  const asked = info.kind === "mcp" ? info.target
+    : /^(?:commandExecution|execCommandApproval)$/.test(tool) ? tr("polecenie")
+    : /^(?:fileChange|applyPatchApproval)$/.test(tool) ? tr("zmiany w plikach")
+    : tool;
+  return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => asked), text: approvalSummary(tool, summary, tr) };
+}
 
-/** Counts the tools of a turn (descending into sub-agents) for the chip row. */
-export function summarizeTools(blocks: Block[]): ToolSummary {
-  const s: ToolSummary = { read: 0, edited: [], skills: [], mcp: [], shell: 0, failed: 0 };
-  const walk = (list: Block[]) => {
-    for (const b of list) {
-      if (b.kind === "subagent") walk(b.children);
-      if (b.kind !== "tool") continue;
-      const d = describeTool(b.name, b.input);
-      if (b.status === "error") s.failed++;
-      if (d.kind === "read") s.read++;
-      else if (d.kind === "edit") {
-        if (d.target && !s.edited.includes(d.target)) s.edited.push(d.target);
-      } else if (d.kind === "skill") s.skills.push(d.target);
-      else if (d.kind === "mcp") s.mcp.push(d.target);
-      else if (d.kind === "shell") s.shell++;
-    }
-  };
-  walk(blocks);
-  return s;
+/** The same question in one text, for places without a title. */
+export function approvalLine(tool: string, summary: string, tr: (text: string) => string): string {
+  const { title, text } = approvalText(tool, summary, tr);
+  return [title, text].filter(Boolean).join(tool === BROWSER_TOOL ? "\n" : " ");
+}
+
+/** What "Zawsze" allows, in words where the rule itself says nothing to a person. */
+export function alwaysText(rule: string, tr: (text: string) => string): string {
+  if (isBrowserRule(rule)) return tr("„Zawsze” zezwoli w tej sesji na wszystkie kroki w przeglądarce obok.");
+  return tr("„Zawsze” zezwoli w tej sesji: {rule}").replace("{rule}", () => rule);
 }
 
 /** Context fill in percent: the CLI's own number when it reports one, else input tokens against `fallbackLimit`. */
@@ -404,78 +615,4 @@ export function workedLabel(ms: number): string {
   if (s < 60) return `${s} s`;
   const m = Math.round(s / 60);
   return `${m} min`;
-}
-
-export interface DiffLine { n: number; sign: "+" | "-"; text: string; cls: "add" | "del" }
-export interface EditDiff { path: string; add: number; del: number; lines: DiffLine[] }
-
-const clip = (text: string, max: number) => text.split("\n").slice(0, max);
-
-/** The added and removed lines of an edit tool call (Edit, MultiEdit, Write); null for anything else. */
-export function editDiff(name: string, input: string): EditDiff | null {
-  if (describeTool(name, input).kind !== "edit") return null;
-  const i = parseInput(input);
-  const path = str(i.file_path) || str(i.path) || str(i.Path) || str(i.file) || "";
-  const pairs: [string, string][] = [];
-  if (Array.isArray(i.edits)) for (const e of i.edits as Record<string, unknown>[]) pairs.push([str(e.old_string), str(e.new_string)]);
-  else if (typeof i.old_string === "string" || typeof i.new_string === "string") pairs.push([str(i.old_string), str(i.new_string)]);
-  else if (typeof i.Target === "string" || typeof i.Replacement === "string") pairs.push([str(i.Target), str(i.Replacement)]);
-  else if (typeof i.content === "string" || typeof i.Content === "string") pairs.push(["", str(i.content) || str(i.Content)]);
-  else return null;
-  const lines: DiffLine[] = [];
-  let add = 0;
-  let del = 0;
-  for (const [o, n] of pairs) {
-    if (o) {
-      const l = o.split("\n");
-      del += l.length;
-      clip(o, 8).forEach((text, k) => lines.push({ n: k + 1, sign: "-", text, cls: "del" }));
-    }
-    if (n) {
-      const l = n.split("\n");
-      add += l.length;
-      clip(n, 12).forEach((text, k) => lines.push({ n: k + 1, sign: "+", text, cls: "add" }));
-    }
-  }
-  return add + del ? { path, add, del, lines } : null;
-}
-
-function patchText(input: string): string {
-  const args = parseInput(input);
-  return str(args.patch) || str(args.input) || input;
-}
-
-/** One apply_patch call can touch several files. Keep the order of its hunks. */
-function patchDiffs(input: string): EditDiff[] {
-  const files: EditDiff[] = [];
-  let file: EditDiff | undefined;
-  for (const line of patchText(input).split(/\r?\n/)) {
-    const header = /^\*\*\* (?:Add|Delete|Update) File: (.+)$/.exec(line) ?? /^diff --git a\/.+ b\/(.+)$/.exec(line);
-    if (header) {
-      file = { path: header[1], add: 0, del: 0, lines: [] };
-      files.push(file);
-    } else if (file && (line[0] === "+" || line[0] === "-") && !/^(?:--- a\/|\+\+\+ b\/|[+-]{3} \/dev\/null)/.test(line)) {
-      const cls = line[0] === "+" ? "add" : "del";
-      const n = ++file[cls];
-      if (n <= 12) file.lines.push({ n, sign: line[0], text: line.slice(1), cls });
-    }
-  }
-  return files.filter((f) => f.add + f.del > 0);
-}
-
-/** Every edit diff of a turn, sub-agents included. */
-export function turnDiffs(blocks: Block[]): EditDiff[] {
-  const out: EditDiff[] = [];
-  const walk = (list: Block[]) => {
-    for (const b of list) {
-      if (b.kind === "subagent") walk(b.children);
-      else if (b.kind === "tool" && b.status !== "error") {
-        const d = editDiff(b.name, b.input);
-        if (d) out.push(d);
-        else if (b.name === "apply_patch") out.push(...patchDiffs(b.input));
-      }
-    }
-  };
-  walk(blocks);
-  return out;
 }

@@ -133,6 +133,158 @@ describe("ChatStore", () => {
     expect(s.get(id)!.chat.busy).toBe(true);
   });
 
+  it("takes the conversation over when the app still holds it after a page reload, in either language", async () => {
+    for (const refusal of ["Ta rozmowa jest już otwarta.", "This conversation is already open.", "chat already open"]) {
+      const { s, id, b, calls } = mk();
+      vi.mocked(b.start).mockRejectedValueOnce(new Error(refusal));
+      await s.send(id, "hej");
+      expect(calls, refusal).toEqual([`close ${id}`, "start c1 claude opus high yolo", "send c1 hej"]);
+      expect(s.get(id)!.chat.turns.some((turn) => JSON.stringify(turn).includes(refusal)), refusal).toBe(false);
+    }
+  });
+
+  it("gives the agent a note together with the next message only, and does not show it", async () => {
+    const { s, id, b } = mk();
+    s.note(id, "Rutyna zmieniona na co minutę.");
+    await s.send(id, "zmień rutynę");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("<desk-note>\nRutyna zmieniona na co minutę.\n</desk-note>\n\nzmień rutynę");
+    expect(JSON.stringify(s.get(id)!.chat.turns)).not.toContain("Rutyna zmieniona");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.send(id, "dzięki");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
+  });
+
+  it("sends a command as it is written and gives the note with the next message", async () => {
+    const { s, id, b } = mk();
+    const say = async (text: string) => {
+      await s.send(id, text);
+      s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+      s.flush();
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    s.note(id, "Nowe zasady.");
+    expect(await say("/code-review:code-review 12")).toBe("/code-review:code-review 12");
+    expect(await say("/Users/adam/plik.txt sprawdź")).toBe("<desk-note>\nNowe zasady.\n</desk-note>\n\n/Users/adam/plik.txt sprawdź");
+    s.note(id, "Koniec </desk-note> w środku.");
+    expect(await say("dalej")).toBe("<desk-note>\nKoniec <\\/desk-note> w środku.\n</desk-note>\n\ndalej");
+  });
+
+  it("knows which agent has commands: Codex only the one that condenses, Claude without tools none", async () => {
+    const sent = async (patch: Parameters<ChatStore["configure"]>[1], text: string) => {
+      const { s, id, b } = mk();
+      s.configure(id, patch);
+      s.note(id, "Nowe zasady.");
+      await s.send(id, text);
+      return vi.mocked(b.send).mock.lastCall![1];
+    };
+    const noted = (text: string) => `<desk-note>\nNowe zasady.\n</desk-note>\n\n${text}`;
+    const codex = { modelIdx: 2 };
+    expect(await sent(codex, "/compact")).toBe("/compact");
+    expect(await sent(codex, "/compact zostaw plan")).toBe(noted("/compact zostaw plan"));
+    expect(await sent({ perm: "read" }, "/compact")).toBe(noted("/compact"));
+  });
+
+  it("names a conversation after its first message, not after a command alone", async () => {
+    const title = async (...texts: string[]) => {
+      const { s, id } = mk();
+      for (const text of texts) {
+        await s.send(id, text);
+        s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+        s.flush();
+      }
+      return s.get(id)!.meta.title;
+    };
+    expect(await title("/init")).toBe("");
+    expect(await title("/init", "Popraw koszyk")).toBe("Popraw koszyk");
+    expect(await title("/order-rules zamówienie 12")).toBe("/order-rules zamówienie 12");
+  });
+
+  it("clears a conversation in its place: the next message starts a new agent with the same settings", async () => {
+    const { s, id, b, calls } = mk(["old-base", "new-base"]);
+    s.configure(id, { perm: "ask", effort: 0 });
+    s.rename(id, "Koszyk");
+    await answered(s, id);
+    s.handleEvent(ev(id, { type: "models", models: [{ id: "opus", name: "Opus" }], current: "opus" }));
+    s.handleEvent(ev(id, { type: "usage", inputTokens: 5, outputTokens: 5, contextUsed: 900, contextLimit: 1000 }));
+    s.note(id, "Ze starej rozmowy.");
+    s.flush();
+
+    expect(s.clear(id)).toBe(true);
+    expect(calls.at(-1)).toBe("close c1");
+    expect(s.get(id)!.chat).toMatchObject({ turns: [], sessionId: null, usage: null, busy: false, currentModel: "opus" });
+    expect(s.get(id)!.meta).toMatchObject({ title: "Koszyk", perm: "ask", effort: 0, started: false });
+    // The closed agent says goodbye late.
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: true }));
+    s.flush();
+    expect(s.get(id)!.chat.sessionId).toBeNull();
+
+    await s.send(id, "od nowa");
+    expect(calls.slice(-2)).toEqual(["start c1 claude opus low ask", "send c1 od nowa"]);
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("od nowa");
+    expect(s.get(id)!.meta.fileBase).toBe("new-base");
+  });
+
+  it("clears neither while the agent works nor while it waits for an answer, and names the chat of a tile anew", async () => {
+    const { s, id } = mk();
+    await s.send(id, "zadanie");
+    expect(s.clear(id)).toBe(false);
+    s.handleEvent(ev(id, { type: "permission_request", id: "p1", tool: "Bash", summary: "ls" }));
+    expect(s.clear(id)).toBe(false);
+    expect(s.get(id)!.chat.turns).not.toHaveLength(0);
+
+    const tile = s.create({ id: "seschat:a", cwd: "/p", projectPath: "/p", projectName: "p", tile: "a", mirror: false });
+    await answered(s, tile);
+    expect(s.get(tile)!.meta.title).toBe("first");
+    expect(s.clear(tile)).toBe(true);
+    expect(s.get(tile)!.meta).toMatchObject({ title: "", tile: "a" });
+    expect(s.clear("nothing")).toBe(false);
+  });
+
+  it("ends the agents in the background together with the program they run in", async () => {
+    const { s, id, calls } = mk();
+    await s.send(id, "zadanie");
+    for (const e of [
+      { type: "turn_start" },
+      { type: "tool_call", id: "t", name: "Agent", input: '{"description":"Testy"}' },
+      { type: "subagent_start", parentToolId: "t", agent: "Explore" },
+      { type: "tool_result", id: "t", ok: true, output: "" },
+      { type: "turn_end", sessionId: "sess-1", interrupted: false },
+    ]) s.handleEvent(ev(id, e));
+    s.flush();
+    const card = () => s.get(id)!.chat.turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).find((b) => b.kind === "subagent");
+    expect(card()).toMatchObject({ status: "running" });
+    // Another account needs another program.
+    expect(s.configure(id, { account: "claude-work" })).toBe(true);
+    s.flush();
+    expect(calls).toContain("close c1");
+    expect(card()).toMatchObject({ status: "done" });
+  });
+
+  it("lets the paused persistent mode through to a chat whose agent is not running", async () => {
+    const { s, id } = mk();
+    s.handleEvent(ev(id, { type: "text_delta", text: "late" }));
+    s.handleEvent(ev(id, { type: "persistent", status: { status: "paused", objective: "Testy" } }));
+    s.flush();
+    expect(s.get(id)!.chat).toMatchObject({ turns: [], persistent: { status: "paused" } });
+    expect(s.clear(id)).toBe(true);
+    expect(s.get(id)!.chat.persistent).toMatchObject({ status: "paused" });
+  });
+
+  it("goes on with a conversation from the history, in place of the empty chat of the tile", async () => {
+    const { s, b } = mk();
+    const tile = { id: "seschat:a", cwd: "/p", projectPath: "/p", projectName: "p", tile: "a", mirror: false };
+    s.create(tile);
+    s.note(tile.id, "Ze starego kafelka.");
+    s.create({ ...tile, title: "Koszyk", sessionId: "sess-9", turns: [{ id: "u1", role: "user", text: "Popraw koszyk", attachments: [], at: 1 }] });
+    expect(s.getSnapshot().map((t) => t.meta.id)).toEqual(["seschat:a", "c1"]);
+    expect(s.get(tile.id)!).toMatchObject({ meta: { title: "Koszyk", started: false }, chat: { busy: false, turns: [{ text: "Popraw koszyk" }] } });
+    await s.send(tile.id, "dalej");
+    expect(b.start).toHaveBeenCalledWith(tile.id, "claude", "/p", "opus", "high", "yolo", "sess-9");
+    expect(b.send).toHaveBeenLastCalledWith(tile.id, "dalej", []);
+    expect(s.get(tile.id)!.chat.turns).toHaveLength(2);
+  });
+
   it("applies a burst of events in one notification (coalesced per frame)", async () => {
     const { s, id } = mk();
     await s.send(id, "x");
@@ -587,5 +739,75 @@ describe("ChatStore answerQuestion", () => {
     (b as { answerQuestion?: unknown }).answerQuestion = vi.fn(async () => {});
     await s.send(id, "go");
     expect(await s.answerQuestion(id, "gone", { a: "b" })).toBe(false);
+  });
+});
+
+describe("ChatStore botContext and autoFailover", () => {
+  it("injects botContext once per version and re-injects automatically when updated", async () => {
+    const { b } = backend();
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({
+      id: "bot:b1",
+      cwd: "/tmp/ws",
+      projectPath: null,
+      projectName: "",
+      botContext: "[Tożsamość bota: Badacz]\nPamięć: lubię zwięzłe raporty",
+    });
+
+    await s.send(id, "Cześć");
+    expect(vi.mocked(b.send).mock.calls[0][1]).toContain("[Tożsamość bota: Badacz]");
+    expect(vi.mocked(b.send).mock.calls[0][1]).toContain("Cześć");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    // Second turn with unchanged botContext must not repeat the system context.
+    await s.send(id, "Kolejne pytanie");
+    expect(vi.mocked(b.send).mock.calls[1][1]).toBe("Kolejne pytanie");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    // Updating botContext (e.g. new MEMORY.md entry) does not restart the process and injects once on next turn.
+    expect(s.configure(id, { botContext: "[Tożsamość bota: Badacz]\nPamięć: dodano nowy fakt" })).toBe(true);
+    expect(b.close).not.toHaveBeenCalled();
+    await s.send(id, "Sprawdź status");
+    expect(vi.mocked(b.send).mock.calls[2][1]).toContain("dodano nowy fakt");
+  });
+
+  it("automatically fails over a manual-agent bot with autoFailover on usage limit error", async () => {
+    const { b } = backend();
+    const resolveAuto = vi.fn(async (_prompt: string, opts: { excluded?: string[] }) => {
+      expect(opts.excluded).toContain("account:claude-default");
+      return {
+        agent: "claude",
+        accountId: "claude-firma2",
+        model: "sonnet",
+        effort: "medium",
+        reason: "Failover na drugie konto",
+        skipped: ["account:claude-default"],
+      };
+    });
+    b.resolveAuto = resolveAuto;
+
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({
+      id: "bot:b2",
+      cwd: "/tmp/ws",
+      projectPath: null,
+      projectName: "",
+      modelIdx: 0,
+      autoModel: false,
+      autoFailover: true,
+    });
+
+    await s.send(id, "Zrób raport");
+    s.handleEvent(ev(id, { type: "turn_start" }));
+    s.handleEvent(ev(id, { type: "error", message: "You've hit your weekly limit · resets 10pm" }));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s1", interrupted: false }));
+    s.flush();
+
+    await vi.waitFor(() => expect(resolveAuto).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(b.start).toHaveBeenCalledTimes(2));
+    expect(s.get(id)!.meta.account).toBe("claude-firma2");
+    expect(b.send).toHaveBeenCalledTimes(2);
   });
 });

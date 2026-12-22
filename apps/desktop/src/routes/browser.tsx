@@ -6,7 +6,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
   Check,
   Code2,
   Download,
@@ -27,7 +26,6 @@ import {
   Star,
   X,
 } from "lucide-react";
-import type { Bot as DeskBot } from "@desk2/protocol";
 import {
   api,
   isTauriRuntime,
@@ -35,43 +33,16 @@ import {
   type AgentBrowserStatus,
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
+import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
+import { LoginBar, LoginButton } from "@/components/links/LoginBar";
+import { PageFailed } from "@/components/links/PageFailed";
+import { DESK_SESSION, isBotSession, type Bounds, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { useTr } from "@/dc/useTr";
+import { useT } from "@/state/prefs";
 import "@/styles/browser.css";
 
-export const QUICK_BOOKMARKS: { label: string; url: string }[] = [
-  { label: "Google", url: "https://www.google.com/" },
-  { label: "GitHub", url: "https://github.com/" },
-  { label: "X", url: "https://x.com/" },
-  { label: "YouTube", url: "https://www.youtube.com/" },
-  { label: "ChatGPT", url: "https://chatgpt.com/" },
-  { label: "localhost:3000", url: "http://localhost:3000" },
-  { label: "localhost:5173", url: "http://localhost:5173" },
-  { label: "localhost:1420", url: "http://localhost:1420" },
-];
-
-interface NativeTab {
-  id: string;
-  sessionId: string;
-  url: string;
-  title: string;
-  loading: boolean;
-  zoom: number;
-}
-
-interface NativeBrowserSnapshot {
-  activeSession: string;
-  activeTabId: string | null;
-  visible: boolean;
-  tabs: NativeTab[];
-  sessionCounts: Record<string, number>;
-}
-
-interface Bounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export { QUICK_BOOKMARKS };
 
 interface UserBookmark {
   label: string;
@@ -170,17 +141,6 @@ function domainFromUrl(url: string): string {
   }
 }
 
-function faviconForUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return null;
-    return `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(u.hostname)}`;
-  } catch {
-    return null;
-  }
-}
-
 function hasBlockingOverlayInDom(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(
@@ -191,6 +151,8 @@ function hasBlockingOverlayInDom(): boolean {
 }
 
 export function BrowserView() {
+  const t = useT();
+  const tr = useTr();
   const navigate = useNavigate();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,9 +170,7 @@ export function BrowserView() {
     tabs: [],
     sessionCounts: {},
   });
-  const [urlInput, setUrlInput] = useState(DEFAULT_HOME_URL);
-  const [startQuery, setStartQuery] = useState("");
-  const [bots, setBots] = useState<DeskBot[]>([]);
+  const [urlInput, setUrlInput] = useState("");
   const [agentStatus, setAgentStatus] = useState<AgentBrowserStatus | null>(null);
   const [bookmarks, setBookmarks] = useState<UserBookmark[]>(() => loadUserBookmarks());
   const [error, setError] = useState<string | null>(null);
@@ -239,7 +199,7 @@ export function BrowserView() {
   );
 
   const shouldShowNativeWebview =
-    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !showImport && !domOverlayOpen;
+    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !activeTab?.failed && !showImport && !domOverlayOpen;
 
   const measureBounds = useCallback((): Bounds | null => {
     const el = stageRef.current;
@@ -263,20 +223,13 @@ export function BrowserView() {
 
   // Keep address bar synced with active tab URL when user is not editing it.
   useEffect(() => {
-    if (activeTab && !urlFocusedRef.current) {
-      setUrlInput(activeTab.url);
-    }
+    if (!urlFocusedRef.current) setUrlInput(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
 
-  // Load bots & browser import status for session pills.
+  // Load the browser import status for session pills.
   const refreshMetadata = useCallback(async (forceSources = false) => {
     try {
-      const [botList, status] = await Promise.all([
-        api.automationsList().catch(() => [] as DeskBot[]),
-        api.agentBrowserStatus(forceSources).catch(() => null),
-      ]);
-      setBots(botList);
-      if (status) setAgentStatus(status);
+      setAgentStatus(await api.agentBrowserStatus(forceSources));
     } catch {
       // ignore metadata errors
     }
@@ -354,17 +307,18 @@ export function BrowserView() {
       else unlisten = fn;
     });
 
-    // Initial boot: restore live tabs or open the first real tab immediately.
+    // Initial boot: restore live tabs. Without any (and without an address in the link) the start page shows.
     const init = async () => {
       try {
         const current = await invoke<NativeBrowserSnapshot>("native_browser_state");
         if (!alive) return;
-        const targetSession = initialHash.profileId || current.activeSession || "desk";
+        // A bot's browser shows only beside that bot's chat, even when it was the last one on screen.
+        const targetSession = initialHash.profileId || (isBotSession(current.activeSession) ? DESK_SESSION : current.activeSession) || DESK_SESSION;
         const bounds = measureBounds();
         const selected = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId: targetSession,
           bounds,
-          defaultUrl: initialHash.url || DEFAULT_HOME_URL,
+          defaultUrl: initialHash.url,
         });
         if (!alive) return;
         setSnapshot(selected);
@@ -385,7 +339,7 @@ export function BrowserView() {
     };
   }, [initialHash.profileId, measureBounds]);
 
-  // Track hash deep-links like `#/browser?profile=bot:<id>&name=<name>` while mounted.
+  // Track hash deep-links like `#/browser?profile=<session>&url=<address>` while mounted.
   useEffect(() => {
     const onHashChange = () => {
       if (!isTauriRuntime()) return;
@@ -395,7 +349,7 @@ export function BrowserView() {
       void invoke<NativeBrowserSnapshot>("native_browser_select_session", {
         sessionId: profileId,
         bounds,
-        defaultUrl: url || DEFAULT_HOME_URL,
+        defaultUrl: url,
       })
         .then(setSnapshot)
         .catch((e) => setError(String(e)));
@@ -476,7 +430,7 @@ export function BrowserView() {
         const next = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId,
           bounds,
-          defaultUrl: DEFAULT_HOME_URL,
+          defaultUrl: null,
         });
         setSnapshot(next);
       } catch (e) {
@@ -584,14 +538,6 @@ export function BrowserView() {
     void handleNavigate(urlInput);
   };
 
-  const handleStartSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const q = startQuery.trim();
-    if (!q) return;
-    setStartQuery("");
-    void handleNewTab(q);
-  };
-
   // Keyboard shortcuts: ⌘T new tab, ⌘W close tab, ⌘L focus address bar, ⌘R reload.
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
@@ -669,7 +615,7 @@ export function BrowserView() {
       const out: AgentBrowserOutcome = await api.agentBrowserImportProfiles(selectedImportIds);
       setAgentStatus(out.status);
       setSelectedImportIds([]);
-      setImportMessage(out.message || "Zaimportowano wybrane profile.");
+      setImportMessage(out.message || tr("Zaimportowano wybrane profile."));
       if (out.changed) {
         const imported =
           out.status.profiles.find((p) => !prevIds.has(p.id)) ??
@@ -694,7 +640,7 @@ export function BrowserView() {
     try {
       const out = await api.agentBrowserImportFolder(browserId);
       setAgentStatus(out.status);
-      setImportMessage(out.message || "Zaimportowano profil z wybranego folderu.");
+      setImportMessage(out.message || tr("Zaimportowano profil z wybranego folderu."));
       if (out.changed) {
         const imported =
           out.status.profiles.find((p) => !prevIds.has(p.id)) ??
@@ -716,7 +662,7 @@ export function BrowserView() {
     try {
       await api.agentBrowserOpenFda();
       setImportMessage(
-        "Otwarto Ustawienia systemowe → Pełny dostęp do dysku oraz Finder z Desk Dev.app. Przeciągnij Desk Dev.app na listę i kliknij Odśwież.",
+        tr("Otwarto Ustawienia systemowe → Pełny dostęp do dysku oraz Finder z aplikacją Desk. Przeciągnij ją na listę i kliknij Odśwież."),
       );
     } catch (e) {
       setImportMessage(String(e));
@@ -751,20 +697,11 @@ export function BrowserView() {
     }
   };
 
-  // Session switcher pills (Desk main + imported profiles + every bot)
+  // Session switcher pills (Desk main + imported profiles); bots have their browser beside their chat.
   const sessionPills = useMemo(() => {
-    const pills: { id: string; label: string; kind: "desk" | "bot" | "profile"; count: number }[] = [
+    const pills: { id: string; label: string; kind: "desk" | "profile"; count: number }[] = [
       { id: "desk", label: "Desk", kind: "desk", count: snapshot.sessionCounts["desk"] ?? 0 },
     ];
-    for (const bot of bots) {
-      const id = `bot:${bot.id}`;
-      pills.push({
-        id,
-        label: bot.name || bot.id,
-        kind: "bot",
-        count: snapshot.sessionCounts[id] ?? 0,
-      });
-    }
     for (const prof of agentStatus?.profiles ?? []) {
       const id = `profile:${prof.id}`;
       pills.push({
@@ -774,16 +711,16 @@ export function BrowserView() {
         count: snapshot.sessionCounts[id] ?? 0,
       });
     }
-    if (!pills.some((p) => p.id === snapshot.activeSession)) {
+    if (!isBotSession(snapshot.activeSession) && !pills.some((p) => p.id === snapshot.activeSession)) {
       pills.push({
         id: snapshot.activeSession,
-        label: initialHash.name || snapshot.activeSession.replace(/^bot:/, ""),
-        kind: snapshot.activeSession.startsWith("bot:") ? "bot" : "desk",
+        label: initialHash.name || snapshot.activeSession,
+        kind: "desk",
         count: snapshot.sessionCounts[snapshot.activeSession] ?? 0,
       });
     }
     return pills;
-  }, [bots, agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
+  }, [agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
 
   const isSecure = Boolean(activeTab?.url.startsWith("https://"));
   const zoomPct = Math.round((activeTab?.zoom ?? 1) * 100);
@@ -792,7 +729,7 @@ export function BrowserView() {
     <div className="br-root">
       {/* Row 1: BrowserOS multi-session bar (Desk + isolated per-bot sessions + browser importer) */}
       <header className="br-session-bar">
-        <div className="br-sessions" role="tablist" aria-label="Sesje przeglądarki">
+        <div className="br-sessions" role="tablist" aria-label={tr("Sesje przeglądarki")}>
           {sessionPills.map((sess) => {
             const active = snapshot.activeSession === sess.id;
             return (
@@ -803,13 +740,9 @@ export function BrowserView() {
                 aria-selected={active}
                 className={`br-session-pill ${active ? "is-active" : ""}`}
                 onClick={() => void handleSelectSession(sess.id)}
-                title={
-                  sess.kind === "bot"
-                    ? `Osobna sesja (ciasteczka i logowania) bota ${sess.label}`
-                    : `Sesja ${sess.label}`
-                }
+                title={tr("Sesja {name}").replace("{name}", () => sess.label)}
               >
-                {sess.kind === "bot" ? <Bot size={12} /> : <Globe size={12} />}
+                <Globe size={12} />
                 <span className="br-session-name">{sess.label}</span>
                 {sess.count > 0 && <span className="br-session-count">{sess.count}</span>}
               </button>
@@ -822,17 +755,17 @@ export function BrowserView() {
             type="button"
             className="br-chip-btn"
             onClick={openImportModal}
-            title="Importuj profile z zainstalowanych przeglądarek (Chrome, Brave, BrowserOS, Arc, Edge…)"
+            title={tr("Importuj profile z zainstalowanych przeglądarek (Chrome, Brave, BrowserOS, Arc, Edge…)")}
           >
             <Download size={12} />
-            <span>Importuj</span>
+            <span>{tr("Importuj")}</span>
           </button>
           <button
             type="button"
             className="br-icon-btn"
             onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "browser" } as never })}
-            title="Ustawienia przeglądarki i MCP"
-            aria-label="Ustawienia przeglądarki"
+            title={tr("Ustawienia przeglądarki i MCP")}
+            aria-label={tr("Ustawienia przeglądarki")}
           >
             <Settings size={14} />
           </button>
@@ -840,11 +773,10 @@ export function BrowserView() {
       </header>
 
       {/* Row 2: Native browser tab bar */}
-      <div className="br-tabbar" role="tablist" aria-label="Karty przeglądarki">
+      <div className="br-tabbar" role="tablist" aria-label={tr("Karty przeglądarki")}>
         <div className="br-tabs">
           {snapshot.tabs.map((tab) => {
             const active = activeTab?.id === tab.id;
-            const fav = faviconForUrl(tab.url);
             return (
               <div
                 key={tab.id}
@@ -868,19 +800,13 @@ export function BrowserView() {
                 title={`${tab.title}\n${tab.url}`}
               >
                 <span className="br-tab-ico">
-                  {tab.loading ? (
-                    <Loader2 size={12} className="br-spin" />
-                  ) : fav ? (
-                    <img src={fav} alt="" width={13} height={13} />
-                  ) : (
-                    <Globe size={12} />
-                  )}
+                  {tab.loading ? <Loader2 size={12} className="br-spin" /> : tab.agent ? <span className="dot dot--accent" title={t("link.agentHint")} /> : <Globe size={12} />}
                 </span>
-                <span className="br-tab-title">{tab.title || domainFromUrl(tab.url) || "Nowa karta"}</span>
+                <span className="br-tab-title">{tab.title || domainFromUrl(tab.url) || tr("Nowa karta")}</span>
                 <button
                   type="button"
                   className="br-tab-close"
-                  aria-label="Zamknij kartę"
+                  aria-label={tr("Zamknij kartę")}
                   onClick={(e) => {
                     e.stopPropagation();
                     void handleCloseTab(tab.id);
@@ -895,8 +821,8 @@ export function BrowserView() {
             type="button"
             className="br-newtab-btn"
             onClick={() => void handleNewTab(DEFAULT_HOME_URL)}
-            title="Nowa karta (⌘T)"
-            aria-label="Nowa karta"
+            title={`${tr("Nowa karta")} (⌘T)`}
+            aria-label={tr("Nowa karta")}
           >
             <Plus size={14} />
           </button>
@@ -911,8 +837,8 @@ export function BrowserView() {
             className="br-icon-btn"
             disabled={!activeTab}
             onClick={() => void handleAction("back")}
-            title="Wstecz"
-            aria-label="Wstecz"
+            title={tr("Wstecz")}
+            aria-label={tr("Wstecz")}
           >
             <ArrowLeft size={15} />
           </button>
@@ -921,8 +847,8 @@ export function BrowserView() {
             className="br-icon-btn"
             disabled={!activeTab}
             onClick={() => void handleAction("forward")}
-            title="Dalej"
-            aria-label="Dalej"
+            title={tr("Dalej")}
+            aria-label={tr("Dalej")}
           >
             <ArrowRight size={15} />
           </button>
@@ -931,8 +857,8 @@ export function BrowserView() {
             className="br-icon-btn"
             disabled={!activeTab}
             onClick={() => void handleAction(activeTab?.loading ? "stop" : "reload")}
-            title={activeTab?.loading ? "Zatrzymaj" : "Odśwież (⌘R)"}
-            aria-label={activeTab?.loading ? "Zatrzymaj" : "Odśwież"}
+            title={activeTab?.loading ? tr("Zatrzymaj") : `${tr("Odśwież")} (⌘R)`}
+            aria-label={activeTab?.loading ? tr("Zatrzymaj") : tr("Odśwież")}
           >
             {activeTab?.loading ? <X size={14} /> : <RotateCw size={14} />}
           </button>
@@ -940,8 +866,8 @@ export function BrowserView() {
             type="button"
             className="br-icon-btn"
             onClick={() => void handleNavigate(DEFAULT_HOME_URL)}
-            title="Strona główna (Google)"
-            aria-label="Strona główna"
+            title={`${tr("Strona główna")} (Google)`}
+            aria-label={tr("Strona główna")}
           >
             <Home size={14} />
           </button>
@@ -956,7 +882,7 @@ export function BrowserView() {
             type="text"
             className="br-omni-input"
             value={urlInput}
-            placeholder="Wpisz adres URL albo szukaj w Google…"
+            placeholder={tr("Wpisz adres URL albo szukaj w Google…")}
             spellCheck={false}
             autoCorrect="off"
             autoCapitalize="off"
@@ -975,8 +901,8 @@ export function BrowserView() {
               type="button"
               className={`br-omni-star ${isStarred ? "is-starred" : ""}`}
               onClick={toggleStar}
-              title={isStarred ? "Usuń z zakładek" : "Dodaj do zakładek"}
-              aria-label={isStarred ? "Usuń z zakładek" : "Dodaj do zakładek"}
+              title={isStarred ? tr("Usuń z zakładek") : tr("Dodaj do zakładek")}
+              aria-label={isStarred ? tr("Usuń z zakładek") : tr("Dodaj do zakładek")}
             >
               <Star size={13} fill={isStarred ? "currentColor" : "none"} />
             </button>
@@ -984,14 +910,14 @@ export function BrowserView() {
         </form>
 
         <div className="br-nav-tools">
-          <div className="br-zoom" aria-label="Powiększenie">
+          <div className="br-zoom" aria-label={tr("Powiększenie")}>
             <button
               type="button"
               className="br-icon-btn"
               disabled={!activeTab}
               onClick={() => void handleAction("zoom_out")}
-              title="Pomniejsz"
-              aria-label="Pomniejsz"
+              title={tr("Pomniejsz")}
+              aria-label={tr("Pomniejsz")}
             >
               <Minus size={12} />
             </button>
@@ -1000,7 +926,7 @@ export function BrowserView() {
               className="br-zoom-pct"
               disabled={!activeTab}
               onClick={() => void handleAction("zoom_reset")}
-              title="Resetuj powiększenie (100%)"
+              title={tr("Resetuj powiększenie (100%)")}
             >
               {zoomPct}%
             </button>
@@ -1009,8 +935,8 @@ export function BrowserView() {
               className="br-icon-btn"
               disabled={!activeTab}
               onClick={() => void handleAction("zoom_in")}
-              title="Powiększ"
-              aria-label="Powiększ"
+              title={tr("Powiększ")}
+              aria-label={tr("Powiększ")}
             >
               <Plus size={12} />
             </button>
@@ -1025,11 +951,12 @@ export function BrowserView() {
                 importedProfileId ? urlInput || DEFAULT_HOME_URL : activeTab?.url || DEFAULT_HOME_URL,
               )
             }
-            title="Otwórz tę sesję w natywnym oknie Chromium (pełne konto Google i rozszerzenia)"
+            title={tr("Otwórz tę sesję w natywnym oknie Chromium (pełne konto Google i rozszerzenia)")}
           >
             <Puzzle size={12} />
-            <span>{importedProfileId ? "Otwórz okno" : "Rozszerzenia"}</span>
+            <span>{importedProfileId ? tr("Otwórz okno") : tr("Rozszerzenia")}</span>
           </button>
+          {!importedProfileId && <LoginButton tab={activeTab} className="br-icon-btn" />}
           <button
             type="button"
             className="br-icon-btn"
@@ -1038,8 +965,8 @@ export function BrowserView() {
               const target = importedProfileId ? urlInput || DEFAULT_HOME_URL : activeTab?.url;
               if (target) void api.openExternal(target);
             }}
-            title="Otwórz stronę w domyślnej przeglądarce systemu"
-            aria-label="Otwórz na zewnątrz"
+            title={tr("Otwórz stronę w domyślnej przeglądarce systemu")}
+            aria-label={tr("Otwórz na zewnątrz")}
           >
             <ExternalLink size={14} />
           </button>
@@ -1048,7 +975,7 @@ export function BrowserView() {
             className="br-icon-btn"
             disabled={!activeTab}
             onClick={() => void handleAction("devtools")}
-            title="Narzędzia deweloperskie (Inspector)"
+            title={tr("Narzędzia deweloperskie (Inspector)")}
             aria-label="Inspector"
           >
             <Code2 size={14} />
@@ -1057,7 +984,7 @@ export function BrowserView() {
       </div>
 
       {/* Row 4: Bookmarks strip */}
-      <div className="br-bookmarks" aria-label="Zakładki">
+      <div className="br-bookmarks" aria-label={tr("Zakładki")}>
         {QUICK_BOOKMARKS.map((bm) => (
           <button
             key={bm.url}
@@ -1079,7 +1006,7 @@ export function BrowserView() {
             <button
               type="button"
               className="br-bm-rm"
-              aria-label={`Usuń zakładkę ${bm.label}`}
+              aria-label={tr("Usuń zakładkę {name}").replace("{name}", () => bm.label)}
               onClick={() => removeBookmark(bm.url)}
             >
               <X size={10} />
@@ -1095,7 +1022,7 @@ export function BrowserView() {
                 type="button"
                 className="br-bm"
                 onClick={() => void handleNavigate(bm.url)}
-                title={`Zaimportowana zakładka: ${bm.url}`}
+                title={tr("Zaimportowana zakładka: {url}").replace("{url}", () => bm.url)}
               >
                 <span>{bm.label}</span>
               </button>
@@ -1107,11 +1034,13 @@ export function BrowserView() {
       {error && (
         <div className="br-error-bar" role="alert">
           <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="Zamknij błąd">
+          <button type="button" onClick={() => setError(null)} aria-label={tr("Zamknij błąd")}>
             <X size={13} />
           </button>
         </div>
       )}
+
+      {!importedProfileId && <LoginBar tabs={snapshot.tabs} active={activeTab} />}
 
       {/* Main viewport stage — native WKWebView / WebView2 for Desk & bot sessions; native Chromium dashboard for imported profiles */}
       <div className="br-stage" ref={stageRef}>
@@ -1128,13 +1057,13 @@ export function BrowserView() {
                     <span className="badge">
                       {profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium"}
                     </span>
-                    {profileDetails?.running && <span className="badge t-emerald">Otwarta</span>}
-                    {importedProfileMeta?.isDefault && <span className="badge t-accent">Domyślna dla agentów</span>}
+                    {profileDetails?.running && <span className="badge t-emerald">{tr("Otwarta")}</span>}
+                    {importedProfileMeta?.isDefault && <span className="badge t-accent">{tr("Domyślna dla agentów")}</span>}
                   </div>
                   <p className="muted caption">
                     {profileDetails?.email || importedProfileMeta?.email
-                      ? `Konto Google: ${profileDetails?.email || importedProfileMeta?.email}`
-                      : "Zaimportowany profil Chromium (ciasteczka, logowania i rozszerzenia)"}
+                      ? tr("Konto Google: {email}").replace("{email}", () => profileDetails?.email || importedProfileMeta?.email || "")
+                      : tr("Zaimportowany profil Chromium (ciasteczka, logowania i rozszerzenia)")}
                   </p>
                 </div>
               </div>
@@ -1148,8 +1077,8 @@ export function BrowserView() {
                 >
                   <ExternalLink size={14} />
                   {chromiumBusy
-                    ? "Uruchamiam przeglądarkę…"
-                    : `Otwórz w ${profileDetails?.browserName || importedProfileMeta?.browserName || "przeglądarce"} (konto Google + rozszerzenia)`}
+                    ? tr("Uruchamiam przeglądarkę…")
+                    : tr("Otwórz w {browser} (konto Google + rozszerzenia)").replace("{browser}", () => profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium")}
                 </button>
                 <button
                   type="button"
@@ -1157,7 +1086,7 @@ export function BrowserView() {
                   disabled={chromiumBusy}
                   onClick={() => void handleRefreshImportedProfile(importedProfileId)}
                 >
-                  <RefreshCw size={12} /> Odśwież z przeglądarki
+                  <RefreshCw size={12} /> {tr("Odśwież z przeglądarki")}
                 </button>
                 {!importedProfileMeta?.isDefault && (
                   <button
@@ -1166,21 +1095,21 @@ export function BrowserView() {
                     disabled={chromiumBusy}
                     onClick={() => void handleSetDefaultProfile(importedProfileId)}
                   >
-                    <Check size={12} /> Ustaw jako domyślny
+                    <Check size={12} /> {tr("Ustaw jako domyślny")}
                   </button>
                 )}
               </div>
 
               <p className="br-profile-note caption muted">
-                Wbudowany widok Desk używa silnika Apple WebKit (Safari), który ze względów bezpieczeństwa macOS nie odczytuje zaszyfrowanych kont Google ani rozszerzeń Chrome. Ten profil uruchamia się w natywnym silniku{" "}
-                {profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium"} z Twoim kontem Google, wszystkimi rozszerzeniami i podłączonym MCP dla agentów.
+                {tr("Wbudowana przeglądarka Desk to silnik Safari, który nie ma rozszerzeń Chrome. Ten profil otwiera się w {browser}: z Twoim kontem Google, rozszerzeniami i MCP dla agentów.")
+                  .replace("{browser}", () => profileDetails?.browserName || importedProfileMeta?.browserName || "Chromium")}
               </p>
 
               <div className="br-profile-section">
                 <div className="br-profile-sec-head">
                   <Puzzle size={13} />
                   <span>
-                    Zaimportowane rozszerzenia ({profileDetails?.extensions.length ?? importedProfileMeta?.extensionCount ?? 0})
+                    {tr("Zaimportowane rozszerzenia")} ({profileDetails?.extensions.length ?? importedProfileMeta?.extensionCount ?? 0})
                   </span>
                 </div>
                 {profileDetails && profileDetails.extensions.length > 0 ? (
@@ -1195,8 +1124,8 @@ export function BrowserView() {
                 ) : (
                   <p className="caption muted" style={{ margin: 0 }}>
                     {(importedProfileMeta?.extensionCount ?? 0) > 0
-                      ? "Wczytywanie listy rozszerzeń…"
-                      : "Brak wykrytych rozszerzeń w tej kopii — zamknij źródłową przeglądarkę i kliknij „Odśwież z przeglądarki”."}
+                      ? tr("Wczytywanie listy rozszerzeń…")
+                      : tr("W tej kopii nie ma rozszerzeń. Zamknij źródłową przeglądarkę i kliknij „Odśwież z przeglądarki”.")}
                   </p>
                 )}
               </div>
@@ -1205,7 +1134,7 @@ export function BrowserView() {
                 <div className="br-profile-section">
                   <div className="br-profile-sec-head">
                     <Star size={13} />
-                    <span>Zaimportowane zakładki ({profileDetails.bookmarks.length})</span>
+                    <span>{tr("Zaimportowane zakładki")} ({profileDetails.bookmarks.length})</span>
                   </div>
                   <div className="br-start-grid">
                     {profileDetails.bookmarks.slice(0, 12).map((bm) => (
@@ -1226,47 +1155,14 @@ export function BrowserView() {
             </div>
           </div>
         ) : !activeTab ? (
-          <div className="br-start">
-            <div className="br-start-card">
-              <div className="br-start-icon">
-                <Globe size={26} />
-              </div>
-              <h2>Przeglądarka Desk</h2>
-              <p className="muted">
-                Natywna przeglądarka z osobnymi sesjami na każdego bota. Wszystkie linki i zakładki otwierają się bezpośrednio w kartach.
-              </p>
-              <form className="br-start-search" onSubmit={handleStartSubmit}>
-                <Search size={15} />
-                <input
-                  type="text"
-                  value={startQuery}
-                  onChange={(e) => setStartQuery(e.target.value)}
-                  placeholder="Wpisz adres strony albo zapytanie do Google…"
-                />
-                <button type="submit" className="btn-primary btn-sm">
-                  Otwórz
-                </button>
-              </form>
-              <div className="br-start-grid">
-                {QUICK_BOOKMARKS.map((bm) => (
-                  <button
-                    key={bm.url}
-                    type="button"
-                    className="br-start-tile"
-                    onClick={() => void handleNewTab(bm.url)}
-                  >
-                    <Globe size={14} />
-                    <span>{bm.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <BrowserStart onOpen={(target) => void handleNewTab(target)} />
+        ) : activeTab.failed ? (
+          <PageFailed url={activeTab.url} onRetry={() => void handleAction("reload")} />
         ) : !isTauriRuntime() ? (
           <div className="br-start">
             <div className="br-start-card">
-              <h2>Podgląd przeglądarki</h2>
-              <p className="muted">Natywny widok WebView działa w aplikacji desktopowej Desk ({activeTab.url}).</p>
+              <h2>{tr("Podgląd przeglądarki")}</h2>
+              <p className="muted">{tr("Strony otwierają się w aplikacji desktopowej Desk.")} ({activeTab.url})</p>
             </div>
           </div>
         ) : null}
@@ -1278,15 +1174,15 @@ export function BrowserView() {
           className="br-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Importuj z przeglądarek"
+          aria-label={tr("Importuj z przeglądarek")}
           onClick={() => setShowImport(false)}
         >
           <div className="br-modal" onClick={(e) => e.stopPropagation()}>
             <div className="br-modal-head">
               <div>
-                <h3>Importuj z przeglądarek</h3>
+                <h3>{tr("Importuj z przeglądarek")}</h3>
                 <p className="muted caption">
-                  Wykryto wyłącznie zainstalowane przeglądarki na tym komputerze (Chrome, Brave, BrowserOS, Arc, Edge, Vivaldi…).
+                  {tr("Przeglądarki zainstalowane na tym komputerze (Chrome, Brave, BrowserOS, Arc, Edge, Vivaldi…).")}
                 </p>
               </div>
               <div className="row" style={{ gap: 6 }}>
@@ -1296,13 +1192,13 @@ export function BrowserView() {
                   disabled={importBusy}
                   onClick={() => void refreshMetadata(true)}
                 >
-                  <RefreshCw size={12} /> Odśwież
+                  <RefreshCw size={12} /> {tr("Odśwież")}
                 </button>
                 <button
                   type="button"
                   className="br-icon-btn"
                   onClick={() => setShowImport(false)}
-                  aria-label="Zamknij"
+                  aria-label={tr("Zamknij")}
                 >
                   <X size={15} />
                 </button>
@@ -1313,11 +1209,11 @@ export function BrowserView() {
               <div className="br-tcc-banner">
                 <ShieldAlert size={15} />
                 <div className="br-tcc-copy">
-                  <strong>macOS chroni dane Chrome / Brave.</strong> Możesz od razu kliknąć{" "}
-                  <em>Wybierz folder…</em> obok przeglądarki albo nadać Desk <em>Pełny dostęp do dysku</em>.
+                  <strong>{tr("macOS chroni dane Chrome / Brave.")}</strong>{" "}
+                  {tr("Kliknij „Wybierz folder…” obok przeglądarki albo daj Deskowi „Pełny dostęp do dysku”.")}
                 </div>
                 <button type="button" className="btn-ghost btn-sm" onClick={() => void handleOpenFda()}>
-                  Pełny dostęp do dysku
+                  {tr("Pełny dostęp do dysku")}
                 </button>
               </div>
             )}
@@ -1325,7 +1221,7 @@ export function BrowserView() {
             <div className="br-modal-list">
               {discoveredSources.length === 0 ? (
                 <p className="muted caption" style={{ padding: "16px 4px" }}>
-                  Nie wykryto żadnych profili do importu.
+                  {tr("Nie wykryto żadnych profili do importu.")}
                 </p>
               ) : (
                 discoveredSources.map((src: DiscoveredBrowserProfile) => {
@@ -1358,20 +1254,20 @@ export function BrowserView() {
                       <div className="br-import-badges">
                         {src.alreadyImported && (
                           <span className="badge t-emerald">
-                            <Check size={10} /> W Desk
+                            <Check size={10} /> {tr("W Desk")}
                           </span>
                         )}
-                        {src.locked && <span className="badge t-amber">Zamknij przeglądarkę</span>}
+                        {src.locked && <span className="badge t-amber">{tr("Zamknij przeglądarkę")}</span>}
                         {blocked && (
                           <>
-                            <span className="badge t-amber">Wymaga dostępu macOS</span>
+                            <span className="badge t-amber">{tr("Wymaga dostępu macOS")}</span>
                             <button
                               type="button"
                               className="btn-ghost btn-sm"
                               disabled={importBusy}
                               onClick={() => void handleImportFolder(src.browser)}
                             >
-                              <FolderOpen size={12} /> Wybierz folder…
+                              <FolderOpen size={12} /> {tr("Wybierz folder…")}
                             </button>
                           </>
                         )}
@@ -1386,7 +1282,7 @@ export function BrowserView() {
 
             <div className="br-modal-foot">
               <button type="button" className="btn-ghost btn-sm" onClick={() => setShowImport(false)}>
-                Zamknij
+                {tr("Zamknij")}
               </button>
               <button
                 type="button"
@@ -1394,7 +1290,7 @@ export function BrowserView() {
                 disabled={importBusy || selectedImportIds.length === 0}
                 onClick={() => void handleImportSelected()}
               >
-                {importBusy ? "Importowanie…" : `Importuj wybrane (${selectedImportIds.length})`}
+                {importBusy ? tr("Importowanie…") : `${tr("Importuj wybrane")} (${selectedImportIds.length})`}
               </button>
             </div>
           </div>

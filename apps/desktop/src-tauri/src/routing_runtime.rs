@@ -173,6 +173,155 @@ pub fn execute_with(support: &Path, req: &crate::automations::RunRequest, av: &A
     execute_with_progress(support, req, av, &|_| {}, |req, remaining, _| attempt(req, remaining))
 }
 
+fn push_unique(list: &mut Vec<String>, item: String) {
+    if !list.iter().any(|existing| existing == &item) {
+        list.push(item);
+    }
+}
+
+fn is_account_available(av: &Availability, excluded: &[String], account_id: &str) -> bool {
+    let key = format!("account:{account_id}");
+    !av.spent.contains_key(&key) && !excluded.iter().any(|e| e == &key)
+}
+
+fn is_agent_spent(av: &Availability, agent: &str, model: &str) -> bool {
+    if agent == "agy" {
+        if model.is_empty() {
+            return av.spent.contains_key("agy")
+                || av.spent.contains_key("agy/gemini")
+                || av.spent.contains_key("agy/other");
+        }
+        let group = if model.to_ascii_lowercase().contains("gemini") {
+            "agy/gemini"
+        } else {
+            "agy/other"
+        };
+        return av.spent.contains_key("agy") || av.spent.contains_key(group);
+    }
+    av.spent.contains_key(agent)
+}
+
+fn record_failed_attempt(av: &Availability, decision: &Decision, excluded: &mut Vec<String>) {
+    let spent_account = if !decision.account_id.is_empty() {
+        decision.account_id.as_str()
+    } else {
+        av.accounts
+            .get(&decision.agent)
+            .and_then(|ids| ids.first())
+            .map(String::as_str)
+            .unwrap_or("")
+    };
+    mark_runtime_spent(
+        &decision.agent,
+        spent_account,
+        "limit dostawcy (cooldown)",
+        DEFAULT_RUNTIME_COOLDOWN_SECS,
+    );
+    if !decision.account_id.is_empty() {
+        push_unique(excluded, format!("account:{}", decision.account_id));
+    } else if let Some(first_id) = av.accounts.get(&decision.agent).and_then(|ids| ids.first()) {
+        push_unique(excluded, format!("account:{first_id}"));
+    } else {
+        push_unique(excluded, decision.agent.clone());
+    }
+    let has_other_account = av
+        .accounts
+        .get(&decision.agent)
+        .is_some_and(|ids| ids.iter().any(|cid| is_account_available(av, excluded, cid)));
+    if !has_other_account {
+        push_unique(excluded, decision.agent.clone());
+    }
+}
+
+fn resolve_manual_failover(
+    support: &Path,
+    who: &str,
+    s: &crate::automations::BotSpec,
+    profile: &Profile,
+    av: &Availability,
+    excluded: &[String],
+) -> Option<Decision> {
+    // 1. Switch to another non-spent, non-excluded account for the primary agent.
+    if s.auto_failover && !excluded.iter().any(|e| e == &s.agent) {
+        if let Some(next_account_id) = av
+            .accounts
+            .get(&s.agent)
+            .and_then(|ids| ids.iter().find(|cid| is_account_available(av, excluded, cid)))
+        {
+            return Some(Decision {
+                agent: s.agent.clone(),
+                model: s.model.clone(),
+                effort: s.effort.clone(),
+                account_id: next_account_id.clone(),
+                reason: format!("Failover: przełączono na konto {next_account_id}"),
+                skipped: vec![],
+            });
+        }
+    }
+
+    // 2. Try explicit fallback_agent if configured and not yet exhausted.
+    if !s.fallback_agent.is_empty()
+        && router::validate_choice(&s.fallback_agent, &s.fallback_model, &s.fallback_effort).is_ok()
+    {
+        if s.fallback_agent == router::AUTO {
+            if let Ok(mut d) = router::resolve(
+                support,
+                who,
+                profile,
+                av,
+                excluded,
+                chrono::Utc::now().timestamp_millis(),
+            ) {
+                d.reason = format!("Failover Auto: {}", d.reason);
+                return Some(d);
+            }
+        } else {
+            let fallback_installed =
+                av.installed.is_empty() || av.installed.contains(&s.fallback_agent);
+            if fallback_installed
+                && !excluded.iter().any(|e| e == &s.fallback_agent)
+                && !is_agent_spent(av, &s.fallback_agent, &s.fallback_model)
+            {
+                let fb_account = match av.accounts.get(&s.fallback_agent) {
+                    Some(ids) if !ids.is_empty() => ids
+                        .iter()
+                        .find(|cid| is_account_available(av, excluded, cid))
+                        .cloned(),
+                    _ => Some(String::new()),
+                };
+                if let Some(account_id) = fb_account {
+                    return Some(Decision {
+                        agent: s.fallback_agent.clone(),
+                        model: s.fallback_model.clone(),
+                        effort: s.fallback_effort.clone(),
+                        account_id,
+                        reason: format!("Failover: zapasowy model {}", s.fallback_agent),
+                        skipped: vec![],
+                    });
+                }
+            }
+        }
+    }
+
+    // 3. Fall back via Auto router across remaining installed providers/accounts.
+    if s.auto_failover {
+        if let Ok(mut d) = router::resolve(
+            support,
+            who,
+            profile,
+            av,
+            excluded,
+            chrono::Utc::now().timestamp_millis(),
+        ) {
+            d.reason = format!("Failover Auto: {}", d.reason);
+            return Some(d);
+        }
+    }
+
+    // 4. No fallback candidate remains.
+    None
+}
+
 pub fn execute_with_progress(support: &Path, req: &crate::automations::RunRequest, av: &Availability,
     progress: &dyn Fn(&str), mut attempt: impl FnMut(&crate::automations::RunRequest, Option<u64>, &dyn Fn(u64)) -> Attempt) -> Result<String, String> {
     let s = &req.bot.spec;
@@ -181,10 +330,14 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
     let mut excluded = vec![];
     let mut reasons = vec![];
     let profile = router::profile_from_prompt(&s.prompt);
+    let mut next_decision: Option<Decision> = None;
     for _ in 0..16 {
         let status = router::budget_status(support, &who, budget)?;
         if status.state == BudgetState::Stop { return Err("Osiągnięto dzienny budżet tokenów bota. Wstrzymano uruchomienie.".into()); }
-        let decision = choose(support, &who, &s.agent, &s.model, &s.effort, &s.account_id, &profile, av, &excluded)?;
+        let decision = match next_decision.take() {
+            Some(d) => d,
+            None => choose(support, &who, &s.agent, &s.model, &s.effort, &s.account_id, &profile, av, &excluded)?,
+        };
         let mut next = req.clone();
         next.bot.spec.agent = decision.agent.clone();
         next.bot.spec.model = decision.model.clone();
@@ -210,10 +363,19 @@ pub fn execute_with_progress(support: &Path, req: &crate::automations::RunReques
         let warning = if after.state != BudgetState::Ok { "\nUwaga: wykorzystano co najmniej 80% budżetu tokenów." } else { "" };
         let accounting = if out.estimated { " (szacunek tekstu, CLI nie podał tokenów)" } else { "" };
         if let Some(error) = out.error {
-            if s.agent == router::AUTO && router::is_limit_error(&error) {
-                mark_runtime_spent(&decision.agent, &decision.account_id, "limit dostawcy (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
-                excluded.push(if decision.account_id.is_empty() { decision.agent.clone() } else { format!("account:{}", decision.account_id) });
-                continue;
+            if router::is_limit_error(&error) {
+                if s.agent == router::AUTO {
+                    mark_runtime_spent(&decision.agent, &decision.account_id, "limit dostawcy (cooldown)", DEFAULT_RUNTIME_COOLDOWN_SECS);
+                    excluded.push(if decision.account_id.is_empty() { decision.agent.clone() } else { format!("account:{}", decision.account_id) });
+                    continue;
+                }
+                if s.auto_failover || !s.fallback_agent.is_empty() {
+                    record_failed_attempt(av, &decision, &mut excluded);
+                    if let Some(fallback) = resolve_manual_failover(support, &who, s, &profile, av, &excluded) {
+                        next_decision = Some(fallback);
+                        continue;
+                    }
+                }
             }
             return Err(format!("{}\n{error}{warning}", reasons.join("\n")));
         }
@@ -353,16 +515,191 @@ mod tests {
             ].into(),
             spent: BTreeMap::new(),
         };
+        // The cooldowns are one map for the process, and other tests put whole agents in it.
+        let apply = |av: &mut Availability| {
+            apply_runtime_spent(av);
+            av.spent.retain(|key, _| key.contains("rt-cooldown-test"));
+        };
         mark_runtime_spent("claude", acc1, "limit tygodniowy", 60);
-        apply_runtime_spent(&mut av);
+        apply(&mut av);
         let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Large, needs_tools: true, needs_vision: false };
         let d1 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d1.agent.as_str(), d1.account_id.as_str()), ("claude", acc2));
         assert!(d1.reason.contains("pominięto") && d1.reason.contains(acc1), "{}", d1.reason);
 
         mark_runtime_spent("claude", acc2, "limit tygodniowy", 60);
-        apply_runtime_spent(&mut av);
+        apply(&mut av);
         let d2 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d2.agent.as_str(), d2.account_id.as_str()), ("codex", "codex-rt-cooldown-test"));
+    }
+
+    #[test]
+    fn manual_bot_auto_failover_switches_account_then_fallback_agent_then_auto() {
+        let dir = tempfile::tempdir().unwrap();
+        let acc1 = "claude-fo-chain-1";
+        let acc2 = "claude-fo-chain-2";
+        let codex_acc = "codex-fo-chain-1";
+        let agy_acc = "agy-fo-chain-1";
+        let mut spec = crate::automations::BotSpec::default();
+        spec.agent = "claude".into();
+        spec.model = "sonnet".into();
+        spec.prompt = "Sprawdź kod i raportuj".into();
+        spec.auto_failover = true;
+        spec.fallback_agent = "codex".into();
+        spec.fallback_model = "gpt-test".into();
+        spec.fallback_effort = "high".into();
+        spec.permissions.mode = crate::automations::PermissionMode::Read;
+        let req = crate::automations::RunRequest {
+            bot: crate::automations::Bot { id: "fo-chain".into(), created_ms: 0, spec },
+            memory: "Initial memory".into(),
+            trigger: "schedule".into(),
+            event_data: None,
+        };
+        let av = Availability {
+            installed: ["claude".into(), "codex".into(), "agy".into()].into(),
+            accounts: [
+                ("claude".into(), vec![acc1.into(), acc2.into()]),
+                ("codex".into(), vec![codex_acc.into()]),
+                ("agy".into(), vec![agy_acc.into()]),
+            ].into(),
+            spent: BTreeMap::new(),
+        };
+        let mut seen = vec![];
+        let result = execute_with(dir.path(), &req, &av, |next, _| {
+            assert_eq!(next.bot.spec.permissions, req.bot.spec.permissions);
+            assert_eq!(next.bot.spec.triggers, req.bot.spec.triggers);
+            assert_eq!(next.bot.spec.prompt, req.bot.spec.prompt);
+            let idx = seen.len();
+            if idx == 0 {
+                assert!(!next.memory.contains("Poprzednia próba osiągnęła limit dostawcy"));
+            } else {
+                assert!(next.memory.contains("Poprzednia próba osiągnęła limit dostawcy"));
+            }
+            seen.push((
+                next.bot.spec.agent.clone(),
+                next.bot.spec.model.clone(),
+                next.bot.spec.effort.clone(),
+                next.bot.spec.account_id.clone(),
+            ));
+            if idx < 3 {
+                Attempt { tokens: 5, error: Some("429 rate limit exceeded".into()), ..Default::default() }
+            } else {
+                Attempt { tokens: 20, text: "recovered via agy".into(), ..Default::default() }
+            }
+        }).unwrap();
+
+        assert_eq!(
+            seen,
+            vec![
+                ("claude".into(), "sonnet".into(), "".into(), "".into()),
+                ("claude".into(), "sonnet".into(), "".into(), acc2.into()),
+                ("codex".into(), "gpt-test".into(), "high".into(), codex_acc.into()),
+                ("agy".into(), "".into(), "".into(), agy_acc.into()),
+            ]
+        );
+        assert!(result.contains(&format!("Failover: przełączono na konto {acc2}")), "{result}");
+        assert!(result.contains("Failover: zapasowy model codex"), "{result}");
+        assert!(result.contains("Failover Auto:"), "{result}");
+        assert!(result.contains("recovered via agy"), "{result}");
+
+        let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+        for k in [acc1, acc2, codex_acc, agy_acc] {
+            map.remove(&format!("account:{k}"));
+        }
+    }
+
+    #[test]
+    fn manual_bot_explicit_fallback_without_auto_failover_and_non_limit_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let acc1 = "claude-exp-fb-1";
+        let acc2 = "claude-exp-fb-2";
+        let codex_acc = "codex-exp-fb-1";
+        let mut spec = crate::automations::BotSpec::default();
+        spec.agent = "claude".into();
+        spec.auto_failover = false;
+        spec.fallback_agent = "codex".into();
+        spec.fallback_model = "o3".into();
+        let req = crate::automations::RunRequest {
+            bot: crate::automations::Bot { id: "exp-fb".into(), created_ms: 0, spec },
+            memory: String::new(),
+            trigger: "manual".into(),
+            event_data: None,
+        };
+        let av = Availability {
+            installed: ["claude".into(), "codex".into(), "agy".into()].into(),
+            accounts: [
+                ("claude".into(), vec![acc1.into(), acc2.into()]),
+                ("codex".into(), vec![codex_acc.into()]),
+                ("agy".into(), vec!["agy-exp-fb-1".into()]),
+            ].into(),
+            spent: BTreeMap::new(),
+        };
+
+        // Both primary and explicit fallback hit limits -> stops cleanly without auto_failover to agy.
+        let mut calls = vec![];
+        let err = execute_with(dir.path(), &req, &av, |next, _| {
+            calls.push((next.bot.spec.agent.clone(), next.bot.spec.account_id.clone()));
+            Attempt { tokens: 1, error: Some("usage limit reached".into()), ..Default::default() }
+        }).unwrap_err();
+        assert_eq!(
+            calls,
+            vec![("claude".into(), "".into()), ("codex".into(), codex_acc.into())]
+        );
+        assert!(err.contains("Wybór ręczny") && err.contains("Failover: zapasowy model codex"), "{err}");
+
+        // Non-limit error does not trigger failover.
+        let mut non_limit_calls = 0;
+        let err2 = execute_with(dir.path(), &req, &av, |_, _| {
+            non_limit_calls += 1;
+            Attempt { tokens: 1, error: Some("syntax error".into()), ..Default::default() }
+        }).unwrap_err();
+        assert_eq!(non_limit_calls, 1);
+        assert!(err2.contains("syntax error"), "{err2}");
+
+        let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+        for k in [acc1, acc2, codex_acc] {
+            map.remove(&format!("account:{k}"));
+        }
+    }
+
+    #[test]
+    fn manual_bot_with_auto_fallback_agent_resolves_via_router() {
+        let dir = tempfile::tempdir().unwrap();
+        let acc = "claude-auto-fb-1";
+        let codex_acc = "codex-auto-fb-1";
+        let mut spec = crate::automations::BotSpec::default();
+        spec.agent = "claude".into();
+        spec.auto_failover = false;
+        spec.fallback_agent = "auto".into();
+        spec.prompt = "Napraw błąd w module".into();
+        let req = crate::automations::RunRequest {
+            bot: crate::automations::Bot { id: "auto-fb".into(), created_ms: 0, spec },
+            memory: String::new(),
+            trigger: "manual".into(),
+            event_data: None,
+        };
+        let av = Availability {
+            installed: ["claude".into(), "codex".into()].into(),
+            accounts: [
+                ("claude".into(), vec![acc.into()]),
+                ("codex".into(), vec![codex_acc.into()]),
+            ].into(),
+            spent: BTreeMap::new(),
+        };
+        let mut agents = vec![];
+        let out = execute_with(dir.path(), &req, &av, |next, _| {
+            agents.push(next.bot.spec.agent.clone());
+            if agents.len() == 1 {
+                Attempt { tokens: 2, error: Some("Too Many Requests 429".into()), ..Default::default() }
+            } else {
+                Attempt { tokens: 10, text: "fixed by codex".into(), ..Default::default() }
+            }
+        }).unwrap();
+        assert_eq!(agents, vec!["claude", "codex"]);
+        assert!(out.contains("Failover Auto:") && out.contains("fixed by codex"), "{out}");
+
+        let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&format!("account:{acc}"));
+        map.remove(&format!("account:{codex_acc}"));
     }
 }

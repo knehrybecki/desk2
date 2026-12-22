@@ -22,7 +22,8 @@ vi.mock("@/state/prefs", () => ({
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, dirtyCounts: new Map(), layout: null, setNewProjectOpen: vi.fn() }) }));
 // Shell wraps every screen in the real provider, which needs a camera and a DOM.
 vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false, setEnabled: vi.fn() }) }));
-vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {} }) }));
+vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {}, queue: {} }) }));
+vi.mock("@/components/chat/QueueBar", () => ({ QueueBar: () => null }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 
 beforeEach(() => {
@@ -62,7 +63,7 @@ describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
     const html = chat();
     expect(html).toContain('<div class="bubble say">Test</div>');
     expect(html).toContain('<time class="msg-time">');
-    expect(html).not.toContain("Adam");
+    expect(html).not.toMatch(/Zofia|Adam/);
   };
 
   it("passes the owner to the real conversation template", () => {

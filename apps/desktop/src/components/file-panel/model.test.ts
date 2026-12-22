@@ -28,9 +28,11 @@ describe("session file panel", () => {
       { kind: "tool", id: "7", name: "Write", input: "{}", filePaths: ["src/new.ts"], recordedAt: 345, status: "ok" },
       { kind: "tool", id: "8", name: "Edit", input: "{}", filePaths: ["src/failed.ts"], recordedAt: 456, status: "error" },
       { kind: "tool", id: "9", name: "Edit", input: '{"file_path":"old.md"}', status: "ok" },
+      { kind: "tool", id: "10", name: "replace", input: "{}", status: "ok", changes: [{ path: "/work/project/was.ts", moved: "/work/project/is.ts", kind: "update", added: 0, removed: 0, hunks: [] }] },
+      { kind: "tool", id: "11", name: "file_change", input: "[]", output: '[{"path":"told.ts"}]', status: "ok" },
     ] }];
     expect(fileEdits("/work/project", turns)).toEqual({
-      paths: ["new.md", "old.md", "src/agent.ts", "src/new.ts"],
+      paths: ["is.ts", "new.md", "old.md", "src/agent.ts", "src/new.ts", "told.ts", "was.ts"],
       edits: [{ path: "new.md", at: 123 }, { path: "src/agent.ts", at: 234 }, { path: "src/new.ts", at: 345 }],
     });
   });

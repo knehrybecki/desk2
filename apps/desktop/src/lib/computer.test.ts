@@ -38,6 +38,10 @@ describe("computer consent boundary", () => {
     const sessionAcl = JSON.parse(readFileSync(new URL("capabilities/session.json", root), "utf8"));
     expect(sessionAcl.webviews).toEqual(["session-*"]);
     expect(sessionAcl.permissions).not.toContain("allow-computer-answer");
+    const freefallAcl = JSON.parse(readFileSync(new URL("capabilities/freefall.json", root), "utf8"));
+    expect(freefallAcl.webviews).toEqual(["freefall"]);
+    // The bar only shows and passes on: Desk's window acts on the screen, never the bar itself.
+    expect(freefallAcl.permissions.filter((p: string) => p.startsWith("allow-"))).toEqual(["allow-freefall-fit", "allow-freefall-order", "allow-freefall-view"]);
     const mcp = readFileSync(new URL("src/mcp.rs", root), "utf8");
     expect(mcp).toContain('tool == "computer_control"');
     expect(mcp).not.toContain('"computer_answer"');

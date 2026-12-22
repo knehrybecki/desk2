@@ -27,6 +27,7 @@ pub mod claude_projects;
 pub mod coffee;
 pub mod context_open;
 pub mod conversations;
+mod cpu;
 pub mod discovery;
 pub mod drag;
 pub mod dropdown;
@@ -46,6 +47,7 @@ mod mac_keys;
 pub mod mcp;
 pub mod model_benchmarks;
 pub mod native;
+mod browser_tool;
 pub mod native_browser;
 pub mod new_project;
 pub mod onboarding;
@@ -55,6 +57,7 @@ pub mod preview;
 pub mod process_guard;
 pub mod file_panel;
 pub mod file_panel_preview;
+pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
@@ -80,6 +83,7 @@ pub mod update;
 pub mod usage;
 #[cfg(feature = "voice")]
 mod voice;
+mod within;
 pub mod manager;
 pub mod orchestrator;
 mod owner;
@@ -448,7 +452,7 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
-                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read)?,
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read, None)?,
                 agent: Agent::Claude,
                 program,
                 cwd: cwd.clone(),
@@ -805,6 +809,36 @@ fn recent_conversations(path: String, saved: Vec<String>) -> Vec<conversations::
     conversations::recent(&env::home().join(".claude/projects"), Path::new(&path), 40, &saved)
 }
 
+/// `/resume`: every conversation with Claude Code or Codex on this computer. `count` adds
+/// the numbers of messages, which takes a few seconds the first time.
+#[tauri::command(async)]
+fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::Session> {
+    let support = env::support_dir();
+    let loose = support.join("rozmowa");
+    let loose = loose.canonicalize().unwrap_or(loose);
+    let mut found = conversations::history::list(
+        &accounts::list(&support, &env::home()), &conversations::history::own(&support), &loose, count,
+    );
+    // A temporary chat leaves no trace.
+    let temporary = temp_chat::list(&support);
+    found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
+    for info in app.terminals() {
+        if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
+            && let Some(session) = found.iter_mut().find(|s| s.id == id)
+        {
+            session.tile = Some(info.slug);
+        }
+    }
+    found
+}
+
+/// The end of one conversation from the history, to show it before its agent runs again.
+#[tauri::command(async)]
+fn session_transcript(lock: State<lock::Lock>, agent: String, account: String, id: String) -> Result<Vec<mirror::Past>, String> {
+    unlocked(&lock)?;
+    conversations::history::read(&accounts::list(&env::support_dir(), &env::home()), &agent, &account, &id)
+}
+
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_session_inner(
@@ -819,8 +853,9 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None)
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], lock::Permit::Unlocked)
 }
+/// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
     handle: &AppHandle,
@@ -834,9 +869,11 @@ fn open_session_selected(
     nesting_depth: u32,
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
+    extra: &[String],
+    permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
-    unlocked(&lock)?;
+    permit.check(&lock)?;
     let app = handle.state::<App>();
     let dir = Path::new(&path);
     if !dir.is_dir() {
@@ -905,7 +942,11 @@ fn open_session_selected(
         agents::command_for(&agent, &saved_layout.agents)
             .ok_or_else(|| format!("unknown agent: {agent}"))?
     };
-    let command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    let mut command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    for arg in extra {
+        command.push(' ');
+        command.push_str(&if cfg!(windows) { agents::ps_quote(arg) } else { tmux::shell_quote(arg) });
+    }
     if owners.chats.contains_key(&slug) || app.sessions.has(&slug) {
         return Err(format!(
             "tmux session {slug} already belongs to another folder"
@@ -922,12 +963,12 @@ fn open_session_selected(
             return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
         }
     }
-    unlocked(&lock)?;
+    permit.check(&lock)?;
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
-        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent))
+        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     Ok(slug)
 }
@@ -940,6 +981,7 @@ fn start_terminal(
     acct_env: &[(String, String)],
     nesting_depth: u32,
     perm_default: &str,
+    permit: lock::Permit,
 ) -> Result<(), String> {
     let tmux::SessionInfo { slug, path, agent, instance, account } = info;
     let account_tag = account.as_str();
@@ -976,7 +1018,7 @@ fn start_terminal(
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    unlocked(&handle.state::<lock::Lock>())?;
+    permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
         let support = env::support_dir();
@@ -1043,7 +1085,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent))
+            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent), lock::Permit::Unlocked)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1077,7 +1119,7 @@ fn open_session(
     model:Option<String>,effort:Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[], lock::Permit::Unlocked)
 }
 
 /// The server of the VPN config saved for prompt rewriting (never the key).
@@ -1379,6 +1421,26 @@ async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::A
     }).await.map_err(|e| e.to_string())
 }
 
+/// The temperature of the processor for the status bar, °C. None: no sensor here.
+#[tauri::command]
+fn cpu_temperature(cpu: State<Arc<cpu::Monitor>>) -> Option<f32> {
+    cpu.celsius()
+}
+
+/// The panel behind it: the page asks every 2 s while it is open.
+#[tauri::command(async)]
+fn cpu_details(
+    lock: State<lock::Lock>,
+    app: State<App>,
+    chats: State<chat::Chats>,
+    cpu: State<Arc<cpu::Monitor>>,
+) -> Result<cpu::Details, String> {
+    unlocked(&lock)?;
+    let mut roots = app.sessions.pids();
+    roots.extend(chats.pids());
+    Ok(cpu.details(&roots))
+}
+
 #[tauri::command]
 fn accounts_list() -> Vec<accounts::Account> {
     accounts::list(&env::support_dir(), &env::home())
@@ -1665,6 +1727,16 @@ fn automations_webhook(
 }
 
 #[tauri::command]
+fn automations_workspace(
+    a: State<automations::AppAutomations>,
+    lock: State<lock::Lock>,
+    id: String,
+) -> Result<String, String> {
+    lock.require_unlocked()?;
+    Ok(a.0.workspace_dir(&id)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn automations_channels(lock: State<lock::Lock>) -> Result<automations::channels::Status, String> {
     lock.require_unlocked()?;
     automations::channels::status(&env::support_dir())
@@ -1880,6 +1952,12 @@ async fn update_install(
 #[tauri::command]
 fn dropped_paths() -> Vec<String> {
     drag::paths()
+}
+
+#[tauri::command]
+fn pasted_paths(lock: State<lock::Lock>) -> Result<Vec<String>, String> {
+    chat::unlocked(&lock)?;
+    Ok(drag::copied())
 }
 
 #[tauri::command]
@@ -2643,6 +2721,10 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
+    fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
+    }
+
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
     }
@@ -3039,6 +3121,7 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
+            app.manage(cpu::Monitor::start());
             coffee::spawn_guard(app.handle().clone());
             app.manage(App {
                 sessions,
@@ -3133,6 +3216,8 @@ pub fn run() {
                 }
             });
             app.manage(mcp::AppMcp(mcp_engine));
+            // After the sessions and the tools they get.
+            flow::host::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -3364,9 +3449,12 @@ pub fn run() {
             agent_browser::browser_embed_frame,
             agent_browser::browser_embed_input,
             agent_browser::browser_embed_install_mcp,
+            agent_browser::login::browser_login,
+            agent_browser::login::browser_login_end,
             native_browser::native_browser_state,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
+            native_browser::native_browser_follow_tab,
             native_browser::native_browser_close_tab,
             native_browser::native_browser_select_session,
             native_browser::native_browser_navigate,
@@ -3422,11 +3510,14 @@ pub fn run() {
             chat_dir,
             prompt_ai::chat_rewrite,
             chat::catalog::chat_catalog,
+            chat::control::chat_commands,
+            chat::control::chat_context,
             chat::connectors::chat_shared_mcp,
             agents::agent_cli_command,
             chat::chat_start,
             chat::chat_send,
             chat::chat_pick_attachments,
+            chat::chat_keep_image,
             chat::chat_interrupt,
             chat::chat_answer_permission,
             chat::chat_answer_question,
@@ -3457,6 +3548,19 @@ pub fn run() {
             orchestrator::manager_gate_preview,
             orchestrator::manager_gate_status,
             orchestrator::manager_gate_reset,
+            flow::host::flow_list,
+            flow::host::flow_runs,
+            flow::host::flow_run,
+            flow::host::flow_plan,
+            flow::host::flow_unplan,
+            flow::host::flow_apply,
+            flow::host::flow_pause,
+            flow::host::flow_resume,
+            flow::host::flow_stop,
+            flow::host::flow_say,
+            flow::host::flow_answer,
+            flow::host::flow_peek,
+            flow::host::flow_edit,
             orchestrator::workflow_pause,
             orchestrator::workflow_stop,
             orchestrator::workflow_approve,
@@ -3468,6 +3572,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_status,
+            cpu_temperature, cpu_details,
             accounts_list,
             prepare_account_switch,
             account_add,
@@ -3486,7 +3591,9 @@ pub fn run() {
             github_repos,
             clone_project,
             dropped_paths,
+            pasted_paths,
             recent_conversations,
+            session_history, session_transcript,
             quit_desk,
             automations_list,
             automations_create,
@@ -3502,6 +3609,7 @@ pub fn run() {
             automations_memory,
             automations_save_memory,
             automations_webhook,
+            automations_workspace,
             docker_snapshot,
             docker_start_container,
             docker_stop_container,
@@ -3632,7 +3740,7 @@ pub fn run() {
                 save_restore_snapshots(handle, false);
                 handle.state::<App>().sessions.shutdown();
                 // Sleep goes back to normal (the lid watchdog also notices desk is gone).
-                handle.state::<AppCoffee>().0.shutdown(None);
+                handle.state::<AppCoffee>().0.shutdown();
             }
         });
 }
@@ -3868,6 +3976,20 @@ mod acl_tests {
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
+    /// A command missing there is refused only when somebody clicks.
+    #[test]
+    fn every_command_is_granted_to_some_window() {
+        let list = include_str!("../build.rs").split_once("const COMMANDS: &[&str] = &[").unwrap().1.split_once("];").unwrap().0;
+        let granted = [include_str!("../capabilities/default.json"), include_str!("../capabilities/session.json")].concat();
+        let missing: Vec<&str> = list
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+            .filter(|cmd| !granted.contains(&format!("\"allow-{}\"", cmd.replace('_', "-"))))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(list.contains("\"flow_run\""));
+    }
+
     fn call(label: &str, url: &str, cmd: &str) -> Result<String, String> {
         let app = mock_builder()
             .manage(super::lock::Lock::default())
@@ -3967,8 +4089,12 @@ mod acl_tests {
         assert!(refused("freefall", "freefall_marks"));
         for cmd in [
             "chat_send",
+            "chat_start",
             "screen_capture",
             "screen_click",
+            "screen_open_app",
+            "screen_ground_target",
+            "screen_dictate_insert",
             "voice_start",
             "freefall_orders",
             "freefall_show",
@@ -3992,6 +4118,8 @@ mod acl_tests {
         for cmd in ["freefall_orders", "freefall_show", "freefall_order"] {
             assert!(refused("session-chat-1", cmd), "a session window must not be allowed to call {cmd}");
         }
+        // Only the main window says yes to an agent that wants the computer.
+        assert!(!refused("main", "computer_answer"));
         // Granted by webview, not window: the panel shares the main window.
         assert!(call_panel(LOCAL, "is_locked").is_err());
         for url in UNTRUSTED {
@@ -4099,9 +4227,12 @@ mod acl_tests {
             "browser_embed_frame",
             "browser_embed_input",
             "browser_embed_install_mcp",
+            "browser_login",
+            "browser_login_end",
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",
+            "native_browser_follow_tab",
             "native_browser_close_tab",
             "native_browser_select_session",
             "native_browser_navigate",
@@ -4114,10 +4245,14 @@ mod acl_tests {
             "chat_start",
             "chat_send",
             "chat_pick_attachments",
+            "chat_keep_image",
+            "pasted_paths",
             "chat_interrupt",
             "chat_answer_permission",
             "chat_answer_question",
             "chat_close",
+            "chat_commands",
+            "chat_context",
             "chat_shared_mcp",
             "routing_resolve",
             "mirror_open",
@@ -4147,6 +4282,7 @@ mod acl_tests {
             "review_graph",
             "review_undo",
             "review_untracked_diff",
+            "automations_workspace",
         ] {
             // Past the ACL (this mock app has no handler for it, so "not found").
             let main = call("main", LOCAL, cmd);
@@ -4388,6 +4524,9 @@ mod automations_lock_tests {
             super::automations_webhook(app.state(), app.state(), bot.id.clone())
                 .err()
                 .expect("automations_webhook must fail while locked")
+        ));
+        assert!(locked_err(
+            super::automations_workspace(app.state(), app.state(), bot.id.clone()).unwrap_err()
         ));
         assert!(locked_err(
             super::automations_delete(app.state(), app.state(), bot.id.clone()).unwrap_err()

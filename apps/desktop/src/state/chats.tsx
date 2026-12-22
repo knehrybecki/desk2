@@ -4,7 +4,9 @@ import React, { createContext, useContext, useEffect, useMemo, useSyncExternalSt
 import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { ChatStore, type Thread } from "@/lib/chatStore";
+import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
+import { KeptChats } from "@/lib/keptChats";
+import { MessageQueue } from "@/lib/messageQueue";
 import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
 import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
@@ -12,7 +14,22 @@ import { apiBotCommand, apiBotsSnapshot } from "@/routes/apiBotsApi";
 interface ChatsValue {
   store: ChatStore;
   threads: Thread[];
+  /** Messages the owner wrote while an agent was working. */
+  queue: MessageQueue;
+  /** Conversations of Rozmowy and of the tiles, kept across a restart. */
+  kept: KeptChats;
 }
+
+const agentChats: ChatBackend = {
+  start: api.chatStart,
+  resolveAuto: (prompt, options) => chooseAuto(invoke, prompt, options),
+  send: api.chatSend,
+  interrupt: api.chatInterrupt,
+  answer: api.chatAnswerPermission,
+  answerQuestion: api.chatAnswerQuestion,
+  close: api.chatClose,
+};
+const storage = () => { try { return localStorage; } catch { return null; } };
 
 const ChatsContext = createContext<ChatsValue | null>(null);
 
@@ -20,15 +37,7 @@ const ChatsContext = createContext<ChatsValue | null>(null);
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const store = useMemo(
     () =>
-      new ChatStore({
-        start: api.chatStart,
-        resolveAuto:(prompt,options)=>chooseAuto(invoke,prompt,options),
-        send: api.chatSend,
-        interrupt: api.chatInterrupt,
-        answer: api.chatAnswerPermission,
-        answerQuestion: api.chatAnswerQuestion,
-        close: api.chatClose,
-      }, Date.now, {
+      new ChatStore(agentChats, Date.now, {
         open: api.mirrorOpen,
         close: api.mirrorClose,
         send: api.mirrorSend,
@@ -48,16 +57,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }),
     [],
   );
+  const queue = useMemo(() => new MessageQueue(store, agentChats, storage()), [store]);
+  const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   useEffect(() => {
     let off: (() => void) | undefined;
     let dead = false;
-    void api.onChatEvent(store.handleEvent).then((fn) => (dead ? fn() : (off = fn)));
-    if (!isTauriRuntime() && !store.getSnapshot().length) seedFixtureThreads(store);
+    // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
+    const stop = [kept.connect(), queue.connect()];
+    void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
+    if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
       dead = true;
       off?.();
+      stop.forEach((fn) => fn());
     };
-  }, [store]);
+  }, [store, queue, kept]);
   const { sessions, hiddenSessions } = useDesk();
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -90,7 +104,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offProjects?.();
     };
   }, [qc]);
-  const value = useMemo(() => ({ store, threads }), [store, threads]);
+  const value = useMemo(() => ({ store, threads, queue, kept }), [store, threads, queue, kept]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }
 

@@ -5,10 +5,20 @@ import { RouterProvider } from "@tanstack/react-router";
 import { router } from "@/router";
 import "./index.css";
 import { startBotEyes } from "@/lib/botEyes";
+import { hasFileDrag } from "@/lib/dropPath";
 import { applyPrefs } from "@/state/prefs";
 
 applyPrefs();
 startBotEyes();
+
+// A file dropped where nothing takes it would open in place of the whole app.
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, (e) => {
+    if (e.defaultPrevented || !hasFileDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = "none";
+  });
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {

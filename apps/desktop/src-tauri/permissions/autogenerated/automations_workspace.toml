@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-automations-workspace"
+description = "Enables the automations_workspace command without any pre-configured scope."
+commands.allow = ["automations_workspace"]
+
+[[permission]]
+identifier = "deny-automations-workspace"
+description = "Denies the automations_workspace command without any pre-configured scope."
+commands.deny = ["automations_workspace"]

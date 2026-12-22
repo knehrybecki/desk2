@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-unplan"
+description = "Enables the flow_unplan command without any pre-configured scope."
+commands.allow = ["flow_unplan"]
+
+[[permission]]
+identifier = "deny-flow-unplan"
+description = "Denies the flow_unplan command without any pre-configured scope."
+commands.deny = ["flow_unplan"]

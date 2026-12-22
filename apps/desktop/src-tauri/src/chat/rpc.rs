@@ -1,6 +1,6 @@
 //! Line-delimited stdio. One outstanding client request during startup, then
 //! one prompt at a time. Server request ids are a separate namespace.
-use super::{Agent, ChatEvent, Config, ModelInfo, Permission, parse::Turn, policy::AskPolicy, valid_session};
+use super::{Agent, ChatEvent, CompactionState, Config, ModelInfo, Permission, changes, parse::Turn, policy::AskPolicy, short, valid_session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -112,6 +112,8 @@ fn model_option(result: &Value) -> Option<&Value> {
 
 enum Approval {
     CommandOrFile,
+    /// Codex asks for a tool of an MCP server with an empty form. `session`: it may stay allowed.
+    Mcp { session: bool },
     Legacy,
     Acp { options: Vec<Value> },
 }
@@ -120,6 +122,8 @@ impl Approval {
     fn decision(&self, allow: bool) -> Value {
         match self {
             Self::CommandOrFile => json!({"decision": if allow {"accept"} else {"decline"}}),
+            Self::Mcp { .. } if allow => json!({"action":"accept","content":{}}),
+            Self::Mcp { .. } => json!({"action":"decline"}),
             Self::Legacy if allow => json!({"decision":"approved"}),
             Self::Legacy => json!({"decision":{"denied":{"rejection":"Denied by the user"}}}),
             Self::Acp { options } => {
@@ -146,6 +150,8 @@ enum Stage {
     SetModel,
     SetPolicy,
     Prompt,
+    /// Codex was asked to condense the conversation. It answers at once and then works as in a turn.
+    Compact,
     Streaming,
     Interrupt,
 }
@@ -164,6 +170,8 @@ pub(super) struct Client {
     turn_id: Option<String>,
     pending: HashMap<String, (RequestId, Approval)>,
     items: HashMap<String, Value>,
+    /// What ACP steps change in files: some agents tell it before the end of the step only.
+    changes: HashMap<String, Vec<changes::FileChange>>,
     text: HashMap<String, String>,
 }
 
@@ -183,13 +191,14 @@ impl Client {
             turn_id: None,
             pending: HashMap::new(),
             items: HashMap::new(),
+            changes: HashMap::new(),
             text: HashMap::new(),
         }
     }
 
     pub fn starting(&self) -> bool {
         matches!(self.stage, Stage::Init | Stage::Auth | Stage::Open | Stage::SetModel | Stage::SetPolicy)
-            || (!self.acp && self.stage == Stage::Prompt)
+            || (!self.acp && matches!(self.stage, Stage::Prompt | Stage::Compact))
     }
 
     /// The prompt has never reached the server. An auth, config, resume or
@@ -262,6 +271,7 @@ impl Client {
     ) -> Result<String, String> {
         self.pending.clear();
         self.items.clear();
+        self.changes.clear();
         self.text.clear();
         self.turn_id = None;
         self.prompt = Some(text);
@@ -382,6 +392,10 @@ impl Client {
                 json!({"sessionId":thread_id,"prompt":prompt}),
             ));
         }
+        // The app server takes no commands in a message: the model would get the word itself.
+        if text.trim() == "/compact" && images.is_empty() {
+            return Ok(self.request(Stage::Compact, "thread/compact/start", json!({"threadId":thread_id})));
+        }
         let mut input = vec![UserInput::Text { text: &text }];
         input.extend(
             images
@@ -400,12 +414,16 @@ impl Client {
         ))
     }
 
-    pub fn answer(&mut self, id: &str, allow: bool) -> Result<String, String> {
+    pub fn answer(&mut self, id: &str, allow: bool, always: bool) -> Result<String, String> {
         let (wire, req) = self
             .pending
             .remove(id)
             .ok_or("Unknown or expired permission request")?;
-        Ok(self.encode(json!({"id":wire,"result":req.decision(allow)})))
+        let mut result = req.decision(allow);
+        if allow && always && matches!(req, Approval::Mcp { session: true }) {
+            result["_meta"] = json!({"persist":"session"});
+        }
+        Ok(self.encode(json!({"id":wire,"result":result})))
     }
 
     pub fn interrupt(&mut self, session: &str) -> Option<String> {
@@ -468,7 +486,7 @@ impl Client {
             }
             // session/load replays old updates before its result. Do not mix
             // them into the first live response.
-            if belongs && matches!(self.stage, Stage::Prompt | Stage::Streaming | Stage::Interrupt) {
+            if belongs && matches!(self.stage, Stage::Prompt | Stage::Compact | Stage::Streaming | Stage::Interrupt) {
                 if self.acp && method == "session/update" {
                     self.ask.ok_or_else(super::policy::unavailable)?.check_update(&p["update"])?;
                     self.update(&p["update"], out);
@@ -593,6 +611,11 @@ impl Client {
                 self.stage = Stage::Streaming;
                 Ok(None)
             }
+            // The answer is empty: `turn/started` tells the turn, before it or after it.
+            Stage::Compact => {
+                self.stage = Stage::Streaming;
+                Ok(None)
+            }
             Stage::Streaming => Ok(None),
             Stage::Interrupt => {
                 // Some servers acknowledge the interrupt before (or without)
@@ -611,7 +634,24 @@ impl Client {
         permission: Permission,
         out: &mut Vec<ChatEvent>,
     ) -> Option<String> {
+        if self.acp && method == "session/request_permission" {
+            // For some agents this is the first word about the step, and the only one about what it changes.
+            self.step(&p["toolCall"], out);
+        }
+        let meta = &p["_meta"];
+        let mcp_tool = format!(
+            "mcp__{}__{}",
+            p["serverName"].as_str().unwrap_or("mcp"),
+            meta["tool_name"].as_str().unwrap_or("tool")
+        );
+        let browser = mcp_tool == crate::browser_tool::CLI_NAME;
         let (request, tool) = match (self.acp, method) {
+            // Real forms of a server cannot be filled in here: they stay unsupported.
+            (false, "mcpServer/elicitation/request") if meta["codex_approval_kind"] == "mcp_tool_call" => {
+                let offered = meta["persist"] == "session"
+                    || meta["persist"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "session"));
+                (Approval::Mcp { session: browser && offered }, mcp_tool.as_str())
+            }
             (false, "item/commandExecution/requestApproval") => {
                 (Approval::CommandOrFile, "commandExecution")
             }
@@ -638,11 +678,19 @@ impl Client {
         if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
+        let mut details = p.clone();
+        let mut always_rule = None;
+        if let Approval::Mcp { session } = request {
+            details = meta["tool_params"].clone();
+            if browser && crate::browser_tool::only_looks(&details) {
+                return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+            }
+            always_rule = session.then(|| json!([{"toolName":tool}]).to_string());
+        }
         let id = format!("{}:{}", self.seq, json!(wire));
         if self.pending.contains_key(&id) {
             return None;
         }
-        let mut details = p.clone();
         if let Some(item) = p["itemId"].as_str().and_then(|id| self.items.get(id)) {
             details["item"] = item.clone();
         }
@@ -652,7 +700,7 @@ impl Client {
             tool: tool.into(),
             summary: details.to_string(),
             cwd: p["cwd"].as_str().map(str::to_owned),
-            always_rule: None,
+            always_rule,
         });
         None
     }
@@ -696,10 +744,15 @@ impl Client {
                     text: string(p, "delta"),
                 })
             }
+            "item/reasoning/summaryPartAdded" if p["summaryIndex"].as_u64().is_some_and(|n| n > 0) => {
+                out.push(ThinkingDelta { text: "\n\n".into() });
+            }
+            "turn/plan/updated" => out.push(Plan { steps: super::PlanStep::list(&p["plan"]) }),
             "item/started" | "item/completed" => {
                 let item = &p["item"];
                 let id = string(item, "id");
                 let done = method == "item/completed";
+                let changes = changes::codex(&item["changes"]);
                 let (name, input, output) = match item["type"].as_str().unwrap_or_default() {
                     "agentMessage" if done => {
                         let full = string(item, "text");
@@ -710,40 +763,52 @@ impl Client {
                         }
                         return;
                     }
-                    "commandExecution" => (
-                        "commandExecution",
-                        &item["command"],
-                        &item["aggregatedOutput"],
+                    "commandExecution" => ("commandExecution".into(), short::input(&item["command"]), short::answer(&item["aggregatedOutput"])),
+                    "fileChange" => ("fileChange".into(), short::input(&changes::names(&changes)), String::new()),
+                    "mcpToolCall" => {
+                        let said = item.pointer("/error/message").or_else(|| item.pointer("/result/content"));
+                        (super::parse::mcp_name(item), short::input(&item["arguments"]), short::answer(said.unwrap_or(&item["result"])))
+                    }
+                    "dynamicToolCall" => (string(item, "tool"), short::input(&item["arguments"]), short::answer(&item["contentItems"])),
+                    "webSearch" => {
+                        let step = super::parse::web_step(item);
+                        if step.is_null() && !done { return; }
+                        ("webSearch".into(), short::input(&step), String::new())
+                    }
+                    "imageView" => ("view_image".into(), short::input(&json!({"path":item["path"]})), String::new()),
+                    "imageGeneration" => (
+                        "image_generation".into(),
+                        short::input(&json!({"prompt":item["revisedPrompt"],"path":item["savedPath"]})),
+                        string(item, "savedPath"),
                     ),
-                    "fileChange" => ("fileChange", &item["changes"], &item["changes"]),
-                    "mcpToolCall" => (
-                        item["tool"].as_str().unwrap_or("mcp"),
-                        &item["arguments"],
-                        &item["result"],
-                    ),
-                    "webSearch" => ("webSearch", &item["query"], &item["status"]),
+                    "collabAgentToolCall" => return super::parse::codex_collab(turn, item, done, out),
+                    // The thoughts are mostly not told, only when they begin and end.
+                    "reasoning" => return out.push(ThinkingDelta { text: String::new() }),
+                    // Asked for, or by itself when the context is almost full.
+                    "contextCompaction" => {
+                        out.push(if done { CompactionState::Done } else { CompactionState::Running }.into());
+                        return;
+                    }
                     _ => return,
                 };
+                let file_paths = crate::file_panel::tool_paths(&name, &item["changes"]);
                 if self.items.insert(id.clone(), item.clone()).is_none() {
                     out.push(ToolCall {
                         id: id.clone(),
-                        name: name.into(),
-                        input: super::parse::summary(input),
-                        file_paths: Vec::new(),
-                        recorded_at: None,
+                        name,
+                        input,
+                        recorded_at: (!file_paths.is_empty()).then(crate::file_panel::now_ms).flatten(),
+                        file_paths: file_paths.clone(),
+                        parent: None,
+                        changes: changes.clone(),
                     });
                 }
                 if done {
-                    let ok = !matches!(
-                        item["status"].as_str(),
-                        Some("failed" | "declined" | "cancelled")
-                    ) && item["exitCode"].as_i64().unwrap_or(0) == 0;
-                    out.push(ToolResult {
-                        id,
-                        ok,
-                        output: super::parse::summary(output),
-                        file_paths: Vec::new(),
-                    });
+                    let ok = !matches!(item["status"].as_str(), Some("failed" | "declined" | "cancelled"))
+                        && item["success"] != false
+                        && item["exitCode"].as_i64().unwrap_or(0) == 0;
+                    let (file_paths, changes) = if ok { (file_paths, changes) } else { Default::default() };
+                    out.push(ToolResult { id, ok, output, file_paths, changes, ms: item["durationMs"].as_u64() });
                 }
             }
             "thread/tokenUsage/updated" => {
@@ -773,29 +838,77 @@ impl Client {
                     });
                 }
             }
-            "tool_call" | "tool_call_update" => {
-                let id = string(u, "toolCallId");
-                if self.items.insert(id.clone(), u.clone()).is_none() {
-                    out.push(ToolCall {
-                        id: id.clone(),
-                        name: string(u, "title"),
-                        input: super::parse::summary(&u["rawInput"]),
-                        file_paths: Vec::new(),
-                        recorded_at: None,
-                    });
-                }
-                if matches!(u["status"].as_str(), Some("completed" | "failed")) {
-                    let output = u.get("rawOutput").unwrap_or(&u["content"]);
-                    out.push(ToolResult {
-                        id,
-                        ok: u["status"] == "completed",
-                        output: super::parse::summary(output),
-                        file_paths: Vec::new(),
-                    });
-                }
-            }
+            "tool_call" | "tool_call_update" => self.step(u, out),
+            "plan" => out.push(Plan { steps: super::PlanStep::list(&u["entries"]) }),
             _ => {}
         }
+    }
+
+    /// What an ACP agent tells about a step, in an update or in its request for permission: only what is new.
+    fn step(&mut self, told: &Value, out: &mut Vec<ChatEvent>) {
+        let id = string(told, "toolCallId");
+        if id.is_empty() {
+            return;
+        }
+        let first = !self.items.contains_key(&id);
+        let step = self.items.entry(id.clone()).or_insert_with(|| json!({}));
+        for (key, value) in told.as_object().into_iter().flatten().filter(|(_, value)| !value.is_null()) {
+            step[key.as_str()] = value.clone();
+        }
+        // Some tell a change only when they ask for permission: the last content is then an empty one.
+        let found = changes::acp(&step["content"], &step["rawInput"]);
+        if !found.is_empty() {
+            self.changes.insert(id.clone(), found);
+        }
+        if first {
+            let (name, input) = acp_tool(step);
+            let changes = self.changes.get(&id).cloned().unwrap_or_default();
+            out.push(ChatEvent::ToolCall {
+                id: id.clone(),
+                input: short::input(&input),
+                file_paths: Vec::new(),
+                recorded_at: (name == "Edit").then(crate::file_panel::now_ms).flatten(),
+                name,
+                parent: None,
+                changes,
+            });
+        }
+        if matches!(told["status"].as_str(), Some("completed" | "failed")) {
+            let ok = told["status"] == "completed";
+            let changes = self.changes.remove(&id).filter(|_| ok).unwrap_or_default();
+            let file_paths = changes.iter().map(|change| change.path.clone()).collect();
+            out.push(ChatEvent::ToolResult { id, ok, output: acp_output(step), file_paths, changes, ms: None });
+        }
+    }
+}
+
+/// ACP gives a step a title for people and a kind. The page knows the tools by Claude's names.
+fn acp_tool(step: &Value) -> (String, Value) {
+    let title = string(step, "title");
+    let name = match step["kind"].as_str() {
+        Some("read") => "Read",
+        Some("edit") => "Edit",
+        Some("search") => "Grep",
+        Some("execute") => "Bash",
+        Some("fetch") => "WebFetch",
+        _ => return (title, step["rawInput"].clone()),
+    };
+    let mut input = step["rawInput"].as_object().cloned().unwrap_or_default();
+    if let Some(path) = step["locations"][0]["path"].as_str() {
+        input.entry("path").or_insert(path.into());
+    }
+    input.entry("title").or_insert(title.into());
+    (name.into(), input.into())
+}
+
+/// What a step answered: the agent's own words before the raw answer of its tool.
+fn acp_output(step: &Value) -> String {
+    let parts = step["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let said: Vec<Value> = parts.iter().filter(|part| part["type"] == "content").map(|part| part["content"].clone()).collect();
+    match &step["rawOutput"] {
+        _ if !said.is_empty() => short::answer(&Value::Array(said)),
+        Value::Object(raw) => short::answer(raw.get("output").filter(|output| output.is_string()).unwrap_or(&step["rawOutput"])),
+        raw => short::answer(raw),
     }
 }
 
@@ -809,4 +922,154 @@ fn finish(turn: &mut Turn, interrupted: bool, out: &mut Vec<ChatEvent>) {
         session_id: turn.session_id.clone(),
         interrupted,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The question Codex 0.177.1 sends before a tool of an MCP server.
+    fn question(server: &str, tool: &str, params: Value) -> Value {
+        json!({
+            "threadId": "t", "turnId": "u", "serverName": server, "mode": "form",
+            "message": format!("Allow the {server} MCP server to run tool \"{tool}\"?"),
+            "requestedSchema": {"type": "object", "properties": {}},
+            "_meta": {
+                "codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"],
+                "tool_name": tool, "tool_params": params
+            }
+        })
+    }
+
+    fn ask(client: &mut Client, id: i64, params: &Value, permission: Permission) -> (Option<Value>, Vec<ChatEvent>) {
+        let mut out = Vec::new();
+        let reply = client.approval(RequestId::Number(id), "mcpServer/elicitation/request", params, permission, &mut out);
+        (reply.map(|line| serde_json::from_str(&line).unwrap()), out)
+    }
+
+    #[test]
+    fn codex_asks_for_tools_of_mcp_servers_and_the_person_answers() {
+        let mut client = Client::new(Agent::Codex);
+        let question = question("files", "write", json!({"path": "a.txt"}));
+        let (reply, events) = ask(&mut client, 7, &question, Permission::Ask);
+        assert!(reply.is_none(), "it waits for the person");
+        let ChatEvent::PermissionRequest { id, tool, summary, always_rule, .. } = &events[0] else { panic!() };
+        assert_eq!((tool.as_str(), summary.as_str()), ("mcp__files__write", r#"{"path":"a.txt"}"#));
+        assert!(always_rule.is_none(), "never a rule for a whole tool of another server");
+        let answer: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+        assert_eq!(answer, json!({"id": 7, "result": {"action": "accept", "content": {}}}));
+        assert!(client.answer(id, true, false).is_err(), "one answer only");
+
+        let (_, events) = ask(&mut client, 8, &question, Permission::Ask);
+        let ChatEvent::PermissionRequest { id, .. } = &events[0] else { panic!() };
+        let answer: Value = serde_json::from_str(&client.answer(id, false, false).unwrap()).unwrap();
+        assert_eq!(answer["result"], json!({"action": "decline"}));
+        assert_eq!(ask(&mut client, 9, &question, Permission::Read).0.unwrap()["result"]["action"], "decline");
+        assert_eq!(ask(&mut client, 9, &question, Permission::Yolo).0.unwrap()["result"]["action"], "accept");
+    }
+
+    #[test]
+    fn codex_looks_at_the_open_page_without_a_question_and_acts_on_it_with_one() {
+        let mut client = Client::new(Agent::Codex);
+        let (reply, events) = ask(&mut client, 1, &question("desk", "browser", json!({"action": "read"})), Permission::Ask);
+        assert!(events.is_empty());
+        assert_eq!(reply.unwrap()["result"]["action"], "accept");
+        let click = question("desk", "browser", json!({"action": "click", "text": "Kup"}));
+        let (reply, events) = ask(&mut client, 2, &click, Permission::Ask);
+        assert!(reply.is_none());
+        let ChatEvent::PermissionRequest { id, always_rule, .. } = &events[0] else { panic!() };
+        assert_eq!(always_rule.as_deref(), Some(r#"[{"toolName":"mcp__desk__browser"}]"#));
+        let answer: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+        assert_eq!(answer["result"]["_meta"], json!({"persist": "session"}));
+    }
+
+    fn json_of(events: &[ChatEvent]) -> Vec<Value> {
+        events.iter().map(|event| serde_json::to_value(event).unwrap()).collect()
+    }
+
+    fn notices(client: &mut Client, turn: &mut Turn, method: &str, params: &[Value]) -> Vec<Value> {
+        let mut out = Vec::new();
+        params.iter().for_each(|params| client.notification(method, params, turn, &mut out));
+        json_of(&out)
+    }
+
+    /// Items as Codex 0.177.1 sends them.
+    #[test]
+    fn codex_tells_its_changes_times_thoughts_and_plan() {
+        let (mut client, mut turn) = (Client::new(Agent::Codex), Turn::default());
+        let change = |status: &str| json!({"item":{"type":"fileChange","id":status,"status":status,
+            "changes":[{"path":"/app/a.ts","kind":{"type":"update","move_path":null},"diff":"@@ -3 +3 @@\n-a\n+b\n"}]}});
+        let events = notices(&mut client, &mut turn, "item/started", &[change("completed")]);
+        assert_eq!(events[0]["input"], r#"[{"kind":"update","path":"/app/a.ts"}]"#);
+        assert_eq!((&events[0]["filePaths"], &events[0]["changes"][0]["hunks"][0]["old"]), (&json!(["/app/a.ts"]), &json!(3)));
+        let events = notices(&mut client, &mut turn, "item/completed", &[change("completed"), change("declined")]);
+        assert_eq!((&events[0]["changes"][0]["added"], &events[0]["output"]), (&json!(1), &json!("")));
+        assert_eq!((&events[2]["ok"], &events[2]["changes"], &events[2]["filePaths"]), (&json!(false), &Value::Null, &Value::Null));
+
+        let events = notices(&mut client, &mut turn, "item/completed", &[
+            json!({"item":{"type":"commandExecution","id":"c","command":"pnpm test","aggregatedOutput":"ok","exitCode":0,"status":"completed","durationMs":3100}}),
+            json!({"item":{"type":"mcpToolCall","id":"m","server":"files","tool":"read","arguments":{},"status":"failed","result":null,"error":{"message":"no such file"}}}),
+        ]);
+        assert_eq!((&events[1]["ms"], &events[1]["output"]), (&json!(3100), &json!("ok")));
+        assert_eq!((&events[3]["ok"], &events[3]["output"]), (&json!(false), &json!("no such file")));
+
+        let thinking = json!({"item":{"type":"reasoning","id":"r","summary":[],"content":[]}});
+        assert_eq!(notices(&mut client, &mut turn, "item/started", std::slice::from_ref(&thinking)), [json!({"type":"thinking_delta","text":""})]);
+        let parts = [json!({"itemId":"r","summaryIndex":0}), json!({"itemId":"r","summaryIndex":1})];
+        assert_eq!(notices(&mut client, &mut turn, "item/reasoning/summaryPartAdded", &parts), [json!({"type":"thinking_delta","text":"\n\n"})]);
+
+        let plan = json!({"explanation":null,"plan":[{"step":"Read","status":"completed"},{"step":"Fix","status":"inProgress"},{"step":"Test","status":"pending"}]});
+        assert_eq!(notices(&mut client, &mut turn, "turn/plan/updated", &[plan]), [json!({"type":"plan","steps":[
+            {"text":"Read","status":"done"},{"text":"Fix","status":"running"},{"text":"Test","status":"pending"}]})]);
+
+        let search = |query: &str| json!({"item":{"type":"webSearch","id":"w","query":query,"action":{"type":"other"}}});
+        assert!(notices(&mut client, &mut turn, "item/started", &[search("")]).is_empty(), "it does not say yet what it looks for");
+        assert_eq!(notices(&mut client, &mut turn, "item/completed", &[search("tauri menu")])[0]["input"], r#"{"query":"tauri menu"}"#);
+    }
+
+    #[test]
+    fn codex_sub_agents_begin_and_end_in_the_app_server_too() {
+        let (mut client, mut turn) = (Client::new(Agent::Codex), Turn::default());
+        let events = notices(&mut client, &mut turn, "item/completed", &[
+            json!({"item":{"type":"collabAgentToolCall","id":"s","tool":"spawnAgent","status":"completed","prompt":"Look around","model":null,
+                "receiverThreadIds":["child"],"agentsStates":{"child":{"status":"running","message":null}}}}),
+            json!({"item":{"type":"collabAgentToolCall","id":"w","tool":"wait","status":"completed","prompt":null,
+                "receiverThreadIds":["child"],"agentsStates":{"child":{"status":"completed","message":"Nothing there."}}}}),
+        ]);
+        let kinds: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["tool_call", "tool_result", "subagent_start", "tool_call", "tool_result", "subagent_end"]);
+        assert_eq!((&events[0]["name"], &events[0]["input"]), (&json!("spawn_agent"), &json!(r#"{"prompt":"Look around"}"#)));
+        assert_eq!((&events[4]["output"], &events[5]["parentToolId"]), (&json!("Nothing there."), &json!("s")));
+    }
+
+    #[test]
+    fn an_acp_step_can_begin_with_the_question_that_shows_its_change() {
+        let mut client = Client::new(Agent::Gemini);
+        let mut out = Vec::new();
+        let asked = json!({"sessionId":"s","options":[{"optionId":"once","kind":"allow_once"}],"toolCall":{"toolCallId":"1","status":"pending","title":"a.ts: a => b",
+            "kind":"edit","locations":[{"path":"/app/a.ts"}],"content":[{"type":"diff","path":"/app/a.ts","oldText":"a\n","newText":"b\n"}]}});
+        assert!(client.approval(RequestId::Number(1), "session/request_permission", &asked, Permission::Ask, &mut out).is_none());
+        client.update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"1","status":"completed","content":[]}), &mut out);
+        // Another agent gives every step a title, what its tool was asked for and what it answered.
+        client.update(&json!({"sessionUpdate":"tool_call","toolCallId":"2","status":"pending","title":"bash","kind":"execute","rawInput":{}}), &mut out);
+        client.update(&json!({"sessionUpdate":"tool_call_update","toolCallId":"2","status":"completed","title":"Tests","rawInput":{"command":"pnpm test"},
+            "content":[{"type":"content","content":{"type":"text","text":"ok"}}],"rawOutput":{"output":"raw"}}), &mut out);
+        client.update(&json!({"sessionUpdate":"plan","entries":[{"content":"Fix","priority":"high","status":"in_progress"}]}), &mut out);
+        let events = json_of(&out);
+        let kinds: Vec<_> = events.iter().map(|event| event["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["tool_call", "permission_request", "tool_result", "tool_call", "tool_result", "plan"]);
+        assert_eq!((&events[0]["name"], &events[0]["input"]), (&json!("Edit"), &json!(r#"{"path":"/app/a.ts","title":"a.ts: a => b"}"#)));
+        assert_eq!(events[0]["changes"][0]["hunks"], json!([{"old":1,"new":1,"lines":["-a","+b"]}]));
+        assert_eq!((&events[2]["changes"][0]["added"], &events[2]["filePaths"]), (&json!(1), &json!(["/app/a.ts"])));
+        assert_eq!((&events[3]["name"], &events[4]["output"], &events[5]["steps"][0]["status"]), (&json!("Bash"), &json!("ok"), &json!("running")));
+    }
+
+    #[test]
+    fn a_form_of_a_server_is_not_taken_for_an_approval() {
+        let mut client = Client::new(Agent::Codex);
+        let form = json!({"threadId": "t", "serverName": "files", "mode": "form", "message": "Your name?", "requestedSchema": {}, "_meta": null});
+        let (reply, events) = ask(&mut client, 1, &form, Permission::Yolo);
+        assert!(events.is_empty());
+        assert_eq!(reply.unwrap()["error"]["code"], -32601);
+    }
 }

@@ -26,7 +26,7 @@ function pane() {
     setFolder: vi.fn(), pickFiles: vi.fn(async () => []), openFolder: vi.fn(), workflow: vi.fn(),
   };
   return new Component({ thread: store.get(id)!, actions, files: [], skills: [], mcp: [],
-    projects: [], cleanDir: "", branch: null, tile: true, tr: makeTr("en"), toast: vi.fn() });
+    projects: [], cleanDir: "", branch: null, tile: true, tr: makeTr("en"), lang: "en", toast: vi.fn() });
 }
 afterEach(() => vi.unstubAllGlobals());
 

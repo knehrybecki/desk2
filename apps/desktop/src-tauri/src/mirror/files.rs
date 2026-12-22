@@ -132,11 +132,12 @@ pub(super) fn find(pane: &ChatPane, selector: &Selector) -> Result<Option<Transc
                 .filter_map(|p| gemini(p, id)).take(2).collect()
         }
         ("agy" | "antigravity", Selector::Id(id)) if is_session_id(id) => {
-            let path = root.join(id).join(".system_generated/logs/transcript.jsonl");
-            if path.symlink_metadata().is_ok_and(|m| m.is_file())
-                && root.canonicalize().is_ok_and(|base| path.canonicalize().is_ok_and(|p| p.starts_with(base.join(id)))) {
-                vec![Transcript { path, id: id.clone() }]
-            } else { vec![] }
+            let logs = root.join(id).join(".system_generated/logs");
+            // Both hold the same steps. The shorter one has long answers and edits cut.
+            let found = ["transcript_full.jsonl", "transcript.jsonl"].map(|name| logs.join(name)).into_iter()
+                .find(|path| path.symlink_metadata().is_ok_and(|m| m.is_file()));
+            found.filter(|path| root.canonicalize().is_ok_and(|base| path.canonicalize().is_ok_and(|p| p.starts_with(base.join(id)))))
+                .map(|path| Transcript { path, id: id.clone() }).into_iter().collect()
         }
         _ => return Err(()),
     };

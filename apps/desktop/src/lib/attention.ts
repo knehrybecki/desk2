@@ -126,8 +126,12 @@ export function attentionCards(i: AttentionInput): AttentionCard[] {
 /** Remembers when each card first appeared, so the oldest can be found; dismissed cards do not come back. */
 export class AttentionTracker {
   private seen = new Map<string, number>();
-  private dismissed = new Set<string>();
+  private dismissed: Set<string>;
   private cards: AttentionCard[] = [];
+
+  constructor(dismissed: Iterable<string> = []) {
+    this.dismissed = new Set(dismissed);
+  }
 
   update(cards: AttentionCard[], now: number): AttentionCard[] {
     const next = new Map<string, number>();

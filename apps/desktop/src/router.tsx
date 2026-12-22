@@ -11,7 +11,7 @@ import { AppShell } from "@/components/Shell";
 import { StartView } from "@/routes/start";
 import { ConversationsView } from "@/routes/rozmowa";
 import { SessionsView } from "@/routes/sessions";
-import { WorkflowView } from "@/routes/workflow";
+import { FlowScreen } from "@/routes/flow/FlowScreen";
 import { SkillsHubView } from "@/routes/skills";
 import { AutomationsView } from "@/routes/automations";
 import { BotsView } from "@/routes/bots";
@@ -95,7 +95,11 @@ const dockerRoute = createRoute({
 const workflowRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: SCREEN_ROUTE.workflow,
-  component: WorkflowView,
+  validateSearch: (search: Record<string, unknown>): { flow?: string; project?: string } => ({
+    flow: typeof search.flow === "string" ? search.flow : undefined,
+    project: typeof search.project === "string" ? search.project : undefined,
+  }),
+  component: () => <FlowScreen {...workflowRoute.useSearch()} />,
 });
 
 const skillsRoute = createRoute({

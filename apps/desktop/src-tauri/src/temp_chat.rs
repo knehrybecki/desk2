@@ -160,13 +160,20 @@ pub fn sweep_expired(
 
 fn purge(support: &Path, home: &Path, chat: &TempChat) -> Result<(), String> {
     let cwd = PathBuf::from(&chat.cwd);
-    remove_codex_rollouts(&home.join(".codex/sessions"), &cwd);
-    if cwd.starts_with(temp_root(support)) {
+    // Only what belongs to the folder made for this chat. A damaged entry with
+    // an empty folder would otherwise name every transcript there is.
+    if safe_id(&chat.id) && cwd == temp_root(support).join(&chat.id) {
+        for account in crate::accounts::list(support, home) {
+            let dir = Path::new(&account.dir);
+            match account.agent.as_str() {
+                "codex" => remove_codex_rollouts(&dir.join("sessions"), &cwd),
+                "claude" => {
+                    let _ = fs::remove_dir_all(crate::conversations::folder(&dir.join("projects"), &cwd));
+                }
+                _ => {}
+            }
+        }
         let _ = fs::remove_dir_all(&cwd);
-    }
-    let claude_dir = crate::conversations::folder(&home.join(".claude/projects"), &cwd);
-    if claude_dir.starts_with(home.join(".claude/projects")) {
-        let _ = fs::remove_dir_all(&claude_dir);
     }
     for wt in &chat.worktrees {
         remove_worktree_if_clean(Path::new(wt));
@@ -310,6 +317,27 @@ mod tests {
             "Desk log must drop the temporary chat: {leftover}"
         );
         assert!(!is_temp(&support, "chat-temp-1"));
+    }
+
+    #[test]
+    fn a_temporary_chat_leaves_no_transcript_on_any_account_and_a_damaged_entry_deletes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (support, home) = (tmp.path().join("support"), tmp.path().join("home"));
+        fs::create_dir_all(&support).unwrap();
+        fs::create_dir_all(home.join(".claude-work/projects")).unwrap();
+        fs::write(home.join(".claude-work/.claude.json"), "{}").unwrap();
+        let created = create(&support, "chat-temp-4").unwrap();
+        let cwd = Path::new(&created.cwd);
+        write_claude_transcript(&home, Path::new("/work/shop"), "sess-other");
+        let on_work = crate::conversations::folder(&home.join(".claude-work/projects"), cwd);
+        fs::create_dir_all(&on_work).unwrap();
+        close(&support, &home, "chat-temp-4").unwrap();
+        assert!(!on_work.exists(), "the transcript on the other account must be gone");
+
+        let damaged = TempChat { id: "chat-temp-5".into(), cwd: String::new(), created_ms: 1, worktrees: vec![] };
+        save(&support, &[damaged]).unwrap();
+        close(&support, &home, "chat-temp-5").unwrap();
+        assert!(home.join(".claude/projects/-work-shop/sess-other.jsonl").is_file());
     }
 
     #[test]

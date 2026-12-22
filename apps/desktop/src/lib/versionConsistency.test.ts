@@ -107,6 +107,14 @@ describe("version consistency and dev isolation", () => {
         refName: "v2.0.0",
       }),
     ).toEqual({ version: "2.0.0", prerelease: false });
+
+    expect(
+      resolveReleaseMeta({
+        manifestVersion: "2.0.0",
+        ref: "refs/tags/mobile-v2.0.0-rc.1",
+        refName: "mobile-v2.0.0-rc.1",
+      }),
+    ).toEqual({ version: "2.0.0-rc.1", prerelease: true });
   });
 
   it("extracts the matching CHANGELOG.md section and wires release.yml properly", () => {

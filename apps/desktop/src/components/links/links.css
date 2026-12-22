@@ -1,0 +1,50 @@
+/* Link menu (above every pane, below dialogs) */
+.link-menu{position:fixed;z-index:70;width:min(360px,calc(100vw - 16px))}
+.link-menu-head{display:flex;align-items:center;gap:2px;padding:2px 2px 2px 10px;color:var(--fg-muted);font-size:12px}
+.link-menu-head .clip{flex:1;min-width:0}
+.link-menu-head .icon-btn{flex:none;justify-content:center;padding:0}
+.link-menu-row{display:inline-flex;align-items:center;gap:10px}
+.link-menu-row svg{color:var(--fg-muted);flex:none}
+.link-menu .kbd{white-space:nowrap}
+
+/* Browser beside a session */
+.file-panel-layout:has(.session-browser)>.file-panel-main,.bots-body-split:has(>.session-browser)>:first-child{min-width:440px} /* the composer keeps its buttons */
+.session-browser{position:relative;display:flex;flex-direction:column;flex:0 1 auto;min-width:320px;max-width:65%;min-height:0;border-left:1px solid var(--hairline);background:var(--canvas);color:var(--fg)}
+.session-browser-resize{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:4;touch-action:none}
+.session-browser-resize:focus-visible{outline:2px solid var(--accent)}
+.session-browser-bar{display:flex;align-items:center;gap:2px;height:46px;padding:0 8px;border-bottom:1px solid var(--hairline);flex:none}
+.session-browser-bar .icon-btn{flex:none}
+.session-browser-bar .icon-btn:disabled{opacity:.4;cursor:default}
+.session-browser-address{position:relative;flex:1;min-width:0;margin:0 6px}
+.session-browser-address input{width:100%;height:30px;padding:0 12px;border-radius:9999px;border:1px solid var(--hairline-strong);background:var(--elevated);color:var(--fg);font-size:12.5px;text-overflow:ellipsis}
+.session-browser-address:has(.session-browser-agent) input{padding-right:78px}
+.session-browser-agent{position:absolute;right:4px;top:4px;height:22px;padding:0 9px;display:inline-flex;align-items:center;gap:6px;border-radius:9999px;background:var(--elevated-2);color:var(--fg-muted);font-size:11px}
+.session-browser-address input:focus{outline:none;border-color:var(--accent)}
+.session-browser-tabs{display:flex;gap:4px;padding:5px 8px;border-bottom:1px solid var(--hairline);overflow-x:auto;scrollbar-width:none;flex:none}
+.session-browser-tab{display:flex;align-items:center;min-width:90px;max-width:180px;flex:0 1 180px;border-radius:var(--radius-lg);color:var(--fg-muted);font-size:12px}
+.session-browser-tab[data-active="true"]{background:var(--elevated-2);color:var(--fg)}
+.session-browser-tab button:first-child{flex:1;min-width:0;height:28px;padding:0 4px 0 10px;text-align:left;display:flex;align-items:center;gap:7px}
+.session-browser-tab button:last-child{flex:none;width:24px;height:28px;display:grid;place-items:center;color:var(--fg-subtle)}
+.session-browser-tab button:last-child:hover{color:var(--fg)}
+.session-browser-stage{flex:1;min-height:0;display:grid;place-items:center;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
+.login-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--hairline);background:var(--elevated);color:var(--fg);font-size:12.5px;line-height:1.4;flex:none}
+.login-bar>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.login-bar>svg,.login-bar>button{flex:none}
+.login-bar>svg{color:var(--fg-muted)}
+.login-bar .btn-primary{padding:6px 12px;border-radius:var(--radius-lg);background:var(--cta-bg);color:var(--cta-fg);font-size:12px;font-weight:600}
+.page-failed{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;margin:auto;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
+.page-failed svg{color:var(--fg-subtle)}
+.page-failed h2{margin:4px 0 0;color:var(--fg);font-size:15px;font-weight:600}
+.page-failed p{margin:0}
+.page-failed .mono{font-size:12px;overflow-wrap:anywhere}
+.page-failed button{margin-top:8px}
+.session-browser-stage:has(.br-start){display:block;padding:0;overflow:auto}
+.session-browser .br-start{height:auto;min-height:100%;padding:16px;grid-template-columns:minmax(0,1fr)}
+.session-browser .br-start-card{padding:20px 16px}
+.session-browser-spin{animation:session-browser-spin .9s linear infinite}
+@keyframes session-browser-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.session-browser-spin{animation:none}}
+/* No room for the chat, the page and the bot's details: the details come back when the page closes. */
+@media (max-width:1440px){.bots-body-split:has(>.session-browser)>.bots-inspector{display:none}}
+/* Narrow window: the page takes the place of the session, ✕ brings the session back. */
+@media (max-width:900px){.session-browser{width:100%!important;max-width:100%;flex:1}.file-panel-layout:has(.session-browser)>.file-panel-main,.bots-body-split:has(>.session-browser)>:first-child{display:none}.session-browser-resize{display:none}}

@@ -1,5 +1,6 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
 import { DCLogic } from "@/dc/logic";
+import { alwaysText } from "@/lib/chatModel";
 import { TileViewChoices } from "@/lib/chatUi";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
@@ -104,7 +105,7 @@ export class Component extends DCLogic {
   constructor(props) {
     super(props);
     this.tileViews = props.tileViews || new TileViewChoices();
-    const startMode = props && props.req && (props.req.mode === 'full' || props.req.mode === 'preview') ? props.req.mode : (props && props.req && props.req.mode === 'grid' && props.req.n ? 'grid' : 'full');
+    const startMode = props && props.req && props.req.mode === 'grid' && props.req.n ? 'grid' : 'full';
     this.state = {
       mode: startMode,
       barMenu: false,
@@ -135,10 +136,11 @@ export class Component extends DCLogic {
       killTargetId: null,
       // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
       killTargetSess: null,
-      previewKind: 'page',
-      previewUrl: 'http://localhost:5173',
-      previewAddr: 'http://localhost:5173',
-      addrHistory: ['http://localhost:5173'],
+      // Files only: web pages open in the browser beside the session (actions.openBrowser).
+      previewKind: 'md',
+      previewUrl: '',
+      previewAddr: '',
+      addrHistory: [],
       addrIdx: 0,
       previewWide: false,
       pvEdit: false,
@@ -180,7 +182,7 @@ export class Component extends DCLogic {
     this.syncedModel = null;
     this.syncedActiveSlug = null;
     this.restoring = false;
-    this.previewReturn = { mode: startMode === 'preview' ? 'full' : startMode, split: false };
+    this.previewReturn = { mode: startMode, split: false };
   }
 
   componentDidMount() {
@@ -195,7 +197,7 @@ export class Component extends DCLogic {
     const r = this.props.req;
     const pr = prevProps && prevProps.req;
     if (r && r.n !== undefined && (!pr || r.n !== pr.n)) {
-      const mode = r.mode === 'full' || r.mode === 'preview' ? r.mode : 'grid';
+      const mode = r.mode === 'full' ? 'full' : 'grid';
       this.setState({ mode, split: mode === 'full' ? this.state.split : false, branchMenuId: null, moreMenuId: null });
     }
     if (this.state.mode === 'preview') {
@@ -262,7 +264,7 @@ export class Component extends DCLogic {
     this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
-      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash),
+      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
     }));
     const requested = sessions.find((x) => x.slug === active);
     const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
@@ -410,8 +412,8 @@ export class Component extends DCLogic {
   submitDraft() {}
 
   /** Answers the request a frame's approval bar displays (its tile and request id); the mock migration prompt has no backend. */
-  answerFrame(approval, allow) {
-    if (!answerFrameApproval(approval, allow, this.props.actions.chatAnswer)) {
+  answerFrame(approval, allow, always = false) {
+    if (!answerFrameApproval(approval, allow, this.props.actions.chatAnswer, always)) {
       this.notify(this.tr('Odpowiedz na prośbę o zgodę w terminalu sesji.'));
     }
   }
@@ -458,6 +460,17 @@ export class Component extends DCLogic {
     });
   }
 
+  /** The browser beside the session takes the place of the file preview. Without an address: its last page or the start page. */
+  openBrowser(url) {
+    this.setState({ barMenu: false, ...(this.state.mode === 'preview' ? this.previewReturn : {}) });
+    this.props.actions?.openBrowser?.(url);
+  }
+
+  toggleBrowser() {
+    if (this.props.browserOpen) { this.setState({ barMenu: false }); this.props.actions?.closeBrowser?.(); }
+    else this.openBrowser();
+  }
+
   enterPreview() {
     if (this.state.mode !== 'preview') this.previewReturn = { mode: this.state.mode, split: this.state.split };
     this.setState({ mode: 'preview', split: false });
@@ -471,20 +484,19 @@ export class Component extends DCLogic {
     if (!this.props.actions?.listFiles) return;
     const seq = ++this.pvListSeq;
     this.pvLoadingProj = projPath;
-    const loadingNow = this.state.previewKind !== 'page';
-    if (loadingNow) this.hideNativeNow();
+    this.hideNativeNow();
     // Do not set pvFilesProj until the listing resolves so tab switches wait for it instead of reading [].
-    this.setState({ pvFiles: [], pvLoading: loadingNow, pvError: '' });
+    this.setState({ pvFiles: [], pvLoading: true, pvError: '' });
     try {
       const files = await this.props.actions.listFiles(projPath);
       if (!this.alive || seq !== this.pvListSeq) return;
       this.pvLoadingProj = '';
       this.setState({ pvFiles: files, pvFilesProj: projPath });
-      // Read the live tab kind (the user may have switched from Page to Markdown while listing).
+      // Read the live tab kind (the user may have switched it while listing).
       const activeKind = this.state.previewKind;
       if (explicitRel) {
         await this.loadPreviewFile(projPath, explicitRel, wantedKind);
-      } else if (activeKind && activeKind !== 'page') {
+      } else {
         const picked = pickPreviewFile(files, activeKind);
         if (picked) {
           await this.loadPreviewFile(projPath, picked, activeKind);
@@ -492,20 +504,12 @@ export class Component extends DCLogic {
           this.hideNativeNow();
           this.setState({ pvRelPath: '', pvAbsPath: '', pvText: '', pvProjectPath: projPath, pvLoading: false, pvError: '' });
         }
-      } else {
-        this.setState({ pvLoading: false });
       }
     } catch (e) {
       if (!this.alive || seq !== this.pvListSeq) return;
       this.pvLoadingProj = '';
-      // A failed file listing must not hide the live web preview in Page mode.
-      const needsFiles = Boolean(explicitRel) || this.state.previewKind !== 'page';
       // Mark pvFilesProj so componentDidUpdate does not spin retrying; reload retries explicitly.
-      this.setState({
-        pvFilesProj: projPath,
-        pvLoading: false,
-        ...(needsFiles ? { pvError: String(e) } : {})
-      });
+      this.setState({ pvFilesProj: projPath, pvLoading: false, pvError: String(e) });
     }
   }
 
@@ -538,12 +542,6 @@ export class Component extends DCLogic {
 
   selectPreviewKind(kind) {
     const proj = this.activePreviewProject();
-    if (kind === 'page') {
-      this.pvSeq += 1;
-      const lastUrl = [...this.state.addrHistory].reverse().find((u) => /^https?:\/\//i.test(u)) || 'http://localhost:5173';
-      this.openPreviewWithUrl(lastUrl, 'page', true);
-      return;
-    }
     this.pvSeq += 1;
     this.hideNativeNow();
     this.setState({ mode: 'preview', previewKind: kind, pvEdit: false, pvError: '' });
@@ -574,35 +572,11 @@ export class Component extends DCLogic {
     if (!actions || !this.props.isTauri) return;
     const s = this.state;
     const blocked = !!this.props.overlayOpen || s.wtModal || s.killTargetId || s.barMenu || s.branchMenuId || s.moreMenuId;
-    const isPage = s.previewKind === 'page';
-    const isNativeFile = !isPage && !!s.pvRelPath && !!s.pvProjectPath && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
-    const shouldShow = s.mode === 'preview' && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && (isPage || isNativeFile);
+    const isNativeFile = !!s.pvRelPath && !!s.pvProjectPath && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
+    const shouldShow = s.mode === 'preview' && !blocked && !s.pvEdit && !s.pvLoading && !s.pvError && isNativeFile;
 
     if (!shouldShow) {
       this.hideNativeNow();
-      return;
-    }
-
-    if (isPage) {
-      const url = normalizePreviewUrl(s.previewUrl);
-      if (!url) {
-        this.hideNativeNow();
-        return;
-      }
-      const key = `url:${url}:${s.previewWide ? 1 : 0}`;
-      if (this.lastNativeKey === key) return;
-      const sameUrl = this.lastNativeKey.startsWith(`url:${url}:`);
-      this.lastNativeKey = key;
-      if (sameUrl) {
-        actions.updatePreviewBounds?.();
-        return;
-      }
-      actions.showNativeUrl?.(url).catch((e) => {
-        if (this.alive && this.lastNativeKey === key) {
-          this.lastNativeKey = '';
-          this.setState({ pvError: String(e) });
-        }
-      });
       return;
     }
 
@@ -622,46 +596,24 @@ export class Component extends DCLogic {
     });
   }
 
-  openPreviewWithUrl(url, kind, silent) {
-    const trimmed = String(url || '').trim() || 'http://localhost:5173';
-    const normalized = normalizePreviewUrl(trimmed);
-    const explicitHttp = /^https?:\/\//i.test(trimmed);
-    const nonHttpScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed) && !explicitHttp;
-    const isWeb = kind === 'page' || explicitHttp || (normalized !== null && !this.state.pvFiles.includes(trimmed));
-    if (isWeb || nonHttpScheme) {
-      if (!normalized) {
-        this.hideNativeNow();
-        this.setState({
-          mode: 'preview',
-          previewKind: 'page',
-          previewAddr: trimmed,
-          pvEdit: false,
-          pvLoading: false,
-          pvError: this.tr('Podaj poprawny adres URL.')
-        });
-        if (!silent) this.notify(this.tr('Podaj poprawny adres URL.'));
-        return;
-      }
-      this.setState({ pvError: '', pvLoading: false });
-      this.pushPreviewHistory(normalized, 'page');
-      if (!silent) this.notify('Podgląd: ' + normalized);
+  /** The address bar of the file preview: a path in the project; a web address goes to the browser. */
+  openAddress(raw) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return;
+    const web = normalizePreviewUrl(trimmed);
+    if (web && !this.state.pvFiles.includes(trimmed)) {
+      this.openBrowser(web);
       return;
     }
+    const otherScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed);
     const proj = this.activePreviewProject();
-    if (!proj) {
+    if (otherScheme || !proj) {
       this.hideNativeNow();
-      this.setState({
-        mode: 'preview',
-        previewAddr: trimmed,
-        pvEdit: false,
-        pvLoading: false,
-        pvError: this.tr('Podaj poprawny adres URL.')
-      });
-      if (!silent) this.notify(this.tr('Podaj poprawny adres URL.'));
+      this.setState({ mode: 'preview', previewAddr: trimmed, pvEdit: false, pvLoading: false, pvError: this.tr('Podaj poprawny adres URL.') });
       return;
     }
     this.setState({ previewAddr: trimmed });
-    void this.loadPreviewFile(proj.path, trimmed, kind);
+    void this.loadPreviewFile(proj.path, trimmed);
   }
 
   async savePreviewFile() {
@@ -769,7 +721,7 @@ export class Component extends DCLogic {
     if (id === 'full') { this.setState({ mode: s.mode === 'full' ? 'grid' : 'full', split: false }); return true; }
     if (id === 'preview') {
       if (s.mode === 'preview') this.setState(this.previewReturn);
-      else this.enterPreview();
+      else this.toggleBrowser();
       return true;
     }
     if (id === 'arrange') { this.triggerReflow(); return true; }
@@ -901,7 +853,7 @@ export class Component extends DCLogic {
       })),
       preview: (e) => {
         if (e && e.preventDefault) e.preventDefault();
-        this.openPreviewWithUrl('http://localhost:5173', 'page');
+        this.openBrowser();
       },
       draft: sess.draft,
       blank: !sess.draft,
@@ -1161,17 +1113,18 @@ export class Component extends DCLogic {
       panes,
       approve: () => this.answerFrame(chatPend, true),
       reject: () => this.answerFrame(chatPend, false),
-      approval: !!chatPend || (!!proj.approvalPending && stName === 'waiting'),
+      approveAlways: () => this.answerFrame(chatPend, true, true),
+      approval:!!chatPend || (!!proj.approvalPending && stName === 'waiting'),
       approvalText: chatPend ? chatPend.text : this.tr('Claude czeka na zgodę: uruchomić migrację na stagingu?'),
       approvalHasCwd: !!(chatPend && chatPend.cwd),
       approvalCwd: chatPend && chatPend.cwd ? this.tr('Katalog: {cwd}', { cwd: chatPend.cwd }) : '',
       approvalHasRaw: !!(chatPend && chatPend.raw),
       approvalRaw: chatPend && chatPend.raw ? chatPend.raw : '',
-      approvalOpen: !!(chatPend && chatPend.raw && (s.askOpen[chatPend.id] ?? true)),
-      approvalToggleLabel: chatPend && (s.askOpen[chatPend.id] ?? true) ? this.tr('Ukryj pełne żądanie') : this.tr('Pokaż pełne żądanie'),
-      toggleApprovalRaw: () => chatPend && this.setState((prev) => ({ askOpen: { ...prev.askOpen, [chatPend.id]: !(prev.askOpen[chatPend.id] ?? true) } })),
+      approvalOpen: !!(chatPend && chatPend.raw && (s.askOpen[chatPend.id] ?? !chatPend.rawClosed)),
+      approvalToggleLabel: chatPend && (s.askOpen[chatPend.id] ?? !chatPend.rawClosed) ? this.tr('Ukryj pełne żądanie') : this.tr('Pokaż pełne żądanie'),
+      toggleApprovalRaw: () => chatPend && this.setState((prev) => ({ askOpen: { ...prev.askOpen, [chatPend.id]: !(prev.askOpen[chatPend.id] ?? !chatPend.rawClosed) } })),
       approvalHasAlways: !!(chatPend && chatPend.alwaysRule),
-      approvalAlways: chatPend && chatPend.alwaysRule ? this.tr('„Zawsze” zezwoli w tej sesji: {rule}', { rule: chatPend.alwaysRule }) : '',
+      approvalAlways: chatPend && chatPend.alwaysRule ? alwaysText(chatPend.alwaysRule, (text) => this.tr(text)) : '',
       showRolebar: roleAccess.lead.enabled || roleAccess.worker.enabled,
       leadDisabled: !roleAccess.lead.enabled,
       workerDisabled: !roleAccess.worker.enabled,
@@ -1286,7 +1239,7 @@ export class Component extends DCLogic {
     const views = [
       { label: 'Siatka', key: '', icon: IC_VIEW_GRID, on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false }) },
       { label: 'Pełny ekran', key: '⌘E', icon: IC_VIEW_FULL, on: s.mode === 'full', pick: () => this.setState({ mode: 'full' }) },
-      { label: 'Podgląd', key: '⌘W', icon: IC_VIEW_PREV, on: s.mode === 'preview', pick: () => this.enterPreview() }
+      { label: 'Przeglądarka', key: '⌘W', icon: IC_VIEW_PREV, on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
     ];
 
     const layouts = [
@@ -1411,7 +1364,7 @@ export class Component extends DCLogic {
               icon: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20ZM2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z',
               label: this.tr('Przeglądarka'),
               key: '⌘W',
-              run: () => this.enterPreview(),
+              run: () => this.toggleBrowser(),
             },
             {
               id: 'markdown',
@@ -1480,7 +1433,6 @@ export class Component extends DCLogic {
     const killSess = killProj && s.killTargetSess ? s.sessions.find((x) => x.id === s.killTargetSess) : null;
 
     const previewKinds = [
-      { id: 'page', label: 'Strona' },
       { id: 'md', label: 'Markdown' },
       { id: 'img', label: 'Obraz' },
       { id: 'csv', label: 'Tabela' },
@@ -1494,16 +1446,14 @@ export class Component extends DCLogic {
     const isTauri = !!this.props.isTauri;
     const isTsv = s.pvRelPath.toLowerCase().endsWith('.tsv');
     const csvParsed = s.previewKind === 'csv' && s.pvRelPath && !s.pvLoading && !s.pvError ? parseCsv(s.pvText, isTsv ? '\t' : ',') : { headers: [], rows: [] };
-    const pvFileName = s.previewKind === 'page' ? s.previewUrl : (s.pvRelPath || '—');
+    const pvFileName = s.pvRelPath || '—';
     const pvHasFile = !!s.pvRelPath && !s.pvLoading && !s.pvError;
-    const pvIsNativeFile = pvHasFile && s.previewKind !== 'page' && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
+    const pvIsNativeFile = pvHasFile && (s.previewKind === 'img' || isNativePreviewKind(classifyFile(s.pvRelPath)));
     const pvEditable = pvHasFile && !pvIsNativeFile && (s.previewKind === 'md' || s.previewKind === 'csv' || s.previewKind === 'code');
-    const pvEmpty = s.previewKind !== 'page' && s.previewKind !== 'img' && !s.pvLoading && !s.pvError && !s.pvRelPath;
+    const pvEmpty = s.previewKind !== 'img' && !s.pvLoading && !s.pvError && !s.pvRelPath;
     const pvEmptyText = s.previewKind === 'img' || pvIsNativeFile
       ? (s.pvRelPath ? this.tr('Podgląd obrazów działa w aplikacji desktopowej Desk.') : this.tr('Brak pliku tego typu w projekcie.'))
       : this.tr('Brak pliku tego typu w projekcie.');
-    const showPageSlot = s.previewKind === 'page' && isTauri && !s.pvError && !!normalizePreviewUrl(s.previewUrl);
-    const showPagePlaceholder = s.previewKind === 'page' && !showPageSlot && !s.pvLoading && !s.pvError;
     const showImgSlot = pvIsNativeFile && isTauri;
     const showImgPlaceholder = (s.previewKind === 'img' || pvIsNativeFile) && !showImgSlot && !s.pvLoading && !s.pvError;
 
@@ -1565,6 +1515,8 @@ export class Component extends DCLogic {
       noClosed: s.closedStack.length === 0,
       openNew,
       openRun,
+      openHistory: this.props.openHistory,
+      hasChanges: !!this.props.toggleChanges, changesOpen: !!this.props.changesOpen, toggleChanges: this.props.toggleChanges,
       tabs,
       minis,
       barMenu: !!s.barMenu, toggleBarMenu: () => this.setState({ barMenu: !s.barMenu }), closeBarMenu: () => this.setState({ barMenu: false }),
@@ -1580,7 +1532,7 @@ export class Component extends DCLogic {
       gearViews: [
         { label: 'Jedna sesja', key: '⌘E', on: s.mode === 'full', pick: () => this.setState({ mode: 'full', barMenu: false }) },
         { label: 'Siatka', key: '', on: s.mode === 'grid', pick: () => this.setState({ mode: 'grid', split: false, barMenu: false }) },
-        { label: 'Podgląd', key: '⌘W', on: s.mode === 'preview', pick: () => { this.setState({ barMenu: false }); this.enterPreview(); } }
+        { label: 'Przeglądarka', key: '⌘W', on: !!this.props.browserOpen, pick: () => this.toggleBrowser() }
       ],
       fontDefault: s.font === 12,
       gearShell: () => { this.setState({ barMenu: false }); this.addShellTile(); },
@@ -1659,24 +1611,12 @@ export class Component extends DCLogic {
         if (s.addrIdx <= 0) return;
         const ni = s.addrIdx - 1;
         const url = s.addrHistory[ni];
-        if (/^https?:\/\//i.test(url)) {
-          this.pvSeq += 1;
-          this.setState({ addrIdx: ni, previewUrl: url, previewAddr: url, previewKind: 'page', pvEdit: false, pvError: '', pvLoading: false });
-          return;
-        }
         const proj = this.activePreviewProject();
         this.setState({ addrIdx: ni });
         if (proj) void this.loadPreviewFile(proj.path, url, undefined, false);
       },
       noAddrBack: s.addrIdx <= 0,
       addrReload: () => {
-        if (s.previewKind === 'page') {
-          if (this.props.isTauri) {
-            this.setState({ pvError: '' });
-            this.props.actions?.previewNav?.('reload');
-          }
-          return;
-        }
         if (s.pvRelPath && s.pvProjectPath) {
           void this.loadPreviewFile(s.pvProjectPath, s.pvRelPath, s.previewKind, false);
           return;
@@ -1690,40 +1630,26 @@ export class Component extends DCLogic {
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation?.();
-          this.setState({ previewAddr: s.previewKind === 'page' ? s.previewUrl : (s.pvRelPath || s.previewUrl) });
+          this.setState({ previewAddr: s.pvRelPath || s.previewUrl });
           return;
         }
         if (e.key !== 'Enter') return;
         e.preventDefault();
         e.stopPropagation?.();
-        const url = s.previewAddr.trim() || 'http://localhost:5173';
-        this.openPreviewWithUrl(url, undefined, true);
+        this.openAddress(s.previewAddr);
       },
       previewWide: s.previewWide,
       previewWideText: s.previewWide ? 'Zwęż podgląd' : 'Powiększ podgląd',
       previewWideIcon: s.previewWide ? IC_MIN : IC_VIEW_FULL,
       togglePreviewWide: () => this.setState((prev) => ({ previewWide: !prev.previewWide })),
-      openBrave: () => {
-        const target = normalizePreviewUrl(s.previewUrl);
-        if (!target) {
-          this.notify(this.tr('Podaj poprawny adres URL.'));
-          return;
-        }
-        if (this.props.actions?.openExternal) {
-          this.props.actions.openExternal(target).catch((e) => this.notify(String(e)));
-        }
-      },
       previewKinds,
       pvLoading: s.pvLoading,
       hasPvError: !!s.pvError,
       pvError: s.pvError,
       pvEmpty,
       pvEmptyText,
-      showPageSlot,
-      showPagePlaceholder,
       showImgSlot,
       showImgPlaceholder,
-      pvIsPage: s.previewKind === 'page',
       pvIsMd: s.previewKind === 'md' && pvHasFile && !pvIsNativeFile,
       pvIsImg: s.previewKind === 'img' || pvIsNativeFile,
       pvIsCsv: s.previewKind === 'csv' && pvHasFile && !pvIsNativeFile,

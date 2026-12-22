@@ -103,14 +103,15 @@ pub fn tool_paths(name: &str, input: &serde_json::Value) -> Vec<String> {
         }
     };
     match name.to_ascii_lowercase().as_str() {
-        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "edit_file" => {
-            for key in ["file_path", "path", "notebook_path", "file"] {
+        "edit" | "write" | "multiedit" | "notebookedit" | "write_file" | "edit_file" | "replace" => {
+            for key in ["file_path", "path", "Path", "notebook_path", "file"] {
                 if let Some(path) = input[key].as_str() {
                     add(path);
                 }
             }
         }
-        "file_change" => {
+        // Codex: the older output, its app server.
+        "file_change" | "filechange" => {
             if let Some(changes) = input.as_array().or_else(|| input["changes"].as_array()) {
                 for path in changes.iter().filter_map(|change| change["path"].as_str()) {
                     add(path);
@@ -342,8 +343,40 @@ pub fn diff(path: &Path, rel: &str, base: Option<&str>, edits: &[Edit]) -> Resul
     }
     Ok(String::from_utf8_lossy(&patch).into_owned())
 }
+type OddSettings = Vec<(std::ffi::OsString, &'static str)>;
+/// Settings that switch off every filter in a `config --null --name-only --list`: the ones for `-c`,
+/// and the ones `-c` would misread, because it ends a key at the first `=` in a driver's name.
+fn no_filters(names: &[u8], version: impl FnOnce() -> Option<(u32, u32)>) -> Result<(Vec<String>, OddSettings), String> {
+    let (mut plain, mut odd) = (Vec::new(), Vec::new());
+    for key in names.split(|b| *b == 0).filter(|k| k.starts_with(b"filter.")) {
+        let Some(driver) = [&b".clean"[..], b".smudge", b".process"].iter().find_map(|tail| key.strip_suffix(*tail)) else { continue };
+        for (key, value) in [(key.to_vec(), ""), ([driver, b".required"].concat(), "false")] {
+            match String::from_utf8(key) {
+                Ok(key) if !key.contains('=') => plain.push(format!("{key}={value}")),
+                Ok(key) => odd.push((key.into(), value)),
+                #[cfg(unix)]
+                Err(e) => odd.push((std::os::unix::ffi::OsStringExt::from_vec(e.into_bytes()), value)),
+                #[cfg(not(unix))]
+                Err(_) => return Err("Git filter cannot be switched off".into()),
+            }
+        }
+    }
+    // An older git ignores GIT_CONFIG_COUNT without a word, and the filter would run.
+    if !odd.is_empty() && version().is_none_or(|v| v < (2, 31)) {
+        return Err("Git filter cannot be switched off".into());
+    }
+    Ok((plain, odd))
+}
+fn git_version() -> Option<(u32, u32)> {
+    static VERSION: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    *VERSION.get_or_init(|| parse_version(&String::from_utf8_lossy(&Command::new("git").arg("--version").output().ok()?.stdout)))
+}
+fn parse_version(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.strip_prefix("git version ")?.split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.trim().parse().ok()?))
+}
 /// Git is read-only, non-interactive, bounded and cannot launch repo diff/filter helpers.
-fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let filters = if args.first() == Some(&"config") { Vec::new() } else {
         git(root, &["config", "--null", "--name-only", "--list"], 256 * 1024)?
@@ -352,11 +385,11 @@ fn git(root: &Path, args: &[&str], max: u64) -> Result<Vec<u8>, String> {
     command.arg("-C").arg(root);
     // Git may run clean/process filters even for a status or a diff. A project
     // must not turn this read-only panel into execution of its local config.
-    for key in filters.split(|b| *b == 0).filter_map(|s| std::str::from_utf8(s).ok()) {
-        if key.starts_with("filter.") && [".clean", ".smudge", ".process"].iter().any(|tail| key.ends_with(tail)) {
-            command.args(["-c", &format!("{key}=")]);
-            if let Some((driver, _)) = key.rsplit_once('.') { command.args(["-c", &format!("{driver}.required=false")]); }
-        }
+    let (plain, odd) = no_filters(&filters, git_version)?;
+    for setting in plain { command.args(["-c", &setting]); }
+    command.env("GIT_CONFIG_COUNT", odd.len().to_string());
+    for (i, (key, value)) in odd.iter().enumerate() {
+        command.env(format!("GIT_CONFIG_KEY_{i}"), key).env(format!("GIT_CONFIG_VALUE_{i}"), value);
     }
     let mut child = command
         .args(["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"])
@@ -452,6 +485,42 @@ mod tests {
         assert!(!snapshot(p, base.as_deref(), &[edit("src/a.ts")]).unwrap().git_error);
         assert!(diff(p, "src/a.ts", base.as_deref(), &[edit("src/a.ts")]).unwrap().contains("+const a = 444;"));
         assert!(!p.join("panel-filter-ran").exists());
+    }
+    #[test]
+    fn an_old_git_is_refused_only_where_a_filter_could_run() {
+        let plain = b"user.name\0filter.lfs.clean\0filter.lfs.required\0";
+        let (args, odd) = no_filters(plain, || panic!("the version does not matter")).unwrap();
+        assert_eq!((args, odd.len()), (vec!["filter.lfs.clean=".to_string(), "filter.lfs.required=false".into()], 0));
+        let odd = b"filter.a=b.process\0";
+        assert!(no_filters(odd, || Some((2, 30))).is_err());
+        assert!(no_filters(odd, || None).is_err());
+        assert_eq!(no_filters(odd, || Some((2, 31))).unwrap().1.len(), 2);
+        assert_eq!(parse_version("git version 2.30.9 (Apple Git-1)"), Some((2, 30)));
+        assert_eq!(parse_version("git version 3.0\n"), Some((3, 0)));
+        assert_eq!(parse_version("nie git"), None);
+    }
+    /// `-c key=value` ends the key at the first `=`: such a name got past the override.
+    #[cfg(unix)]
+    #[test]
+    fn a_filter_with_an_odd_name_never_runs_either() {
+        use std::io::Write;
+        for name in [&b"a=b"[..], b"z\xffly", b"kropka.w.nazwie"] {
+            let t = project(); let p = t.path();
+            init(p);
+            let attributes = [b"*.ts filter=".as_slice(), name, b"\n"].concat();
+            std::fs::write(p.join(".gitattributes"), attributes).unwrap();
+            let mut config = std::fs::OpenOptions::new().append(true).open(p.join(".git/config")).unwrap();
+            let section = [b"[filter \"".as_slice(), name, b"\"]\n\tclean = touch panel-filter-ran; cat\n\trequired = true\n"].concat();
+            config.write_all(&section).unwrap();
+            // The same length: only then git has to look inside, through the filter.
+            std::fs::write(p.join("src/a.ts"), "const a = 2;").unwrap();
+            Command::new("git").arg("-C").arg(p).args(["status", "--porcelain"]).output().unwrap();
+            assert!(p.join("panel-filter-ran").exists(), "{name:?}");
+            std::fs::remove_file(p.join("panel-filter-ran")).unwrap();
+            std::fs::write(p.join("src/a.ts"), "const a = 3;").unwrap();
+            assert_eq!(working_status(p).unwrap().get("src/a.ts").map(String::as_str), Some("M"));
+            assert!(!p.join("panel-filter-ran").exists(), "{name:?}");
+        }
     }
     #[test]
     fn session_changes_include_commits_staging_untracked_and_deletions_since_the_original_base() {

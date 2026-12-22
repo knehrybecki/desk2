@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-apply"
+description = "Enables the flow_apply command without any pre-configured scope."
+commands.allow = ["flow_apply"]
+
+[[permission]]
+identifier = "deny-flow-apply"
+description = "Denies the flow_apply command without any pre-configured scope."
+commands.deny = ["flow_apply"]

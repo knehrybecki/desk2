@@ -8,6 +8,7 @@ import { api } from "./api";
 // propagate: a disconnected service must never turn into a plausible demo.
 const reads: [keyof typeof api, unknown[]][] = [
   ["bootstrap", []], ["listProjects", []], ["listSessions", []], ["recentConversations", ["/test"]],
+  ["sessionHistory", [false]], ["sessionTranscript", ["claude", "", "test"]],
   ["projectFiles", ["/test"]], ["projectDir", ["/test", "src"]], ["runTargets", ["/test"]],
   ["listAgents", []], ["githubRepos", []], ["tileInfo", [["/test"]]], ["readText", ["/test/a"]],
   ["searchFiles", ["/test", "a"]], ["agentBrowserStatus", []], ["updateCheck", []],

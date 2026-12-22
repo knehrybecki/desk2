@@ -19,7 +19,7 @@ import {
   workflowFixtureApprove, workflowFixtureBus, workflowFixtureDelete, workflowFixtureList, workflowFixtureOnBus, workflowFixtureOnStatus,
   workflowFixturePause, workflowFixtureReassign, workflowFixtureRun, workflowFixtureSave, workflowFixtureSend, workflowFixtureStop,
 } from "./workflowFixture";
-import { fixtureAnswer, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
+import { fixtureAnswer, fixtureCommands, fixtureContext, fixtureInterrupt, fixtureListen, fixtureSend, fixtureStop } from "./chatFixture";
 import {
   voiceFixtureListenDownload,
   voiceFixtureListenFinal,
@@ -45,6 +45,7 @@ import {
 } from "./voiceFixture";
 import { liveFixtureActivity, liveFixtureCapture, liveFixtureDo } from "./liveFixture";
 import {
+  AUTOMATIONS_RUN_EVENT,
   VOICE_DOWNLOAD_EVENT,
   VOICE_FINAL_EVENT,
   VOICE_LEVEL_EVENT,
@@ -71,7 +72,8 @@ import {
   voiceFixtureSpeak,
   voiceFixtureSpeakStop,
 } from "./callFixture";
-import { WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT } from "@desk2/protocol";
+import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, WORKFLOW_STATUS_EVENT, type FlowDraftEvent, type FlowRun, type FlowView } from "@desk2/protocol";
+import { flowFixture } from "./flowFixture";
 import type {
   ScreenActivity,
   ScreenFront,
@@ -123,14 +125,18 @@ import type {
   ClaudeImportSummary,
   CoffeeLevel,
   CoffeeStatus,
+  ContextReport,
   Conversation,
   GithubRepo,
+  HistorySession,
   Layout,
+  PastEvent,
   PreviewBounds,
   Project,
   RunTarget,
   SessionInfo,
   SessionState,
+  SlashCommand,
   TileInfo,
   UpdateCheckResult,
   Usage,
@@ -570,11 +576,12 @@ const FALLBACK_SESSIONS: SessionInfo[] = [
   { slug: "shop-frontend-shell-1", path: `${FIX_ROOT}/shop-frontend`, agent: "shell", instance: 1 },
   { slug: "desk_2.0-claude-1", path: `${FIX_ROOT}/desk_2.0`, agent: "claude", instance: 1 },
 ];
+const secondsAgo = (n: number) => Math.floor(Date.now() / 1000) - n;
 const FALLBACK_STATES = (): SessionState[] => [
-  { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: Date.now() - 192_000, message: null, sessionId: null },
-  { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: Date.now() - 134_000, message: null, sessionId: null },
-  { slug: "shop-frontend-shell-1", state: "working", event: "", ts: Date.now() - 278_000, message: null, sessionId: null },
-  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: Date.now() - 840_000, message: null, sessionId: null },
+  { slug: "acme-crm-claude-1", state: "waiting", event: "", ts: secondsAgo(192), message: null, sessionId: null },
+  { slug: "acme-crm-wt-codex-1", state: "working", event: "", ts: secondsAgo(134), message: null, sessionId: null },
+  { slug: "shop-frontend-shell-1", state: "working", event: "", ts: secondsAgo(278), message: null, sessionId: null },
+  { slug: "desk_2.0-claude-1", state: "idle", event: "", ts: secondsAgo(840), message: null, sessionId: null },
 ];
 
 const FALLBACK_REMOTE: RemoteInfo = { running: true, nodeId: "7f3a1c21e0c21e", relayUrl: null, devices: FALLBACK_DEVICES };
@@ -1147,6 +1154,11 @@ export const api = {
   },
   recentConversations: async (path: string, saved: string[] = []): Promise<Conversation[]> =>
     isTauriRuntime() ? invoke<Conversation[]>("recent_conversations", { path, saved }) : fixtureConversations(),
+  /** Every conversation on this Mac, newest first. `count` also counts the messages (slow the first time). */
+  sessionHistory: async (count: boolean): Promise<HistorySession[]> =>
+    isTauriRuntime() ? invoke<HistorySession[]>("session_history", { count }) : (await import("./historyFixture")).fixtureHistory(FIX_ROOT, count),
+  sessionTranscript: async (agent: string, account: string, id: string): Promise<PastEvent[]> =>
+    isTauriRuntime() ? invoke<PastEvent[]>("session_transcript", { agent, account, id }) : (await import("./historyFixture")).fixtureTranscript(id),
   projectFiles: async (path: string): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("project_files", { path }) : ["README.md", "package.json", "src/main.tsx"],
   projectDir: async (path: string, rel: string): Promise<string[]> =>
@@ -1713,6 +1725,12 @@ export const api = {
   /** Subscribes to the normalized chat event stream; returns the unsubscribe function. */
   onChatEvent: async (cb: (e: ChatEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listenLocal<ChatEvent>("chat://event", cb) : fixtureListen(cb),
+  /** What the Claude CLI of this account lists after "/". About a second, no tokens. */
+  chatCommands: async (account: string | null): Promise<SlashCommand[]> =>
+    isTauriRuntime() ? invoke<SlashCommand[]>("chat_commands", { account }) : fixtureCommands(),
+  /** What fills the context of a Claude chat, also before its process starts. No tokens. */
+  chatContext: async (chat: { chatId: string; cwd: string; account: string | null; model: string | null; permission: ChatPermission; session: string | null }): Promise<ContextReport> =>
+    isTauriRuntime() ? invoke<ContextReport>("chat_context", chat) : fixtureContext(),
   chatDir: async (): Promise<string> => (isTauriRuntime() ? invoke<string>("chat_dir") : "/tmp/desk-chat"),
   tempChatCreate: async (id: string): Promise<{ id: string; cwd: string }> =>
     isTauriRuntime() ? invoke("temp_chat_create", { id }) : { id, cwd: `/tmp/desk-chat-temp/${id}` },
@@ -1804,6 +1822,11 @@ export const api = {
 
   droppedPaths: async (): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("dropped_paths") : [],
+  /** Paths of the files that were copied; empty when something else is on the clipboard. */
+  pastedPaths: async (): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("pasted_paths") : [],
+  /** Saves an image that has no file (a pasted screenshot) in Desk's own folder. */
+  chatKeepImage: (data: string): Promise<string> => invoke<string>("chat_keep_image", { data }),
   createSessionWorktree: async (
     projectPath: string,
     branch: string,
@@ -1871,6 +1894,38 @@ export const api = {
   onWorkflowBus: (cb: (e: WorkflowBusEvent) => void): Promise<() => void> =>
     isTauriRuntime() ? listen<WorkflowBusEvent>(WORKFLOW_BUS_EVENT, (ev) => cb(ev.payload)) : workflowFixtureOnBus(cb),
 
+  // --- custom workflows (flow/) ---
+  flowList: async (): Promise<FlowView[]> => (isTauriRuntime() ? invoke<FlowView[]>("flow_list") : flowFixture.list()),
+  flowRuns: async (): Promise<FlowRun[]> => (isTauriRuntime() ? invoke<FlowRun[]>("flow_runs") : flowFixture.runs()),
+  /** Starts the version the owner saw (`hash`); resolves to the id of the run. */
+  flowRun: async (project: string, id: string, hash: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_run", { project, id, hash }) : flowFixture.start(id)),
+  /** The run goes on with this version from the next step. */
+  flowApply: async (run: string, hash: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("flow_apply", { run, hash });
+  },
+  flowPause: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_pause", { run }) : flowFixture.pause(run)),
+  flowResume: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_resume", { run }) : flowFixture.resume(run)),
+  flowStop: async (run: string): Promise<void> => (isTauriRuntime() ? invoke("flow_stop", { run }) : flowFixture.stop(run)),
+  /** The owner's words to one session, or to all of them. */
+  flowSay: async (run: string, role: string | null, text: string): Promise<void> => (isTauriRuntime() ? invoke("flow_say", { run, role, text }) : flowFixture.say(run, role, text)),
+  flowAnswer: async (run: string, question: number, text: string): Promise<void> =>
+    isTauriRuntime() ? invoke("flow_answer", { run, question, text }) : flowFixture.answer(run, question, text),
+  /** The last lines of a session's terminal. */
+  flowPeek: async (run: string, role: string): Promise<string> => (isTauriRuntime() ? invoke<string>("flow_peek", { run, role }) : flowFixture.peek(role)),
+  /** The session to change a workflow in; resolves to its slug. */
+  flowEdit: async (project: string, id: string): Promise<string> => {
+    if (!isTauriRuntime()) throw new Error("Zmiana workflow wymaga aplikacji desktopowej Desk.");
+    return invoke<string>("flow_edit", { project, id });
+  },
+  onFlowRun: (cb: (run: FlowRun) => void): Promise<() => void> => (isTauriRuntime() ? listen<FlowRun>(FLOW_RUN_EVENT, (ev) => cb(ev.payload)) : flowFixture.onRun(cb)),
+  /** Sets the hour the version with this hash starts at by itself. */
+  flowPlan: async (project: string, id: string, hash: string, at: string, daily: boolean): Promise<void> =>
+    isTauriRuntime() ? invoke("flow_plan", { project, id, hash, at, daily }) : flowFixture.plan(id, { at, daily }),
+  flowUnplan: async (project: string, id: string): Promise<void> => (isTauriRuntime() ? invoke("flow_unplan", { project, id }) : flowFixture.plan(id, null)),
+  onFlowPlan: (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listen(FLOW_PLAN_EVENT, () => cb()) : flowFixture.onPlan(cb)),
+  onFlowDraft: (cb: (e: FlowDraftEvent) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen<FlowDraftEvent>(FLOW_DRAFT_EVENT, (ev) => cb(ev.payload)) : flowFixture.onDraft(cb),
+
   // --- automations (automations.rs) ---
   automationsChannels: async (): Promise<AutomationChannelsStatus> => isTauriRuntime()
     ? invoke("automations_channels") : { settings: { smtp: null, grokModel: "" }, smtpReady: false, grokReady: false, hosts: [] },
@@ -1886,11 +1941,20 @@ export const api = {
   },
   automationsRuns: async (id: string): Promise<BotRun[]> =>
     isTauriRuntime() ? invoke<BotRun[]>("automations_runs", { id }) : FALLBACK_RUNS.filter((r) => r.botId === id),
-  automationsMemory: async (id: string): Promise<string> => invoke<string>("automations_memory", { id }),
-  automationsSaveMemory: async (id: string, memory: string): Promise<void> => invoke<void>("automations_save_memory", { id, memory }),
+  automationsMemory: async (id: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("automations_memory", { id }) : "",
+  automationsSaveMemory: async (id: string, memory: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke<void>("automations_save_memory", { id, memory });
+  },
+  automationsWorkspace: async (id: string): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("automations_workspace", { id }) : "",
   automationsWebhook: async (id: string): Promise<{ url: string; secret: string }> => invoke("automations_webhook", { id }),
   automationsTemplates: async (): Promise<BotTemplate[]> =>
     isTauriRuntime() ? invoke<BotTemplate[]>("automations_templates") : [],
+  onAutomationsRun: (cb: (run: BotRun) => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<BotRun>(AUTOMATIONS_RUN_EVENT, cb) : Promise.resolve(() => {}),
+  onAutomationsChanged: (cb: () => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal<unknown>("automations://changed", () => cb()) : Promise.resolve(() => {}),
 
   // --- docker (docker.rs) ---
   dockerSnapshot: async (): Promise<DockerSnapshot> =>

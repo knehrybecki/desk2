@@ -30,6 +30,8 @@ export interface SleptSession {
   agent: string;
   instance: number;
   account?: string | null;
+  /** Conversation of its terminal, to go on with when it wakes up. */
+  sessionId?: string | null;
 }
 
 export interface ProjectGroup {
@@ -207,6 +209,7 @@ export interface RestoredSession {
 
 export type HookState = "working" | "waiting" | "idle" | "exited";
 
+/** `ts` is Unix time in seconds, as the hooks write it. */
 export interface SessionState {
   slug: string;
   state: HookState;
@@ -222,6 +225,24 @@ export interface Conversation {
   prompt: string;
   branch: string | null;
   modifiedMs: number;
+}
+
+/** One conversation of the session history: every folder, every account, Claude and Codex. */
+export interface HistorySession {
+  id: string;
+  agent: "claude" | "codex";
+  account: string;
+  path: string;
+  title: string;
+  /** The last message; `mine` = written by the person. */
+  last: { mine: boolean; text: string } | null;
+  model: string | null;
+  branch: string | null;
+  /** null: not counted yet. */
+  messages: number | null;
+  modifiedMs: number;
+  /** Terminal tile the conversation runs in now. */
+  tile: string | null;
 }
 
 export interface Bootstrap {
@@ -308,8 +329,35 @@ export type ChatPermission = "yolo" | "ask" | "read";
 /** CLI diagnosis. Only `credits_required` (with the CLI's own reset time) lets Desk use the owner's configured API fallback. */
 export type ClaudeQuotaStatus = "credits_required" | "wait_ended" | "cli_resumed" | "reset_awaiting_user";
 
+/** `old` and `new`: the number of the first line before and after the change, 0 when nobody tells it. */
+export interface Hunk {
+  old: number;
+  new: number;
+  /** Each begins with a space, `+` or `-`. */
+  lines: string[];
+}
+/** What a step of an agent did to one file, the same for every agent. */
+export interface FileChange {
+  path: string;
+  kind: "add" | "update" | "delete";
+  /** Where the file is now, when it was moved. */
+  moved?: string;
+  added: number;
+  removed: number;
+  hunks: Hunk[];
+  /** Some lines were left out; the counts are of the whole change. */
+  cut?: boolean;
+}
+export interface PlanStep {
+  text: string;
+  status: "pending" | "running" | "done";
+}
+
 /** Payload of chat://event. Text and thinking are incremental, usage is a snapshot. */
-export type ChatEvent = { chatId: string } & (
+export type ChatEvent = { chatId: string } & ChatEventBody;
+/** An event of a kept conversation; `at` in ms. */
+export type PastEvent = { at: number } & ChatEventBody;
+export type ChatEventBody =
   | { type: "turn_start" }
   /** Tile chat (mirror): a message the owner wrote in the terminal. */
   | { type: "user_message"; text: string }
@@ -318,9 +366,19 @@ export type ChatEvent = { chatId: string } & (
   /** Settings observed in the terminal, never inferred from chat defaults. */
   | { type: "configuration"; model?: string; effort?: string }
   | { type: "text_delta"; text: string }
+  /** An empty text only marks when the agent begins or stops thinking: most keep their thoughts to themselves. */
   | { type: "thinking_delta"; text: string }
-  | { type: "tool_call"; id: string; name: string; input: string; filePaths?: string[]; recordedAt?: number }
-  | { type: "tool_result"; id: string; ok: boolean; output: string; filePaths?: string[] }
+  /**
+   * `input`: JSON, or the plain text of a command. `parent`: the call that started the sub-agent whose step this is.
+   * `changes`: what it is about to change.
+   */
+  | { type: "tool_call"; id: string; name: string; input: string; filePaths?: string[]; recordedAt?: number; parent?: string; changes?: FileChange[] }
+  /** `changes`: what it did change. `ms`: how long it took, when the agent tells it. */
+  | { type: "tool_result"; id: string; ok: boolean; output: string; filePaths?: string[]; changes?: FileChange[]; ms?: number }
+  /** The whole list of steps the agent works by, every time it changes. */
+  | { type: "plan"; steps: PlanStep[] }
+  /** What a sub-agent says, which is not the answer of the conversation. */
+  | { type: "subagent_text"; parentToolId: string; text: string }
   | { type: "subagent_start"; parentToolId: string; agent: string }
   | { type: "subagent_end"; parentToolId: string; agent: string }
   /** `alwaysRule`: scope (`Tool(scope)`) of the rule "always" adds; absent = "always" is not offered. */
@@ -335,11 +393,41 @@ export type ChatEvent = { chatId: string } & (
       costUsd?: string;
     }
   | { type: "turn_end"; sessionId: string | null; interrupted: boolean }
+  /** The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them. */
+  | { type: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
   | { type: "models"; models: { id: string; name: string }[]; current: string | null }
   | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
-  | { type: "persistent"; status: PersistentStatus }
-);
+  | { type: "persistent"; status: PersistentStatus };
+
+/** A "/" command as the agent's own CLI lists it (`chat_commands`). */
+export interface SlashCommand {
+  name: string;
+  /** Other names the CLI takes for it. */
+  aliases: string[];
+  /** What it does and its arguments, in the CLI's words. */
+  text: string;
+  hint: string;
+  /** false: a skill, or a command of a plugin or of the person. */
+  builtin: boolean;
+}
+
+/** What fills the context, counted by the agent's CLI (`chat_context`). */
+export interface ContextPart {
+  id: string;
+  /** The CLI's own name, for a part the page does not know. */
+  name: string;
+  tokens: number;
+  /** `deferred` is loaded only when the agent needs it, so it is not in `used`. */
+  kind: "used" | "deferred" | "buffer" | "free";
+}
+export interface ContextReport {
+  used: number;
+  limit: number;
+  parts: ContextPart[];
+  /** false: without the MCP servers, which start with the next message. */
+  live: boolean;
+}
 
 // ── Desk 2.0: Auto-Import from Claude (MCP Servers & Skills) ────────────────
 
@@ -516,6 +604,201 @@ export interface AgentBusMessage {
   meta?: string;
 }
 
+// ── Desk 2.0: Custom workflows (apps/desktop/src-tauri/src/flow) ────────────
+
+/** An agent on one account: who can sit down to the work of a session. */
+export interface FlowSeat {
+  agent: string;
+  model?: string;
+  effort?: string;
+  account?: string;
+}
+
+export interface FlowRole extends FlowSeat {
+  id: string;
+  name: string;
+  /** Who takes the work over at a limit, in order; after the last one comes the first again. */
+  relay?: FlowSeat[];
+  task: string;
+  access: "czyta" | "zmienia";
+  /** Sessions with the same copy see each other's changes. */
+  copy: string;
+}
+
+/** Work goes from one session to another after the result `on`. */
+export interface FlowLink {
+  from: string;
+  to: string;
+  on: string;
+  label: string;
+  split: boolean;
+}
+
+export interface FlowDef {
+  version: number;
+  id: string;
+  name: string;
+  goal: string;
+  start: string[];
+  roles: FlowRole[];
+  links: FlowLink[];
+  end: { at?: string; hours?: number; rounds?: number; emptyRounds?: number };
+  stuck: "odloz" | "zapytaj" | "zdecyduj";
+  main: "czeka-na-wlasciciela";
+  maxSessions: number;
+  maxTries: number;
+  /** What the agent assumed instead of asking. */
+  assumptions: string[];
+  /** Percent of an account's limit at which the next one takes over. Left out: 90. */
+  limitAt?: number;
+  /** When the owner wants it started; the card offers that hour. */
+  startAt?: { at: string; daily: boolean };
+}
+
+/** The hour a workflow starts at by itself. */
+export interface FlowPlan {
+  at: string;
+  daily: boolean;
+  /** Null: it will not start any more, `why` says what happened. */
+  nextMs: number | null;
+  /** The workflow has changed since: the owner has to confirm the hour again. */
+  stale: boolean;
+  why: string | null;
+}
+
+/** A saved workflow; `def` is null when its file cannot be read (`error` says why). */
+export interface FlowView {
+  project: string;
+  projectName: string;
+  id: string;
+  def: FlowDef | null;
+  /** Fingerprint of what the owner saw: starting takes exactly this version. */
+  hash: string;
+  /** The session that wrote it. */
+  author: string | null;
+  updatedMs: number;
+  /** The sessions work in copies of the code; without git they work right in the folder. */
+  git: boolean;
+  warnings: string[];
+  error: string | null;
+  /** Its latest run. */
+  run: string | null;
+  plan: FlowPlan | null;
+}
+
+export interface FlowHandover {
+  role: string;
+  result: string;
+  text: string;
+  items: { title: string; detail: string }[];
+}
+
+/** A case on its way between the sessions. */
+export interface FlowJob {
+  id: number;
+  /** The session that has the case, or gets it next. */
+  role: string;
+  state: "queued" | "active" | "split" | "saving" | "aside" | "done";
+  round: number;
+  item: number | null;
+  parent: number | null;
+  from: FlowHandover[];
+  /** Branches with its unfinished changes. */
+  branches: string[];
+}
+
+export interface FlowItem {
+  id: number;
+  title: string;
+  detail: string;
+  state: "new" | "aside" | "done";
+  round: number;
+  commit: string | null;
+}
+
+export interface FlowRoleRun {
+  slug: string | null;
+  copy: string;
+  /** `handing`: near its limit, it describes the case for the next account. */
+  phase: "idle" | "opening" | "sending" | "working" | "approval" | "handing";
+  turn: "starting" | "idle" | "working" | "approval" | "limit" | "woke" | "gone";
+  /** Which of its accounts works now: 0 is its own, then `relay`. */
+  seat: number;
+  /** That account in `FlowRun.accounts`. */
+  account: string;
+  /** Every account has run out: the case waits until then. */
+  wakeMs: number | null;
+  job: number | null;
+  sinceMs: number;
+  /** Cases this session has handed in. */
+  done: number;
+  notes: string[];
+}
+
+export interface FlowBusMsg {
+  seq: number;
+  at: number;
+  kind: "round" | "handover" | "question" | "answer" | "owner" | "note" | "error";
+  from: string | null;
+  to: string | null;
+  text: string;
+  result: string | null;
+  items: string[];
+  question: number | null;
+}
+
+export interface FlowQuestion {
+  id: number;
+  job: number;
+  role: string;
+  slug: string | null;
+  text: string;
+  options: string[];
+  askedMs: number;
+  answer: string | null;
+}
+
+/** One run of a workflow; also the payload of `flow://run`. */
+export interface FlowRun {
+  id: string;
+  flowId: string;
+  name: string;
+  project: string;
+  hash: string;
+  def: FlowDef;
+  state: "running" | "paused" | "waiting" | "done" | "stopped";
+  /** Why it ended or waits. */
+  reason: string;
+  startedMs: number;
+  endedMs: number | null;
+  endAtMs: number | null;
+  round: number;
+  emptyRounds: number;
+  roles: Record<string, FlowRoleRun>;
+  jobs: FlowJob[];
+  items: FlowItem[];
+  copies: Record<string, { path: string | null; branch: string | null; heldBy: number | null; commits: number }>;
+  bus: FlowBusMsg[];
+  questions: FlowQuestion[];
+  /** What is known about the limits of its accounts. */
+  accounts: Record<string, { limit?: { used: number; resetsMs: number }; outUntilMs: number }>;
+  /** Goes up with every visible change; older ones are dropped. */
+  seq: number;
+  git: boolean;
+}
+
+/** A session has put a workflow together: payload of `flow://draft`. */
+export interface FlowDraftEvent {
+  project: string;
+  id: string;
+  name: string;
+  author: string | null;
+}
+
+export const FLOW_RUN_EVENT = "flow://run";
+export const FLOW_DRAFT_EVENT = "flow://draft";
+export const FLOW_PLAN_EVENT = "flow://plan";
+
 // ── Desk 2.0: Bots & Automations (apps/desktop/src-tauri/src/automations.rs) ─
 
 export type BotPermissionMode = "read" | "ask" | "yolo";
@@ -535,6 +818,16 @@ export interface BotSpec {
   effort?: string;
   accountId?: string;
   tokenBudget?: number;
+  /** Automatically switch to another account or available provider on usage/rate limit. */
+  autoFailover?: boolean;
+  /** Optional explicit backup agent id when primary hits a limit (e.g. "codex", "agy", "claude"). */
+  fallbackAgent?: string;
+  /** Optional backup model id. */
+  fallbackModel?: string;
+  /** Optional backup effort. */
+  fallbackEffort?: string;
+  /** Proactive alert mode: skip noisy notifications when a routine replies with [NO_ACTION] / [BRAK_ZMIAN]. */
+  quietWhenNoAction?: boolean;
   name: string;
   /** Dot colour (#rrggbb) or an animal id */
   avatar: string;

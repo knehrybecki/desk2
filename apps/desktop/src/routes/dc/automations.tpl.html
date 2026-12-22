@@ -327,7 +327,7 @@
             <sc-if value="{{remoteSelected}}" hint-placeholder-val="{{false}}">
               <input class="field" value="{{draft.project}}" onChange="{{pickProject}}" placeholder="/srv/projekt" maxlength="1024" aria-label="Folder repozytorium na serwerze">
               <label class="check"><input type="checkbox" checked="{{draft.remoteReport}}" onChange="{{toggleRemote}}">Zezwalam na odczyt zmian w repozytorium (indeks i drzewo robocze) i ostatnich 10 commitów przez SSH</label>
-              <p class="caption muted">Tylko stały raport repozytorium: zmiany w indeksie i w drzewie roboczym (także nowe pliki) oraz ostatnie commity. Bez zmian plików i bez uruchamiania agenta na serwerze. Claude opisuje wynik lokalnie, bez narzędzi.</p>
+              <span class="caption muted">Tylko stały raport repozytorium: zmiany w indeksie i w drzewie roboczym (także nowe pliki) oraz ostatnie commity. Bez zmian plików i bez uruchamiania agenta na serwerze. Claude opisuje wynik lokalnie, bez narzędzi.</span>
             </sc-if>
           </div>
 
@@ -397,7 +397,7 @@
                 <label class="lbl">Wysiłek<input class="field" value="{{draft.effort}}" onChange="{{typeEffort}}" placeholder="high / max"></label>
               </div>
               <div class="pair">
-                <label class="lbl">Limit / dzień<input class="field" inputMode="numeric" value="{{draft.dailyLimit}}" onChange="{{typeLimit}}" placeholder="Bez limitu" maxlength="10"></label>
+                <label class="lbl">Uruchomienia dziennie<input class="field" inputMode="numeric" value="{{draft.dailyLimit}}" onChange="{{typeLimit}}" placeholder="Bez limitu" maxlength="10"></label>
                 <label class="lbl">Budżet tokenów<input class="field" type="number" min="1" value="{{draft.tokenBudget}}" onChange="{{typeBudget}}" placeholder="Bez limitu"></label>
               </div>
               <label class="check"><input type="checkbox" checked="{{draft.reviewWithGrok}}" onChange="{{toggleReview}}" disabled="{{reviewDisabled}}">Claude + Grok: wykonanie i sprawdzenie</label>
@@ -411,9 +411,8 @@
                 <sc-if value="{{noPhone}}"><span class="caption muted">Aby wysyłać odpowiedzi na telefon, najpierw go sparuj.</span></sc-if>
                 <sc-if value="{{emailSelected}}">
                   <input class="field" type="email" value="{{draft.emailTo}}" onChange="{{typeEmail}}" placeholder="Odbiorca e-mail" maxlength="254" autoComplete="off">
-                  <sc-if value="{{emailNotReady}}"><p class="t-rose caption" role="alert">Skonfiguruj SMTP w Kanałach automatyzacji.</p></sc-if>
-                  <p class="caption muted">Zapisując, zezwalasz na wysyłanie wyników tego bota na podany adres. Agent nie może zmienić odbiorcy.</p>
-                </sc-if>
+                  <span class="caption muted">Zapisując, zezwalasz na wysyłanie wyników tego bota na podany adres. Agent nie może zmienić odbiorcy.</span>
+                  <sc-if value="{{emailNotReady}}"><p class="t-rose caption" role="alert">Skonfiguruj SMTP w Kanałach automatyzacji.</p></sc-if>                </sc-if>
               </div>
             </div>
           </details>

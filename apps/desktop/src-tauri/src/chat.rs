@@ -3,12 +3,16 @@
 //! for the conversation. Only the legacy exec fallback consumes it to EOF.
 
 pub(crate) mod catalog;
+pub(crate) mod changes;
+pub(crate) mod control;
 mod generic;
 pub(crate) mod connectors;
 mod parse;
+pub(crate) use parse::{mcp_name, web_step};
 mod policy;
 pub(crate) use policy::opencode_version_supported;
 mod rpc;
+pub(crate) mod short;
 #[cfg(all(test, unix))]
 mod fake_tests;
 
@@ -16,6 +20,7 @@ use parse::Turn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -84,17 +89,25 @@ pub enum ChatEvent {
     TextDelta {
         text: String,
     },
+    /// Most agents keep their thoughts to themselves: an empty text still marks when they begin and end.
     ThinkingDelta {
         text: String,
     },
     ToolCall {
         id: String,
         name: String,
+        /// JSON, or the plain text of a command.
         input: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         file_paths: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         recorded_at: Option<u64>,
+        /// The step of a sub-agent: the call that started it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        /// What it is about to change. The result tells what it did change.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<changes::FileChange>,
     },
     ToolResult {
         id: String,
@@ -102,6 +115,20 @@ pub enum ChatEvent {
         output: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         file_paths: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<changes::FileChange>,
+        /// How long it took, when the agent tells it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ms: Option<u64>,
+    },
+    /// The whole list of steps the agent works by, every time it changes.
+    Plan {
+        steps: Vec<PlanStep>,
+    },
+    /// What a sub-agent says, which is not the answer of the conversation.
+    SubagentText {
+        parent_tool_id: String,
+        text: String,
     },
     SubagentStart {
         parent_tool_id: String,
@@ -136,6 +163,14 @@ pub enum ChatEvent {
         session_id: Option<String>,
         interrupted: bool,
     },
+    /// The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them.
+    Compaction {
+        state: CompactionState,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
     /// Models an ACP agent offers for the session (from session/new).
     Models {
         models: Vec<ModelInfo>,
@@ -156,6 +191,91 @@ pub enum ChatEvent {
 pub struct ModelInfo {
     pub id: String,
     pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlanStep {
+    pub text: String,
+    pub status: StepStatus,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StepStatus {
+    Pending,
+    Running,
+    Done,
+}
+
+impl PlanStep {
+    /// The list as Codex tells it (`step`), an ACP agent (`content`) or Antigravity (`title`).
+    pub(crate) fn list(steps: &serde_json::Value) -> Vec<Self> {
+        let steps = steps.as_array().map(Vec::as_slice).unwrap_or_default();
+        steps.iter().filter_map(|step| {
+            let text = ["step", "content", "title"].iter().find_map(|key| step[*key].as_str())?;
+            let status = match step["status"].as_str() {
+                Some("inProgress" | "in_progress") => StepStatus::Running,
+                Some("completed" | "done" | "skipped") => StepStatus::Done,
+                _ => StepStatus::Pending,
+            };
+            Some(Self { text: short::clip(text, 400), status })
+        }).take(100).collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum CompactionState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// The "model" of what the Claude CLI writes by itself, as the answer to a command or about an error.
+pub(crate) const SYNTHETIC: &str = "<synthetic>";
+
+/// Plain text of a CLI for the chat, which shows Markdown: a line stays a line. Text that is Markdown already does not change.
+pub(crate) fn plain_lines(text: &str) -> String {
+    if text.starts_with('#') || text.contains("\n#") || text.contains("\n|") {
+        return text.into();
+    }
+    text.lines().map(str::trim_end).collect::<Vec<_>>().join("  \n")
+}
+
+impl ChatEvent {
+    /// A thought that came whole. The mark after it keeps the next one apart.
+    pub(crate) fn thought(text: String) -> impl Iterator<Item = Self> {
+        let end = (!text.is_empty()).then(String::new);
+        std::iter::once(text).chain(end).map(|text| Self::ThinkingDelta { text })
+    }
+
+    /// The agent itself says or asks something: this belongs to an answer.
+    fn speaks(&self) -> bool {
+        matches!(self, Self::TextDelta { .. } | Self::ThinkingDelta { .. } | Self::ToolCall { parent: None, .. } | Self::PermissionRequest { .. })
+    }
+
+    /// The work of an agent in the background, which goes on between answers.
+    fn background(&self) -> bool {
+        matches!(self, Self::ToolCall { .. } | Self::ToolResult { .. } | Self::SubagentText { .. } | Self::SubagentEnd { .. })
+    }
+}
+
+impl From<CompactionState> for ChatEvent {
+    fn from(state: CompactionState) -> Self {
+        Self::Compaction { state, before: None, after: None }
+    }
+}
+
+impl ChatEvent {
+    /// `meta`: what the Claude CLI tells about a finished compaction, in its output or in a transcript.
+    pub fn compacted(meta: &serde_json::Value) -> Self {
+        let tokens = |output: &str, transcript: &str| meta[output].as_u64().or_else(|| meta[transcript].as_u64());
+        Self::Compaction {
+            state: CompactionState::Done,
+            before: tokens("pre_tokens", "preTokens"),
+            after: tokens("post_tokens", "postTokens"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -400,7 +520,7 @@ impl Config {
             cmd.args(["--permission-prompt-tool", "stdio"]);
         }
         match self.permission {
-            Permission::Yolo => cmd.arg("--dangerously-skip-permissions"),
+            Permission::Yolo => cmd.args(crate::agents::claude_full().split(' ')),
             Permission::Ask => cmd.args(["--permission-mode", "default"]),
             Permission::Edit => cmd.args(["--permission-mode", "acceptEdits"]),
             Permission::Read if self.mcp.inspect => cmd.args(CLAUDE_READ_TOOLS),
@@ -461,9 +581,21 @@ impl Config {
         let mut files = Vec::new();
         let mut images = Vec::new();
         let mut blocks = Vec::new();
+        let mut shown = Vec::new();
         for attachment in attachments {
-            let (path, data) = match attachment {
-                Attachment::Picked { path, image, .. } => (path, image),
+            let data = match attachment {
+                Attachment::Picked { path, image: Some(data), .. } => {
+                    // A pasted image that could not be saved has a name, but no file.
+                    if path.is_absolute() {
+                        shown.push(path);
+                    }
+                    data
+                }
+                // A file, or an image nobody could read: a reference only, subject to CLI permissions.
+                Attachment::Picked { path, image: None, .. } => {
+                    files.push(path);
+                    continue;
+                }
                 Attachment::Path(path) => {
                     let path = self.cwd.join(path);
                     if image_type(&path).is_none() {
@@ -482,21 +614,10 @@ impl Config {
                         self.cwd.clone()
                     };
                     let rel = path.strip_prefix(&root).map_err(|_| "Select external images with the file picker")?;
-                    let bytes = crate::project::read_regular(&root, rel, MAX_INLINE_IMAGE)?;
-                    (path, Some(STANDARD.encode(bytes)))
+                    STANDARD.encode(crate::project::read_regular(&root, rel, MAX_INLINE_IMAGE)?)
                 }
             };
-            let Some((ext, media, format)) = image_type(&path) else {
-                // Non-image attachments are references only, subject to CLI permissions.
-                files.push(path);
-                continue;
-            };
-            let data = data.ok_or("Missing image snapshot")?;
-            if data.len() > (MAX_INLINE_IMAGE as usize).div_ceil(3) * 4 {
-                return Err("Image is too large".into());
-            }
-            let bytes = STANDARD.decode(&data).map_err(|e| e.to_string())?;
-            validate_image(&bytes, format)?;
+            let (bytes, (ext, media, _)) = decode_image(&data)?;
             if self.agent == Agent::Claude {
                 blocks.push(json!({"type":"image","source":{"type":"base64","media_type":media,"data":data}}));
             } else {
@@ -509,6 +630,9 @@ impl Config {
         }
         if !files.is_empty() {
             text.push_str(&format!("\n\nAttached file paths: {}", json!(files)));
+        }
+        if !shown.is_empty() {
+            text.push_str(&format!("\n\nThe attached images are also files: {}", json!(shown)));
         }
         if self.agent == Agent::Claude {
             let content = if blocks.is_empty() {
@@ -528,6 +652,10 @@ impl Config {
 }
 
 const MAX_INLINE_IMAGE: u64 = 5 * 1024 * 1024;
+/// What the file picker hands to the page, which makes a large image smaller before it is sent.
+const MAX_PICKED_IMAGE: u64 = 40 * 1024 * 1024;
+const PASTED_PREFIX: &str = "obraz-";
+const PASTED_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -538,28 +666,71 @@ pub enum Attachment {
     Picked { path: PathBuf, external: bool, image: Option<String> },
 }
 
-fn image_type(path: &Path) -> Option<(&'static str, &'static str, image::ImageFormat)> {
+/// Extension, media type and format of an image the agents accept.
+type ImageType = (&'static str, &'static str, image::ImageFormat);
+
+fn accepted(format: image::ImageFormat) -> Option<ImageType> {
     use image::ImageFormat::*;
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => Some((".png", "image/png", Png)),
-        "jpg" | "jpeg" => Some((".jpg", "image/jpeg", Jpeg)),
-        "webp" => Some((".webp", "image/webp", WebP)),
-        "gif" => Some((".gif", "image/gif", Gif)),
+    match format {
+        Png => Some((".png", "image/png", Png)),
+        Jpeg => Some((".jpg", "image/jpeg", Jpeg)),
+        WebP => Some((".webp", "image/webp", WebP)),
+        Gif => Some((".gif", "image/gif", Gif)),
         _ => None,
     }
 }
 
-fn validate_image(bytes: &[u8], format: image::ImageFormat) -> Result<(), String> {
-    if bytes.len() as u64 > MAX_INLINE_IMAGE || image::guess_format(bytes).ok() != Some(format) {
-        return Err("Invalid or oversized image".into());
+fn image_type(path: &Path) -> Option<ImageType> {
+    accepted(image::ImageFormat::from_path(path).ok()?)
+}
+
+/// Bytes of a complete image and its type by content: a name can lie ("photo.png" that is a JPEG).
+fn decode_image(data: &str) -> Result<(Vec<u8>, ImageType), String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let refused = || tr!("Obrazek jest uszkodzony albo za duży", "The image is damaged or too large").to_string();
+    if data.len() > (MAX_INLINE_IMAGE as usize).div_ceil(3) * 4 {
+        return Err(refused());
     }
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let bytes = STANDARD.decode(data).map_err(|_| refused())?;
+    let kind = image::guess_format(&bytes).ok().and_then(accepted).ok_or_else(refused)?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&bytes), kind.2);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().map(|_| ()).map_err(|e| format!("Invalid image: {e}"))
+    reader.decode().map_err(|_| refused())?;
+    Ok((bytes, kind))
+}
+
+/// A pasted image has no file. Desk keeps a copy for a while: a terminal chat can only take a path,
+/// and any agent may need the file itself ("put this picture on the page").
+fn keep_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
+    let (bytes, (ext, ..)) = decode_image(data)?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let old = || entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PASTED_KEPT));
+        if entry.file_name().to_string_lossy().starts_with(PASTED_PREFIX) && old() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let name = format!("{PASTED_PREFIX}{}-", chrono::Local::now().format("%Y-%m-%d-%H%M%S"));
+    let mut file = tempfile::Builder::new().prefix(&name).suffix(ext).tempfile_in(dir).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    file.keep().map(|(_, path)| path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn chat_keep_image(lock: State<crate::lock::Lock>, data: String) -> Result<PathBuf, String> {
+    unlocked(&lock)?;
+    keep_image(&crate::env::support_dir().join("pasted"), &data)
+}
+
+/// Images the page can show, so also the ones it has to convert for the agent (an iPhone photo).
+fn is_picture(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "heic" | "heif" | "avif" | "tif" | "tiff" | "bmp")
+    })
 }
 
 fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
@@ -574,12 +745,11 @@ fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
         return Err("Attachment points outside the project".into());
     }
     let name = path.file_name().ok_or("Invalid selection")?;
-    let image = if image_type(&path).is_some() {
-        let bytes = crate::project::read_regular(&dir, Path::new(name), MAX_INLINE_IMAGE)?;
-        Some(STANDARD.encode(bytes))
-    } else {
-        None
-    };
+    // One unreadable image must not cancel the whole selection: it goes by path.
+    let image = is_picture(&path)
+        .then(|| crate::project::read_regular(&dir, Path::new(name), MAX_PICKED_IMAGE).ok())
+        .flatten()
+        .map(|bytes| STANDARD.encode(bytes));
     Ok(Attachment::Picked { path: dir.join(name), external, image })
 }
 
@@ -793,6 +963,10 @@ struct Chat {
     process: Option<Process>,
     generation: u64,
     turn: Option<Turn>,
+    /// What goes on between two answers.
+    rest: Turn,
+    /// Another module counts the answers: each belongs to one message, and Claude starts none by itself.
+    headless: bool,
     turn_id: Option<u64>,
     last_turn_id: u64,
     cancelled_turn: u64,
@@ -801,6 +975,8 @@ struct Chat {
     legacy_exec: bool,
     session_id: Option<String>,
     closed: bool,
+    /// Questions to the CLI that wait for an answer (control.rs).
+    asked: HashMap<String, mpsc::SyncSender<serde_json::Value>>,
     /// Dropped with the chat, after its process.
     _isolated_dir: Option<tempfile::TempDir>,
 }
@@ -909,16 +1085,42 @@ impl Chat {
     }
 
     fn receive(&mut self, line: &str) -> Result<Option<String>, String> {
-        let Some(turn) = self.turn.as_mut() else { return Ok(None) };
+        if self.answered(line) {
+            return Ok(None);
+        }
+        // Claude also answers without a message, when a command or an agent in the background is done.
+        let resting = self.turn.is_none();
+        if resting {
+            if self.headless || self.config.agent != Agent::Claude {
+                return Ok(None);
+            }
+            let mut turn = std::mem::take(&mut self.rest);
+            turn.session_id = self.session_id.clone();
+            self.turn = Some(turn);
+        }
+        let turn = self.turn.as_mut().unwrap();
         let process = self.process.as_mut().unwrap();
         let mut events = Vec::new();
         let response = if let Some(rpc) = &mut process.rpc {
             rpc.receive(line, &self.config, &process.images, turn, &mut events)?
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            None
+            turn.allow_looking(&mut events)
         };
         self.session_id = turn.session_id.clone();
+        if resting && !events.iter().any(ChatEvent::speaks) {
+            let turn = self.turn.take().unwrap();
+            self.rest = if turn.done { turn.rest() } else { turn };
+            for event in events.into_iter().filter(ChatEvent::background) {
+                (self.emit)(event);
+            }
+            return Ok(response);
+        }
+        if resting {
+            self.turn_serial += 1;
+            self.interrupting = false;
+            (self.emit)(ChatEvent::TurnStart);
+        }
         for event in &mut events {
             match event {
                 ChatEvent::Error { message } => *message = redact(message),
@@ -932,6 +1134,7 @@ impl Chat {
             }
         }
         if turn.done {
+            self.rest = std::mem::take(turn).rest();
             self.turn = None;
             self.turn_id = None;
             process.images.clear();
@@ -951,6 +1154,8 @@ impl Chat {
 
     fn stop(&mut self, interrupted: bool) {
         self.process.take();
+        self.rest = Turn::default();
+        self.asked.clear();
         self.turn_id = None;
         if let Some(turn) = self.turn.take() {
             self.session_id = turn.session_id;
@@ -1007,7 +1212,9 @@ impl Chat {
                 chat.process.take();
             }
             (chat.emit)(ChatEvent::TurnStart);
-            chat.turn = Some(Turn::new(chat.session_id.clone()));
+            let mut turn = if chat.config.agent == Agent::Claude { std::mem::take(&mut chat.rest).rest() } else { Turn::default() };
+            turn.session_id = chat.session_id.clone();
+            chat.turn = Some(turn);
             chat.turn_id = turn_id;
             if let Some(id) = turn_id {
                 chat.last_turn_id = chat.last_turn_id.max(id);
@@ -1089,7 +1296,7 @@ impl Chat {
                 return Err("Unknown or expired permission request".into());
             }
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
-                rpc.answer(id, allow)?
+                rpc.answer(id, allow, always)?
             } else {
                 chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
                     .ok_or("Unknown or expired permission request")?.response(id, allow, always)
@@ -1285,6 +1492,8 @@ impl Chats {
                 process: None,
                 generation: 0,
                 turn: None,
+                rest: Turn::default(),
+                headless: false,
                 turn_id: None,
                 last_turn_id: 0,
                 cancelled_turn: 0,
@@ -1293,10 +1502,17 @@ impl Chats {
                 legacy_exec: false,
                 session_id: resume,
                 closed: false,
+                asked: HashMap::new(),
                 _isolated_dir: isolated_dir,
             })),
         );
         Ok(())
+    }
+
+    /// The running agent processes. A chat that is busy right now is left out rather than waited for.
+    pub(crate) fn pids(&self) -> Vec<(String, u32)> {
+        let chats = self.0.lock().unwrap();
+        chats.iter().filter_map(|(id, chat)| Some((id.clone(), chat.try_lock().ok()?.process.as_ref()?.child.id()))).collect()
     }
 
     /// Start a chat for another module (workflow nodes) with its own event sink.
@@ -1306,7 +1522,9 @@ impl Chats {
         config: Config,
         emit: impl Fn(ChatEvent) + Send + 'static,
     ) -> Result<(), String> {
-        self.start(id, config, None, emit)
+        self.start(id.clone(), config, None, emit)?;
+        self.get(&id)?.lock().unwrap().headless = true;
+        Ok(())
     }
 
     pub(crate) fn send_text(&self, id: &str, text: String) -> Result<(), String> {
@@ -1449,12 +1667,14 @@ pub(crate) fn unlocked(lock: &crate::lock::Lock) -> Result<(), String> {
     Ok(())
 }
 
+/// `support`: the folder where the chat's session is kept for the session history.
 fn open_chat<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     chat_id: String,
     config: Config,
     resume: Option<String>,
     desk_mcp: Option<DeskMcpLaunch>,
+    support: Option<PathBuf>,
 ) -> Result<(), String> {
     let app = handle.clone();
     // An Error event of a turn comes before its TurnEnd: persistent mode counts it as a failed round.
@@ -1462,6 +1682,11 @@ fn open_chat<R: tauri::Runtime>(
     handle
         .state::<Chats>()
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if let (ChatEvent::TurnEnd { session_id: Some(id), .. }, Some(support)) = (&event, &support)
+                && !crate::temp_chat::is_temp(support, &chat_id)
+            {
+                let _ = crate::conversations::history::remember(support, id, &chat_id);
+            }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1470,7 +1695,7 @@ fn open_chat<R: tauri::Runtime>(
                 ChatEvent::TurnEnd { interrupted, .. } => Some(*interrupted),
                 _ => None,
             };
-            emit_event(&app, &chat_id, event);
+            emit_event(&app, &chat_id, crate::browser_tool::readable(&chat_id, event));
             if let Some(interrupted) = ended {
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
@@ -1480,6 +1705,21 @@ fn open_chat<R: tauri::Runtime>(
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
     let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
+}
+
+/// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.
+fn work_folder(cwd: PathBuf, permission: Permission, home: &Path) -> Result<PathBuf, String> {
+    if permission == Permission::Read
+        && (cwd.as_os_str().is_empty()
+            || cwd == home
+            || home.canonicalize().ok().is_some_and(|h| cwd.canonicalize().ok().as_ref() == Some(&h)))
+    {
+        return Ok(PathBuf::new());
+    }
+    if !cwd.is_dir() {
+        return Err(format!("Folder does not exist: {}", cwd.display()));
+    }
+    cwd.canonicalize().map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -1502,21 +1742,7 @@ pub fn chat_start(
         return Err("Empty chat id".into());
     }
     let home = crate::env::home();
-    let cwd = if permission == Permission::Read
-        && (cwd.as_os_str().is_empty()
-            || cwd == home
-            || home
-                .canonicalize()
-                .ok()
-                .is_some_and(|h| cwd.canonicalize().ok().as_ref() == Some(&h)))
-    {
-        PathBuf::new()
-    } else {
-        if !cwd.is_dir() {
-            return Err(format!("Folder does not exist: {}", cwd.display()));
-        }
-        cwd.canonicalize().map_err(|e| e.to_string())?
-    };
+    let cwd = work_folder(cwd, permission, &home)?;
     let acp = if agent == Agent::Acp {
         let custom = crate::layout::load(&handle.state::<crate::App>().layout_path).agents;
         Some(generic::resolve(acp_agent.as_deref().unwrap_or_default(), &custom, crate::agents::which)?)
@@ -1591,12 +1817,14 @@ pub fn chat_start(
     });
     if desk_mcp.is_none() {
         config.computer = handle.state::<crate::mcp::AppMcp>().0.register_computer_session(
-            agent_name, &config.cwd.to_string_lossy(), permission == Permission::Read,
+            agent_name, &config.cwd.to_string_lossy(), permission == Permission::Read, None,
         )?;
     }
     // Files as they were before the chat started: the file panel shows what this chat changed.
     let file_base = crate::file_panel::Baseline::capture(&config.cwd);
-    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp);
+    // A quick question in the overlay is not a conversation to come back to.
+    let support = (!chat_id.starts_with("freefall-")).then(crate::env::support_dir);
+    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp, support);
     opened.map(|_| file_base)
 }
 
@@ -2037,8 +2265,48 @@ mod tests {
         assert_eq!(content[1]["type"], "image");
         assert_eq!(content[1]["source"]["media_type"], "image/png");
         assert_eq!(content[1]["source"]["data"], STANDARD.encode(bytes));
-        let bad = picked_attachment(dir.path(), path).unwrap();
+        assert!(content[0]["text"].as_str().unwrap().contains("a b.PNG"), "the agent may need the file itself");
+        let bad = picked_attachment(dir.path(), path.clone()).unwrap();
         assert!(claude.prompt("x".into(), vec![bad]).is_err());
+        // The page could not read it either: the agent gets the path.
+        let unread = Attachment::Picked { path, external: true, image: None };
+        let (body, _) = claude.prompt("x".into(), vec![unread]).unwrap();
+        let user: Value = serde_json::from_str(&body).unwrap();
+        assert!(user["message"]["content"].as_str().unwrap().contains("Attached file paths"));
+    }
+
+    #[test]
+    fn pasted_images_are_kept_for_a_while_and_sent_by_their_content() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let dir = tempfile::tempdir().unwrap();
+        let pasted = dir.path().join("pasted");
+        fs::create_dir(&pasted).unwrap();
+        let aged = |name: &str| {
+            let path = pasted.join(name);
+            let file = fs::File::create(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - PASTED_KEPT - Duration::from_secs(60)).unwrap();
+            path
+        };
+        let (old, foreign) = (aged("obraz-old.png"), aged("notes.png"));
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 1).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let data = STANDARD.encode(jpeg.get_ref());
+
+        let path = keep_image(&pasted, &data).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), *jpeg.get_ref());
+        assert_eq!(path.extension().unwrap(), "jpg");
+        assert!(!old.exists() && foreign.exists(), "only Desk's own old copies go away");
+        assert!(keep_image(&pasted, &STANDARD.encode("not an image")).is_err());
+
+        // A downloaded "photo.png" that is really a JPEG.
+        let named = Attachment::Picked { path: "/x/photo.png".into(), external: true, image: Some(data.clone()) };
+        let (body, _) = config(Agent::Claude, Permission::Read).prompt("look".into(), vec![named]).unwrap();
+        let user: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(user["message"]["content"][1]["source"]["media_type"], "image/jpeg");
+        // No file: nothing to point at.
+        let unsaved = Attachment::Picked { path: "obraz-1.jpg".into(), external: true, image: Some(data) };
+        let (text, images) = config(Agent::Codex, Permission::Read).prompt("look".into(), vec![unsaved]).unwrap();
+        assert_eq!((text.as_str(), images.len()), ("look", 1));
     }
 
     /// Live takes the picture in one module and asks about it through this one.
@@ -2141,7 +2409,10 @@ mod tests {
         let mut cfg = config(Agent::Claude, Permission::Read);
         let dir = tempfile::tempdir().unwrap();
         cfg.program = dir.path().join("missing");
-        open_chat(app.handle(), "chat1".into(), cfg, None, None).unwrap();
+        // A chat that never got as far as a session leaves nothing in the history.
+        let support = dir.path().join("support");
+        fs::create_dir(&support).unwrap();
+        open_chat(app.handle(), "chat1".into(), cfg, None, None, Some(support.clone())).unwrap();
         assert!(
             send_message(
                 app.handle(),
@@ -2161,6 +2432,23 @@ mod tests {
         }
         assert!(rx.try_recv().is_err());
         app.state::<Chats>().close("chat1");
+        assert!(crate::conversations::history::own(&support).is_empty());
+    }
+
+    #[test]
+    fn a_finished_turn_puts_the_session_in_the_history_unless_the_chat_is_temporary() {
+        const SESSION: &str = "0f096eef-0a11-4750-93d4-7f09562dc824";
+        let app = tauri::test::mock_builder().manage(Chats::default()).build(crate::context()).unwrap();
+        let support = tempfile::tempdir().unwrap();
+        crate::temp_chat::create(support.path(), "secret").unwrap();
+        let chats = app.state::<Chats>();
+        for id in ["secret", "talk"] {
+            open_chat(app.handle(), id.into(), config(Agent::Claude, Permission::Ask), Some(SESSION.into()), None, Some(support.path().into())).unwrap();
+            chats.start_fake_turn(id, 1).unwrap();
+            assert!(crate::conversations::history::own(support.path()).is_empty());
+            chats.finish_fake_turn(id, false);
+        }
+        assert_eq!(crate::conversations::history::own(support.path()), HashMap::from([(SESSION.into(), "talk".into())]));
     }
 
     /// The test binary doubles as the agent, so even the pipe and process

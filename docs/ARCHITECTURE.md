@@ -36,7 +36,7 @@ W `App.tsx` działa na razie `createMockTransport`.
   Używają go desktop i telefon.
   Przykłady typów: `Layout`, `Project`, `SessionInfo`, `ChatEvent`, `WorkflowNode`, `AgentBusMessage`, `RemoteRequest`, `RemoteResponse`.
 - `docs/RELEASE.md` — opis wydawania wersji, podpisywania i aktualizatora.
-- `.github/workflows` — workflow CI (`ci.yml`) i wydań (`release.yml`).
+- `.github/workflows` — workflow CI (`ci.yml`), wydań na komputer (`release.yml`) i na telefony (`mobile-release.yml`).
   Są tu `etap1`, `etap2` i `mobile`.
   Każdy etap ma własny `README.md`.
 
@@ -650,6 +650,7 @@ Szczegóły są w `docs/RELEASE.md` i `.github/workflows/release.yml`.
 Wszystkie 6 manifestów (`package.json`, `apps/desktop/package.json`, `apps/mobile/package.json`, `packages/protocol/package.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml`) trzyma jedną wspólną wersję (`2.0.0-alpha.1`), sprawdzaną przez `scripts/check-versions.mjs` (`pnpm check:versions`), `versionConsistency.test.ts` i test Rust w `update.rs`.
 
 Workflow `release.yml` uruchamia się na push tagów `v*.*.*` i `v*.*.*-*` albo ręcznie przez `workflow_dispatch`.
+Aplikacje na telefony wydaje osobno `mobile-release.yml` (tagi `mobile-v*.*.*` albo ręcznie), zawsze jako prerelease, żeby aktualizator na komputerze ich nie brał pod uwagę.
 Buduje na macOS (`macos-latest`, `aarch64-apple-darwin`, `.dmg`), Linux (`ubuntu-22.04`, `.deb` i `.AppImage`) i Windows (`windows-latest`, NSIS `-setup.exe` oraz MSI `.msi`).
 Akcja `tauri-apps/tauri-action@v0.6.2` tworzy szkic wydania (`releaseDraft: true`, `updaterJsonPreferNsis: true`) z treścią wyciętą przez `scripts/release-meta.mjs` z `CHANGELOG.md`; każda wersja zawierająca `-` (również przy `workflow_dispatch`) dostaje `prerelease: true`.
 Gdy ustawiony jest sekret `TAURI_SIGNING_PRIVATE_KEY` (i opcjonalnie `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), workflow włącza `bundle.createUpdaterArtifacts: true`, ustawia `DESK_UPDATER_SIGNING_MISSING=0`, podpisuje paczki i wysyła `latest.json` (`includeUpdaterJson: true`).

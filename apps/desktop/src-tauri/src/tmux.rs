@@ -86,6 +86,16 @@ pub(crate) struct ChatPane {
     pub root: PathBuf,
 }
 
+/// What a pane shows: the visible rows, the cursor in them, and whether the agent still runs there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ChatLook {
+    pub title: String,
+    pub screen: String,
+    pub row: usize,
+    pub col: usize,
+    pub runs: bool,
+}
+
 impl ChatPane {
     fn accepts(&self, current: &str) -> bool {
         match self.agent.as_str() {
@@ -232,10 +242,7 @@ impl Tmux {
     }
 
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = self
-            .command()
-            .args(args)
-            .output()
+        let out = crate::within::output(self.command().args(args), std::time::Duration::from_secs(30))
             .map_err(|e| format!("tmux: {e}"))?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -253,6 +260,12 @@ impl Tmux {
         ])
         .map(|s| parse_sessions(&s))
         .unwrap_or_default()
+    }
+
+    /// The first process of every pane, with its session.
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        let out = self.run(&["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]).unwrap_or_default();
+        out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(slug, pid)| Some((slug.to_string(), pid.parse().ok()?))).collect()
     }
 
     fn write_config(&self, menu: bool) -> std::io::Result<()> {
@@ -566,6 +579,26 @@ impl Tmux {
             return Err("expired: pane changed".into());
         }
         Ok((title.to_owned(), screen.to_owned()))
+    }
+
+    /// The pinned pane as it is now, in one tmux call.
+    pub(crate) fn chat_look(&self, pane: &ChatPane) -> Result<ChatLook, String> {
+        let result = self.run(&["display-message", "-p", "-t", &pane.id,
+            "#{pane_pid}\t#{cursor_y}\t#{cursor_x}\t#{pane_current_command}\t#{pane_title}",
+            ";", "capture-pane", "-p", "-t", &pane.id])?;
+        let (header, screen) = result.split_once('\n').ok_or("missing pane")?;
+        let fields: Vec<_> = header.splitn(5, '\t').collect();
+        let [pid, row, col, command, title] = fields.as_slice() else { return Err("missing pane".into()) };
+        if *pid != pane.pid.to_string() {
+            return Err("expired: pane changed".into());
+        }
+        Ok(ChatLook {
+            title: title.to_string(),
+            screen: screen.into(),
+            row: row.parse().map_err(|_| "Invalid terminal cursor")?,
+            col: col.parse().map_err(|_| "Invalid terminal cursor")?,
+            runs: pane.accepts(&foreground_name(pane.pid, command)),
+        })
     }
 
     fn ensure_chat_agent(&self, target: &ChatPane) -> Result<(), String> {
@@ -1258,7 +1291,8 @@ esac
         let t = Tmux::new(dir.path(), bin).unwrap();
         let first = t.clone();
         let a = std::thread::spawn(move || first.send_text("unit", "first"));
-        for _ in 0..200 {
+        // The first start of a new script can take seconds on a busy Mac.
+        for _ in 0..1000 {
             if dir.path().join("ready").exists() {
                 break;
             }

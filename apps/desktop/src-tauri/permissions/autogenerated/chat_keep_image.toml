@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-chat-keep-image"
+description = "Enables the chat_keep_image command without any pre-configured scope."
+commands.allow = ["chat_keep_image"]
+
+[[permission]]
+identifier = "deny-chat-keep-image"
+description = "Denies the chat_keep_image command without any pre-configured scope."
+commands.deny = ["chat_keep_image"]

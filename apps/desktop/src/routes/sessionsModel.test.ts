@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ProgramStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { vi } from "vitest";
+import { flowRunning } from "@/lib/flowFixture";
+import { flowSessions } from "./flow/flowModel";
 import {
   ageText,
   answerFrameApproval,
@@ -28,7 +30,7 @@ describe("sessions model", () => {
   it("groups worktree sessions under their repository", () => {
     expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
     const m = buildSesModel({
-      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm-wt", "codex")], hidden: [], states: [state("a", "working", now - 90_000)],
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm-wt", "codex")], hidden: [], states: [state("a", "working", now / 1000 - 90)],
       branches: new Map([["/p/crm", "main"], ["/p/crm-wt", "wt/x"]]), layout, now,
     });
     const crm = m.projects.find((p) => p.path === "/p/crm")!;
@@ -37,6 +39,17 @@ describe("sessions model", () => {
     expect(crm.auto).toBe(true);
     expect(m.sessions.map((s) => [s.id, s.projId, s.status])).toEqual([["a", "/p/crm", "working"], ["b", "/p/crm", "idle"]]);
     expect(m.sessions[0].elapsed).toBe(90);
+  });
+
+  // The hook writes Unix seconds (`hooks.rs`), the clock of the app runs in milliseconds.
+  it("counts how long a session works and waits from the time its hook wrote", () => {
+    const now = Date.UTC(2026, 11, 22, 4, 0, 0);
+    const before = (minutes: number) => now / 1000 - minutes * 60;
+    const m = buildSesModel({
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/p/crm")], hidden: [], branches: new Map(), now,
+      states: [state("a", "working", before(5)), state("b", "idle", before(2))], layout: { ...layout, promptCacheTimer: true },
+    });
+    expect(m.sessions.map((s) => [s.elapsed, s.age, s.cacheCountdown])).toEqual([[300, "5 min", ""], [0, "2 min", "3:00"]]);
   });
 
   it("keeps a project with only closed tiles as empty and numbers repeated agents", () => {
@@ -56,6 +69,23 @@ describe("sessions model", () => {
     });
     expect(m.sessions.map((session) => session.id)).toEqual(["main", "second"]);
     expect(m.sessions[1].title).toBe("Testy");
+  });
+
+  it("a workflow session carries its role and workflow name", () => {
+    const run = flowRunning();
+    const copy = run.copies.wspolna.path!;
+    const input = {
+      projects: [proj(run.project)], sessions: [sess("sklep-codex", copy, "codex"), sess("sklep-claude", copy), sess("moja", run.project)], hidden: [], states: [],
+      branches: new Map(), layout, now, flows: flowSessions([run]),
+    };
+    const m = buildSesModel(input);
+    expect(m.sessions.map((s) => s.title)).toEqual(["Szuka · Nocne szukanie błędów", "Naprawia · Nocne szukanie błędów", "Claude Code"]);
+    expect(m.sessions.map((s) => s.workflow)).toEqual([true, true, false]);
+    // The copy of the code is new, the list of projects does not have it yet.
+    expect(m.projects.filter((p) => p.inGrid).map((p) => p.path)).toEqual([run.project]);
+
+    const renamed = buildSesModel({ ...input, layout: { ...layout, titles: { "sklep-codex": "Mój łowca" } } });
+    expect(renamed.sessions[0].title).toBe("Mój łowca");
   });
 
   it("formats ages", () => {
@@ -118,9 +148,11 @@ describe("Sesje approval bar", () => {
     const answer = vi.fn();
     const shown = frameApproval([{ slug: "a", view: "chat" }], pending);
     expect(answerFrameApproval(shown, true, answer)).toBe(true);
-    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true, false);
     expect(answerFrameApproval(null, false, answer)).toBe(false);
     expect(answer).toHaveBeenCalledTimes(1);
+    answerFrameApproval(shown, true, answer, true);
+    expect(answer).toHaveBeenLastCalledWith("a", "ra", true, true);
   });
 
   it("preserves full approval metadata without clipping when provided", () => {

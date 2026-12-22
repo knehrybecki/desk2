@@ -1,7 +1,6 @@
 import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, ChatAgent } from "@desk2/protocol";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { SCREEN_ROUTE } from "@/lib/nav";
 
 export const SCHEDULES = [
   { name: "Codziennie 8:30", label: "Codziennie o 8:30", cron: "30 8 * * *" },
@@ -152,6 +151,11 @@ export interface JobDraft {
   accountId: string;
   model: string;
   effort: string;
+  autoFailover: boolean;
+  fallbackAgent: string;
+  fallbackModel: string;
+  fallbackEffort: string;
+  quietWhenNoAction: boolean;
   tokenBudget: string;
   templateId: string;
   name: string;
@@ -185,6 +189,11 @@ export function draftFromSpec(project: string, spec?: BotSpec, templateId = ""):
     accountId: spec?.accountId ?? "",
     model: spec?.model ?? "",
     effort: spec?.effort ?? "",
+    autoFailover: spec?.autoFailover ?? false,
+    fallbackAgent: spec?.fallbackAgent ?? "",
+    fallbackModel: spec?.fallbackModel ?? "",
+    fallbackEffort: spec?.fallbackEffort ?? "",
+    quietWhenNoAction: spec?.quietWhenNoAction ?? false,
     tokenBudget: spec?.tokenBudget ? String(spec.tokenBudget) : "",
     name: spec?.name ?? "",
     avatar: spec?.avatar ?? "#34d399",
@@ -234,6 +243,11 @@ export function specFromDraft(d: JobDraft, projectPath = d.project): BotSpec {
     ...(d.emailTo ? { emailTo: d.emailTo.trim() } : {}),
     ...(d.reviewWithGrok ? { reviewWithGrok: true } : {}),
     ...(d.remoteReport ? { remoteReport: true } : {}),
+    ...(d.autoFailover ? { autoFailover: true } : {}),
+    ...(d.fallbackAgent ? { fallbackAgent: d.fallbackAgent } : {}),
+    ...(d.fallbackModel?.trim() ? { fallbackModel: d.fallbackModel.trim() } : {}),
+    ...(d.fallbackEffort?.trim() ? { fallbackEffort: d.fallbackEffort.trim() } : {}),
+    ...(d.quietWhenNoAction ? { quietWhenNoAction: true } : {}),
     agent: d.agent,
     accountId: d.agent === "auto" ? "" : d.accountId,
     model: d.model.trim(),
@@ -533,10 +547,4 @@ export function formatBotModelBadge(
     return effText ? `${modelLabel} · ${effText}` : modelLabel;
   }
   return effText ? `${agentName} · ${effText}` : agentName;
-}
-
-/** Hash route opening a dedicated BrowserOS session scoped to a specific bot. */
-export function botBrowserHash(botId: string, botName: string, initialUrl?: string): string {
-  const base = `#${SCREEN_ROUTE.przegladarka}?profile=bot:${encodeURIComponent(botId)}&name=${encodeURIComponent(botName)}`;
-  return initialUrl ? `${base}&url=${encodeURIComponent(initialUrl)}` : base;
 }

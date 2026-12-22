@@ -1,10 +1,14 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import ReactMarkdown from "react-markdown";
+import { memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import DOMPurify from "dompurify";
+import { useTr } from "@/dc/useTr";
+import { copyText } from "@/lib/clipboard";
+import { openLink } from "@/lib/links";
+import { D, Icon } from "./icons";
 import "katex/dist/katex.min.css";
 import "./rich-chat.css";
 
@@ -21,10 +25,11 @@ export function safeImage(src: string): string | null {
   try { const u = new URL(src); return u.protocol === "https:" && !u.username && !u.password ? u.href : null; } catch { return null; }
 }
 function ChatImage({ src = "", alt = "" }: {src?: string; alt?: string}) {
+  const tr = useTr();
   const safe = safeImage(src);
   const [shown, show] = useState(false);
   if (!safe) return <span>{alt}</span>;
-  if (!shown && !safe.startsWith("data:")) return <button type="button" className="btn-ghost" onClick={() => show(true)}>Pokaż obraz: {alt || new URL(safe).hostname}</button>;
+  if (!shown && !safe.startsWith("data:")) return <button type="button" className="btn-ghost" onClick={() => show(true)}>{tr("Pokaż obraz:")} {alt || new URL(safe).hostname}</button>;
   return <img src={safe} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
 }
 function Mermaid({ code }: {code: string}) {
@@ -40,22 +45,53 @@ function Mermaid({ code }: {code: string}) {
     }).catch(() => { if (alive) setSvg(""); });
     return () => { alive = false; };
   }, [code, id]);
-  return svg ? <div className="chat-diagram" dangerouslySetInnerHTML={{__html: svg}} /> : <pre aria-label="Diagram Mermaid"><code>{code}</code></pre>;
+  return svg ? <div className="chat-diagram" dangerouslySetInnerHTML={{__html: svg}} /> : <pre aria-label="Mermaid"><code>{code}</code></pre>;
 }
 const plain = (children: ReactNode): string => typeof children === "string" ? children : Array.isArray(children) ? children.map(plain).join("") : children && typeof children === "object" && "props" in children ? plain((children.props as {children: ReactNode}).children) : "";
+const langOf = (className?: string) => /language-([^ ]+)/.exec(className ?? "")?.[1] ?? "";
 function Code({ className, children }: {className?: string; children?: ReactNode}) {
+  const tr = useTr();
   const code = plain(children).replace(/\n$/, "");
-  const lang = /language-([^ ]+)/.exec(className ?? "")?.[1];
+  const lang = langOf(className);
   if (lang === "mermaid") return <Mermaid code={code} />;
-  if (lang === "html" || lang === "svg") return <div className="chat-visual"><details><summary>Kod HTML</summary><pre><code>{code}</code></pre></details><iframe title="Podgląd HTML" sandbox="" referrerPolicy="no-referrer" srcDoc={htmlDocument(code)} /></div>;
+  if (lang === "html" || lang === "svg") return <div className="chat-visual"><details><summary>{tr("Kod HTML")}</summary><pre><code>{code}</code></pre></details><iframe title={tr("Podgląd HTML")} sandbox="" referrerPolicy="no-referrer" srcDoc={htmlDocument(code)} /></div>;
   return <code className={className}>{children}</code>;
 }
-export function RichMarkdown({ text, root = "" }: {text: string; root?: string}) {
-  const content = useMemo(() => text.slice(0, 1_000_000), [text]);
-  return <div className="rich-markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex, rehypeHighlight]}
-    components={{code: Code, img: ChatImage, pre: ({children}) => <div className="rich-code">{children}</div>,
-      a: ({href = "", children}) => {
-        if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
-        return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} target="_blank" rel="noopener noreferrer">{children}</a>;
-      }}}>{content}</ReactMarkdown></div>;
+/** A block of code: its language and a button that copies it. */
+function CodeBlock({ children }: {children?: ReactNode}) {
+  const tr = useTr();
+  const [copied, setCopied] = useState<"" | "done" | "failed">("");
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(""), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const lang = langOf((children as {props?: {className?: string}} | undefined)?.props?.className);
+  if (lang === "mermaid" || lang === "html" || lang === "svg") return <div className="rich-code">{children}</div>;
+  const label = copied === "done" ? tr("Skopiowano") : copied ? tr("Nie udało się skopiować") : tr("Kopiuj");
+  return (
+    <div className="rich-code">
+      <div className="rich-code-head">
+        <span>{lang || tr("Kod")}</span>
+        <button type="button" className="icon-btn" aria-label={label} title={label} onClick={() => void copyText(plain(children).replace(/\n$/, "")).then(() => setCopied("done"), () => setCopied("failed"))}>
+          <Icon d={copied === "done" ? D.done : copied ? D.close : D.copy} size={13} />
+        </button>
+      </div>
+      {children}
+    </div>
+  );
 }
+const REMARK = [remarkGfm, remarkMath];
+const REHYPE = [rehypeKatex, rehypeHighlight];
+export const RichMarkdown = memo(function RichMarkdown({ text, root = "" }: {text: string; root?: string}) {
+  const content = useMemo(() => text.slice(0, 1_000_000), [text]);
+  const components = useMemo<Components>(() => ({
+    code: Code, img: ChatImage, pre: CodeBlock,
+    a: ({href = "", children}) => {
+      if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
+      // The app window opens no new windows by itself, so target="_blank" alone does nothing there.
+      return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{children}</a>;
+    },
+  }), [root]);
+  return <div className="rich-markdown"><ReactMarkdown remarkPlugins={REMARK} rehypePlugins={REHYPE} components={components}>{content}</ReactMarkdown></div>;
+});

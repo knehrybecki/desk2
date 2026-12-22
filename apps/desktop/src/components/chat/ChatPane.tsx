@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PickedAttachment } from "@/lib/chatStore";
+import { attachFiles, preparePicked } from "@/lib/attachments";
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -10,13 +11,24 @@ import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
 import { useChats } from "@/state/chats";
 import { useOptionalCall } from "@/state/call";
+import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
+import { useChangesPane, useChatView } from "@/lib/chatView";
+import { copyText } from "@/lib/clipboard";
+import { isLoose } from "@/lib/keptChats";
 import { isAcp, threadModel } from "@/lib/tileChat";
+import { openHistory } from "@/lib/sessionHistory";
+import { watchVisibleChat } from "@/lib/visibleChats";
 import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
 import { PersistentBar } from "./PersistentBar";
+import type { FlowDraft } from "@/routes/flow/drafts";
+import { FlowCard } from "@/routes/flow/FlowCard";
+import "./attachments.css";
+
+const flowCard = (draft: FlowDraft) => createElement(FlowCard, draft);
 
 /** Conversation + composer of one chat thread (Rozmowa.dc.html), shared by Rozmowy and the chat view of Sesje tiles. */
 export function ChatPane({
@@ -25,24 +37,31 @@ export function ChatPane({
   botAvatar,
   botName,
   onUserMessage,
+  focusInput = true,
   go,
 }: {
   threadId: string;
   tile?: boolean;
   botAvatar?: string;
   botName?: string;
-  onUserMessage?: (text: string) => void;
+  /** Lets the screen act on a message first; resolves to a note for the agent (null: nothing to do). */
+  onUserMessage?: (text: string) => Promise<string> | null;
+  /** This conversation is the one in use: switching to it puts the cursor in its message field. */
+  focusInput?: boolean;
   go: (to: "pliki" | "workflow") => void;
 }) {
   const tr = useTr();
+  const { lang } = usePrefs();
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { store, threads } = useChats();
-  const { projects, layout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
+  const { store, threads, queue } = useChats();
+  const { projects, layout, updateLayout, ownerFirstName, agents, accounts, dirtyCounts } = useDesk();
   const callCtx = useOptionalCall();
+  const view = useChatView();
+  const changesOpen = useChangesPane(threadId).open;
   const [persistentOpen, setPersistentOpen] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
     engine: string;
@@ -154,7 +173,18 @@ export function ChatPane({
 
   const props = useMemo<ChatPaneProps | null>(() => {
     if (!thread) return null;
-    const id = thread.meta.id;
+    const { meta, chat } = thread;
+    const id = meta.id;
+    const account = meta.account ?? null;
+    /** What the screen did about the message goes to the agent together with it. */
+    const told = (text: string, deliver: () => unknown) => {
+      const done = onUserMessage?.(text);
+      if (!done) return void deliver();
+      void done.then((note) => {
+        store.note(id, note);
+        void deliver();
+      });
+    };
     const dirtyCount = dirtyCounts.get(cwd) ?? info[0]?.dirtyCount ?? null;
     return {
       thread,
@@ -176,14 +206,16 @@ export function ChatPane({
       persistentOpen,
       persistentStatus: thread.chat.persistent?.status ?? "idle",
       persistentBar,
+      flowCard,
+      view,
+      changesOpen,
       tile,
       botAvatar,
       botName,
       actions: {
-        send: (text, attachments) => {
-          onUserMessage?.(text);
-          void store.send(id, text, attachments);
-        },
+        send: (text, attachments) => told(text, () => store.send(id, text, attachments)),
+        queue,
+        enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
         configure: (patch) => store.configure(id, patch),
@@ -195,13 +227,39 @@ export function ChatPane({
         pickFiles: async () => {
           if (!isTauriRuntime()) return [{ path: "zrzut-ekranu.png", external: false, image: null }];
           try {
-            return await invoke<PickedAttachment[]>("chat_pick_attachments", { cwd });
+            return await preparePicked(await invoke<PickedAttachment[]>("chat_pick_attachments", { cwd }));
           } catch (e) {
             toast(String(e));
             return [];
           }
         },
+        attachFiles: async (list, from) => {
+          const paths = await (from === "drop" ? api.droppedPaths() : api.pastedPaths()).catch(() => []);
+          const { attachments, refused } = await attachFiles(list, paths, { cwd, keep: api.chatKeepImage, terminal: !!thread.meta.mirror });
+          if (refused.length) toast(tr("Nie udało się dołączyć: {names}. Wybierz plik przez + → Załącznik.").replace("{names}", refused.join(", ")));
+          return attachments;
+        },
         openFolder: () => go("pliki"),
+        openHistory: (search) => openHistory(cwd, search),
+        loadCommands: () => qc.fetchQuery({ queryKey: ["chat-commands", account], queryFn: () => api.chatCommands(account), staleTime: 5 * 60_000 }),
+        loadContext: () => api.chatContext({
+          chatId: id, cwd: meta.cwd, account, permission: meta.perm, session: chat.sessionId,
+          model: (meta.mirror ? meta.mirrorModel : threadModel(meta).id) || null,
+        }),
+        // The terminal that a chat mirrors does these two itself.
+        ...(!meta.mirror && {
+          clear: () => {
+            // The chat of a tile or a bot has one place; a conversation of Rozmowy stays on the list and a new one opens.
+            if (!isLoose(thread) || meta.temporary || !chat.turns.length) return store.clear(id);
+            if (!store.accepts(id)) return false;
+            store.create({ ...meta, id: undefined, title: "" });
+            void store.close(id);
+            return true;
+          },
+          rename: meta.tile
+            ? (name: string) => updateLayout({ titles: { ...layout?.titles, [meta.tile!]: name } })
+            : isLoose(thread) ? (name: string) => store.rename(id, name) : undefined,
+        }),
         workflow: () => go("workflow"),
         openAccounts: () => void navigate({ to: SCREEN_ROUTE.konta }),
         togglePersistent: () => setPersistentOpen((v) => !v),
@@ -361,12 +419,7 @@ export function ChatPane({
           callCtx?.engine.end();
         },
         improve: (text) => invoke<string>("chat_rewrite", { text }),
-        copy: async (text) => {
-          if (isTauriRuntime()) {
-            const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-            await writeText(text);
-          } else await navigator.clipboard.writeText(text);
-        },
+        copy: copyText,
         fork: (turnId) => {
           if (store.fork(id, turnId)) void navigate({ to: SCREEN_ROUTE.rozmowa });
         },
@@ -375,14 +428,25 @@ export function ChatPane({
         const out = tr(text);
         return vars ? out.replace(/\{(\w+)\}/g, (m, k: string) => (vars[k] !== undefined ? String(vars[k]) : m)) : out;
       },
+      lang,
       toast: (t: string) => toast(t),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, tr, cwd, qc]);
+  }, [thread, layout, updateLayout, ownerFirstName, files, discover, usesSharedMcp, sharedMcp, roots, cleanDir, info, dirtyCounts, agyInstalled, availableAgents, claudeAccounts, persistentOpen, persistentBar, view, changesOpen, tile, botAvatar, botName, onUserMessage, callCtx, nativeLive, localCallId, store, queue, tr, lang, cwd, qc]);
+
+  const paneRef = useRef<HTMLDivElement>(null);
+  const ready = !!props;
+  useEffect(() => {
+    if (!focusInput || !ready) return;
+    // After the click that switched here: the browser focuses the clicked button last.
+    const frame = requestAnimationFrame(() => paneRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [threadId, focusInput, ready]);
+  useEffect(() => (ready && paneRef.current ? watchVisibleChat(paneRef.current, threadId) : undefined), [threadId, ready]);
 
   if (!props) return null;
   return (
-    <ChatAppearance layout={layout}>
+    <ChatAppearance layout={layout} paneRef={paneRef}>
       <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />
     </ChatAppearance>
   );

@@ -229,6 +229,8 @@ pub struct SleptSession {
     pub agent: String,
     pub instance: u32,
     pub account: Option<String>,
+    /// Conversation of its terminal, to go on with when it wakes up.
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -797,6 +799,7 @@ mod tests {
                 agent: "claude".into(),
                 instance: 0,
                 account: None,
+                session_id: Some("sess-1".into()),
             }],
             hidden_projects: vec!["/p/old".into()],
             statuses: [("/p/crm".to_string(), "doing".to_string())].into(),
@@ -810,7 +813,7 @@ mod tests {
         save(&p, &updated).unwrap();
         let round_tripped = load(&p);
         assert_eq!(round_tripped.pinned, vec!["/p/crm".to_string()]);
-        assert_eq!(round_tripped.slept[0].slug, "crm-claude-0");
+        assert_eq!(round_tripped.slept, updated.slept);
         assert_eq!(round_tripped.hidden_projects, vec!["/p/old".to_string()]);
         assert_eq!(round_tripped.statuses["/p/crm"], "doing");
         assert_eq!(round_tripped.project_groups[0].name, "Sklep");

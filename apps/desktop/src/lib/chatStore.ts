@@ -1,8 +1,9 @@
 import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
-import { chatReducer, emptyChat, type ChatAction, type ChatState } from "./chatModel";
+import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
+import { parseCommand } from "./slashCommands";
 import { isAcp, threadModel } from "./tileChat";
 
 /** Selected images are snapshots. Keep the bytes out of chat history and logs. */
@@ -32,6 +33,10 @@ export interface ThreadMeta {
   acpModel?: string;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
+  /** Automatic failover to another account/provider when this thread hits a usage/rate limit (OpenBot bots). */
+  autoFailover?: boolean;
+  /** Persistent bot identity, instructions, MEMORY.md and routine context injected transparently on send. */
+  botContext?: string;
   /** Lead orchestrator mode: the chosen model plans and delegates subtasks to other available models/CLIs. */
   managerMode?: boolean;
   /** Snapshot of installed coding CLI names available for Kierownik delegation. */
@@ -123,6 +128,8 @@ interface AutoAttempt {
   retries: number;
   limitError: string | null;
   retrying: boolean;
+  /** True after a manual-agent bot hit a limit and switched to resolveAuto failover. */
+  failoverRoute?: boolean;
 }
 
 export interface CreateOptions {
@@ -138,10 +145,17 @@ export interface CreateOptions {
   tileAgent?: string;
   /** Agent session to continue with the first message (a recent or saved conversation). */
   sessionId?: string;
+  /** Its messages so far and how full its context was. */
+  turns?: Turn[];
+  usage?: ChatUsage | null;
   selectedModel?: SelectedModel;
   autoModel?: boolean;
+  autoFailover?: boolean;
+  botContext?: string;
   managerMode?: boolean;
   availableAgents?: string[];
+  fastMode?: boolean;
+  ultracode?: boolean;
   account?: string;
   disabledMcp?: string[];
   /** Show the tile terminal's own conversation instead of starting an agent (call `attach`). */
@@ -149,8 +163,28 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
+/** The name of a conversation that starts with this message. "/init" alone says nothing about it: the next one names it. */
+const titleOf = (text: string, attachments: string[] = []) =>
+  (parseCommand(text)?.args === "" ? "" : text || attachments[0] || "").slice(0, 52);
+
+/** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
+const withNotes = (notes: string[], text: string) =>
+  notes.length ? `<desk-note>\n${notes.join("\n\n").replaceAll("</desk-note>", "<\\/desk-note>")}\n</desk-note>\n\n${text}` : text;
+
+/** `chat_start` arguments of a chat with these settings. */
+export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, resume: string | null): Parameters<ChatBackend["start"]> {
+  const m = threadModel(meta);
+  const effort = isAcp(m.agent) ? null : meta.selectedModel ? meta.selectedModel.effort : effortArg(m.agent, meta.effort);
+  const provider = m.agent === "gemini" ? meta.selectedModel?.program : undefined;
+  const args: Parameters<ChatBackend["start"]> = [id, m.agent, meta.cwd, m.id || null, effort, perm, resume];
+  if (meta.disabledMcp?.length || meta.account || provider) {
+    args.push({ disabledMcp: meta.disabledMcp, account: meta.account, ...(provider ? { provider } : {}) });
+  }
+  return args;
+}
+
 /** Next frame, or 50 ms at the latest (animation frames pause in hidden windows, events must not pile up). */
-const schedule = (fn: () => void) => {
+export const schedule = (fn: () => void) => {
   let done = false;
   const once = () => {
     if (!done) {
@@ -213,6 +247,24 @@ export class ChatStore {
 
   private isCurrent(id: string, g: number): boolean {
     return this.threads.has(id) && this.gen.get(id) === g;
+  }
+
+  /** Ends the agent of a chat. The next message waits for that (`dispatchTurn`). */
+  private closeProcess(id: string): Promise<void> {
+    this.enqueue(id, { type: "closed" });
+    const closing: Promise<void> = this.backend
+      .close(id)
+      .catch(() => {})
+      .then(() => {
+        if (this.closing.get(id) === closing) this.closing.delete(id);
+      });
+    this.closing.set(id, closing);
+    return closing;
+  }
+
+  /** What the agent was to be told belongs to the conversation that was here. */
+  private forgetNotes(id: string) {
+    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -298,9 +350,9 @@ export class ChatStore {
       const attempt = this.autoAttempt.get(id);
       if (!t || !attempt || !this.isCurrent(id, attempt.gen) || attempt.retrying) continue;
       if (t.chat.busy) continue;
-      if (attempt.limitError && t.meta.autoModel && !t.meta.mirror) {
+      if (attempt.limitError && (t.meta.autoModel || t.meta.autoFailover) && !t.meta.mirror) {
         const { hasRealAnswer } = this.failedAgentTurnAfter(t.chat, attempt.userTurnId);
-        if (!hasRealAnswer && attempt.retries < MAX_AUTO_RETRIES) {
+        if (!hasRealAnswer && attempt.retries < MAX_AUTO_RETRIES && this.backend.resolveAuto) {
           void this.retryAutoFallback(id, attempt, attempt.limitError);
           continue;
         }
@@ -319,11 +371,12 @@ export class ChatStore {
 
   /** Feed for the `chat://event` stream. */
   handleEvent = (e: ChatEvent) => {
-    // No process runs for a thread that is not started: the event is a late one of a closed process.
+    // No process runs for a thread that is not started: the event is a late one of a closed process. The persistent
+    // mode is Desk's own: it is paused exactly when the process is closed, and waits for the owner after a restart.
     const t = this.threads.get(e.chatId);
-    if (t?.meta.started === false) return;
+    if (t?.meta.started === false && e.type !== "persistent") return;
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
-    if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel) {
+    if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
       void this.activateFallback(e.chatId, e.resetsAt);
     }
   };
@@ -356,6 +409,12 @@ export class ChatStore {
     if (d?.agent) return d.agent;
     const m = threadModel(meta);
     if (m.agent === "gemini" && meta.selectedModel?.program === "agy") return "agy";
+    // When a manual-agent bot hits a limit on its default account (e.g. Claude),
+    // first exclude the builtin default account so a secondary profile (e.g. Claude · Firma2) can take over.
+    if (!meta.autoModel && meta.autoFailover && (m.agent === "claude" || m.agent === "codex" || m.agent === "gemini")) {
+      const defaultAccKey = `account:${m.agent}-default`;
+      if (!this.activeExcluded(meta.id).includes(defaultAccKey)) return defaultAccKey;
+    }
     return m.agent || null;
   }
 
@@ -382,8 +441,8 @@ export class ChatStore {
 
   private async retryAutoFallback(id: string, attempt: AutoAttempt, _reason: string): Promise<void> {
     const t = this.threads.get(id);
-    if (!t || !t.meta.autoModel || t.meta.mirror || !this.isCurrent(id, attempt.gen) || attempt.retrying) return;
-    if (attempt.retries >= MAX_AUTO_RETRIES) {
+    if (!t || (!t.meta.autoModel && !t.meta.autoFailover) || t.meta.mirror || !this.isCurrent(id, attempt.gen) || attempt.retrying) return;
+    if (attempt.retries >= MAX_AUTO_RETRIES || !this.backend.resolveAuto) {
       this.autoAttempt.delete(id);
       return;
     }
@@ -402,15 +461,7 @@ export class ChatStore {
 
     const g = ++this.nextGen;
     this.gen.set(id, g);
-    if (t.meta.started) {
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
-    }
+    if (t.meta.started) void this.closeProcess(id);
 
     const turns = turnIndex >= 0 ? t.chat.turns.slice(0, turnIndex) : t.chat.turns;
     const priorTurns = turns.filter((turn) => turn.id !== attempt.userTurnId);
@@ -433,8 +484,10 @@ export class ChatStore {
       retries: attempt.retries + 1,
       limitError: null,
       retrying: false,
+      failoverRoute: true,
     };
     this.memoryInjected.delete(id);
+    this.injectedBotContext.delete(id);
     this.autoAttempt.set(id, nextAttempt);
     this.threads.set(id, {
       meta: { ...t.meta, started: false, autoDecision: undefined },
@@ -458,7 +511,7 @@ export class ChatStore {
   private async sendViaApi(id: string, text: string, attachments: ChatAttachment[], g: number) {
     const t = this.threads.get(id)!;
     const at = this.now();
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || text.slice(0, 52) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
+    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text) }, chat: chatReducer(t.chat, { type: "user_send", id: `u${at}-${++this.n}`, text, attachments: [], at }) });
     this.publish();
     const fail = (message: string) => {
       if (!this.isCurrent(id, g)) return;
@@ -499,13 +552,16 @@ export class ChatStore {
       createdAt: this.now(),
       tile: o.tile ?? null,
       tileAgent: o.tileAgent,
-      selectedModel:o.selectedModel,autoModel:o.autoModel,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
+      selectedModel:o.selectedModel,autoModel:o.autoModel,autoFailover:o.autoFailover,botContext:o.botContext,managerMode:o.managerMode,availableAgents:o.availableAgents,account:o.account,disabledMcp:o.disabledMcp,
+      fastMode: o.fastMode, ultracode: o.ultracode,
       mirror: (o.mirror ?? !!o.tile) && !!this.mirror,
       temporary: !!o.temporary,
     };
     this.gen.set(id, ++this.nextGen);
-    this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null } });
-    this.order = [id, ...this.order];
+    // A tile opened again has the id of the last one there.
+    this.forgetNotes(id);
+    this.threads.set(id, { meta, chat: { ...emptyChat(), sessionId: o.sessionId ?? null, turns: o.turns ?? [], usage: o.usage ?? null } });
+    this.order = [id, ...this.order.filter((x) => x !== id)];
     this.publish();
     return id;
   }
@@ -525,12 +581,19 @@ export class ChatStore {
   }
   private forkContext=new Map<string,string>();
   private memoryInjected=new Set<string>();
+  private injectedBotContext = new Map<string, string>();
+  private notes = new Map<string, string>();
 
-  /** Inserts a ready thread (browser fixtures). */
+  /** Something the agent must know with the next message. The owner does not see it in the conversation. */
+  note(id: string, text: string) {
+    this.notes.set(id, text);
+  }
+
+  /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState) {
     this.gen.set(meta.id, ++this.nextGen);
     this.threads.set(meta.id, { meta, chat });
-    this.order = [...this.order, meta.id];
+    this.order = [...this.order.filter((id) => id !== meta.id), meta.id];
     this.publish();
   }
 
@@ -550,13 +613,38 @@ export class ChatStore {
   }
 
   /**
+   * "/clear": an empty conversation in the place of this one, with the same settings; the next message starts a new
+   * agent. Not while the agent works or waits for an answer: returns false then.
+   */
+  clear(id: string): boolean {
+    this.flush();
+    if (!this.accepts(id)) return false;
+    const { meta, chat } = this.threads.get(id)!;
+    this.gen.set(id, ++this.nextGen);
+    if (meta.started) void this.closeProcess(id);
+    this.forgetNotes(id);
+    this.autoAttempt.delete(id);
+    this.threadAutoExcluded.delete(id);
+    this.threads.set(id, {
+      meta: {
+        ...meta, started: false, fileBase: undefined, autoDecision: undefined, apiFallback: null, createdAt: this.now(),
+        // A tile's chat is named after its first message; a bot and a temporary chat have a name of their own.
+        title: meta.tile ? "" : meta.title,
+      },
+      chat: { ...emptyChat(), models: chat.models, currentModel: chat.currentModel, persistent: chat.persistent },
+    });
+    this.publish();
+    return true;
+  }
+
+  /**
    * Changes model / effort / permission. A running agent process keeps its flags, so it is closed and the next
    * message starts a new process that resumes the same agent session (`send` waits for the close). A session
    * cannot move to another agent or folder: then the next message starts a fresh one. Not while a turn runs
    * (closing would kill it, and its late events would bring back the old session): returns false then.
    * Mirrors instead paste one local slash command and resolve once the terminal accepts the paste.
    */
-  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
+  configure(id: string, p: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>): boolean | Promise<boolean> {
     this.flush();
     const t = this.threads.get(id);
     if (!t) return true;
@@ -564,15 +652,15 @@ export class ChatStore {
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
     const acp = isAcp(t.meta.tileAgent);
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
     if (t.meta.tile && p.cwd !== undefined && p.cwd !== t.meta.cwd) return false;
     if (t.meta.tileAgent && (p.modelIdx !== undefined && CHAT_MODELS[p.modelIdx]?.agent !== t.meta.tileAgent)) return false;
     if (t.chat.busy) return false;
-    // Pure prompt-modifier toggles (managerMode / availableAgents) don't need to restart an already-running process.
-    const onlySoftFlags = (Object.keys(p) as (keyof typeof p)[]).every((k) => k === "managerMode" || k === "availableAgents" || k === "fastMode" || k === "ultracode");
+    // Pure prompt-modifier / context updates don't need to restart an already-running process.
+    const onlySoftFlags = (Object.keys(p) as (keyof typeof p)[]).every((k) => k === "managerMode" || k === "availableAgents" || k === "fastMode" || k === "ultracode" || k === "botContext" || k === "autoFailover");
     if (onlySoftFlags) {
       this.threads.set(id, { ...t, meta: { ...t.meta, ...p } });
       this.publish();
@@ -580,13 +668,7 @@ export class ChatStore {
     }
     if (t.meta.started) {
       this.gen.set(id, ++this.nextGen);
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
+      void this.closeProcess(id);
     }
     const meta = { ...t.meta, ...p, started: false };
     if (p.selectedModel && (p.selectedModel.agent !== threadModel(t.meta).agent
@@ -601,7 +683,10 @@ export class ChatStore {
     const sameIdentity = threadModel(meta).agent === threadModel(t.meta).agent
       && meta.selectedModel?.program === t.meta.selectedModel?.program
       && meta.account === t.meta.account && meta.cwd === t.meta.cwd;
-    if (!sameIdentity) meta.fileBase = undefined;
+    if (!sameIdentity) {
+      meta.fileBase = undefined;
+      this.injectedBotContext.delete(id);
+    }
     const chat = { ...t.chat, sessionId: sameIdentity ? t.chat.sessionId : null };
     if (p.autoModel !== undefined || p.selectedModel || p.acpModel || p.modelIdx !== undefined || !sameIdentity) {
       chat.currentModel = null;
@@ -672,6 +757,12 @@ export class ChatStore {
     }
   }
 
+  /** A message sent now starts a turn (`send` drops it otherwise). */
+  accepts(id: string): boolean {
+    const t = this.threads.get(id);
+    return !!t && !t.chat.busy && !t.chat.pending && !t.meta.mcpChanging && !this.suspended.has(id) && !this.configuring.has(id);
+  }
+
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
     this.flush();
     // Live and held-Fn screenshots both come from Desk's capture directory.
@@ -714,12 +805,12 @@ export class ChatStore {
     const at = this.now();
     const userTurnId = `u${at}-${++this.n}`;
     const paths = attachments.map((a) => typeof a === "string" ? a : a.path);
-    const autoAttempt: AutoAttempt | null = t.meta.autoModel
+    const autoAttempt: AutoAttempt | null = (t.meta.autoModel || t.meta.autoFailover)
       ? { gen: g, userTurnId, text, attachments, retries: 0, limitError: null, retrying: false }
       : null;
     if (autoAttempt) this.autoAttempt.set(id, autoAttempt);
     else this.autoAttempt.delete(id);
-    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || (text || paths[0] || "").slice(0, 52) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
+    this.threads.set(id, { ...t, meta: { ...t.meta, title: t.meta.title || titleOf(text, paths) }, chat: chatReducer(t.chat, { type: "user_send", id: userTurnId, text, attachments: paths, at }) });
     this.publish();
     await this.dispatchTurn(id, text, attachments, g, requireDelivery, autoAttempt);
   }
@@ -759,7 +850,7 @@ export class ChatStore {
         return;
       }
       let m = threadModel(cur.meta);
-      if (cur.meta.autoModel && !cur.meta.autoDecision) {
+      if ((cur.meta.autoModel && !cur.meta.autoDecision) || (autoAttempt?.failoverRoute && !cur.meta.autoDecision)) {
         if (!this.backend.resolveAuto) throw new Error("Auto jest niedostępne. Wybierz model ręcznie.");
         const excluded = this.activeExcluded(id);
         const routeOpts: ChatRouteOptions = {
@@ -791,17 +882,14 @@ export class ChatStore {
         this.starting.add(id);
         let fileBase;
         try {
-          const args:[string,ChatAgent,string,string|null,string|null,ChatPermission,string|null]=[id,m.agent,cur.meta.cwd,m.id||null,isAcp(m.agent)?null:cur.meta.selectedModel ? cur.meta.selectedModel.effort : effortArg(m.agent,cur.meta.effort),cur.meta.perm,cur.chat.sessionId];
-          const provider=m.agent==="gemini"?cur.meta.selectedModel?.program:undefined;
-          const startOnce = () =>
-            (cur.meta.disabledMcp?.length||cur.meta.account||provider)
-              ? this.backend.start(...args,{disabledMcp:cur.meta.disabledMcp,account:cur.meta.account,...(provider?{provider}:{})})
-              : this.backend.start(...args);
+          const args = startArgs(id, cur.meta, cur.meta.perm, cur.chat.sessionId);
+          const startOnce = () => this.backend.start(...args);
           try {
             fileBase = await startOnce();
           } catch (startErr) {
-            // Recover seamlessly when a stale backend process still holds the same chatId (e.g. after HMR or rapid reopen).
-            if (/chat already open/i.test(String(startErr))) {
+            // Recover seamlessly when a stale backend process still holds this chat (after a page reload or a rapid
+            // reopen). With a saved session chat.rs refuses by the session, in the owner's language, before it looks at the chat id.
+            if (/chat already open|conversation is already open|rozmowa jest już otwarta/i.test(String(startErr))) {
               await this.backend.close(id).catch(() => {});
               fileBase = await startOnce();
             } else {
@@ -831,47 +919,38 @@ export class ChatStore {
         if (requireDelivery) throw new Error("review_chat_unavailable");
         return;
       }
+      // An agent knows a command only at the start of a message: what Desk adds waits for the next one.
+      // Without tools Claude has no commands, and Codex only this one.
+      if (m.agent === "claude" ? cur.meta.perm !== "read" && parseCommand(text) : m.agent === "codex" && text.trim() === "/compact") {
+        await this.backend.send(id, text, attachments);
+        return;
+      }
       const context = this.forkContext.get(id);
-      const prefixes: string[] = [];
-      if (cur.meta.projectPath) {
-        const explicitNote = parseExplicitMemoryNote(text);
-        if (explicitNote) addProjectMemoryItem(cur.meta.projectPath, explicitNote, "auto");
-        if (!this.memoryInjected.has(id)) {
-          const memPrompt = formatMemoryPrompt(cur.meta.projectPath);
-          if (memPrompt) prefixes.push(memPrompt);
-          this.memoryInjected.add(id);
-        }
+      const note = this.notes.get(id);
+      const notes = this.deskNotes(id, cur.meta, text);
+      if (note) notes.unshift(note);
+      const botContext = cur.meta.botContext?.trim() ?? "";
+      if (botContext && this.injectedBotContext.get(id) !== botContext) {
+        notes.unshift(botContext);
+        this.injectedBotContext.set(id, botContext);
       }
-      if (cur.meta.managerMode) {
-        const peers = (cur.meta.availableAgents ?? []).filter(Boolean);
-        const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
-        prefixes.push(
-          `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
-        );
-      }
-      if (cur.meta.ultracode) {
-        prefixes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");
-      } else if (cur.meta.fastMode) {
-        prefixes.push("[Tryb Fast: odpowiadaj możliwie zwięźle i szybko, bez zbędnych wstępów.]");
-      }
-      if (context) {
-        prefixes.push("Context of the forked conversation:\n" + context);
-      }
-      const wireText = prefixes.length ? `${prefixes.join("\n\n")}\n\n${context ? "New user message:\n" : ""}${text}` : text;
-      await this.backend.send(id, wireText, attachments);
+      if (context) notes.push("Context of the forked conversation:\n" + context);
+      await this.backend.send(id, withNotes(notes, text), attachments);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
+      if (this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {
         const msg = String(e);
         const latest = this.threads.get(id);
         if (
           autoAttempt
-          && latest?.meta.autoModel
+          && (latest?.meta.autoModel || latest?.meta.autoFailover)
           && !latest.meta.mirror
-          && latest.meta.autoDecision
+          && (latest.meta.autoDecision || latest.meta.autoFailover)
           && isLimitErrorMessage(msg)
           && autoAttempt.retries < MAX_AUTO_RETRIES
           && !mySend.interrupted
+          && this.backend.resolveAuto
         ) {
           if (this.activeSend.get(id) === mySend) this.activeSend.delete(id);
           await this.retryAutoFallback(id, autoAttempt, msg);
@@ -893,6 +972,33 @@ export class ChatStore {
         pending.resolve();
       }
     }
+  }
+
+  /** The project's memory (once in a conversation) and the modes that are on. */
+  private deskNotes(id: string, meta: ThreadMeta, text: string): string[] {
+    const notes: string[] = [];
+    if (meta.projectPath) {
+      const explicitNote = parseExplicitMemoryNote(text);
+      if (explicitNote) addProjectMemoryItem(meta.projectPath, explicitNote, "auto");
+      if (!this.memoryInjected.has(id)) {
+        const memPrompt = formatMemoryPrompt(meta.projectPath);
+        if (memPrompt) notes.push(memPrompt);
+        this.memoryInjected.add(id);
+      }
+    }
+    if (meta.managerMode) {
+      const peers = (meta.availableAgents ?? []).filter(Boolean);
+      const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
+      notes.push(
+        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
+      );
+    }
+    if (meta.ultracode) {
+      notes.push("[Tryb Ultracode: przeanalizuj głęboko architekturę, przypadki brzegowe i zweryfikuj wynik testami przed odpowiedzią.]");
+    } else if (meta.fastMode) {
+      notes.push("[Tryb Fast: odpowiadaj możliwie zwięźle i szybko, bez zbędnych wstępów.]");
+    }
+    return notes;
   }
 
   async interrupt(id: string): Promise<void> {
@@ -931,7 +1037,7 @@ export class ChatStore {
     try {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);
       else await this.backend.answer(id, requestId, allow, always);
-      this.enqueue(id, { type: "permission_answered", id: requestId, allow });
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow, at: this.now() });
       return true;
     } catch (e) {
       this.flush();
@@ -957,7 +1063,7 @@ export class ChatStore {
     this.answering.add(key);
     try {
       await this.backend.answerQuestion(id, requestId, answers);
-      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true });
+      this.enqueue(id, { type: "permission_answered", id: requestId, allow: true, at: this.now() });
       return true;
     } catch (e) {
       this.flush();
@@ -1003,7 +1109,10 @@ export class ChatStore {
   private async stop(id: string, keep: boolean): Promise<void> {
     if (!this.threads.has(id)) return;
     this.autoAttempt.delete(id);
-    if (!keep) this.threadAutoExcluded.delete(id);
+    if (!keep) {
+      this.threadAutoExcluded.delete(id);
+      this.injectedBotContext.delete(id);
+    }
     const prevGen = this.gen.get(id) ?? 0;
     const started = this.threads.get(id)!.meta.started;
     if (this.threads.get(id)!.meta.mirror && this.mirror) {
@@ -1033,14 +1142,7 @@ export class ChatStore {
     }
     this.publish();
     if (started) {
-      const closing: Promise<void> = this.backend
-        .close(id)
-        .catch(() => {})
-        .then(() => {
-          if (this.closing.get(id) === closing) this.closing.delete(id);
-        });
-      this.closing.set(id, closing);
-      await closing;
+      await this.closeProcess(id);
     } else if (wasStarting) {
       // Do not block close() on a pending start: send() closes the late process
       // once start resolves, and any new thread reusing this id waits for it.

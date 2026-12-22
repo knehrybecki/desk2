@@ -1,0 +1,274 @@
+import type { ChatEvent } from "@desk2/protocol";
+import { chatReducer, describeTool, emptyChat, type ChatState, type Turn } from "./chatModel";
+import { schedule, startArgs, type ChatBackend, type ChatStore, type PickedAttachment, type ThreadMeta } from "./chatStore";
+import { isAcp, threadModel } from "./tileChat";
+
+/**
+ * What happens with a message written while the agent works:
+ * `after` - sent when the agent finishes, `later` - kept until the owner sends it,
+ * `now` - answered beside the running work by a separate process that cannot change anything.
+ */
+export type QueueMode = "after" | "later" | "now";
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  attachments: PickedAttachment[];
+  mode: QueueMode;
+  /** `after`, but the owner stopped the agent or the turn failed: it does not start by itself. */
+  held?: boolean;
+  /** Side answer (`now`). */
+  state?: "running" | "done" | "failed";
+  answer?: string;
+  error?: string;
+}
+
+type QueueStorage = Pick<Storage, "getItem" | "setItem">;
+interface Side { threadId: string; itemId: string; chat: ChatState }
+
+const STORAGE_KEY = "desk.chat-queue";
+const EMPTY: QueuedMessage[] = [];
+const SIDE_CONTEXT_LIMIT = 60_000;
+
+const turnText = (t: Turn) =>
+  t.role === "user"
+    ? "User: " + t.text
+    : "Assistant: " + t.blocks
+      .map((b) => (b.kind === "text" ? b.text : b.kind === "tool" ? `[${b.name} ${describeTool(b.name, b.input).target} - ${b.status}]` : ""))
+      .filter(Boolean)
+      .join("\n");
+
+/** The conversation so far (its newest part when long) and the question for a side answer. */
+export function sidePrompt(turns: Turn[], question: string): string {
+  const kept: string[] = [];
+  let size = 0;
+  for (const text of turns.map(turnText).reverse()) {
+    size += text.length;
+    if (size > SIDE_CONTEXT_LIMIT && kept.length) break;
+    kept.unshift(text.slice(-SIDE_CONTEXT_LIMIT));
+  }
+  return [
+    "Another copy of you is working on the conversation below and keeps working. Answer only the new message, briefly and in its language, from this conversation and what you know. Do not do the work, run commands or change files. If the message asks for work, say in one sentence that it can wait for the end of the current task.",
+    "Conversation so far:\n" + kept.join("\n\n"),
+    "New message:\n" + question,
+  ].join("\n\n");
+}
+
+/** A terminal chat knows its model from the terminal, not from the picker. */
+function sideMeta(meta: ThreadMeta): ThreadMeta {
+  if (!meta.mirror || !meta.mirrorModel) return meta;
+  const m = threadModel(meta);
+  return { ...meta, selectedModel: { agent: m.agent, id: meta.mirrorModel, name: meta.mirrorModel, efforts: [], effort: meta.mirrorEffort ?? null } };
+}
+
+/** Messages the owner writes while the agent is busy, per chat. */
+export class MessageQueue {
+  private items = new Map<string, QueuedMessage[]>();
+  private sides = new Map<string, Side>();
+  private busy = new Map<string, boolean>();
+  private sessions = new Map<string, string | null>();
+  /** Turns that just ended: nothing is sent until it is known how. */
+  private settling = new Set<string>();
+  private listeners = new Set<() => void>();
+  private scheduled = false;
+  private n = 0;
+
+  constructor(
+    private store: ChatStore,
+    private backend: Pick<ChatBackend, "start" | "send" | "answer" | "close">,
+    private storage: QueueStorage | null,
+    private now: () => number = Date.now,
+  ) {}
+
+  /** Starts following the chats. Returns the way to stop: two followers would send each message twice. */
+  connect(): () => void {
+    this.onStore();
+    return this.store.subscribe(this.onStore);
+  }
+
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => void this.listeners.delete(l);
+  };
+  list = (threadId: string): QueuedMessage[] => this.items.get(threadId) ?? EMPTY;
+
+  add(threadId: string, text: string, attachments: PickedAttachment[]) {
+    const item: QueuedMessage = { id: `q${this.now().toString(36)}-${++this.n}`, text, attachments, mode: "after" };
+    this.set(threadId, [...this.list(threadId), item]);
+    this.pumpSoon(threadId);
+  }
+
+  setMode(threadId: string, itemId: string, mode: QueueMode) {
+    const item = this.list(threadId).find((m) => m.id === itemId);
+    if (!item || (item.mode === mode && item.state !== "failed")) return;
+    this.endSide(itemId);
+    this.patch(threadId, itemId, { mode, held: false, state: undefined, answer: undefined, error: undefined });
+    if (mode === "now") void this.ask(threadId, itemId);
+    else this.pumpSoon(threadId);
+  }
+
+  /** Sends a kept message: at once when the agent is free, otherwise first in the queue. */
+  sendNow(threadId: string, itemId: string) {
+    const item = this.take(threadId, itemId);
+    if (!item) return;
+    this.set(threadId, [{ id: item.id, text: item.text, attachments: item.attachments, mode: "after" }, ...this.list(threadId)]);
+    this.pumpSoon(threadId);
+  }
+
+  /** Removes a message and returns it (to edit it in the composer). */
+  take(threadId: string, itemId: string): QueuedMessage | undefined {
+    const item = this.list(threadId).find((m) => m.id === itemId);
+    if (!item) return;
+    this.endSide(itemId);
+    this.set(threadId, this.list(threadId).filter((m) => m !== item));
+    return item;
+  }
+
+  /** Feed for the `chat://event` stream; only side answers are read here. */
+  handleEvent = (event: ChatEvent) => {
+    const id = event.chatId;
+    const side = this.sides.get(id);
+    if (!side) return;
+    if (event.type === "permission_request") void this.backend.answer(id, event.id, false, false).catch(() => {});
+    side.chat = chatReducer(side.chat, { type: "event", event, at: this.now() });
+    if (event.type === "turn_end" || (event.type === "error" && !side.chat.busy)) this.finishSide(id, side.chat.error ?? undefined);
+    else if (event.type === "text_delta" && !this.scheduled) {
+      this.scheduled = true;
+      schedule(this.flush);
+    }
+  };
+
+  /** Shows the text side answers have so far (once per frame, not per token). */
+  flush = () => {
+    this.scheduled = false;
+    for (const side of this.sides.values()) this.patch(side.threadId, side.itemId, { answer: answerOf(side.chat) });
+  };
+
+  private async ask(threadId: string, itemId: string) {
+    const t = this.store.get(threadId);
+    const item = this.list(threadId).find((m) => m.id === itemId);
+    if (!t || !item) return;
+    const id = `side-${this.now().toString(36)}-${++this.n}`;
+    this.sides.set(id, { threadId, itemId, chat: { ...emptyChat(), busy: true } });
+    this.patch(threadId, itemId, { state: "running", answer: "" });
+    const meta = sideMeta(t.meta);
+    // Generic ACP agents have no read-only mode; their requests are refused in handleEvent.
+    const agy = meta.selectedModel?.program === "agy";
+    const perm = isAcp(threadModel(meta).agent) && !agy ? "ask" : "read";
+    try {
+      await this.backend.start(...startArgs(id, meta, perm, null));
+      if (this.sides.has(id)) await this.backend.send(id, sidePrompt(t.chat.turns, item.text), item.attachments);
+      else await this.backend.close(id).catch(() => {}); // removed while the process was starting
+    } catch (e) {
+      this.finishSide(id, String(e));
+    }
+  }
+
+  private finishSide(id: string, error?: string) {
+    const side = this.sides.get(id);
+    if (!side) return;
+    this.sides.delete(id);
+    const answer = answerOf(side.chat);
+    this.patch(side.threadId, side.itemId, error || !answer ? { state: "failed", answer, error } : { state: "done", answer });
+    void this.backend.close(id).catch(() => {});
+  }
+
+  private endSide(itemId: string) {
+    for (const [id, side] of this.sides) {
+      if (side.itemId !== itemId) continue;
+      this.sides.delete(id);
+      void this.backend.close(id).catch(() => {});
+    }
+  }
+
+  private onStore = () => {
+    const threads = this.store.getSnapshot();
+    const open = new Set(threads.map((t) => t.meta.id));
+    for (const { meta, chat } of threads) {
+      const id = meta.id;
+      if (!this.busy.has(id)) this.load(id, chat.sessionId);
+      const ended = this.busy.get(id) === true && !chat.busy;
+      this.busy.set(id, chat.busy);
+      // The agent names its session during the first turn; move the kept messages under that name.
+      if (chat.sessionId !== this.sessions.get(id)) {
+        this.sessions.set(id, chat.sessionId);
+        if (this.list(id).length) this.save(id);
+      }
+      // Auto mode may retry a failed turn right after this notification, so look again once it settled.
+      if (ended) {
+        this.settling.add(id);
+        queueMicrotask(() => this.turnEnded(id));
+      } else if (this.next(id) && this.ready(id)) this.pumpSoon(id);
+    }
+    for (const id of [...this.busy.keys()]) {
+      if (open.has(id)) continue;
+      for (const m of this.list(id)) this.endSide(m.id);
+      this.busy.delete(id);
+      this.sessions.delete(id);
+      this.items.delete(id);
+    }
+  };
+
+  private turnEnded(id: string) {
+    this.settling.delete(id);
+    const chat = this.store.get(id)?.chat;
+    if (!chat || chat.busy) return;
+    const last = chat.turns.at(-1);
+    // No agent turn at all: stopped before the agent started.
+    const stopped = !!chat.error || last?.role !== "agent" || last.interrupted || !!last.error;
+    if (this.list(id).some((m) => m.mode === "after" && !!m.held !== stopped)) {
+      this.set(id, this.list(id).map((m) => (m.mode === "after" ? { ...m, held: stopped } : m)));
+    }
+    this.pump(id);
+  }
+
+  private next = (threadId: string) => this.list(threadId).find((m) => m.mode === "after" && !m.held);
+  /** Persistent mode sends its own rounds: a queued message waits for the end of the whole run. */
+  private ready = (threadId: string) => this.store.accepts(threadId) && this.store.get(threadId)!.chat.persistent?.status !== "active";
+  private pumpSoon = (threadId: string) => queueMicrotask(() => this.pump(threadId));
+
+  private pump(threadId: string) {
+    const item = this.next(threadId);
+    if (!item || this.settling.has(threadId) || !this.ready(threadId)) return;
+    this.set(threadId, this.list(threadId).filter((m) => m !== item));
+    void this.store.send(threadId, item.text, item.attachments);
+  }
+
+  private patch(threadId: string, itemId: string, p: Partial<QueuedMessage>) {
+    this.set(threadId, this.list(threadId).map((m) => (m.id === itemId ? { ...m, ...p } : m)));
+  }
+
+  private set(threadId: string, items: QueuedMessage[]) {
+    this.items.set(threadId, items);
+    this.save(threadId);
+    this.listeners.forEach((l) => l());
+  }
+
+  // A reopened conversation has a new chat id but the same agent session, so both name the kept messages.
+  private stored(): Record<string, QueuedMessage[]> {
+    try { return JSON.parse(this.storage?.getItem(STORAGE_KEY) ?? "{}"); } catch { return {}; }
+  }
+
+  private load(threadId: string, sessionId: string | null) {
+    const all = this.stored();
+    const items = (sessionId ? all[sessionId] : undefined) ?? all[threadId];
+    if (items?.length) this.items.set(threadId, items);
+  }
+
+  private save(threadId: string) {
+    if (!this.storage) return;
+    const all = this.stored();
+    const sessionId = this.store.get(threadId)?.chat.sessionId;
+    delete all[threadId];
+    if (sessionId) delete all[sessionId];
+    // Side answers end with the app. Image bytes stay out of the storage, the path is enough to attach again.
+    const kept = this.list(threadId).filter((m) => m.mode !== "now")
+      .map((m) => ({ ...m, held: m.mode === "after" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
+    if (kept.length) all[sessionId || threadId] = kept;
+    try { this.storage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* full storage: the queue still works until restart */ }
+  }
+}
+
+function answerOf(chat: ChatState): string {
+  return chat.turns.flatMap((t) => (t.role === "agent" ? t.blocks : [])).map((b) => (b.kind === "text" ? b.text : "")).filter(Boolean).join("\n\n");
+}

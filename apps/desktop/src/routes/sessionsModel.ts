@@ -16,8 +16,10 @@ export interface SesSession {
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
   status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
+  /** A workflow opened it and writes to it in its terminal. */
+  workflow: boolean;
 }
-export interface SesModel { projects: SesProject[]; sessions: SesSession[] }
+export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
 
 export interface SessionThreadOverride {
   /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
@@ -48,6 +50,21 @@ export interface SesInput {
   programs?: Record<string, ProgramStatus>;
   /** Live unified chat thread overrides keyed by session slug so avatars & models track the picked model. */
   threadOverrides?: Map<string, SessionThreadOverride>;
+  /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
+  flows?: Map<string, { title: string; project: string }>;
+  tr?: Tr;
+}
+type Tr = (text: string) => string;
+
+/** Copies of the code that workflows made and the scan of projects has not found yet. */
+function newCopies(i: SesInput): Project[] {
+  const known = new Set(i.projects.map((p) => p.path));
+  return [...i.sessions, ...i.hidden].flatMap((s) => {
+    const flow = i.flows?.get(s.slug);
+    if (!flow || flow.project === s.path || known.has(s.path)) return [];
+    known.add(s.path);
+    return [{ path: s.path, name: baseName(s.path), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(flow.project, i.projects), claudeSessions: 0 }];
+  });
 }
 
 /** A hook that works or waits wins (it is live); otherwise a program's own report, then the hook's idle or exit. */
@@ -73,14 +90,14 @@ export function claudeCacheCountdown(enabled: boolean | undefined, agent: string
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export function ageText(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "teraz";
+export function ageText(ms: number, tr: Tr = (text) => text): string {
+  if (!Number.isFinite(ms) || ms < 0) return tr("teraz");
   const min = Math.max(0, Math.round(ms / 60_000));
-  if (min < 1) return "teraz";
+  if (min < 1) return tr("teraz");
   if (min < 60) return `${min} min`;
   const hrs = Math.round(min / 60);
   if (hrs > 24 * 365) return "";
-  return `${hrs} godz.`;
+  return tr("{n} godz.").replace("{n}", String(hrs));
 }
 
 /** Normalizes project paths across platforms, stripping Windows verbatim disk prefixes (`\\?\C:\`). */
@@ -98,7 +115,9 @@ export function rootPathOf(path: string, projects: Project[]): string {
   return hit?.worktreeOf ?? path;
 }
 
-export function buildSesModel(i: SesInput): SesModel {
+export function buildSesModel(input: SesInput): SesModel {
+  const i = { ...input, projects: [...input.projects, ...newCopies(input)] };
+  const tr = i.tr ?? ((text) => text);
   const hiddenProjects = new Set(i.layout.hiddenProjects ?? []);
   const inHiddenProject = (path: string) =>
     [...hiddenProjects].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
@@ -175,7 +194,9 @@ export function buildSesModel(i: SesInput): SesModel {
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
   const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
-    const st = i.states.find((x) => x.slug === s.slug);
+    const hook = i.states.find((x) => x.slug === s.slug);
+    // The hook writes seconds, `now` is in milliseconds.
+    const st = hook && { ...hook, ts: hook.ts * 1000 };
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
     const override = i.threadOverrides?.get(s.slug);
     const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
@@ -183,7 +204,7 @@ export function buildSesModel(i: SesInput): SesModel {
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
-    const title = customTitle ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
@@ -191,20 +212,21 @@ export function buildSesModel(i: SesInput): SesModel {
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? "uśpiona" : st && st.ts > 0 ? ageText(i.now - st.ts) : "",
+      title, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.ts, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
       unread: unread.has(s.slug) || unread.has(rootPathOf(s.path, i.projects)),
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
+      workflow: i.flows?.has(s.slug) ?? false,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });
   return { projects, sessions };
 }
 
-export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; alwaysRule?: string }
+export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; rawClosed?: boolean; alwaysRule?: string }
 /** The permission request an approval bar shows, with the chat tile it belongs to. */
 export interface FrameApproval extends ChatPendingEntry { slug: string }
 
@@ -216,6 +238,7 @@ export function frameApproval(tiles: { slug: string; view: string }[], pending: 
       const entry: FrameApproval = { slug: t.slug, id: p.id, text: p.text };
       if (p.cwd !== undefined) entry.cwd = p.cwd;
       if (p.raw !== undefined) entry.raw = p.raw;
+      if (p.rawClosed) entry.rawClosed = true;
       if (p.alwaysRule !== undefined) entry.alwaysRule = p.alwaysRule;
       return entry;
     }
@@ -227,10 +250,11 @@ export function frameApproval(tiles: { slug: string; view: string }[], pending: 
 export function answerFrameApproval(
   approval: FrameApproval | null,
   allow: boolean,
-  chatAnswer: (slug: string, requestId: string, allow: boolean) => void,
+  chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void,
+  always = false,
 ): boolean {
   if (!approval) return false;
-  chatAnswer(approval.slug, approval.id, allow);
+  chatAnswer(approval.slug, approval.id, allow, always);
   return true;
 }
 

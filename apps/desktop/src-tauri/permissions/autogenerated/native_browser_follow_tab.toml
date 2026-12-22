@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-browser-follow-tab"
+description = "Enables the native_browser_follow_tab command without any pre-configured scope."
+commands.allow = ["native_browser_follow_tab"]
+
+[[permission]]
+identifier = "deny-native-browser-follow-tab"
+description = "Denies the native_browser_follow_tab command without any pre-configured scope."
+commands.deny = ["native_browser_follow_tab"]

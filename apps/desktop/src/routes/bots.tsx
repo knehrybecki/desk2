@@ -1,25 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUp,
+  Brain,
   Clock,
-  Cpu,
   Globe,
   Info,
   LayoutGrid,
   Loader2,
+  Paperclip,
   Pencil,
   Play,
   Plus,
   RefreshCw,
-  Settings,
+  Search,
   Sparkles,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
-import type { Bot, BotSpec, BotTrigger } from "@desk2/protocol";
+import type { Bot, BotPermissionMode, BotRun, BotSpec, BotTrigger } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useDesk } from "@/state/deskContext";
@@ -28,7 +30,11 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
+import { RichMarkdown } from "@/components/chat/RichMarkdown";
+import { BotInspector, type InspectorTab } from "@/components/bots/BotInspector";
+import { TeamChannelPane } from "@/components/bots/TeamChannelPane";
 import { effortLabel } from "@/lib/chatChoices";
+import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
 import {
   MODEL_CATALOG_GC_MS,
   MODEL_CATALOG_STALE_MS,
@@ -36,18 +42,26 @@ import {
   readCachedCatalog,
   readCachedCatalogTimestamp,
 } from "@/lib/modelCatalogCache";
-import { emptyChat } from "@/lib/chatModel";
-import { describeCron, parseRoutineFromMessage } from "@/lib/routineParser";
+import { keptTurns, reopened } from "@/lib/keptChats";
+import {
+  appendBotMemoryBullet,
+  buildBotSystemContext,
+  parseBotMemory,
+  parseBotMemoryCommand,
+} from "@/lib/botMemory";
+import { buildHandoffMessage } from "@/lib/botTeam";
+import { addRoutine, applyRoutineRequest, removeRoutine as withoutRoutine, routineNote, routineRequest, type RoutineResult } from "@/lib/botRoutines";
+import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
+import { botSession } from "@/lib/nativeBrowser";
+import { SessionBrowser } from "@/components/links/SessionBrowser";
 import {
   AGENTS,
   baseName,
-  botBrowserHash,
   botModelsForAgent,
   detectGeminiProgram,
   draftFromSpec,
   effortsForBotModel,
   findBotModelOption,
-  fmtRunTime,
   formatBotModelBadge,
   inferEffortFromModelId,
   installedBotAgentIds,
@@ -60,7 +74,63 @@ import {
 import "./bots.css";
 
 const CHATGPT_DOT_ID = "__chatgpt_dot__";
+const TEAM_CHANNEL_ID = "__bots_team__";
+const FULL_ACCESS_KEY = "desk2.bots.fullAccess.v1";
 const CHATGPT_DOT_URL = "https://chatgpt.com";
+
+interface QuickBotPreset {
+  id: string;
+  name: string;
+  role: string;
+  avatar: string;
+  prompt: string;
+  cron?: string;
+  perm: BotPermissionMode;
+  quiet?: boolean;
+}
+
+const OPENBOT_QUICK_PRESETS: QuickBotPreset[] = [
+  {
+    id: "chief-of-staff",
+    name: "Szef Sztabu",
+    role: "Poranny brief, priorytety i ustalenia",
+    avatar: "bot-pet-owl",
+    prompt:
+      "Jesteś moim Szefem Sztabu. Pilnujesz priorytetów dnia, zbierasz postępy z projektów, nowych PR i zaległych ustaleń. Odpowiadasz krótko, konkretnie w punktach i zapisujesz ważne decyzje w pamięci.",
+    cron: "30 8 * * 1-5",
+    perm: "read",
+    quiet: true,
+  },
+  {
+    id: "researcher",
+    name: "Badacz Sieci",
+    role: "Monitoring rynku, konkurencji i newsów",
+    avatar: "bot-pet-squirrel",
+    prompt:
+      "Jesteś moim Badaczem Sieci. Monitorujesz wskazane strony, nowości AI, ceny i działania konkurencji (korzystając z własnej przeglądarki bota). Zawsze podajesz źródła i konkretne wnioski do działania.",
+    perm: "yolo",
+    quiet: true,
+  },
+  {
+    id: "code-reviewer",
+    name: "Recenzent Kodu",
+    role: "Przegląd zmian, ryzyk i testów",
+    avatar: "bot-pet-beaver",
+    prompt:
+      "Jesteś starszym inżynierem od code review. Czytasz diffy, testy i architekturę, wskazujesz konkretne ryzyka z plikiem i linią oraz proponujesz najprostsze poprawki bez zbędnego lania wody.",
+    perm: "read",
+    quiet: true,
+  },
+  {
+    id: "ops-assistant",
+    name: "Asystent Operacyjny",
+    role: "Zadania, notatki, CRM i follow-upy",
+    avatar: "bot-blob-blue",
+    prompt:
+      "Jesteś moim Asystentem Operacyjnym. Pomagasz porządkować zadania, przygotowywać maile, follow-upy, checklisty oraz pilnować terminów. Pamiętasz moje preferencje i styl pracy między rozmowami.",
+    perm: "yolo",
+  },
+];
 
 interface ChatGptDotStatus {
   available: boolean;
@@ -71,30 +141,6 @@ interface ChatGptDotStatus {
   transport: string;
   detail: string;
 }
-
-interface ChatGptDotMessage {
-  id: string;
-  role: string;
-  text: string;
-  createdAtMs: number;
-  optimistic?: boolean;
-}
-
-interface ChatGptDotSendResult {
-  sent: ChatGptDotMessage;
-  reply: ChatGptDotMessage | null;
-  messages: ChatGptDotMessage[];
-  dotId: string;
-  roomId: string;
-}
-
-const ROUTINE_PRESETS = [
-  { label: "Co 15 min", cron: "*/15 * * * *" },
-  { label: "Co 30 min", cron: "*/30 * * * *" },
-  { label: "Co godzinę", cron: "0 * * * *" },
-  { label: "Codziennie 8:30", cron: "30 8 * * *" },
-  { label: "Dni robocze 9:00", cron: "0 9 * * 1-5" },
-];
 
 const BOT_AVATARS = [
   "bot-blob-yellow",
@@ -112,14 +158,13 @@ const BOT_AVATARS = [
   "bot-blob-grey",
 ];
 
+/** The hour, with the day in front when it was not today. */
 function fmtMsgClock(ms: number): string {
-  if (!ms || !Number.isFinite(ms)) return "";
-  try {
-    const d = new Date(ms);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  } catch {
-    return "";
-  }
+  if (!ms) return "";
+  const at = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const clock = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  return at.toDateString() === new Date().toDateString() ? clock : `${two(at.getDate())}.${two(at.getMonth() + 1)}, ${clock}`;
 }
 
 /** Dedicated synced ChatGPT Dot chat panel rendered right inside Boty when Dot is selected. */
@@ -129,7 +174,10 @@ function ChatGptDotPane({
   onToggleInspector,
   onRefreshStatus,
   onOpenBrowser,
+  browser,
 }: {
+  /** Dot's own browser beside the chat, when it is open. */
+  browser: ReactNode;
   status: ChatGptDotStatus;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
@@ -140,70 +188,70 @@ function ChatGptDotPane({
   const toast = useToast();
   const qc = useQueryClient();
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [optimistic, setOptimistic] = useState<ChatGptDotMessage[]>([]);
-  const [awaitingReplyUntil, setAwaitingReplyUntil] = useState(0);
-  const [awaitingAfterSentId, setAwaitingAfterSentId] = useState<string>("");
-  const [sendError, setSendError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Distance to the bottom before older messages came in on top. */
+  const keepFromEnd = useRef(0);
 
-  const awaitingReply = awaitingReplyUntil > Date.now();
+  const { dotId } = status;
   const dotTitle =
     status.dotName && status.dotName.toLowerCase() !== "dot"
       ? `${status.dotName} (ChatGPT)`
       : "Dot (ChatGPT)";
 
   const historyQuery = useQuery({
-    queryKey: ["chatgpt-dot-history", status.dotId],
-    queryFn: () =>
-      invoke<ChatGptDotMessage[]>("chatgpt_dot_history", {
-        dotId: status.dotId,
-        limit: 50,
-      }),
+    queryKey: dotHistoryKey(dotId),
+    queryFn: async () => {
+      const page = await readDotPage(dotId);
+      return withNewest(qc.getQueryData<DotPage>(dotHistoryKey(dotId)), page);
+    },
     enabled: isTauriRuntime() && status.available && status.connected,
-    refetchInterval: awaitingReply ? 2_500 : 12_000,
+    refetchInterval: (query) => (awaitsDot(query.state.data) ? 2_500 : 12_000),
     retry: false,
   });
+  const { data: outgoing = [] } = useQuery<DotOutgoing[]>({
+    queryKey: dotOutgoingKey(dotId),
+    queryFn: () => [],
+    enabled: false,
+    gcTime: Infinity,
+  });
 
-  // Stop fast polling once a newer assistant message arrives or deadline passes.
-  useEffect(() => {
-    if (!awaitingReplyUntil) return;
-    const synced = historyQuery.data ?? [];
-    if (awaitingAfterSentId && synced.length > 0) {
-      const idx = synced.findIndex((m) => m.id === awaitingAfterSentId);
-      if (idx >= 0 && synced.slice(idx + 1).some((m) => m.role !== "user")) {
-        setAwaitingReplyUntil(0);
-        setAwaitingAfterSentId("");
-        return;
-      }
-    }
-    const id = window.setInterval(() => {
-      if (Date.now() >= awaitingReplyUntil) {
-        setAwaitingReplyUntil(0);
-        setAwaitingAfterSentId("");
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [awaitingAfterSentId, awaitingReplyUntil, historyQuery.data]);
-
-  const messages = useMemo(() => {
-    const synced = historyQuery.data ?? [];
-    if (!optimistic.length) return synced;
-    const seen = new Set(synced.map((m) => m.id));
-    const extras = optimistic.filter((m) => !seen.has(m.id));
-    return [...synced, ...extras];
-  }, [historyQuery.data, optimistic]);
+  const messages = historyQuery.data?.messages ?? [];
+  const older = historyQuery.data?.older ?? null;
+  const sending = outgoing.some((m) => !m.error);
+  const awaitingReply = !outgoing.length && awaitsDot(historyQuery.data);
+  const firstId = messages[0]?.id;
+  const lastId = messages.at(-1)?.id;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending, awaitingReply]);
+  }, [lastId, outgoing.length, awaitingReply]);
+
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (box && keepFromEnd.current) box.scrollTop = box.scrollHeight - keepFromEnd.current;
+    keepFromEnd.current = 0;
+  }, [firstId]);
+
+  const loadOlder = async (before: string) => {
+    setLoadingOlder(true);
+    try {
+      const page = await readDotPage(dotId, before);
+      const box = scrollRef.current;
+      keepFromEnd.current = box ? box.scrollHeight - box.scrollTop : 0;
+      qc.setQueryData<DotPage>(dotHistoryKey(dotId), (known) => known && withOlder(known, page, before));
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const handleRefresh = useCallback(async () => {
     if (refreshing) return;
     setRefreshing(true);
-    setSendError("");
     try {
       await onRefreshStatus();
       await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history"] });
@@ -214,50 +262,14 @@ function ChatGptDotPane({
     }
   }, [onRefreshStatus, qc, refreshing, toast]);
 
-  const handleSend = useCallback(async () => {
-    const clean = draft.trim();
-    if (!clean || sending) return;
-    setSendError("");
-    setSending(true);
-    const tempId = `dot-opt-${Date.now().toString(36)}`;
-    const pendingMsg: ChatGptDotMessage = {
-      id: tempId,
-      role: "user",
-      text: clean,
-      createdAtMs: Date.now(),
-      optimistic: true,
-    };
-    setOptimistic((prev) => [...prev, pendingMsg]);
+  const handleSend = () => {
+    const text = draft.trim();
+    if (!text) return;
     setDraft("");
-
-    try {
-      const result = await invoke<ChatGptDotSendResult>("chatgpt_dot_send", {
-        text: clean,
-        dotId: status.dotId,
-      });
-      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
-      if (result.messages.length > 0) {
-        qc.setQueryData(["chatgpt-dot-history", status.dotId], result.messages);
-      } else {
-        await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history", status.dotId] });
-      }
-      if (!result.reply) {
-        // Dot accepted the message and is still computing a reply in ChatGPT — poll gently for real sync.
-        setAwaitingAfterSentId(result.sent.id);
-        setAwaitingReplyUntil(Date.now() + 45_000);
-      } else {
-        setAwaitingAfterSentId("");
-        setAwaitingReplyUntil(0);
-      }
-    } catch (e) {
-      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
-      setDraft(clean);
-      setSendError(String(e));
-    } finally {
-      setSending(false);
-      inputRef.current?.focus();
-    }
-  }, [draft, qc, sending, status.dotId]);
+    void sendToDot(qc, dotId, { requestId: crypto.randomUUID(), text, createdAtMs: Date.now() });
+  };
+  const forget = (requestId: string) =>
+    qc.setQueryData<DotOutgoing[]>(dotOutgoingKey(dotId), (list = []) => list.filter((m) => m.requestId !== requestId));
 
   const historyError = historyQuery.error ? String(historyQuery.error) : "";
 
@@ -334,19 +346,16 @@ function ChatGptDotPane({
             </div>
           )}
 
-          {(sendError || historyError) && (
-            <div className="bots-dot-error" role="alert">
-              <span>{sendError || historyError}</span>
-              {sendError && (
-                <button type="button" className="icon-btn" aria-label={tr("Zamknij błąd")} onClick={() => setSendError("")}>
-                  <X size={13} />
+          {historyError && <div className="bots-dot-error" role="alert"><span>{historyError}</span></div>}
+
+          <div className="bots-dot-scroll grow" ref={scrollRef}>
+            <div className="content bots-dot-turns">
+              {older && (
+                <button type="button" className="btn-ghost btn-sm bots-dot-older" disabled={loadingOlder} onClick={() => void loadOlder(older)}>
+                  {loadingOlder && <Loader2 size={12} className="bots-spin" aria-hidden="true" />} {tr("Starsze wiadomości")}
                 </button>
               )}
-            </div>
-          )}
 
-          <div className="bots-dot-scroll grow">
-            <div className="content bots-dot-turns">
               {historyQuery.isPending && status.connected && messages.length === 0 && (
                 <div className="bots-dot-empty">
                   <Loader2 size={18} className="bots-spin muted" aria-hidden="true" />
@@ -354,7 +363,7 @@ function ChatGptDotPane({
                 </div>
               )}
 
-              {!historyQuery.isPending && messages.length === 0 && (
+              {!historyQuery.isPending && !messages.length && !outgoing.length && (
                 <div className="bots-dot-empty">
                   <span className="bots-dot-hero-badge">
                     <Sparkles size={18} aria-hidden="true" />
@@ -374,43 +383,50 @@ function ChatGptDotPane({
               )}
 
               {messages.map((m) => {
-                const isUser = m.role === "user";
-                return (
-                  <div key={m.id} className={isUser ? "stack user-turn" : "agent-turn"}>
-                    {isUser ? (
-                      <>
-                        <div className={`bubble say${m.optimistic ? " is-pending" : ""}`}>{m.text}</div>
-                        <div className="msg-actions is-user">
-                          <span className="msg-time">
-                            {m.optimistic ? tr("Wysyłam…") : fmtMsgClock(m.createdAtMs)}
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="row" style={{ gap: 7, alignItems: "center" }}>
-                          <AgentAvatar id="codex" size="xs" />
-                          <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
-                          <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
-                        </div>
-                        <div className="turn-body">
-                          <div className="say">{m.text}</div>
-                        </div>
-                      </>
-                    )}
+                const files = m.files?.map((name, i) => (
+                  <div key={i} className="row mono muted bots-dot-file"><Paperclip size={13} aria-hidden="true" /> {name || tr("Plik bez nazwy")}</div>
+                ));
+                return m.role === "user" ? (
+                  <div key={m.id} className="stack user-turn">
+                    {m.text && <div className="bubble say">{m.text}</div>}
+                    {files}
+                    <div className="msg-actions is-user"><span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span></div>
+                  </div>
+                ) : (
+                  <div key={m.id} className="agent-turn">
+                    <div className="row" style={{ gap: 7, alignItems: "center" }}>
+                      <AgentAvatar id="codex" size="xs" />
+                      <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
+                      <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
+                    </div>
+                    <div className="turn-body">
+                      {m.text && <RichMarkdown text={m.text} />}
+                      {files}
+                    </div>
                   </div>
                 );
               })}
 
-              {(sending || awaitingReply) && (
+              {outgoing.map((m) => (
+                <div key={m.requestId} className="stack user-turn">
+                  <div className="bubble say is-pending">{m.text}</div>
+                  {m.error ? (
+                    <div className="row bots-dot-failed" role="alert">
+                      <span>{tr("Nie wysłano.")} {m.error}</span>
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => void sendToDot(qc, dotId, m)}>{tr("Wyślij ponownie")}</button>
+                      <button type="button" className="icon-btn" title={tr("Usuń wiadomość")} aria-label={tr("Usuń wiadomość")} onClick={() => forget(m.requestId)}><X size={13} /></button>
+                    </div>
+                  ) : (
+                    <div className="msg-actions is-user"><span className="msg-time">{tr("Wysyłam…")}</span></div>
+                  )}
+                </div>
+              ))}
+
+              {awaitingReply && (
                 <div className="agent-turn bots-dot-thinking">
                   <div className="row work-line">
                     <Loader2 size={13} className="bots-spin" aria-hidden="true" />
-                    <span>
-                      {sending
-                        ? tr("Wysyłam do ChatGPT Dot i czekam na odpowiedź…")
-                        : tr("Dot przetwarza wiadomość w ChatGPT…")}
-                    </span>
+                    <span>{tr("Czekam na odpowiedź Dota…")}</span>
                   </div>
                 </div>
               )}
@@ -421,10 +437,8 @@ function ChatGptDotPane({
           <div className="content composer-wrap">
             <div className="composer">
               <textarea
-                ref={inputRef}
                 rows={2}
                 value={draft}
-                disabled={sending}
                 placeholder={
                   status.connected
                     ? tr("Napisz wiadomość do ChatGPT Dot…")
@@ -435,7 +449,7 @@ function ChatGptDotPane({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    void handleSend();
+                    handleSend();
                   }
                 }}
               />
@@ -449,17 +463,18 @@ function ChatGptDotPane({
                 <button
                   type="button"
                   className="icon-btn send"
-                  disabled={sending || !draft.trim()}
+                  disabled={!draft.trim()}
                   title={tr("Wyślij do ChatGPT Dot")}
                   aria-label={tr("Wyślij do ChatGPT Dot")}
-                  onClick={() => void handleSend()}
+                  onClick={handleSend}
                 >
-                  {sending ? <Loader2 size={14} className="bots-spin" /> : <ArrowUp size={15} />}
+                  <ArrowUp size={15} />
                 </button>
               </div>
             </div>
           </div>
         </div>
+        {browser}
 
         {inspectorOpen && (
           <aside className="bots-inspector" aria-label={tr("Informacje o ChatGPT Dot")}>
@@ -542,7 +557,7 @@ export function BotsView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads } = useChats();
-  const { projects, layout, home, agents } = useDesk();
+  const { projects, layout, home, agents, accounts, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const native = isTauriRuntime();
 
   const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
@@ -551,6 +566,39 @@ export function BotsView() {
   const { data: templates = [] } = useQuery({ queryKey: ["automation-templates"], queryFn: api.automationsTemplates });
   const { data: channels } = useQuery({ queryKey: ["automation-channels"], queryFn: api.automationsChannels });
   const { data: cleanDir = "" } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
+  const [liveRunningIds, setLiveRunningIds] = useState<Set<string>>(() => new Set());
+  const [botFilter, setBotFilter] = useState("");
+
+  // Live Tauri event listeners (scoped via listenLocal) so routine runs & changes update immediately without polling lag.
+  useEffect(() => {
+    if (!native) return;
+    let alive = true;
+    const offs: Array<() => void> = [];
+    void api
+      .onAutomationsRun((run) => {
+        if (!alive) return;
+        setLiveRunningIds((prev) => {
+          const next = new Set(prev);
+          if (run.status === "running") next.add(run.botId);
+          else next.delete(run.botId);
+          return next;
+        });
+        void qc.invalidateQueries({ queryKey: ["automation-runs", run.botId] });
+      })
+      .then((off) => (alive ? offs.push(off) : off()))
+      .catch(() => {});
+    void api
+      .onAutomationsChanged(() => {
+        if (!alive) return;
+        void qc.invalidateQueries({ queryKey: ["automations"] });
+      })
+      .then((off) => (alive ? offs.push(off) : off()))
+      .catch(() => {});
+    return () => {
+      alive = false;
+      offs.forEach((off) => off());
+    };
+  }, [native, qc]);
 
   const catalogCwd = cleanDir || home;
   const { data: catalog } = useQuery({
@@ -592,9 +640,7 @@ export function BotsView() {
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf), [projects]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [addingRoutine, setAddingRoutine] = useState(false);
-  const [routineCron, setRoutineCron] = useState(ROUTINE_PRESETS[0].cron);
-  const [routineTask, setRoutineTask] = useState("");
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [runningBot, setRunningBot] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Bot | null>(null);
@@ -603,8 +649,14 @@ export function BotsView() {
   const [avatar, setAvatar] = useState(BOT_AVATARS[0]);
   const [host, setHost] = useState("local");
   const [agent, setAgent] = useState("claude");
+  const [accountId, setAccountId] = useState("");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
+  const [permMode, setPermMode] = useState<BotPermissionMode>("yolo");
+  const [autoFailover, setAutoFailover] = useState(true);
+  const [fallbackAgent, setFallbackAgent] = useState("");
+  const [quietWhenNoAction, setQuietWhenNoAction] = useState(false);
+  const [pendingCron, setPendingCron] = useState("");
   const [projectPath, setProjectPath] = useState("");
   const [showAvatars, setShowAvatars] = useState(false);
   const [showProject, setShowProject] = useState(false);
@@ -614,6 +666,7 @@ export function BotsView() {
 
   useEffect(() => {
     if (selectedId === CHATGPT_DOT_ID && hasChatGptDot) return;
+    if (selectedId === TEAM_CHANNEL_ID && bots.length > 0) return;
     if (bots.some((b) => b.id === selectedId)) return;
     if (hasChatGptDot && !bots.length) {
       setSelectedId(CHATGPT_DOT_ID);
@@ -625,7 +678,8 @@ export function BotsView() {
   }, [bots, hasChatGptDot, selectedId]);
 
   const isDotSelected = hasChatGptDot && selectedId === CHATGPT_DOT_ID;
-  const activeBot = isDotSelected ? null : bots.find((b) => b.id === selectedId) ?? null;
+  const isTeamSelected = bots.length > 0 && selectedId === TEAM_CHANNEL_ID;
+  const activeBot = isDotSelected || isTeamSelected ? null : bots.find((b) => b.id === selectedId) ?? null;
 
   const { data: activeRuns = [] } = useQuery({
     queryKey: ["automation-runs", activeBot?.id],
@@ -634,46 +688,90 @@ export function BotsView() {
     refetchInterval: 15_000,
   });
 
+  const { data: activeMemory = "", isPending: memoryLoading } = useQuery({
+    queryKey: ["automation-memory", activeBot?.id],
+    queryFn: () => (activeBot ? api.automationsMemory(activeBot.id) : Promise.resolve("")),
+    enabled: Boolean(activeBot),
+    staleTime: 30_000,
+  });
+
+  const { data: activeWorkspace = "" } = useQuery({
+    queryKey: ["automation-workspace", activeBot?.id, activeBot?.projectPath],
+    queryFn: () => (activeBot ? api.automationsWorkspace(activeBot.id) : Promise.resolve("")),
+    enabled: Boolean(activeBot),
+    staleTime: 60_000,
+  });
+
   const activeSchedules = useMemo(
     () => (activeBot ? activeBot.triggers.filter((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule") : []),
     [activeBot],
   );
+  const activeMemoryCount = useMemo(() => parseBotMemory(activeMemory).items.length, [activeMemory]);
+  const activeBotRunning = Boolean(
+    activeBot && (liveRunningIds.has(activeBot.id) || activeRuns.some((r) => r.status === "running")),
+  );
 
-  const openBotBrowser = useCallback((botId: string, botName: string, initialUrl?: string) => {
-    window.location.hash = botBrowserHash(botId, botName, initialUrl);
-  }, []);
+  // Each bot's browser opens beside its own chat, never on the Przeglądarka screen.
+  const browserSession = isDotSelected ? botSession("chatgpt-dot") : activeBot ? botSession(activeBot.id) : null;
+  const browserOpen = useLinks().open.has(browserSession ?? "");
+  useEffect(() => (browserSession ? registerBesideHost(browserSession) : undefined), [browserSession]);
+  const toggleBotBrowser = () => {
+    if (browserSession && browserOpen) closeBeside(browserSession);
+    else openBeside();
+  };
+  const botBrowser = browserSession && browserOpen && (
+    <SessionBrowser key={browserSession} session={browserSession} start={isDotSelected ? CHATGPT_DOT_URL : undefined}
+      blocked={modalOpen || locked || paletteOpen || runOpen || newProjectOpen} />
+  );
 
-  const saveRoutine = async (bot: Bot, cron: string, task?: string) => {
-    const existing = bot.triggers.filter((t) => t.kind !== "manual");
-    const hasCron = existing.some((t) => t.kind === "schedule" && t.cron === cron);
-    const triggers: BotTrigger[] = hasCron ? existing : [...existing, { kind: "schedule", cron }];
-    const cleanTask = task?.trim();
-    const nextPrompt =
-      cleanTask && !bot.prompt.toLowerCase().includes(cleanTask.toLowerCase())
-        ? bot.prompt && bot.prompt !== bot.name
-          ? `${bot.prompt}\n\nRutyna (${describeCron(cron)}): ${cleanTask}`
-          : cleanTask
-        : bot.prompt || cleanTask || bot.name;
-    const spec: BotSpec = {
-      ...specOf(bot),
-      prompt: nextPrompt,
-      triggers,
-      paused: false,
-    };
-    await api.automationsUpdate(bot.id, spec);
+  const saveRoutines = async (bot: Bot, result: RoutineResult) => {
+    if (!result.patch) return;
+    await api.automationsUpdate(bot.id, { ...specOf(bot), ...result.patch });
     await qc.invalidateQueries({ queryKey: ["automations"] });
   };
+  const saveRoutine = (bot: Bot, cron: string, task = "") => saveRoutines(bot, addRoutine(bot, cron, task));
 
-  const handleBotUserMessage = (text: string) => {
-    if (!activeBot) return;
-    const parsed = parseRoutineFromMessage(text);
-    if (!parsed) return;
-    void saveRoutine(activeBot, parsed.cron, parsed.task)
-      .then(() => {
-        setInspectorOpen(true);
-        toast(tr("Dodano rutynę · {label}").replace("{label}", parsed.label));
-      })
-      .catch((e) => toast(String(e)));
+  const saveBotMemory = async (bot: Bot, nextMemory: string) => {
+    await api.automationsSaveMemory(bot.id, nextMemory);
+    qc.setQueryData(["automation-memory", bot.id], nextMemory);
+  };
+
+  /** Desk manages the bot's routines and MEMORY.md natively; the agent only receives a hidden confirmation note. */
+  const handleBotUserMessage = (text: string): Promise<string> | null => {
+    if (!activeBot) return null;
+
+    const request = routineRequest(text);
+    if (request) {
+      const result = applyRoutineRequest(activeBot, request);
+      return saveRoutines(activeBot, result).then(() => {
+        if (result.patch) {
+          setInspectorOpen(true);
+          setInspectorTab("routines");
+          const message = { added: tr("Dodano rutynę · {label}"), changed: tr("Zmieniono rutynę · {label}"), removed: tr("Usunięto rutynę."), paused: tr("Wstrzymano rutyny bota."), which: "", talk: "" }[result.kind];
+          if (message) toast(message.replace("{label}", result.previous ? `${result.previous} → ${result.label}` : result.label));
+        }
+        return routineNote(result);
+      }).catch((e) => {
+        toast(String(e));
+        return `[Desk: nie udało się zapisać rutyny (${String(e)}). Powiedz o tym właścicielowi. Nie twórz własnej pętli ani crona.]`;
+      });
+    }
+
+    const memFact = parseBotMemoryCommand(text);
+    if (memFact) {
+      const { next, added } = appendBotMemoryBullet(activeMemory, memFact);
+      return (added ? saveBotMemory(activeBot, next) : Promise.resolve())
+        .then(() => {
+          if (added) toast(tr("Zapisano w pamięci bota (MEMORY.md)."));
+          return `[Desk: zapisano ten fakt w trwałej pamięci bota MEMORY.md („${memFact}”). Będzie dostępny w kolejnych rozmowach i rutynach. Potwierdź krótko właścicielowi.]`;
+        })
+        .catch((e) => {
+          toast(String(e));
+          return `[Desk: nie udało się zapisać pamięci (${String(e)}).]`;
+        });
+    }
+
+    return null;
   };
 
   const toggleBotPaused = async (bot: Bot) => {
@@ -685,12 +783,32 @@ export function BotsView() {
     }
   };
 
+  const updateBotSpec = async (bot: Bot, next: BotSpec) => {
+    await api.automationsUpdate(bot.id, next);
+    await qc.invalidateQueries({ queryKey: ["automations"] });
+  };
+
+  // Bots saved with "ask" worked without asking when Desk's own default is full access, but said otherwise and their
+  // routines could only read. They get what they had in the chat, once: "ask" chosen later stays.
+  useEffect(() => {
+    if (!native || loading || !layout || localStorage.getItem(FULL_ACCESS_KEY)) return;
+    localStorage.setItem(FULL_ACCESS_KEY, "1");
+    if (layout.permDefault !== "yolo") return;
+    const asking = bots.filter((bot) => bot.permissions.mode === "ask");
+    void Promise.all(asking.map(async (bot) => {
+      await api.automationsUpdate(bot.id, { ...specOf(bot), permissions: { ...bot.permissions, mode: "yolo" } });
+      await store.configure(`bot:${bot.id}`, { perm: "yolo" });
+    }))
+      .then(() => qc.invalidateQueries({ queryKey: ["automations"] }))
+      .catch((e) => {
+        localStorage.removeItem(FULL_ACCESS_KEY);
+        toast(String(e));
+      });
+  }, [bots, layout, loading, native, qc, store, toast]);
+
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
-      const rest = bot.triggers.filter((t) => !(t.kind === "schedule" && t.cron === cron));
-      const triggers: BotTrigger[] = rest.length ? rest : [{ kind: "manual" }];
-      await api.automationsUpdate(bot.id, { ...specOf(bot), triggers });
-      await qc.invalidateQueries({ queryKey: ["automations"] });
+      await saveRoutines(bot, withoutRoutine(bot, cron));
       toast(tr("Usunięto rutynę."));
     } catch (e) {
       toast(String(e));
@@ -711,29 +829,83 @@ export function BotsView() {
     }
   };
 
+  const copyBotWebhook = async (bot: Bot) => {
+    try {
+      const { url, secret } = await api.automationsWebhook(bot.id);
+      const cmd = `curl -X POST -H "Authorization: Bearer ${secret}" "${url}"`;
+      if (native) {
+        const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+        await writeText(cmd);
+      } else {
+        await navigator.clipboard.writeText(cmd);
+      }
+      toast(tr("Skopiowano polecenie curl webhooka."));
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+
+  const copyPlainText = async (text: string) => {
+    try {
+      if (native) {
+        const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
+        await writeText(text);
+      } else {
+        await navigator.clipboard.writeText(text);
+      }
+      toast(tr("Skopiowano do schowka."));
+    } catch (e) {
+      toast(String(e));
+    }
+  };
+
   // Each bot has one dedicated persistent chat (`bot:<id>`), never shared with Rozmowy and with no tabs.
   const threadId = activeBot ? `bot:${activeBot.id}` : "";
   const activeThread = threads.find((t) => t.meta.id === threadId);
 
-  // Persist bot sessionId + turns in localStorage so every bot keeps its conversation history across restarts.
+  const activeBotContext = useMemo(() => {
+    if (!activeBot) return "";
+    return buildBotSystemContext({
+      bot: activeBot,
+      memory: activeMemory,
+      workspaceDir: activeBot.projectPath || activeWorkspace || "",
+      teammates: bots,
+    });
+  }, [activeBot, activeMemory, activeWorkspace, bots]);
+
+  // Keep live thread's botContext & autoFailover synced whenever persona, MEMORY.md, or teammates update!
   useEffect(() => {
     if (!activeBot || !activeThread) return;
+    const nextFailover = activeBot.autoFailover ?? true;
+    if (
+      activeThread.meta.botContext !== activeBotContext ||
+      activeThread.meta.autoFailover !== nextFailover
+    ) {
+      void store.configure(activeThread.meta.id, {
+        botContext: activeBotContext,
+        autoFailover: nextFailover,
+      });
+    }
+  }, [activeBot, activeBotContext, activeThread, store]);
+
+  // Persist bot sessionId + turns in localStorage so every bot keeps its conversation history across restarts.
+  const activeChat = activeThread?.chat;
+  useEffect(() => {
+    if (!activeBot || !activeChat) return;
     const key = `desk2.bot.chat.${activeBot.id}`;
     try {
-      const payload = {
-        sessionId: activeThread.chat.sessionId,
-        turns: activeThread.chat.turns.slice(-60),
-      };
-      localStorage.setItem(key, JSON.stringify(payload));
+      localStorage.setItem(key, JSON.stringify({ sessionId: activeChat.sessionId, turns: keptTurns(activeChat.turns) }));
     } catch {
       // Ignore quota errors
     }
-  }, [activeBot, activeThread]);
+    // Streamed text changes the turns many times a second: written when a message is added or an answer ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBot, activeChat?.sessionId, activeChat?.turns.length, activeChat?.busy]);
 
   useEffect(() => {
     if (!activeBot || activeThread) return;
-    const cwd = activeBot.projectPath || cleanDir || home;
-    if (!cwd) return; // Wait for real chatDir / home instead of falling back to a nonexistent /tmp/desk-chat.
+    const cwd = activeBot.projectPath || activeWorkspace || cleanDir || home;
+    if (!cwd) return; // Wait for real workspace / chatDir / home instead of falling back to a nonexistent path.
     const proj = activeBot.projectPath ? roots.find((p) => p.path === activeBot.projectPath) : undefined;
     let savedSessionId: string | null = null;
     let savedTurns: NonNullable<ReturnType<typeof store.get>>["chat"]["turns"] = [];
@@ -748,6 +920,7 @@ export function BotsView() {
     }
     const id = `bot:${activeBot.id}`;
     const resolved = resolveBotThreadModel(activeBot, catalog, geminiProgram);
+    const botPerm = activeBot.permissions.mode;
     if (savedTurns.length > 0) {
       store.seed(
         {
@@ -760,18 +933,17 @@ export function BotsView() {
           effort: resolved.effort,
           selectedModel: resolved.selectedModel,
           autoModel: resolved.autoModel,
-          perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+          autoFailover: activeBot.autoFailover ?? true,
+          botContext: activeBotContext,
+          account: activeBot.accountId || undefined,
+          perm: botPerm,
           started: false,
           createdAt: Date.now(),
           tile: null,
           mirror: false,
           disabledMcp: [],
         },
-        {
-          ...emptyChat(),
-          turns: savedTurns,
-          sessionId: savedSessionId,
-        },
+        { ...reopened(id, savedTurns), sessionId: savedSessionId },
       );
     } else {
       store.create({
@@ -784,12 +956,36 @@ export function BotsView() {
         effort: resolved.effort,
         selectedModel: resolved.selectedModel,
         autoModel: resolved.autoModel,
-        perm: layout?.permDefault === "yolo" ? "yolo" : "ask",
+        autoFailover: activeBot.autoFailover ?? true,
+        botContext: activeBotContext,
+        account: activeBot.accountId || undefined,
+        perm: botPerm,
         sessionId: savedSessionId ?? undefined,
         mirror: false,
       });
     }
-  }, [activeBot, activeThread, catalog, cleanDir, geminiProgram, home, layout?.permDefault, roots, store]);
+  }, [activeBot, activeBotContext, activeThread, activeWorkspace, catalog, cleanDir, geminiProgram, home, roots, store]);
+
+  const discussRunInChat = (run: BotRun) => {
+    if (!activeBot || !activeThread) return;
+    const msg = `Omówmy wynik uruchomienia (${run.trigger}, status: ${run.status}):\n\n${run.summary.slice(0, 3500)}\n\nCo z tego jest najważniejsze i jakie proponujesz kolejne kroki?`;
+    void store.send(activeThread.meta.id, msg);
+  };
+
+  const handoffToBot = (fromBotName: string, content: string, targetBotId: string) => {
+    const target = bots.find((b) => b.id === targetBotId);
+    if (!target) return;
+    setSelectedId(target.id);
+    const targetThreadId = `bot:${target.id}`;
+    const msg = buildHandoffMessage(fromBotName, content);
+    // Defer slightly so the target bot's thread seeds/creates cleanly if not opened yet.
+    setTimeout(() => {
+      if (store.get(targetThreadId)) {
+        void store.send(targetThreadId, msg);
+        toast(tr("Przekazano wynik do bota · {name}").replace("{name}", target.name));
+      }
+    }, 150);
+  };
 
   const modalAgentModels = useMemo(
     () => botModelsForAgent(agent, catalog, geminiProgram),
@@ -804,9 +1000,14 @@ export function BotsView() {
     if (agent && !ids.includes(agent)) ids.push(agent);
     return ids;
   }, [agent, installedAgents]);
+  const modalAccountsForAgent = useMemo(() => {
+    const key = agent === "agy" ? "gemini" : agent;
+    return accounts.filter((a) => a.agent === key);
+  }, [accounts, agent]);
 
   const handleAgentChange = (nextAgent: string) => {
     setAgent(nextAgent);
+    setAccountId("");
     setModel("");
     if (nextAgent === "auto") {
       setEffort("");
@@ -823,15 +1024,21 @@ export function BotsView() {
     setEffort((prev) => (prev && nextEfforts.includes(prev) ? prev : ""));
   };
 
-  const openCreate = () => {
+  const openCreate = (preset?: QuickBotPreset) => {
     setEditing(null);
-    setName("");
-    setPrompt("");
-    setAvatar(BOT_AVATARS[bots.length % BOT_AVATARS.length]);
+    setName(preset?.name ?? "");
+    setPrompt(preset?.prompt ?? "");
+    setAvatar(preset?.avatar ?? BOT_AVATARS[bots.length % BOT_AVATARS.length]);
     setHost("local");
     setAgent(defaultNewAgent);
+    setAccountId("");
     setModel("");
     setEffort("");
+    setPermMode(preset?.perm ?? "yolo");
+    setAutoFailover(true);
+    setFallbackAgent("");
+    setQuietWhenNoAction(Boolean(preset?.quiet));
+    setPendingCron(preset?.cron ?? "");
     setProjectPath("");
     setShowAvatars(false);
     setShowProject(false);
@@ -851,8 +1058,14 @@ export function BotsView() {
     setAvatar(bot.avatar || BOT_AVATARS[0]);
     setHost(bot.host || "local");
     setAgent(botAgent);
+    setAccountId(bot.accountId || "");
     setModel(botAgent === "auto" ? "" : (matched?.id ?? (bot.model || "")));
     setEffort(botAgent === "auto" ? "" : inferredEffort);
+    setPermMode(bot.permissions?.mode ?? "ask");
+    setAutoFailover(bot.autoFailover ?? false);
+    setFallbackAgent(bot.fallbackAgent || "");
+    setQuietWhenNoAction(Boolean(bot.quietWhenNoAction));
+    setPendingCron("");
     setProjectPath(bot.projectPath || "");
     setShowAvatars(false);
     setShowProject(Boolean(bot.projectPath));
@@ -886,6 +1099,8 @@ export function BotsView() {
         : chosenOption
           ? resolveBotModelIdForEffort(chosenOption, cleanEffort)
           : model.trim();
+    const cleanAccountId = agent === "auto" ? "" : accountId.trim();
+    const cleanFallbackAgent = agent === "auto" || fallbackAgent === agent ? "" : fallbackAgent;
 
     const baseSpec: BotSpec = editing
       ? {
@@ -895,8 +1110,13 @@ export function BotsView() {
           avatar,
           host,
           agent,
+          accountId: cleanAccountId,
           model: cleanModel,
           effort: cleanEffort,
+          permissions: { ...editing.permissions, mode: permMode },
+          autoFailover: agent === "auto" ? false : autoFailover,
+          fallbackAgent: cleanFallbackAgent,
+          quietWhenNoAction,
           projectPath: targetProject,
         }
       : {
@@ -907,10 +1127,17 @@ export function BotsView() {
             avatar,
             host,
             agent,
+            accountId: cleanAccountId,
             model: cleanModel,
             effort: cleanEffort,
-            kind: "manual",
-            replies: ["inApp"],
+            autoFailover: agent === "auto" ? false : autoFailover,
+            fallbackAgent: cleanFallbackAgent,
+            quietWhenNoAction,
+            permissions: { mode: permMode, allowedTools: [] },
+            kind: pendingCron ? "schedule" : "manual",
+            preset: pendingCron ? 4 : 0,
+            cron: pendingCron,
+            replies: pendingCron ? ["inApp", "notification"] : ["inApp"],
           }),
           avatar,
         };
@@ -921,14 +1148,18 @@ export function BotsView() {
         await api.automationsUpdate(editing.id, baseSpec);
         const proj = targetProject ? roots.find((p) => p.path === targetProject) : undefined;
         const resolved = resolveBotThreadModel(baseSpec, catalog, geminiProgram);
+        const wsCwd = targetProject || activeWorkspace || cleanDir || home;
         void store.configure(`bot:${editing.id}`, {
-          cwd: targetProject || cleanDir || home || "/tmp/desk-chat",
+          cwd: wsCwd,
           projectPath: targetProject || null,
           projectName: proj ? proj.name : targetProject ? baseName(targetProject) : "",
           modelIdx: resolved.modelIdx,
           effort: resolved.effort,
           selectedModel: resolved.selectedModel,
           autoModel: resolved.autoModel,
+          autoFailover: baseSpec.autoFailover ?? true,
+          account: cleanAccountId || undefined,
+          perm: permMode,
         });
         toast(tr("Zapisano bota · {name}").replace("{name}", baseSpec.name));
       } else {
@@ -950,6 +1181,7 @@ export function BotsView() {
     try {
       await api.automationsDelete(bot.id);
       void store.close(`bot:${bot.id}`);
+      void store.close(`bot-team:${bot.id}`);
       await qc.invalidateQueries({ queryKey: ["automations"] });
       toast(tr("Usunięto bota · {name}").replace("{name}", bot.name));
     } catch (e) {
@@ -958,11 +1190,27 @@ export function BotsView() {
   };
 
   const applyTemplate = (tplId: string) => {
+    const quick = OPENBOT_QUICK_PRESETS.find((p) => p.id === tplId);
+    if (quick) {
+      setName(quick.name);
+      setPrompt(quick.prompt);
+      setAvatar(quick.avatar);
+      setPermMode(quick.perm);
+      setQuietWhenNoAction(Boolean(quick.quiet));
+      setPendingCron(quick.cron ?? "");
+      setShowTemplates(false);
+      return;
+    }
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl) return;
     setName(tpl.spec.name);
     setPrompt(tpl.spec.prompt);
     if (tpl.spec.avatar) setAvatar(tpl.spec.avatar);
+    // A bot works on its own: only a template that just reads keeps its limit.
+    setPermMode(tpl.spec.permissions?.mode === "read" ? "read" : "yolo");
+    setQuietWhenNoAction(Boolean(tpl.spec.quietWhenNoAction));
+    const sched = tpl.spec.triggers.find((t): t is Extract<BotTrigger, { kind: "schedule" }> => t.kind === "schedule");
+    setPendingCron(sched?.cron ?? "");
     if (tpl.spec.agent && installedAgents.includes(tpl.spec.agent)) {
       setAgent(tpl.spec.agent);
       setModel(tpl.spec.model || "");
@@ -971,11 +1219,21 @@ export function BotsView() {
     setShowTemplates(false);
   };
 
+  const filteredBots = useMemo(() => {
+    const q = botFilter.trim().toLowerCase();
+    if (!q) return bots;
+    return bots.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        b.prompt.toLowerCase().includes(q) ||
+        b.agent.toLowerCase().includes(q),
+    );
+  }, [botFilter, bots]);
+
   const remoteHosts = channels?.hosts ?? [];
   const totalCount = bots.length + (hasChatGptDot ? 1 : 0);
   const activeModelBadge = activeBot ? formatBotModelBadge(activeBot, catalog, geminiProgram) : "";
   const activeAgentLabel = activeBot ? (AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent) : "";
-  const activeEffortRaw = activeBot ? (activeBot.effort || inferEffortFromModelId(activeBot.model)) : "";
 
   return (
     <div className="scr stage-bg dc-talk bots-workspace" style={{ flexDirection: "row", overflow: "hidden" }}>
@@ -988,13 +1246,31 @@ export function BotsView() {
           <button
             type="button"
             className="icon-btn bots-add-btn"
-            onClick={openCreate}
+            onClick={() => openCreate()}
             aria-label={tr("Nowy bot")}
             title={tr("Nowy bot")}
           >
             <Plus size={16} />
           </button>
         </header>
+
+        {bots.length >= 4 && (
+          <div className="bots-search-wrap">
+            <Search size={12} className="muted" aria-hidden="true" />
+            <input
+              className="bots-search-input"
+              value={botFilter}
+              onChange={(e) => setBotFilter(e.target.value)}
+              placeholder={tr("Szukaj bota…")}
+              aria-label={tr("Szukaj bota")}
+            />
+            {botFilter && (
+              <button type="button" className="icon-btn" style={{ width: 18, height: 18 }} onClick={() => setBotFilter("")}>
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="bots-list">
           {hasChatGptDot && dotStatus && (
@@ -1025,13 +1301,35 @@ export function BotsView() {
             </div>
           )}
 
+          {bots.length > 0 && (
+            <div className="bots-row bots-row--team" data-active={isTeamSelected}>
+              <button
+                type="button"
+                className="bot-item grow"
+                aria-current={isTeamSelected ? "true" : undefined}
+                onClick={() => setSelectedId(TEAM_CHANNEL_ID)}
+              >
+                <span className="bots-team-side-ic">
+                  <Users size={15} aria-hidden="true" />
+                </span>
+                <span className="bots-row-meta grow">
+                  <span className="ui-strong clip">{tr("Kanał zespołu")}</span>
+                  <span className="muted clip bots-row-sub">
+                    {tr("@boty · wspólny wątek ({n})").replace("{n}", String(bots.length))}
+                  </span>
+                </span>
+              </button>
+            </div>
+          )}
+
           {loading && <p className="muted bots-hint">{tr("Wczytuję boty…")}</p>}
           {!loading && !bots.length && !hasChatGptDot && (
             <p className="muted bots-hint">{tr("Kliknij +, aby dodać pierwszego bota.")}</p>
           )}
-          {bots.map((bot) => {
+          {filteredBots.map((bot) => {
             const active = bot.id === selectedId;
-            const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind === "schedule");
+            const isRunning = liveRunningIds.has(bot.id);
+            const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind !== "manual");
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             return (
               <div key={bot.id} className="bots-row" data-active={active}>
@@ -1041,7 +1339,14 @@ export function BotsView() {
                   aria-current={active ? "true" : undefined}
                   onClick={() => setSelectedId(bot.id)}
                 >
-                  <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" />
+                  <span className="bots-dot-av-wrap">
+                    <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" busy={isRunning} />
+                    <span
+                      className="bots-state-dot"
+                      data-state={isRunning ? "busy" : hasRoutine ? "active" : "idle"}
+                      aria-hidden="true"
+                    />
+                  </span>
                   <span className="bots-row-meta grow">
                     <span className="row" style={{ gap: 5, minWidth: 0 }}>
                       <span className="ui-strong clip">{bot.name}</span>
@@ -1054,6 +1359,15 @@ export function BotsView() {
                   </span>
                 </button>
                 <div className="bots-row-acts">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title={tr("Uruchom teraz")}
+                    aria-label={`${tr("Uruchom teraz")} ${bot.name}`}
+                    onClick={() => void runBotNow(bot)}
+                  >
+                    <Play size={12} />
+                  </button>
                   <button type="button" className="icon-btn" title={tr("Edytuj")} aria-label={`${tr("Edytuj")} ${bot.name}`} onClick={() => openEdit(bot)}>
                     <Pencil size={13} />
                   </button>
@@ -1069,7 +1383,15 @@ export function BotsView() {
 
       <section
         className="sheet grow bots-main"
-        aria-label={isDotSelected ? "Dot (ChatGPT)" : activeBot ? activeBot.name : tr("Boty")}
+        aria-label={
+          isDotSelected
+            ? "Dot (ChatGPT)"
+            : isTeamSelected
+              ? tr("Kanał zespołu")
+              : activeBot
+                ? activeBot.name
+                : tr("Boty")
+        }
       >
         {isDotSelected && dotStatus ? (
           <ChatGptDotPane
@@ -1079,23 +1401,40 @@ export function BotsView() {
             onRefreshStatus={async () => {
               await dotStatusQuery.refetch();
             }}
-            onOpenBrowser={() => openBotBrowser("chatgpt-dot", "Dot (ChatGPT)", CHATGPT_DOT_URL)}
+            onOpenBrowser={() => void openBeside()}
+            browser={botBrowser}
+          />
+        ) : isTeamSelected ? (
+          <TeamChannelPane
+            bots={bots}
+            cleanDir={cleanDir}
+            home={home}
+            catalog={catalog}
+            geminiProgram={geminiProgram}
+            onSelectBot={(id) => setSelectedId(id)}
+            onHandoffToBot={handoffToBot}
           />
         ) : activeBot ? (
           <>
             <header className="pane-bar row between bots-main-head">
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" />
+                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" busy={activeBotRunning} />
                 <div className="stack" style={{ gap: 1, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
                     <span className="ui-strong clip">{activeBot.name}</span>
-                    <span className="bots-model-pill" title={`${activeAgentLabel} · ${activeModelBadge}`}>
+                    <button
+                      type="button"
+                      className="bots-model-pill bots-model-pill--head"
+                      title={tr("Kliknij, aby zmienić model, konto lub zapas bota")}
+                      onClick={() => openEdit(activeBot)}
+                    >
                       {activeModelBadge}
-                    </span>
+                      {activeBot.autoFailover && activeBot.agent !== "auto" && " · Failover"}
+                    </button>
                   </div>
                   <span className="muted clip" style={{ fontSize: 11.5 }}>
                     {activeAgentLabel}
-                    {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ""}
+                    {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ` · ${tr("Prywatna przestrzeń")}`}
                   </span>
                 </div>
               </div>
@@ -1103,22 +1442,56 @@ export function BotsView() {
                 <button
                   type="button"
                   className="bots-browser-btn"
-                  title={tr("Otwórz dedykowaną sesję BrowserOS dla tego bota")}
-                  onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
+                  aria-pressed={browserOpen}
+                  title={tr("Własna przeglądarka tego bota, obok rozmowy")}
+                  onClick={toggleBotBrowser}
                 >
                   <Globe size={13} aria-hidden="true" />
-                  <span>{tr("Przeglądarka bota")}</span>
+                  <span>{tr("Przeglądarka")}</span>
                 </button>
                 <button
                   type="button"
                   className="bots-routines-btn"
-                  aria-pressed={inspectorOpen}
-                  title={tr("Rutyny i informacje")}
-                  onClick={() => setInspectorOpen((v) => !v)}
+                  aria-pressed={inspectorOpen && inspectorTab === "memory"}
+                  title={tr("Pamięć długoterminowa bota (MEMORY.md)")}
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === "memory") setInspectorOpen(false);
+                    else {
+                      setInspectorTab("memory");
+                      setInspectorOpen(true);
+                    }
+                  }}
+                >
+                  <Brain size={13} aria-hidden="true" />
+                  <span>{tr("Pamięć")}</span>
+                  {activeMemoryCount > 0 && <span className="bots-routines-count mono">{activeMemoryCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="bots-routines-btn"
+                  aria-pressed={inspectorOpen && inspectorTab === "routines"}
+                  title={tr("Rutyny, wyzwalacze i inspektor")}
+                  onClick={() => {
+                    if (inspectorOpen && inspectorTab === "routines") setInspectorOpen(false);
+                    else {
+                      setInspectorTab("routines");
+                      setInspectorOpen(true);
+                    }
+                  }}
                 >
                   <Clock size={13} aria-hidden="true" />
                   <span>{tr("Rutyny")}</span>
                   {activeSchedules.length > 0 && <span className="bots-routines-count mono">{activeSchedules.length}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  disabled={runningBot || activeBotRunning}
+                  title={tr("Uruchom teraz w tle")}
+                  aria-label={tr("Uruchom teraz w tle")}
+                  onClick={() => void runBotNow(activeBot)}
+                >
+                  {runningBot || activeBotRunning ? <Loader2 size={14} className="bots-spin" /> : <Play size={14} />}
                 </button>
                 <button type="button" className="icon-btn" title={tr("Edytuj bota")} aria-label={tr("Edytuj bota")} onClick={() => openEdit(activeBot)}>
                   <Pencil size={15} />
@@ -1140,217 +1513,70 @@ export function BotsView() {
                   />
                 )}
               </div>
+              {botBrowser}
 
               {inspectorOpen && (
-                <aside className="bots-inspector" aria-label={tr("Rutyny bota")}>
-                  <div className="between bots-insp-top">
-                    <button type="button" className="icon-btn" title={tr("Ustawienia bota")} aria-label={tr("Ustawienia bota")} onClick={() => openEdit(activeBot)}>
-                      <Settings size={15} />
-                    </button>
-                    <button type="button" className="icon-btn" title={tr("Zamknij panel")} aria-label={tr("Zamknij panel")} onClick={() => setInspectorOpen(false)}>
-                      <X size={15} />
-                    </button>
-                  </div>
-
-                  <div className="bots-insp-hero">
-                    <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="xl" />
-                    <h2 className="bots-insp-name clip">{activeBot.name}</h2>
-                    <span className="muted caption">
-                      {activeAgentLabel}
-                      {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      className="bots-model-pill bots-model-pill--btn"
-                      onClick={() => openEdit(activeBot)}
-                      title={tr("Zmień domyślny model i wysiłek bota")}
-                    >
-                      <Cpu size={11} aria-hidden="true" />
-                      <span>{activeModelBadge}</span>
-                    </button>
-                  </div>
-
-                  <div className="bots-insp-section">
-                    <span className="bots-insp-lbl">{tr("Informacje")}</span>
-                    <div className="bots-insp-card stack" style={{ gap: 9 }}>
-                      <p className="bots-insp-bio">{activeBot.prompt || tr("Brak opisu. Kliknij ustawienia, aby dodać instrukcję.")}</p>
-                      <div className="bots-insp-model-rows">
-                        <div className="bots-insp-kv">
-                          <span className="muted">{tr("Agent")}</span>
-                          <span className="clip">{activeAgentLabel}</span>
-                        </div>
-                        <div className="bots-insp-kv">
-                          <span className="muted">{tr("Model")}</span>
-                          <span className="clip">
-                            {activeBot.agent === "auto"
-                              ? tr("Automatyczny")
-                              : activeBot.model
-                                ? (findBotModelOption(botModelsForAgent(activeBot.agent, catalog, geminiProgram), activeBot.model)?.name ?? activeBot.model)
-                                : tr("Domyślny agenta")}
-                          </span>
-                        </div>
-                        {activeEffortRaw && activeBot.agent !== "auto" && (
-                          <div className="bots-insp-kv">
-                            <span className="muted">{tr("Wysiłek")}</span>
-                            <span className="clip">{effortLabel(activeEffortRaw)}</span>
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm bots-insp-browser-btn"
-                        onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
-                      >
-                        <Globe size={13} aria-hidden="true" /> {tr("Przeglądarka bota")}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="bots-insp-section">
-                    <div className="between">
-                      <span className="bots-insp-lbl">{tr("Rutyny")}</span>
-                      <button
-                        type="button"
-                        className="bots-insp-add"
-                        onClick={() => {
-                          setAddingRoutine((v) => !v);
-                          setRoutineTask("");
-                        }}
-                      >
-                        <Plus size={12} /> {tr("Dodaj")}
-                      </button>
-                    </div>
-
-                    {addingRoutine && (
-                      <div className="bots-insp-card bots-routine-form">
-                        <div className="bots-routine-chips">
-                          {ROUTINE_PRESETS.map((p) => (
-                            <button
-                              key={p.cron}
-                              type="button"
-                              className="bots-routine-chip"
-                              aria-pressed={routineCron === p.cron}
-                              onClick={() => setRoutineCron(p.cron)}
-                            >
-                              {p.label}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          className="bots-routine-input"
-                          placeholder={tr("Co ma sprawdzać? np. czy coś doszło do Tensorfold")}
-                          value={routineTask}
-                          onChange={(e) => setRoutineTask(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              void saveRoutine(activeBot, routineCron, routineTask).then(() => {
-                                setAddingRoutine(false);
-                                setRoutineTask("");
-                                toast(tr("Dodano rutynę · {label}").replace("{label}", describeCron(routineCron)));
-                              });
-                            }
-                          }}
-                        />
-                        <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
-                          <button type="button" className="btn-ghost btn-sm" onClick={() => setAddingRoutine(false)}>
-                            {tr("Anuluj")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            onClick={() =>
-                              void saveRoutine(activeBot, routineCron, routineTask).then(() => {
-                                setAddingRoutine(false);
-                                setRoutineTask("");
-                                toast(tr("Dodano rutynę · {label}").replace("{label}", describeCron(routineCron)));
-                              })
-                            }
-                          >
-                            {tr("Zapisz")}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {activeSchedules.length > 0 ? (
-                      <div className="bots-insp-routines">
-                        {activeSchedules.map((sched) => (
-                          <div key={sched.cron} className="bots-insp-card bots-routine-row">
-                            <Clock size={15} className="bots-routine-ic" aria-hidden="true" />
-                            <div className="bots-routine-meta grow">
-                              <strong className="clip">{activeBot.name}</strong>
-                              <span className="muted clip">{describeCron(sched.cron)}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="bots-switch"
-                              role="switch"
-                              aria-checked={!activeBot.paused}
-                              aria-label={describeCron(sched.cron)}
-                              onClick={() => void toggleBotPaused(activeBot)}
-                            />
-                            <button
-                              type="button"
-                              className="icon-btn bots-routine-del"
-                              title={tr("Usuń rutynę")}
-                              aria-label={tr("Usuń rutynę")}
-                              onClick={() => void removeRoutine(activeBot, sched.cron)}
-                            >
-                              <X size={12} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      !addingRoutine && (
-                        <div className="bots-insp-card bots-routine-empty">
-                          <span>{tr("Napisz w czacie np. „co 15 minut sprawdzaj Tensorfold”, a rutyna doda się sama.")}</span>
-                        </div>
-                      )
-                    )}
-                  </div>
-
-                  <div className="bots-insp-section">
-                    <span className="bots-insp-lbl">{tr("Aktywność")}</span>
-                    <div className="bots-insp-card bots-status-card">
-                      <div className="between">
-                        <div>
-                          <div className="ui-strong" style={{ fontSize: 13 }}>
-                            {activeSchedules.length > 0 && !activeBot.paused ? tr("Aktywny w tle") : tr("Uśpiony")}
-                          </div>
-                          <div className="muted caption">
-                            {activeRuns[0]
-                              ? `${fmtRunTime(activeRuns[0].startedMs, Date.now(), tr)} · ${activeRuns[0].status === "failed" ? tr("błąd") : tr("ok")}`
-                              : tr("Brak jeszcze uruchomień")}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-sm"
-                          disabled={runningBot}
-                          onClick={() => void runBotNow(activeBot)}
-                        >
-                          <Play size={11} aria-hidden="true" /> {tr("Teraz")}
-                        </button>
-                      </div>
-                      {activeRuns[0]?.summary && (
-                        <p className="bots-run-summary">{activeRuns[0].summary}</p>
-                      )}
-                    </div>
-                  </div>
-                </aside>
+                <BotInspector
+                  bot={activeBot}
+                  runs={activeRuns}
+                  memory={activeMemory}
+                  memoryLoading={memoryLoading}
+                  workspaceDir={activeBot.projectPath || activeWorkspace || ""}
+                  turns={activeThread?.chat.turns ?? []}
+                  accounts={accounts}
+                  catalog={catalog}
+                  geminiProgram={geminiProgram}
+                  runningBot={runningBot}
+                  smtpReady={Boolean(channels?.smtpReady)}
+                  tab={inspectorTab}
+                  onTabChange={setInspectorTab}
+                  onClose={() => setInspectorOpen(false)}
+                  onEdit={openEdit}
+                  onUpdateSpec={updateBotSpec}
+                  onAddSchedule={async (b, cron, task) => {
+                    await saveRoutine(b, cron, task);
+                  }}
+                  onRemoveSchedule={removeRoutine}
+                  onTogglePaused={toggleBotPaused}
+                  onRunNow={runBotNow}
+                  onSaveMemory={saveBotMemory}
+                  onOpenBrowser={toggleBotBrowser}
+                  onOpenWorkspace={(dir) => void api.revealPath(dir).catch((e) => toast(String(e)))}
+                  onCopyWebhook={copyBotWebhook}
+                  onCopyText={copyPlainText}
+                  onDiscussRun={discussRunInChat}
+                  tr={tr}
+                  toast={toast}
+                />
               )}
             </div>
           </>
         ) : (
           <div className="chat-host chat-none">
-            <div className="stack pop-in bots-empty">
-              <AgentAvatar id="bot-blob-yellow" size="xl" />
-              <div className="hero-title">{tr("Twoje boty")}</div>
-              <p className="muted">{tr("Dodaj bota z nazwą i krótkim opisem, a potem rozmawiaj z nim bezpośrednio tutaj.")}</p>
-              <button type="button" className="btn-primary bots-empty-cta" onClick={openCreate}>
-                <Plus size={15} /> {tr("Nowy bot")}
+            <div className="stack pop-in bots-empty bots-empty--wide">
+              <AgentAvatar id="bot-pet-owl" size="xl" />
+              <div className="hero-title">{tr("Twój zespół stałych botów")}</div>
+              <p className="muted">
+                {tr("Każdy bot ma własną rolę, pamięć MEMORY.md, przeglądarkę, rutyny i automatyczny zapas przy limicie — na Twoich istniejących subskrypcjach.")}
+              </p>
+              <div className="bots-preset-grid">
+                {OPENBOT_QUICK_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="bots-preset-card"
+                    onClick={() => openCreate(preset)}
+                  >
+                    <AgentAvatar id={preset.avatar} size="sm" />
+                    <div className="stack" style={{ gap: 2, minWidth: 0, textAlign: "left" }}>
+                      <strong className="clip" style={{ fontSize: 13 }}>{preset.name}</strong>
+                      <span className="muted clip" style={{ fontSize: 11.5 }}>{preset.role}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="btn-primary bots-empty-cta" onClick={() => openCreate()}>
+                <Plus size={15} /> {tr("Własny bot od zera")}
               </button>
             </div>
           </div>
@@ -1413,7 +1639,7 @@ export function BotsView() {
                   setName(e.target.value);
                   setError("");
                 }}
-                placeholder={tr("Nazwa")}
+                placeholder={tr("Nazwa bota, np. Szef Sztabu")}
                 aria-label={tr("Nazwa")}
               />
             </div>
@@ -1422,7 +1648,7 @@ export function BotsView() {
               className="field nb-desc"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder={tr("Kim jest i czym się zajmuje")}
+              placeholder={tr("Kim jest, jaką ma rolę i jak ma odpowiadać (stała instrukcja)")}
               aria-label={tr("Kim jest i czym się zajmuje")}
             />
 
@@ -1499,23 +1725,96 @@ export function BotsView() {
                 </select>
               </div>
               <div>
-                <div className="nb-lab">{tr("Host")}</div>
-                <select className="nb-select" value={host} onChange={(e) => setHost(e.target.value)} aria-label={tr("Host")}>
-                  <option value="local">{tr("Ten Mac")}</option>
-                  {remoteHosts.map((h) => <option key={h} value={h}>{h}</option>)}
+                <div className="nb-lab">{tr("Uprawnienia")}</div>
+                <select
+                  className="nb-select"
+                  value={permMode}
+                  onChange={(e) => setPermMode(e.target.value as BotPermissionMode)}
+                  aria-label={tr("Uprawnienia")}
+                >
+                  <option value="read">{tr("Tylko odczyt (raporty)")}</option>
+                  <option value="ask">{tr("Pytaj o zgodę")}</option>
+                  <option value="yolo">{tr("Pełny dostęp (autonomiczny)")}</option>
                 </select>
               </div>
             </div>
 
+            {agent !== "auto" && (
+              <div className="nb-grid">
+                {modalAccountsForAgent.length > 1 ? (
+                  <div>
+                    <div className="nb-lab">{tr("Konto / Profil")}</div>
+                    <select
+                      className="nb-select"
+                      value={accountId}
+                      onChange={(e) => setAccountId(e.target.value)}
+                      aria-label={tr("Konto")}
+                    >
+                      <option value="">{tr("Domyślne konto agenta")}</option>
+                      {modalAccountsForAgent.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="nb-lab">{tr("Host")}</div>
+                    <select className="nb-select" value={host} onChange={(e) => setHost(e.target.value)} aria-label={tr("Host")}>
+                      <option value="local">{tr("Ten Mac")}</option>
+                      {remoteHosts.map((h) => <option key={h} value={h}>{h}</option>)}
+                    </select>
+                  </div>
+                )}
+                <div>
+                  <div className="nb-lab">{tr("Zapasowy agent przy limicie")}</div>
+                  <select
+                    className="nb-select"
+                    value={fallbackAgent}
+                    onChange={(e) => setFallbackAgent(e.target.value)}
+                    aria-label={tr("Zapasowy agent przy limicie")}
+                  >
+                    <option value="">{tr("Wybiera automatycznie (Auto)")}</option>
+                    {installedAgents
+                      .filter((id) => id !== "auto" && id !== agent)
+                      .map((id) => (
+                        <option key={id} value={id}>
+                          {AGENTS[id as keyof typeof AGENTS] ?? id}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {agent !== "auto" && (
+              <label className="bots-check-row">
+                <input
+                  type="checkbox"
+                  checked={autoFailover}
+                  onChange={(e) => setAutoFailover(e.target.checked)}
+                />
+                <span>
+                  {tr("Auto-failover przy limicie — automatycznie przełącz na kolejne konto lub dostępny model zamiast przerywać pracę")}
+                </span>
+              </label>
+            )}
+
             <div>
               {!showProject ? (
-                <button type="button" className="nb-link" onClick={() => setShowProject(true)}>
-                  <Plus size={13} /> {tr("Podepnij do projektu")}
-                </button>
+                <div className="between" style={{ gap: 8 }}>
+                  <button type="button" className="nb-link" onClick={() => setShowProject(true)}>
+                    <Plus size={13} /> {tr("Podepnij do projektu")}
+                  </button>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    {tr("Domyślnie: prywatny folder bota")}
+                  </span>
+                </div>
               ) : (
                 <div className="row" style={{ gap: 8 }}>
                   <select className="nb-select grow" value={projectPath} onChange={(e) => setProjectPath(e.target.value)} aria-label={tr("Projekt")}>
-                    <option value="">{tr("Bez przypisanego projektu")}</option>
+                    <option value="">{tr("Prywatny folder bota (bez projektu)")}</option>
                     {roots.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
                   </select>
                   <button type="button" className="icon-btn" onClick={() => { setProjectPath(""); setShowProject(false); }} aria-label={tr("Odepnij projekt")}>
@@ -1525,24 +1824,29 @@ export function BotsView() {
               )}
             </div>
 
-            {showTemplates && templates.length > 0 && (
+            {showTemplates && (
               <div className="nb-tpls">
-                {templates.filter((t) => t.spec.host === "local").map((t) => (
-                  <button key={t.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(t.id)}>
-                    {t.spec.name}
+                {OPENBOT_QUICK_PRESETS.map((p) => (
+                  <button key={p.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(p.id)}>
+                    {p.name}
                   </button>
                 ))}
+                {templates
+                  .filter((t) => t.spec.host === "local" && !OPENBOT_QUICK_PRESETS.some((p) => p.id === t.id))
+                  .map((t) => (
+                    <button key={t.id} type="button" className="nb-tpl-chip" onClick={() => applyTemplate(t.id)}>
+                      {t.spec.name}
+                    </button>
+                  ))}
               </div>
             )}
 
             {error && <p className="t-rose" role="alert" style={{ margin: 0, fontSize: 12 }}>{error}</p>}
 
             <div className="nb-foot">
-              {templates.length > 0 && (
-                <button type="button" className="nb-tpl-btn" onClick={() => setShowTemplates((v) => !v)}>
-                  <LayoutGrid size={14} /> {tr("Szablon")}
-                </button>
-              )}
+              <button type="button" className="nb-tpl-btn" onClick={() => setShowTemplates((v) => !v)}>
+                <LayoutGrid size={14} /> {tr("Szablony")}
+              </button>
               <button type="button" className="btn-primary" disabled={saving} onClick={() => void submit()}>
                 <span>{editing ? tr("Zapisz") : tr("Utwórz")}</span>
                 <span className="kbd">⌘↵</span>

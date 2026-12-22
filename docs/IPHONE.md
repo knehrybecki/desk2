@@ -42,14 +42,9 @@ Nie usuwaj aplikacji przy każdym odświeżaniu: usunięcie może skasować dane
 Jeśli masz już działający LocalDevVPN:
 1. Zainstaluj aktualny SideStore zgodnie z [oficjalnym przewodnikiem](https://docs.sidestore.io/docs/installation/install), na własnym urządzeniu i koncie. Plik parowania pozostaje prywatny.
 2. Włącz LocalDevVPN, otwórz SideStore i odśwież najpierw sam SideStore przez licznik pozostałych dni w My Apps.
-3. Dodaj własny plik IPA aplikacji Desk. Możesz go przygotować z niesygnowanej kompilacji Release swojego kodu:
+3. Dodaj plik IPA aplikacji Desk. Niepodpisany plik `desk-…-ios-unsigned.ipa` jest w wydaniu `mobile-v…` na GitHubie (`docs/RELEASE.md`). Możesz go też zbudować sam, z katalogu repo, po `build-ios.sh` i `expo prebuild` z punktu 1:
 ```sh
-# z apps/mobile/ios, po pod install
-xcodebuild -workspace Desk.xcworkspace -scheme Desk -configuration Release \
-  -sdk iphoneos -derivedDataPath ../.local-ios CODE_SIGNING_ALLOWED=NO build
-mkdir -p ../.local-ios/ipa/Payload
-cp -R ../.local-ios/Build/Products/Release-iphoneos/Desk.app ../.local-ios/ipa/Payload/
-(cd ../.local-ios/ipa && zip -qr ../Desk.ipa Payload)
+bash apps/mobile/native/build-ipa.sh ~/Desktop/Desk.ipa
 ```
 4. W SideStore wybierz własne IPA i podpisz je swoim kontem. Nie dystrybuuj swoich certyfikatów lub danych konta.
 5. Przed upływem 7 dni włącz LocalDevVPN, podłącz telefon do Wi-Fi i użyj **Refresh All** w SideStore. Automatyczne odświeżanie zależy od iOS; kontroluj termin ręcznie. Bez VPN samo odświeżenie może nie działać.

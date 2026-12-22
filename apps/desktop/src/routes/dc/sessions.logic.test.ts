@@ -37,12 +37,11 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
     readProjectFile: vi.fn(async (_proj: string, rel: string) => ({ absPath: `/p/${rel}`, text: `content:${rel}` })),
     saveProjectFile: vi.fn(async () => {}),
     showNativeFile: vi.fn(async () => {}),
-    showNativeUrl: vi.fn(async (url: string) => url),
+    openBrowser: vi.fn(),
+    closeBrowser: vi.fn(),
     updatePreviewBounds: vi.fn(),
     hideNativePreview: vi.fn(),
     closeNativePreview: vi.fn(),
-    previewNav: vi.fn(async () => {}),
-    openExternal: vi.fn(async () => {}),
     reveal: vi.fn(async () => {}),
     createWorktree: vi.fn(async (_p: string, branch: string) => ({ path: `/p-worktrees/session/_/${branch}`, branch })),
     openRole: vi.fn(),
@@ -205,31 +204,38 @@ describe("sessions.logic controller regressions", () => {
     expect(switchAccount).toHaveBeenCalledTimes(2);
   });
 
-  it("does not navigate on address bar keystrokes and never turns relative paths into http:// URLs", async () => {
+  it("opens the browser beside the session without any address, so it shows the start page and not localhost", () => {
     const { c, actions } = makeController();
-    c.setState({ mode: "preview", previewKind: "page" });
-    c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
-    expect(actions.showNativeUrl).toHaveBeenLastCalledWith("http://localhost:5173");
+    c.runShortcutAction("preview");
+    expect(actions.openBrowser).toHaveBeenLastCalledWith(undefined);
+    expect(c.state.mode).toBe("full");
 
-    const vals = c.renderVals();
-    vals.typePreviewUrl({ target: { value: "private/report.md" } });
-    c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    c.props.browserOpen = true;
+    c.runShortcutAction("preview");
+    expect(actions.closeBrowser).toHaveBeenCalledTimes(1);
+    expect(actions.openBrowser).toHaveBeenCalledTimes(1);
+  });
 
-    // Pressing Enter treats bare relative path as a project file, never http://private/report.md.
-    const nextVals = c.renderVals();
-    nextVals.previewUrlKey(makeKeyEvent({ key: "Enter" }));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+  it("sends a web address from the file preview to the browser and keeps relative paths as project files", async () => {
+    const { c, actions } = makeController();
+    c.enterPreview();
+    await new Promise((r) => setTimeout(r, 0));
+    const enter = (value: string) => {
+      c.renderVals().typePreviewUrl({ target: { value } });
+      c.renderVals().previewUrlKey(makeKeyEvent({ key: "Enter" }));
+    };
+
+    enter("private/report.md");
+    expect(actions.openBrowser).not.toHaveBeenCalled();
     expect(actions.readProjectFile).toHaveBeenCalledWith("/p/app", "private/report.md");
 
-    // Explicit page navigation rejects non-URLs honestly and hides native preview.
-    c.openPreviewWithUrl("private/report.md", "page", true);
+    enter("javascript:alert(1)");
     expect(c.state.pvError).not.toBe("");
-    expect(actions.hideNativePreview).toHaveBeenCalled();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    expect(actions.openBrowser).not.toHaveBeenCalled();
+
+    enter("https://example.com/a");
+    expect(actions.openBrowser).toHaveBeenLastCalledWith("https://example.com/a");
+    expect(c.state.mode).toBe("full");
   });
 
   it("never overwrites file B buffer with delayed save completion from file A, and keeps newer edits on A", async () => {
@@ -312,27 +318,26 @@ describe("sessions.logic controller regressions", () => {
     expect(c.state.wtBusy).toBe(false);
   });
 
-  it("shows README when selecting Markdown before initial Page listing finishes, and hides previous page on empty category", async () => {
+  it("shows README when selecting Markdown before the first listing finishes, and hides the previous picture on empty category", async () => {
     const files = deferred<string[]>();
     const { c, actions } = makeController({
       listFiles: vi.fn(() => files.promise),
     });
-    c.setState({ mode: "preview", previewKind: "page" });
-    c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    c.setState({ mode: "preview", previewKind: "img" });
 
-    const listP = c.loadPreviewFiles("/p/app", "page");
+    const listP = c.loadPreviewFiles("/p/app", "img");
     c.selectPreviewKind("md");
-    files.resolve(["README.md", "src/index.ts"]);
+    files.resolve(["README.md", "src/index.ts", "logo.png"]);
     await listP;
     await Promise.resolve();
 
     expect(c.state.pvRelPath).toBe("README.md");
     expect(c.state.pvText).toBe("content:README.md");
 
-    // Re-show a native page, then switch to an empty category (csv).
-    c.selectPreviewKind("page");
+    // Show a native picture, then switch to an empty category (csv).
+    c.selectPreviewKind("img");
     c.syncNativePreview();
+    expect(actions.showNativeFile).toHaveBeenLastCalledWith("/p/app", "logo.png");
     actions.hideNativePreview.mockClear();
 
     c.selectPreviewKind("csv");
@@ -470,7 +475,7 @@ describe("sessions.logic controller regressions", () => {
   it("⌘W closes the preview back to the previously active full-screen view", () => {
     const { c } = makeController();
     c.setState({ mode: "full", split: true });
-    c.runShortcutAction("preview");
+    c.enterPreview();
     expect(c.state.mode).toBe("preview");
     c.runShortcutAction("preview");
     expect(c.state.mode).toBe("full");
@@ -630,7 +635,7 @@ describe("sessions.logic controller regressions", () => {
         return { absPath: `/p/${rel}`, text: `file:${rel}` };
       }),
     });
-    c.setState({ mode: "preview", previewKind: "page", pvFiles: [], pvFilesProj: "" });
+    c.setState({ mode: "preview", pvFiles: [], pvFilesProj: "" });
 
     for (const rel of ["app.vue", "Main.java", "docs/readme"]) {
       c.renderVals().typePreviewUrl({ target: { value: rel } });
@@ -638,7 +643,7 @@ describe("sessions.logic controller regressions", () => {
       await new Promise((r) => setTimeout(r, 0));
     }
 
-    expect(actions.showNativeUrl).not.toHaveBeenCalled();
+    expect(actions.openBrowser).not.toHaveBeenCalled();
     expect(actions.readProjectFile).toHaveBeenNthCalledWith(1, "/p/app", "app.vue");
     expect(actions.readProjectFile).toHaveBeenNthCalledWith(2, "/p/app", "Main.java");
     expect(actions.readProjectFile).toHaveBeenNthCalledWith(3, "/p/app", "docs/readme");
@@ -672,29 +677,24 @@ describe("sessions.logic controller regressions", () => {
     expect(toast.mock.calls[0][0]).toContain("save failed");
   });
 
-  it("keeps the web preview visible when listFiles fails in Page mode", async () => {
-    const { c, actions } = makeController({
+  it("shows why the file list could not be read", async () => {
+    const { c } = makeController({
       listFiles: vi.fn(async () => {
         throw new Error("git ls-files failed");
       }),
     });
-    c.setState({ mode: "preview", previewKind: "page" });
-    c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
-    actions.hideNativePreview.mockClear();
-
-    await c.loadPreviewFiles("/p/app", "page");
-    c.syncNativePreview();
-    expect(c.state.pvError).toBe("");
-    expect(actions.hideNativePreview).not.toHaveBeenCalled();
+    c.setState({ mode: "preview" });
+    await c.loadPreviewFiles("/p/app", "md");
+    expect(c.state.pvError).toContain("git ls-files failed");
+    expect(c.state.pvLoading).toBe(false);
   });
 
   it("clears lastNativeKey on unmount so remount re-opens the native preview", () => {
     const { c, actions } = makeController();
     c.componentDidMount();
-    c.setState({ mode: "preview", previewKind: "page" });
+    c.setState({ mode: "preview", previewKind: "img", pvProjectPath: "/p/app", pvRelPath: "logo.png" });
     c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(1);
+    expect(actions.showNativeFile).toHaveBeenCalledTimes(1);
     expect(c.lastNativeKey).not.toBe("");
 
     c.componentWillUnmount();
@@ -703,6 +703,6 @@ describe("sessions.logic controller regressions", () => {
 
     c.componentDidMount();
     c.syncNativePreview();
-    expect(actions.showNativeUrl).toHaveBeenCalledTimes(2);
+    expect(actions.showNativeFile).toHaveBeenCalledTimes(2);
   });
 });

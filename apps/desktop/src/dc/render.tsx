@@ -8,7 +8,7 @@ export type Tr = (text: string) => string;
 type Scope = { as: string; v: unknown }[];
 
 const BLOCK_PARENTS = new Set(["table", "thead", "tbody", "tfoot", "tr", "colgroup", "select", "ul", "ol", "svg", "g", "defs"]);
-const TRANSLATED_ATTRS = new Set(["title", "aria-label", "placeholder", "alt", "aria-description"]);
+export const TRANSLATED_ATTRS = new Set(["title", "aria-label", "placeholder", "alt", "aria-description"]);
 
 function lookup(vals: Vals, scope: Scope, path: string): unknown {
   if (path === "true") return true;

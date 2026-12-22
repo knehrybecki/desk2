@@ -111,6 +111,21 @@ describe("new and restored session view", () => {
     expect(c.state.sessions[0].view).toBe("chat");
   });
 
+  // A tile's chat is a conversation of its own: a workflow works in the terminal, so the chat would be empty.
+  it("shows a workflow's session in its terminal, unless the owner picks the chat", () => {
+    const c = sessions("claude");
+    expect(c.state.sessions[0].view).toBe("chat");
+    const update = (workflow: boolean) => {
+      c.props = { ...c.props, model: { projects: [], sessions: [{ id: "sample", slug: "sample", agent: "claude", workflow }] } };
+      c.sync();
+      return c.state.sessions[0].view;
+    };
+    // The list of runs may come after the list of sessions.
+    expect(update(true)).toBe("term");
+    c.setSessionView("sample", "chat");
+    expect(update(true)).toBe("chat");
+  });
+
   it("keeps a manual choice when returning from Options until the tile closes", () => {
     const c = sessions("claude");
     c.setSessionView("sample", "term");

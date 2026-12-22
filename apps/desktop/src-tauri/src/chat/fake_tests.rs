@@ -106,6 +106,94 @@ fn persistent_claude() {
 }
 
 #[test]
+fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "claude", false);
+    let shared = chats.get("tile:x").unwrap();
+    let ask = |wait| Chat::ask(&shared, "get_context_usage", Duration::from_millis(wait));
+    assert_eq!(ask(5000), Ok(None), "no process yet, and the question starts none");
+    turn(&chats, &rx, "allow");
+    let answer = json!({"totalTokens": 5});
+    assert_eq!(ask(5000), Ok(Some(answer.clone())));
+
+    chats.send_text("tile:x", "allow".into()).unwrap();
+    let id = loop {
+        if let PermissionRequest { id, .. } = next(&rx) { break id; }
+    };
+    assert_eq!(ask(5000), Ok(Some(answer)));
+    chats.answer("tile:x", &id, true).unwrap();
+    assert!(matches!(next(&rx), TurnEnd { interrupted: false, .. }), "the question is not a part of the conversation");
+    assert!(shared.lock().unwrap().asked.is_empty());
+
+    // Nobody answers a question of a stopped process, and the next one finds no process.
+    chats.interrupt("tile:x").unwrap();
+    shared.lock().unwrap().stop(false);
+    assert_eq!(ask(5000), Ok(None));
+    chats.shutdown();
+    assert_eq!(fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);
+}
+
+#[test]
+fn claude_answers_by_itself_when_its_helper_in_the_background_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "claude", false);
+    let end = TurnEnd { session_id: Some(SESSION.into()), interrupted: false };
+    let until_end = || {
+        let mut events = vec![];
+        loop {
+            match next(&rx) {
+                Models { .. } => {}
+                event if event == end => return events,
+                event => events.push(event),
+            }
+        }
+    };
+    chats.send_text("tile:x", "background".into()).unwrap();
+    let first = until_end();
+    assert!(matches!(first.as_slice(), [TurnStart, ToolCall { .. }, SubagentStart { .. }, ToolResult { .. }]), "{first:?}");
+    let own = until_end();
+    let [ToolCall { parent: Some(parent), .. }, ToolResult { id, .. }, SubagentEnd { .. }, TurnStart, TextDelta { text }] = own.as_slice() else { panic!("{own:?}") };
+    assert_eq!((parent.as_str(), id.as_str(), text.as_str()), ("helper", "step", "found"));
+    // The next message gets its own answer.
+    turn(&chats, &rx, "allow");
+
+    // A module that counts the answers gets one for each message.
+    let shared = chats.get("tile:x").unwrap();
+    shared.lock().unwrap().headless = true;
+    chats.send_text("tile:x", "background".into()).unwrap();
+    assert_eq!(until_end().len(), 4);
+    // The answer to this question comes after everything the CLI wrote by itself.
+    assert!(Chat::ask(&shared, "get_context_usage", Duration::from_secs(5)).unwrap().is_some());
+    turn(&chats, &rx, "allow");
+    chats.shutdown();
+}
+
+#[test]
+fn codex_condenses_a_conversation_with_its_own_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "codex", false);
+    let compact = || {
+        chats.send_text("tile:x", "/compact".into()).unwrap();
+        assert_eq!(next(&rx), TurnStart);
+        assert_eq!(next(&rx), CompactionState::Running.into());
+    };
+    let end = TurnEnd { session_id: Some(SESSION.into()), interrupted: false };
+    for _ in 0..2 {
+        compact();
+        assert_eq!(next(&rx), CompactionState::Done.into());
+        assert_eq!(next(&rx), end);
+    }
+    compact();
+    assert_eq!(next(&rx), Error { message: "no room for a summary".into() });
+    assert_eq!(next(&rx), end);
+    turn(&chats, &rx, "allow");
+    chats.shutdown();
+}
+
+#[test]
 fn desk_mcp_registration_lives_only_as_long_as_the_chat_process() {
     let dir = tempfile::tempdir().unwrap();
     let support = dir.path().join("support");

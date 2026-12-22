@@ -331,7 +331,7 @@ fn chat_id(workflow: &str, node: &str, rid: u64) -> String {
 }
 
 /// Random per call (the OS clock plus a counter, hashed with a per-process random key).
-fn boundary_tag() -> String {
+pub(crate) fn boundary_tag() -> String {
     use std::hash::{BuildHasher, Hasher};
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
@@ -343,7 +343,7 @@ fn boundary_tag() -> String {
 }
 
 /// Text from an agent must not be able to close its own block: drop the tag if it is there.
-fn scrub_tag(text: &str, tag: &str) -> String {
+pub(crate) fn scrub_tag(text: &str, tag: &str) -> String {
     text.replace(tag, "")
 }
 
@@ -1665,17 +1665,20 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
     Ok(worktrees_dir(project)?.join(format!("{workflow}-{node}")))
 }
 
+/// A huge project takes minutes; longer than this git is stuck.
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub(crate) fn git(project: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
+    let mut command = std::process::Command::new("git");
+    command
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .arg("-C")
         .arg(project)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
+        .args(args);
+    let out = crate::within::output(&mut command, GIT_LIMIT).map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -1761,13 +1764,21 @@ fn verify_worktree_at(project: &Path, path: &Path, branch: &str, depth: usize) -
             .is_some_and(|p| canon(Path::new(p)).is_ok_and(|p| p == path))
             && fields.any(|s| s.strip_prefix("branch ") == Some(expected.as_str()))
     });
+    if !registered || git(path, &["symbolic-ref", "HEAD"])?.trim_end() != expected {
+        return Err(format!("Expected a registered worktree for {branch} at {}", path.display()));
+    }
+    verify_worktree_link(project, path)
+}
+
+/// `path` is the top of a linked worktree of the project's own repository,
+/// whatever branch it stands on.
+pub(crate) fn verify_worktree_link(project: &Path, path: &Path) -> Result<(), String> {
     let dot_git = path.join(".git");
-    if !registered || !dot_git.symlink_metadata().is_ok_and(|m| m.is_file())
+    if !dot_git.symlink_metadata().is_ok_and(|m| m.is_file())
         || git_path(path, "--show-toplevel")? != path
         || git_path(path, "--git-common-dir")? != git_path(project, "--git-common-dir")?
-        || git(path, &["symbolic-ref", "HEAD"])?.trim_end() != expected
     {
-        return Err(format!("Expected a registered worktree for {branch} at {}", path.display()));
+        return Err(format!("Expected a worktree of {} at {}", project.display(), path.display()));
     }
     // A forged .git file can point into a different worktree of the same repo.
     let admin = git_path(path, "--absolute-git-dir")?;
@@ -1830,7 +1841,7 @@ pub fn node_branch(workflow: &str, node: &str) -> String {
     worktree_branch(workflow, node)
 }
 
-fn identity_args(dir: &Path) -> Vec<&'static str> {
+pub(crate) fn identity_args(dir: &Path) -> Vec<&'static str> {
     // Only when git has no identity of its own: never override the owner's.
     if git(dir, &["config", "user.email"]).is_ok_and(|e| !e.trim().is_empty()) {
         vec![]
@@ -2059,7 +2070,7 @@ impl<R: tauri::Runtime> Host for TauriHost<R> {
         let program = crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?;
         let account = Some(decision.account_id.as_str()).filter(|a| !a.is_empty());
         let config = Config {
-            computer: self.handle.state::<crate::mcp::AppMcp>().0.register_computer_session(name, &cwd.to_string_lossy(), permission_of(spec.node.mode) == crate::chat::Permission::Read)?,
+            computer: self.handle.state::<crate::mcp::AppMcp>().0.register_computer_session(name, &cwd.to_string_lossy(), permission_of(spec.node.mode) == crate::chat::Permission::Read, None)?,
             agent,
             program,
             cwd: std::path::absolute(cwd).map_err(|e| e.to_string())?,

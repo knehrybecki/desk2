@@ -92,6 +92,8 @@
 </sc-if>
 <sc-if value="{{preview}}" hint-placeholder-val="{{false}}"><span class="grow"></span></sc-if>
 <span class="vsep"></span>
+<button class="icon-btn" onClick="{{openHistory}}" aria-haspopup="dialog" aria-label="Historia sesji" title="Historia sesji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2"/></svg></button>
+<sc-if value="{{hasChanges}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{toggleChanges}}" aria-pressed="{{changesOpen}}" aria-label="Zmiany obok" title="Zmiany obok ⌘⇧D"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14M5 10h14M5 21h14"/></svg></button></sc-if>
 <sc-if value="{{full}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{toggleSplit}}" aria-pressed="{{split}}" title="{{splitText}}" aria-label="{{splitText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5q0-2 2-2h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2zM12 3v18"/></svg></button></sc-if>
 <div style="position: relative">
 <button class="icon-btn" onClick="{{toggleBarMenu}}" aria-haspopup="menu" aria-expanded="{{barMenu}}" aria-label="Ustawienia widoku" title="Ustawienia widoku"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -238,6 +240,7 @@
 <div class="row se-question"><svg class="se-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01"/></svg><div class="stack grow" style="gap:5px; min-width:0"><span style="white-space:pre-wrap; overflow-wrap:anywhere">{{frame.approvalText}}</span><sc-if value="{{frame.approvalHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{frame.approvalCwd}}</span></sc-if><sc-if value="{{frame.approvalHasRaw}}"><button class="btn-ghost btn-sm" style="align-self:flex-start" onClick="{{frame.toggleApprovalRaw}}" aria-expanded="{{frame.approvalOpen}}">{{frame.approvalToggleLabel}}</button></sc-if><sc-if value="{{frame.approvalOpen}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:17px; margin:0; max-height:220px; overflow:auto">{{frame.approvalRaw}}</pre></sc-if><sc-if value="{{frame.approvalHasAlways}}"><pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto">{{frame.approvalAlways}}</pre></sc-if></div></div>
 <div class="row se-decision">
 <button class="btn-primary btn-sm se-approve" onClick="{{frame.approve}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Zezwól</button>
+<sc-if value="{{frame.approvalHasAlways}}"><button class="btn-ghost btn-sm" onClick="{{frame.approveAlways}}">Zawsze</button></sc-if>
 <button class="btn-ghost btn-sm" onClick="{{frame.reject}}">Odmów</button>
 <button class="se-tool" onClick="{{review}}">Pokaż diff <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 20 4M8 4h12v12"/></svg></button>
 </div>
@@ -251,13 +254,12 @@
 </sc-for>
 </div>
 <sc-if value="{{preview}}" hint-placeholder-val="{{false}}">
-<aside class="se-col se-preview" data-wide="{{previewWide}}" aria-label="Podgląd pliku lub strony">
+<aside class="se-col se-preview" data-wide="{{previewWide}}" aria-label="Podgląd pliku">
 <div class="addr">
 <button class="icon-btn" onClick="{{addrBack}}" disabled="{{noAddrBack}}" aria-label="Wstecz" title="Wstecz">←</button>
 <button class="icon-btn" onClick="{{addrReload}}" aria-label="Odśwież" title="Odśwież">↻</button>
 <input class="field grow" type="text" value="{{previewUrl}}" onChange="{{typePreviewUrl}}" onKeyDown="{{previewUrlKey}}" aria-label="Adres podglądu">
 <button class="icon-btn" onClick="{{togglePreviewWide}}" aria-pressed="{{previewWide}}" aria-label="{{previewWideText}}" title="{{previewWideText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{previewWideIcon}}"/></svg></button>
-<button class="btn-ghost btn-sm" onClick="{{openBrave}}" title="Otwórz w Brave" aria-label="Otwórz w Brave">↗ <span class="se-less">Brave</span></button>
 </div>
 <div class="se-kinds row" role="group" aria-label="Typ podglądu">
 <sc-for list="{{previewKinds}}" as="pk" hint-placeholder-count="5">
@@ -273,20 +275,6 @@
 </sc-if>
 <sc-if value="{{pvEmpty}}" hint-placeholder-val="{{false}}">
 <div class="muted" style="padding: 20px">{{pvEmptyText}}</div>
-</sc-if>
-<sc-if value="{{pvIsPage}}" hint-placeholder-val="{{true}}">
-<sc-if value="{{showPageSlot}}" hint-placeholder-val="{{false}}">
-<div class="native-slot" style="width: 100%; height: 100%"></div>
-</sc-if>
-<sc-if value="{{showPagePlaceholder}}" hint-placeholder-val="{{true}}">
-<div class="se-hero stack">
-<div class="stack" style="gap: 10px">
-<span class="badge mono" style="align-self: flex-start">{{previewUrl}}</span>
-<p>Podgląd na żywo działa w aplikacji desktopowej Desk. Wpisz ścieżkę pliku projektu w pasku adresu albo wybierz zakładkę powyżej.</p>
-</div>
-<button class="btn-ghost btn-sm" type="button" style="align-self: flex-start" onClick="{{openBrave}}">↗ Otwórz w przeglądarce</button>
-</div>
-</sc-if>
 </sc-if>
 <sc-if value="{{pvIsMd}}" hint-placeholder-val="{{false}}">
 <sc-if value="{{pvViewMode}}" hint-placeholder-val="{{true}}">
@@ -353,10 +341,6 @@
 </aside>
 </sc-if>
 </div>
-<footer class="se-foot muted">
-<span>Prawy klik trafia do programu w terminalu. Menu tmuxa włączysz w Opcjach.</span>
-<span>Zaznaczenie kopiuje, ⌘V wkleja</span>
-</footer>
 </main>
 <sc-if value="{{branchMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu gałęzi"></button>

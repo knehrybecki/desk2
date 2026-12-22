@@ -1,0 +1,135 @@
+/* The pieces of the new chat (`cx-*` of Czat.dc.html on the canvas). */
+.cx-chev { flex:none; color:var(--fg-subtle); transition:transform .16s ease }
+[aria-expanded="true"] > .cx-chev { transform:rotate(90deg) }
+.cx-tag { flex:none; font-family:var(--font-sans); font-size:11px; font-weight:400; line-height:18px; padding:0 7px; border-radius:6px; border:1px solid var(--hairline-strong); color:var(--fg-muted) }
+
+/* the conversation and, beside it, the changes the agent made */
+.cx-split { container:cx / inline-size; position:relative; flex:1; min-width:0; min-height:0; display:flex }
+.cx-talk { container:thread / inline-size; position:relative; flex:1; min-width:0; min-height:0; display:flex; flex-direction:column }
+
+/* an answer: its parts in the order in which they happened */
+.cx-parts { display:flex; flex-direction:column; gap:12px; min-width:0 }
+.cx-steps { display:flex; flex-direction:column; min-width:0; font-size:13px; line-height:20px; color:var(--fg-muted) }
+.cx-step { display:flex; align-items:center; gap:9px; width:calc(100% + 16px); min-height:28px; margin-inline:-8px; padding:3px 8px; border-radius:8px; text-align:left }
+button.cx-step:hover { background:var(--cx-hover); color:var(--fg) }
+.cx-step svg { flex:none }
+.cx-verb { flex:none }
+.cx-what { font-family:var(--font-mono); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.cx-command { font-size:12.5px }
+.cx-inner { display:flex; flex-direction:column; margin-left:6px; padding-left:17px; position:relative; min-width:0 }
+.cx-inner::before { content:""; position:absolute; left:0; top:4px; bottom:4px; width:1px; background:var(--hairline-strong) }
+.cx-inner > .cx-out { border:1px solid var(--hairline); border-radius:10px; margin:4px 0 }
+.cx-think { padding:2px 0; font-size:13px; line-height:21px; color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere }
+
+.cx-card { border:1px solid var(--hairline); border-radius:12px; background:var(--cx-card); overflow:hidden; min-width:0 }
+.cx-head { display:flex; align-items:center; gap:9px; width:100%; min-height:40px; padding:0 12px; text-align:left; font-size:13px; line-height:20px }
+button.cx-head:hover, .cx-sum-row:hover, .cx-more:hover { background:var(--cx-hover) }
+.cx-head > svg { flex:none; color:var(--fg-muted) }
+.cx-head > .sbtn { flex:none }
+.cx-name { font-weight:600; white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis }
+/* The start of a long folder is cut, not its end. */
+.cx-dir { font:12px var(--font-mono); color:var(--fg-subtle); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; direction:rtl; text-align:left }
+.cx-counts { flex:none; display:inline-flex; gap:7px; font:500 12px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap }
+.cx-plus { color:var(--emerald) }
+.cx-minus { color:var(--rose) }
+
+.cx-diff { border-top:1px solid var(--hairline); background:var(--cx-well); font:12px/21px var(--font-mono); overflow-x:auto }
+.cx-lines { display:block; min-width:max-content; padding:6px 0 }
+.cx-line { display:flex; min-width:100%; position:relative; white-space:pre; tab-size:4 }
+.cx-line .cx-n { flex:none; width:44px; padding-right:12px; text-align:right; color:var(--fg-subtle); user-select:none; font-variant-numeric:tabular-nums }
+.cx-line .cx-n + .cx-n { width:36px }
+.cx-line .cx-s { flex:none; width:18px; color:var(--fg-subtle); user-select:none }
+.cx-line .cx-t { padding-right:16px }
+.cx-line[data-kind="add"] { background:color-mix(in oklab,var(--emerald) 11%,transparent) }
+.cx-line[data-kind="del"] { background:color-mix(in oklab,var(--rose) 11%,transparent) }
+.cx-line[data-kind="add"] .cx-s { color:var(--emerald) }
+.cx-line[data-kind="del"] .cx-s { color:var(--rose) }
+.cx-skip { display:block; padding:2px 12px 2px 44px; color:var(--fg-subtle); background:var(--cx-card) }
+.cx-more { display:flex; align-items:center; justify-content:center; gap:6px; width:100%; height:30px; border-top:1px solid var(--hairline); font-size:12px; color:var(--fg-muted) }
+.cx-more:hover { color:var(--fg) }
+.tk-k { color:var(--accent) }
+.tk-s { color:color-mix(in oklab,var(--emerald) 72%,var(--fg)) }
+.tk-c { color:var(--fg-subtle) }
+
+.cx-out { margin:0; padding:10px 14px; max-height:220px; overflow:auto; border-top:1px solid var(--hairline); background:var(--cx-well); font:12px/19px var(--font-mono); color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere }
+.cx-ok { flex:none; color:var(--fg-muted); font:12px var(--font-mono); white-space:nowrap }
+.cx-bad { flex:none; color:var(--rose); font:12px var(--font-mono); white-space:nowrap }
+
+.cx-plan { list-style:none; margin:0; padding:0 12px 10px; display:flex; flex-direction:column; gap:3px; font-size:13px; line-height:20px }
+.cx-plan li { display:flex; gap:9px; align-items:flex-start; overflow-wrap:anywhere }
+.cx-plan svg { flex:none; margin-top:3px; color:var(--fg-subtle) }
+.cx-plan li[data-state="done"] { color:var(--fg-muted) }
+.cx-plan li[data-state="done"] svg { color:var(--emerald) }
+.cx-plan li[data-state="now"] svg { color:var(--fg) }
+
+.cx-role { flex:none; font-size:12px }
+.cx-agent { display:flex; flex-direction:column; gap:12px; padding:12px; border-top:1px solid var(--hairline) }
+
+.cx-sum-row { display:flex; align-items:center; gap:9px; width:100%; min-height:32px; padding:0 12px; text-align:left; font-size:13px; border-top:1px solid var(--hairline) }
+
+/* how much of the work is shown */
+.cx-view { position:relative; flex:none; min-width:0 }
+.cx-view-item { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; width:100%; text-align:left }
+.cx-view-item .stack { gap:1px; min-width:0; font-size:13px; line-height:19px }
+.cx-view-item .muted { font-size:12px; line-height:17px }
+
+/* the changes beside the conversation */
+.cx-pane { flex:0 0 47%; min-width:0; display:flex; flex-direction:column; border-left:1px solid var(--hairline); background:var(--canvas); color:var(--fg); --cx-card:var(--elevated); --cx-well:var(--canvas); --cx-hover:var(--elevated-2) }
+.cx-pane-head { flex:none; display:flex; align-items:center; gap:10px; height:46px; padding:0 8px 0 16px; border-bottom:1px solid var(--hairline); background:var(--rail); font-size:13px }
+.cx-pane-head b { font-weight:600 }
+.cx-pane-body { flex:1; min-height:0; overflow:auto; padding:12px; display:flex; flex-direction:column; gap:12px }
+/* Clipped, not hidden: a hidden overflow would hold the head of a card in place. */
+.cx-pane-body .cx-card { flex:none; overflow:clip; scroll-margin-top:0 }
+.cx-pane-body .cx-head { position:sticky; top:-12px; z-index:2; background:var(--cx-card) }
+.cx-pane-body button.cx-head:hover { background:var(--cx-hover) }
+.cx-line .cx-note-btn { position:absolute; left:76px; top:1px; width:19px; height:19px; border-radius:5px; display:grid; place-items:center; background:var(--cta-bg); color:var(--cta-fg); opacity:0 }
+.cx-line:hover .cx-note-btn, .cx-note-btn:focus-visible { opacity:1 }
+/* As wide as what is seen of the file, not as its longest line. */
+.cx-pane .cx-diff { container-type:inline-size }
+.cx-note { position:sticky; left:80px; box-sizing:border-box; width:min(460px,calc(100cqw - 92px)); margin:6px 12px 8px 80px; padding:10px 12px; border:1px solid var(--hairline-strong); border-radius:10px; background:var(--cx-card); font:13px/20px var(--font-sans); white-space:normal; overflow-wrap:anywhere; display:flex; gap:10px; align-items:flex-start }
+.cx-note .icon-btn { width:22px; height:22px; flex:none }
+.cx-note input { min-width:0; background:transparent; border:0; outline:0; font:inherit; color:var(--fg) }
+/* The frame of the box shows the focus. */
+.chat-appearance .cx-note input:focus-visible { outline:0 }
+.cx-note:focus-within { border-color:var(--fg-subtle) }
+.cx-none { margin:auto; padding:24px; text-align:center; color:var(--fg-muted); font-size:13px; line-height:20px }
+.cx-pane-foot { flex:none; display:flex; align-items:center; gap:10px; padding:10px 12px 12px 16px; border-top:1px solid var(--hairline); background:var(--rail); font-size:13px }
+@container cx (max-width:860px) {
+  .cx-pane { position:absolute; inset:0; z-index:40 }
+}
+
+/* "/" over the message field */
+.cx-cmds { position:absolute; left:0; right:0; bottom:calc(100% + 8px); display:flex; flex-direction:column; padding:6px; border-radius:14px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); z-index:30 }
+.cx-cmds-head { flex:none; display:flex; justify-content:space-between; gap:12px; padding:5px 10px 7px; font-size:12px; color:var(--fg-muted) }
+.cx-cmds-keys { white-space:nowrap }
+.cx-cmds-keys .kbd + .kbd, .cx-cmds-keys .kbd:nth-of-type(2) { margin-left:8px }
+.cx-cmds-list { max-height:308px; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:1px }
+.cx-cmd { flex:none; display:flex; flex-direction:column; gap:1px; width:100%; padding:7px 10px; border-radius:9px; text-align:left }
+.cx-cmd[aria-selected="true"] { background:color-mix(in oklab,var(--fg) 9%,var(--elevated)) }
+.cx-cmd-name { display:flex; align-items:center; gap:8px; min-width:0; font:500 13px/20px var(--font-mono) }
+.cx-cmd-name i { font-style:normal; font-weight:400; color:var(--fg-subtle); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.cx-cmd-text { font-size:12.5px; line-height:18px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.cx-cmds-note { flex:none; padding:7px 10px; font-size:12.5px; line-height:18px; color:var(--fg-muted) }
+
+/* what fills the context */
+.cx-ctx { position:absolute; right:0; bottom:calc(100% + 10px); width:min(340px,calc(100vw - 32px)); overflow:auto; padding:14px 16px 12px; border-radius:14px; background:var(--elevated); border:1px solid var(--hairline-strong); box-shadow:var(--shadow-lg); z-index:30; display:flex; flex-direction:column; gap:10px; font-size:13px; color:var(--fg) }
+.cx-ctx > * { flex:none }
+.cx-ctx-head { display:flex; justify-content:space-between; align-items:baseline; gap:12px }
+.cx-ctx-head b { font-size:14px; font-weight:600 }
+.cx-ctx-head span { font:12px var(--font-mono); color:var(--fg-muted) }
+.cx-ctx-bar { display:flex; gap:1px; height:8px; border-radius:99px; overflow:hidden; background:var(--elevated-2) }
+.cx-ctx-bar i { display:block; height:100% }
+.cx-ctx-rows { display:flex; flex-direction:column; gap:5px; margin:0 }
+.cx-ctx-rows div { display:flex; align-items:center; gap:9px; line-height:18px }
+.cx-ctx-rows dt { flex:1; min-width:0; color:var(--fg-muted) }
+.cx-ctx-rows dd { margin:0; font:12px var(--font-mono); font-variant-numeric:tabular-nums }
+.cx-ctx-rows dd + dd { width:46px; text-align:right; color:var(--fg-muted) }
+.cx-ctx-rows .cx-sw { flex:none; width:8px; height:8px; border-radius:3px; box-shadow:inset 0 0 0 1px var(--hairline-strong) }
+.cx-ctx hr { width:100%; height:1px; margin:0; border:0; background:var(--hairline) }
+.cx-ctx small { font-size:12px; line-height:17px; color:var(--fg-muted) }
+.cx-ctx .sbtn { justify-content:center; height:32px }
+.cx-ctx .sbtn:disabled { opacity:.45; cursor:default }
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-chev { transition:none }
+}

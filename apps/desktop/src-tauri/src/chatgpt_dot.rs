@@ -13,10 +13,14 @@
 //!   -> `{ "items": [Entry], "cursor": Option<String> }`
 //! - Single Dot lookup:  `GET {base}/tbo/{dot_id}`
 //! - Dot DM room lookup: `POST {base}/messaging/dots/{dot_id}/dm` -> `{ "id": room_id }`
-//! - Room history:       `GET {base}/messaging/rooms/{room_id}/messages?limit={n}[&before=...][&after=...]`
+//! - Room members:       `GET {base}/messaging/rooms/{room_id}` -> `{ "members": [{ "account_user_id", "aeon_id" }] }`
+//!   The member whose `aeon_id` is the Dot's id is the Dot; the one without an `aeon_id` is the person.
+//! - Room history:       `GET {base}/messaging/rooms/{room_id}/messages?limit=20[&before=...]`
 //!   -> `{ "items": [Message], "prev_cursor": ..., "next_cursor": ... }`
+//!   Codex reads pages of 20; the service refuses a page of 50 with HTTP 422. Both sides of the room write with the
+//!   role "user", so only `account_user_id` tells them apart.
 //! - Send message:       `POST {base}/messaging/rooms/{room_id}/messages`
-//!   body: `{ "content": { "text": "...", "attachments": [] }, "request_id": uuid, "idempotency_token": uuid }`
+//!   body: `{ "content": { "text": "...", "attachments": [] }, "request_id": uuid, "idempotency_token": the same uuid }`
 //! - Real-time streams (for reference from Codex 0.177.1):
 //!   - SSE: `POST {base}/messaging/rooms/{room_id}/live` (`Accept: text/event-stream`)
 //!   - WS:  `GET {base}/celsius/ws/user` -> `{ "websocket_url": ... }` (`calpico-chatgpt-messaging`)
@@ -30,7 +34,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::State;
@@ -41,10 +45,9 @@ const CODEX_USER_AGENT: &str = "codex-cli/0.177.1";
 const CODEX_ORIGINATOR: &str = "codex_cli_rs";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
-const DEFAULT_HISTORY_LIMIT: u32 = 50;
-const MAX_HISTORY_LIMIT: u32 = 100;
-const REPLY_WAIT_TIMEOUT: Duration = Duration::from_secs(18);
-const REPLY_POLL_INTERVAL: Duration = Duration::from_millis(1200);
+/// `MESSAGE_PAGE_SIZE` of Codex.
+const MESSAGE_PAGE_SIZE: usize = 20;
+const MAX_ERROR_DETAIL_CHARS: usize = 300;
 
 // ── Public Tauri IPC types ──────────────────────────────────────────────────
 
@@ -64,19 +67,29 @@ pub struct DotStatus {
 #[serde(rename_all = "camelCase")]
 pub struct DotMessage {
     pub id: String,
+    /// "assistant" = the Dot, "user" = the person.
     pub role: String,
     pub text: String,
     pub created_at_ms: i64,
+    /// Names of the attached files.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
+/// One page of the room, the oldest message first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DotPage {
+    pub messages: Vec<DotMessage>,
+    /// What to ask for as `before` to get the previous page; `None` at the beginning of the conversation.
+    pub older: Option<String>,
+}
+
+/// The Dot answers later, so its reply comes with the next history page.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DotSendResult {
     pub sent: DotMessage,
-    pub reply: Option<DotMessage>,
-    pub messages: Vec<DotMessage>,
-    pub dot_id: String,
-    pub room_id: String,
 }
 
 // ── Internal Codex OAuth + Dot protocol models ──────────────────────────────
@@ -85,7 +98,6 @@ pub struct DotSendResult {
 pub(crate) struct CodexDotAuth {
     pub access_token: String,
     pub account_id: Option<String>,
-    pub account_user_id: Option<String>,
     pub account_email: Option<String>,
     pub exp_secs: Option<u64>,
     pub is_fedramp: bool,
@@ -96,11 +108,27 @@ pub(crate) struct DotProfile {
     pub id: String,
     pub display_name: String,
     pub messaging_room_id: Option<String>,
-    pub service_account_account_user_id: Option<String>,
     pub is_primary: bool,
     pub is_paused: bool,
     pub status: Option<String>,
 }
+
+/// Who writes in a Dot's room, by `account_user_id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RoomPeople {
+    pub dot: String,
+    pub viewer: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DotRoom {
+    id: String,
+    people: RoomPeople,
+}
+
+/// The room of the last used Dot under the key it was found by. A room keeps its two members, so one lookup serves
+/// every poll.
+static ROOM: Mutex<Option<(String, DotRoom)>> = Mutex::new(None);
 
 struct CodexAccountContext {
     codex_env: Vec<(String, String)>,
@@ -112,12 +140,6 @@ fn unix_now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
-}
-
-fn unix_now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn uuid_v4() -> String {
@@ -202,21 +224,6 @@ pub(crate) fn parse_codex_auth_json(raw: &str) -> Result<CodexDotAuth, String> {
             )
         });
 
-    let account_user_id = non_empty_str(
-        jwt_payload
-            .as_ref()
-            .and_then(|p| p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_user_id")),
-    )
-    .or_else(|| {
-        non_empty_str(
-            id_payload
-                .as_ref()
-                .and_then(|p| p.pointer("/https:~1~1api.openai.com~1auth/chatgpt_user_id")),
-        )
-    })
-    .or_else(|| non_empty_str(jwt_payload.as_ref().and_then(|p| p.get("sub"))))
-    .or_else(|| non_empty_str(id_payload.as_ref().and_then(|p| p.get("sub"))));
-
     let account_email = non_empty_str(id_payload.as_ref().and_then(|p| p.get("email")))
         .or_else(|| {
             non_empty_str(
@@ -247,7 +254,6 @@ pub(crate) fn parse_codex_auth_json(raw: &str) -> Result<CodexDotAuth, String> {
     Ok(CodexDotAuth {
         access_token: access_token.to_string(),
         account_id,
-        account_user_id,
         account_email,
         exp_secs,
         is_fedramp,
@@ -680,7 +686,6 @@ pub(crate) fn parse_dot_entry(val: &Value) -> Option<DotProfile> {
         .unwrap_or_else(|| "Dot".to_string());
     let messaging_room_id = non_empty_str(obj.get("messaging_room_id"))
         .or_else(|| non_empty_str(obj.get("room_id")));
-    let service_account_account_user_id = non_empty_str(obj.get("service_account_account_user_id"));
     let is_primary = obj
         .get("is_primary")
         .and_then(Value::as_bool)
@@ -695,7 +700,6 @@ pub(crate) fn parse_dot_entry(val: &Value) -> Option<DotProfile> {
         id,
         display_name,
         messaging_room_id,
-        service_account_account_user_id,
         is_primary,
         is_paused,
         status,
@@ -779,190 +783,124 @@ fn extract_message_text(val: &Value) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn normalize_message_role(
-    raw_role: Option<&str>,
-    account_user_id: Option<&str>,
-    dot_service_account_user_id: Option<&str>,
-    viewer_user_id: Option<&str>,
-    has_request_id: bool,
-) -> String {
-    if let Some(r) = raw_role.map(str::trim).filter(|s| !s.is_empty()) {
-        let lower = r.to_ascii_lowercase();
-        if matches!(
-            lower.as_str(),
-            "assistant" | "dot" | "bot" | "agent" | "model" | "system" | "service_account"
-        ) || lower.contains("assistant")
-            || lower.contains("dot")
-            || lower.contains("bot")
-        {
-            return "assistant".to_string();
-        }
-        if matches!(lower.as_str(), "user" | "human" | "viewer" | "member") {
-            return "user".to_string();
-        }
-    }
-    if let (Some(msg_uid), Some(dot_uid)) = (account_user_id, dot_service_account_user_id)
-        && msg_uid == dot_uid
-    {
-        return "assistant".to_string();
-    }
-    if let (Some(msg_uid), Some(viewer_uid)) = (account_user_id, viewer_user_id)
-        && msg_uid == viewer_uid
-    {
-        return "user".to_string();
-    }
-    if has_request_id {
-        "user".to_string()
-    } else {
-        "assistant".to_string()
+pub(crate) fn parse_room_people(body: &str, dot_id: &str) -> Result<RoomPeople, String> {
+    let val: Value = serde_json::from_str(body)
+        .map_err(|_| "Nieprawidłowa odpowiedź pokoju ChatGPT Dot.".to_string())?;
+    let members = val.get("members").and_then(Value::as_array);
+    let member = |aeon_id: Option<&str>| {
+        members?
+            .iter()
+            .find(|m| m.get("aeon_id").and_then(Value::as_str) == aeon_id)
+            .and_then(|m| non_empty_str(m.get("account_user_id")))
+    };
+    match (member(Some(dot_id)), member(None)) {
+        (Some(dot), Some(viewer)) => Ok(RoomPeople { dot, viewer }),
+        _ => Err("Nie udało się ustalić, kto pisze w rozmowie z ChatGPT Dot.".into()),
     }
 }
 
-pub(crate) fn parse_dot_message_value(
-    val: &Value,
-    dot_service_account_user_id: Option<&str>,
-    viewer_user_id: Option<&str>,
-) -> Option<DotMessage> {
-    if val
-        .get("deleted_at")
-        .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
+/// A message of one of the two people in the room. Deleted messages and the room's own events are `None`.
+pub(crate) fn parse_dot_message(val: &Value, people: &RoomPeople) -> Option<DotMessage> {
+    if val.get("role").and_then(Value::as_str) != Some("user")
+        || val.get("deleted_at").is_some_and(|at| !at.is_null())
     {
         return None;
     }
-    let id = non_empty_str(val.get("id"))
-        .or_else(|| non_empty_str(val.get("message_id")))
-        .unwrap_or_default();
+    let sender = val.get("account_user_id").and_then(Value::as_str)?;
+    let role = if sender == people.dot {
+        "assistant"
+    } else if sender == people.viewer {
+        "user"
+    } else {
+        return None;
+    };
     let text = extract_message_text(val);
-    if id.is_empty() && text.is_empty() {
+    let files: Vec<String> = val
+        .pointer("/content/attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a.get("type").and_then(Value::as_str) == Some("file"))
+        .map(|a| non_empty_str(a.pointer("/file/name")).unwrap_or_default())
+        .collect();
+    if text.is_empty() && files.is_empty() {
         return None;
     }
-    let raw_role = val
-        .get("role")
-        .or_else(|| val.pointer("/author/role"))
-        .and_then(Value::as_str);
-    let account_user_id = val.get("account_user_id").and_then(Value::as_str);
-    let has_request_id = non_empty_str(val.get("request_id")).is_some();
-    let role = normalize_message_role(
-        raw_role,
-        account_user_id,
-        dot_service_account_user_id,
-        viewer_user_id,
-        has_request_id,
-    );
-    let created_at_ms = parse_timestamp_ms(val.get("created_at").or_else(|| val.get("createdAt")));
     Some(DotMessage {
-        id: if id.is_empty() {
-            format!("msg-{created_at_ms}")
-        } else {
-            id
-        },
-        role,
+        id: non_empty_str(val.get("id"))?,
+        role: role.to_string(),
         text,
-        created_at_ms,
+        created_at_ms: parse_timestamp_ms(val.get("created_at")),
+        files,
     })
 }
 
-pub(crate) fn parse_room_messages_page(
-    body: &str,
-    dot_service_account_user_id: Option<&str>,
-    viewer_user_id: Option<&str>,
-) -> Result<Vec<DotMessage>, String> {
+pub(crate) fn parse_room_page(body: &str, people: &RoomPeople) -> Result<DotPage, String> {
     let val: Value = serde_json::from_str(body)
         .map_err(|_| "Nieprawidłowa odpowiedź historii wiadomości ChatGPT Dot.".to_string())?;
     let items = val
         .get("items")
-        .or_else(|| val.get("messages"))
         .and_then(Value::as_array)
         .ok_or_else(|| "Odpowiedź historii ChatGPT Dot nie zawiera listy wiadomości.".to_string())?;
-    let mut messages: Vec<DotMessage> = items
+    let mut messages: Vec<DotMessage> =
+        items.iter().filter_map(|item| parse_dot_message(item, people)).collect();
+    messages.sort_by_key(|m| m.created_at_ms);
+    // As in Codex: a full page without a cursor continues before its first item.
+    let older = non_empty_str(val.get("prev_cursor")).or_else(|| {
+        items
+            .first()
+            .filter(|_| items.len() == MESSAGE_PAGE_SIZE)
+            .and_then(|first| non_empty_str(first.get("id")))
+    });
+    Ok(DotPage { messages, older })
+}
+
+/// The message sent with `request_id`, out of the answer to the send or out of a history page.
+pub(crate) fn find_sent(body: &str, request_id: &str, people: &RoomPeople) -> Option<DotMessage> {
+    let val: Value = serde_json::from_str(body).ok()?;
+    let items = val
+        .get("items")
+        .and_then(Value::as_array)
+        .map_or(std::slice::from_ref(&val), Vec::as_slice);
+    items
         .iter()
-        .filter_map(|item| {
-            parse_dot_message_value(item, dot_service_account_user_id, viewer_user_id)
-        })
-        .filter(|m| !m.text.trim().is_empty())
-        .collect();
-    messages.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)));
-    Ok(messages)
+        .find(|m| m.get("request_id").and_then(Value::as_str) == Some(request_id))
+        .and_then(|m| parse_dot_message(m, people))
 }
 
-pub(crate) fn parse_send_ack(
-    body: &str,
-    fallback_text: &str,
-    fallback_request_id: &str,
-    now_ms: i64,
-    dot_service_account_user_id: Option<&str>,
-    viewer_user_id: Option<&str>,
-) -> Result<DotMessage, String> {
-    let val: Value = serde_json::from_str(body)
-        .map_err(|_| "Nie można zweryfikować potwierdzenia wysyłki do ChatGPT Dot.".to_string())?;
-
-    let candidate = val.get("message").unwrap_or(&val);
-    if let Some(mut msg) =
-        parse_dot_message_value(candidate, dot_service_account_user_id, viewer_user_id)
-    {
-        msg.role = "user".to_string();
-        if msg.text.is_empty() {
-            msg.text = fallback_text.to_string();
-        }
-        if msg.created_at_ms <= 0 {
-            msg.created_at_ms = now_ms;
-        }
-        return Ok(msg);
-    }
-
-    if let Some(id) = non_empty_str(val.get("message_id")).or_else(|| non_empty_str(val.get("id")))
-    {
-        return Ok(DotMessage {
-            id,
-            role: "user".to_string(),
-            text: fallback_text.to_string(),
-            created_at_ms: now_ms,
-        });
-    }
-
-    Ok(DotMessage {
-        id: fallback_request_id.to_string(),
-        role: "user".to_string(),
-        text: fallback_text.to_string(),
-        created_at_ms: now_ms,
-    })
-}
-
-pub(crate) fn find_dot_reply_after(
-    messages: &[DotMessage],
-    sent: &DotMessage,
-    known_ids_before_send: &std::collections::HashSet<String>,
-) -> Option<DotMessage> {
-    let sent_pos = messages.iter().position(|m| m.id == sent.id);
-    if let Some(idx) = sent_pos
-        && let Some(reply) = messages[idx + 1..]
-            .iter()
-            .rev()
-            .find(|m| m.role == "assistant" && !m.text.trim().is_empty())
-    {
-        return Some(reply.clone());
-    }
-    messages
-        .iter()
-        .rev()
-        .find(|m| {
-            m.role == "assistant"
-                && !m.text.trim().is_empty()
-                && !known_ids_before_send.contains(&m.id)
-                && m.created_at_ms >= sent.created_at_ms.saturating_sub(2_000)
-        })
-        .cloned()
-}
-
+/// What the service says is wrong. A refused field (HTTP 422) comes as a list of `loc` and `msg`; its `input` is left
+/// out, because it can hold the text of the message.
 pub(crate) fn extract_error_detail(body: &str) -> String {
-    serde_json::from_str::<Value>(body)
-        .ok()
-        .and_then(|v| {
-            non_empty_str(v.get("detail"))
-                .or_else(|| non_empty_str(v.pointer("/error/message")))
-                .or_else(|| non_empty_str(v.get("message")))
+    let Ok(val) = serde_json::from_str::<Value>(body) else {
+        return String::new();
+    };
+    let refused: Vec<String> = val
+        .get("detail")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|problem| {
+            let msg = non_empty_str(problem.get("msg"))?;
+            let field: Vec<&str> = problem
+                .get("loc")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            Some(if field.is_empty() { msg } else { format!("{}: {msg}", field.join(".")) })
         })
-        .unwrap_or_default()
+        .collect();
+    let detail = if refused.is_empty() {
+        non_empty_str(val.get("detail"))
+            .or_else(|| non_empty_str(val.pointer("/detail/message")))
+            .or_else(|| non_empty_str(val.pointer("/error/message")))
+            .or_else(|| non_empty_str(val.get("message")))
+            .unwrap_or_default()
+    } else {
+        refused.join("; ")
+    };
+    detail.chars().take(MAX_ERROR_DETAIL_CHARS).collect()
 }
 
 pub(crate) fn diagnose_dot_http_error(status: u16, body: &str) -> String {
@@ -1136,27 +1074,102 @@ async fn resolve_dot_room_id(
     Ok(validate_dot_segment(&room_id, "pokoju Dot")?.to_string())
 }
 
-async fn fetch_room_messages(
+fn known_room() -> std::sync::MutexGuard<'static, Option<(String, DotRoom)>> {
+    ROOM.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+async fn resolve_room(
     ctx: &CodexAccountContext,
     base_url: &str,
     auth: &mut CodexDotAuth,
-    room_id: &str,
-    dot: &DotProfile,
-    limit: u32,
-) -> Result<Vec<DotMessage>, String> {
-    let clean_room = validate_dot_segment(room_id, "pokoju Dot")?;
-    let clamped = limit.clamp(1, MAX_HISTORY_LIMIT);
-    let url = format!("{base_url}/messaging/rooms/{clean_room}/messages?limit={clamped}");
+    wanted_dot_id: Option<&str>,
+) -> Result<DotRoom, String> {
+    let key = [
+        base_url,
+        auth.account_id.as_deref().unwrap_or_default(),
+        wanted_dot_id.unwrap_or_default(),
+    ]
+    .join("\n");
+    let known = known_room().clone();
+    if let Some((_, room)) = known.filter(|(found_by, _)| *found_by == key) {
+        return Ok(room);
+    }
+
+    let dot = resolve_target_dot(ctx, base_url, auth, wanted_dot_id)
+        .await?
+        .ok_or_else(|| {
+            "Twoje konto ChatGPT nie ma jeszcze aktywnego bota Dot — otwórz chatgpt.com w Przeglądarce bota, aby go włączyć."
+                .to_string()
+        })?;
+    let id = resolve_dot_room_id(ctx, base_url, auth, &dot).await?;
+    let url = format!("{base_url}/messaging/rooms/{id}");
     let (status, body) =
         send_dot_request_with_refresh(ctx, reqwest::Method::GET, &url, auth, None).await?;
     if !(200..300).contains(&status) {
         return Err(diagnose_dot_http_error(status, &body));
     }
-    parse_room_messages_page(
-        &body,
-        dot.service_account_account_user_id.as_deref(),
-        auth.account_user_id.as_deref(),
-    )
+    let people = parse_room_people(&body, &dot.id)?;
+    let room = DotRoom { id, people };
+    *known_room() = Some((key, room.clone()));
+    Ok(room)
+}
+
+/// The body of one history page: the newest one, or the one before `before`.
+async fn fetch_page(
+    ctx: &CodexAccountContext,
+    base_url: &str,
+    auth: &mut CodexDotAuth,
+    room: &DotRoom,
+    before: Option<&str>,
+) -> Result<String, String> {
+    let mut url = url::Url::parse(&format!("{base_url}/messaging/rooms/{}/messages", room.id))
+        .map_err(|_| "Nieprawidłowy adres usługi ChatGPT Dot.".to_string())?;
+    url.query_pairs_mut()
+        .append_pair("limit", &MESSAGE_PAGE_SIZE.to_string())
+        .extend_pairs(before.map(|cursor| ("before", cursor)));
+    let (status, body) =
+        send_dot_request_with_refresh(ctx, reqwest::Method::GET, url.as_str(), auth, None).await?;
+    if !(200..300).contains(&status) {
+        if matches!(status, 403 | 404) {
+            // The room is gone or belongs to another Dot now: the next read looks it up again.
+            *known_room() = None;
+        }
+        return Err(diagnose_dot_http_error(status, &body));
+    }
+    Ok(body)
+}
+
+/// Sends the text. The service recognises a repeated `request_id`, so trying again with the same one never posts the
+/// message twice.
+async fn send_message(
+    ctx: &CodexAccountContext,
+    base_url: &str,
+    auth: &mut CodexDotAuth,
+    room: &DotRoom,
+    text: &str,
+    request_id: &str,
+) -> Result<DotMessage, String> {
+    let payload = json!({
+        "content": { "text": text, "attachments": [] },
+        "request_id": request_id,
+        "idempotency_token": request_id,
+    });
+    let url = format!("{base_url}/messaging/rooms/{}/messages", room.id);
+    let answer =
+        send_dot_request_with_refresh(ctx, reqwest::Method::POST, &url, auth, Some(&payload)).await;
+    let error = match answer {
+        Ok((200..=299, body)) => match find_sent(&body, request_id, &room.people) {
+            Some(sent) => return Ok(sent),
+            None => "ChatGPT Dot nie potwierdził wysłania wiadomości.".to_string(),
+        },
+        Ok((status, body)) => diagnose_dot_http_error(status, &body),
+        Err(error) => error,
+    };
+    // The message can be in the room although its confirmation got lost.
+    let page = fetch_page(ctx, base_url, auth, room, None).await;
+    page.ok()
+        .and_then(|body| find_sent(&body, request_id, &room.people))
+        .ok_or(error)
 }
 
 // ── Tauri Commands ──────────────────────────────────────────────────────────
@@ -1180,30 +1193,17 @@ pub async fn chatgpt_dot_status(lock: State<'_, crate::lock::Lock>) -> Result<Do
 pub async fn chatgpt_dot_history(
     lock: State<'_, crate::lock::Lock>,
     dot_id: Option<String>,
-    limit: Option<u32>,
-) -> Result<Vec<DotMessage>, String> {
+    before: Option<String>,
+) -> Result<DotPage, String> {
     lock.require_unlocked()?;
     let ctx = best_codex_account_context();
     let mut auth = load_fresh_codex_auth(&ctx).await?;
     let config_toml = fs::read_to_string(ctx.codex_home.join("config.toml")).ok();
     let base_url = resolve_chatgpt_base_url(config_toml.as_deref(), auth.is_fedramp);
 
-    let dot = resolve_target_dot(&ctx, &base_url, &mut auth, dot_id.as_deref())
-        .await?
-        .ok_or_else(|| {
-            "Twoje konto ChatGPT nie ma jeszcze aktywnego bota Dot — otwórz chatgpt.com w Przeglądarce bota, aby go włączyć."
-                .to_string()
-        })?;
-    let room_id = resolve_dot_room_id(&ctx, &base_url, &mut auth, &dot).await?;
-    fetch_room_messages(
-        &ctx,
-        &base_url,
-        &mut auth,
-        &room_id,
-        &dot,
-        limit.unwrap_or(DEFAULT_HISTORY_LIMIT),
-    )
-    .await
+    let room = resolve_room(&ctx, &base_url, &mut auth, dot_id.as_deref()).await?;
+    let body = fetch_page(&ctx, &base_url, &mut auth, &room, before.as_deref()).await?;
+    parse_room_page(&body, &room.people)
 }
 
 #[tauri::command]
@@ -1211,98 +1211,24 @@ pub async fn chatgpt_dot_send(
     lock: State<'_, crate::lock::Lock>,
     text: String,
     dot_id: Option<String>,
+    // The same id when the person sends a failed message again.
+    request_id: Option<String>,
 ) -> Result<DotSendResult, String> {
     lock.require_unlocked()?;
     let clean_text = text.trim();
     if clean_text.is_empty() {
         return Err("Wpisz treść wiadomości dla ChatGPT Dot.".into());
     }
+    let request_id = request_id.unwrap_or_else(uuid_v4);
 
     let ctx = best_codex_account_context();
     let mut auth = load_fresh_codex_auth(&ctx).await?;
     let config_toml = fs::read_to_string(ctx.codex_home.join("config.toml")).ok();
     let base_url = resolve_chatgpt_base_url(config_toml.as_deref(), auth.is_fedramp);
 
-    let dot = resolve_target_dot(&ctx, &base_url, &mut auth, dot_id.as_deref())
-        .await?
-        .ok_or_else(|| {
-            "Twoje konto ChatGPT nie ma jeszcze aktywnego bota Dot — otwórz chatgpt.com w Przeglądarce bota, aby go włączyć."
-                .to_string()
-        })?;
-    let room_id = resolve_dot_room_id(&ctx, &base_url, &mut auth, &dot).await?;
-
-    // Snapshot existing message IDs so we can accurately detect a genuinely new Dot reply.
-    let before_messages = fetch_room_messages(&ctx, &base_url, &mut auth, &room_id, &dot, 30)
-        .await
-        .unwrap_or_default();
-    let known_ids: std::collections::HashSet<String> =
-        before_messages.iter().map(|m| m.id.clone()).collect();
-
-    let request_id = uuid_v4();
-    let idempotency_token = uuid_v4();
-    let payload = json!({
-        "content": {
-            "text": clean_text,
-            "attachments": []
-        },
-        "request_id": request_id,
-        "idempotency_token": idempotency_token,
-    });
-
-    let send_url = format!("{base_url}/messaging/rooms/{room_id}/messages");
-    let now_ms = unix_now_ms();
-    let (status, body) = send_dot_request_with_refresh(
-        &ctx,
-        reqwest::Method::POST,
-        &send_url,
-        &mut auth,
-        Some(&payload),
-    )
-    .await?;
-    if !(200..300).contains(&status) {
-        return Err(diagnose_dot_http_error(status, &body));
-    }
-
-    let sent = parse_send_ack(
-        &body,
-        clean_text,
-        &request_id,
-        now_ms,
-        dot.service_account_account_user_id.as_deref(),
-        auth.account_user_id.as_deref(),
-    )?;
-
-    // Poll the real Dot room for the asynchronous Dot reply (up to REPLY_WAIT_TIMEOUT).
-    // Never fabricate a reply if Dot is still working — return `reply: None` and let UI keep syncing.
-    let deadline = Instant::now() + REPLY_WAIT_TIMEOUT;
-    let mut latest_messages = before_messages;
-    if !latest_messages.iter().any(|m| m.id == sent.id) {
-        latest_messages.push(sent.clone());
-    }
-    let mut reply: Option<DotMessage> = None;
-
-    while Instant::now() < deadline {
-        tokio::time::sleep(REPLY_POLL_INTERVAL).await;
-        if let Ok(msgs) = fetch_room_messages(&ctx, &base_url, &mut auth, &room_id, &dot, 50).await
-        {
-            if let Some(found) = find_dot_reply_after(&msgs, &sent, &known_ids) {
-                reply = Some(found);
-                latest_messages = msgs;
-                break;
-            }
-            if !msgs.is_empty() {
-                latest_messages = msgs;
-            }
-        }
-    }
-
-    Ok(DotSendResult {
-        sent,
-        reply,
-        messages: latest_messages,
-        dot_id: dot.id,
-        room_id,
-    })
+    let room = resolve_room(&ctx, &base_url, &mut auth, dot_id.as_deref()).await?;
+    let sent = send_message(&ctx, &base_url, &mut auth, &room, clean_text, &request_id).await?;
+    Ok(DotSendResult { sent })
 }
 
 // ── Unit Tests ──────────────────────────────────────────────────────────────
@@ -1310,7 +1236,7 @@ pub async fn chatgpt_dot_send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::io::Read;
 
     fn make_jwt(payload: Value) -> String {
         let header = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -1343,7 +1269,6 @@ mod tests {
 
         let parsed = parse_codex_auth_json(&raw).expect("valid chatgpt auth");
         assert_eq!(parsed.account_id.as_deref(), Some("acct-jwt-1"));
-        assert_eq!(parsed.account_user_id.as_deref(), Some("user-42"));
         assert_eq!(parsed.account_email.as_deref(), Some("kamil@example.com"));
         assert_eq!(parsed.exp_secs, Some(1999999999));
         assert!(!parsed.is_fedramp);
@@ -1383,7 +1308,6 @@ mod tests {
                 "id": "dot_primary_1",
                 "display_name": "Dot",
                 "messaging_room_id": "room_abc",
-                "service_account_account_user_id": "svc_dot_1",
                 "is_primary": true,
                 "is_paused": false,
                 "status": "active"
@@ -1396,10 +1320,6 @@ mod tests {
         assert_eq!(primary.id, "dot_primary_1");
         assert_eq!(primary.display_name, "Dot");
         assert_eq!(primary.messaging_room_id.as_deref(), Some("room_abc"));
-        assert_eq!(
-            primary.service_account_account_user_id.as_deref(),
-            Some("svc_dot_1")
-        );
 
         let catalog_body = json!({
             "items": [
@@ -1428,90 +1348,225 @@ mod tests {
         assert_eq!(explicit.id, "dot_secondary");
     }
 
-    #[test]
-    fn normalizes_room_messages_roles_timestamps_and_filters_deleted() {
-        let page = json!({
-            "items": [
-                {
-                    "id": "m2",
-                    "account_user_id": "svc_dot_1",
-                    "content": { "text": "Cześć! W czym mogę pomóc?", "attachments": [] },
-                    "created_at": "2026-12-21T20:01:05Z",
-                    "deleted_at": null
-                },
-                {
-                    "id": "m1",
-                    "account_user_id": "user_me",
-                    "request_id": "req-1",
-                    "content": { "text": "Hej Dot!", "attachments": [] },
-                    "created_at": "2026-12-21T20:01:00Z",
-                    "deleted_at": null
-                },
-                {
-                    "id": "m_del",
-                    "account_user_id": "user_me",
-                    "content": { "text": "Usunięta", "attachments": [] },
-                    "created_at": "2026-12-21T20:01:02Z",
-                    "deleted_at": "2026-12-21T20:01:03Z"
-                }
-            ],
-            "prev_cursor": null,
-            "next_cursor": null
-        })
-        .to_string();
+    fn people() -> RoomPeople {
+        RoomPeople { dot: "member_dot".into(), viewer: "member_me".into() }
+    }
 
-        let msgs = parse_room_messages_page(&page, Some("svc_dot_1"), Some("user_me")).unwrap();
-        assert_eq!(msgs.len(), 2);
-        // Sorted chronologically ascending
-        assert_eq!(msgs[0].id, "m1");
-        assert_eq!(msgs[0].role, "user");
-        assert_eq!(msgs[0].text, "Hej Dot!");
-        assert_eq!(msgs[1].id, "m2");
-        assert_eq!(msgs[1].role, "assistant");
-        assert_eq!(msgs[1].text, "Cześć! W czym mogę pomóc?");
-        assert!(msgs[1].created_at_ms > msgs[0].created_at_ms);
+    /// A message as the service sends it: both sides have the role "user".
+    fn message(id: &str, sender: &str, text: &str, second: u32) -> Value {
+        json!({
+            "id": id,
+            "role": "user",
+            "account_user_id": sender,
+            "request_id": null,
+            "content": { "text": text, "attachments": [] },
+            "created_at": format!("2026-12-21T20:01:{second:02}Z"),
+            "deleted_at": null
+        })
     }
 
     #[test]
-    fn parses_send_ack_and_detects_only_new_assistant_reply() {
-        let ack_body = json!({
-            "message_id": "m_sent_10"
+    fn finds_both_people_of_the_room_by_the_dots_id() {
+        let room = json!({
+            "id": "room_1",
+            "aeon_id": "dot_1",
+            "members": [
+                { "account_user_id": "member_other", "aeon_id": "dot_2" },
+                { "account_user_id": "member_dot", "aeon_id": "dot_1" },
+                { "account_user_id": "member_me", "aeon_id": null }
+            ]
         })
         .to_string();
-        let sent = parse_send_ack(
-            &ack_body,
-            "Sprawdź pogodę",
-            "req-10",
-            1_766_347_260_000,
-            Some("svc_dot_1"),
-            Some("user_me"),
-        )
-        .unwrap();
-        assert_eq!(sent.id, "m_sent_10");
-        assert_eq!(sent.role, "user");
-        assert_eq!(sent.text, "Sprawdź pogodę");
+        assert_eq!(parse_room_people(&room, "dot_1"), Ok(people()));
+        assert!(parse_room_people(&room, "dot_3").is_err());
+        assert!(parse_room_people(r#"{"members":[]}"#, "dot_1").is_err());
+        assert!(parse_room_people("{}", "dot_1").is_err());
+    }
 
-        let prior = DotMessage {
-            id: "m_old_reply".into(),
-            role: "assistant".into(),
-            text: "Stara odpowiedź".into(),
-            created_at_ms: 1_766_347_200_000,
+    #[test]
+    fn tells_the_dot_from_the_person_although_both_write_as_user() {
+        let mut deleted = message("m3", "member_me", "Usunięta", 2);
+        deleted["deleted_at"] = json!("2026-12-21T20:01:03Z");
+        let mut event = message("m4", "member_dot", "Dot dołączył", 3);
+        event["role"] = json!("system");
+        let mut picture = message("m5", "member_dot", "", 9);
+        picture["content"] = json!({ "text": null, "attachments": [
+            { "type": "file", "file_id": "f1", "file": { "name": "wykres.png", "mime_type": "image/png" } },
+            { "type": "file", "file_id": "f2", "file": null },
+            { "type": "thread", "thread_id": "t1" }
+        ] });
+        let page = json!({ "items": [
+            message("m2", "member_dot", "Cześć! W czym mogę pomóc?", 5),
+            message("m1", "member_me", "Hej Dot!", 0),
+            deleted,
+            event,
+            message("m6", "member_other", "Ktoś inny", 7),
+            picture
+        ], "prev_cursor": null, "next_cursor": null })
+        .to_string();
+
+        let page = parse_room_page(&page, &people()).unwrap();
+        let seen: Vec<(&str, &str, &str)> =
+            page.messages.iter().map(|m| (m.id.as_str(), m.role.as_str(), m.text.as_str())).collect();
+        assert_eq!(seen, [
+            ("m1", "user", "Hej Dot!"),
+            ("m2", "assistant", "Cześć! W czym mogę pomóc?"),
+            ("m5", "assistant", ""),
+        ]);
+        assert_eq!(page.messages[2].files, ["wykres.png", ""]);
+        assert_eq!(page.messages[1].created_at_ms - page.messages[0].created_at_ms, 5_000);
+        assert_eq!(page.older, None);
+    }
+
+    #[test]
+    fn older_messages_start_at_the_cursor_or_before_a_full_page() {
+        let full: Vec<Value> = (0..MESSAGE_PAGE_SIZE as u32)
+            .map(|n| message(&format!("m{n}"), "member_me", "x", n))
+            .collect();
+        let older = |body: Value| parse_room_page(&body.to_string(), &people()).unwrap().older;
+        assert_eq!(older(json!({ "items": full, "prev_cursor": "c 1/+=" })).as_deref(), Some("c 1/+="));
+        assert_eq!(older(json!({ "items": full, "prev_cursor": null })).as_deref(), Some("m0"));
+        assert_eq!(older(json!({ "items": full[1..], "prev_cursor": null })), None);
+        assert_eq!(older(json!({ "items": [] })), None);
+    }
+
+    #[test]
+    fn shows_which_field_the_service_refused_without_its_content() {
+        let refused = json!({ "detail": [
+            { "type": "less_than_equal", "loc": ["query", "limit"], "msg": "Input should be less than or equal to 20", "input": "50" },
+            { "type": "string_type", "loc": ["body", "content", "text"], "msg": "Input should be a valid string", "input": "tajne" }
+        ] })
+        .to_string();
+        let shown = diagnose_dot_http_error(422, &refused);
+        assert!(shown.contains("HTTP 422"), "{shown}");
+        assert!(shown.contains("query.limit: Input should be less than or equal to 20"), "{shown}");
+        assert!(shown.contains("body.content.text: Input should be a valid string"), "{shown}");
+        assert!(!shown.contains("tajne"), "{shown}");
+
+        assert_eq!(extract_error_detail(r#"{"detail":"Not now"}"#), "Not now");
+        assert_eq!(extract_error_detail(r#"{"detail":{"code":"x","message":"Paused"}}"#), "Paused");
+        assert_eq!(extract_error_detail("<html>"), "");
+        let long = json!({ "detail": "ż".repeat(5_000) }).to_string();
+        assert_eq!(extract_error_detail(&long).chars().count(), MAX_ERROR_DETAIL_CHARS);
+    }
+
+    /// Answers the requests one by one with `answers` and returns what was asked: the request line and the body.
+    fn service(answers: Vec<(u16, Value)>) -> (String, thread::JoinHandle<Vec<(String, String)>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let asked = thread::spawn(move || {
+            answers
+                .into_iter()
+                .map(|(status, answer)| {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        if header.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(n) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = n.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let answer = answer.to_string();
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    )
+                    .unwrap();
+                    (line.trim().trim_end_matches(" HTTP/1.1").to_string(), String::from_utf8(body).unwrap())
+                })
+                .collect()
+        });
+        (base, asked)
+    }
+
+    fn account() -> (CodexAccountContext, CodexDotAuth) {
+        let ctx = CodexAccountContext {
+            codex_env: Vec::new(),
+            codex_home: PathBuf::from("/nonexistent"),
+            is_default_home: false,
         };
-        let mut known = HashSet::new();
-        known.insert(prior.id.clone());
-
-        // Before Dot replies, old assistant message must NOT be treated as the new reply.
-        assert_eq!(find_dot_reply_after(&[prior.clone(), sent.clone()], &sent, &known), None);
-
-        // Once Dot replies after `sent`, it is returned cleanly.
-        let fresh_reply = DotMessage {
-            id: "m_new_reply".into(),
-            role: "assistant".into(),
-            text: "W Warszawie 4°C i bezchmurnie.".into(),
-            created_at_ms: 1_766_347_263_000,
+        let auth = CodexDotAuth {
+            access_token: "tok".into(),
+            account_id: Some("acct".into()),
+            account_email: None,
+            exp_secs: None,
+            is_fedramp: false,
         };
-        let found = find_dot_reply_after(&[prior, sent.clone(), fresh_reply.clone()], &sent, &known);
-        assert_eq!(found, Some(fresh_reply));
+        (ctx, auth)
+    }
+
+    #[tokio::test]
+    async fn reads_pages_of_twenty_and_looks_the_room_up_once() {
+        let dot = json!({ "profile": { "id": "dot_1", "display_name": "Dot", "messaging_room_id": "room_1" } });
+        let room = json!({ "id": "room_1", "aeon_id": "dot_1", "members": [
+            { "account_user_id": "member_dot", "aeon_id": "dot_1" },
+            { "account_user_id": "member_me", "aeon_id": null }
+        ] });
+        let page = json!({ "items": [message("m1", "member_dot", "Hej", 1)], "prev_cursor": "a/b c" });
+        let (base, asked) =
+            service(vec![(200, dot.clone()), (200, room.clone()), (200, page.clone()), (404, json!({})), (200, dot), (200, room)]);
+        let (ctx, mut auth) = account();
+
+        let found = resolve_room(&ctx, &base, &mut auth, Some("dot_1")).await.unwrap();
+        assert_eq!(found, DotRoom { id: "room_1".into(), people: people() });
+        let again = resolve_room(&ctx, &base, &mut auth, Some("dot_1")).await.unwrap();
+        let body = fetch_page(&ctx, &base, &mut auth, &again, None).await.unwrap();
+        let older = parse_room_page(&body, &again.people).unwrap().older;
+        // A room that is gone is looked up again.
+        assert!(fetch_page(&ctx, &base, &mut auth, &again, older.as_deref()).await.is_err());
+        resolve_room(&ctx, &base, &mut auth, Some("dot_1")).await.unwrap();
+
+        let asked: Vec<String> = asked.join().unwrap().into_iter().map(|(line, _)| line).collect();
+        assert_eq!(asked, [
+            "GET /tbo/dot_1",
+            "GET /messaging/rooms/room_1",
+            "GET /messaging/rooms/room_1/messages?limit=20",
+            "GET /messaging/rooms/room_1/messages?limit=20&before=a%2Fb+c",
+            "GET /tbo/dot_1",
+            "GET /messaging/rooms/room_1",
+        ]);
+    }
+
+    #[tokio::test]
+    async fn sends_one_id_and_finds_a_message_whose_confirmation_got_lost() {
+        let mut sent = message("m9", "member_me", "Hej Dot!", 1);
+        sent["request_id"] = json!("req-1");
+        let mut other = sent.clone();
+        other["request_id"] = json!("req-0");
+        let room = DotRoom { id: "room_1".into(), people: people() };
+        let (ctx, mut auth) = account();
+
+        let (base, asked) = service(vec![(200, sent.clone())]);
+        let confirmed = send_message(&ctx, &base, &mut auth, &room, "Hej Dot!", "req-1").await.unwrap();
+        assert_eq!((confirmed.id.as_str(), confirmed.role.as_str()), ("m9", "user"));
+        let (line, body) = asked.join().unwrap().remove(0);
+        assert_eq!(line, "POST /messaging/rooms/room_1/messages");
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), json!({
+            "content": { "text": "Hej Dot!", "attachments": [] },
+            "request_id": "req-1",
+            "idempotency_token": "req-1"
+        }));
+
+        let (base, asked) = service(vec![(503, json!({})), (200, json!({ "items": [other, sent] }))]);
+        let found = send_message(&ctx, &base, &mut auth, &room, "Hej Dot!", "req-1").await.unwrap();
+        assert_eq!(found.id, "m9");
+        assert_eq!(asked.join().unwrap().len(), 2);
+
+        let refused = json!({ "detail": [{ "loc": ["body", "request_id"], "msg": "Input should be a valid UUID" }] });
+        let (base, asked) = service(vec![(422, refused), (200, json!({ "items": [] }))]);
+        let error = send_message(&ctx, &base, &mut auth, &room, "Hej Dot!", "req-1").await.unwrap_err();
+        assert!(error.contains("body.request_id: Input should be a valid UUID"), "{error}");
+        asked.join().unwrap();
     }
 
     #[test]
@@ -1524,7 +1579,6 @@ mod tests {
         let auth = CodexDotAuth {
             access_token: "tok".into(),
             account_id: Some("acct".into()),
-            account_user_id: Some("usr".into()),
             account_email: Some("kamil@example.com".into()),
             exp_secs: None,
             is_fedramp: false,
@@ -1533,7 +1587,6 @@ mod tests {
             id: "dot_1".into(),
             display_name: "Dot".into(),
             messaging_room_id: Some("room_1".into()),
-            service_account_account_user_id: Some("svc_1".into()),
             is_primary: true,
             is_paused: false,
             status: Some("active".into()),

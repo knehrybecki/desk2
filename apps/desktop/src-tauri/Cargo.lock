@@ -1355,6 +1355,7 @@ dependencies = [
  "iroh",
  "libc",
  "libloading 0.7.4",
+ "memchr",
  "notify",
  "objc2",
  "objc2-app-kit",

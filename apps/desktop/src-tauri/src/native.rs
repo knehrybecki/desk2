@@ -81,6 +81,12 @@ impl Native {
         v
     }
 
+    /// The first process of every session.
+    pub fn pids(&self) -> Vec<(String, u32)> {
+        let sessions = self.sessions.lock().unwrap();
+        sessions.iter().filter_map(|(slug, s)| Some((slug.clone(), s.child.lock().unwrap().process_id()?))).collect()
+    }
+
     pub fn has(&self, slug: &str) -> bool {
         self.sessions.lock().unwrap().contains_key(slug)
     }

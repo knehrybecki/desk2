@@ -1,25 +1,41 @@
-import { useCallback, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useReducer, useState, type ReactNode } from "react";
 import { AttentionTracker, attentionCards, buildAnswers, detailTooLong, type AttentionCard, type AttentionThread } from "@/lib/attention";
-import { approvalSummary, lastFailedCommand } from "@/lib/chatModel";
+import { approvalLine, lastFailedCommand } from "@/lib/chatModel";
 import { useProgramStatuses } from "@/lib/programStatus";
+import { useVisibleChats } from "@/lib/visibleChats";
+import { useTr } from "@/dc/useTr";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
 import { ageText } from "@/routes/sessionsModel";
+
+/** Hidden cards stay hidden after a restart: a kept conversation still ends with the same failed command. */
+const HIDDEN_KEY = "desk2.attention.hidden";
+const MAX_HIDDEN = 100;
+function readHidden(): string[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 /** What waits for the owner (approvals, questions, failed commands, waiting terminals), oldest first. */
 export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) => void; peek: () => AttentionCard | null } {
   const { threads } = useChats();
   const { states, sessions, hiddenSessions } = useDesk();
   const programs = useProgramStatuses();
-  const tracker = useRef(new AttentionTracker());
-  const [, bump] = useReducer((n: number) => n + 1, 0);
+  const visible = useVisibleChats();
+  const tr = useTr();
+  const [tracker] = useState(() => new AttentionTracker(readHidden()));
+  const [dismissals, bump] = useReducer((n: number) => n + 1, 0);
   const cards = useMemo(() => {
     const view: AttentionThread[] = threads.map((t) => ({
       id: t.meta.id,
       tile: t.meta.tile,
       title: t.meta.title,
-      pending: t.chat.pending ? { id: t.chat.pending.id, tool: t.chat.pending.tool, text: approvalSummary(t.chat.pending.tool, t.chat.pending.summary), raw: t.chat.pending.summary } : null,
+      pending: t.chat.pending ? { id: t.chat.pending.id, tool: t.chat.pending.tool, text: approvalLine(t.chat.pending.tool, t.chat.pending.summary, tr), raw: t.chat.pending.summary } : null,
       failed: lastFailedCommand(t.chat),
     }));
     const known = [...sessions, ...hiddenSessions];
@@ -27,21 +43,30 @@ export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) 
       const s = known.find((x) => x.slug === slug);
       return s ? `${s.agent} · ${s.path.split(/[\\/]/).filter(Boolean).pop() ?? s.path}` : slug;
     };
-    return tracker.current.update(attentionCards({ threads: view, states, programs, titleOf }), Date.now());
-  }, [threads, states, programs, sessions, hiddenSessions]);
+    return tracker
+      .update(attentionCards({ threads: view, states, programs, titleOf }), Date.now())
+      // The conversation on screen asks for itself. Only a question has its answer form nowhere but in the card.
+      .filter((c) => c.kind === "question" || !c.threadId || !visible.has(c.threadId));
+  }, [tracker, threads, states, programs, sessions, hiddenSessions, dismissals, visible, tr]);
   const dismiss = useCallback((id: string) => {
-    tracker.current.dismiss(id);
+    tracker.dismiss(id);
+    try {
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...readHidden(), id].slice(-MAX_HIDDEN)));
+    } catch { /* hidden until restart */ }
     bump();
-  }, []);
-  const peek = useCallback(() => tracker.current.longest(), []);
+  }, [tracker]);
+  const peek = useCallback(() => tracker.longest(), [tracker]);
   return { cards, dismiss, peek };
 }
 
-/** The one top-right column: the MCP approval banner first, then the attention cards, so neither covers the other. */
-export function TopRightStack({ children }: { children: ReactNode }) {
+/**
+ * The one top-right column: the MCP approval banner first, then the attention cards, so neither covers the other.
+ * `behind`: under the window the person has just opened to choose something, which it would cover.
+ */
+export function TopRightStack({ behind = false, children }: { behind?: boolean; children: ReactNode }) {
   return (
     <div
-      style={{ position: "fixed", top: 16, right: 16, zIndex: 80, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 8, maxHeight: "calc(100vh - 32px)", overflow: "auto", pointerEvents: "none" }}
+      style={{ position: "fixed", top: 16, right: 16, zIndex: behind ? 45 : 80, width: "min(460px, calc(100vw - 32px))", display: "flex", flexDirection: "column", gap: 8, maxHeight: "calc(100vh - 32px)", overflow: "auto", pointerEvents: "none" }}
       data-top-right-stack=""
     >
       {children}
@@ -118,6 +143,7 @@ export function AttentionCards({
   locked: boolean;
 }) {
   const t = useT();
+  const tr = useTr();
   const { store } = useChats();
   if (locked || cards.length === 0) return null;
   const now = Date.now();
@@ -129,7 +155,7 @@ export function AttentionCards({
           <article key={c.id} className="surface" role="alert" data-kind={c.kind} style={{ padding: "10px 12px", borderRadius: 12, background: "var(--elevated)", border: "1px solid var(--amber)", boxShadow: "var(--shadow-2xl)" }}>
             <div className="between" style={{ gap: 8 }}>
               <strong className="cut">{t(`attn.${c.kind}` as "attn.waiting")}</strong>
-              <span className="mono muted" style={{ fontSize: 11 }}>{ageText(now - c.since)}</span>
+              <span className="mono muted" style={{ fontSize: 11 }}>{ageText(now - c.since, tr)}</span>
             </div>
             <div className="muted cut" style={{ fontSize: 12 }}>{c.title}</div>
             {c.kind !== "question" && c.detail && (

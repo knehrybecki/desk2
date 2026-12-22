@@ -19,6 +19,7 @@
 @import "./styles/automations.css";
 @import "./styles/docker.css";
 @import "./styles/workflow.css";
+@import "./styles/flow.css";
 @import "./styles/review.css";
 @import "./styles/files.css";
 @import "./styles/servers.css";

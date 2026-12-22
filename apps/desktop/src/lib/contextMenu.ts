@@ -117,6 +117,8 @@ export function applySleep(layout: Layout, target: ContextTarget, sessions: Sess
         agent: session.agent,
         instance: session.instance,
         account: session.account ?? null,
+        // Only these two can go on with a named conversation (`restore_command` in agents.rs).
+        sessionId: session.agent === "claude" || session.agent === "codex" ? session.sessionId ?? null : null,
       });
     }
   }

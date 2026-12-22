@@ -52,13 +52,36 @@ if mode == "claude":
     assert "--model=example" in args and "--effort=high" in args
     assert os.environ["CLAUDE_CONFIG_DIR"].endswith("selected")
     assert ("--resume=" + session in args) == resume
+
+    def next_message():
+        """The next line that is not a question to the CLI itself. Such a question gets its answer at once."""
+        while True:
+            msg = read()
+            if msg.get("request", {}).get("subtype") != "get_context_usage":
+                return msg
+            send(type="control_response", response={"subtype": "success", "request_id": msg["request_id"], "response": {"totalTokens": 5}})
+
     while True:
-        prompt = read()["message"]["content"]
+        prompt = next_message()["message"]["content"]
         send(type="system", subtype="init", session_id=session)
+        if prompt == "background":
+            helper = {"parent_tool_use_id": "helper"}
+            send(type="assistant", message={"content": [{"type": "tool_use", "name": "Agent", "id": "helper", "input": {"subagent_type": "Explore"}}]})
+            send(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "helper", "content": "started"}]}, tool_use_result={"isAsync": True})
+            send(type="result", subtype="success", result="")
+            # The helper works on after the answer. When it is done, the CLI answers without a message.
+            send(type="assistant", message={"content": [{"type": "tool_use", "name": "Read", "id": "step", "input": {}}]}, **helper)
+            send(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "step", "content": "ok"}]}, **helper)
+            send(type="system", subtype="task_notification", tool_use_id="helper")
+            send(type="system", subtype="init", session_id=session)
+            send(type="stream_event", event={"type": "message_start"})
+            send(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": "found"}})
+            send(type="result", subtype="success", result="found", origin={"kind": "task-notification"})
+            continue
         send(type="stream_event", event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": prompt}})
         send(type="assistant", message={"content": [{"type": "text", "text": prompt}, {"type": "tool_use", "name": "Read", "id": "tool", "input": {}}]})
         send(type="control_request", request_id="q", request={"subtype": "can_use_tool", "tool_name": "Read", "input": {}})
-        reply = read()
+        reply = next_message()
         if prompt == "cancel":
             assert reply["request"]["subtype"] == "interrupt"
         else:
@@ -95,12 +118,31 @@ if mode in ["codex", "reject"]:
     assert start["params"]["sandbox"] == "read-only"
     send(id=start["id"], result={"thread": {"id": session}})
     for num in range(10):
-        turn = read("turn/start")
+        turn = read()
         params = turn["params"]
-        assert params["threadId"] == session and params["model"] == "example" and params["effort"] == "high"
-        prompt = params["input"][0]["text"]
         turn_id = str(num)
         ids = {"threadId": session, "turnId": turn_id}
+        if turn["method"] == "thread/compact/start":
+            assert params == {"threadId": session}
+            started = {"threadId": session, "turn": {"id": turn_id}}
+            # The empty answer can come before the turn starts or after.
+            if num % 2:
+                send(method="turn/started", params=started)
+            send(id=turn["id"], result={})
+            if not num % 2:
+                send(method="turn/started", params=started)
+            item = {"type": "contextCompaction", "id": "c"}
+            send(method="item/started", params=dict(ids, item=item))
+            if num == 2:
+                error = {"message": "no room for a summary"}
+                send(method="turn/completed", params={"threadId": session, "turn": {"id": turn_id, "status": "failed", "error": error}})
+                continue
+            send(method="item/completed", params=dict(ids, item=item))
+            send(method="turn/completed", params={"threadId": session, "turn": {"id": turn_id, "status": "completed"}})
+            continue
+        assert turn["method"] == "turn/start"
+        assert params["threadId"] == session and params["model"] == "example" and params["effort"] == "high"
+        prompt = params["input"][0]["text"]
         send(method="item/agentMessage/delta", params=dict(ids, threadId="other", itemId="a", delta="wrong"))
         send(method="turn/started", params={"threadId": session, "turn": {"id": turn_id}})
         send(id=turn["id"], result={"turn": {"id": turn_id}})

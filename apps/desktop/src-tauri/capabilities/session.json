@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "session-windows",
-  "description": "Detached session windows: the main window permissions except human approval of computer control",
+  "description": "Windows beside the main one (detached sessions): the main window permissions except human approval of computer control",
   "webviews": [
     "session-*"
   ],
@@ -186,6 +186,8 @@
     "allow-chat-start",
     "allow-chat-send",
     "allow-chat-pick-attachments",
+    "allow-chat-keep-image",
+    "allow-pasted-paths",
     "allow-chat-interrupt",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",
@@ -255,6 +257,7 @@
     "allow-automations-memory",
     "allow-automations-save-memory",
     "allow-automations-webhook",
+    "allow-automations-workspace",
     "allow-docker-snapshot",
     "allow-docker-start-container",
     "allow-docker-stop-container",
@@ -344,6 +347,7 @@
     "allow-native-browser-state",
     "allow-native-browser-open-tab",
     "allow-native-browser-activate-tab",
+    "allow-native-browser-follow-tab",
     "allow-native-browser-close-tab",
     "allow-native-browser-select-session",
     "allow-native-browser-navigate",
