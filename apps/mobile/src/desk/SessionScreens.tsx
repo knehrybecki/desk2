@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { PhoneAsk, PhoneBot, PhoneTurn } from '@desk2/protocol';
 import { FONTS } from '../theme';
@@ -167,6 +167,12 @@ function QuestionCard({ w, who, questions, busy, onAnswer }: { w: Words; who: st
 
 /** What is approved must be what is shown: the whole request, or no "Allow". */
 export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: string; ask: Ask; busy: boolean; onAnswer: OnAnswer }) {
+  // The card may have just taken the place of another one, under a finger already on its way.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 700);
+    return () => clearTimeout(timer);
+  }, []);
   if (ask.questions?.length) return <QuestionCard w={w} who={ask.who ?? agentName(agent, w)} questions={ask.questions} busy={busy} onAnswer={onAnswer} />;
   return (
     <View style={s.ask}>
@@ -181,7 +187,7 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
       </View>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <Button kind="soft" label={w.reject} disabled={busy} onPress={() => onAnswer(false)} style={{ flex: 1 }} />
-        <Button kind="main" label={w.allow} disabled={busy || !!ask.block} onPress={() => onAnswer(true)} style={{ flex: 1 }} />
+        <Button kind="main" label={w.allow} disabled={busy || !ready || !!ask.block} onPress={() => onAnswer(true)} style={{ flex: 1 }} />
       </View>
     </View>
   );

@@ -55,9 +55,22 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
     return () => window.clearInterval(id);
   }, [pending.length]);
 
-  if (locked || pending.length === 0) return null;
+  // The one being read stays, whatever comes; another one in its place takes no click for a moment,
+  // so that a click meant for the first cannot answer the second.
+  const [shownId, setShownId] = useState<string | null>(null);
+  const [readyId, setReadyId] = useState<string | null>(null);
+  const current = pending.find((p) => p.id === shownId) ?? pending[0];
+  const currentId = locked ? null : current?.id ?? null;
+  useEffect(() => {
+    setShownId(currentId);
+    if (!currentId) return;
+    const id = window.setTimeout(() => setReadyId(currentId), 700);
+    return () => window.clearTimeout(id);
+  }, [currentId]);
 
-  const current = pending[0];
+  if (locked || !current) return null;
+
+  const waits = busyId === current.id || readyId !== current.id;
   const remaining = Math.max(0, current.expiresAt - nowSec);
   const answer = (allow: boolean) => {
     setBusyId(current.id);
@@ -115,7 +128,7 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
         <button
           type="button"
           className="btn-ghost btn-sm"
-          disabled={busyId === current.id}
+          disabled={waits}
           onClick={() => answer(false)}
         >
           {t("mcp.deny")}
@@ -123,7 +136,7 @@ export function McpApprovalBanner({ locked, stacked = false }: { locked: boolean
         <button
           type="button"
           className="btn-primary btn-sm"
-          disabled={busyId === current.id}
+          disabled={waits}
           onClick={() => answer(true)}
         >
           {t("mcp.approve")}

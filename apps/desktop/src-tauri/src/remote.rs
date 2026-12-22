@@ -226,6 +226,26 @@ fn tail_fitting_json_head(text: &str, max: usize) -> String {
     format!("{}...", &text[..end])
 }
 
+/// All of them in one frame: the oldest whole, and once half of the frame is used the rest cut
+/// short, so that the phone still lists them but allows them only on the computer.
+fn fit_requests(mut requests: Vec<PermissionRequest>) -> Vec<PermissionRequest> {
+    let mut used = 0;
+    for r in &mut requests {
+        let size = serde_json::to_string(r).map_or(0, |s| s.len());
+        if used + size <= MAX_FRAME / 2 {
+            used += size;
+            continue;
+        }
+        for text in [&mut r.input, &mut r.message].into_iter().flatten() {
+            if let Some((end, _)) = text.char_indices().nth(600) {
+                text.truncate(end);
+                r.input_truncated = true;
+            }
+        }
+    }
+    requests
+}
+
 fn truncate_lines_response(slug: String, text: &str, max_frame: usize) -> Response {
     let empty = Response::Lines {
         slug: slug.clone(),
@@ -1525,7 +1545,7 @@ impl Core {
                     return error("forbidden", "terminal access is disabled for this device");
                 }
                 Response::Permissions {
-                    requests: self.bridge.permissions(),
+                    requests: fit_requests(self.bridge.permissions()),
                 }
             }
             Request::CallStart { project, incoming_id } => {
@@ -3085,6 +3105,19 @@ mod tests {
         let link = dir.path().join("link-key");
         std::os::unix::fs::symlink(&created, &link).unwrap();
         assert!(load_or_create_key(&link).is_err());
+    }
+
+    #[test]
+    fn many_long_approvals_still_reach_the_phone_and_the_cut_ones_say_so() {
+        let one = |i: usize| PermissionRequest {
+            id: format!("mcp-{i}"), slug: "s".into(), message: None, tool: Some("desk.x".into()), input: Some("\u{1}".repeat(40_000)),
+            input_truncated: false, ts: i as u64, agent: None, expires_at: None,
+        };
+        let sent = fit_requests((0..40).map(one).collect());
+        assert_eq!(sent.len(), 40);
+        assert_eq!(sent.iter().map(|r| r.input_truncated).collect::<Vec<_>>(), (0..40).map(|i| i >= 2).collect::<Vec<_>>());
+        assert_eq!(sent[0].input.as_ref().unwrap().len(), 40_000);
+        assert!(serialize_frame(&Response::Permissions { requests: sent }, MAX_FRAME, None).is_ok());
     }
 
     #[test]

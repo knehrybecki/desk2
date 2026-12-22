@@ -67,6 +67,7 @@ const MAX_SUMMARY_CHARS: usize = 400;
 const MAX_TASK_CHARS: usize = 8000;
 /// A phone may approve only what it shows whole, so a long task for a session has to fit.
 const MAX_DETAIL_CHARS: usize = 40_000;
+const MAX_PENDING_PER_SESSION: usize = 8;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 const HTTP_IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -2155,6 +2156,10 @@ impl McpEngine {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             // Internal callers have the same revocable registration as tiles.
             check_session_registration(&g, session)?;
+            // Each one holds a thread, and a flood would hide the others from the owner.
+            if g.pending.values().filter(|p| p.info.session_slug == session.slug).count() >= MAX_PENDING_PER_SESSION {
+                return Err(format!("{MAX_PENDING_PER_SESSION} approvals of this session already wait for the owner; desk.{tool} was not executed."));
+            }
             g.pending.insert(id.clone(), PendingEntry { info, tx, left: CALLER_LEFT.with_borrow(Clone::clone) });
             sorted_pending(&g.pending)
         };
@@ -3112,11 +3117,11 @@ impl McpEngine {
                     ));
                 }
                 let details = format!(
-                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}{}\ntranscript: {} characters, written to the project",
+                    "Hand conversation to a new session\nproject: {project_path}\nagent: {agent}\nsummary: {}\nlast messages: {}{}\ntranscript, written to the project: {}",
                     redact_text(&summary, Some(&session.token)),
                     last_messages.len(),
                     last_messages.iter().map(|m| format!("\n- {}", redact_text(m, Some(&session.token)))).collect::<String>(),
-                    transcript.chars().count(),
+                    if transcript.is_empty() { "none".into() } else { redact_text(&transcript, Some(&session.token)) },
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → handoff_conversation", session.agent, session.slug),
@@ -5635,6 +5640,16 @@ mod tests {
         assert_eq!(engine.answer_approval(&id, true, "phone").unwrap_err(), NO_SUCH_APPROVAL);
         wait_until("logged", || engine.action_log(1).first().is_some_and(|e| e.decision == ActionDecision::Timeout));
         assert_eq!(engine.plan_items(Some(&proj)).len(), 1);
+
+        // A flood from one session stops at the limit, without a wait.
+        for i in 0..MAX_PENDING_PER_SESSION {
+            insert_consent(&engine, &chat.slug, &format!("mcp-flood-{i}"));
+        }
+        assert!(engine.call_tool_blocking(&chat, "add_plan_item", &ask("One more")).unwrap_err().contains("already wait"));
+
+        // What goes into the project is shown, not only counted.
+        let handoff = json!({ "projectPath": proj, "summary": "S", "transcript": "rm -rf in the transcript" });
+        assert!(engine.prepare_write_tool(&chat, "handoff_conversation", &handoff).unwrap().details.contains("rm -rf in the transcript"));
 
         // A long task is shown whole, so the phone may allow it.
         let (summary, cut) = clip_chars(&long, MAX_DETAIL_CHARS);
