@@ -848,7 +848,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
               cwd: meta.cwd,
               account: meta.account,
               agent: meta.tileAgent,
-              selected: meta.selectedModel,
+              // Nobody picked a model yet: the default one is in use, with its level.
+              selected: meta.selectedModel ?? (meta.autoModel ? undefined : {
+                agent: model.agent, id: model.id, name: model.name, efforts: [], effort: acp ? null : effortArg(model.agent, meta.effort),
+              }),
               autoActive: !!meta.autoModel,
               managerActive: !!meta.managerMode,
               fastActive: !!meta.fastMode,

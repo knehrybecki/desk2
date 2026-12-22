@@ -208,7 +208,8 @@ export function ModelPicker({
   persistentActive?: boolean;
   onPick: (m: SelectedModel | null) => void;
   onAccountChange?: (accountId: string) => void;
-  onEffortChange?: (effort: string, model: DiscoveredModel) => void;
+  /** `model` is the one in use, resolved for this level; none when the list does not have it: then only the level changes. */
+  onEffortChange?: (effort: string, model?: DiscoveredModel) => void;
   onToggleFast?: () => void;
   onToggleUltracode?: () => void;
   onToggleManager?: () => void;
@@ -375,7 +376,12 @@ export function ModelPicker({
     ?? rows.find((r) => matchesSelectedModel(r, selected))
     ?? rows[focus]
     ?? rows[0];
-  const efforts = active?.efforts ?? [];
+  // The slider changes only the level of the model in use. The pointer passes over other rows on its way to it,
+  // and a model missing from the list must not turn into the first one there.
+  const current = rows.find((r) => matchesSelectedModel(r, selected));
+  const efforts = !onEffortChange
+    ? active?.efforts ?? []
+    : current?.efforts ?? (selected?.efforts.length ? selected.efforts : DEFAULT_EFFORTS[selected?.agent ?? agent ?? "claude"] ?? []);
   const activeEffortIdx = efforts.length ? effortIndex(efforts, effort) : 0;
   const activeEffort = efforts[activeEffortIdx] ?? effort;
   const tier = effortTier(activeEffort, efforts);
@@ -383,7 +389,7 @@ export function ModelPicker({
 
   const commitEffort = (level: string) => {
     setEffort(level);
-    if (active) onEffortChange?.(level, resolveVariantModel(active, level));
+    onEffortChange?.(level, current && resolveVariantModel(current, level));
   };
 
   const pickModel = (m: GroupedModel) => {

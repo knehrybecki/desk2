@@ -245,4 +245,42 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
       root.unmount();
     });
   });
+
+  it("the effort slider never changes the model: not to a row the pointer passed over, nor to the first row", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const row = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".model-row")].find((b) => b.textContent?.includes(name))!;
+    const slide = async (id: string) => {
+      const onEffortChange = vi.fn();
+      const root = createRoot(host);
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={qc}>
+            <ModelPicker
+              cwd="/project"
+              agent="claude"
+              selected={{ agent: "claude", id, name: "Opus 5.6", efforts: [], effort: "high" }}
+              onPick={vi.fn()}
+              onEffortChange={onEffortChange}
+              onClose={vi.fn()}
+            />
+          </QueryClientProvider>,
+        );
+      });
+      await vi.waitFor(() => expect(row("Sonnet 5.6")).toBeDefined());
+      await act(async () => {
+        row("Sonnet 5.6").dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      });
+      const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider, "0");
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => root.unmount());
+      return onEffortChange.mock.calls;
+    };
+
+    expect(await slide("opus")).toEqual([["low", expect.objectContaining({ agent: "claude", id: "opus" })]]);
+    // A full model id that the list does not show.
+    expect(await slide("claude-opus-5-6")).toEqual([["low", undefined]]);
+  });
 });
