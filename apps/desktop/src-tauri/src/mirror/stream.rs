@@ -52,7 +52,7 @@ impl Stream {
         }
     }
 
-    fn end(&mut self, interrupted: bool, out: &mut Vec<ChatEvent>) {
+    pub fn end(&mut self, interrupted: bool, out: &mut Vec<ChatEvent>) {
         if self.running {
             self.running = false;
             self.queue.clear();
@@ -61,7 +61,8 @@ impl Stream {
     }
 
     fn prompt(&mut self, s: String, echo: &mut dyn FnMut(&str) -> bool, out: &mut Vec<ChatEvent>) {
-        if s.trim().is_empty() { return; }
+        let s = crate::conversations::without_note(&s).to_string();
+        if s.is_empty() { return; }
         self.end(false, out);
         if !echo(&s) { out.push(UserMessage { text: s }); }
         self.start(out);

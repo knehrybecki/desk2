@@ -262,6 +262,8 @@ const COMMANDS: &[&str] = &[
     "dropped_paths",
     "pasted_paths",
     "recent_conversations",
+    "session_history",
+    "session_transcript",
     "quit_desk",
     "automations_list",
     "automations_create",

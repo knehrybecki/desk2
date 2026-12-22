@@ -241,8 +241,14 @@ pub fn temp_chat_create(id: String) -> Result<crate::temp_chat::CreatedTempChat,
 }
 
 #[tauri::command]
-pub fn temp_chat_keep(id: String) -> Result<(), String> {
-    crate::temp_chat::keep(&crate::env::support_dir(), &id)
+pub fn temp_chat_keep(chats: tauri::State<crate::chat::Chats>, id: String) -> Result<(), String> {
+    let support = crate::env::support_dir();
+    crate::temp_chat::keep(&support, &id)?;
+    // From now on it is a conversation like any other, also when nothing more is said in it.
+    if let Some(session) = chats.session_id(&id) {
+        crate::conversations::history::remember(&support, &session, &id).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

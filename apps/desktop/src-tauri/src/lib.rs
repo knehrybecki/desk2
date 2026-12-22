@@ -806,6 +806,36 @@ fn recent_conversations(path: String, saved: Vec<String>) -> Vec<conversations::
     conversations::recent(&env::home().join(".claude/projects"), Path::new(&path), 40, &saved)
 }
 
+/// `/resume`: every conversation with Claude Code or Codex on this computer. `count` adds
+/// the numbers of messages, which takes a few seconds the first time.
+#[tauri::command(async)]
+fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::Session> {
+    let support = env::support_dir();
+    let loose = support.join("rozmowa");
+    let loose = loose.canonicalize().unwrap_or(loose);
+    let mut found = conversations::history::list(
+        &accounts::list(&support, &env::home()), &conversations::history::own(&support), &loose, count,
+    );
+    // A temporary chat leaves no trace.
+    let temporary = temp_chat::list(&support);
+    found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
+    for info in app.terminals() {
+        if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
+            && let Some(session) = found.iter_mut().find(|s| s.id == id)
+        {
+            session.tile = Some(info.slug);
+        }
+    }
+    found
+}
+
+/// The end of one conversation from the history, to show it before its agent runs again.
+#[tauri::command(async)]
+fn session_transcript(lock: State<lock::Lock>, agent: String, account: String, id: String) -> Result<Vec<mirror::Past>, String> {
+    unlocked(&lock)?;
+    conversations::history::read(&accounts::list(&env::support_dir(), &env::home()), &agent, &account, &id)
+}
+
 /// Shared implementation for launching or matching a session (Tauri command + MCP).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_session_inner(
@@ -3476,6 +3506,7 @@ pub fn run() {
             dropped_paths,
             pasted_paths,
             recent_conversations,
+            session_history, session_transcript,
             quit_desk,
             automations_list,
             automations_create,

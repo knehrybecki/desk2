@@ -285,7 +285,7 @@ impl Replay {
             return;
         }
         let text = content_text(content);
-        let trimmed = text.trim();
+        let trimmed = crate::conversations::without_note(&text);
         if trimmed.starts_with("[Request interrupted by user") {
             if self.running {
                 self.end_turn(true, out);
@@ -479,6 +479,49 @@ pub fn replay_history(replay: &mut Replay, text: &str) -> Vec<ChatEvent> {
         if model.is_some() || effort.is_some() { out.insert(0, ChatEvent::Configuration { model, effort }); }
     }
     out
+}
+
+/// One event of a conversation read back from its transcript, and when it happened (Unix ms).
+#[derive(Clone, Debug, Serialize)]
+pub struct Past {
+    pub at: i64,
+    #[serde(flatten)]
+    pub event: ChatEvent,
+}
+
+/// The end of a transcript as the events the chat shows, for a conversation nobody has open. `cut`: `text` begins
+/// somewhere inside it, so what comes before the owner's first message is an answer without its beginning.
+pub fn past(agent: &str, id: &str, text: &str, cut: bool) -> Vec<Past> {
+    let (mut events, mut times, mut at) = (Vec::new(), Vec::new(), 0);
+    let mut no_echo = |_: &str| false;
+    let mut claude = Replay::new(Some(id.into()));
+    let mut other = stream::Stream::new(id.into());
+    for line in text.lines() {
+        if agent == "claude" { claude.line(line, &mut no_echo, &mut events) } else { other.line(agent, line, &mut no_echo, &mut events) }
+        if events.len() > times.len() {
+            at = line_time(line).unwrap_or(at);
+            times.resize(events.len(), at);
+        }
+    }
+    // The agent was stopped in the middle of an answer, or its app was closed.
+    if claude.running { claude.end_turn(true, &mut events); }
+    other.end(true, &mut events);
+    times.resize(events.len(), at);
+    let prompts: Vec<usize> = events.iter().enumerate()
+        .filter(|(_, event)| matches!(event, ChatEvent::UserMessage { .. })).map(|(i, _)| i).collect();
+    let from = match prompts.len().saturating_sub(HISTORY_PROMPTS) {
+        0 if !cut => 0,
+        skipped => prompts.get(skipped).copied().unwrap_or_default(),
+    };
+    times.into_iter().zip(events).skip(from).map(|(at, event)| Past { at, event }).collect()
+}
+
+/// The time of a transcript line, from its own `timestamp` and not one inside a tool's answer.
+fn line_time(line: &str) -> Option<i64> {
+    #[derive(serde::Deserialize)]
+    struct Stamped { timestamp: Option<String> }
+    let at = serde_json::from_str::<Stamped>(line).ok()?.timestamp?;
+    Some(chrono::DateTime::parse_from_rfc3339(&at).ok()?.timestamp_millis())
 }
 
 struct Echo {

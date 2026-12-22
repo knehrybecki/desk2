@@ -54,6 +54,7 @@ cpal = { version = "0.17.3", optional = true }
 hound = { version = "3.5", optional = true }
 sha2 = "0.10"
 shell-words = "1.1"
+memchr = "2"
 flate2 = "1.1"
 tar = { version = "0.4", default-features = false }
 ureq = { version = "2.12", default-features = false, features = ["tls"] }

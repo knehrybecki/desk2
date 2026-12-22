@@ -1512,12 +1512,14 @@ pub(crate) fn unlocked(lock: &crate::lock::Lock) -> Result<(), String> {
     Ok(())
 }
 
+/// `support`: the folder where the chat's session is kept for the session history.
 fn open_chat<R: tauri::Runtime>(
     handle: &AppHandle<R>,
     chat_id: String,
     config: Config,
     resume: Option<String>,
     desk_mcp: Option<DeskMcpLaunch>,
+    support: Option<PathBuf>,
 ) -> Result<(), String> {
     let app = handle.clone();
     // An Error event of a turn comes before its TurnEnd: persistent mode counts it as a failed round.
@@ -1525,6 +1527,11 @@ fn open_chat<R: tauri::Runtime>(
     handle
         .state::<Chats>()
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if let (ChatEvent::TurnEnd { session_id: Some(id), .. }, Some(support)) = (&event, &support)
+                && !crate::temp_chat::is_temp(support, &chat_id)
+            {
+                let _ = crate::conversations::history::remember(support, id, &chat_id);
+            }
             let ended = match &event {
                 ChatEvent::Error { .. } => {
                     failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1667,7 +1674,9 @@ pub fn chat_start(
     }
     // Files as they were before the chat started: the file panel shows what this chat changed.
     let file_base = crate::file_panel::Baseline::capture(&config.cwd);
-    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp);
+    // A quick question in the overlay is not a conversation to come back to.
+    let support = (!chat_id.starts_with("freefall-")).then(crate::env::support_dir);
+    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp, support);
     opened.map(|_| file_base)
 }
 
@@ -2215,7 +2224,10 @@ mod tests {
         let mut cfg = config(Agent::Claude, Permission::Read);
         let dir = tempfile::tempdir().unwrap();
         cfg.program = dir.path().join("missing");
-        open_chat(app.handle(), "chat1".into(), cfg, None, None).unwrap();
+        // A chat that never got as far as a session leaves nothing in the history.
+        let support = dir.path().join("support");
+        fs::create_dir(&support).unwrap();
+        open_chat(app.handle(), "chat1".into(), cfg, None, None, Some(support.clone())).unwrap();
         assert!(
             send_message(
                 app.handle(),
@@ -2235,6 +2247,23 @@ mod tests {
         }
         assert!(rx.try_recv().is_err());
         app.state::<Chats>().close("chat1");
+        assert!(crate::conversations::history::own(&support).is_empty());
+    }
+
+    #[test]
+    fn a_finished_turn_puts_the_session_in_the_history_unless_the_chat_is_temporary() {
+        const SESSION: &str = "0f096eef-0a11-4750-93d4-7f09562dc824";
+        let app = tauri::test::mock_builder().manage(Chats::default()).build(crate::context()).unwrap();
+        let support = tempfile::tempdir().unwrap();
+        crate::temp_chat::create(support.path(), "secret").unwrap();
+        let chats = app.state::<Chats>();
+        for id in ["secret", "talk"] {
+            open_chat(app.handle(), id.into(), config(Agent::Claude, Permission::Ask), Some(SESSION.into()), None, Some(support.path().into())).unwrap();
+            chats.start_fake_turn(id, 1).unwrap();
+            assert!(crate::conversations::history::own(support.path()).is_empty());
+            chats.finish_fake_turn(id, false);
+        }
+        assert_eq!(crate::conversations::history::own(support.path()), HashMap::from([(SESSION.into(), "talk".into())]));
     }
 
     /// The test binary doubles as the agent, so even the pipe and process

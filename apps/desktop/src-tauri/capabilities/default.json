@@ -248,6 +248,8 @@
     "allow-clone-project",
     "allow-dropped-paths",
     "allow-recent-conversations",
+    "allow-session-history",
+    "allow-session-transcript",
     "allow-automations-list",
     "allow-automations-create",
     "allow-automations-update",

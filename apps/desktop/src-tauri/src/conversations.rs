@@ -11,8 +11,29 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+pub mod history;
 mod storage;
 use storage::Directory;
+
+/// What Desk adds to a message for the agent (project memory, a mode) stands between these, before the person's own words.
+pub(crate) const NOTE_START: &str = "<desk-note>";
+pub(crate) const NOTE_END: &str = "</desk-note>";
+
+/// A message without what Desk added to it.
+pub(crate) fn without_note(text: &str) -> &str {
+    let text = text.trim();
+    match text.strip_prefix(NOTE_START).and_then(|rest| rest.split_once(NOTE_END)) {
+        Some((_, own)) => own.trim_start(),
+        None => text,
+    }
+}
+
+/// What the person typed. None for commands, their output and reminders, which come as <tags>.
+fn typed(text: &str) -> Option<&str> {
+    let text = without_note(text);
+    let skip = text.is_empty() || text.starts_with('<') || text.starts_with("[Request interrupted by user");
+    (!skip).then_some(text)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -235,14 +256,13 @@ fn first_prompt(file: &mut File, cwd: &Path) -> Option<(String, Option<String>)>
         {
             return None;
         }
-        // Slash commands, their output and reminders come as <tags>.
-        let Some(said) = message_text(&entry).filter(|s| !s.trim_start().starts_with('<')) else {
+        let Some(one_line) = message_text(&entry)
+            .as_deref()
+            .and_then(typed)
+            .map(|said| said.split_whitespace().collect::<Vec<_>>().join(" "))
+        else {
             continue;
         };
-        let one_line = said.split_whitespace().collect::<Vec<_>>().join(" ");
-        if one_line.is_empty() {
-            continue;
-        }
         let prompt = one_line.chars().take(PROMPT_CHARS).collect();
         return Some((prompt, text("gitBranch").map(str::to_string)));
     }
