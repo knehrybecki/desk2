@@ -29,7 +29,7 @@ describe("file panel UI and persistence", () => {
   it("is mounted next to sessions and standalone chats, with no writes to project files", () => {
     for(const file of ["sessions.tsx","rozmowa.tsx"]) expect(readFileSync(new URL("../../routes/"+file,import.meta.url),"utf8")).toContain("<FilePanelLayout");
     const src = readFileSync(new URL("./FilePanel.tsx",import.meta.url),"utf8");
-    expect(src).toContain('refetchInterval: open ? 2000 : false');
+    expect(src).toContain('refetchInterval: open && drawerMode === "files" ? 2500 : false');
     expect(src).toContain('window.removeEventListener("keydown"');
     expect(src).toContain('desk.locked');
     const api = readFileSync(new URL("./backend.ts",import.meta.url),"utf8");

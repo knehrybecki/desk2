@@ -343,6 +343,46 @@ pub(crate) fn extract_latest_claude_reply(screen: &str) -> Option<String> {
     latest
 }
 
+/// Text waiting in Claude Code's composer box. Messages already sent keep the same `❯` marker above it,
+/// so only the last prompt line and its frame count.
+fn claude_composer_text(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let prompt = lines.iter().rposition(|l| l.trim_start().starts_with('❯'))?;
+    let top = (0..prompt).rev().find(|&r| is_claude_rule_line(lines[r])).unwrap_or(prompt);
+    let bottom = (prompt + 1..lines.len())
+        .find(|&r| is_claude_rule_line(lines[r]))
+        .map_or(lines.len(), |r| r + 1);
+    super::native_dictate::extract_prompt_text(
+        super::native_dictate::NativeDictateProvider::Claude,
+        &lines[top..bottom].join("\n"),
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SubmitStep {
+    Wait,
+    Send,
+    Listen,
+}
+
+/// After the speaker pauses, Desk stops holding Space and Claude Code finishes the transcript.
+/// Its own `autoSubmit` skips transcripts under three words, so Desk sends them itself.
+fn claude_submit_step(since_release: Duration, transcribing: bool, has_text: bool) -> SubmitStep {
+    // Claude Code ends the recording 200 ms after the last Space.
+    const RELEASED: Duration = Duration::from_millis(450);
+    const EMPTY: Duration = Duration::from_millis(2500);
+    const GIVE_UP: Duration = Duration::from_secs(8);
+    if since_release < RELEASED || (transcribing && since_release < GIVE_UP) {
+        SubmitStep::Wait
+    } else if has_text {
+        SubmitStep::Send
+    } else if since_release < EMPTY {
+        SubmitStep::Wait
+    } else {
+        SubmitStep::Listen
+    }
+}
+
 fn agy_mcp_config_lock() -> &'static Mutex<()> {
     static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
@@ -543,7 +583,7 @@ fn run_pty_voice(
                 "--append-system-prompt",
                 "Jesteś w trybie głosowym Desk Live. Odpowiadaj bardzo krótko i naturalnie po polsku (1-2 zdania). Masz narzędzia MCP Desk — np. open_session bez parametrów od razu otwiera nową sesję w Desku.",
                 "--settings",
-                r#"{"language":"polish","voiceEnabled":true,"voice":{"enabled":true,"mode":"hold","autoSubmit":true},"prefersReducedMotion":true}"#,
+                r#"{"language":"polish","voiceEnabled":true,"voice":{"enabled":true,"mode":"hold","autoSubmit":false},"prefersReducedMotion":true}"#,
             ]);
         }
     }
@@ -580,6 +620,8 @@ fn run_pty_voice(
     let reader_listening = voice_listening.clone();
     let reader_claude_warming = claude_warming.clone();
     let reader_claude_busy = claude_busy.clone();
+    let claude_transcribing = Arc::new(AtomicBool::new(false));
+    let reader_claude_transcribing = claude_transcribing.clone();
     let reader_claude_trust = claude_trust_seen.clone();
     let reader_claude_prompt = claude_prompt_state.clone();
     let reader_claude_reply = claude_reply_state.clone();
@@ -806,16 +848,16 @@ fn run_pty_voice(
                                     st.1 = Some(std::time::Instant::now());
                                 }
                                 // Capture live spoken transcript emitted by Claude's native /voice.
-                                if let Some(spoken) = super::native_dictate::extract_prompt_text(
-                                    super::native_dictate::NativeDictateProvider::Claude,
-                                    &screen_text,
-                                ) {
-                                    if let Ok(mut st) = reader_claude_prompt.lock()
-                                        && st.0 != spoken
-                                    {
-                                        st.0 = spoken.clone();
-                                        st.1 = Some(std::time::Instant::now());
+                                reader_claude_transcribing.store(screen_lower.contains("transcribing"), Ordering::Release);
+                                let spoken = claude_composer_text(&screen_text);
+                                if let Ok(mut st) = reader_claude_prompt.lock() {
+                                    let text = spoken.clone().unwrap_or_default();
+                                    if st.0 != text {
+                                        st.1 = (!text.is_empty()).then(std::time::Instant::now);
+                                        st.0 = text;
                                     }
+                                }
+                                if let Some(spoken) = spoken {
                                     let caption = format!("Ty: {spoken}");
                                     if last_state != format!("listening:{caption}") {
                                         last_state = format!("listening:{caption}");
@@ -955,6 +997,8 @@ fn run_pty_voice(
     let mut claude_muted = false;
     let mut claude_submitting_until: Option<std::time::Instant> = None;
     let mut claude_turn_pending = false;
+    let mut claude_released_at: Option<std::time::Instant> = None;
+    let mut claude_sent_at: Option<std::time::Instant> = None;
     let mut claude_was_speaking = false;
     let mut claude_resume_mic_at: Option<std::time::Instant> = None;
     let mut claude_slash_fallback_sent = false;
@@ -1029,39 +1073,69 @@ fn run_pty_voice(
             }
             let waiting_submit = claude_submitting_until.is_some_and(|until| now < until);
             let waiting_echo = claude_resume_mic_at.is_some_and(|until| now < until);
-            if !claude_muted
+            let listening_again = |app: &AppHandle| {
+                emit_live(
+                    app,
+                    json!({
+                        "kind": "status",
+                        "engine": engine_name,
+                        "mode": "listening",
+                        "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                    }),
+                );
+            };
+            // The answer never came (or was not recognized on the screen): do not keep the status hanging.
+            if claude_turn_pending
+                && !claude_busy.load(Ordering::Acquire)
+                && claude_sent_at.is_some_and(|at| at.elapsed() >= Duration::from_secs(20))
+            {
+                claude_turn_pending = false;
+                claude_sent_at = None;
+                if !claude_muted {
+                    listening_again(&app);
+                }
+            }
+            if let Some(released_at) = claude_released_at {
+                let has_text = claude_prompt_state.lock().is_ok_and(|st| !st.0.is_empty());
+                match claude_submit_step(released_at.elapsed(), claude_transcribing.load(Ordering::Acquire), has_text) {
+                    SubmitStep::Wait => {}
+                    SubmitStep::Send => {
+                        claude_released_at = None;
+                        if let Ok(mut w) = writer.lock() {
+                            let _ = w.write_all(b"\r");
+                            let _ = w.flush();
+                        }
+                        claude_turn_pending = true;
+                        claude_sent_at = Some(now);
+                        claude_submitting_until = Some(now + Duration::from_millis(2200));
+                        emit_live(
+                            &app,
+                            json!({
+                                "kind": "status",
+                                "engine": engine_name,
+                                "mode": "thinking",
+                                "text": "Claude odpowiada…",
+                            }),
+                        );
+                    }
+                    SubmitStep::Listen => {
+                        claude_released_at = None;
+                        listening_again(&app);
+                    }
+                }
+            } else if !claude_muted
                 && !claude_busy.load(Ordering::Acquire)
                 && !waiting_submit
                 && !waiting_echo
                 && !tts_speaking
             {
-                let ready_to_commit = claude_prompt_state
-                    .lock()
-                    .ok()
-                    .and_then(|st| {
-                        st.1.filter(|changed_at| {
-                            st.0.chars().count() >= 3 && changed_at.elapsed() >= Duration::from_millis(1450)
-                        })
-                        .map(|_| st.0.clone())
-                    });
-                if ready_to_commit.is_some() {
-                    // Release hold-to-talk so Claude's `autoSubmit: true` sends the spoken prompt
-                    // directly inside Claude Code itself (zero Whisper, zero duplication).
-                    if let Ok(mut st) = claude_prompt_state.lock() {
-                        st.0.clear();
-                        st.1 = None;
-                    }
-                    claude_turn_pending = true;
-                    claude_submitting_until = Some(now + Duration::from_millis(2200));
-                    emit_live(
-                        &app,
-                        json!({
-                            "kind": "status",
-                            "engine": engine_name,
-                            "mode": "thinking",
-                            "text": "Claude przetwarza polecenie…",
-                        }),
-                    );
+                let paused = claude_prompt_state.lock().is_ok_and(|st| {
+                    st.0.chars().count() >= 2
+                        && st.1.is_some_and(|changed_at| changed_at.elapsed() >= Duration::from_millis(1450))
+                });
+                if paused {
+                    // No more Space from now on: Claude Code ends the recording, then Desk sends the text.
+                    claude_released_at = Some(now);
                 } else if !claude_slash_fallback_sent
                     && !voice_listening.load(Ordering::Acquire)
                     && !claude_warming.load(Ordering::Acquire)
@@ -2394,6 +2468,26 @@ mod tests {
     }
 
     #[test]
+    fn claude_sends_even_a_one_word_command_once_the_transcript_is_final() {
+        let rule = "────────────────────────────────────────";
+        let screen = format!("⏺ Gotowe.\n{rule}\n❯ Siema. \n{rule}\n  Transcribing…\n");
+        assert_eq!(claude_composer_text(&screen).as_deref(), Some("Siema."));
+        assert_eq!(claude_composer_text(&format!("{rule}\n❯ Try \"how do I log an error?\"\n{rule}\n")), None);
+
+        let ms = Duration::from_millis;
+        // Claude Code sends by itself only from three words up, so Desk presses Enter.
+        assert_eq!(claude_submit_step(ms(100), false, true), SubmitStep::Wait);
+        assert_eq!(claude_submit_step(ms(900), true, true), SubmitStep::Wait);
+        assert_eq!(claude_submit_step(ms(900), false, true), SubmitStep::Send);
+        // Nothing was recognized: listen again instead of "processing" forever.
+        assert_eq!(claude_submit_step(ms(900), false, false), SubmitStep::Wait);
+        assert_eq!(claude_submit_step(ms(2600), false, false), SubmitStep::Listen);
+        // A transcript that never settles does not block the conversation.
+        assert_eq!(claude_submit_step(ms(8100), true, true), SubmitStep::Send);
+        assert_eq!(claude_submit_step(ms(8100), true, false), SubmitStep::Listen);
+    }
+
+    #[test]
     fn claude_pty_reply_extractor_skips_mcp_tool_headers_and_composer_chrome() {
         let screen = concat!(
             "❯ Dodaj mi nową sesję\n",
@@ -2419,6 +2513,8 @@ mod tests {
             "❯ \n",
         );
         assert_eq!(extract_latest_claude_reply(tool_only), None);
+        // The sent message stays above the box: it is not text waiting to be sent.
+        assert_eq!(claude_composer_text(screen), None);
         assert_eq!(PtyVoiceKind::Claude.engine_id(), EngineId::Claude);
         assert_eq!(PtyVoiceKind::Claude.engine_str(), "claude");
     }

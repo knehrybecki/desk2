@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "webviews": [
-    "main",
-    "freefall"
+    "main"
   ],
   "permissions": [
     "core:default",
@@ -190,6 +189,8 @@
     "allow-chat-start",
     "allow-chat-send",
     "allow-chat-pick-attachments",
+    "allow-chat-keep-image",
+    "allow-pasted-paths",
     "allow-chat-interrupt",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",
@@ -349,6 +350,7 @@
     "allow-native-browser-state",
     "allow-native-browser-open-tab",
     "allow-native-browser-activate-tab",
+    "allow-native-browser-follow-tab",
     "allow-native-browser-close-tab",
     "allow-native-browser-select-session",
     "allow-native-browser-navigate",

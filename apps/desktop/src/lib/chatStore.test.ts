@@ -133,6 +133,28 @@ describe("ChatStore", () => {
     expect(s.get(id)!.chat.busy).toBe(true);
   });
 
+  it("takes the conversation over when the app still holds it after a page reload, in either language", async () => {
+    for (const refusal of ["Ta rozmowa jest już otwarta.", "This conversation is already open.", "chat already open"]) {
+      const { s, id, b, calls } = mk();
+      vi.mocked(b.start).mockRejectedValueOnce(new Error(refusal));
+      await s.send(id, "hej");
+      expect(calls, refusal).toEqual([`close ${id}`, "start c1 claude opus high yolo", "send c1 hej"]);
+      expect(s.get(id)!.chat.turns.some((turn) => JSON.stringify(turn).includes(refusal)), refusal).toBe(false);
+    }
+  });
+
+  it("gives the agent a note together with the next message only, and does not show it", async () => {
+    const { s, id, b } = mk();
+    s.note(id, "Rutyna zmieniona na co minutę.");
+    await s.send(id, "zmień rutynę");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("Rutyna zmieniona na co minutę.\n\nzmień rutynę");
+    expect(JSON.stringify(s.get(id)!.chat.turns)).not.toContain("Rutyna zmieniona");
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "sess-1", interrupted: false }));
+    s.flush();
+    await s.send(id, "dzięki");
+    expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
+  });
+
   it("applies a burst of events in one notification (coalesced per frame)", async () => {
     const { s, id } = mk();
     await s.send(id, "x");

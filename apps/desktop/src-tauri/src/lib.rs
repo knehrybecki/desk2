@@ -46,6 +46,7 @@ mod mac_keys;
 pub mod mcp;
 pub mod model_benchmarks;
 pub mod native;
+mod browser_tool;
 pub mod native_browser;
 pub mod new_project;
 pub mod onboarding;
@@ -447,7 +448,7 @@ impl remote::Bridge for AppBridge {
         self.app.state::<Chats>().open(
             call_id.clone(),
             Config {
-                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read)?,
+                computer: self.app.state::<mcp::AppMcp>().0.register_computer_session("claude", &cwd.to_string_lossy(), permission == Permission::Read, None)?,
                 agent: Agent::Claude,
                 program,
                 cwd: cwd.clone(),
@@ -1879,6 +1880,12 @@ async fn update_install(
 #[tauri::command]
 fn dropped_paths() -> Vec<String> {
     drag::paths()
+}
+
+#[tauri::command]
+fn pasted_paths(lock: State<lock::Lock>) -> Result<Vec<String>, String> {
+    chat::unlocked(&lock)?;
+    Ok(drag::copied())
 }
 
 #[tauri::command]
@@ -3329,6 +3336,7 @@ pub fn run() {
             native_browser::native_browser_state,
             native_browser::native_browser_open_tab,
             native_browser::native_browser_activate_tab,
+            native_browser::native_browser_follow_tab,
             native_browser::native_browser_close_tab,
             native_browser::native_browser_select_session,
             native_browser::native_browser_navigate,
@@ -3383,6 +3391,7 @@ pub fn run() {
             chat::chat_start,
             chat::chat_send,
             chat::chat_pick_attachments,
+            chat::chat_keep_image,
             chat::chat_interrupt,
             chat::chat_answer_permission,
             chat::chat_answer_question,
@@ -3442,6 +3451,7 @@ pub fn run() {
             github_repos,
             clone_project,
             dropped_paths,
+            pasted_paths,
             recent_conversations,
             quit_desk,
             automations_list,
@@ -3917,6 +3927,13 @@ mod acl_tests {
                 "freefall must be allowed to call {cmd}: {ff_res:?}"
             );
         }
+        // Freefall works on the screen, but only the main window says yes to an agent that wants the computer.
+        let allowed = |label: &str, cmd: &str| !call(label, LOCAL, cmd).is_err_and(|e| e.contains("not allowed"));
+        for cmd in ["screen_open_app", "screen_ground_target", "screen_dictate_insert", "voice_start", "chat_start"] {
+            assert!(allowed("freefall", cmd), "{cmd}");
+        }
+        assert!(allowed("main", "computer_answer"));
+        assert!(!allowed("freefall", "computer_answer"));
         // Granted by webview, not window: the panel shares the main window.
         assert!(call_panel(LOCAL, "is_locked").is_err());
         for url in UNTRUSTED {
@@ -4025,6 +4042,7 @@ mod acl_tests {
             "native_browser_state",
             "native_browser_open_tab",
             "native_browser_activate_tab",
+            "native_browser_follow_tab",
             "native_browser_close_tab",
             "native_browser_select_session",
             "native_browser_navigate",
@@ -4037,6 +4055,8 @@ mod acl_tests {
             "chat_start",
             "chat_send",
             "chat_pick_attachments",
+            "chat_keep_image",
+            "pasted_paths",
             "chat_interrupt",
             "chat_answer_permission",
             "chat_answer_question",

@@ -202,6 +202,7 @@ const COMMANDS: &[&str] = &[
     "chat_start",
     "chat_send",
     "chat_pick_attachments",
+    "chat_keep_image",
     "chat_interrupt",
     "chat_answer_permission",
     "chat_answer_question",
@@ -257,6 +258,7 @@ const COMMANDS: &[&str] = &[
     "github_repos",
     "clone_project",
     "dropped_paths",
+    "pasted_paths",
     "recent_conversations",
     "quit_desk",
     "automations_list",
@@ -341,6 +343,7 @@ const COMMANDS: &[&str] = &[
     "native_browser_state",
     "native_browser_open_tab",
     "native_browser_activate_tab",
+    "native_browser_follow_tab",
     "native_browser_close_tab",
     "native_browser_select_session",
     "native_browser_navigate",
@@ -395,6 +398,7 @@ fn main() {
     println!("cargo:rustc-env=DESK_UPDATER_SIGNING_MISSING={signing_missing}");
     println!("cargo:rerun-if-changed=capabilities/default.json");
     println!("cargo:rerun-if-changed=capabilities/session.json");
+    println!("cargo:rerun-if-changed=capabilities/freefall.json");
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

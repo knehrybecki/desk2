@@ -90,6 +90,7 @@ pub const CHAT_TOOLS: &[&str] = &[
     "persistent_wait",
     "persistent_team",
     "local_worker",
+    crate::browser_tool::NAME,
 ];
 pub const WRITE_TOOLS: &[&str] = &[
     "computer_control",
@@ -1193,11 +1194,25 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         }
     ]);
     let list = tools.as_array_mut().unwrap();
-    if !include_chat {
+    if include_chat {
+        list.push(crate::browser_tool::tool_definition());
+    } else {
         list.retain(|tool| !CHAT_TOOLS.contains(&tool["name"].as_str().unwrap_or_default()));
     }
     list.push(crate::computer::tool_definition());
     tools
+}
+
+/// What a session may call. A headless run gets the computer, and a bot's run also its browser.
+fn session_tools(session: &ActiveSession) -> Value {
+    if !session.computer_only {
+        return tool_definitions(session.chat.is_some());
+    }
+    let mut tools = vec![crate::computer::tool_definition()];
+    if session.chat.is_some() {
+        tools.push(crate::browser_tool::tool_definition());
+    }
+    Value::Array(tools)
 }
 
 // ── Engine implementation ───────────────────────────────────────────────────
@@ -1903,6 +1918,17 @@ impl McpEngine {
         ok: bool,
         result: &str,
     ) {
+        let hidden;
+        let args = if tool == crate::browser_tool::NAME {
+            // An agent looks at a page dozens of times: the log is for what it does.
+            if decision == ActionDecision::Automatic && crate::browser_tool::only_looks(args) {
+                return;
+            }
+            hidden = crate::browser_tool::loggable(args);
+            &hidden
+        } else {
+            args
+        };
         let id = format!(
             "mcp-log-{:x}-{}",
             now_ms(),
@@ -2098,10 +2124,12 @@ impl McpEngine {
             );
             return Err(reason);
         }
+        if session.computer_only && !session_tools(session).as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == tool)) {
+            return Err("This session only provides computer control".into());
+        }
         if CHAT_TOOLS.contains(&tool) {
             return self.call_chat_tool(session, tool, args);
         }
-        if session.computer_only && tool != "computer_control" { return Err("This session only provides computer control".into()); }
 
         if tool == "computer_control" {
             self.reserve_write_slot(&session.agent).map_err(|_| "Daily MCP action limit reached")?;
@@ -2261,6 +2289,7 @@ impl McpEngine {
     }
 
     fn call_chat_tool(&self, session: &ActiveSession, tool: &str, args: &Value) -> Result<Value, String> {
+        let browser = tool == crate::browser_tool::NAME;
         let refuse = |decision, who, reason: &str| {
             self.log_action(session, tool, args, decision, who, false, reason);
             Err(reason.to_owned())
@@ -2269,7 +2298,7 @@ impl McpEngine {
             return refuse(ActionDecision::Blocked, None, "This MCP session is not a chat");
         };
         let delegates = matches!(tool, "persistent_team" | "local_worker");
-        if delegates && self.host.is_locked() {
+        if (delegates || browser) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
         let approved_by = if delegates && chat.permission == crate::chat::Permission::Ask {
@@ -3456,26 +3485,26 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                 .copied()
                 .find(|v| *v == requested)
                 .unwrap_or(SUPPORTED_PROTOCOLS[0]);
-            json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": version,
-                    "capabilities": {
-                        "tools": { "listChanged": false }
-                    },
-                    "serverInfo": {
-                        "name": SERVER_NAME,
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
+            let mut result = json!({
+                "protocolVersion": version,
+                "capabilities": {
+                    "tools": { "listChanged": false }
+                },
+                "serverInfo": {
+                    "name": SERVER_NAME,
+                    "version": env!("CARGO_PKG_VERSION")
                 }
-            })
+            });
+            if session.chat.is_some() {
+                result["instructions"] = json!(crate::browser_tool::INSTRUCTIONS);
+            }
+            json!({ "jsonrpc": "2.0", "id": id, "result": result })
         }
         "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
         "tools/list" => json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": if session.computer_only { json!([crate::computer::tool_definition()]) } else { tool_definitions(session.chat.is_some()) } }
+            "result": { "tools": session_tools(&session) }
         }),
         "tools/call" => {
             let tool = params
@@ -3485,7 +3514,8 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
                 .to_string();
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             let eng = engine.clone();
-            let computer_tool = tool == "computer_control";
+            let browser = tool == crate::browser_tool::NAME;
+            let pictures = browser || tool == "computer_control";
             let outcome = tokio::task::spawn_blocking(move || {
                 eng.call_tool_blocking(&session, &tool, &args)
             })
@@ -3495,10 +3525,16 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
             match outcome {
                 Ok(mut data) => {
                     // Send pixels as an MCP image, not an enormous JSON string to the model.
-                    let image = if computer_tool { data.as_object_mut().and_then(|v| v.remove("image")).and_then(|v| v.as_str().map(str::to_owned)) } else { None };
-                    let text = serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into());
+                    let take = |data: &mut Value, key: &str| data.as_object_mut().and_then(|v| v.remove(key)).and_then(|v| v.as_str().map(str::to_owned));
+                    let image = if pictures { take(&mut data, "image") } else { None };
+                    let mime = if pictures { take(&mut data, "mimeType") } else { None }.unwrap_or_else(|| "image/png".into());
+                    // The browser answers with text to read, everything else with data.
+                    let text = match data.get("text").and_then(Value::as_str) {
+                        Some(text) if browser => text.to_string(),
+                        _ => serde_json::to_string_pretty(&data).unwrap_or_else(|_| "{}".into()),
+                    };
                     let mut content = vec![json!({"type":"text","text":text})];
-                    if let Some(data) = image { content.push(json!({"type":"image","mimeType":"image/png","data":data})); }
+                    if let Some(data) = image { content.push(json!({"type":"image","mimeType":mime,"data":data})); }
                     json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -3851,6 +3887,9 @@ mod tests {
         }
         fn chat_tool(&self, chat_id: &str, tool: &str, _: &Value) -> Result<Value, String> {
             self.chat_calls.lock().unwrap().push((chat_id.into(), tool.into()));
+            if tool == crate::browser_tool::NAME {
+                return Ok(json!({"chat": chat_id, "text": "Page: Shop\n[1-1] button \"Buy\"", "image": "anBn", "mimeType": "image/jpeg"}));
+            }
             Ok(json!({"chat": chat_id}))
         }
     }
@@ -4125,8 +4164,8 @@ mod tests {
         let (listener, port) = engine.bind_loopback().unwrap();
         let srv = engine.clone();
         let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
-        assert!(engine.register_computer_session("claude", "/fixture", true).unwrap().is_none());
-        let lease = engine.register_computer_session("claude", "/fixture", false).unwrap().unwrap();
+        assert!(engine.register_computer_session("claude", "/fixture", true, Some("b1")).unwrap().is_none());
+        let lease = engine.register_computer_session("claude", "/fixture", false, None).unwrap().unwrap();
         let session = engine.inner.lock().unwrap().sessions.values().find(|s| s.computer_only).unwrap().clone();
         let auth = format!("Bearer {}", session.token);
         let address = format!("127.0.0.1:{port}");
@@ -4163,6 +4202,60 @@ mod tests {
         drop(lease);
         assert!(engine.check_session(&session).is_err());
         server.abort();
+    }
+
+    #[test]
+    fn a_routine_of_a_bot_works_in_the_browser_of_that_bot() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, port) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let lease = engine.register_computer_session("claude", "/fixture", false, Some("b1")).unwrap().unwrap();
+        let session = engine.inner.lock().unwrap().sessions.values().find(|s| s.computer_only).unwrap().clone();
+        let auth = format!("Bearer {}", session.token);
+        let call = |method: &str, params: Value| {
+            let body = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
+            serde_json::from_str::<Value>(&http_post(port, &format!("127.0.0.1:{port}"), Some(&auth), &body).1).unwrap()
+        };
+        assert_eq!(call("initialize", json!({}))["result"]["instructions"], crate::browser_tool::INSTRUCTIONS);
+        let tools = call("tools/list", json!({}));
+        let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names, ["computer_control", "browser"]);
+
+        let answer = call("tools/call", json!({"name":"browser","arguments":{"action":"open","url":"shop.test"}}));
+        let content = &answer["result"]["content"];
+        assert_eq!(content[0]["text"], "Page: Shop\n[1-1] button \"Buy\"", "the page comes as text, not as JSON");
+        assert_eq!(content[1], json!({"type":"image","mimeType":"image/jpeg","data":"anBn"}));
+        assert_eq!(*host.chat_calls.lock().unwrap(), [("bot:b1".to_string(), "browser".to_string())]);
+
+        // Everything else of a chat stays closed for a routine.
+        assert!(engine.call_tool_blocking(&session, "persistent_status", &json!({})).is_err());
+        assert!(engine.call_tool_blocking(&session, "list_projects", &json!({})).is_err());
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(engine.call_tool_blocking(&session, "browser", &json!({"action":"open","url":"x.test"})).unwrap_err().contains("locked"));
+        drop(lease);
+        server.abort();
+    }
+
+    #[test]
+    fn the_action_log_tells_what_was_done_in_the_browser_without_the_typed_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, _, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        let (chat, _lease) = chat_session(&engine, &home, "loose", crate::chat::Permission::Yolo);
+        for args in [
+            json!({"action":"open","url":"https://shop.test/"}),
+            json!({"action":"snapshot"}),
+            json!({"action":"type","ref":"1-2","text":"moje tajne haslo"}),
+        ] {
+            engine.call_tool_blocking(&chat, "browser", &args).unwrap();
+        }
+        let log = engine.action_log(100);
+        assert_eq!(log.len(), 2, "looking at the page is not an action");
+        assert!(log.iter().all(|entry| !entry.args_summary.contains("haslo")));
+        assert!(log.iter().any(|entry| entry.args_summary.contains("shop.test")));
     }
 
     fn insert_consent(engine: &McpEngine, slug: &str, id: &str) -> mpsc::Receiver<ApprovalDecision> {

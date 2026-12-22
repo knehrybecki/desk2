@@ -6,7 +6,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
   Check,
   Code2,
   Download,
@@ -27,7 +26,6 @@ import {
   Star,
   X,
 } from "lucide-react";
-import type { Bot as DeskBot } from "@desk2/protocol";
 import {
   api,
   isTauriRuntime,
@@ -35,43 +33,14 @@ import {
   type AgentBrowserStatus,
   type DiscoveredBrowserProfile,
 } from "@/lib/api";
+import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
+import { PageFailed } from "@/components/links/PageFailed";
+import { DESK_SESSION, isBotSession, type Bounds, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { useT } from "@/state/prefs";
 import "@/styles/browser.css";
 
-export const QUICK_BOOKMARKS: { label: string; url: string }[] = [
-  { label: "Google", url: "https://www.google.com/" },
-  { label: "GitHub", url: "https://github.com/" },
-  { label: "X", url: "https://x.com/" },
-  { label: "YouTube", url: "https://www.youtube.com/" },
-  { label: "ChatGPT", url: "https://chatgpt.com/" },
-  { label: "localhost:3000", url: "http://localhost:3000" },
-  { label: "localhost:5173", url: "http://localhost:5173" },
-  { label: "localhost:1420", url: "http://localhost:1420" },
-];
-
-interface NativeTab {
-  id: string;
-  sessionId: string;
-  url: string;
-  title: string;
-  loading: boolean;
-  zoom: number;
-}
-
-interface NativeBrowserSnapshot {
-  activeSession: string;
-  activeTabId: string | null;
-  visible: boolean;
-  tabs: NativeTab[];
-  sessionCounts: Record<string, number>;
-}
-
-interface Bounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export { QUICK_BOOKMARKS };
 
 interface UserBookmark {
   label: string;
@@ -170,17 +139,6 @@ function domainFromUrl(url: string): string {
   }
 }
 
-function faviconForUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    if (u.hostname === "localhost" || u.hostname === "127.0.0.1") return null;
-    return `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(u.hostname)}`;
-  } catch {
-    return null;
-  }
-}
-
 function hasBlockingOverlayInDom(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(
@@ -191,6 +149,7 @@ function hasBlockingOverlayInDom(): boolean {
 }
 
 export function BrowserView() {
+  const t = useT();
   const navigate = useNavigate();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,9 +167,7 @@ export function BrowserView() {
     tabs: [],
     sessionCounts: {},
   });
-  const [urlInput, setUrlInput] = useState(DEFAULT_HOME_URL);
-  const [startQuery, setStartQuery] = useState("");
-  const [bots, setBots] = useState<DeskBot[]>([]);
+  const [urlInput, setUrlInput] = useState("");
   const [agentStatus, setAgentStatus] = useState<AgentBrowserStatus | null>(null);
   const [bookmarks, setBookmarks] = useState<UserBookmark[]>(() => loadUserBookmarks());
   const [error, setError] = useState<string | null>(null);
@@ -239,7 +196,7 @@ export function BrowserView() {
   );
 
   const shouldShowNativeWebview =
-    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !showImport && !domOverlayOpen;
+    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !activeTab?.failed && !showImport && !domOverlayOpen;
 
   const measureBounds = useCallback((): Bounds | null => {
     const el = stageRef.current;
@@ -263,20 +220,13 @@ export function BrowserView() {
 
   // Keep address bar synced with active tab URL when user is not editing it.
   useEffect(() => {
-    if (activeTab && !urlFocusedRef.current) {
-      setUrlInput(activeTab.url);
-    }
+    if (!urlFocusedRef.current) setUrlInput(activeTab?.url ?? "");
   }, [activeTab?.id, activeTab?.url]);
 
-  // Load bots & browser import status for session pills.
+  // Load the browser import status for session pills.
   const refreshMetadata = useCallback(async (forceSources = false) => {
     try {
-      const [botList, status] = await Promise.all([
-        api.automationsList().catch(() => [] as DeskBot[]),
-        api.agentBrowserStatus(forceSources).catch(() => null),
-      ]);
-      setBots(botList);
-      if (status) setAgentStatus(status);
+      setAgentStatus(await api.agentBrowserStatus(forceSources));
     } catch {
       // ignore metadata errors
     }
@@ -354,17 +304,18 @@ export function BrowserView() {
       else unlisten = fn;
     });
 
-    // Initial boot: restore live tabs or open the first real tab immediately.
+    // Initial boot: restore live tabs. Without any (and without an address in the link) the start page shows.
     const init = async () => {
       try {
         const current = await invoke<NativeBrowserSnapshot>("native_browser_state");
         if (!alive) return;
-        const targetSession = initialHash.profileId || current.activeSession || "desk";
+        // A bot's browser shows only beside that bot's chat, even when it was the last one on screen.
+        const targetSession = initialHash.profileId || (isBotSession(current.activeSession) ? DESK_SESSION : current.activeSession) || DESK_SESSION;
         const bounds = measureBounds();
         const selected = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId: targetSession,
           bounds,
-          defaultUrl: initialHash.url || DEFAULT_HOME_URL,
+          defaultUrl: initialHash.url,
         });
         if (!alive) return;
         setSnapshot(selected);
@@ -385,7 +336,7 @@ export function BrowserView() {
     };
   }, [initialHash.profileId, measureBounds]);
 
-  // Track hash deep-links like `#/browser?profile=bot:<id>&name=<name>` while mounted.
+  // Track hash deep-links like `#/browser?profile=<session>&url=<address>` while mounted.
   useEffect(() => {
     const onHashChange = () => {
       if (!isTauriRuntime()) return;
@@ -395,7 +346,7 @@ export function BrowserView() {
       void invoke<NativeBrowserSnapshot>("native_browser_select_session", {
         sessionId: profileId,
         bounds,
-        defaultUrl: url || DEFAULT_HOME_URL,
+        defaultUrl: url,
       })
         .then(setSnapshot)
         .catch((e) => setError(String(e)));
@@ -476,7 +427,7 @@ export function BrowserView() {
         const next = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId,
           bounds,
-          defaultUrl: DEFAULT_HOME_URL,
+          defaultUrl: null,
         });
         setSnapshot(next);
       } catch (e) {
@@ -582,14 +533,6 @@ export function BrowserView() {
     e.preventDefault();
     urlInputRef.current?.blur();
     void handleNavigate(urlInput);
-  };
-
-  const handleStartSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const q = startQuery.trim();
-    if (!q) return;
-    setStartQuery("");
-    void handleNewTab(q);
   };
 
   // Keyboard shortcuts: ⌘T new tab, ⌘W close tab, ⌘L focus address bar, ⌘R reload.
@@ -751,20 +694,11 @@ export function BrowserView() {
     }
   };
 
-  // Session switcher pills (Desk main + imported profiles + every bot)
+  // Session switcher pills (Desk main + imported profiles); bots have their browser beside their chat.
   const sessionPills = useMemo(() => {
-    const pills: { id: string; label: string; kind: "desk" | "bot" | "profile"; count: number }[] = [
+    const pills: { id: string; label: string; kind: "desk" | "profile"; count: number }[] = [
       { id: "desk", label: "Desk", kind: "desk", count: snapshot.sessionCounts["desk"] ?? 0 },
     ];
-    for (const bot of bots) {
-      const id = `bot:${bot.id}`;
-      pills.push({
-        id,
-        label: bot.name || bot.id,
-        kind: "bot",
-        count: snapshot.sessionCounts[id] ?? 0,
-      });
-    }
     for (const prof of agentStatus?.profiles ?? []) {
       const id = `profile:${prof.id}`;
       pills.push({
@@ -774,16 +708,16 @@ export function BrowserView() {
         count: snapshot.sessionCounts[id] ?? 0,
       });
     }
-    if (!pills.some((p) => p.id === snapshot.activeSession)) {
+    if (!isBotSession(snapshot.activeSession) && !pills.some((p) => p.id === snapshot.activeSession)) {
       pills.push({
         id: snapshot.activeSession,
-        label: initialHash.name || snapshot.activeSession.replace(/^bot:/, ""),
-        kind: snapshot.activeSession.startsWith("bot:") ? "bot" : "desk",
+        label: initialHash.name || snapshot.activeSession,
+        kind: "desk",
         count: snapshot.sessionCounts[snapshot.activeSession] ?? 0,
       });
     }
     return pills;
-  }, [bots, agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
+  }, [agentStatus?.profiles, snapshot.sessionCounts, snapshot.activeSession, initialHash.name]);
 
   const isSecure = Boolean(activeTab?.url.startsWith("https://"));
   const zoomPct = Math.round((activeTab?.zoom ?? 1) * 100);
@@ -803,13 +737,9 @@ export function BrowserView() {
                 aria-selected={active}
                 className={`br-session-pill ${active ? "is-active" : ""}`}
                 onClick={() => void handleSelectSession(sess.id)}
-                title={
-                  sess.kind === "bot"
-                    ? `Osobna sesja (ciasteczka i logowania) bota ${sess.label}`
-                    : `Sesja ${sess.label}`
-                }
+                title={`Sesja ${sess.label}`}
               >
-                {sess.kind === "bot" ? <Bot size={12} /> : <Globe size={12} />}
+                <Globe size={12} />
                 <span className="br-session-name">{sess.label}</span>
                 {sess.count > 0 && <span className="br-session-count">{sess.count}</span>}
               </button>
@@ -844,7 +774,6 @@ export function BrowserView() {
         <div className="br-tabs">
           {snapshot.tabs.map((tab) => {
             const active = activeTab?.id === tab.id;
-            const fav = faviconForUrl(tab.url);
             return (
               <div
                 key={tab.id}
@@ -868,13 +797,7 @@ export function BrowserView() {
                 title={`${tab.title}\n${tab.url}`}
               >
                 <span className="br-tab-ico">
-                  {tab.loading ? (
-                    <Loader2 size={12} className="br-spin" />
-                  ) : fav ? (
-                    <img src={fav} alt="" width={13} height={13} />
-                  ) : (
-                    <Globe size={12} />
-                  )}
+                  {tab.loading ? <Loader2 size={12} className="br-spin" /> : tab.agent ? <span className="dot dot--accent" title={t("link.agentHint")} /> : <Globe size={12} />}
                 </span>
                 <span className="br-tab-title">{tab.title || domainFromUrl(tab.url) || "Nowa karta"}</span>
                 <button
@@ -1226,42 +1149,9 @@ export function BrowserView() {
             </div>
           </div>
         ) : !activeTab ? (
-          <div className="br-start">
-            <div className="br-start-card">
-              <div className="br-start-icon">
-                <Globe size={26} />
-              </div>
-              <h2>Przeglądarka Desk</h2>
-              <p className="muted">
-                Natywna przeglądarka z osobnymi sesjami na każdego bota. Wszystkie linki i zakładki otwierają się bezpośrednio w kartach.
-              </p>
-              <form className="br-start-search" onSubmit={handleStartSubmit}>
-                <Search size={15} />
-                <input
-                  type="text"
-                  value={startQuery}
-                  onChange={(e) => setStartQuery(e.target.value)}
-                  placeholder="Wpisz adres strony albo zapytanie do Google…"
-                />
-                <button type="submit" className="btn-primary btn-sm">
-                  Otwórz
-                </button>
-              </form>
-              <div className="br-start-grid">
-                {QUICK_BOOKMARKS.map((bm) => (
-                  <button
-                    key={bm.url}
-                    type="button"
-                    className="br-start-tile"
-                    onClick={() => void handleNewTab(bm.url)}
-                  >
-                    <Globe size={14} />
-                    <span>{bm.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+          <BrowserStart onOpen={(target) => void handleNewTab(target)} />
+        ) : activeTab.failed ? (
+          <PageFailed url={activeTab.url} onRetry={() => void handleAction("reload")} />
         ) : !isTauriRuntime() ? (
           <div className="br-start">
             <div className="br-start-card">

@@ -149,9 +149,23 @@ pub(super) struct Request {
     suggestions: Vec<Value>,
 }
 
+impl Turn {
+    /// Steps of the browser beside the chat that only look at the open page go without a question.
+    pub fn allow_looking(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
+        let looking = events.iter().position(|event| {
+            matches!(event, PermissionRequest { tool, summary, .. } if tool == crate::browser_tool::CLI_NAME
+                && serde_json::from_str(summary).is_ok_and(|input| crate::browser_tool::only_looks(&input)))
+        })?;
+        let PermissionRequest { id, .. } = events.remove(looking) else { return None };
+        Some(self.pending.remove(&id)?.response(&id, true, false))
+    }
+}
+
 /// The "always" rules the CLI suggested for `tool` that name a scope
-/// (`ruleContent`). A rule naming only the tool would allow every use of it.
+/// (`ruleContent`). A rule naming only the tool would allow every use of it:
+/// that is offered for Desk's own browser alone, which has nothing narrower.
 fn scoped_rules(suggestions: &[Value], tool: &str) -> Vec<Value> {
+    let whole = tool == crate::browser_tool::CLI_NAME;
     let mut rules = Vec::new();
     for update in suggestions {
         if update["type"] == "addRules" && update["behavior"] == "allow" {
@@ -160,7 +174,7 @@ fn scoped_rules(suggestions: &[Value], tool: &str) -> Vec<Value> {
                     .iter()
                     .filter(|rule| {
                         rule["toolName"] == tool
-                            && rule["ruleContent"].as_str().is_some_and(|c| !c.is_empty())
+                            && (whole || rule["ruleContent"].as_str().is_some_and(|c| !c.is_empty()))
                     })
                     .cloned(),
             );
@@ -477,16 +491,23 @@ fn codex_text(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent
     }
 }
 
+/// A tool of a server, named as Claude names it: the UI reads one form.
+pub(super) fn mcp_name(item: &Value) -> String {
+    let part = |key: &str| item[key].as_str().filter(|s| !s.is_empty()).unwrap_or("mcp").to_string();
+    format!("mcp__{}__{}", part("server"), part("tool"))
+}
+
 fn codex_item(turn: &mut Turn, item: &Value, done: bool, out: &mut Vec<ChatEvent>) {
     let id = field(item, "id");
     let kind = field(item, "type");
+    let of_server = mcp_name(item);
     let (name, input) = match kind {
         "agent_message" | "reasoning" => return codex_text(turn, item, done, out),
         // Unanswerable (see `codex`): swallowed.
         "permission_request" => return,
         "command_execution" => (kind, &item["command"]),
         "file_change" => (kind, &item["changes"]),
-        "mcp_tool_call" => (field(item, "tool"), &item["arguments"]),
+        "mcp_tool_call" => (of_server.as_str(), &item["arguments"]),
         "web_search" => (kind, &item["query"]),
         "collab_tool_call" => (field(item, "tool"), &item["prompt"]),
         "error" if done => {
@@ -769,7 +790,7 @@ mod tests {
         assert_eq!(events.len(), 6);
         assert_eq!(events[0], json!({"type":"text_delta","text":"Part"}));
         assert_eq!(events[1], json!({"type":"text_delta","text":"ial"}));
-        assert_eq!(events[2]["name"], "read_docs");
+        assert_eq!(events[2]["name"], "mcp__docs__read_docs");
         assert_eq!(
             events[3],
             json!({"type":"tool_result","id":"b","ok":true,"output":"Guide"})
@@ -864,6 +885,37 @@ mod tests {
             reply["response"]["response"]["updatedPermissions"][0]["rules"][0]["ruleContent"],
             "ls:*"
         );
+    }
+
+    #[test]
+    fn looking_at_a_page_needs_no_question_and_acting_on_it_can_be_allowed_for_the_session() {
+        let ask = |tool: &str, input: Value| {
+            let row = json!({"type":"control_request","request_id":"r9","request":{
+                "subtype":"can_use_tool","tool_name":tool,"input":input,
+                "permission_suggestions":[{"type":"addRules","behavior":"allow","rules":[{"toolName":tool}]}]
+            }})
+            .to_string();
+            let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &row);
+            let reply = turn.allow_looking(&mut events);
+            (turn, events, reply)
+        };
+        let browser = crate::browser_tool::CLI_NAME;
+        let (turn, events, reply) = ask(browser, json!({"action":"snapshot"}));
+        assert!(events.is_empty() && turn.pending.is_empty());
+        let reply = serde_json::from_str::<Value>(&reply.unwrap()).unwrap();
+        assert_eq!(reply["response"]["request_id"], "r9");
+        assert_eq!(reply["response"]["response"], json!({"behavior":"allow","updatedInput":{"action":"snapshot"}}));
+
+        let (mut turn, events, reply) = ask(browser, json!({"action":"click","text":"Kup teraz"}));
+        assert!(reply.is_none());
+        assert!(serde_json::to_value(&events[0]).unwrap()["alwaysRule"].as_str().unwrap().contains(browser));
+        let always = turn.pending.remove("r9").unwrap().response("r9", true, true);
+        assert!(always.contains("updatedPermissions"));
+
+        // The same words for a tool of another server change nothing.
+        let (_, events, reply) = ask("mcp__other__browser", json!({"action":"snapshot"}));
+        assert!(reply.is_none());
+        assert!(serde_json::to_value(&events[0]).unwrap()["alwaysRule"].is_null());
     }
 
     #[test]

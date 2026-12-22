@@ -194,6 +194,10 @@ fn team(app: &AppHandle, chat_id: &str, args: &Value) -> Result<Value, String> {
 pub fn chat_tool(app: &AppHandle, chat_id: &str, tool: &str, args: &Value) -> Result<Value, String> {
     let engine = app.state::<Persistent>();
     match tool {
+        crate::browser_tool::NAME => {
+            crate::chat::unlocked(&app.state::<crate::lock::Lock>())?;
+            crate::browser_tool::run(app, chat_id, args)
+        }
         "persistent_status" => Ok(engine.view(chat_id)),
         "persistent_finish" => {
             let (lead, cwd, _) = app.state::<Chats>().info(chat_id).ok_or("The chat is not open")?;

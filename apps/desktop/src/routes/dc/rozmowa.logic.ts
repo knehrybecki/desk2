@@ -5,17 +5,17 @@ import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { displayCombo, matchesKeyEvent, type KeyMap } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import type { Thread } from "@/lib/chatStore";
+import { TRANSCRIPT_ROW, type LooseRow } from "@/lib/looseChats";
 
-export interface RzConversation { id: string; title: string; branch: string | null; time: string; open: boolean }
+export type RzConversation = LooseRow & { time: string };
 export interface RzSaved { id: string; name: string; description: string }
 
 export interface RozmowaProps {
   /** Open chat threads (tabs), newest first; tile chats are not listed. */
   threads: Thread[];
   activeId: string;
-  projects: { path: string; name: string }[];
-  project: string;
-  recent: RzConversation[];
+  /** Every conversation of Rozmowy, open or not, newest first. */
+  rows: RzConversation[];
   saved: RzSaved[];
   keys?: KeyMap;
   actions: {
@@ -25,8 +25,12 @@ export interface RozmowaProps {
     openHandoff: () => void;
     pick: (id: string) => void;
     closeTab: (id: string) => void;
-    chooseProject: (path: string) => void;
-    resumeRecent: (id: string) => void;
+    /** Shows a conversation from the list (opens its tab when it is closed). */
+    open: (id: string) => void;
+    /** Takes a conversation off the list. */
+    remove: (id: string) => void;
+    /** Saves a conversation under its title. */
+    save: (id: string) => void;
     openSaved: (id: string) => void;
     renameSaved: (id: string, name: string) => void;
     removeSaved: (id: string) => void;
@@ -52,20 +56,30 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
   }
 
   renderVals(): Vals {
-    const { threads, activeId, projects, project, recent, saved, actions } = this.props;
+    const { threads, activeId, rows, saved, actions } = this.props;
     const s = this.state;
     const q = s.query.trim().toLowerCase();
     const match = (...xs: (string | null | undefined)[]) => !q || xs.some((x) => (x ?? "").toLowerCase().includes(q));
     const active = threads.find((t) => t.meta.id === activeId);
     const model = (t: Thread) => CHAT_MODELS[t.meta.modelIdx] ?? CHAT_MODELS[0];
     const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
-    const loose = threads.filter((t) => !t.meta.projectPath && (!t.meta.temporary || !q) && match(t.meta.title, t.meta.temporary ? this.tr("tymczasowa") : "")).map((t) => ({
-      title: t.meta.title || this.tr("Nowa rozmowa"),
-      temporary: !!t.meta.temporary,
-      active: t.meta.id === activeId,
-      pick: () => actions.pick(t.meta.id),
-    }));
-    const rows = recent.filter((r) => match(r.title, r.branch)).map((r) => ({ ...r, active: threads.some((t) => t.meta.id === activeId && t.chat.sessionId === r.id), branch: r.branch ?? "", pick: () => actions.resumeRecent(r.id) }));
+    const savedIds = new Set(saved.map((p) => p.id));
+    // Saved conversations have their own place above. Temporary ones stay out of the search.
+    const list = rows
+      .filter((r) => !(r.sessionId && savedIds.has(r.sessionId)) && (!r.temporary || !q) && match(r.title, r.projectName))
+      .map((r) => ({
+        title: r.title || this.tr("Nowa rozmowa"),
+        time: r.time,
+        project: r.projectName,
+        temporary: r.temporary,
+        active: r.id === activeId,
+        canSave: !!r.sessionId && !r.temporary,
+        // A conversation from the terminal belongs to Claude Code: Desk does not delete its file.
+        canRemove: !r.id.startsWith(TRANSCRIPT_ROW) && !r.temporary,
+        pick: () => actions.open(r.id),
+        save: () => actions.save(r.id),
+        remove: () => actions.remove(r.id),
+      }));
     const pins = saved.filter((p) => match(p.name, p.description)).map((p) => {
       const commit = () => {
         if (!s.newName.trim()) { this.props.toast(this.tr("Wpisz nazwę rozmowy")); return; }
@@ -112,16 +126,14 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
       query: s.query, search: (e: { target: { value: string } }) => this.setState({ query: e.target.value }),
       savedCount: pins.length, saved: pins, noSaved: !pins.length, savedHint: q ? this.tr("Brak pasujących nazw.") : this.tr("Użyj zakładki przy tytule rozmowy."),
       newName: s.newName, typeName: (e: { target: { value: string } }) => this.setState({ newName: e.target.value }), cancelRename: () => this.setState({ editing: "", newName: "" }),
-      hasLoose: !!loose.length, loose,
-      project, projectOptions: projects, chooseProject: (e: { target: { value: string } }) => actions.chooseProject(e.target.value),
-      recent: rows, noRecent: !rows.length,
+      list, noList: !list.length, listHint: q ? this.tr("Brak pasujących rozmów.") : this.tr("Tu pojawią się Twoje rozmowy."),
       tabs, hasActive: !!active, noActive: !active,
       withoutProject: !!active && !active.meta.projectPath,
       showGear: s.menu === "gear", gearMenu: menu("gear"),
       fsLabel: s.fs + " px", fsDefault: s.fs === 15, fsUp: () => setFs(s.fs + 1), fsDown: () => setFs(s.fs - 1), fsReset: () => setFs(15),
       chatZoom: (s.fs / 15).toFixed(3), chatW: widthsPx[s.width],
       widths: [this.tr("Wygodna"), this.tr("Szeroka"), this.tr("Pełna")].map((label, i) => ({ label, on: s.width === i, pick: () => this.setState({ width: i }) })),
-      tileText: this.tr("Wznów w nowym kafelku"), resume: () => { this.setState({ menu: "" }); actions.resumeInTile(); },
+      canResume: actions.canResume, tileText: this.tr("Wznów w nowym kafelku"), resume: () => { this.setState({ menu: "" }); actions.resumeInTile(); },
       pinLabel: actions.isPinned ? this.tr("Usuń z zapisanych") : this.tr("Zapisz rozmowę"), pinChat: () => { this.setState({ menu: "" }); actions.pinActive(); },
       hhmm: active ? hhmm(active.meta.createdAt) : "",
     };

@@ -1792,6 +1792,11 @@ export const api = {
 
   droppedPaths: async (): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>("dropped_paths") : [],
+  /** Paths of the files that were copied; empty when something else is on the clipboard. */
+  pastedPaths: async (): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>("pasted_paths") : [],
+  /** Saves an image that has no file (a pasted screenshot) in Desk's own folder. */
+  chatKeepImage: (data: string): Promise<string> => invoke<string>("chat_keep_image", { data }),
   createSessionWorktree: async (
     projectPath: string,
     branch: string,

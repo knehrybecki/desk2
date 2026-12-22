@@ -273,14 +273,21 @@ describe("last failed command", () => {
     { type: "tool_call", id, name: "Bash", input: JSON.stringify({ command: `cmd-${id}` }) },
     { type: "tool_result", id, ok, output: `out-${id}` },
   ];
+  const end: Ev = { type: "turn_end", sessionId: null, interrupted: false };
   it("is the latest shell tool of the last turn that failed", () => {
-    const s = run([{ type: "turn_start" }, ...cmd("a", true), ...cmd("b", false)]);
-    expect(lastFailedCommand(s)).toEqual({ id: "b", command: "cmd-b", output: "out-b" });
+    const s = run([{ type: "turn_start" }, ...cmd("a", true), ...cmd("b", false), end]);
+    expect(lastFailedCommand(s)).toEqual({ id: `${agent(s).id}:b`, command: "cmd-b", output: "out-b" });
   });
   it("ignores failures that were followed by a success, other tools and empty chats", () => {
-    expect(lastFailedCommand(run([{ type: "turn_start" }, ...cmd("a", false), ...cmd("b", true)]))).toBeNull();
-    expect(lastFailedCommand(run([{ type: "turn_start" }, { type: "tool_call", id: "r", name: "Read", input: "{}" }, { type: "tool_result", id: "r", ok: false, output: "x" }]))).toBeNull();
+    expect(lastFailedCommand(run([{ type: "turn_start" }, ...cmd("a", false), ...cmd("b", true), end]))).toBeNull();
+    expect(lastFailedCommand(run([{ type: "turn_start" }, { type: "tool_call", id: "r", name: "Read", input: "{}" }, { type: "tool_result", id: "r", ok: false, output: "x" }, end]))).toBeNull();
     expect(lastFailedCommand(emptyChat())).toBeNull();
+  });
+  it("is only where the agent stopped on it: not while it works, nor after it wrote what happened", () => {
+    const failed = run([{ type: "turn_start" }, ...cmd("a", false)]);
+    expect(lastFailedCommand(failed)).toBeNull();
+    expect(lastFailedCommand(run([end], failed))).toMatchObject({ command: "cmd-a" });
+    expect(lastFailedCommand(run([{ type: "text_delta", text: "Nie ma takiego folderu." }, end], failed))).toBeNull();
   });
 });
 

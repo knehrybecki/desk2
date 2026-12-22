@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { api, isTauriRuntime } from "@/lib/api";
 import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
 import { LensTracker, type LensView } from "@/lib/lenses";
+import { openLink } from "@/lib/links";
 import { terminalTheme, themeById } from "@/lib/themes";
 import { FULL_SCROLLBACK, TerminalSurface, type PaneRestore } from "@/lib/terminalSurface";
 import { attachWebglRenderer, type WebglAddonLike } from "@/lib/terminalWebgl";
@@ -37,6 +38,8 @@ interface LiveTerminal {
   preview: boolean;
   dataSub: { dispose(): void } | null;
   mountGen: number;
+  /** Focus was asked for while the terminal was still hidden (just switched to): it gets it once it shows. */
+  focusWhenShown: boolean;
   /** Keys typed before the PTY is attached, replayed once it exists. */
   early: EarlyInput;
   /** OSC 7501 program status handler (tab status, also over ssh). */
@@ -243,10 +246,12 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     cursorBlink: true,
     allowProposedApi: true,
     scrollback: FULL_SCROLLBACK,
+    // Hyperlinks printed by programs (OSC 8, e.g. Claude Code). Without a handler xterm calls window.open, which does nothing here.
+    linkHandler: { activate: (ev, uri) => void openLink(ev, uri) },
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  term.loadAddon(new WebLinksAddon((_ev, uri) => void api.openExternal(uri)));
+  term.loadAddon(new WebLinksAddon((ev, uri) => void openLink(ev, uri)));
   term.loadAddon(new ClipboardAddon());
 
   const live: LiveTerminal = {
@@ -265,6 +270,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     preview: !isTauriRuntime(),
     dataSub: null,
     mountGen: 0,
+    focusWhenShown: false,
     early: new EarlyInput((data) => {
       const id = live.ptyId;
       if (id !== null) void api.ptyWrite(id, data);
@@ -350,6 +356,7 @@ export function mountLiveTerminal(slug: string, host: HTMLElement): void {
     fitAndResize(live);
     ensureWebgl(live);
     if (live.surface.isVisible) live.term.refresh(0, Math.max(0, live.term.rows - 1));
+    if (live.focusWhenShown) focusLiveTerminal(slug);
   });
 }
 
@@ -359,6 +366,7 @@ export function parkLiveTerminal(slug: string): void {
   live.observer?.disconnect();
   live.observer = null;
   live.host = null;
+  live.focusWhenShown = false;
   live.mountGen += 1;
   dropWebgl(live);
   void live.surface.setVisible(false);
@@ -375,7 +383,9 @@ export function updateLiveTerminalLook(slug: string, themeId: string, fontSize: 
 
 export function focusLiveTerminal(slug: string): void {
   const live = lives.get(slug);
-  if (live && !live.disposed && live.surface.isVisible) live.term.focus();
+  if (!live || live.disposed) return;
+  live.focusWhenShown = !live.surface.isVisible;
+  if (live.surface.isVisible) live.term.focus();
 }
 
 export function setLiveTerminalsDocumentVisible(visible: boolean): void {

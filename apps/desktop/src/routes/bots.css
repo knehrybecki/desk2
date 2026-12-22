@@ -749,6 +749,19 @@
 .bots-dot-thinking {
   padding: 4px 2px;
 }
+.bots-dot-older {
+  align-self: center;
+}
+.bots-dot-file {
+  gap: 6px;
+  font-size: 12px;
+}
+.bots-dot-failed {
+  gap: 6px;
+  justify-content: flex-end;
+  color: var(--rose, #e5534b);
+  font-size: 12px;
+}
 .bots-dot-sync-note {
   display: inline-flex;
   align-items: center;

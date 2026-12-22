@@ -4,11 +4,21 @@ export interface ParsedRoutine {
   task: string;
 }
 
-function cleanTask(raw: string): string {
+/** The task alone: without "dodaj rutynę", "proszę" and the punctuation left around the interval. */
+export function cleanTask(raw: string): string {
   return raw
     .replace(/^[\s,.:;\-–—]+/, "")
+    .replace(/^(?:(?:dodaj|ustaw|zr[oó]b|stw[oó]rz|utw[oó]rz|w[lł][aą]cz|add|create|set\s+up)\s+)?(?:(?:mi|now[aąeę]|a|new)\s+)*(?:rutyn\p{L}*|routine)(?:[\s,.:;\-–—]+|$)/iu, "")
     .replace(/^(?:żebyś|zeby|abyś|abys|proszę|prosze|i)\s+/i, "")
+    .replace(/^(?:prosz[ęe]|please|teraz)?[\s.!?]*$/i, "")
     .trim();
+}
+
+interface FoundInterval {
+  cron: string;
+  label: string;
+  /** The words of the message that name the interval. */
+  found: string;
 }
 
 /**
@@ -22,6 +32,15 @@ function cleanTask(raw: string): string {
 export function parseRoutineFromMessage(message: string): ParsedRoutine | null {
   const text = message.trim();
   if (!text || text.length > 1000) return null;
+  const hit = findInterval(text);
+  return hit && { cron: hit.cron, label: hit.label, task: cleanTask(text.replace(hit.found, " ")) || text };
+}
+
+/** The first interval a message names. */
+export function findInterval(text: string): FoundInterval | null {
+  // Every minute (PL & EN)
+  const everyMinute = text.match(/(?:^|\s)(?:co\s+minut[ęe]|every\s+minute)(?=\s|$|[,.:;!?])/i);
+  if (everyMinute) return { cron: "* * * * *", label: "Co minutę", found: everyMinute[0] };
 
   // Every N minutes (PL & EN)
   const everyMin =
@@ -29,12 +48,7 @@ export function parseRoutineFromMessage(message: string): ParsedRoutine | null {
   if (everyMin) {
     const n = Number(everyMin[1]);
     if (n >= 1 && n <= 59) {
-      const rest = cleanTask(text.replace(everyMin[0], " "));
-      return {
-        cron: n === 1 ? "* * * * *" : `*/${n} * * * *`,
-        label: n === 1 ? "Co minutę" : `Co ${n} min`,
-        task: rest || text,
-      };
+      return { cron: n === 1 ? "* * * * *" : `*/${n} * * * *`, label: n === 1 ? "Co minutę" : `Co ${n} min`, found: everyMin[0] };
     }
   }
 
@@ -44,25 +58,13 @@ export function parseRoutineFromMessage(message: string): ParsedRoutine | null {
   if (everyNHours) {
     const n = Number(everyNHours[1]);
     if (n >= 1 && n <= 23) {
-      const rest = cleanTask(text.replace(everyNHours[0], " "));
-      return {
-        cron: n === 1 ? "0 * * * *" : `0 */${n} * * *`,
-        label: n === 1 ? "Co godzinę" : `Co ${n} godz.`,
-        task: rest || text,
-      };
+      return { cron: n === 1 ? "0 * * * *" : `0 */${n} * * *`, label: n === 1 ? "Co godzinę" : `Co ${n} godz.`, found: everyNHours[0] };
     }
   }
 
   // Every hour (PL & EN)
   const everyHour = text.match(/(?:^|\s)(?:co\s+godzin[ęe]|co\s+godz\.?|every\s+hour|hourly)(?=\s|$|[,.:;!?])/i);
-  if (everyHour) {
-    const rest = cleanTask(text.replace(everyHour[0], " "));
-    return {
-      cron: "0 * * * *",
-      label: "Co godzinę",
-      task: rest || text,
-    };
-  }
+  if (everyHour) return { cron: "0 * * * *", label: "Co godzinę", found: everyHour[0] };
 
   // Weekdays at HH:MM (PL & EN)
   const weekdaysAt = text.match(
@@ -72,13 +74,7 @@ export function parseRoutineFromMessage(message: string): ParsedRoutine | null {
     const hh = Number(weekdaysAt[1]);
     const mm = weekdaysAt[2] ? Number(weekdaysAt[2]) : 0;
     if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-      const rest = cleanTask(text.replace(weekdaysAt[0], " "));
-      const time = `${hh}:${String(mm).padStart(2, "0")}`;
-      return {
-        cron: `${mm} ${hh} * * 1-5`,
-        label: `Dni robocze ${time}`,
-        task: rest || text,
-      };
+      return { cron: `${mm} ${hh} * * 1-5`, label: `Dni robocze ${hh}:${String(mm).padStart(2, "0")}`, found: weekdaysAt[0] };
     }
   }
 
@@ -90,28 +86,13 @@ export function parseRoutineFromMessage(message: string): ParsedRoutine | null {
     const hh = Number(dailyAt[1]);
     const mm = dailyAt[2] ? Number(dailyAt[2]) : 0;
     if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
-      const rest = cleanTask(text.replace(dailyAt[0], " "));
-      const time = `${hh}:${String(mm).padStart(2, "0")}`;
-      return {
-        cron: `${mm} ${hh} * * *`,
-        label: `Codziennie ${time}`,
-        task: rest || text,
-      };
+      return { cron: `${mm} ${hh} * * *`, label: `Codziennie ${hh}:${String(mm).padStart(2, "0")}`, found: dailyAt[0] };
     }
   }
 
   // Plain "codziennie" / "daily" without time -> 9:00
   const dailyPlain = text.match(/\b(?:codziennie|daily|every\s+day)\b/i);
-  if (dailyPlain) {
-    const rest = cleanTask(text.replace(dailyPlain[0], " "));
-    return {
-      cron: "0 9 * * *",
-      label: "Codziennie 9:00",
-      task: rest || text,
-    };
-  }
-
-  return null;
+  return dailyPlain && { cron: "0 9 * * *", label: "Codziennie 9:00", found: dailyPlain[0] };
 }
 
 /** Human-friendly Polish summary of a 5-field cron expression. */

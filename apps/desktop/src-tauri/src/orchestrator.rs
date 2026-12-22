@@ -2059,7 +2059,7 @@ impl<R: tauri::Runtime> Host for TauriHost<R> {
         let program = crate::agents::which(program).ok_or_else(|| format!("{program} not found"))?;
         let account = Some(decision.account_id.as_str()).filter(|a| !a.is_empty());
         let config = Config {
-            computer: self.handle.state::<crate::mcp::AppMcp>().0.register_computer_session(name, &cwd.to_string_lossy(), permission_of(spec.node.mode) == crate::chat::Permission::Read)?,
+            computer: self.handle.state::<crate::mcp::AppMcp>().0.register_computer_session(name, &cwd.to_string_lossy(), permission_of(spec.node.mode) == crate::chat::Permission::Read, None)?,
             agent,
             program,
             cwd: std::path::absolute(cwd).map_err(|e| e.to_string())?,

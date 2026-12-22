@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "freefall-window",
+  "description": "Freefall acts on the screen when the owner tells it to: these commands on top of session-windows, which has no human approval of computer control",
+  "webviews": [
+    "freefall"
+  ],
+  "permissions": [
+    "allow-screen-dictate-insert",
+    "allow-screen-open-app",
+    "allow-screen-ground-target"
+  ]
+}

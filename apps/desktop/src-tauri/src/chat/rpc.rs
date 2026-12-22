@@ -112,6 +112,8 @@ fn model_option(result: &Value) -> Option<&Value> {
 
 enum Approval {
     CommandOrFile,
+    /// Codex asks for a tool of an MCP server with an empty form. `session`: it may stay allowed.
+    Mcp { session: bool },
     Legacy,
     Acp { options: Vec<Value> },
 }
@@ -120,6 +122,8 @@ impl Approval {
     fn decision(&self, allow: bool) -> Value {
         match self {
             Self::CommandOrFile => json!({"decision": if allow {"accept"} else {"decline"}}),
+            Self::Mcp { .. } if allow => json!({"action":"accept","content":{}}),
+            Self::Mcp { .. } => json!({"action":"decline"}),
             Self::Legacy if allow => json!({"decision":"approved"}),
             Self::Legacy => json!({"decision":{"denied":{"rejection":"Denied by the user"}}}),
             Self::Acp { options } => {
@@ -400,12 +404,16 @@ impl Client {
         ))
     }
 
-    pub fn answer(&mut self, id: &str, allow: bool) -> Result<String, String> {
+    pub fn answer(&mut self, id: &str, allow: bool, always: bool) -> Result<String, String> {
         let (wire, req) = self
             .pending
             .remove(id)
             .ok_or("Unknown or expired permission request")?;
-        Ok(self.encode(json!({"id":wire,"result":req.decision(allow)})))
+        let mut result = req.decision(allow);
+        if allow && always && matches!(req, Approval::Mcp { session: true }) {
+            result["_meta"] = json!({"persist":"session"});
+        }
+        Ok(self.encode(json!({"id":wire,"result":result})))
     }
 
     pub fn interrupt(&mut self, session: &str) -> Option<String> {
@@ -611,7 +619,20 @@ impl Client {
         permission: Permission,
         out: &mut Vec<ChatEvent>,
     ) -> Option<String> {
+        let meta = &p["_meta"];
+        let mcp_tool = format!(
+            "mcp__{}__{}",
+            p["serverName"].as_str().unwrap_or("mcp"),
+            meta["tool_name"].as_str().unwrap_or("tool")
+        );
+        let browser = mcp_tool == crate::browser_tool::CLI_NAME;
         let (request, tool) = match (self.acp, method) {
+            // Real forms of a server cannot be filled in here: they stay unsupported.
+            (false, "mcpServer/elicitation/request") if meta["codex_approval_kind"] == "mcp_tool_call" => {
+                let offered = meta["persist"] == "session"
+                    || meta["persist"].as_array().is_some_and(|kinds| kinds.iter().any(|kind| kind == "session"));
+                (Approval::Mcp { session: browser && offered }, mcp_tool.as_str())
+            }
             (false, "item/commandExecution/requestApproval") => {
                 (Approval::CommandOrFile, "commandExecution")
             }
@@ -638,11 +659,19 @@ impl Client {
         if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
+        let mut details = p.clone();
+        let mut always_rule = None;
+        if let Approval::Mcp { session } = request {
+            details = meta["tool_params"].clone();
+            if browser && crate::browser_tool::only_looks(&details) {
+                return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+            }
+            always_rule = session.then(|| json!([{"toolName":tool}]).to_string());
+        }
         let id = format!("{}:{}", self.seq, json!(wire));
         if self.pending.contains_key(&id) {
             return None;
         }
-        let mut details = p.clone();
         if let Some(item) = p["itemId"].as_str().and_then(|id| self.items.get(id)) {
             details["item"] = item.clone();
         }
@@ -652,7 +681,7 @@ impl Client {
             tool: tool.into(),
             summary: details.to_string(),
             cwd: p["cwd"].as_str().map(str::to_owned),
-            always_rule: None,
+            always_rule,
         });
         None
     }
@@ -699,6 +728,7 @@ impl Client {
             "item/started" | "item/completed" => {
                 let item = &p["item"];
                 let id = string(item, "id");
+                let of_server = super::parse::mcp_name(item);
                 let done = method == "item/completed";
                 let (name, input, output) = match item["type"].as_str().unwrap_or_default() {
                     "agentMessage" if done => {
@@ -716,11 +746,7 @@ impl Client {
                         &item["aggregatedOutput"],
                     ),
                     "fileChange" => ("fileChange", &item["changes"], &item["changes"]),
-                    "mcpToolCall" => (
-                        item["tool"].as_str().unwrap_or("mcp"),
-                        &item["arguments"],
-                        &item["result"],
-                    ),
+                    "mcpToolCall" => (of_server.as_str(), &item["arguments"], &item["result"]),
                     "webSearch" => ("webSearch", &item["query"], &item["status"]),
                     _ => return,
                 };
@@ -809,4 +835,73 @@ fn finish(turn: &mut Turn, interrupted: bool, out: &mut Vec<ChatEvent>) {
         session_id: turn.session_id.clone(),
         interrupted,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The question Codex 0.177.1 sends before a tool of an MCP server.
+    fn question(server: &str, tool: &str, params: Value) -> Value {
+        json!({
+            "threadId": "t", "turnId": "u", "serverName": server, "mode": "form",
+            "message": format!("Allow the {server} MCP server to run tool \"{tool}\"?"),
+            "requestedSchema": {"type": "object", "properties": {}},
+            "_meta": {
+                "codex_approval_kind": "mcp_tool_call", "persist": ["session", "always"],
+                "tool_name": tool, "tool_params": params
+            }
+        })
+    }
+
+    fn ask(client: &mut Client, id: i64, params: &Value, permission: Permission) -> (Option<Value>, Vec<ChatEvent>) {
+        let mut out = Vec::new();
+        let reply = client.approval(RequestId::Number(id), "mcpServer/elicitation/request", params, permission, &mut out);
+        (reply.map(|line| serde_json::from_str(&line).unwrap()), out)
+    }
+
+    #[test]
+    fn codex_asks_for_tools_of_mcp_servers_and_the_person_answers() {
+        let mut client = Client::new(Agent::Codex);
+        let question = question("files", "write", json!({"path": "a.txt"}));
+        let (reply, events) = ask(&mut client, 7, &question, Permission::Ask);
+        assert!(reply.is_none(), "it waits for the person");
+        let ChatEvent::PermissionRequest { id, tool, summary, always_rule, .. } = &events[0] else { panic!() };
+        assert_eq!((tool.as_str(), summary.as_str()), ("mcp__files__write", r#"{"path":"a.txt"}"#));
+        assert!(always_rule.is_none(), "never a rule for a whole tool of another server");
+        let answer: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+        assert_eq!(answer, json!({"id": 7, "result": {"action": "accept", "content": {}}}));
+        assert!(client.answer(id, true, false).is_err(), "one answer only");
+
+        let (_, events) = ask(&mut client, 8, &question, Permission::Ask);
+        let ChatEvent::PermissionRequest { id, .. } = &events[0] else { panic!() };
+        let answer: Value = serde_json::from_str(&client.answer(id, false, false).unwrap()).unwrap();
+        assert_eq!(answer["result"], json!({"action": "decline"}));
+        assert_eq!(ask(&mut client, 9, &question, Permission::Read).0.unwrap()["result"]["action"], "decline");
+        assert_eq!(ask(&mut client, 9, &question, Permission::Yolo).0.unwrap()["result"]["action"], "accept");
+    }
+
+    #[test]
+    fn codex_looks_at_the_open_page_without_a_question_and_acts_on_it_with_one() {
+        let mut client = Client::new(Agent::Codex);
+        let (reply, events) = ask(&mut client, 1, &question("desk", "browser", json!({"action": "read"})), Permission::Ask);
+        assert!(events.is_empty());
+        assert_eq!(reply.unwrap()["result"]["action"], "accept");
+        let click = question("desk", "browser", json!({"action": "click", "text": "Kup"}));
+        let (reply, events) = ask(&mut client, 2, &click, Permission::Ask);
+        assert!(reply.is_none());
+        let ChatEvent::PermissionRequest { id, always_rule, .. } = &events[0] else { panic!() };
+        assert_eq!(always_rule.as_deref(), Some(r#"[{"toolName":"mcp__desk__browser"}]"#));
+        let answer: Value = serde_json::from_str(&client.answer(id, true, true).unwrap()).unwrap();
+        assert_eq!(answer["result"]["_meta"], json!({"persist": "session"}));
+    }
+
+    #[test]
+    fn a_form_of_a_server_is_not_taken_for_an_approval() {
+        let mut client = Client::new(Agent::Codex);
+        let form = json!({"threadId": "t", "serverName": "files", "mode": "form", "message": "Your name?", "requestedSchema": {}, "_meta": null});
+        let (reply, events) = ask(&mut client, 1, &form, Permission::Yolo);
+        assert!(events.is_empty());
+        assert_eq!(reply.unwrap()["error"]["code"], -32601);
+    }
 }

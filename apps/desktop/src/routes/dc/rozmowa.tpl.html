@@ -24,25 +24,23 @@
     </sc-for>
     <sc-if value="{{noSaved}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{savedHint}}</div></sc-if>
   </div>
-  <sc-if value="{{hasLoose}}" hint-placeholder-val="{{false}}">
-    <div class="overline thread-group">Bez projektu</div>
-    <sc-for list="{{loose}}" as="temp" hint-placeholder-count="1">
-      <button class="recent" aria-current="{{temp.active}}" onClick="{{temp.pick}}"><span class="clip">{{temp.title}}</span><sc-if value="{{temp.temporary}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span></sc-if></button>
+  <div class="overline thread-group">Ostatnie</div>
+  <div class="stack" style="gap:3px">
+    <sc-for list="{{list}}" as="r" hint-placeholder-count="6">
+      <div class="conv" data-active="{{r.active}}">
+        <button class="conv-main" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">
+          <span class="ui-strong clip">{{r.title}}</span>
+          <sc-if value="{{r.project}}" hint-placeholder-val="{{false}}"><span class="mono muted clip">{{r.project}}</span></sc-if>
+        </button>
+        <sc-if value="{{r.temporary}}" hint-placeholder-val="{{false}}"><span class="badge">tymczasowa</span></sc-if>
+        <span class="mono muted conv-time">{{r.time}}</span>
+        <span class="conv-tools">
+          <sc-if value="{{r.canSave}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{r.save}}" aria-label="Zapisz rozmowę {{r.title}}" title="Zapisz rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></button></sc-if>
+          <sc-if value="{{r.canRemove}}" hint-placeholder-val="{{true}}"><button class="icon-btn" onClick="{{r.remove}}" aria-label="Usuń rozmowę {{r.title}}" title="Usuń rozmowę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></sc-if>
+        </span>
+      </div>
     </sc-for>
-  </sc-if>
-  <div class="hr" style="margin:18px 6px 0"></div>
-  <div class="row thread-group" style="margin-top:14px">
-    <span class="overline">Ostatnie ·</span>
-    <label class="row" style="position:relative; min-width:0"><select aria-label="Projekt rozmów" value="{{project}}" onChange="{{chooseProject}}"><sc-for list="{{projectOptions}}" as="po"><option value="{{po.path}}">{{po.name}}</option></sc-for></select><span class="row muted" style="position:absolute; right:0; pointer-events:none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></label>
-  </div>
-  <div class="stack stagger" style="gap:3px">
-    <sc-for list="{{recent}}" as="r" hint-placeholder-count="6">
-      <button class="recent lift" aria-current="{{r.active}}" onClick="{{r.pick}}">
-        <span class="between" style="gap:5px"><span class="ui-strong clip">{{r.title}}</span><span class="mono muted" style="font-size:10px; white-space:nowrap">{{r.time}}</span></span>
-        <span class="row mono muted" style="gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3v12M18 9a9 9 0 0 1-9 9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></svg><span class="clip grow">{{r.branch}}</span><sc-if value="{{r.open}}" hint-placeholder-val="{{false}}"><span class="badge badge--emerald"><span class="dot dot--emerald live-dot"></span>otwarta</span></sc-if></span>
-      </button>
-    </sc-for>
-    <sc-if value="{{noRecent}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">Brak pasujących rozmów.</div></sc-if>
+    <sc-if value="{{noList}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{listHint}}</div></sc-if>
   </div>
 </aside>
 <section class="sheet grow" aria-label="Aktywna rozmowa" style="--chat-zoom: {{chatZoom}}; --chat-w: {{chatW}}">
@@ -65,7 +63,7 @@
           <div class="gp-head">Szerokość</div>
           <sc-for list="{{widths}}" as="wd" hint-placeholder-count="3"><button role="menuitemradio" aria-checked="{{wd.on}}" onClick="{{wd.pick}}">{{wd.label}}</button></sc-for>
           <div class="sep"></div>
-          <button role="menuitem" onClick="{{resume}}">{{tileText}}</button>
+          <sc-if value="{{canResume}}" hint-placeholder-val="{{false}}"><button role="menuitem" onClick="{{resume}}">{{tileText}}</button></sc-if>
           <button role="menuitem" onClick="{{pinChat}}">{{pinLabel}}</button>
         </div>
       </sc-if>

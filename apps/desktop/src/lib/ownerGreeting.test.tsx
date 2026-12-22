@@ -19,8 +19,10 @@ vi.mock("@/state/prefs", () => ({
   usePrefs: () => ({ lang: state.lang }),
   getPrefs: () => ({}), setPrefs: vi.fn(),
 }));
-vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, layout: null, setNewProjectOpen: vi.fn() }) }));
-vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {} }) }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, dirtyCounts: new Map(), layout: null, setNewProjectOpen: vi.fn() }) }));
+vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {}, queue: {} }) }));
+vi.mock("@/components/chat/QueueBar", () => ({ QueueBar: () => null }));
+vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 
 beforeEach(() => {
@@ -54,24 +56,21 @@ describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
     expect(html).not.toContain("Adam");
   });
 
-  it("passes the owner to the real conversation template and own-message label", () => {
+  it("passes the owner to the empty conversation; messages carry no name", () => {
     state.lang = lang;
     state.ownerFirstName = "Zofia";
     expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy, Zofia?" : "What shall we start with, Zofia?");
     state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
-    expect(chat()).toContain("Zofia · ");
-    expect(chat()).not.toContain("Adam");
+    expect(chat()).toContain(">Test</div>");
+    expect(chat()).not.toMatch(/Zofia|Adam/);
   });
 
-  it("uses a nameless conversation and You for an empty or whitespace-only name", () => {
+  it("starts a nameless conversation for an empty or whitespace-only name", () => {
     state.lang = lang;
     for (const name of ["", "   "]) {
       state.ownerFirstName = name;
       state.threads[0].chat.turns = [];
       expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy?" : "What shall we start with?");
-      state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
-      expect(chat()).toContain(lang === "pl" ? "Ty · " : "You · ");
-      expect(chat()).not.toContain("Adam");
     }
   });
 

@@ -18,13 +18,16 @@
 .dc-talk .rz-empty-ghost:hover { color:var(--fg); background:var(--elevated-2) }
 .dc-talk .overline { font-size:11px; color:var(--fg-muted) }
 .dc-talk .thread-group { margin:20px 6px 9px; gap:6px }
-.dc-talk select { appearance:none; padding:4px 20px 4px 3px; max-width:100%; cursor:pointer; font:inherit; font-weight:600; color:var(--fg); border:none; background:transparent }
-.dc-talk option { background:var(--elevated) }
-.dc-talk .saved,.dc-talk .recent { display:flex; align-items:center; width:100%; gap:4px; padding:5px 6px; border:1px solid transparent; border-radius:var(--radius-lg) }
-.dc-talk .saved .icon-btn { width:23px; height:23px; color:var(--fg-muted) }
-.dc-talk .recent { padding:10px; text-align:left; flex-direction:column; align-items:stretch; gap:6px }
-.dc-talk .recent:hover,.dc-talk .saved:hover { background:var(--elevated) }
-.dc-talk .recent[aria-current="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
+.dc-talk .saved,.dc-talk .conv { display:flex; align-items:center; width:100%; gap:4px; padding:5px 6px; border:1px solid transparent; border-radius:var(--radius-lg) }
+.dc-talk .saved .icon-btn,.dc-talk .conv .icon-btn { width:23px; height:23px; color:var(--fg-muted) }
+.dc-talk .conv { position:relative; padding:0 8px 0 0; min-height:36px }
+.dc-talk .conv-main { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:8px 4px 8px 10px; text-align:left }
+.dc-talk .conv-time { font-size:10px; white-space:nowrap }
+.dc-talk .conv-tools { display:flex; opacity:0; position:absolute; right:6px; pointer-events:none }
+.dc-talk .conv:hover .conv-tools,.dc-talk .conv:focus-within .conv-tools { opacity:1; pointer-events:auto; background:var(--elevated-2); border-radius:var(--radius-md) }
+.dc-talk .conv:hover .conv-time,.dc-talk .conv:focus-within .conv-time { visibility:hidden }
+.dc-talk .conv:hover,.dc-talk .saved:hover { background:var(--elevated) }
+.dc-talk .conv[data-active="true"],.dc-talk .saved[data-active="true"] { border-color:var(--hairline-strong); background:var(--elevated-2); box-shadow:var(--specular) }
 .dc-talk .clip { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .dc-talk .mono { font-size:11px }
 .dc-talk .sheet { flex:1; min-width:0; display:flex; flex-direction:column; min-height:0; container: thread / inline-size }
@@ -48,7 +51,8 @@
 .dc-talk .chat-origin { font-size:12px; color:var(--fg-subtle); padding:0 0 4px; align-self:flex-start }
 .dc-talk .user-turn { align-items:flex-end; gap:4px }
 .dc-talk .agent-turn { display:flex; flex-direction:column; gap:5px; min-width:0 }
-.dc-talk .turn-body { display:flex; flex-direction:column; gap:7px; padding-top:0 }
+/* No line beside an answer (owner 2026-12-22); its text starts where the text in the composer does. */
+.dc-talk .turn-body { display:flex; flex-direction:column; gap:7px; margin-left:0; padding:0 0 0 15px; border-left:0 }
 .dc-talk .say { overflow-wrap:anywhere; white-space:pre-wrap; font-size:13.5px; line-height:1.56; color:var(--fg) }
 .dc-talk .bubble.say { font-size:13.5px; line-height:1.48; max-width:34rem; padding:7px 12px; border-radius:13px; background:color-mix(in oklab, var(--elevated-2) 86%, var(--fg) 8%); border:1px solid var(--hairline-strong) }
 .dc-talk .work-line { font-size:12px; color:var(--fg-subtle); gap:6px; align-items:center }
@@ -61,6 +65,12 @@
 .dc-talk .msg-icon-btn { width:22px; height:22px; padding:0; border-radius:6px; border:0; background:transparent; color:var(--fg-subtle); display:grid; place-items:center; cursor:pointer; transition:background-color .14s ease, color .14s ease }
 .dc-talk .msg-icon-btn:hover:not(:disabled) { background:var(--elevated-2); color:var(--fg) }
 .dc-talk .msg-icon-btn:disabled { opacity:.35; cursor:default }
+/* The icons show up when the pointer is over the message (or on keyboard focus); time and model stay in place. */
+.dc-talk .is-agent .msg-icon-btn { order:1 }
+@media (hover:hover) {
+  .dc-talk .msg-actions:not(:focus-within) .msg-icon-btn { transition:opacity .12s ease, background-color .14s ease, color .14s ease }
+  .dc-talk :is(.user-turn,.agent-turn):not(:hover) .msg-actions:not(:focus-within) .msg-icon-btn { opacity:0 }
+}
 .dc-talk .msg-time { font-size:11px; color:var(--fg-subtle); padding:0 4px; font-variant-numeric:tabular-nums }
 .dc-talk .msg-model-tag { display:inline-flex; align-items:center; gap:4px; margin-left:4px; padding:1px 6px 1px 4px; border-radius:999px; background:color-mix(in oklab, var(--elevated-2) 78%, transparent); border:1px solid var(--hairline); font-size:10.5px; color:var(--fg-muted) }
 .dc-talk .msg-model-tag .av { --av:12px }
@@ -85,6 +95,9 @@
 .dc-talk .dict-stop:hover { background:color-mix(in oklab, var(--fg) 14%, var(--elevated-2)) }
 .dc-talk .ctools { display:flex; align-items:center; gap:3px; min-width:0 }
 .dc-talk .ctools .grow { min-width:4px }
+/* In a narrow chat only the model name gets shorter; the buttons, send included, stay whole. */
+.dc-talk .ctools > div { flex:none }
+.dc-talk .ctools > div:has(> .model-pick) { flex:0 1 auto; min-width:0 }
 .dc-talk .ctool { width:30px; height:30px; border-radius:8px; display:grid; place-items:center; color:var(--fg-muted); flex:none }
 .dc-talk .ctool:hover,.dc-talk .ctool[aria-expanded="true"],.dc-talk .ctool[aria-pressed="true"] { background:color-mix(in oklab, var(--elevated-2) 78%, var(--fg) 8%); color:var(--fg) }
 .dc-talk .ctool[data-mode="full"] { color:var(--amber) }
@@ -142,7 +155,7 @@
   .dc-talk .sbtn { padding:0 7px; font-size:11px }
   .dc-talk .tools { gap:4px }
   .dc-talk .turns { gap:12px }
-  .dc-talk .turn-body { margin-left:6px; padding-left:14px; gap:9px }
+  .dc-talk .turn-body { gap:9px }
   .dc-talk .say { font-size:13px }
   .dc-talk .diff pre { line-height:20px; padding-block:8px }
   .dc-talk .composer-wrap { margin-bottom:10px }

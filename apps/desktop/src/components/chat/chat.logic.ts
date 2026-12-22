@@ -12,8 +12,10 @@ import type { Vals } from "@/dc/render";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
+import { BROWSER_TOOL } from "@/lib/browserSteps";
 import {
-  approvalSummary,
+  alwaysText,
+  approvalText,
   contextPercent,
   describeTool,
   subagentCards,
@@ -25,6 +27,11 @@ import {
   type ToolKind,
 } from "@/lib/chatModel";
 import type { PickedAttachment, Thread, ThreadMeta } from "@/lib/chatStore";
+import { insertMark, isImage, pastedFiles, previewOf, renumberMarks } from "@/lib/attachments";
+import { keepDraft, readDraft } from "@/lib/composerDrafts";
+import { hasFileDrag } from "@/lib/dropPath";
+import type { MessageQueue } from "@/lib/messageQueue";
+import { QueueBar } from "./QueueBar";
 
 export interface ChatPaneProps {
   thread: Thread;
@@ -51,12 +58,17 @@ export interface ChatPaneProps {
   botName?: string;
   actions: {
     send: (text: string, attachments: PickedAttachment[]) => void;
+    /** Messages written while the agent works; without a queue the composer waits for the end of the turn. */
+    queue?: MessageQueue;
+    enqueue?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
     setMcp?: (name: string, enabled: boolean) => Promise<void>;
     setFolder: (path: string | null) => void;
     pickFiles: () => Promise<PickedAttachment[]>;
+    /** Pasted or dropped files, ready to send. */
+    attachFiles?: (files: File[], from: "paste" | "drop") => Promise<PickedAttachment[]>;
     openFolder: () => void;
     workflow: () => void;
     openAccounts?: () => void;
@@ -87,13 +99,14 @@ const D = {
   edit: "m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z",
   skill: "M10 3c0 6 3 9 8 9-5 0-8 3-8 9 0-6-3-9-8-9 5 0 8-3 8-9zM19 2v6M16 5h6",
   mcp: "m12 6 6 6M15 9l4-4M9 10l5 5-4 4a3.54 3.54 0 0 1-5-5zM5 19l-3 3M7 12l-2-2M12 17l2 2M11 5l1-1a5.66 5.66 0 0 1 8 8l-1 1",
+  web: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c2.500 2.700 3.800 5.700 3.800 9s-1.300 6.300-3.800 9c-2.500-2.700-3.800-5.700-3.800-9S9.500 5.700 12 3",
   shell: "m4 5 7 7-7 7M12 19h8",
   task: "M12 5v14M5 12h14",
   shield: "M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z",
   other: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
 };
 
-const ICON: Record<ToolKind, string> = { read: D.read, edit: D.edit, skill: D.skill, mcp: D.mcp, shell: D.shell, task: D.task, other: D.other };
+const ICON: Record<ToolKind, string> = { read: D.read, edit: D.edit, skill: D.skill, mcp: D.mcp, web: D.web, shell: D.shell, task: D.task, other: D.other };
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);
@@ -126,6 +139,10 @@ interface PaneState {
   askOpen: Record<string, boolean>;
   listening: boolean;
   partialDraft: string;
+  /** Files are held over the conversation. */
+  dropping: boolean;
+  /** Files being read; each has an empty tile. */
+  loading: number;
   tick: number;
 }
 
@@ -135,6 +152,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private dictation: ChatDictation | undefined;
   private rewriting = false;
   private disposed = false;
+  private field: HTMLTextAreaElement | null = null;
+  private setField = (el: HTMLTextAreaElement | null) => { this.field = el; };
+  /** Files still being read: a message sent now waits for them. */
+  private reading: Promise<void> | null = null;
+  private dropTimer: number | undefined;
   private async rewrite() {
     if (this.rewriting || !this.props.actions.improve) return;
     this.rewriting = true;
@@ -145,9 +167,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
   constructor(props: ChatPaneProps) {
     super(props);
+    const id = props.thread.meta.id;
+    const draft = readDraft(id);
     this.state = {
-      drafts: {},
-      attachments: {},
+      drafts: { [id]: draft.text },
+      attachments: { [id]: draft.attachments },
       menu: "",
       branches: [],
       branchesLoading: false,
@@ -157,8 +181,17 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       askOpen: {},
       listening: false,
       partialDraft: "",
+      dropping: false,
+      loading: 0,
       tick: 0,
     };
+  }
+
+  /** What is written survives a switch to another conversation, which builds the composer anew. */
+  setState(u: Parameters<DCLogic<ChatPaneProps, PaneState>["setState"]>[0]) {
+    const { drafts, attachments } = this.state;
+    super.setState(u);
+    if (this.state.drafts !== drafts || this.state.attachments !== attachments) keepDraft(this.id, { text: this.draft, attachments: this.atts() });
   }
 
   private outside = (e: MouseEvent) => {
@@ -166,6 +199,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   };
 
   componentDidMount() {
+    this.disposed = false; // React mounts twice in development
     document.addEventListener("mousedown", this.outside);
     this.timer = window.setInterval(() => {
       if (this.props.thread.chat.busy) this.setState({ tick: Date.now() });
@@ -174,6 +208,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
   componentWillUnmount() {
     document.removeEventListener("mousedown", this.outside);
     window.clearInterval(this.timer);
+    window.clearTimeout(this.dropTimer);
     this.disposed = true;
     void this.dictation?.dispose();
   }
@@ -197,17 +232,57 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     return this.state.attachments[this.id] ?? [];
   }
 
-  private focusInput(e?: { currentTarget?: unknown }) {
-    const el = e?.currentTarget as HTMLElement | undefined;
-    el?.closest?.(".dc-talk")?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+  /** Reads pasted or dropped files and attaches them. */
+  private read(files: File[], from: "paste" | "drop") {
+    const { attachFiles } = this.props.actions;
+    if (!files.length || !attachFiles) return;
+    const now: Promise<void> = (this.reading ?? Promise.resolve())
+      .then(() => attachFiles(files, from))
+      .then((picked) => this.add(picked))
+      .catch((e) => this.props.toast(String(e)))
+      .finally(() => {
+        if (this.reading === now) this.reading = null;
+        this.setState((s) => ({ loading: s.loading - files.length }));
+      });
+    this.reading = now;
+    this.setState((s) => ({ loading: s.loading + files.length }));
   }
 
-  private submit(e?: { currentTarget?: unknown }) {
-    const { chat } = this.props.thread;
-    if (chat.busy) {
-      this.props.actions.interrupt();
-      return;
+  /** Attaches files; an image leaves its number at the cursor, so the text can point at it. */
+  private add(picked: PickedAttachment[]) {
+    if (!picked.length) return;
+    const el = this.field;
+    let text = this.draft;
+    let from = text.length;
+    let to = from;
+    // During dictation the field shows more than the draft: the cursor would point at the wrong place.
+    if (el && el.value === text) [from, to] = [el.selectionStart, el.selectionEnd];
+    let n = this.atts().filter(isImage).length;
+    for (const a of picked) {
+      if (!isImage(a)) continue;
+      const next = insertMark(text, from, to, this.tr("[Obraz #{n}]", { n: ++n }));
+      text = next.text;
+      from = to = next.caret;
     }
+    this.setState((s) => ({ drafts: { ...s.drafts, [this.id]: text }, attachments: { ...s.attachments, [this.id]: [...this.atts(), ...picked] } }));
+    el?.focus();
+    requestAnimationFrame(() => el?.setSelectionRange(from, from));
+  }
+
+  private removeAttachment(index: number) {
+    const atts = this.atts();
+    const n = isImage(atts[index]) ? atts.slice(0, index + 1).filter(isImage).length : 0;
+    this.setState((s) => ({
+      attachments: { ...s.attachments, [this.id]: atts.filter((_, i) => i !== index) },
+      drafts: n ? { ...s.drafts, [this.id]: renumberMarks(this.draft, (k) => (k === n ? null : k > n ? k - 1 : k)) } : s.drafts,
+    }));
+  }
+
+  private submit() {
+    const { chat } = this.props.thread;
+    const { actions } = this.props;
+    if (this.reading) return void this.reading.then(() => this.submit());
+    if (chat.busy && !actions.queue) return;
     const combined = (this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
       : this.draft
@@ -217,9 +292,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (this.state.listening) {
       void this.dictation?.dispose();
     }
-    const hist = (e?.currentTarget as HTMLElement | undefined)?.closest?.(".dc-talk")?.querySelector<HTMLElement>(".history");
-    if (hist) hist.scrollTop = 0;
-    this.props.actions.send(combined, atts);
+    if (chat.busy) actions.enqueue?.(combined, atts);
+    else {
+      const hist = this.field?.closest(".chat-appearance")?.querySelector<HTMLElement>(".history");
+      if (hist) hist.scrollTop = 0;
+      actions.send(combined, atts);
+    }
     this.setState((s) => ({
       drafts: { ...s.drafts, [this.id]: "" },
       attachments: { ...s.attachments, [this.id]: [] },
@@ -227,13 +305,13 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       listening: false,
       partialDraft: "",
     }));
-    this.focusInput(e);
+    this.field?.focus();
   }
 
-  private insert(token: string, e?: { currentTarget?: unknown }) {
+  private insert(token: string) {
     const base0 = this.draft.replace(MENTION, "$1").trimEnd();
     this.setDraft((base0 ? base0 + " " : "") + token, { menu: "" });
-    this.focusInput(e);
+    this.field?.focus();
   }
 
   private openBranchMenu = () => {
@@ -257,21 +335,22 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     blocks.forEach((b, i) => {
       const pad = depth * 18 + "px";
       if (b.kind === "tool") {
-        const info = describeTool(b.name, b.input);
+        const info = describeTool(b.name, b.input, (text) => this.tr(text));
         const next = blocks[i + 1];
         if (info.kind === "task" && next && next.kind === "subagent" && next.id === b.id) return;
-        const verb = { read: this.tr("Przeczytał"), edit: this.tr("Zmienił"), skill: "Skill:", mcp: "MCP:", shell: this.tr("Uruchomił"), task: this.tr("Zadanie"), other: b.name }[info.kind];
+        const verb = info.verb ?? { read: this.tr("Przeczytał"), edit: this.tr("Zmienił"), skill: "Skill:", mcp: "MCP:", web: this.tr("Przeglądarka"), shell: this.tr("Uruchomił"), task: this.tr("Zadanie"), other: b.name }[info.kind];
         const open = !!s.toolOpen[b.id];
         const input = b.input.length > 600 ? b.input.slice(0, 600) + "…" : b.input;
         out.push({
-          isTool: true, isSub: false, pad, icon: ICON[info.kind], verb, target: info.target || (info.kind === "other" ? "" : b.name),
+          isTool: true, isSub: false, pad, icon: ICON[info.kind], verb, target: info.target || (info.kind === "other" || info.verb ? "" : b.name),
           running: b.status === "running", failed: b.status === "error", open,
           detail: open ? input + (b.output ? "\n\n" + (b.output.length > 1200 ? b.output.slice(0, 1200) + "…" : b.output) : "") : "",
           toggle: () => this.setState((p) => ({ toolOpen: { ...p.toolOpen, [b.id]: !p.toolOpen[b.id] } })),
         });
       } else if (b.kind === "permission" && b.state !== "pending") {
+        const asked = describeTool(b.tool, b.summary, (text) => this.tr(text));
         out.push({
-          isTool: true, isSub: false, pad, icon: D.shield, verb: b.state === "allowed" ? this.tr("Zezwolono") : b.state === "cancelled" ? this.tr("Anulowano") : this.tr("Odrzucono"), target: b.tool,
+          isTool: true, isSub: false, pad, icon: D.shield, verb: b.state === "allowed" ? this.tr("Zezwolono") : b.state === "cancelled" ? this.tr("Anulowano") : this.tr("Odrzucono"), target: asked.kind === "web" || asked.kind === "mcp" ? asked.target : b.tool,
           running: false, failed: b.state === "denied", open: false, detail: "", toggle: () => {},
         });
       } else if (b.kind === "subagent") {
@@ -305,6 +384,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     if (sum.read) chips.push({ tone: "", icon: D.read, text: this.tr("Przeczytał {n} {w}", { n: sum.read, w: plural(sum.read, this.tr("plik"), this.tr("pliki"), this.tr("plików")) }) });
     for (const k of sum.skills) chips.push({ tone: "t-accent", icon: D.skill, text: "Skill: " + k });
     for (const k of sum.mcp) chips.push({ tone: "t-accent", icon: D.mcp, text: "MCP: " + k });
+    if (sum.web.length) chips.push({ tone: "", icon: D.web, text: sum.web.slice(0, 3).join(", ") + (sum.web.length > 3 ? ` +${sum.web.length - 3}` : "") });
     if (sum.shell) chips.push({ tone: "", icon: D.shell, text: this.tr("Polecenia: {n}", { n: sum.shell }) });
     if (sum.edited.length) chips.push({ tone: "t-emerald", icon: D.edit, text: this.tr("Zmienił") + " " + sum.edited.slice(0, 2).join(", ") + (sum.edited.length > 2 ? ` +${sum.edited.length - 2}` : "") });
     const text = textOf(t.blocks);
@@ -314,9 +394,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const workOpen = s.work[t.id] ?? (running && !/[?&]work=0/.test(window.location.hash));
     const elapsed = (running ? Date.now() : t.endedAt ?? t.at) - t.at;
     const pend = thread.chat.pending;
+    const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text));
     const pid = pend?.id;
     const ask = !this.props.tile && last && running && !!pend;
-    const askDefaultOpen = !!pend?.summary && (pend.summary.length > 160 || pend.summary.includes("\n"));
+    // A step of the browser is told whole in words.
+    const askDefaultOpen = !!pend?.summary && pend.tool !== BROWSER_TOOL && (pend.summary.length > 160 || pend.summary.includes("\n"));
     const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
     const hasWork = hasWorkBlock(t.blocks);
     const showDuration = !hasWork && !running && (!!text || !!t.error);
@@ -346,10 +428,10 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       quote: () => this.setDraft(copyText.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
       fork: () => this.props.actions.fork?.(t.id),
       diffs: turnDiffs(t.blocks), usage: usage && usage.costUsd ? tokens + " · $" + usage.costUsd : tokens,
-      ask, askTitle: pend ? this.tr("Zezwolić: {tool}?", { tool: pend.tool }) : "",
+      ask, askTitle: asks?.title ?? "",
       askHasCwd: !!pend?.cwd,
       askCwd: pend?.cwd ? this.tr("Katalog: {cwd}", { cwd: pend.cwd }) : "",
-      askSummary: pend ? approvalSummary(pend.tool, pend.summary) : "",
+      askSummary: asks?.text ?? "",
       askHasRaw: !!pend?.summary,
       askRaw: pend ? pend.summary : "",
       askOpen,
@@ -359,7 +441,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
         this.setState((p) => ({ askOpen: { ...p.askOpen, [pid]: !(p.askOpen[pid] ?? askDefaultOpen) } }));
       },
       askHasAlways: !!pend?.alwaysRule,
-      askAlwaysHint: pend?.alwaysRule ? this.tr("„Zawsze” zezwoli w tej sesji: {rule}", { rule: pend.alwaysRule }) : "",
+      askAlwaysHint: pend?.alwaysRule ? alwaysText(pend.alwaysRule, (text) => this.tr(text)) : "",
       askAllow: () => pend && actions.answer(pend.id, true, false),
       askAlways: () => pend?.alwaysRule && actions.answer(pend.id, true, true),
       askDeny: () => pend && actions.answer(pend.id, false, false),
@@ -403,7 +485,9 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
             agentTurn: false,
             text: t.text,
             hasText: !!t.text,
-            files: t.attachments.map(base),
+            files: t.attachments.filter((p) => !previewOf(p)).map(base),
+            images: t.attachments.filter(previewOf).map((p) => ({ name: base(p), src: previewOf(p) })),
+            hasImages: t.attachments.some(previewOf),
             time: hhmm(t.at),
             copy: () => void actions.copy?.(t.text).then(() => this.props.toast(this.tr("Skopiowano"))).catch((e) => this.props.toast(String(e))),
             quote: () => this.setDraft(t.text.split("\n").map((line) => "> " + line).join("\n") + "\n\n"),
@@ -420,6 +504,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const fileList = (mention && mention[2] === "@" ? files.filter((f) => f.toLowerCase().includes(q)) : files).slice(0, 8);
     const skillList = (mention && mention[2] === "/" ? skills.filter((f) => f.toLowerCase().includes(q)) : skills).slice(0, 6);
     const atts = this.atts();
+    const queueing = chat.busy && !!actions.queue && (!!displayDraft.trim() || atts.length > 0);
     const pct = contextPercent(chat.usage);
     const limit = chat.usage?.contextLimit ?? 200_000;
     const stampTime = chat.turns[0] ? hhmm(chat.turns[0].at) : "";
@@ -478,7 +563,6 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
 
     return {
       greeting: owner ? this.tr("Od czego zaczynamy, {name}?", { name: owner }) : this.tr("Od czego zaczynamy?"),
-      ownerLabel: owner || this.tr("Ty"),
       hasTurns: turns.length > 0,
       stamp: originText,
       empty: !turns.length,
@@ -489,8 +573,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       profileBadge: activeClaudeAcc?.name ?? "",
       hasProfileBadge: Boolean(activeClaudeAcc),
       thinkLabel: this.tr("{who} myśli…", { who: this.props.botName || (tileAgent ? author : model.short) }),
-      suggestPlan: (e: unknown) => this.insert(this.tr("Ułóż plan pracy na dziś.") + " ", e as { currentTarget?: unknown }),
-      suggestTest: (e: unknown) => this.insert(this.tr("Zaproponuj testy dla") + " ", e as { currentTarget?: unknown }),
+      suggestPlan: () => this.insert(this.tr("Ułóż plan pracy na dziś.") + " "),
+      suggestTest: () => this.insert(this.tr("Zaproponuj testy dla") + " "),
       turns,
       chatError: !!chat.error && !(lastAgent && lastAgent.error),
       chatErrorText: chat.error ?? "",
@@ -512,7 +596,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       composerKey: (e: KeyboardEvent & { nativeEvent?: { isComposing?: boolean } }) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !e.nativeEvent?.isComposing) {
           e.preventDefault();
-          if (!chat.busy) this.submit(e as unknown as { currentTarget?: unknown });
+          this.submit();
         } else if (e.ctrlKey && e.key.toLowerCase() === "g") {
           e.preventDefault();
           void this.rewrite();
@@ -524,16 +608,47 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           }
         }
       },
-      attachments: atts.map((p, i) => ({ path: p.path, name: p.external ? this.tr("Poza projektem") + " · " + p.path : base(p.path), remove: () => this.setState((st) => ({ attachments: { ...st.attachments, [meta.id]: atts.filter((_, j) => j !== i) } })) })),
-      hasAttachments: atts.length > 0,
+      fieldRef: this.setField,
+      attachments: atts.map((p, i) => {
+        const src = isImage(p) ? previewOf(p.path) : undefined;
+        return {
+          path: p.path, src, file: !src, name: p.external ? this.tr("Poza projektem") + " · " + p.path : base(p.path),
+          mark: "#" + atts.slice(0, i + 1).filter(isImage).length,
+          remove: () => { this.removeAttachment(i); this.field?.focus(); },
+        };
+      }),
+      loadingTiles: Array.from({ length: s.loading }, (_, i) => i),
+      hasAttachments: atts.length > 0 || s.loading > 0,
       attach: async () => {
         this.setState({ menu: "" });
-        const picked = await actions.pickFiles();
-        if (picked.length) this.setState((st) => ({ attachments: { ...st.attachments, [meta.id]: [...(st.attachments[meta.id] ?? []), ...picked] } }));
+        this.add(await actions.pickFiles());
+      },
+      paste: (e: ClipboardEvent) => {
+        const files = pastedFiles(e.clipboardData);
+        if (!files.length || !actions.attachFiles) return;
+        e.preventDefault();
+        this.read(files, "paste");
+      },
+      dropping: s.dropping,
+      dragOver: (e: DragEvent) => {
+        if (!hasFileDrag(e.dataTransfer) || !actions.attachFiles) return;
+        e.preventDefault();
+        e.dataTransfer!.dropEffect = "copy";
+        // No reliable event says that the files left, but this one repeats while they stay.
+        window.clearTimeout(this.dropTimer);
+        this.dropTimer = window.setTimeout(() => this.setState({ dropping: false }), 400);
+        if (!s.dropping) this.setState({ dropping: true });
+      },
+      drop: (e: DragEvent) => {
+        if (!hasFileDrag(e.dataTransfer) || !actions.attachFiles) return;
+        e.preventDefault();
+        window.clearTimeout(this.dropTimer);
+        this.setState({ dropping: false });
+        this.read(Array.from(e.dataTransfer!.files), "drop");
       },
       showPlus: s.menu === "plus", plusMenu: menu("plus"),
-      files: fileList.map((path) => ({ path, add: (e: unknown) => this.insert("@" + path + " ", e as { currentTarget?: unknown }) })), noFiles: !fileList.length,
-      skills: skillList.map((name) => ({ name, add: (e: unknown) => this.insert("/" + name + " ", e as { currentTarget?: unknown }) })), noSkills: !skillList.length,
+      files: fileList.map((path) => ({ path, add: () => this.insert("@" + path + " ") })), noFiles: !fileList.length,
+      skills: skillList.map((name) => ({ name, add: () => this.insert("/" + name + " ") })), noSkills: !skillList.length,
       connectors: [...new Set(mcp.map((m) => m.name))].map((name) => ({
         name, on: !meta.disabledMcp?.includes(name), disabled: !!meta.mcpChanging || chat.busy,
         toggle: () => actions.setMcp?.(name, !!meta.disabledMcp?.includes(name))
@@ -718,10 +833,28 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           await this.dictation.start();
         })().catch((e) => this.props.toast(String(e)));
       },
-      working: chat.busy, idle: !chat.busy,
-      disabled: !chat.busy && (!!meta.mcpChanging || (!displayDraft.trim() && !atts.length)),
-      sendLabel: chat.busy ? this.tr("Zatrzymaj odpowiedź") : this.tr("Wyślij (Enter)"),
-      send: (e: unknown) => this.submit(e as { currentTarget?: unknown }),
+      // While the agent works, Stop stays and Send appears as soon as there is something to queue.
+      working: chat.busy,
+      stop: () => actions.interrupt(),
+      stopLabel: this.tr("Zatrzymaj odpowiedź"),
+      stopClass: queueing ? "ctool" : "btn-round send",
+      showSend: !chat.busy || queueing,
+      disabled: !!meta.mcpChanging || (!displayDraft.trim() && !atts.length),
+      sendLabel: chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
+      queueBar: actions.queue
+        ? createElement(QueueBar, {
+            queue: actions.queue, threadId: meta.id, root: meta.cwd, busy: chat.busy,
+            onEdit: (m) => {
+              // Its images come first, so the ones already in the field get the following numbers.
+              const own = renumberMarks(this.draft, (n) => n + m.attachments.filter(isImage).length);
+              this.setState((st) => ({
+                drafts: { ...st.drafts, [meta.id]: [m.text, own].filter(Boolean).join("\n") },
+                attachments: { ...st.attachments, [meta.id]: [...m.attachments, ...this.atts()] },
+              }));
+            },
+          })
+        : null,
+      send: () => this.submit(),
       // meta line
       host: this.tr("Ten Mac"), showHosts: s.menu === "hosts", hostMenu: menu("hosts"),
       hosts: [

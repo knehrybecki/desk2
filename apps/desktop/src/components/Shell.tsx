@@ -24,6 +24,7 @@ import { McpApprovalBanner } from "./McpApprovalBanner";
 import { RestoredSessions } from "./RestoredSessions";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
+import { LinkMenu } from "./links/LinkMenu";
 import { TranscriptionIndicator } from "./TranscriptionIndicator";
 import { Palette, type PaletteAction } from "./Palette";
 import { StatusBar } from "./StatusBar";
@@ -35,6 +36,7 @@ import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
 import { ToastProvider, useToast } from "./ui/toast";
 import { prefetchModelsInBackground } from "@/lib/modelCatalogCache";
+import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
@@ -43,6 +45,7 @@ type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | { kind: "kill
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  useTitlebar();
   if (path === "/freefall") {
     return <Outlet />;
   }
@@ -699,6 +702,7 @@ function ShellInner() {
         }}
       />}
       <SendSelection locked={locked} />
+      <LinkMenu locked={locked} />
       <RestoredSessions locked={locked} />
       <ComputerControl locked={locked} />
       <TopRightStack>

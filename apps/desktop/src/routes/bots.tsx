@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -10,6 +10,7 @@ import {
   Info,
   LayoutGrid,
   Loader2,
+  Paperclip,
   Pencil,
   Play,
   Plus,
@@ -28,7 +29,9 @@ import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { ChatPane } from "@/components/chat/ChatPane";
+import { RichMarkdown } from "@/components/chat/RichMarkdown";
 import { effortLabel } from "@/lib/chatChoices";
+import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, withOlder, type DotOutgoing, type DotPage } from "@/lib/dotChat";
 import {
   MODEL_CATALOG_GC_MS,
   MODEL_CATALOG_STALE_MS,
@@ -37,11 +40,14 @@ import {
   readCachedCatalogTimestamp,
 } from "@/lib/modelCatalogCache";
 import { emptyChat } from "@/lib/chatModel";
-import { describeCron, parseRoutineFromMessage } from "@/lib/routineParser";
+import { describeCron } from "@/lib/routineParser";
+import { addRoutine, applyRoutineRequest, removeRoutine as withoutRoutine, routineNote, routineRequest, type RoutineResult } from "@/lib/botRoutines";
+import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
+import { botSession } from "@/lib/nativeBrowser";
+import { SessionBrowser } from "@/components/links/SessionBrowser";
 import {
   AGENTS,
   baseName,
-  botBrowserHash,
   botModelsForAgent,
   detectGeminiProgram,
   draftFromSpec,
@@ -72,22 +78,6 @@ interface ChatGptDotStatus {
   detail: string;
 }
 
-interface ChatGptDotMessage {
-  id: string;
-  role: string;
-  text: string;
-  createdAtMs: number;
-  optimistic?: boolean;
-}
-
-interface ChatGptDotSendResult {
-  sent: ChatGptDotMessage;
-  reply: ChatGptDotMessage | null;
-  messages: ChatGptDotMessage[];
-  dotId: string;
-  roomId: string;
-}
-
 const ROUTINE_PRESETS = [
   { label: "Co 15 min", cron: "*/15 * * * *" },
   { label: "Co 30 min", cron: "*/30 * * * *" },
@@ -112,14 +102,13 @@ const BOT_AVATARS = [
   "bot-blob-grey",
 ];
 
+/** The hour, with the day in front when it was not today. */
 function fmtMsgClock(ms: number): string {
-  if (!ms || !Number.isFinite(ms)) return "";
-  try {
-    const d = new Date(ms);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  } catch {
-    return "";
-  }
+  if (!ms) return "";
+  const at = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const clock = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  return at.toDateString() === new Date().toDateString() ? clock : `${two(at.getDate())}.${two(at.getMonth() + 1)}, ${clock}`;
 }
 
 /** Dedicated synced ChatGPT Dot chat panel rendered right inside Boty when Dot is selected. */
@@ -129,7 +118,10 @@ function ChatGptDotPane({
   onToggleInspector,
   onRefreshStatus,
   onOpenBrowser,
+  browser,
 }: {
+  /** Dot's own browser beside the chat, when it is open. */
+  browser: ReactNode;
   status: ChatGptDotStatus;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
@@ -140,70 +132,70 @@ function ChatGptDotPane({
   const toast = useToast();
   const qc = useQueryClient();
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [optimistic, setOptimistic] = useState<ChatGptDotMessage[]>([]);
-  const [awaitingReplyUntil, setAwaitingReplyUntil] = useState(0);
-  const [awaitingAfterSentId, setAwaitingAfterSentId] = useState<string>("");
-  const [sendError, setSendError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  /** Distance to the bottom before older messages came in on top. */
+  const keepFromEnd = useRef(0);
 
-  const awaitingReply = awaitingReplyUntil > Date.now();
+  const { dotId } = status;
   const dotTitle =
     status.dotName && status.dotName.toLowerCase() !== "dot"
       ? `${status.dotName} (ChatGPT)`
       : "Dot (ChatGPT)";
 
   const historyQuery = useQuery({
-    queryKey: ["chatgpt-dot-history", status.dotId],
-    queryFn: () =>
-      invoke<ChatGptDotMessage[]>("chatgpt_dot_history", {
-        dotId: status.dotId,
-        limit: 50,
-      }),
+    queryKey: dotHistoryKey(dotId),
+    queryFn: async () => {
+      const page = await readDotPage(dotId);
+      return withNewest(qc.getQueryData<DotPage>(dotHistoryKey(dotId)), page);
+    },
     enabled: isTauriRuntime() && status.available && status.connected,
-    refetchInterval: awaitingReply ? 2_500 : 12_000,
+    refetchInterval: (query) => (awaitsDot(query.state.data) ? 2_500 : 12_000),
     retry: false,
   });
+  const { data: outgoing = [] } = useQuery<DotOutgoing[]>({
+    queryKey: dotOutgoingKey(dotId),
+    queryFn: () => [],
+    enabled: false,
+    gcTime: Infinity,
+  });
 
-  // Stop fast polling once a newer assistant message arrives or deadline passes.
-  useEffect(() => {
-    if (!awaitingReplyUntil) return;
-    const synced = historyQuery.data ?? [];
-    if (awaitingAfterSentId && synced.length > 0) {
-      const idx = synced.findIndex((m) => m.id === awaitingAfterSentId);
-      if (idx >= 0 && synced.slice(idx + 1).some((m) => m.role !== "user")) {
-        setAwaitingReplyUntil(0);
-        setAwaitingAfterSentId("");
-        return;
-      }
-    }
-    const id = window.setInterval(() => {
-      if (Date.now() >= awaitingReplyUntil) {
-        setAwaitingReplyUntil(0);
-        setAwaitingAfterSentId("");
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [awaitingAfterSentId, awaitingReplyUntil, historyQuery.data]);
-
-  const messages = useMemo(() => {
-    const synced = historyQuery.data ?? [];
-    if (!optimistic.length) return synced;
-    const seen = new Set(synced.map((m) => m.id));
-    const extras = optimistic.filter((m) => !seen.has(m.id));
-    return [...synced, ...extras];
-  }, [historyQuery.data, optimistic]);
+  const messages = historyQuery.data?.messages ?? [];
+  const older = historyQuery.data?.older ?? null;
+  const sending = outgoing.some((m) => !m.error);
+  const awaitingReply = !outgoing.length && awaitsDot(historyQuery.data);
+  const firstId = messages[0]?.id;
+  const lastId = messages.at(-1)?.id;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages.length, sending, awaitingReply]);
+  }, [lastId, outgoing.length, awaitingReply]);
+
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    if (box && keepFromEnd.current) box.scrollTop = box.scrollHeight - keepFromEnd.current;
+    keepFromEnd.current = 0;
+  }, [firstId]);
+
+  const loadOlder = async (before: string) => {
+    setLoadingOlder(true);
+    try {
+      const page = await readDotPage(dotId, before);
+      const box = scrollRef.current;
+      keepFromEnd.current = box ? box.scrollHeight - box.scrollTop : 0;
+      qc.setQueryData<DotPage>(dotHistoryKey(dotId), (known) => known && withOlder(known, page, before));
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   const handleRefresh = useCallback(async () => {
     if (refreshing) return;
     setRefreshing(true);
-    setSendError("");
     try {
       await onRefreshStatus();
       await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history"] });
@@ -214,50 +206,14 @@ function ChatGptDotPane({
     }
   }, [onRefreshStatus, qc, refreshing, toast]);
 
-  const handleSend = useCallback(async () => {
-    const clean = draft.trim();
-    if (!clean || sending) return;
-    setSendError("");
-    setSending(true);
-    const tempId = `dot-opt-${Date.now().toString(36)}`;
-    const pendingMsg: ChatGptDotMessage = {
-      id: tempId,
-      role: "user",
-      text: clean,
-      createdAtMs: Date.now(),
-      optimistic: true,
-    };
-    setOptimistic((prev) => [...prev, pendingMsg]);
+  const handleSend = () => {
+    const text = draft.trim();
+    if (!text) return;
     setDraft("");
-
-    try {
-      const result = await invoke<ChatGptDotSendResult>("chatgpt_dot_send", {
-        text: clean,
-        dotId: status.dotId,
-      });
-      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
-      if (result.messages.length > 0) {
-        qc.setQueryData(["chatgpt-dot-history", status.dotId], result.messages);
-      } else {
-        await qc.invalidateQueries({ queryKey: ["chatgpt-dot-history", status.dotId] });
-      }
-      if (!result.reply) {
-        // Dot accepted the message and is still computing a reply in ChatGPT — poll gently for real sync.
-        setAwaitingAfterSentId(result.sent.id);
-        setAwaitingReplyUntil(Date.now() + 45_000);
-      } else {
-        setAwaitingAfterSentId("");
-        setAwaitingReplyUntil(0);
-      }
-    } catch (e) {
-      setOptimistic((prev) => prev.filter((m) => m.id !== tempId));
-      setDraft(clean);
-      setSendError(String(e));
-    } finally {
-      setSending(false);
-      inputRef.current?.focus();
-    }
-  }, [draft, qc, sending, status.dotId]);
+    void sendToDot(qc, dotId, { requestId: crypto.randomUUID(), text, createdAtMs: Date.now() });
+  };
+  const forget = (requestId: string) =>
+    qc.setQueryData<DotOutgoing[]>(dotOutgoingKey(dotId), (list = []) => list.filter((m) => m.requestId !== requestId));
 
   const historyError = historyQuery.error ? String(historyQuery.error) : "";
 
@@ -334,19 +290,16 @@ function ChatGptDotPane({
             </div>
           )}
 
-          {(sendError || historyError) && (
-            <div className="bots-dot-error" role="alert">
-              <span>{sendError || historyError}</span>
-              {sendError && (
-                <button type="button" className="icon-btn" aria-label={tr("Zamknij błąd")} onClick={() => setSendError("")}>
-                  <X size={13} />
+          {historyError && <div className="bots-dot-error" role="alert"><span>{historyError}</span></div>}
+
+          <div className="bots-dot-scroll grow" ref={scrollRef}>
+            <div className="content bots-dot-turns">
+              {older && (
+                <button type="button" className="btn-ghost btn-sm bots-dot-older" disabled={loadingOlder} onClick={() => void loadOlder(older)}>
+                  {loadingOlder && <Loader2 size={12} className="bots-spin" aria-hidden="true" />} {tr("Starsze wiadomości")}
                 </button>
               )}
-            </div>
-          )}
 
-          <div className="bots-dot-scroll grow">
-            <div className="content bots-dot-turns">
               {historyQuery.isPending && status.connected && messages.length === 0 && (
                 <div className="bots-dot-empty">
                   <Loader2 size={18} className="bots-spin muted" aria-hidden="true" />
@@ -354,7 +307,7 @@ function ChatGptDotPane({
                 </div>
               )}
 
-              {!historyQuery.isPending && messages.length === 0 && (
+              {!historyQuery.isPending && !messages.length && !outgoing.length && (
                 <div className="bots-dot-empty">
                   <span className="bots-dot-hero-badge">
                     <Sparkles size={18} aria-hidden="true" />
@@ -374,43 +327,50 @@ function ChatGptDotPane({
               )}
 
               {messages.map((m) => {
-                const isUser = m.role === "user";
-                return (
-                  <div key={m.id} className={isUser ? "stack user-turn" : "agent-turn"}>
-                    {isUser ? (
-                      <>
-                        <div className={`bubble say${m.optimistic ? " is-pending" : ""}`}>{m.text}</div>
-                        <div className="msg-actions is-user">
-                          <span className="msg-time">
-                            {m.optimistic ? tr("Wysyłam…") : fmtMsgClock(m.createdAtMs)}
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="row" style={{ gap: 7, alignItems: "center" }}>
-                          <AgentAvatar id="codex" size="xs" />
-                          <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
-                          <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
-                        </div>
-                        <div className="turn-body">
-                          <div className="say">{m.text}</div>
-                        </div>
-                      </>
-                    )}
+                const files = m.files?.map((name, i) => (
+                  <div key={i} className="row mono muted bots-dot-file"><Paperclip size={13} aria-hidden="true" /> {name || tr("Plik bez nazwy")}</div>
+                ));
+                return m.role === "user" ? (
+                  <div key={m.id} className="stack user-turn">
+                    {m.text && <div className="bubble say">{m.text}</div>}
+                    {files}
+                    <div className="msg-actions is-user"><span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span></div>
+                  </div>
+                ) : (
+                  <div key={m.id} className="agent-turn">
+                    <div className="row" style={{ gap: 7, alignItems: "center" }}>
+                      <AgentAvatar id="codex" size="xs" />
+                      <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
+                      <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
+                    </div>
+                    <div className="turn-body">
+                      {m.text && <RichMarkdown text={m.text} />}
+                      {files}
+                    </div>
                   </div>
                 );
               })}
 
-              {(sending || awaitingReply) && (
+              {outgoing.map((m) => (
+                <div key={m.requestId} className="stack user-turn">
+                  <div className="bubble say is-pending">{m.text}</div>
+                  {m.error ? (
+                    <div className="row bots-dot-failed" role="alert">
+                      <span>{tr("Nie wysłano.")} {m.error}</span>
+                      <button type="button" className="btn-ghost btn-sm" onClick={() => void sendToDot(qc, dotId, m)}>{tr("Wyślij ponownie")}</button>
+                      <button type="button" className="icon-btn" title={tr("Usuń wiadomość")} aria-label={tr("Usuń wiadomość")} onClick={() => forget(m.requestId)}><X size={13} /></button>
+                    </div>
+                  ) : (
+                    <div className="msg-actions is-user"><span className="msg-time">{tr("Wysyłam…")}</span></div>
+                  )}
+                </div>
+              ))}
+
+              {awaitingReply && (
                 <div className="agent-turn bots-dot-thinking">
                   <div className="row work-line">
                     <Loader2 size={13} className="bots-spin" aria-hidden="true" />
-                    <span>
-                      {sending
-                        ? tr("Wysyłam do ChatGPT Dot i czekam na odpowiedź…")
-                        : tr("Dot przetwarza wiadomość w ChatGPT…")}
-                    </span>
+                    <span>{tr("Czekam na odpowiedź Dota…")}</span>
                   </div>
                 </div>
               )}
@@ -421,10 +381,8 @@ function ChatGptDotPane({
           <div className="content composer-wrap">
             <div className="composer">
               <textarea
-                ref={inputRef}
                 rows={2}
                 value={draft}
-                disabled={sending}
                 placeholder={
                   status.connected
                     ? tr("Napisz wiadomość do ChatGPT Dot…")
@@ -435,7 +393,7 @@ function ChatGptDotPane({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    void handleSend();
+                    handleSend();
                   }
                 }}
               />
@@ -449,17 +407,18 @@ function ChatGptDotPane({
                 <button
                   type="button"
                   className="icon-btn send"
-                  disabled={sending || !draft.trim()}
+                  disabled={!draft.trim()}
                   title={tr("Wyślij do ChatGPT Dot")}
                   aria-label={tr("Wyślij do ChatGPT Dot")}
-                  onClick={() => void handleSend()}
+                  onClick={handleSend}
                 >
-                  {sending ? <Loader2 size={14} className="bots-spin" /> : <ArrowUp size={15} />}
+                  <ArrowUp size={15} />
                 </button>
               </div>
             </div>
           </div>
         </div>
+        {browser}
 
         {inspectorOpen && (
           <aside className="bots-inspector" aria-label={tr("Informacje o ChatGPT Dot")}>
@@ -542,7 +501,7 @@ export function BotsView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads } = useChats();
-  const { projects, layout, home, agents } = useDesk();
+  const { projects, layout, home, agents, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const native = isTauriRuntime();
 
   const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
@@ -639,41 +598,42 @@ export function BotsView() {
     [activeBot],
   );
 
-  const openBotBrowser = useCallback((botId: string, botName: string, initialUrl?: string) => {
-    window.location.hash = botBrowserHash(botId, botName, initialUrl);
-  }, []);
+  // Each bot's browser opens beside its own chat, never on the Przeglądarka screen.
+  const browserSession = isDotSelected ? botSession("chatgpt-dot") : activeBot ? botSession(activeBot.id) : null;
+  const browserOpen = useLinks().open.has(browserSession ?? "");
+  useEffect(() => (browserSession ? registerBesideHost(browserSession) : undefined), [browserSession]);
+  const toggleBotBrowser = () => {
+    if (browserSession && browserOpen) closeBeside(browserSession);
+    else openBeside();
+  };
+  const botBrowser = browserSession && browserOpen && (
+    <SessionBrowser key={browserSession} session={browserSession} start={isDotSelected ? CHATGPT_DOT_URL : undefined}
+      blocked={modalOpen || locked || paletteOpen || runOpen || newProjectOpen} />
+  );
 
-  const saveRoutine = async (bot: Bot, cron: string, task?: string) => {
-    const existing = bot.triggers.filter((t) => t.kind !== "manual");
-    const hasCron = existing.some((t) => t.kind === "schedule" && t.cron === cron);
-    const triggers: BotTrigger[] = hasCron ? existing : [...existing, { kind: "schedule", cron }];
-    const cleanTask = task?.trim();
-    const nextPrompt =
-      cleanTask && !bot.prompt.toLowerCase().includes(cleanTask.toLowerCase())
-        ? bot.prompt && bot.prompt !== bot.name
-          ? `${bot.prompt}\n\nRutyna (${describeCron(cron)}): ${cleanTask}`
-          : cleanTask
-        : bot.prompt || cleanTask || bot.name;
-    const spec: BotSpec = {
-      ...specOf(bot),
-      prompt: nextPrompt,
-      triggers,
-      paused: false,
-    };
-    await api.automationsUpdate(bot.id, spec);
+  const saveRoutines = async (bot: Bot, result: RoutineResult) => {
+    if (!result.patch) return;
+    await api.automationsUpdate(bot.id, { ...specOf(bot), ...result.patch });
     await qc.invalidateQueries({ queryKey: ["automations"] });
   };
+  const saveRoutine = (bot: Bot, cron: string, task = "") => saveRoutines(bot, addRoutine(bot, cron, task));
 
-  const handleBotUserMessage = (text: string) => {
-    if (!activeBot) return;
-    const parsed = parseRoutineFromMessage(text);
-    if (!parsed) return;
-    void saveRoutine(activeBot, parsed.cron, parsed.task)
-      .then(() => {
+  /** Desk runs the bot's routines, so it changes them itself; the agent only gets to know what happened. */
+  const handleBotUserMessage = (text: string): Promise<string> | null => {
+    const request = activeBot && routineRequest(text);
+    if (!activeBot || !request) return null;
+    const result = applyRoutineRequest(activeBot, request);
+    return saveRoutines(activeBot, result).then(() => {
+      if (result.patch) {
         setInspectorOpen(true);
-        toast(tr("Dodano rutynę · {label}").replace("{label}", parsed.label));
-      })
-      .catch((e) => toast(String(e)));
+        const message = { added: tr("Dodano rutynę · {label}"), changed: tr("Zmieniono rutynę · {label}"), removed: tr("Usunięto rutynę."), paused: tr("Wstrzymano rutyny bota."), which: "", talk: "" }[result.kind];
+        toast(message.replace("{label}", result.previous ? `${result.previous} → ${result.label}` : result.label));
+      }
+      return routineNote(result);
+    }).catch((e) => {
+      toast(String(e));
+      return `[Desk: nie udało się zapisać rutyny (${String(e)}). Powiedz o tym właścicielowi. Nie twórz własnej pętli ani crona.]`;
+    });
   };
 
   const toggleBotPaused = async (bot: Bot) => {
@@ -687,10 +647,7 @@ export function BotsView() {
 
   const removeRoutine = async (bot: Bot, cron: string) => {
     try {
-      const rest = bot.triggers.filter((t) => !(t.kind === "schedule" && t.cron === cron));
-      const triggers: BotTrigger[] = rest.length ? rest : [{ kind: "manual" }];
-      await api.automationsUpdate(bot.id, { ...specOf(bot), triggers });
-      await qc.invalidateQueries({ queryKey: ["automations"] });
+      await saveRoutines(bot, withoutRoutine(bot, cron));
       toast(tr("Usunięto rutynę."));
     } catch (e) {
       toast(String(e));
@@ -1079,7 +1036,8 @@ export function BotsView() {
             onRefreshStatus={async () => {
               await dotStatusQuery.refetch();
             }}
-            onOpenBrowser={() => openBotBrowser("chatgpt-dot", "Dot (ChatGPT)", CHATGPT_DOT_URL)}
+            onOpenBrowser={() => void openBeside()}
+            browser={botBrowser}
           />
         ) : activeBot ? (
           <>
@@ -1103,8 +1061,9 @@ export function BotsView() {
                 <button
                   type="button"
                   className="bots-browser-btn"
-                  title={tr("Otwórz dedykowaną sesję BrowserOS dla tego bota")}
-                  onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
+                  aria-pressed={browserOpen}
+                  title={tr("Własna przeglądarka tego bota, obok rozmowy")}
+                  onClick={toggleBotBrowser}
                 >
                   <Globe size={13} aria-hidden="true" />
                   <span>{tr("Przeglądarka bota")}</span>
@@ -1140,6 +1099,7 @@ export function BotsView() {
                   />
                 )}
               </div>
+              {botBrowser}
 
               {inspectorOpen && (
                 <aside className="bots-inspector" aria-label={tr("Rutyny bota")}>
@@ -1199,7 +1159,7 @@ export function BotsView() {
                       <button
                         type="button"
                         className="btn-ghost btn-sm bots-insp-browser-btn"
-                        onClick={() => openBotBrowser(activeBot.id, activeBot.name)}
+                        onClick={toggleBotBrowser}
                       >
                         <Globe size={13} aria-hidden="true" /> {tr("Przeglądarka bota")}
                       </button>

@@ -16,6 +16,7 @@ use parse::Turn;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, VecDeque};
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -461,9 +462,21 @@ impl Config {
         let mut files = Vec::new();
         let mut images = Vec::new();
         let mut blocks = Vec::new();
+        let mut shown = Vec::new();
         for attachment in attachments {
-            let (path, data) = match attachment {
-                Attachment::Picked { path, image, .. } => (path, image),
+            let data = match attachment {
+                Attachment::Picked { path, image: Some(data), .. } => {
+                    // A pasted image that could not be saved has a name, but no file.
+                    if path.is_absolute() {
+                        shown.push(path);
+                    }
+                    data
+                }
+                // A file, or an image nobody could read: a reference only, subject to CLI permissions.
+                Attachment::Picked { path, image: None, .. } => {
+                    files.push(path);
+                    continue;
+                }
                 Attachment::Path(path) => {
                     let path = self.cwd.join(path);
                     if image_type(&path).is_none() {
@@ -481,21 +494,10 @@ impl Config {
                         self.cwd.clone()
                     };
                     let rel = path.strip_prefix(&root).map_err(|_| "Select external images with the file picker")?;
-                    let bytes = crate::project::read_regular(&root, rel, MAX_INLINE_IMAGE)?;
-                    (path, Some(STANDARD.encode(bytes)))
+                    STANDARD.encode(crate::project::read_regular(&root, rel, MAX_INLINE_IMAGE)?)
                 }
             };
-            let Some((ext, media, format)) = image_type(&path) else {
-                // Non-image attachments are references only, subject to CLI permissions.
-                files.push(path);
-                continue;
-            };
-            let data = data.ok_or("Missing image snapshot")?;
-            if data.len() > (MAX_INLINE_IMAGE as usize).div_ceil(3) * 4 {
-                return Err("Image is too large".into());
-            }
-            let bytes = STANDARD.decode(&data).map_err(|e| e.to_string())?;
-            validate_image(&bytes, format)?;
+            let (bytes, (ext, media, _)) = decode_image(&data)?;
             if self.agent == Agent::Claude {
                 blocks.push(json!({"type":"image","source":{"type":"base64","media_type":media,"data":data}}));
             } else {
@@ -508,6 +510,9 @@ impl Config {
         }
         if !files.is_empty() {
             text.push_str(&format!("\n\nAttached file paths: {}", json!(files)));
+        }
+        if !shown.is_empty() {
+            text.push_str(&format!("\n\nThe attached images are also files: {}", json!(shown)));
         }
         if self.agent == Agent::Claude {
             let content = if blocks.is_empty() {
@@ -527,6 +532,10 @@ impl Config {
 }
 
 const MAX_INLINE_IMAGE: u64 = 5 * 1024 * 1024;
+/// What the file picker hands to the page, which makes a large image smaller before it is sent.
+const MAX_PICKED_IMAGE: u64 = 40 * 1024 * 1024;
+const PASTED_PREFIX: &str = "obraz-";
+const PASTED_KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
@@ -537,28 +546,71 @@ pub enum Attachment {
     Picked { path: PathBuf, external: bool, image: Option<String> },
 }
 
-fn image_type(path: &Path) -> Option<(&'static str, &'static str, image::ImageFormat)> {
+/// Extension, media type and format of an image the agents accept.
+type ImageType = (&'static str, &'static str, image::ImageFormat);
+
+fn accepted(format: image::ImageFormat) -> Option<ImageType> {
     use image::ImageFormat::*;
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => Some((".png", "image/png", Png)),
-        "jpg" | "jpeg" => Some((".jpg", "image/jpeg", Jpeg)),
-        "webp" => Some((".webp", "image/webp", WebP)),
-        "gif" => Some((".gif", "image/gif", Gif)),
+    match format {
+        Png => Some((".png", "image/png", Png)),
+        Jpeg => Some((".jpg", "image/jpeg", Jpeg)),
+        WebP => Some((".webp", "image/webp", WebP)),
+        Gif => Some((".gif", "image/gif", Gif)),
         _ => None,
     }
 }
 
-fn validate_image(bytes: &[u8], format: image::ImageFormat) -> Result<(), String> {
-    if bytes.len() as u64 > MAX_INLINE_IMAGE || image::guess_format(bytes).ok() != Some(format) {
-        return Err("Invalid or oversized image".into());
+fn image_type(path: &Path) -> Option<ImageType> {
+    accepted(image::ImageFormat::from_path(path).ok()?)
+}
+
+/// Bytes of a complete image and its type by content: a name can lie ("photo.png" that is a JPEG).
+fn decode_image(data: &str) -> Result<(Vec<u8>, ImageType), String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let refused = || tr!("Obrazek jest uszkodzony albo za duży", "The image is damaged or too large").to_string();
+    if data.len() > (MAX_INLINE_IMAGE as usize).div_ceil(3) * 4 {
+        return Err(refused());
     }
-    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    let bytes = STANDARD.decode(data).map_err(|_| refused())?;
+    let kind = image::guess_format(&bytes).ok().and_then(accepted).ok_or_else(refused)?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(&bytes), kind.2);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16384);
     limits.max_image_height = Some(16384);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    reader.decode().map(|_| ()).map_err(|e| format!("Invalid image: {e}"))
+    reader.decode().map_err(|_| refused())?;
+    Ok((bytes, kind))
+}
+
+/// A pasted image has no file. Desk keeps a copy for a while: a terminal chat can only take a path,
+/// and any agent may need the file itself ("put this picture on the page").
+fn keep_image(dir: &Path, data: &str) -> Result<PathBuf, String> {
+    let (bytes, (ext, ..)) = decode_image(data)?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let old = || entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > PASTED_KEPT));
+        if entry.file_name().to_string_lossy().starts_with(PASTED_PREFIX) && old() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let name = format!("{PASTED_PREFIX}{}-", chrono::Local::now().format("%Y-%m-%d-%H%M%S"));
+    let mut file = tempfile::Builder::new().prefix(&name).suffix(ext).tempfile_in(dir).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    file.keep().map(|(_, path)| path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+pub fn chat_keep_image(lock: State<crate::lock::Lock>, data: String) -> Result<PathBuf, String> {
+    unlocked(&lock)?;
+    keep_image(&crate::env::support_dir().join("pasted"), &data)
+}
+
+/// Images the page can show, so also the ones it has to convert for the agent (an iPhone photo).
+fn is_picture(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "heic" | "heif" | "avif" | "tif" | "tiff" | "bmp")
+    })
 }
 
 fn is_capture(path: &Path) -> bool {
@@ -580,12 +632,11 @@ fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
         return Err("Attachment points outside the project".into());
     }
     let name = path.file_name().ok_or("Invalid selection")?;
-    let image = if image_type(&path).is_some() {
-        let bytes = crate::project::read_regular(&dir, Path::new(name), MAX_INLINE_IMAGE)?;
-        Some(STANDARD.encode(bytes))
-    } else {
-        None
-    };
+    // One unreadable image must not cancel the whole selection: it goes by path.
+    let image = is_picture(&path)
+        .then(|| crate::project::read_regular(&dir, Path::new(name), MAX_PICKED_IMAGE).ok())
+        .flatten()
+        .map(|bytes| STANDARD.encode(bytes));
     Ok(Attachment::Picked { path: dir.join(name), external, image })
 }
 
@@ -922,7 +973,7 @@ impl Chat {
             rpc.receive(line, &self.config, &process.images, turn, &mut events)?
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            None
+            turn.allow_looking(&mut events)
         };
         self.session_id = turn.session_id.clone();
         for event in &mut events {
@@ -1095,7 +1146,7 @@ impl Chat {
                 return Err("Unknown or expired permission request".into());
             }
             let response = if let Some(rpc) = chat.process.as_mut().and_then(|p| p.rpc.as_mut()) {
-                rpc.answer(id, allow)?
+                rpc.answer(id, allow, always)?
             } else {
                 chat.turn.as_mut().and_then(|turn| turn.pending.remove(id))
                     .ok_or("Unknown or expired permission request")?.response(id, allow, always)
@@ -1476,7 +1527,7 @@ fn open_chat<R: tauri::Runtime>(
                 ChatEvent::TurnEnd { interrupted, .. } => Some(*interrupted),
                 _ => None,
             };
-            emit_event(&app, &chat_id, event);
+            emit_event(&app, &chat_id, crate::browser_tool::readable(&chat_id, event));
             if let Some(interrupted) = ended {
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
@@ -1605,7 +1656,7 @@ pub fn chat_start(
     });
     if desk_mcp.is_none() {
         config.computer = handle.state::<crate::mcp::AppMcp>().0.register_computer_session(
-            agent_name, &config.cwd.to_string_lossy(), permission == Permission::Read,
+            agent_name, &config.cwd.to_string_lossy(), permission == Permission::Read, None,
         )?;
     }
     // Files as they were before the chat started: the file panel shows what this chat changed.
@@ -2051,8 +2102,48 @@ mod tests {
         assert_eq!(content[1]["type"], "image");
         assert_eq!(content[1]["source"]["media_type"], "image/png");
         assert_eq!(content[1]["source"]["data"], STANDARD.encode(bytes));
-        let bad = picked_attachment(dir.path(), path).unwrap();
+        assert!(content[0]["text"].as_str().unwrap().contains("a b.PNG"), "the agent may need the file itself");
+        let bad = picked_attachment(dir.path(), path.clone()).unwrap();
         assert!(claude.prompt("x".into(), vec![bad]).is_err());
+        // The page could not read it either: the agent gets the path.
+        let unread = Attachment::Picked { path, external: true, image: None };
+        let (body, _) = claude.prompt("x".into(), vec![unread]).unwrap();
+        let user: Value = serde_json::from_str(&body).unwrap();
+        assert!(user["message"]["content"].as_str().unwrap().contains("Attached file paths"));
+    }
+
+    #[test]
+    fn pasted_images_are_kept_for_a_while_and_sent_by_their_content() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let dir = tempfile::tempdir().unwrap();
+        let pasted = dir.path().join("pasted");
+        fs::create_dir(&pasted).unwrap();
+        let aged = |name: &str| {
+            let path = pasted.join(name);
+            let file = fs::File::create(&path).unwrap();
+            file.set_modified(std::time::SystemTime::now() - PASTED_KEPT - Duration::from_secs(60)).unwrap();
+            path
+        };
+        let (old, foreign) = (aged("obraz-old.png"), aged("notes.png"));
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 1).write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+        let data = STANDARD.encode(jpeg.get_ref());
+
+        let path = keep_image(&pasted, &data).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), *jpeg.get_ref());
+        assert_eq!(path.extension().unwrap(), "jpg");
+        assert!(!old.exists() && foreign.exists(), "only Desk's own old copies go away");
+        assert!(keep_image(&pasted, &STANDARD.encode("not an image")).is_err());
+
+        // A downloaded "photo.png" that is really a JPEG.
+        let named = Attachment::Picked { path: "/x/photo.png".into(), external: true, image: Some(data.clone()) };
+        let (body, _) = config(Agent::Claude, Permission::Read).prompt("look".into(), vec![named]).unwrap();
+        let user: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(user["message"]["content"][1]["source"]["media_type"], "image/jpeg");
+        // No file: nothing to point at.
+        let unsaved = Attachment::Picked { path: "obraz-1.jpg".into(), external: true, image: Some(data) };
+        let (text, images) = config(Agent::Codex, Permission::Read).prompt("look".into(), vec![unsaved]).unwrap();
+        assert_eq!((text.as_str(), images.len()), ("look", 1));
     }
 
     #[test]

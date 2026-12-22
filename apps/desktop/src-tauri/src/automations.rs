@@ -837,7 +837,8 @@ impl BotRunner for DesktopCliRunner {
     }
     fn run_with_progress(&self, req: &RunRequest, progress: &dyn Fn(&str)) -> Result<String, String> {
         let mcp = self.0.try_state::<crate::mcp::AppMcp>().ok_or("Desk jeszcze uruchamia narzędzia. Spróbuj ponownie.")?;
-        let session = mcp.0.register_computer_session(&req.bot.spec.agent, &req.bot.spec.project_path, req.bot.spec.permissions.mode == PermissionMode::Read)?;
+        let spec = &req.bot.spec;
+        let session = mcp.0.register_computer_session(&spec.agent, &spec.project_path, spec.permissions.mode == PermissionMode::Read, Some(&req.bot.id))?;
         run_routed(req, progress, session.as_ref())
     }
 }

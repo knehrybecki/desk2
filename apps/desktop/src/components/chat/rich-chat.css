@@ -7,8 +7,23 @@
 .rich-markdown :first-child { margin-top: 0; }
 .rich-markdown :last-child { margin-bottom: 0; }
 .rich-markdown p { margin: 0 0 12px; }
-.rich-markdown table { border-collapse: collapse; display: block; max-width: 100%; overflow: auto; }
+/* The base reset makes headings plain text and takes the numbers and bullets off lists. */
+.rich-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 18px 0 8px; font-size: 1em; font-weight: 650; line-height: 1.35; }
+.rich-markdown h1 { font-size: 1.3em; }
+.rich-markdown h2 { font-size: 1.15em; }
+.rich-markdown h3 { font-size: 1.05em; }
+.rich-markdown :is(ul, ol) { display: block; margin: 0 0 12px; padding-left: 1.7em; }
+.rich-markdown ul { list-style: disc; }
+.rich-markdown ol { list-style: decimal; }
+.rich-markdown li + li { margin-top: 4px; }
+.rich-markdown li :is(ul, ol) { margin: 4px 0 0; }
+.rich-markdown li::marker { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.rich-markdown .task-list-item { list-style: none; }
+.rich-markdown .task-list-item > input { margin: 0 .5em 0 -1.4em; vertical-align: -.1em; }
+.rich-markdown hr { margin: 16px 0; border: 0; border-top: 1px solid var(--hairline-strong); }
+.rich-markdown table { border-collapse: collapse; display: block; max-width: 100%; overflow: auto; margin: 0 0 12px; }
 .rich-markdown th, .rich-markdown td { border: 1px solid var(--hairline-strong); padding: 6px 10px; }
+.rich-markdown th { font-weight: 600; text-align: left; }
 .rich-code {
   background: var(--elevated-2);
   border: 1px solid var(--hairline);
@@ -24,7 +39,7 @@
   font-size: 12px;
 }
 .rich-markdown img { max-width: 100%; max-height: 480px; object-fit: contain; }
-.rich-markdown blockquote { border-left: 3px solid var(--hairline-strong); padding-left: 12px; color: var(--fg-muted); }
+.rich-markdown blockquote { margin: 0 0 12px; border-left: 3px solid var(--hairline-strong); padding-left: 12px; color: var(--fg-muted); }
 .rich-markdown .hljs-keyword, .rich-markdown .hljs-selector-tag { color: var(--accent); }
 .rich-markdown .hljs-string, .rich-markdown .hljs-title { color: var(--emerald); }
 .rich-markdown .hljs-comment { color: var(--fg-muted); }

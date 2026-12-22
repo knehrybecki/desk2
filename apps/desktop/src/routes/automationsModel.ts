@@ -1,7 +1,6 @@
 import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTrigger, ChatAgent } from "@desk2/protocol";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import { effortLabel, type Catalog, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
-import { SCREEN_ROUTE } from "@/lib/nav";
 
 export const SCHEDULES = [
   { name: "Codziennie 8:30", label: "Codziennie o 8:30", cron: "30 8 * * *" },
@@ -533,10 +532,4 @@ export function formatBotModelBadge(
     return effText ? `${modelLabel} · ${effText}` : modelLabel;
   }
   return effText ? `${agentName} · ${effText}` : agentName;
-}
-
-/** Hash route opening a dedicated BrowserOS session scoped to a specific bot. */
-export function botBrowserHash(botId: string, botName: string, initialUrl?: string): string {
-  const base = `#${SCREEN_ROUTE.przegladarka}?profile=bot:${encodeURIComponent(botId)}&name=${encodeURIComponent(botName)}`;
-  return initialUrl ? `${base}&url=${encodeURIComponent(initialUrl)}` : base;
 }

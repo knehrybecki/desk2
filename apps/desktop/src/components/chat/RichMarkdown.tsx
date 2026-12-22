@@ -5,6 +5,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import DOMPurify from "dompurify";
+import { openLink } from "@/lib/links";
 import "katex/dist/katex.min.css";
 import "./rich-chat.css";
 
@@ -56,6 +57,7 @@ export function RichMarkdown({ text, root = "" }: {text: string; root?: string})
     components={{code: Code, img: ChatImage, pre: ({children}) => <div className="rich-code">{children}</div>,
       a: ({href = "", children}) => {
         if (href && !/^[a-z][a-z\d+.-]*:|^\/\/|^#/i.test(href)) return <button className="chat-file-link" data-file-path={href} onClick={() => window.dispatchEvent(new CustomEvent("desk-open-project-file", {detail:{root, path:href}}))}>{children}</button>;
-        return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} target="_blank" rel="noopener noreferrer">{children}</a>;
+        // The app window opens no new windows by itself, so target="_blank" alone does nothing there.
+        return <a href={/^https?:|^mailto:/.test(href) ? href : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => openLink(e.nativeEvent, href)}>{children}</a>;
       }}}>{content}</ReactMarkdown></div>;
 }

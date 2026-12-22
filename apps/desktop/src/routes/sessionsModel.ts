@@ -48,7 +48,9 @@ export interface SesInput {
   programs?: Record<string, ProgramStatus>;
   /** Live unified chat thread overrides keyed by session slug so avatars & models track the picked model. */
   threadOverrides?: Map<string, SessionThreadOverride>;
+  tr?: Tr;
 }
+type Tr = (text: string) => string;
 
 /** A hook that works or waits wins (it is live); otherwise a program's own report, then the hook's idle or exit. */
 export function tabStatus(hook: SessionState | undefined, program: ProgramStatus | undefined): TabStatus {
@@ -73,14 +75,14 @@ export function claudeCacheCountdown(enabled: boolean | undefined, agent: string
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-export function ageText(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return "teraz";
+export function ageText(ms: number, tr: Tr = (text) => text): string {
+  if (!Number.isFinite(ms) || ms < 0) return tr("teraz");
   const min = Math.max(0, Math.round(ms / 60_000));
-  if (min < 1) return "teraz";
+  if (min < 1) return tr("teraz");
   if (min < 60) return `${min} min`;
   const hrs = Math.round(min / 60);
   if (hrs > 24 * 365) return "";
-  return `${hrs} godz.`;
+  return tr("{n} godz.").replace("{n}", String(hrs));
 }
 
 /** Normalizes project paths across platforms, stripping Windows verbatim disk prefixes (`\\?\C:\`). */
@@ -99,6 +101,7 @@ export function rootPathOf(path: string, projects: Project[]): string {
 }
 
 export function buildSesModel(i: SesInput): SesModel {
+  const tr = i.tr ?? ((text) => text);
   const hiddenProjects = new Set(i.layout.hiddenProjects ?? []);
   const inHiddenProject = (path: string) =>
     [...hiddenProjects].some((root) => path === root || path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
@@ -191,7 +194,7 @@ export function buildSesModel(i: SesInput): SesModel {
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? "uśpiona" : st && st.ts > 0 ? ageText(i.now - st.ts) : "",
+      title, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.ts, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
@@ -204,7 +207,7 @@ export function buildSesModel(i: SesInput): SesModel {
   return { projects, sessions };
 }
 
-export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; alwaysRule?: string }
+export interface ChatPendingEntry { id: string; text: string; cwd?: string; raw?: string; rawClosed?: boolean; alwaysRule?: string }
 /** The permission request an approval bar shows, with the chat tile it belongs to. */
 export interface FrameApproval extends ChatPendingEntry { slug: string }
 
@@ -216,6 +219,7 @@ export function frameApproval(tiles: { slug: string; view: string }[], pending: 
       const entry: FrameApproval = { slug: t.slug, id: p.id, text: p.text };
       if (p.cwd !== undefined) entry.cwd = p.cwd;
       if (p.raw !== undefined) entry.raw = p.raw;
+      if (p.rawClosed) entry.rawClosed = true;
       if (p.alwaysRule !== undefined) entry.alwaysRule = p.alwaysRule;
       return entry;
     }
@@ -227,10 +231,11 @@ export function frameApproval(tiles: { slug: string; view: string }[], pending: 
 export function answerFrameApproval(
   approval: FrameApproval | null,
   allow: boolean,
-  chatAnswer: (slug: string, requestId: string, allow: boolean) => void,
+  chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void,
+  always = false,
 ): boolean {
   if (!approval) return false;
-  chatAnswer(approval.slug, approval.id, allow);
+  chatAnswer(approval.slug, approval.id, allow, always);
   return true;
 }
 

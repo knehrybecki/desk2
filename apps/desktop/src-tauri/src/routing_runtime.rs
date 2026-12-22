@@ -344,15 +344,20 @@ mod tests {
             ].into(),
             spent: BTreeMap::new(),
         };
+        // The cooldowns are one map for the process, and other tests put whole agents in it.
+        let apply = |av: &mut Availability| {
+            apply_runtime_spent(av);
+            av.spent.retain(|key, _| key.contains("rt-cooldown-test"));
+        };
         mark_runtime_spent("claude", acc1, "limit tygodniowy", 60);
-        apply_runtime_spent(&mut av);
+        apply(&mut av);
         let prof = router::Profile { kind: router::Kind::Code, size: router::Size::Large, needs_tools: true, needs_vision: false };
         let d1 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d1.agent.as_str(), d1.account_id.as_str()), ("claude", acc2));
         assert!(d1.reason.contains("pominięto") && d1.reason.contains(acc1), "{}", d1.reason);
 
         mark_runtime_spent("claude", acc2, "limit tygodniowy", 60);
-        apply_runtime_spent(&mut av);
+        apply(&mut av);
         let d2 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d2.agent.as_str(), d2.account_id.as_str()), ("codex", "codex-rt-cooldown-test"));
 

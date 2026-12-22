@@ -149,8 +149,20 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
+/** `chat_start` arguments of a chat with these settings. */
+export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, resume: string | null): Parameters<ChatBackend["start"]> {
+  const m = threadModel(meta);
+  const effort = isAcp(m.agent) ? null : meta.selectedModel ? meta.selectedModel.effort : effortArg(m.agent, meta.effort);
+  const provider = m.agent === "gemini" ? meta.selectedModel?.program : undefined;
+  const args: Parameters<ChatBackend["start"]> = [id, m.agent, meta.cwd, m.id || null, effort, perm, resume];
+  if (meta.disabledMcp?.length || meta.account || provider) {
+    args.push({ disabledMcp: meta.disabledMcp, account: meta.account, ...(provider ? { provider } : {}) });
+  }
+  return args;
+}
+
 /** Next frame, or 50 ms at the latest (animation frames pause in hidden windows, events must not pile up). */
-const schedule = (fn: () => void) => {
+export const schedule = (fn: () => void) => {
   let done = false;
   const once = () => {
     if (!done) {
@@ -525,12 +537,18 @@ export class ChatStore {
   }
   private forkContext=new Map<string,string>();
   private memoryInjected=new Set<string>();
+  private notes = new Map<string, string>();
 
-  /** Inserts a ready thread (browser fixtures). */
+  /** Something the agent must know with the next message. The owner does not see it in the conversation. */
+  note(id: string, text: string) {
+    this.notes.set(id, text);
+  }
+
+  /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState) {
     this.gen.set(meta.id, ++this.nextGen);
     this.threads.set(meta.id, { meta, chat });
-    this.order = [...this.order, meta.id];
+    this.order = [...this.order.filter((id) => id !== meta.id), meta.id];
     this.publish();
   }
 
@@ -672,6 +690,12 @@ export class ChatStore {
     }
   }
 
+  /** A message sent now starts a turn (`send` drops it otherwise). */
+  accepts(id: string): boolean {
+    const t = this.threads.get(id);
+    return !!t && !t.chat.busy && !t.chat.pending && !t.meta.mcpChanging && !this.suspended.has(id) && !this.configuring.has(id);
+  }
+
   async send(id: string, text: string, attachments: ChatAttachment[] = [], requireDelivery = false): Promise<void> {
     this.flush();
     // Live and held-Fn screenshots both come from Desk's capture directory.
@@ -791,17 +815,14 @@ export class ChatStore {
         this.starting.add(id);
         let fileBase;
         try {
-          const args:[string,ChatAgent,string,string|null,string|null,ChatPermission,string|null]=[id,m.agent,cur.meta.cwd,m.id||null,isAcp(m.agent)?null:cur.meta.selectedModel ? cur.meta.selectedModel.effort : effortArg(m.agent,cur.meta.effort),cur.meta.perm,cur.chat.sessionId];
-          const provider=m.agent==="gemini"?cur.meta.selectedModel?.program:undefined;
-          const startOnce = () =>
-            (cur.meta.disabledMcp?.length||cur.meta.account||provider)
-              ? this.backend.start(...args,{disabledMcp:cur.meta.disabledMcp,account:cur.meta.account,...(provider?{provider}:{})})
-              : this.backend.start(...args);
+          const args = startArgs(id, cur.meta, cur.meta.perm, cur.chat.sessionId);
+          const startOnce = () => this.backend.start(...args);
           try {
             fileBase = await startOnce();
           } catch (startErr) {
-            // Recover seamlessly when a stale backend process still holds the same chatId (e.g. after HMR or rapid reopen).
-            if (/chat already open/i.test(String(startErr))) {
+            // Recover seamlessly when a stale backend process still holds this chat (after a page reload or a rapid
+            // reopen). With a saved session chat.rs refuses by the session, in the owner's language, before it looks at the chat id.
+            if (/chat already open|conversation is already open|rozmowa jest już otwarta/i.test(String(startErr))) {
               await this.backend.close(id).catch(() => {});
               fileBase = await startOnce();
             } else {
@@ -832,7 +853,9 @@ export class ChatStore {
         return;
       }
       const context = this.forkContext.get(id);
+      const note = this.notes.get(id);
       const prefixes: string[] = [];
+      if (note) prefixes.push(note);
       if (cur.meta.projectPath) {
         const explicitNote = parseExplicitMemoryNote(text);
         if (explicitNote) addProjectMemoryItem(cur.meta.projectPath, explicitNote, "auto");
@@ -860,6 +883,7 @@ export class ChatStore {
       const wireText = prefixes.length ? `${prefixes.join("\n\n")}\n\n${context ? "New user message:\n" : ""}${text}` : text;
       await this.backend.send(id, wireText, attachments);
       if (this.isCurrent(id, g)) this.forkContext.delete(id);
+      if (this.notes.get(id) === note) this.notes.delete(id);
     } catch (e) {
       if (this.isCurrent(id, g)) {
         const msg = String(e);

@@ -48,11 +48,13 @@ impl Drop for ComputerSession {
 impl McpEngine {
     /// Headless callers receive only computer_control, not the general Desk API.
     /// Read-only callers do not register this endpoint at all.
+    /// `bot`: the bot whose routine this is. It also works in the browser of that bot.
     pub(crate) fn register_computer_session(
         self: &Arc<Self>,
         agent: &str,
         project: &str,
         read: bool,
+        bot: Option<&str>,
     ) -> Result<Option<ComputerSession>, String> {
         if read || !REGISTERED_AGENTS.contains(&agent) || self.stopped.load(Ordering::SeqCst) {
             return Ok(None);
@@ -101,7 +103,8 @@ impl McpEngine {
         }
         let claude_config = (agent == "claude").then(|| config_path.clone()).flatten();
         self.activate_session(ActiveSession {
-            chat: None,
+            // Whether a step is allowed was already decided by the CLI and its permission mode.
+            chat: bot.map(|id| ChatIdentity { id: format!("bot:{id}"), permission: crate::chat::Permission::Yolo }),
             slug: slug.clone(),
             agent: agent.into(),
             project_path: project.into(),

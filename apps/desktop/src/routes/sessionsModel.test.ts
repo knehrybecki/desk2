@@ -118,9 +118,11 @@ describe("Sesje approval bar", () => {
     const answer = vi.fn();
     const shown = frameApproval([{ slug: "a", view: "chat" }], pending);
     expect(answerFrameApproval(shown, true, answer)).toBe(true);
-    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true);
+    expect(answer).toHaveBeenCalledExactlyOnceWith("a", "ra", true, false);
     expect(answerFrameApproval(null, false, answer)).toBe(false);
     expect(answer).toHaveBeenCalledTimes(1);
+    answerFrameApproval(shown, true, answer, true);
+    expect(answer).toHaveBeenLastCalledWith("a", "ra", true, true);
   });
 
   it("preserves full approval metadata without clipping when provided", () => {

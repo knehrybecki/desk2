@@ -1,5 +1,5 @@
 <x-dc>
-<div class="history grow" role="log" aria-label="Historia rozmowy">
+<div class="history grow" role="log" aria-label="Historia rozmowy" onDragOver="{{dragOver}}" onDrop="{{drop}}">
   <div class="content stack turns">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
@@ -13,6 +13,7 @@
     <sc-for list="{{turns}}" as="t">
       <sc-if value="{{t.user}}">
         <div class="user-turn stack">
+          <sc-if value="{{t.hasImages}}"><div class="sent-images"><sc-for list="{{t.images}}" as="im"><img src="{{im.src}}" alt="{{im.name}}" title="{{im.name}}"/></sc-for></div></sc-if>
           <sc-if value="{{t.hasText}}"><div class="bubble say">{{t.text}}</div></sc-if>
           <sc-for list="{{t.files}}" as="f"><div class="row mono muted"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{f}}</div></sc-for>
           <div class="msg-actions is-user">
@@ -99,8 +100,9 @@
     <sc-if value="{{chatError}}"><div class="chat-err" role="alert"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span class="grow">{{chatErrorText}}</span></div></sc-if>
   </div>
 </div>
-<footer class="content composer-wrap">
+<footer class="content composer-wrap" onDragOver="{{dragOver}}" onDrop="{{drop}}">
  <sc-slot value="{{persistentBar}}"></sc-slot>
+ <sc-slot value="{{queueBar}}"></sc-slot>
  <sc-if value="{{quotaNotice}}">
   <div class="quota-card" role="status">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -108,8 +110,9 @@
     <sc-if value="{{hasOpenAccounts}}"><button type="button" class="quota-card-btn" onClick="{{openAccounts}}">Konta i limity</button></sc-if>
   </div>
  </sc-if>
- <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}">
-  <sc-if value="{{hasAttachments}}"><div class="row wrap"><sc-for list="{{attachments}}" as="a"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-for></div></sc-if>
+ <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}">
+  <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>
+  <sc-if value="{{hasAttachments}}"><div class="row wrap attached"><sc-for list="{{attachments}}" as="a"><sc-if value="{{a.src}}"><span class="attached-image" title="{{a.path}}"><img src="{{a.src}}" alt="{{a.name}}"/><span class="attached-mark" aria-hidden="true">{{a.mark}}</span><button type="button" onClick="{{a.remove}}" aria-label="Usuń załącznik" title="Usuń załącznik"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if><sc-if value="{{a.file}}"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if></sc-for><sc-for list="{{loadingTiles}}" as="tile"><span class="attached-image is-loading" role="status" aria-label="Wczytuję plik"></span></sc-for></div></sc-if>
   <sc-if value="{{liveActive}}">
     <div class="live-inline-bar" data-state="{{liveState}}" role="status" aria-live="polite">
       <span class="live-inline-label">{{liveStatusLabel}}</span>
@@ -120,7 +123,7 @@
       <button type="button" class="live-inline-btn is-end" onClick="{{stopLiveCall}}" title="Zakończ rozmowę na żywo" aria-label="Zakończ rozmowę na żywo">✕</button>
     </div>
   </sc-if>
-  <textarea aria-label="Treść wiadomości" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" placeholder="{{promptHint}}"></textarea>
+  <textarea ref="{{fieldRef}}" aria-label="Treść wiadomości" data-streaming="{{streamingDraft}}" rows="2" value="{{draft}}" onChange="{{typeDraft}}" onKeyDown="{{composerKey}}" onPaste="{{paste}}" placeholder="{{promptHint}}"></textarea>
   <div class="ctools">
     <div data-popup="true" style="position:relative">
       <button class="ctool" aria-expanded="{{showPlus}}" onClick="{{plusMenu}}" aria-label="Dodaj plik, skill albo narzędzie" title="Dodaj plik, skill albo narzędzie"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -203,7 +206,8 @@
       <button type="button" class="ctool live-call-btn" onClick="{{liveCall}}" aria-pressed="{{liveActive}}" title="Rozmowa głosowa na żywo" aria-label="Rozmowa na żywo"><span class="live-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></button>
     </sc-if>
     </sc-if>
-    <button class="btn-round send" onClick="{{send}}" disabled="{{disabled}}" aria-label="{{sendLabel}}" title="{{sendLabel}}"><sc-if value="{{idle}}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></sc-if><sc-if value="{{working}}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></sc-if></button>
+    <sc-if value="{{working}}"><button type="button" class="{{stopClass}}" onClick="{{stop}}" aria-label="{{stopLabel}}" title="{{stopLabel}}"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button></sc-if>
+    <sc-if value="{{showSend}}"><button class="btn-round send" onClick="{{send}}" disabled="{{disabled}}" aria-label="{{sendLabel}}" title="{{sendLabel}}"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></sc-if>
   </div>
  </div>
  <div class="comp-meta">

@@ -14,5 +14,8 @@
     "check:rust": "cd apps/desktop/src-tauri && cargo check && cargo test",
     "check": "pnpm check:versions && pnpm typecheck && pnpm build:web && pnpm check:rust"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
 }

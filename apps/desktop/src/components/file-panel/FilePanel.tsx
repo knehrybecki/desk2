@@ -23,6 +23,9 @@ import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { registerBesideHost, useLinks } from "@/lib/links";
+import { SessionBrowser } from "@/components/links/SessionBrowser";
+import { DESK_SESSION } from "@/lib/nativeBrowser";
 import type { Turn } from "@/lib/chatModel";
 import {
   addProjectMemoryItem,
@@ -89,6 +92,8 @@ export function FilePanelLayout({
   const [modalOpen, setModalOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([]);
   const [activeFileTab, setActiveFileTab] = useState<string | null>(null);
+  const beside = useLinks().open.has(DESK_SESSION);
+  useEffect(() => registerBesideHost(), []);
 
   useEffect(() => {
     // Reset open file tabs when switching project root
@@ -243,6 +248,8 @@ export function FilePanelLayout({
           />
         )}
       </div>
+
+      {beside && <SessionBrowser blocked={blocked} />}
 
       <FilePanel
         key={sessionKey + "\0" + root}

@@ -1,4 +1,5 @@
 import type { ChatEvent, ClaudeQuotaStatus, PersistentStatus } from "@desk2/protocol";
+import { BROWSER_TOOL, browserStep, isBrowserRule } from "./browserSteps";
 
 /** Pure model of a chat thread: user messages and agent turns folded from the `chat://event` stream. */
 
@@ -65,16 +66,9 @@ export type ChatAction =
   | { type: "failed"; message: string; at: number };
 
 let seq = 0;
-const nextId = (p: string) => `${p}${++seq}`;
-
-/** The blocks list that new content goes to: the innermost running sub-agent, else the turn itself. */
-function target(blocks: Block[]): Block[] {
-  for (let i = blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i];
-    if (b.kind === "subagent" && b.status === "running") return target(b.children);
-  }
-  return blocks;
-}
+/** Conversations outlive the page, so a turn from now must not get the id of a kept one. */
+const run = Date.now().toString(36);
+const nextId = (p: string) => `${p}${run}-${++seq}`;
 
 /** Applies `fn` to the innermost running sub-agent chain, copying only what changed. */
 function mapTarget(blocks: Block[], fn: (list: Block[]) => Block[]): Block[] {
@@ -263,9 +257,13 @@ function nextPending(state: ChatState): ChatState["pending"] {
 
 // ---- derived view data ------------------------------------------------------------------------
 
-export type ToolKind = "read" | "edit" | "skill" | "mcp" | "shell" | "task" | "other";
+export type ToolKind = "read" | "edit" | "skill" | "mcp" | "web" | "shell" | "task" | "other";
 
-export interface ToolInfo { kind: ToolKind; label: string; target: string }
+export interface ToolInfo {
+  kind: ToolKind; label: string; target: string;
+  /** The words for this step when the kind says too little ("Kliknął"). */
+  verb?: string;
+}
 
 function parseInput(input: string): Record<string, unknown> {
   try {
@@ -280,7 +278,11 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
 /** Classifies a tool call for the "Przeczytał / Zmienił" rows. */
-export function describeTool(name: string, input: string): ToolInfo {
+export function describeTool(name: string, input: string, tr?: (text: string) => string): ToolInfo {
+  if (name === BROWSER_TOOL) {
+    const { verb, target } = browserStep(input, tr);
+    return { kind: "web", label: name, verb, target };
+  }
   const i = parseInput(input);
   const file = str(i.file_path) || str(i.path) || str(i.Path) || str(i.notebook_path);
   if (/^(Read|read_file|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch)$/i.test(name)) return { kind: "read", label: name, target: file ? baseName(file) : str(i.pattern) || str(i.url) || str(i.query) };
@@ -337,18 +339,18 @@ export function subagentCards(blocks: Block[]): SubagentCard[] {
 /** The shell command of the last turn that failed and was not followed by one that worked. */
 export function lastFailedCommand(state: ChatState): { id: string; command: string; output: string } | null {
   const turn = state.turns[state.turns.length - 1];
-  if (!turn || turn.role !== "agent" || turn.interrupted) return null;
-  const shells: ToolBlock[] = [];
-  const walk = (list: Block[]) => {
-    for (const b of list) {
-      if (b.kind === "tool" && describeTool(b.name, b.input).kind === "shell" && b.status !== "running") shells.push(b);
-      if (b.kind === "subagent") walk(b.children);
-    }
-  };
-  walk(turn.blocks);
-  const last = shells[shells.length - 1];
-  if (!last || last.status !== "error") return null;
-  return { id: last.id, command: describeTool(last.name, last.input).target || last.name, output: last.output ?? "" };
+  // An agent that still works tries something else, and one that wrote an answer after the failure has told about it.
+  if (!turn || turn.role !== "agent" || turn.interrupted || turn.running) return null;
+  const lastOf = (list: Block[], from: ToolBlock | null): ToolBlock | null =>
+    list.reduce<ToolBlock | null>((at, b) => {
+      if (b.kind === "subagent") return lastOf(b.children, at);
+      if (b.kind === "text") return b.text.trim() ? null : at;
+      return b.kind === "tool" && describeTool(b.name, b.input).kind === "shell" ? b : at;
+    }, from);
+  const last = lastOf(turn.blocks, null);
+  if (last?.status !== "error") return null;
+  // Codex numbers its commands from the start in every answer: only the turn tells two of them apart.
+  return { id: `${turn.id}:${last.id}`, command: describeTool(last.name, last.input).target || last.name, output: last.output ?? "" };
 }
 
 /** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */
@@ -367,11 +369,34 @@ export function approvalSummary(name: string, input: string): string {
   return input;
 }
 
-export interface ToolSummary { read: number; edited: string[]; skills: string[]; mcp: string[]; shell: number; failed: number }
+/** The question of a permission request: a short title and what else the person needs to decide. */
+export function approvalText(tool: string, summary: string, tr: (text: string) => string): { title: string; text: string } {
+  if (tool === BROWSER_TOOL) {
+    const { ask, details } = browserStep(summary, tr);
+    return { title: ask, text: details };
+  }
+  const info = describeTool(tool, summary);
+  return { title: tr("Zezwolić: {tool}?").replace("{tool}", () => (info.kind === "mcp" ? info.target : tool)), text: approvalSummary(tool, summary) };
+}
+
+/** The same question in one text, for places without a title. */
+export function approvalLine(tool: string, summary: string, tr: (text: string) => string): string {
+  const { title, text } = approvalText(tool, summary, tr);
+  return [title, text].filter(Boolean).join(tool === BROWSER_TOOL ? "\n" : " ");
+}
+
+/** What "Zawsze" allows, in words where the rule itself says nothing to a person. */
+export function alwaysText(rule: string, tr: (text: string) => string): string {
+  if (isBrowserRule(rule)) return tr("„Zawsze” zezwoli w tej sesji na wszystkie kroki w przeglądarce obok.");
+  return tr("„Zawsze” zezwoli w tej sesji: {rule}").replace("{rule}", () => rule);
+}
+
+export interface ToolSummary { read: number; edited: string[]; skills: string[]; mcp: string[]; web: string[]; shell: number; failed: number }
 
 /** Counts the tools of a turn (descending into sub-agents) for the chip row. */
 export function summarizeTools(blocks: Block[]): ToolSummary {
-  const s: ToolSummary = { read: 0, edited: [], skills: [], mcp: [], shell: 0, failed: 0 };
+  const s: ToolSummary = { read: 0, edited: [], skills: [], mcp: [], web: [], shell: 0, failed: 0 };
+  const once = (list: string[], text: string) => void (text && !list.includes(text) && list.push(text));
   const walk = (list: Block[]) => {
     for (const b of list) {
       if (b.kind === "subagent") walk(b.children);
@@ -379,10 +404,10 @@ export function summarizeTools(blocks: Block[]): ToolSummary {
       const d = describeTool(b.name, b.input);
       if (b.status === "error") s.failed++;
       if (d.kind === "read") s.read++;
-      else if (d.kind === "edit") {
-        if (d.target && !s.edited.includes(d.target)) s.edited.push(d.target);
-      } else if (d.kind === "skill") s.skills.push(d.target);
-      else if (d.kind === "mcp") s.mcp.push(d.target);
+      else if (d.kind === "edit") once(s.edited, d.target);
+      else if (d.kind === "skill") once(s.skills, d.target);
+      else if (d.kind === "mcp") once(s.mcp, d.target);
+      else if (d.kind === "web") once(s.web, browserStep(b.input).site);
       else if (d.kind === "shell") s.shell++;
     }
   };

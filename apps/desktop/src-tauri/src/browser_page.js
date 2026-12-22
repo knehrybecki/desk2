@@ -1,0 +1,635 @@
+// What the `browser` tool (browser_tool.rs) does inside a page. Evaluated as `(this)(input)`.
+// Returns text: "+" and the result, or "!" and what went wrong. Nothing here awaits: Rust polls.
+(input) => {
+  "use strict";
+  const KEY = "__deskBrowser";
+  const LIMIT = 14000;
+  const PART = 20000;
+
+  class Refusal extends Error {}
+  const fail = (message) => {
+    throw new Refusal(message);
+  };
+
+  const mem =
+    window[KEY] ??
+    (() => {
+      const m = { next: 1, byRef: new Map(), byEl: new WeakMap(), changes: 0 };
+      Object.defineProperty(window, KEY, { value: m });
+      new MutationObserver((list) => (m.changes += list.length)).observe(document, {
+        childList: true, subtree: true, attributes: true, characterData: true,
+      });
+      return m;
+    })();
+
+  const refOf = (el) => {
+    let ref = mem.byEl.get(el);
+    if (!ref) {
+      ref = `${input.page}-${mem.next++}`;
+      mem.byEl.set(el, ref);
+      mem.byRef.set(ref, new WeakRef(el));
+    }
+    return ref;
+  };
+
+  // ── Text ──────────────────────────────────────────────────────────────
+  const clean = (value, max = 160) => {
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  };
+  /** Words are compared without case and Polish marks: "wyslij" finds "Wyślij". */
+  const fold = (value) =>
+    String(value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[łŁ]/g, "l").replace(/\s+/g, " ").trim().toLowerCase();
+
+  // ── Tree: open shadow roots and frames of the same site are part of the page ──
+  const parentOf = (node) => {
+    if (node.parentElement) return node.parentElement;
+    const root = node.getRootNode();
+    return root.host ?? root.defaultView?.frameElement ?? null;
+  };
+  const within = (outer, node) => {
+    for (let n = node; n; n = parentOf(n)) if (n === outer) return true;
+    return false;
+  };
+  const frameDocument = (el) => {
+    try {
+      return el.contentDocument?.body ? el.contentDocument : null;
+    } catch {
+      return null;
+    }
+  };
+  const kids = (node) => {
+    if (node.shadowRoot) return node.shadowRoot.childNodes;
+    if (node.tagName === "SLOT") {
+      const given = node.assignedNodes();
+      return given.length ? given : node.childNodes;
+    }
+    if (node.tagName === "IFRAME") return frameDocument(node) ? [frameDocument(node).body] : [];
+    return node.childNodes;
+  };
+
+  // ── Place on the screen ───────────────────────────────────────────────
+  const shifted = (doc, rect) => {
+    let { left, top, right, bottom } = rect;
+    for (let win = doc.defaultView; win && win !== window; win = win.parent) {
+      const frame = win.frameElement;
+      if (!frame) break;
+      const at = frame.getBoundingClientRect();
+      left += at.left + frame.clientLeft;
+      right += at.left + frame.clientLeft;
+      top += at.top + frame.clientTop;
+      bottom += at.top + frame.clientTop;
+    }
+    return { left, top, right, bottom };
+  };
+  const box = (el) => shifted(el.ownerDocument, el.getBoundingClientRect());
+  const onScreen = (r) =>
+    Math.min(r.right, innerWidth) - Math.max(r.left, 0) > 1 && Math.min(r.bottom, innerHeight) - Math.max(r.top, 0) > 1;
+  const middle = (r) => [
+    (Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2,
+    (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2,
+  ];
+  const elementAt = (x, y) => {
+    let el = document.elementFromPoint(x, y);
+    for (let depth = 0; el && depth < 12; depth++) {
+      const doc = el.tagName === "IFRAME" ? frameDocument(el) : null;
+      const at = doc ? shifted(doc, { left: 0, top: 0, right: 0, bottom: 0 }) : null;
+      const inner = doc
+        ? doc.elementFromPoint(x - at.left, y - at.top)
+        : el.shadowRoot?.elementFromPoint(...((o) => [x - o.left, y - o.top])(shifted(el.ownerDocument, { left: 0, top: 0, right: 0, bottom: 0 })));
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  };
+  const visible = (el) => {
+    if (!el.getClientRects().length) return false;
+    const style = getComputedStyle(el);
+    return style.visibility === "visible" && style.opacity !== "0";
+  };
+  /** A styled checkbox is often invisible: its label is what the person sees and clicks. */
+  const faceOf = (el) => {
+    const r = el.getBoundingClientRect();
+    if (visible(el) && r.width > 1 && r.height > 1) return el;
+    return el.labels ? ([...el.labels].find(visible) ?? null) : null;
+  };
+  /** Something else lies on top of the element, for example a cookie banner. */
+  const coverOf = (el, rect) => {
+    if (!onScreen(rect)) return null;
+    const hit = elementAt(...middle(rect));
+    if (!hit || within(el, hit) || within(hit, el)) return null;
+    const label = hit.closest?.("label");
+    return label && label.control === el ? null : hit;
+  };
+
+  // ── Controls ──────────────────────────────────────────────────────────
+  const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "LINK", "META", "OBJECT", "EMBED", "SVG", "svg", "CANVAS", "BR", "HR", "DATALIST"]);
+  const ROLES = new Set([
+    "button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox", "menuitemradio",
+    "option", "combobox", "textbox", "searchbox", "slider", "spinbutton", "treeitem",
+  ]);
+  const FIELDS = {
+    checkbox: "checkbox", radio: "radio", button: "button", submit: "button", reset: "button", image: "button",
+    range: "slider", file: "file field", password: "password field", hidden: "", date: "date field", time: "time field",
+    "datetime-local": "date field", month: "date field", week: "date field", color: "color field",
+  };
+  const roleOf = (el) => (el.getAttribute("role") ?? "").trim().split(/\s+/)[0].toLowerCase();
+  /** What a person can do with the element; "" for plain content. */
+  const kindOf = (el) => {
+    const role = roleOf(el);
+    switch (el.tagName) {
+      case "INPUT": return ROLES.has(role) && role !== "textbox" && !FIELDS[el.type] ? role : (FIELDS[el.type] ?? "text field");
+      case "TEXTAREA": return "text field";
+      case "SELECT": return "select";
+      case "BUTTON": case "SUMMARY": return ROLES.has(role) ? role : "button";
+      case "A": case "AREA": if (el.hasAttribute("href")) return ROLES.has(role) ? role : "link"; break;
+      case "LABEL": case "HTML": case "BODY": case "MAIN": return "";
+    }
+    if (ROLES.has(role)) return role;
+    if (el.isContentEditable && !parentOf(el)?.isContentEditable) return "text field";
+    const pointer = () => getComputedStyle(el).cursor === "pointer" && getComputedStyle(parentOf(el) ?? el).cursor !== "pointer";
+    if (!el.hasAttribute("onclick") && !(el.hasAttribute("tabindex") && el.tabIndex >= 0) && !pointer()) return "";
+    // A whole section that reacts to clicks is content, not one button.
+    return (el.textContent ?? "").length > 300 || el.querySelectorAll("a[href],button,input,select,textarea,h1,h2,h3").length > 3 ? "" : "clickable";
+  };
+  const textOf = (el) => el.innerText ?? el.textContent ?? "";
+  /** The words of a label without the choices or the text of the field inside it. */
+  const labelText = (label) => {
+    let out = "";
+    const add = (node) => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) out += child.data;
+        else if (child.nodeType === 1 && !/^(SELECT|TEXTAREA|BUTTON|STYLE|SCRIPT)$/.test(child.tagName)) add(child);
+      }
+    };
+    add(label);
+    return out;
+  };
+  const nameOf = (el) => {
+    const root = el.getRootNode();
+    const by = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+    const named = clean(by.map((id) => root.getElementById?.(id)?.textContent ?? "").join(" ")) || clean(el.getAttribute("aria-label"));
+    if (named) return named;
+    if (el.matches("input,select,textarea")) {
+      const label = clean([...(el.labels ?? [])].map(labelText).join(" "));
+      if (label) return label;
+      if (/^(button|submit|reset)$/.test(el.type)) return clean(el.value) || el.type;
+      return clean(el.getAttribute("placeholder") || el.title || el.alt || el.name);
+    }
+    if (el.tagName === "IMG") return clean(el.alt || el.title);
+    const text = clean(textOf(el));
+    if (text) return text;
+    const inner = el.querySelector("img[alt]:not([alt='']),[aria-label],svg title,[title]");
+    const hidden = inner && (inner.getAttribute("alt") || inner.getAttribute("aria-label") || inner.getAttribute("title") || inner.textContent);
+    return clean(el.title || hidden || el.getAttribute("placeholder") || el.getAttribute("data-placeholder"));
+  };
+  const focused = () => {
+    let el = document.activeElement;
+    for (let depth = 0; el && depth < 12; depth++) {
+      const inner = el.shadowRoot?.activeElement ?? (el.tagName === "IFRAME" ? frameDocument(el)?.activeElement : null);
+      if (!inner) break;
+      el = inner;
+    }
+    return el === document.body ? null : el;
+  };
+  const stateOf = (el, kind) => {
+    const out = [];
+    const aria = (key) => el.getAttribute(`aria-${key}`);
+    if (kind === "password field") out.push(el.value ? "filled" : "empty");
+    else if (kind === "file field") out.push(el.files?.length ? `${el.files.length} chosen` : "empty");
+    else if (el.tagName === "SELECT") {
+      out.push(`= "${clean(el.selectedOptions[0]?.label ?? "")}"`);
+      const labels = [...el.options].map((o) => clean(o.label, 40)).filter(Boolean);
+      out.push(`options: ${labels.slice(0, 10).join(" | ")}${labels.length > 10 ? ` | … (${labels.length})` : ""}`);
+    } else if (/^(checkbox|radio)$/.test(el.type) && el.tagName === "INPUT") out.push(el.checked ? "checked" : "not checked");
+    else if (/field|slider|combobox|searchbox|textbox|spinbutton/.test(kind)) {
+      const value = clean(el.value ?? (el.isContentEditable ? textOf(el) : aria("valuetext") ?? aria("valuenow")), 200);
+      if (value) out.push(`= "${value}"`);
+    }
+    if (aria("checked") && el.tagName !== "INPUT") out.push(aria("checked") === "true" ? "checked" : "not checked");
+    if (aria("expanded")) out.push(aria("expanded") === "true" ? "open" : "closed");
+    if (aria("selected") === "true" || aria("pressed") === "true" || (aria("current") && aria("current") !== "false")) out.push("selected");
+    if (el.disabled || aria("disabled") === "true") out.push("disabled");
+    if (aria("invalid") === "true") out.push("invalid");
+    if (el === focused()) out.push("focused");
+    return out.join(", ");
+  };
+  const describe = (el) => {
+    const kind = kindOf(el);
+    let name = nameOf(el);
+    if (!name && el.href) {
+      try {
+        name = clean(new URL(el.href).pathname, 80);
+      } catch { /* an address like "javascript:" says nothing */ }
+    }
+    return `${kind || el.tagName.toLowerCase()} "${name}"`;
+  };
+
+  // ── Outline: headings, texts and controls in reading order ────────────
+  const outline = (screen) => {
+    const items = [];
+    const inline = [];
+    let words = "";
+    let place = null;
+    let owner = null;
+    let links = false;
+    const flush = () => {
+      // A cut line must not lose the refs in it.
+      const line = clean(words, links ? 4000 : 600);
+      if (line && owner) items.push({ line, el: owner, face: owner, rect: place, control: false });
+      words = "";
+      place = null;
+      owner = null;
+      links = false;
+    };
+    /** A link inside a sentence stays in it: "See [3-12: the terms] first". */
+    const weave = (el) => {
+      const rect = box(el);
+      if (screen && !onScreen(rect)) return;
+      words += `[${refOf(el)}: ${nameOf(el)}]`;
+      inline.push({ line: "", el, face: el, rect, control: true });
+      owner ??= el;
+      place ??= rect;
+      links = true;
+    };
+    const add = (el, line, control) => {
+      const face = control ? faceOf(el) : el;
+      if (!face) return;
+      const rect = box(face);
+      if (screen && !onScreen(rect)) return;
+      flush();
+      items.push({ line, el, face, rect, control });
+    };
+    const text = (node) => {
+      if (!node.data.trim()) {
+        words += " ";
+        return;
+      }
+      const range = node.ownerDocument.createRange();
+      range.selectNodeContents(node);
+      const rect = shifted(node.ownerDocument, range.getBoundingClientRect());
+      if (rect.right - rect.left < 1 || (screen && !onScreen(rect))) return;
+      const el = node.parentElement ?? node.getRootNode().host;
+      if (!el || getComputedStyle(el).visibility !== "visible" || el.closest("label")?.control) return;
+      words += node.data;
+      owner ??= el;
+      place ??= rect;
+    };
+    const walk = (node, bare) => {
+      for (const child of kids(node)) {
+        if (items.length > 4000) return;
+        if (child.nodeType === 3) {
+          if (!bare) text(child);
+          continue;
+        }
+        if (child.nodeType !== 1 || SKIP.has(child.tagName)) continue;
+        const style = getComputedStyle(child);
+        if (style.display === "none" || child.closest("details:not([open]) > :not(summary)")) continue;
+        const block = !/^(inline|contents)/.test(style.display);
+        if (block && !bare) flush();
+        let kind = kindOf(child);
+        // A nameless box that only reacts to clicks says nothing to anybody.
+        if (kind === "clickable" && !nameOf(child)) kind = "";
+        if (kind === "link" && style.display === "inline" && !bare && words.trim() && nameOf(child) && visible(child)) {
+          weave(child);
+        } else if (kind) {
+          const state = stateOf(child, kind);
+          if (faceOf(child)) add(child, `[${refOf(child)}] ${describe(child)}${state ? ` ${state}` : ""}`, true);
+          // A card that is one link can still hold its own buttons.
+          if (child.tagName !== "SELECT") walk(child, true);
+        } else if (/^H[1-6]$/.test(child.tagName) || roleOf(child) === "heading") {
+          const title = clean(textOf(child), 200);
+          const before = items.length;
+          if (title && visible(child) && !bare) add(child, `# ${title}`, false);
+          const own = items.length;
+          walk(child, true);
+          // A heading that is a link is one line.
+          if (own > before && items.length === own + 1 && nameOf(items[own].el) === clean(title)) {
+            items[own].line = `# ${items[own].line}`;
+            items.splice(before, 1);
+          }
+        } else if (child.tagName === "IMG") {
+          const alt = clean(child.alt);
+          if (alt && !bare && child.getBoundingClientRect().width >= 24) add(child, `image "${alt}"`, false);
+        } else if (child.tagName === "IFRAME" && !frameDocument(child)) {
+          const size = child.getBoundingClientRect();
+          if (!bare && size.width > 80 && size.height > 40 && visible(child)) {
+            let host = "";
+            try {
+              host = new URL(child.src).host;
+            } catch { /* a frame without an address */ }
+            add(child, `(a frame of another site${host ? `, ${host}` : ""}: only the person can use it)`, false);
+          }
+        } else if (child.tagName === "TR" && !child.querySelector("a[href],button,input,select,textarea")) {
+          const cells = [...child.cells].map((c) => clean(textOf(c))).filter(Boolean);
+          if (cells.length && !bare) add(child, cells.join(" | "), false);
+        } else {
+          walk(child, bare);
+        }
+        if (block && !bare) flush();
+      }
+    };
+    walk(document.documentElement, false);
+    flush();
+    return { items, controls: [...items.filter((i) => i.control), ...inline] };
+  };
+
+  const list = (lines, more) => {
+    const out = [];
+    let size = 0;
+    for (const line of lines) {
+      size += line.length + 1;
+      if (size > LIMIT) {
+        out.push(`(${lines.length - out.length} more lines: ${more})`);
+        break;
+      }
+      out.push(line);
+    }
+    return out.join("\n");
+  };
+  const position = () => {
+    const height = document.scrollingElement?.scrollHeight ?? innerHeight;
+    const screens = Math.max(1, Math.ceil(height / Math.max(1, innerHeight) - 0.1));
+    return screens === 1 ? "The whole page fits on the screen." : `Screen ${Math.min(screens, Math.round(scrollY / innerHeight) + 1)} of ${screens}.`;
+  };
+
+  /** The panels under the middle of the screen that scroll on their own, then the page. */
+  const scrollers = () => {
+    const out = [];
+    for (let n = elementAt(innerWidth / 2, innerHeight / 2); n; n = parentOf(n)) {
+      if (n.scrollHeight > n.clientHeight + 4 && /auto|scroll|overlay/.test(getComputedStyle(n).overflowY)) out.push(n);
+    }
+    const page = document.scrollingElement ?? document.documentElement;
+    return out.includes(page) ? out : [...out, page];
+  };
+
+  const snapshot = () => {
+    const { items } = outline(true);
+    const covered = new Set(items.filter((i) => coverOf(i.face, i.rect)));
+    const free = items.filter((i) => !covered.has(i));
+    const over = covered.size > 5 && covered.size > items.length * 0.3 && free.length > 1;
+    const lines = (over ? free : items).map((i) => i.line);
+    const [panel, ...outer] = scrollers();
+    if (outer.length && panel.scrollTop + panel.clientHeight < panel.scrollHeight - 4) lines.push("(The part in the middle of the screen goes on below: scroll.)");
+    if (over) lines.push(`(This covers the rest of the page: ${covered.size} lines are under it. Answer or close it first.)`);
+    return `${position()}\n${list(lines, "scroll, or use find") || "(nothing readable on this screen)"}`;
+  };
+
+  const find = () => {
+    const words = fold(input.text);
+    if (!words) fail("Give the words to look for in text.");
+    const hits = outline(false).items.filter((i) => fold(i.line).includes(words));
+    if (!hits.length) return `Nothing on the page contains "${clean(input.text)}".`;
+    const side = (r) => (r.bottom <= 0 ? " (above the screen)" : r.top >= innerHeight ? " (below the screen)" : "");
+    return list(hits.slice(0, 40).map((i) => i.line + side(i.rect)), "use more exact words") + (hits.length > 40 ? `\n(${hits.length - 40} more)` : "");
+  };
+
+  const pageText = () => {
+    const parts = [document.body?.innerText ?? ""];
+    for (const frame of document.querySelectorAll("iframe")) {
+      const inner = frameDocument(frame)?.body.innerText;
+      if (inner?.trim() && visible(frame)) parts.push(inner);
+    }
+    return parts.join("\n\n").replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  };
+  const read = () => {
+    const text = pageText();
+    const from = Math.max(0, input.from ?? 0);
+    const part = text.slice(from, from + PART);
+    if (!part) return from ? "There is no more text." : "(the page has no text)";
+    const end = from + part.length;
+    return end < text.length ? `${part}\n(characters ${from}–${end} of ${text.length}: go on with from: ${end})` : part;
+  };
+
+  // ── Acting ────────────────────────────────────────────────────────────
+  const target = () => {
+    if (input.ref) {
+      const el = mem.byRef.get(String(input.ref).replace(/[[\]]/g, ""))?.deref();
+      if (!el?.isConnected) fail(`[${input.ref}] is not on this page any more. Take a new snapshot.`);
+      return el;
+    }
+    const words = fold(input.text);
+    if (!words) fail("Give ref from a snapshot, or the visible text of the element.");
+    const rank = ({ name, near }) => (name === words ? 0 : name.startsWith(words) ? 2 : 4) + (near ? 0 : 1);
+    const hits = outline(false)
+      .controls.map((i) => ({ el: i.el, name: fold(nameOf(i.el)), near: onScreen(i.rect) }))
+      .filter((i) => i.name.includes(words))
+      .sort((a, b) => rank(a) - rank(b));
+    if (!hits.length) fail(`No button, link or field is called "${clean(input.text)}". Use find or a snapshot.`);
+    return hits[0].el;
+  };
+  const usable = (el) => {
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") fail(`${describe(el)} is disabled.`);
+    return el;
+  };
+  const fire = (el, type, name, extra) =>
+    el.dispatchEvent(new el.ownerDocument.defaultView[type](name, { bubbles: true, cancelable: true, composed: true, view: el.ownerDocument.defaultView, ...extra }));
+  const focus = (el) => {
+    for (let n = el; n; n = parentOf(n)) {
+      if (n.tabIndex >= 0 || n.isContentEditable) {
+        n.focus({ preventScroll: true });
+        return;
+      }
+    }
+  };
+  const bring = (el) => el.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+  /** A button of the page may ask for a file. The system window for it would stop the whole app until someone answers. */
+  const withoutFileWindow = (act) => {
+    let asked = false;
+    const isFile = (el) => el?.tagName === "INPUT" && el.type === "file";
+    const stop = (event) => {
+      if (!isFile(event.composedPath()[0])) return;
+      event.preventDefault();
+      asked = true;
+    };
+    const proto = HTMLInputElement.prototype;
+    const { click: plain, showPicker } = proto;
+    proto.click = function () {
+      if (isFile(this)) asked = true;
+      else plain.call(this);
+    };
+    proto.showPicker = function () {
+      if (isFile(this)) asked = true;
+      else showPicker?.call(this);
+    };
+    addEventListener("click", stop, true);
+    try {
+      act();
+    } finally {
+      // Some pages open it a moment after the click.
+      setTimeout(() => {
+        removeEventListener("click", stop, true);
+        Object.assign(proto, { click: plain, showPicker });
+      }, 800);
+    }
+    return asked;
+  };
+
+  const click = () => {
+    const el = usable(target());
+    const said = describe(el);
+    if (el.tagName === "SELECT") fail(`${said}: use the action select with value.`);
+    if (el.tagName === "INPUT" && el.type === "file") fail(`${said}: only the person can choose a file. Ask them to do it in the browser beside the chat.`);
+    if (el.tagName === "INPUT" && /date|time|month|week|color/.test(el.type)) {
+      el.focus();
+      return `Focused ${said}. Use the action type to fill it in.`;
+    }
+    const face = faceOf(el) ?? el;
+    bring(face);
+    const rect = box(face);
+    const cover = coverOf(face, rect);
+    const hit = cover ? null : elementAt(...middle(rect));
+    const spot = hit && within(face, hit) ? hit : face;
+    const own = face.getBoundingClientRect();
+    const mouse = { clientX: own.left + own.width / 2, clientY: own.top + own.height / 2, button: 0, detail: 1 };
+    const pointer = { ...mouse, pointerId: 1, isPrimary: true, pointerType: "mouse" };
+    fire(spot, "PointerEvent", "pointerover", pointer);
+    fire(spot, "MouseEvent", "mouseover", mouse);
+    fire(spot, "PointerEvent", "pointermove", pointer);
+    fire(spot, "MouseEvent", "mousemove", mouse);
+    fire(spot, "PointerEvent", "pointerdown", { ...pointer, buttons: 1 });
+    if (fire(spot, "MouseEvent", "mousedown", { ...mouse, buttons: 1 })) focus(spot);
+    fire(spot, "PointerEvent", "pointerup", pointer);
+    fire(spot, "MouseEvent", "mouseup", mouse);
+    if (withoutFileWindow(() => fire(spot, "MouseEvent", "click", mouse))) {
+      return `Clicked ${said}. It asks for a file, and only the person can choose one: ask them to do it in the browser beside the chat.`;
+    }
+    const now = /checkbox|radio|switch/.test(kindOf(el)) ? ` Now ${stateOf(el, kindOf(el)).split(",")[0]}.` : "";
+    return `Clicked ${said}.${now}${cover ? ` It was under ${describe(cover)}, so a person could not click it now.` : ""}`;
+  };
+
+  const assign = (el, value) => {
+    const view = el.ownerDocument.defaultView;
+    const type = el.tagName === "TEXTAREA" ? view.HTMLTextAreaElement : el.tagName === "SELECT" ? view.HTMLSelectElement : view.HTMLInputElement;
+    // Past the setter a framework puts on the element itself, so that it sees the change.
+    Object.getOwnPropertyDescriptor(type.prototype, "value").set.call(el, value);
+  };
+  const enter = (el) => {
+    const go = fire(el, "KeyboardEvent", "keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
+    if (go) fire(el, "KeyboardEvent", "keypress", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
+    if (go && el.isConnected) {
+      if (el.tagName === "TEXTAREA" || el.isContentEditable) el.ownerDocument.execCommand("insertLineBreak");
+      else if (el.tagName === "INPUT" && el.form) {
+        const send = [...el.form.elements].find((b) => /^(submit|image)$/.test(b.type) && !b.disabled);
+        if (send) send.click();
+        else el.form.requestSubmit();
+      } else if (/^(A|BUTTON|SUMMARY)$/.test(el.tagName)) el.click();
+    }
+    if (el.isConnected) fire(el, "KeyboardEvent", "keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13 });
+  };
+  const type = () => {
+    let el = input.ref ? target() : focused();
+    if (!el) fail("No field is focused: give the ref of one.");
+    el = usable(el.control ?? el);
+    const value = String(input.text ?? "");
+    const editable = el.isContentEditable;
+    if (el.tagName === "SELECT") fail(`${describe(el)}: use the action select with value.`);
+    if (!editable && !/^(INPUT|TEXTAREA)$/.test(el.tagName)) {
+      const inner = el.querySelector("input:not([type=hidden]),textarea,[contenteditable=''],[contenteditable=true]");
+      if (!inner) fail(`${describe(el)} is not a field.`);
+      input.ref = refOf(inner);
+      return type();
+    }
+    if (el.readOnly) fail(`${describe(el)} is read-only.`);
+    bring(el);
+    el.focus({ preventScroll: true });
+    const doc = el.ownerDocument;
+    if (editable) doc.defaultView.getSelection().selectAllChildren(el);
+    else if (el.select) el.select();
+    const last = value.slice(-1);
+    fire(el, "KeyboardEvent", "keydown", { key: last || "Backspace" });
+    // The editor's own path first: it keeps undo and raises the events a site waits for.
+    let done = false;
+    try {
+      done = value ? doc.execCommand("insertText", false, value) : doc.execCommand("delete");
+    } catch { /* not an editable field for the engine */ }
+    if (!editable && el.value !== value) {
+      assign(el, value);
+      fire(el, "InputEvent", "input", { data: value, inputType: "insertText" });
+    } else if (editable && !done) {
+      el.textContent = value;
+      fire(el, "InputEvent", "input", { data: value, inputType: "insertText" });
+    }
+    fire(el, "KeyboardEvent", "keyup", { key: last || "Backspace" });
+    if (!editable) fire(el, "Event", "change");
+    const said = describe(el);
+    const kept = editable ? textOf(el) : el.value;
+    if (input.submit) enter(el);
+    if (el.type === "password") return `Filled ${said}.`;
+    return clean(kept) === clean(value) ? `Typed into ${said}.` : `${said} now holds "${clean(kept)}", not the whole text.`;
+  };
+
+  const press = () => {
+    const key = String(input.key ?? "");
+    const el = focused() ?? document.body;
+    const doc = el.ownerDocument;
+    if (!key) fail("Give key, for example Enter or Escape.");
+    if (key === "Enter") {
+      enter(el);
+      return "Pressed Enter.";
+    }
+    const init = { key: key === "Space" ? " " : key, code: key.length === 1 ? "" : key };
+    if (fire(el, "KeyboardEvent", "keydown", init)) {
+      const page = Math.round(innerHeight * 0.85);
+      if (key === "Escape") [...document.querySelectorAll("dialog[open]")].pop()?.close();
+      else if (key === "Tab") {
+        const stops = outline(false)
+          .controls.map((i) => i.el)
+          .filter((stop) => stop.tabIndex >= 0)
+          .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+        (stops[stops.indexOf(el) + 1] ?? stops[0])?.focus();
+      } else if (key === "PageDown" || key === "PageUp") scrollBy({ top: key === "PageDown" ? page : -page, behavior: "instant" });
+      else if (key === "Home" || key === "End") {
+        if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) scrollTo({ top: key === "End" ? document.scrollingElement.scrollHeight : 0, behavior: "instant" });
+      } else if (key === "Backspace" || key === "Delete") doc.execCommand(key === "Delete" ? "forwardDelete" : "delete");
+      else if (key === "Space" && /^(BUTTON|INPUT)$/.test(el.tagName) && /button|submit|checkbox|radio/.test(el.type)) el.click();
+      else if (init.key.length === 1) doc.execCommand("insertText", false, init.key);
+    }
+    fire(el, "KeyboardEvent", "keyup", init);
+    return `Pressed ${key}.`;
+  };
+
+  const select = () => {
+    const el = usable(target());
+    if (el.tagName !== "SELECT") fail(`${describe(el)} is not a list to choose from: click it, then click the choice.`);
+    const wanted = fold(input.value);
+    const options = [...el.options];
+    const option =
+      options.find((o) => fold(o.label) === wanted || o.value === input.value) ?? (wanted ? options.find((o) => fold(o.label).includes(wanted)) : null);
+    if (!option) fail(`No such choice. Options: ${options.slice(0, 40).map((o) => clean(o.label, 40)).join(" | ")}`);
+    bring(el);
+    assign(el, option.value);
+    if (el.value !== option.value || el.selectedOptions[0] !== option) option.selected = true;
+    fire(el, "Event", "input");
+    fire(el, "Event", "change");
+    return `Chose "${clean(option.label)}" in ${describe(el)}.`;
+  };
+
+  const scroll = () => {
+    if (input.ref || (input.text && !input.to)) {
+      bring(target());
+      return "Scrolled to the element.";
+    }
+    const to = input.to ?? "down";
+    // The part under the middle of the screen moves: many apps scroll a panel, not the page.
+    for (const el of scrollers()) {
+      const before = el.scrollTop;
+      const step = Math.max(80, Math.min(el.clientHeight, innerHeight) * 0.85);
+      el.scrollTo({ top: to === "top" ? 0 : to === "bottom" ? el.scrollHeight : before + (to === "up" ? -step : step), behavior: "instant" });
+      if (Math.abs(el.scrollTop - before) > 1) return `Scrolled ${to}.`;
+    }
+    return to === "up" || to === "top" ? "Already at the top." : "Already at the end.";
+  };
+
+  const actions = {
+    state: () => `${document.readyState} ${mem.changes}`,
+    where: () => `${location.href}\n${document.title}`,
+    has: () => (fold(pageText()).includes(fold(input.text)) ? "yes" : "no"),
+    snapshot, find, read, click, type, press, select, scroll,
+  };
+  try {
+    return `+${actions[input.action]()}`;
+  } catch (e) {
+    return `!${e instanceof Refusal ? e.message : `The page refused: ${e?.message ?? e}`}`;
+  }
+}

@@ -5,9 +5,7 @@ function makeProps(over: Partial<RozmowaProps> = {}): RozmowaProps {
   return {
     threads: [],
     activeId: "",
-    projects: [],
-    project: "",
-    recent: [],
+    rows: [],
     saved: [],
     actions: {
       newChat: vi.fn(),
@@ -16,8 +14,9 @@ function makeProps(over: Partial<RozmowaProps> = {}): RozmowaProps {
       openHandoff: vi.fn(),
       pick: vi.fn(),
       closeTab: vi.fn(),
-      chooseProject: vi.fn(),
-      resumeRecent: vi.fn(),
+      open: vi.fn(),
+      remove: vi.fn(),
+      save: vi.fn(),
       openSaved: vi.fn(),
       renameSaved: vi.fn(),
       removeSaved: vi.fn(),
@@ -88,37 +87,40 @@ describe("rozmowa.logic shortcut registry integration", () => {
   });
 });
 
-describe("temporary conversations", () => {
-  it("marks a temporary thread and keeps it out of search", () => {
-    const thread = {
-      meta: {
-        id: "t1",
-        title: "sekretny pomysł",
-        modelIdx: 0,
-        effort: 2,
-        perm: "yolo" as const,
-        cwd: "/tmp/desk-temp",
-        projectPath: null,
-        projectName: "",
-        started: false,
-        createdAt: 1,
-        tile: null,
-        mirror: false,
-        temporary: true,
-      },
-      chat: { items: [], busy: false, pending: null, sessionId: null, error: null },
-    };
-    const c = new Component(makeProps({ threads: [thread as never], activeId: "t1" }));
-    const vals = c.renderVals() as {
-      loose: { title: string; temporary?: boolean }[];
-      search: (e: { target: { value: string } }) => void;
-    };
-    expect(vals.loose).toHaveLength(1);
-    expect(vals.loose[0].temporary).toBe(true);
-    expect(vals.loose[0].title).toBe("sekretny pomysł");
+describe("the list of conversations", () => {
+  const row = (over: Partial<RozmowaProps["rows"][number]>): RozmowaProps["rows"][number] => ({
+    id: "c1", title: "Plan urlopu", projectName: "", sessionId: "s1", at: 1, open: false, temporary: false, time: "12:00", ...over,
+  });
+  interface Vals {
+    list: { title: string; temporary: boolean; canSave: boolean; canRemove: boolean; pick: () => void; save: () => void; remove: () => void }[];
+    search: (e: { target: { value: string } }) => void;
+  }
+  const vals = (c: Component) => c.renderVals() as unknown as Vals;
 
-    vals.search({ target: { value: "sekretny" } });
-    const after = c.renderVals() as { loose: unknown[] };
-    expect(after.loose).toHaveLength(0);
+  it("shows open and closed conversations and opens, saves or removes the one that was clicked", () => {
+    const props = makeProps({ rows: [row({ id: "c2", title: "", sessionId: null, open: true }), row({})], activeId: "c2" });
+    const { list } = vals(new Component(props));
+    expect(list.map((r) => [r.title, r.canSave, r.canRemove])).toEqual([["Nowa rozmowa", false, true], ["Plan urlopu", true, true]]);
+    list[1].pick();
+    list[1].save();
+    list[1].remove();
+    for (const fn of [props.actions.open, props.actions.save, props.actions.remove]) expect(fn).toHaveBeenCalledWith("c1");
+  });
+
+  it("shows a saved conversation only under its saved name", () => {
+    const c = new Component(makeProps({ rows: [row({}), row({ id: "c2", title: "Inna", sessionId: "s2" })], saved: [{ id: "s1", name: "Urlop", description: "" }] }));
+    expect(vals(c).list.map((r) => r.title)).toEqual(["Inna"]);
+  });
+
+  it("does not offer to delete a conversation that belongs to the terminal", () => {
+    const c = new Component(makeProps({ rows: [row({ id: "session:s1" })] }));
+    expect(vals(c).list[0].canRemove).toBe(false);
+  });
+
+  it("marks a temporary conversation and keeps it out of search", () => {
+    const c = new Component(makeProps({ rows: [row({ title: "sekretny pomysł", temporary: true, open: true })] }));
+    expect(vals(c).list).toMatchObject([{ title: "sekretny pomysł", temporary: true, canSave: false, canRemove: false }]);
+    vals(c).search({ target: { value: "sekretny" } });
+    expect(vals(c).list).toHaveLength(0);
   });
 });
