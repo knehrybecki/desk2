@@ -74,6 +74,12 @@ function describeError(e: unknown, w: typeof pl): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** A computer this iPhone leaves must not go on sending it notifications. One that is off keeps its list. */
+async function leave(old: IrohTransport, next: string | undefined): Promise<void> {
+  if (Platform.OS !== 'ios' || !old.host || old.host.node === next) return;
+  await Promise.race([old.pushToken(null, 'pl').catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
+}
+
 /**
  * An empty unpaired transport until a desktop is paired; never a demo fallback.
  * A `desk://pair/...` link (the QR code content) only asks; `pairFromUrl` connects after the user's yes.
@@ -115,7 +121,7 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     realRef.current = t;
     setReal(t);
     setEpoch((n) => n + 1);
-    old?.close().catch(() => {});
+    if (old) void leave(old, t?.host?.node).finally(() => { old.close().catch(() => {}); });
   }, []);
 
   // Resume a saved pairing. The first request dials, so a sleeping computer does not hold up the start.

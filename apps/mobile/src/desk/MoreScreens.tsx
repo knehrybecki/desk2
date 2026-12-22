@@ -29,14 +29,15 @@ export function NotificationsScreen({ w, items, onOpen, onBack }: { w: Words; it
 
 export function SettingsScreen({ w, locale, onLocale, notices, onNotices, ntfy, computer, onDisconnect, onBack }: {
   w: Words; locale: string; onLocale: (next: 'pl' | 'en') => void; notices: boolean; onNotices: () => void;
-  ntfy: ReturnType<typeof useNtfy>; computer: string; onDisconnect: () => void; onBack: () => void;
+  /** Null when notifications come from Apple: a second way would only confuse. */
+  ntfy: ReturnType<typeof useNtfy> | null; computer: string; onDisconnect: () => void; onBack: () => void;
 }) {
   return (
     <Page bottom>
       <Top title={w.settings} onBack={onBack} backLabel={w.back} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 12, paddingTop: 8, paddingBottom: 24 }}>
         <Card><SwitchRow title={w.phoneNotifications} note={w.phoneNotificationsNote} on={notices} onChange={onNotices} /></Card>
-        <NtfySettings locale={locale} ntfy={ntfy} />
+        {ntfy ? <NtfySettings locale={locale} ntfy={ntfy} /> : null}
         <Section name={w.language} />
         <Card>
           {([['pl', 'Polski'], ['en', 'English']] as const).map(([id, name]) => (

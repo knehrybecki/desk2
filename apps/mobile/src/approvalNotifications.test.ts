@@ -213,6 +213,15 @@ describe('approvalNotifications', () => {
     });
   });
 
+  it('opens the list for a notification that came through Apple, and never answers from it', () => {
+    const tap = (actionIdentifier: string) => resolveApprovalNotificationAction({
+      actionIdentifier, data: { kind: 'desk_push' }, defaultActionIdentifier: DEFAULT_ACTION, platform: 'ios',
+      responseDateMs: Date.now(), nowSec: 0, ttlSec: 1, pendingRequestIds: new Set(['a']), expectedNonces: new Map(),
+    });
+    expect(tap(DEFAULT_ACTION)).toEqual({ type: 'open', reason: 'tap' });
+    expect(tap(APPROVAL_ACTION_REJECT).type).toBe('ignore');
+  });
+
   describe('pending request membership', () => {
     it('ignores Reject when requestId is not in current pendingRequests', () => {
       const decision = resolveApprovalNotificationAction({

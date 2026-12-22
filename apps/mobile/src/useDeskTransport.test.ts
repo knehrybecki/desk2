@@ -144,6 +144,8 @@ describe('useDeskTransport', () => {
     await pair(code('nodeA'));
     expect(env.saved.node).toBe('nodeA');
     await hook().disconnect();
+    await flush();
+    expect(env.native.asked.at(-1)).toMatchObject({ type: 'pushToken', token: null }); // no more notifications from it
     expect(env.saved).toBeNull();
     expect(hook().transport.host).toBeNull();
     expect(env.native.open.size).toBe(0);

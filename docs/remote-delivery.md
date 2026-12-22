@@ -1,4 +1,23 @@
-# Zdalnie i powiadomienia ntfy
+# Zdalnie i powiadomienia
+
+## iPhone: prosto przez Apple
+
+Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk. Nie ma pośredniego serwera ani osobnej aplikacji.
+
+1. W Apple Developer: Certificates, Identifiers & Profiles → Keys → „+”. Zaznacz Apple Push Notifications service (APNs), w Configure wybierz **Sandbox & Production**, jeśli jest taka opcja, i **Team Scoped**. Plik `.p8` można pobrać tylko raz.
+2. W Desku: Zdalnie i telefon → Powiadomienia na telefon → **Dodaj klucz Apple** i wskaż plik. Key ID jest w nazwie pliku; po zmianie nazwy Desk o niego zapyta.
+3. Otwórz Desk na iPhonie i zezwól na powiadomienia. Telefon sam przekazuje swój adres od Apple przez sparowane połączenie (`pushToken`) i robi to przy każdym powrocie do aplikacji.
+
+- Aplikacja musi być podpisana kontem z Apple Developer Program, z uprawnieniem `aps-environment`. Klucz musi być z tego samego zespołu. Podpis darmowym Apple ID nie dostaje adresu od Apple; taki telefon może użyć ntfy.
+- Klucz zostaje w katalogu danych Desku (`apns-key.p8`, 0600). Nie trafia do repozytorium, telefonu ani widoku ustawień.
+- Apple dostaje wyłącznie stały, ogólny tekst. Nowsze powiadomienie tego samego rodzaju zastępuje starsze (`apns-collapse-id`).
+- Jeden podpis służy 50 minut: Apple odrzuca nowe częściej niż co 20 minut i starsze niż godzina.
+- Adres z wersji z Xcode działa na testowym serwerze Apple. Desk sam próbuje drugiego serwera i zapamiętuje właściwy.
+- Gdy Apple nie zna już adresu, Desk przestaje na niego wysyłać do czasu, aż telefon zgłosi nowy. Bez klucza zdarzenia nie czekają w kolejce.
+- Wyłączenie powiadomień w telefonie albo rozłączenie komputera cofa adres. Jeśli komputer jest wtedy niedostępny, odłącz telefon w Desku.
+- „Agent dzwoni” przychodzi jako zwykłe powiadomienie, ważne 60 s. Dzwonienie na pełnym ekranie przy zamkniętej aplikacji (PushKit) nie jest podłączone.
+
+Android nie potrzebuje niczego z tej strony: aplikacja utrzymuje połączenie z Deskiem w tle.
 
 ## Co jest rzeczywiste
 
@@ -12,7 +31,7 @@ W Tauri ekran Zdalnie korzysta z osobnego widoku `NativeRemoteView`, a nie ze sk
 
 ## Zgody, dane i przechowywanie
 
-Domyślnie nie ma serwera, zgód urządzeń ani zaznaczonych zdarzeń. Zapis serwera oraz kanału wymaga jawnego potwierdzenia w UI. Zmiana serwera unieważnia tematy i zgody telefonów; token starego serwera nie przechodzi do nowego.
+Domyślnie zaznaczone są prośby o zgodę, koniec pracy i raporty botów; nie ma serwera ntfy ani kanału. iPhone dostaje powiadomienia od chwili, gdy sam poda swój adres, a wyłączenie go w Desku zostaje w mocy. Zapis serwera ntfy oraz kanału wymaga jawnego potwierdzenia w UI. Zmiana serwera unieważnia tematy i zgody telefonów; token starego serwera nie przechodzi do nowego.
 
 Każde urządzenie dostaje losowy, niezgadywalny temat ntfy związany także z czasem parowania. RPC `pushSubscription` oddaje wyłącznie temat wywołującego, sparowanego urządzenia; zablokowany Desk go nie ujawnia. Token publikowania nigdy nie trafia do telefonu. Cofnięcie parowania usuwa przyszłe cele wysyłki. Cofnięcie uprawnienia terminala uniemożliwia nowe alerty o zgodach i rozmowach na tym urządzeniu.
 
@@ -36,7 +55,7 @@ Kolejka ma najwyżej 512 zdarzeń, maksymalnie 8 prób HTTP w jednym przebiegu, 
 
 Włącz odbiór ntfy w Ustawieniach telefonu po skonfigurowaniu tego urządzenia na komputerze. Aktywny Desk odczytuje wiadomości z ntfy co 15 s, przez HTTPS, bez tokenu publikowania. W tle przerywa odczyt. Odbiornik akceptuje jedynie znane, ogólne rodzaje zdarzeń; ignoruje polecenia, przyciski i adresy z odpowiedzi relaya. Deduplikuje wiadomości i sprawdza aktualny przydział tematu.
 
-**Natywny background push iOS pozostaje niezaimplementowany.** Aplikacja podpisana bez uprawnień APNs nie uzyskuje takich uprawnień przez zmianę flagi w Expo. `enableRemoteNotifications: false` pozostaje zgodne z rzeczywistością. Bez własnego płatnego konta Developer można używać osobnej aplikacji ntfy, a jej subskrypcję wpisać danymi pokazanymi po świadomym kliknięciu w Desk. Na Androidzie dostępne jest także jawne otwarcie `ntfy://`. Na iOS nie zakładamy obsługi tego linku.
+Aplikacja podpisana bez uprawnień APNs nie uzyskuje ich przez zmianę flagi w Expo. Bez własnego płatnego konta Developer można używać osobnej aplikacji ntfy, a jej subskrypcję wpisać danymi pokazanymi po świadomym kliknięciu w Desk. Na Androidzie dostępne jest także jawne otwarcie `ntfy://`. Na iOS nie zakładamy obsługi tego linku.
 
 Dla natychmiastowych komunikatów iOS na własnym serwerze ntfy trzeba skonfigurować jego upstream zgodnie z dokumentacją operatora. To osobna usługa z własnymi zasadami prywatności; w tym zadaniu niczego nie konfigurowano ani nie wysyłano. Wyłączenie odbioru w Desk nie usuwa subskrypcji z aplikacji ntfy; wyłącz urządzenie na komputerze, by zatrzymać nowe publikacje.
 

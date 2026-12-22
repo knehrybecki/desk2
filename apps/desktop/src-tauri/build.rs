@@ -403,7 +403,6 @@ const COMMANDS: &[&str] = &[
     "local_llm_chat",
     "apns_status",
     "apns_configure",
-    "apns_test",
 ];
 
 fn main() {

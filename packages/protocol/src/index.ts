@@ -1431,7 +1431,9 @@ export type RemoteRequest =
   /** Hangs up; for a still-ringing call id, declines it. */
   | { type: "callEnd"; callId: string }
   | { type: "pendingCalls" }
-  | { type: "pushSubscription" };
+  | { type: "pushSubscription" }
+  /** The address Apple gave the app on this iPhone; null when the phone wants no notifications. */
+  | { type: "pushToken"; token: string | null; language: "pl" | "en" };
 
 export type RemoteResponse =
   | { type: "paired" }

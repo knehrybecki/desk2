@@ -1,4 +1,7 @@
-//! Opt-in delivery: generic notices only, never prompts, paths or transcripts.
+//! Notifications for phones: generic notices only, never prompts, paths or transcripts.
+//! An iPhone that gave Desk its Apple token gets them from Apple (`apns.rs`); a phone
+//! without one can use an ntfy server that the owner set.
+use crate::apns::{Alert, AlertError};
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -22,6 +25,27 @@ impl EventKind {
             Self::BotReply => "Nowa odpowiedź bota. Szczegóły są w Desku.",
             Self::Call => "Agent prosi o rozmowę. Otwórz Desk.",
         }
+    }
+    /// The same text as `message`, in English. The phone says it the same way (`ntfy.ts`).
+    fn english(self) -> &'static str {
+        match self {
+            Self::Approval => "An agent waits for approval. Open Desk and check the request.",
+            Self::Finished => "An agent has finished. The details are in Desk.",
+            Self::BotReply => "A new reply from a bot. The details are in Desk.",
+            Self::Call => "An agent asks for a call. Open Desk.",
+        }
+    }
+    fn group(self) -> &'static str {
+        match self {
+            Self::Approval => "desk-approval",
+            Self::Finished => "desk-finished",
+            Self::BotReply => "desk-bot-reply",
+            Self::Call => "desk-call",
+        }
+    }
+    /// How long a notice is worth delivering. A call nobody answers stops ringing.
+    fn lives(self) -> u64 {
+        if self == Self::Call { 60 } else { 86400 }
     }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -56,6 +80,35 @@ struct Device {
     paired_at: u64,
     enabled: bool,
     topic: String,
+    #[serde(default)]
+    apple: Option<AppleToken>,
+}
+/// The address of the Desk app on one iPhone, given by Apple to the app and by the app to Desk.
+#[derive(Clone, Serialize, Deserialize)]
+struct AppleToken {
+    token: String,
+    #[serde(default)]
+    sandbox: bool,
+    /// Apple said that it no longer works. The app brings a new one when it opens.
+    #[serde(default)]
+    gone: bool,
+    #[serde(default)]
+    english: bool,
+}
+impl Device {
+    fn fresh(paired_at: u64, enabled: bool) -> Self {
+        Self { paired_at, enabled, topic: new_topic(), apple: None }
+    }
+    fn apple(&self) -> Option<&AppleToken> {
+        self.apple.as_ref().filter(|a| !a.gone)
+    }
+    /// An iPhone never falls back to ntfy: its owner did not choose that server for it.
+    fn reachable(&self, server: &str) -> bool {
+        if self.apple.is_some() { self.apple().is_some() } else { !server.is_empty() }
+    }
+}
+fn new_topic() -> String {
+    format!("desk-{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>())
 }
 const MAIL_CHANNEL: &str = "mail";
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -94,10 +147,12 @@ impl Default for Storage {
         Self {
             server: String::new(),
             token: String::new(),
+            // On from the start: a paired phone needs no more than this to be told.
             preferences: Preferences {
+                events: vec![EventKind::Approval, EventKind::Finished, EventKind::BotReply],
+                quiet: false,
                 quiet_start: 1320,
                 quiet_end: 420,
-                ..Default::default()
             },
             devices: BTreeMap::new(),
             channels: vec![],
@@ -115,6 +170,17 @@ pub struct Delivery {
     pub failed: u32,
     pub code: Option<String>,
 }
+impl Delivery {
+    fn count(&mut self, sent: &Sent) {
+        match sent {
+            Sent::Accepted => self.accepted += 1,
+            Sent::Dropped(code) | Sent::Later(code) => {
+                self.failed += 1;
+                self.code = Some(code.clone());
+            }
+        }
+    }
+}
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelView {
@@ -129,6 +195,8 @@ pub struct View {
     pub has_token: bool,
     pub preferences: Preferences,
     pub devices: BTreeMap<String, bool>,
+    /// Phones that Desk can reach through Apple. The tokens stay here.
+    pub apple: Vec<String>,
     pub channels: Vec<ChannelView>,
     pub last_delivery: Option<Delivery>,
 }
@@ -169,6 +237,8 @@ pub struct Outbound {
 }
 pub trait Sender {
     fn send(&self, request: &Outbound) -> Result<(), String>;
+    /// Returns the Apple server that took it, see `apns::send_alert`.
+    fn apple(&self, alert: &Alert) -> Result<bool, AlertError>;
 }
 pub struct HttpSender;
 impl Sender for HttpSender {
@@ -187,6 +257,59 @@ impl Sender for HttpSender {
             Err(ureq::Error::Status(code, _)) => Err(format!("HTTP_{code}")),
             Err(_) => Err("NETWORK".into()),
         }
+    }
+    fn apple(&self, alert: &Alert) -> Result<bool, AlertError> {
+        crate::apns::send_alert(&crate::env::support_dir(), alert)
+    }
+}
+/// What became of one notice for one phone.
+enum Sent {
+    Accepted,
+    /// Another try would end the same way.
+    Dropped(String),
+    Later(String),
+}
+/// `event` is None for the test notice.
+fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<EventKind>, now: u64, sender: &dyn Sender) -> Sent {
+    let kind = event.unwrap_or(EventKind::Finished);
+    if let Some(apple) = &mut device.apple {
+        let text = match (event, apple.english) {
+            (Some(e), false) => e.message(),
+            (Some(e), true) => e.english(),
+            (None, false) => "Próbne powiadomienie z Deska.",
+            (None, true) => "A test notification from Desk.",
+        };
+        let alert = Alert {
+            token: apple.token.clone(),
+            sandbox: apple.sandbox,
+            text: text.into(),
+            group: event.map_or("desk-test", EventKind::group),
+            expires_at: now + kind.lives(),
+        };
+        return match sender.apple(&alert) {
+            Ok(sandbox) => {
+                apple.sandbox = sandbox;
+                Sent::Accepted
+            }
+            // Kept, these would all arrive at once on the day the key is added.
+            Err(AlertError::NoKey) => Sent::Dropped("APPLE_KEY".into()),
+            Err(AlertError::Gone) => {
+                apple.gone = true;
+                Sent::Dropped("APPLE_GONE".into())
+            }
+            Err(AlertError::Failed(code)) => Sent::Later(code),
+        };
+    }
+    // The phone knows ntfy notices by their exact text, so the test is one of them.
+    let request = Outbound {
+        url: server.into(),
+        token: token.into(),
+        body: serde_json::json!({"topic": device.topic, "title": "Desk", "message": kind.message(),
+            "click": "desk://notifications", "priority": 3}),
+    };
+    match sender.send(&request) {
+        Ok(()) => Sent::Accepted,
+        Err(code) => Sent::Later(code),
     }
 }
 fn https(raw: &str) -> Result<String, String> {
@@ -264,6 +387,7 @@ impl PushStore {
                 .iter()
                 .map(|(k, v)| (k.clone(), v.enabled))
                 .collect(),
+            apple: d.devices.iter().filter(|(_, v)| v.apple().is_some()).map(|(k, _)| k.clone()).collect(),
             channels: {
                 let c = d.channels.iter().find(|c| c.kind == MAIL_CHANNEL);
                 vec![ChannelView {
@@ -292,7 +416,11 @@ impl PushStore {
         }
         self.edit(|d| {
             if d.server != server {
-                d.devices.clear();
+                // A phone reached through Apple has nothing to do with this server.
+                d.devices.retain(|_, v| v.apple.is_some());
+                for v in d.devices.values_mut() {
+                    v.topic = new_topic();
+                }
                 d.pending.clear();
                 d.token.clear();
             }
@@ -306,18 +434,11 @@ impl PushStore {
     }
     pub fn device(&self, node: &str, paired_at: u64, enabled: bool) -> Result<(), String> {
         self.edit(|d| {
-            if enabled && d.server.is_empty() {
-                return Err("Najpierw ustaw serwer ntfy.".into());
+            let known = d.devices.get(node).is_some_and(|v| v.paired_at == paired_at && v.apple.is_some());
+            if enabled && !known && d.server.is_empty() {
+                return Err("Otwórz Desk na telefonie, żeby włączyć powiadomienia.".into());
             }
-            let fresh = || Device {
-                paired_at,
-                enabled: false,
-                topic: format!(
-                    "desk-{:032x}{:032x}",
-                    rand::random::<u128>(),
-                    rand::random::<u128>()
-                ),
-            };
+            let fresh = || Device::fresh(paired_at, false);
             let device = d.devices.entry(node.into()).or_insert_with(fresh);
             if device.paired_at != paired_at {
                 *device = fresh();
@@ -328,6 +449,42 @@ impl PushStore {
                     p.targets.retain(|t| t != node);
                 }
             }
+            Ok(())
+        })
+    }
+    /// The phone gives (or takes back) its Apple token. A phone seen for the first time gets
+    /// notifications at once; one that was switched off in Desk stays off.
+    pub fn apple_token(&self, node: &str, paired_at: u64, token: Option<&str>, english: bool) -> Result<(), String> {
+        let token = token.map(|t| t.trim().to_ascii_lowercase());
+        if token.as_deref().is_some_and(|t| !crate::apns::is_device_token(t)) {
+            return Err("Nieprawidłowy token telefonu.".into());
+        }
+        self.edit(|d| {
+            let Some(token) = token else {
+                if let Some(device) = d.devices.get_mut(node).filter(|v| v.apple.is_some()) {
+                    device.apple = None;
+                    device.topic = new_topic();
+                    let reachable = device.reachable(&d.server);
+                    for p in d.pending.iter_mut().filter(|_| !reachable) {
+                        p.targets.retain(|t| t != node);
+                    }
+                }
+                return Ok(());
+            };
+            // The same iPhone paired again under a new id would be told twice.
+            for (id, device) in &mut d.devices {
+                if id != node && device.apple.as_ref().is_some_and(|a| a.token == token) {
+                    device.apple = None;
+                    device.enabled = false;
+                }
+            }
+            let fresh = || Device::fresh(paired_at, true);
+            let device = d.devices.entry(node.into()).or_insert_with(fresh);
+            if device.paired_at != paired_at {
+                *device = fresh();
+            }
+            let sandbox = device.apple.as_ref().is_some_and(|a| a.token == token && a.sandbox);
+            device.apple = Some(AppleToken { token, sandbox, gone: false, english });
             Ok(())
         })
     }
@@ -343,7 +500,7 @@ impl PushStore {
     pub fn subscription(&self, node: &str, paired_at: u64) -> Option<Subscription> {
         let d = self.data.lock().unwrap();
         let phone = d.devices.get(node)?;
-        (phone.enabled && phone.paired_at == paired_at && !d.server.is_empty()).then(|| {
+        (phone.enabled && phone.paired_at == paired_at && phone.apple.is_none() && !d.server.is_empty()).then(|| {
             Subscription {
                 server: d.server.clone(),
                 topic: phone.topic.clone(),
@@ -407,7 +564,7 @@ impl PushStore {
             let mut targets: Vec<_> = d
                 .devices
                 .iter()
-                .filter(|(_, v)| v.enabled)
+                .filter(|(_, v)| v.enabled && v.reachable(&d.server))
                 .map(|(k, _)| k.clone())
                 .collect();
             if kind == EventKind::Approval {
@@ -504,7 +661,7 @@ impl PushStore {
             if pending.next_at > now {
                 continue;
             }
-            if now.saturating_sub(pending.created) > 86400
+            if now.saturating_sub(pending.created) > pending.kind.lives()
                 || !next.preferences.events.contains(&pending.kind)
             {
                 pending.targets.clear();
@@ -519,30 +676,34 @@ impl PushStore {
                     remain.push(target.clone());
                     continue;
                 }
-                let request = if let Some(kind) = target.strip_prefix("channel:") {
-                    next.channels.iter().find(|c| c.kind == kind && c.kind == MAIL_CHANNEL && c.enabled).map(|c| Outbound {
+                let sent = if let Some(kind) = target.strip_prefix("channel:") {
+                    let Some(c) = next.channels.iter().find(|c| c.kind == kind && c.kind == MAIL_CHANNEL && c.enabled) else {
+                        continue;
+                    };
+                    let request = Outbound {
                         url: c.endpoint.clone(),
                         token: c.token.clone(),
                         body: serde_json::json!({"text": pending.kind.message()}),
-                    })
-                } else {
-                    next.devices.get(target).filter(|v|v.enabled).and_then(|v|{
-                    let allowed=paired.iter().any(|(node,at,terminal)|node==target && *at==v.paired_at &&
-                        (!matches!(pending.kind,EventKind::Approval|EventKind::Call)||*terminal));
-                    (allowed && !next.server.is_empty()).then(||Outbound{url:next.server.clone(),token:next.token.clone(),
-                        body:serde_json::json!({"topic":v.topic,"title":"Desk","message":pending.kind.message(),
-                            "click":"desk://notifications","priority":3})})
-                })
-                };
-                if let Some(request) = request {
-                    attempted += 1;
+                    };
                     match sender.send(&request) {
-                        Ok(()) => status.accepted += 1,
-                        Err(code) => {
-                            status.failed += 1;
-                            status.code = Some(code);
-                            remain.push(target.clone());
-                        }
+                        Ok(()) => Sent::Accepted,
+                        Err(code) => Sent::Later(code),
+                    }
+                } else {
+                    let allowed = paired.iter().any(|(node, _, terminal)| {
+                        node == target && (*terminal || !matches!(pending.kind, EventKind::Approval | EventKind::Call))
+                    });
+                    let Some(device) = next.devices.get_mut(target).filter(|v| allowed && v.enabled && v.reachable(&next.server)) else {
+                        continue;
+                    };
+                    to_phone(device, &next.server, &next.token, Some(pending.kind), now, sender)
+                };
+                attempted += 1;
+                status.count(&sent);
+                if let Sent::Later(code) = sent {
+                    remain.push(target.clone());
+                    if code == "APPLE_NETWORK" {
+                        attempted = 8; // The rest would only wait for the same timeout.
                     }
                 }
             }
@@ -563,6 +724,23 @@ impl PushStore {
         }
         Ok(status)
     }
+    /// Sends the test notice now, past the queue, the chosen events and the quiet hours.
+    pub fn test(&self, paired: &[(String, u64, bool)], now: u64, sender: &dyn Sender) -> Result<Delivery, String> {
+        self.edit(|d| {
+            let mut status = Delivery { at: now, accepted: 0, failed: 0, code: None };
+            for (node, at, _) in paired {
+                let Some(device) = d.devices.get_mut(node).filter(|v| v.enabled && v.paired_at == *at && v.reachable(&d.server)) else {
+                    continue;
+                };
+                status.count(&to_phone(device, &d.server, &d.token, None, now, sender));
+            }
+            if status.accepted + status.failed == 0 {
+                status.code = Some("NO_PHONE".into());
+            }
+            d.last_delivery = Some(status.clone());
+            Ok(status)
+        })
+    }
     pub fn minute_now() -> u16 {
         let n = Local::now();
         (n.hour() * 60 + n.minute()) as u16
@@ -576,6 +754,8 @@ mod tests {
     struct Fake {
         messages: RefCell<Vec<serde_json::Value>>,
         fail: bool,
+        alerts: RefCell<Vec<Alert>>,
+        apple: Option<AlertError>,
     }
     impl Sender for Fake {
         fn send(&self, r: &Outbound) -> Result<(), String> {
@@ -585,6 +765,10 @@ mod tests {
             } else {
                 Ok(())
             }
+        }
+        fn apple(&self, alert: &Alert) -> Result<bool, AlertError> {
+            self.alerts.borrow_mut().push(alert.clone());
+            self.apple.clone().map_or(Ok(true), Err)
         }
     }
     fn store() -> PushStore {
@@ -606,6 +790,106 @@ mod tests {
         })
         .unwrap();
         s
+    }
+    #[test]
+    fn an_iphone_is_told_through_apple_with_no_setup_beyond_pairing() {
+        let s = PushStore::new(PathBuf::new());
+        let paired = [("i".to_string(), 1, true)];
+        assert!(s.device("i", 1, true).is_err(), "nothing to reach it with yet");
+        s.apple_token("i", 1, Some(&"AB".repeat(32)), true).unwrap();
+        assert_eq!((s.view().devices["i"], s.view().apple), (true, vec!["i".to_string()]));
+        assert!(!serde_json::to_string(&s.view()).unwrap().contains("abab"));
+        assert!(s.subscription("i", 1).is_none());
+        s.send("/private/task", EventKind::Approval, 10).unwrap();
+        s.send("call", EventKind::Call, 10).unwrap();
+        let sender = Fake::default();
+        assert_eq!(s.dispatch(&paired, 11, 600, &sender).unwrap().accepted, 1, "calls are off until chosen");
+        assert!(sender.messages.borrow().is_empty(), "never through ntfy");
+        let alert = sender.alerts.borrow()[0].clone();
+        assert_eq!(alert, Alert {
+            token: "ab".repeat(32), sandbox: false, group: "desk-approval", expires_at: 11 + 86400,
+            text: "An agent waits for approval. Open Desk and check the request.".into(),
+        });
+        // The server that took it is remembered, also when the phone gives the same token again.
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
+        s.send("b", EventKind::Finished, 12).unwrap();
+        s.dispatch(&paired, 13, 600, &sender).unwrap();
+        assert!(sender.alerts.borrow()[1].sandbox);
+        assert_eq!(sender.alerts.borrow()[1].text, EventKind::Finished.message());
+        assert!(s.apple_token("i", 1, Some("https://evil.example/x"), false).is_err());
+    }
+    #[test]
+    fn switching_an_iphone_off_holds_on_both_sides() {
+        let s = PushStore::new(PathBuf::new());
+        let (paired, token, sender) = ([("i".to_string(), 1, true)], "ab".repeat(32), Fake::default());
+        s.apple_token("i", 1, Some(&token), false).unwrap();
+        s.device("i", 1, false).unwrap();
+        // The app gives its token at every start; that must not switch it back on.
+        s.apple_token("i", 1, Some(&token), false).unwrap();
+        s.send("a", EventKind::Finished, 1).unwrap();
+        assert_eq!(s.dispatch(&paired, 2, 600, &sender).unwrap().accepted, 0);
+        s.device("i", 1, true).unwrap();
+        s.send("b", EventKind::Finished, 3).unwrap();
+        s.apple_token("i", 1, None, false).unwrap();
+        s.send("c", EventKind::Finished, 3).unwrap();
+        assert_eq!(s.dispatch(&paired, 4, 600, &sender).unwrap().accepted, 0);
+        assert!(sender.alerts.borrow().is_empty());
+        // Paired again: the old consent is gone, the phone gives its token and is told.
+        s.apple_token("i", 9, Some(&token), false).unwrap();
+        s.apple_token("again", 10, Some(&token), false).unwrap();
+        assert_eq!(s.view().apple, ["again"], "one iPhone is told once");
+    }
+    #[test]
+    fn apple_answers_decide_what_waits() {
+        let paired = [("i".to_string(), 1, true)];
+        let store = || {
+            let s = PushStore::new(PathBuf::new());
+            s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
+            s.send("a", EventKind::Finished, 1).unwrap();
+            s
+        };
+        for (error, code, later) in [
+            (AlertError::NoKey, "APPLE_KEY", 0),
+            (AlertError::Gone, "APPLE_GONE", 0),
+            (AlertError::Failed("APPLE_503".into()), "APPLE_503", 1),
+        ] {
+            let (s, down) = (store(), Fake { apple: Some(error.clone()), ..Default::default() });
+            let status = s.dispatch(&paired, 2, 600, &down).unwrap();
+            assert_eq!((status.failed, status.code.as_deref()), (1, Some(code)));
+            assert_eq!(s.view().apple.is_empty(), error == AlertError::Gone);
+            assert_eq!(s.dispatch(&paired, 200, 600, &Fake::default()).unwrap().accepted, later);
+        }
+        // A new token from the app brings a lost phone back.
+        let s = store();
+        s.dispatch(&paired, 2, 600, &Fake { apple: Some(AlertError::Gone), ..Default::default() }).unwrap();
+        s.apple_token("i", 1, Some(&"cd".repeat(32)), false).unwrap();
+        s.send("b", EventKind::Finished, 3).unwrap();
+        assert_eq!(s.dispatch(&paired, 4, 600, &Fake::default()).unwrap().accepted, 1);
+    }
+    #[test]
+    fn a_late_call_is_not_announced() {
+        let s = store();
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
+        s.send("ring", EventKind::Call, 100).unwrap();
+        assert_eq!(s.dispatch(&[("i".into(), 1, true)], 161, 600, &Fake::default()).unwrap().accepted, 0);
+    }
+    #[test]
+    fn the_test_goes_out_whatever_is_chosen_and_says_when_there_is_no_phone() {
+        let s = PushStore::new(PathBuf::new());
+        let sender = Fake::default();
+        assert_eq!(s.test(&[], 1, &sender).unwrap().code.as_deref(), Some("NO_PHONE"));
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
+        s.settings(SettingsInput { server: String::new(), token: None, preferences: Preferences::default() }).unwrap();
+        assert_eq!(s.test(&[("i".into(), 1, false)], 1, &sender).unwrap().accepted, 1);
+        assert_eq!(sender.alerts.borrow()[0].text, "Próbne powiadomienie z Deska.");
+    }
+    #[test]
+    fn a_new_ntfy_server_does_not_touch_the_iphone() {
+        let s = store();
+        s.device("a", 1, true).unwrap();
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false).unwrap();
+        s.settings(SettingsInput { server: "https://other.example.test".into(), token: None, preferences: Preferences::default() }).unwrap();
+        assert_eq!(s.view().devices, BTreeMap::from([("i".to_string(), true)]));
     }
     #[test]
     fn private_topics_per_pairing_and_no_tokens_in_view() {

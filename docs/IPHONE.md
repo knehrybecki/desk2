@@ -53,9 +53,8 @@ Nie masz LocalDevVPN? Zostań przy punkcie 2 (Xcode). Oficjalna dokumentacja Sid
 
 ## 4. Powiadomienia i prywatność
 
-Darmowe podpisanie Desk nie włącza APNs. Konfiguracja pozostawia `enableRemoteNotifications: false`.
-Moduł zdalnego dostępu oferuje **ntfy** po jawnej zgodzie i z prywatnym tematem. Kod tego modułu jest rozwijany osobno i musi być obecny w docelowej, scalonej wersji; sam ten commit go nie zastępuje.
-Otwarty Desk może odebrać zdarzenie przez aktywne połączenie. Do systemowych powiadomień w tle służy oficjalna aplikacja ntfy z subskrypcją własnego tematu.
+Z płatnym kontem Apple Developer powiadomienia idą prosto przez Apple; ustawienie jest w `docs/remote-delivery.md`.
+Darmowy podpis nie daje aplikacji adresu w Apple. Otwarty Desk odbiera wtedy zdarzenia przez aktywne połączenie, a w tle może pomóc osobna aplikacja ntfy z własnym serwerem.
 Nie obiecujemy, że nieaktywna aplikacja Desk zawsze sama się wybudzi albo odbierze rozmowę. Telefon z cofniętym parowaniem nie otrzymuje dostępu do sesji.
 
 ## 5. Co sprawdzić przed codziennym użyciem

@@ -129,7 +129,6 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
                 ts: remote::now(),
             });
         }
-        crate::apns::notify_incoming_call_async(id.into(), title.clone(), reason.into());
     }
     if matches!(destination, Destination::Mac | Destination::Both) {
         let _ = app.emit_to("main", "call://incoming", serde_json::json!({

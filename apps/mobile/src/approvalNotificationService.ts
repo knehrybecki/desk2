@@ -125,10 +125,17 @@ export async function authenticateForApprovalAction(
   }
 }
 
-/**
- * Requests local notification permission only when explicitly invoked from Settings.
- * Does not request or register any remote push token.
- */
+/** The address of this app at Apple. Null in an app signed without the push entitlement. */
+export async function readApplePushToken(): Promise<string | null> {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    return String((await Notifications.getDevicePushTokenAsync()).data) || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Requests the permission to show notifications, both local ones and those from Apple. */
 export async function requestApprovalNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {

@@ -8,9 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - The model, effort, permissions and MCP servers of a conversation can be changed while the agent is writing. Claude takes a new model, effort and permissions at once; Codex and other agents take them with the next message, and Desk says so.
 - Phone: effort can be chosen for a new conversation and for Claude in a terminal.
+- iPhone: notifications arrive while the app is closed, straight from the computer through Apple. Add your Apple key once in Remote and phone; the phone registers by itself.
 
 ### Changed
 - Phone: one panel for the agent, model and effort, opened from a button by the message field that always shows the current choice. It stays open while you choose and says when a change starts to work.
+- Approvals, finished work and bot reports are chosen from the start. The ntfy and email fields are under "Advanced".
 
 ### Fixed
 - The effort of a chosen model is shown in words, not as "high" or "medium".

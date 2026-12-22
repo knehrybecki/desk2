@@ -330,6 +330,8 @@ pub enum Request {
     /// Calls the desktop is ringing the phone with.
     PendingCalls,
     PushSubscription,
+    /// The address that Apple gave the app on this iPhone; none when the phone wants no notifications.
+    PushToken { token: Option<String>, language: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1415,6 +1417,17 @@ impl Core {
                     .and_then(|d| self.push.subscription(peer, d.paired_at));
                 Response::PushSubscription { subscription }
             }
+            Request::PushToken { token, language } => {
+                // Not under the lock of the devices: a notice on its way to Apple holds the other one.
+                let paired = self.store.lock().unwrap().list().iter().find(|d| d.node_id == peer).map(|d| d.paired_at);
+                let Some(paired_at) = paired else {
+                    return error("unauthorized", "device is not paired");
+                };
+                match self.push.apple_token(peer, paired_at, token.as_deref(), language.as_deref() == Some("en")) {
+                    Ok(()) => Response::Done { data: serde_json::json!({}) },
+                    Err(e) => error("bad_request", e),
+                }
+            }
             Request::ListSessions => Response::Sessions {
                 sessions: self.bridge.sessions(),
             },
@@ -2261,8 +2274,18 @@ impl RemoteState {
         let permissions = self.core.bridge.permissions().into_iter().map(|p| (p.id,p.slug,p.ts)).collect::<Vec<_>>();
         let calls = self.core.bridge.pending_calls().into_iter().map(|p| (p.id,p.ts)).collect::<Vec<_>>();
         self.core.push.observe(&sessions,&permissions,&calls,now);
-        let devices = self.devices().into_iter().map(|d| (d.device.node_id,d.device.paired_at,d.device.terminal_access)).collect::<Vec<_>>();
-        self.core.push.dispatch(&devices,now,crate::remote_delivery::PushStore::minute_now(),sender)
+        self.core.push.dispatch(&self.push_targets(),now,crate::remote_delivery::PushStore::minute_now(),sender)
+    }
+
+    fn push_targets(&self) -> Vec<(String, u64, bool)> {
+        self.devices().into_iter().map(|d| (d.device.node_id, d.device.paired_at, d.device.terminal_access)).collect()
+    }
+
+    pub fn test_push(&self, sender: &dyn crate::remote_delivery::Sender) -> Result<crate::remote_delivery::Delivery, String> {
+        if self.core.stopped.load(Ordering::SeqCst) {
+            return Err("Włącz dostęp zdalny, żeby wysłać powiadomienie.".into());
+        }
+        self.core.push.test(&self.push_targets(), now(), sender)
     }
 
     pub fn devices(&self) -> Vec<DeviceStatus> {
@@ -2443,6 +2466,29 @@ mod tests {
         core.revoke("a").unwrap();
         assert!(matches!(core.handle("a", Request::PushSubscription, 104),
             Response::Error { code, .. } if code == "unauthorized"));
+    }
+
+    #[test]
+    fn an_iphone_registers_its_apple_token_only_for_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        let request = || serde_json::from_str::<Request>(&format!(
+            r#"{{"type":"pushToken","token":"{}","language":"en"}}"#, "ab".repeat(32))).unwrap();
+        assert!(matches!(core.handle("i", request(), 100), Response::Error { code, .. } if code == "unauthorized"));
+        let pair = |now| {
+            let (token, _) = core.issue_token(now);
+            assert_eq!(core.handle("i", Request::Pair { token, name: "iPhone".into() }, now), Response::Paired);
+        };
+        pair(101);
+        assert_eq!(core.handle("i", request(), 102), Response::Done { data: serde_json::json!({}) });
+        assert_eq!(core.push.view().apple, ["i"]);
+        let bad = Request::PushToken { token: Some("no".into()), language: None };
+        assert!(matches!(core.handle("i", bad, 103), Response::Error { code, .. } if code == "bad_request"));
+        pair(200);
+        assert!(core.push.view().apple.is_empty(), "a new pairing starts clean");
+        core.handle("i", request(), 201);
+        core.revoke("i").unwrap();
+        assert!(core.push.view().apple.is_empty());
     }
 
     #[test]

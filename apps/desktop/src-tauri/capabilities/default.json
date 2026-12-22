@@ -409,7 +409,6 @@
     "allow-local-grounder-refine",
     "allow-local-llm-chat",
     "allow-apns-status",
-    "allow-apns-configure",
-    "allow-apns-test"
+    "allow-apns-configure"
   ]
 }

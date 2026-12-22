@@ -6,8 +6,11 @@ export interface PushPreferences { events: PushEvent[]; quiet: boolean; quietSta
 export interface PushDelivery { at: number; accepted: number; failed: number; code: string | null }
 export interface PushView {
   server: string; hasToken: boolean; preferences: PushPreferences; devices: Record<string, boolean>;
+  /** Phones that Desk reaches through Apple. */
+  apple: string[];
   channels: { kind: string; enabled: boolean; configured: boolean }[]; lastDelivery: PushDelivery | null;
 }
+export interface AppleKey { configured: boolean; teamId: string; keyId: string; bundleId: string }
 export interface TailscaleStatus { state: string; name: string | null; addresses: string[] }
 export const remoteNative = {
   push: () => invoke<PushView>("remote_push_settings"),
@@ -17,6 +20,9 @@ export const remoteNative = {
   rights: (nodeId: string, rights: PhoneRights) => invoke<boolean>("remote_set_rights", { nodeId, rights }),
   channel: (channel: { kind: string; enabled: boolean; endpoint?: string; token?: string; target?: string }) =>
     invoke<void>("remote_set_push_channel", { channel }),
+  appleKey: () => invoke<AppleKey>("apns_status"),
+  /** Without `keyId` the id is read from the name of the file; "KEY_ID" says that it is not there. */
+  addAppleKey: (p8Path: string, keyId?: string) => invoke<AppleKey>("apns_configure", { input: { p8Path, keyId } }),
   testPush: () => invoke<PushDelivery>("remote_test_push"),
   tailscale: () => invoke<TailscaleStatus>("remote_tailscale_status"),
   addHost: (host: ServerHost) => invoke<ServerInventory>("remote_add_host", { host }),
@@ -29,8 +35,19 @@ export function rightsOf(d: Pick<RemoteDevice, "terminalAccess" | "rights">): Ph
   const sessions = !!d.terminalAccess;
   return { ...(d.rights ?? { approvals: sessions, screen: false, power: false, unlock: false, files: false }), sessions };
 }
-export function deliveryLabel(value: PushDelivery): string {
-  return `Serwer przyjął: ${value.accepted}. Błędy: ${value.failed}${value.code ? " (" + value.code + ")" : ""}. To nie jest potwierdzenie odbioru telefonu.`;
+const DELIVERY_HELP: Record<string, string> = {
+  NO_PHONE: "Żaden telefon nie ma włączonych powiadomień.",
+  APPLE_KEY: "Dodaj klucz Apple, żeby wysyłać na iPhone’a.",
+  APPLE_KEY_FILE: "Zapisany klucz Apple jest uszkodzony. Dodaj go jeszcze raz.",
+  APPLE_GONE: "Apple nie zna już tego iPhone’a. Otwórz na nim Desk, a zgłosi się od nowa.",
+  APPLE_NETWORK: "Brak połączenia z Apple. Desk spróbuje ponownie.",
+  APPLE_InvalidProviderToken: "Apple odrzuca ten klucz. Sprawdź, czy nie jest usunięty i czy pochodzi z tego samego konta co aplikacja.",
+  APPLE_BadEnvironmentKeyIdInToken: "Ten klucz nie działa z tą wersją aplikacji. Utwórz w Apple klucz dla Sandbox i Production.",
+};
+export function deliveryLabel(value: PushDelivery, tr: (text: string) => string = (text) => text): string {
+  const help = value.code ? DELIVERY_HELP[value.code] : undefined;
+  if (help) return tr(help);
+  return `${tr("Serwer przyjął")}: ${value.accepted}. ${tr("Błędy")}: ${value.failed}${value.code ? " (" + value.code + ")" : ""}. ${tr("To nie jest potwierdzenie odbioru telefonu.")}`;
 }
 export function minuteInput(value: number): string {
   return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;

@@ -10,6 +10,8 @@ export const APPROVAL_NOTIFICATION_ID_PREFIX = 'desk_approval_';
 export const APPROVAL_ACTION_ALLOW = 'allow';
 export const APPROVAL_ACTION_REJECT = 'reject';
 export const APPROVAL_NOTIFICATION_KIND = 'permission_request';
+/** A notification that Desk sent through Apple (`apns.rs`). It is generic, so a tap only opens the list. */
+export const DESK_PUSH_KIND = 'desk_push';
 export const APPROVAL_NOTIFICATION_TTL_SEC = 180;
 export const APPROVAL_NOTIFICATION_REDACTED_BODY = 'Agent prosi o zgodę';
 export const MAX_NOTIFICATION_BODY_LENGTH = 120;
@@ -400,6 +402,11 @@ export function resolveApprovalNotificationAction(
     expectedNonces,
   } = input;
 
+  if (typeof data === 'object' && data !== null && 'kind' in data && data.kind === DESK_PUSH_KIND) {
+    return actionIdentifier === defaultActionIdentifier
+      ? { type: 'open', reason: 'tap' }
+      : { type: 'ignore', reason: 'unknown_action' };
+  }
   if (
     typeof data !== 'object' ||
     data === null ||

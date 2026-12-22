@@ -16,10 +16,26 @@ it("validates quiet boundaries and never promises phone delivery",()=>{
  expect(()=>minuteValue("24:00")).toThrow();expect(()=>minuteValue("")).toThrow();
  expect(deliveryLabel({at:1,accepted:1,failed:0,code:null})).toContain("nie jest potwierdzenie odbioru");
 });
+it("adds an Apple key by its file and explains what Apple answered",async()=>{
+ await remoteNative.addAppleKey("/x/AuthKey_ABC1234567.p8");
+ expect(invoke).toHaveBeenLastCalledWith("apns_configure",{input:{p8Path:"/x/AuthKey_ABC1234567.p8",keyId:undefined}});
+ const label=(code:string)=>deliveryLabel({at:1,accepted:0,failed:1,code});
+ expect(label("APPLE_KEY")).toContain("Dodaj klucz Apple");
+ expect(label("NO_PHONE")).toContain("Żaden telefon");
+ expect(label("APPLE_503")).toContain("(APPLE_503)");
+});
+it("every text about Apple has a translation",()=>{
+ const en=readFileSync(new URL("../i18n/screens.en.ts",import.meta.url),"utf8");
+ const source=readFileSync(new URL("./remoteApple.tsx",import.meta.url),"utf8")+readFileSync(new URL("./remoteNativeApi.ts",import.meta.url),"utf8").split("DELIVERY_HELP")[1];
+ const texts=[...source.matchAll(/"([^"\n]*[ąćęłńóśźż][^"\n]*)"/gi)].map((m)=>m[1]);
+ expect(texts.length).toBeGreaterThan(8);
+ expect(texts.filter((t)=>!en.includes(`"${t}":`))).toEqual([]);
+});
 it("allows each new real command only from the main capability",()=>{
  const data=JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json",import.meta.url),"utf8"));
  for(const name of ["push-settings","set-push-settings","set-push-device","set-push-channel","test-push","tailscale-status","add-host","remove-host","test-host","ssh-command"]) {
   expect(data.permissions).toContain("allow-remote-"+name);
  }
+ for(const name of ["status","configure"]) expect(data.permissions).toContain("allow-apns-"+name);
  expect(data.webviews).toEqual(["main"]);
 });

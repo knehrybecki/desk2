@@ -1646,8 +1646,7 @@ pub fn emit_incoming_call<R: tauri::Runtime>(app: &AppHandle<R>, call: IncomingC
             ts: crate::remote::now(),
         });
     }
-    let _ = app.emit_to("main", CALL_INCOMING_EVENT, call.clone());
-    crate::apns::notify_incoming_call_async(call.id, call.title, call.reason);
+    let _ = app.emit_to("main", CALL_INCOMING_EVENT, call);
 }
 
 /// Queues `text` to be spoken by Reverb-TTS (if ready) or the system voice and

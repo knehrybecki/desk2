@@ -31,6 +31,8 @@ export interface DeskTransport {
   readLines(slug: string, lines: number): Promise<string>;
   sendText(slug: string, text: string): Promise<void>;
   pushSubscription?(): Promise<RemotePushSubscription | null>;
+  /** Tells Desk where Apple delivers notifications for this iPhone, or that it wants none. */
+  pushToken?(token: string | null, language: 'pl' | 'en'): Promise<void>;
   botReplies?(ack: string | null): Promise<RemoteBotReply[]>;
   listPermissions(): Promise<RemotePermissionRequest[]>;
   answerPermission(id: string, allow: boolean): Promise<void>;

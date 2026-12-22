@@ -162,6 +162,11 @@ export class IrohTransport implements DeskTransport {
     return res.type === "pushSubscription" ? res.subscription : this.unexpected(res);
   }
 
+  async pushToken(token: string | null, language: 'pl' | 'en'): Promise<void> {
+    const res = await this.send({ type: 'pushToken', token, language });
+    if (res.type !== 'done') this.unexpected(res);
+  }
+
   async listSessions(): Promise<RemoteSession[]> {
     const res = await this.send({ type: 'listSessions' });
     return res.type === 'sessions' ? res.sessions : this.unexpected(res);

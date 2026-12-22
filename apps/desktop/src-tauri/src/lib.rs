@@ -674,8 +674,7 @@ fn remote_set_push_channel(r: State<remote::RemoteState>, lock: State<lock::Lock
 #[tauri::command(async)]
 fn remote_test_push(r: State<remote::RemoteState>, lock: State<lock::Lock>) -> Result<remote_delivery::Delivery, String> {
     unlocked(&lock)?;
-    r.push().send(&format!("test:{:032x}",rand::random::<u128>()),remote_delivery::EventKind::Finished,remote::now())?;
-    r.poll_push(&remote_delivery::HttpSender)
+    r.test_push(&remote_delivery::HttpSender)
 }
 #[tauri::command(async)]
 fn remote_tailscale_status(lock: State<lock::Lock>) -> Result<remote_hosts::Tailscale, String> {
@@ -3577,7 +3576,6 @@ pub fn run() {
             local_grounder::local_llm_chat,
             apns::apns_status,
             apns::apns_configure,
-            apns::apns_test,
             open_preview,
             preview_bounds,
             preview_visible,
@@ -4285,7 +4283,6 @@ mod acl_tests {
             "local_llm_chat",
             "apns_status",
             "apns_configure",
-            "apns_test",
             "agent_browser_status",
             "agent_browser_apply",
             "agent_browser_import_cookies",

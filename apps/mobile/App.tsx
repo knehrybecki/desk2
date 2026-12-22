@@ -33,6 +33,7 @@ import { ThemeProvider } from './src/theme';
 import { useDeskTransport, type DeskTransportState } from './src/useDeskTransport';
 import { useDictation } from './src/useDictation';
 import { useLiveCall } from './src/useLiveCall';
+import { useApplePush } from './src/useApplePush';
 import { useNtfy } from './src/useNtfy';
 
 configureApprovalNotificationHandler();
@@ -158,6 +159,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       else { setSheet(null); setStack([]); setTab('home'); }
     },
   });
+  const applePush = useApplePush(transport, approvals.enabled, locale === 'en' ? 'en' : 'pl');
   const active = approvals.active && !!node;
   const current = sessions?.find((s) => s.slug === slug) ?? null;
   const chat = slug ? chats[slug] ?? null : null;
@@ -636,7 +638,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'settings': return (
         <SettingsScreen
-          w={w} locale={locale} onLocale={setLocale} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={ntfy} computer={name} onBack={back}
+          w={w} locale={locale} onLocale={setLocale} notices={approvals.enabled} onNotices={() => { void approvals.setNotices(!approvals.enabled); }} ntfy={applePush ? null : ntfy} computer={name} onBack={back}
           onDisconnect={() => confirm(w.disconnectAsk, w.disconnectText, w.disconnect, () => { void forgetComputer(node); void attempt(disconnect); })}
         />
       );

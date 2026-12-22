@@ -1,8 +1,7 @@
-//! Direct Mac -> Apple APNs HTTP/2 client (JWT ES256 via `.p8` Auth Key).
+//! Notifications for the iPhone: straight from this computer to Apple (APNs, HTTP/2, `.p8` key).
 //!
-//! Zero cloud relay server: Desk sends a minimal wake payload (alert or PushKit VoIP)
-//! directly from the user's Mac to `api.push.apple.com`, while all conversation content
-//! and approvals travel strictly over the end-to-end encrypted `iroh` P2P tunnel.
+//! There is no server of ours in between. Apple gets only a generic text; what an agent
+//! asks or writes goes over the paired, encrypted iroh connection when the app opens.
 
 use base64::Engine as _;
 use ring::{
@@ -13,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -22,41 +22,25 @@ const CONFIG_FILE: &str = "apns.json";
 const KEY_FILE: &str = "apns-key.p8";
 const DEFAULT_BUNDLE_ID: &str = "app.desk2.mobile";
 const DEFAULT_TEAM_ID: &str = "A2DCXJLSYL";
+/// Apple refuses a signature older than an hour and one renewed more often than every 20 minutes.
+const JWT_REUSE_SECS: u64 = 50 * 60;
+/// A real key file has about 260 bytes.
+const MAX_KEY_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct ApnsConfig {
-    #[serde(default = "default_team_id")]
     pub team_id: String,
-    #[serde(default)]
     pub key_id: String,
-    #[serde(default = "default_bundle_id")]
     pub bundle_id: String,
-    #[serde(default)]
-    pub sandbox: bool,
-    #[serde(default)]
-    pub device_token: String,
-    #[serde(default)]
-    pub voip_token: String,
-}
-
-fn default_team_id() -> String {
-    DEFAULT_TEAM_ID.into()
-}
-
-fn default_bundle_id() -> String {
-    DEFAULT_BUNDLE_ID.into()
 }
 
 impl Default for ApnsConfig {
     fn default() -> Self {
         Self {
-            team_id: default_team_id(),
+            team_id: DEFAULT_TEAM_ID.into(),
             key_id: String::new(),
-            bundle_id: default_bundle_id(),
-            sandbox: false,
-            device_token: String::new(),
-            voip_token: String::new(),
+            bundle_id: DEFAULT_BUNDLE_ID.into(),
         }
     }
 }
@@ -64,26 +48,21 @@ impl Default for ApnsConfig {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApnsStatus {
+    /// A key is saved together with everything needed to sign with it.
     pub configured: bool,
-    pub has_key: bool,
-    pub has_device_token: bool,
-    pub has_voip_token: bool,
     pub team_id: String,
     pub key_id: String,
     pub bundle_id: String,
-    pub sandbox: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct ApnsConfigureInput {
     pub team_id: Option<String>,
+    /// Without it the id comes from the name of the file: `AuthKey_<id>.p8`.
     pub key_id: Option<String>,
     pub bundle_id: Option<String>,
-    pub sandbox: Option<bool>,
-    pub device_token: Option<String>,
-    pub voip_token: Option<String>,
-    /// Local path to Apple's `AuthKey_XXXXXXXXXX.p8` file. Copied with 0600 permissions.
+    /// Path to Apple's `.p8` file. Desk keeps its own copy, readable only by this user.
     pub p8_path: Option<String>,
 }
 
@@ -102,37 +81,71 @@ pub fn load_config(support: &Path) -> ApnsConfig {
         .unwrap_or_default()
 }
 
-fn save_config(support: &Path, cfg: &ApnsConfig) -> Result<(), String> {
-    fs::create_dir_all(support).map_err(|e| e.to_string())?;
-    let body = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(config_path(support), body).map_err(|e| e.to_string())
+/// Atomic and private (0600 on Unix) from the first byte.
+fn write_private(path: &Path, body: &[u8]) -> Result<(), String> {
+    let dir = path.parent().ok_or("Brak katalogu ustawień.")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    tmp.write_all(body).map_err(|e| e.to_string())?;
+    tmp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn status_in(support: &Path) -> ApnsStatus {
     let cfg = load_config(support);
-    let has_key = key_path(support).is_file();
-    let has_device_token = is_hex_token(&cfg.device_token);
-    let has_voip_token = is_hex_token(&cfg.voip_token);
-    let configured = has_key
-        && !cfg.team_id.trim().is_empty()
-        && !cfg.key_id.trim().is_empty()
-        && !cfg.bundle_id.trim().is_empty()
-        && (has_device_token || has_voip_token);
+    let complete = [&cfg.team_id, &cfg.key_id, &cfg.bundle_id].iter().all(|v| !v.trim().is_empty());
     ApnsStatus {
-        configured,
-        has_key,
-        has_device_token,
-        has_voip_token,
+        configured: complete && key_path(support).is_file(),
         team_id: cfg.team_id,
         key_id: cfg.key_id,
         bundle_id: cfg.bundle_id,
-        sandbox: cfg.sandbox,
     }
 }
 
-fn is_hex_token(raw: &str) -> bool {
-    let t = raw.trim();
-    t.len() >= 32 && t.len() <= 256 && t.bytes().all(|b| b.is_ascii_hexdigit())
+/// An id from Apple (key or team): ten letters and digits.
+fn apple_id(raw: &str) -> Option<String> {
+    let id = raw.trim();
+    (id.len() == 10 && id.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| id.to_ascii_uppercase())
+}
+
+/// `AuthKey_ABC1234567.p8`, also as `AuthKey_ABC1234567 (1).p8` when downloaded twice.
+fn key_id_from_name(path: &Path) -> Option<String> {
+    let rest = path.file_name()?.to_str()?.strip_prefix("AuthKey_")?;
+    apple_id(rest.get(..10)?)
+}
+
+pub fn configure_in(support: &Path, input: ApnsConfigureInput) -> Result<ApnsStatus, String> {
+    let given = |v: Option<String>| v.map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let mut cfg = load_config(support);
+    if let Some(team) = given(input.team_id) {
+        cfg.team_id = apple_id(&team).ok_or("Team ID ma 10 liter i cyfr.")?;
+    }
+    if let Some(bundle) = given(input.bundle_id) {
+        cfg.bundle_id = bundle;
+    }
+    let key_id = given(input.key_id);
+    if let Some(id) = &key_id {
+        cfg.key_id = apple_id(id).ok_or("Key ID ma 10 liter i cyfr.")?;
+    }
+    if let Some(source) = given(input.p8_path) {
+        let source = Path::new(&source);
+        if key_id.is_none() {
+            cfg.key_id = key_id_from_name(source).ok_or("KEY_ID")?;
+        }
+        if fs::metadata(source).map_err(|e| format!("Nie można odczytać pliku .p8: {e}"))?.len() > MAX_KEY_BYTES {
+            return Err("To nie jest plik klucza .p8.".into());
+        }
+        let pem = fs::read_to_string(source).map_err(|e| format!("Nie można odczytać pliku .p8: {e}"))?;
+        // Nothing is saved unless it really signs.
+        sign_apns_jwt(&pem, &cfg.team_id, &cfg.key_id, 0)?;
+        write_private(&key_path(support), pem.as_bytes())?;
+    }
+    write_private(&config_path(support), &serde_json::to_vec_pretty(&cfg).map_err(|e| e.to_string())?)?;
+    Ok(status_in(support))
+}
+
+pub fn is_device_token(t: &str) -> bool {
+    (32..=256).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 pub fn parse_p8_pem(pem: &str) -> Result<Vec<u8>, String> {
@@ -183,15 +196,6 @@ pub fn endpoint_url(sandbox: bool, token: &str) -> String {
     format!("https://{host}/3/device/{}", token.trim())
 }
 
-pub fn voip_topic(bundle_id: &str) -> String {
-    let b = bundle_id.trim();
-    if b.ends_with(".voip") {
-        b.to_string()
-    } else {
-        format!("{b}.voip")
-    }
-}
-
 fn build_h2_client() -> Result<reqwest::Client, String> {
     let roots = rustls::RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -209,111 +213,137 @@ fn build_h2_client() -> Result<reqwest::Client, String> {
         .https_only(true)
         .tls_backend_preconfigured(tls)
         .http2_prior_knowledge()
-        .timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(6))
         .build()
         .map_err(|e| format!("Nie można utworzyć klienta HTTP/2 APNs: {e}"))
 }
 
-async fn post_apns(
-    support: &Path,
-    token: &str,
-    push_type: &str,
-    topic: &str,
-    expiration_sec: Option<u64>,
-    payload: serde_json::Value,
-) -> Result<(), String> {
-    if !is_hex_token(token) {
-        return Err("Brak poprawnego tokenu urządzenia iPhone.".into());
-    }
-    let cfg = load_config(support);
-    if cfg.team_id.trim().is_empty() || cfg.key_id.trim().is_empty() {
-        return Err("Skonfiguruj Team ID i Key ID dla Apple APNs.".into());
-    }
-    let pem = fs::read_to_string(key_path(support))
-        .map_err(|_| "Brak klucza APNs (.p8). Wskaż plik AuthKey_*.p8 w ustawieniach.".to_string())?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let jwt = sign_apns_jwt(&pem, &cfg.team_id, &cfg.key_id, now)?;
-    let url = endpoint_url(cfg.sandbox, token);
-    let client = build_h2_client()?;
+/// The signature in use: what it was made from, when, and the text itself.
+type Signature = (String, u64, String);
 
-    let mut req = client
-        .post(&url)
-        .header("authorization", format!("bearer {jwt}"))
-        .header("apns-push-type", push_type)
-        .header("apns-topic", topic)
-        .header("apns-priority", "10")
-        .header("content-type", "application/json")
-        .body(payload.to_string());
-    if let Some(exp) = expiration_sec {
-        req = req.header("apns-expiration", exp.to_string());
+/// One signature serves every notification for `JWT_REUSE_SECS`.
+fn cached_jwt(slot: &Mutex<Option<Signature>>, pem: &str, cfg: &ApnsConfig, now: u64) -> Result<String, String> {
+    let from = format!("{}|{}|{pem}", cfg.team_id, cfg.key_id);
+    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((of, at, jwt)) = slot.as_ref()
+        && *of == from
+        && (*at..*at + JWT_REUSE_SECS).contains(&now)
+    {
+        return Ok(jwt.clone());
     }
-
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("Połączenie z Apple APNs nie powiodło się: {e}"))?;
-    let status = resp.status();
-    if status.is_success() {
-        return Ok(());
-    }
-    let body = resp.text().await.unwrap_or_default();
-    Err(format!("Apple APNs odrzuciło push ({status}): {body}"))
+    let jwt = sign_apns_jwt(pem, &cfg.team_id, &cfg.key_id, now)?;
+    *slot = Some((from, now, jwt.clone()));
+    Ok(jwt)
 }
 
-pub async fn send_alert(support: &Path, title: &str, body: &str) -> Result<(), String> {
-    let cfg = load_config(support);
-    let payload = json!({
+/// One generic notification for one iPhone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub token: String,
+    /// Where this token worked last: a build from Xcode uses Apple's test server.
+    pub sandbox: bool,
+    pub text: String,
+    /// A newer notification with the same id replaces the one on the screen.
+    pub group: &'static str,
+    pub expires_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum AlertError {
+    /// No key has been added in Desk.
+    NoKey,
+    /// Apple no longer knows this token: the app is gone or got a new one.
+    Gone,
+    /// Worth another try later; the code is for the screen.
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Accepted,
+    OtherServer,
+    OtherServerForKey,
+    Gone,
+    Refused(String),
+}
+
+fn verdict(status: u16, body: &str) -> Verdict {
+    if status == 200 {
+        return Verdict::Accepted;
+    }
+    let reason = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v["reason"].as_str().map(str::to_string))
+        .filter(|r| !r.is_empty() && r.len() <= 64 && r.bytes().all(|b| b.is_ascii_alphanumeric()));
+    match (status, reason.as_deref()) {
+        (410, _) => Verdict::Gone,
+        (_, Some("BadDeviceToken")) => Verdict::OtherServer,
+        (_, Some("BadEnvironmentKeyIdInToken")) => Verdict::OtherServerForKey,
+        (_, Some(r)) => Verdict::Refused(format!("APPLE_{r}")),
+        _ => Verdict::Refused(format!("APPLE_{status}")),
+    }
+}
+
+/// Tries the server where the token worked last, then the other one. Says which one took it.
+fn try_servers(sandbox: bool, mut post: impl FnMut(bool) -> Result<Verdict, String>) -> Result<bool, AlertError> {
+    let mut wrong_key = false;
+    for server in [sandbox, !sandbox] {
+        match post(server).map_err(AlertError::Failed)? {
+            Verdict::Accepted => return Ok(server),
+            Verdict::Gone => return Err(AlertError::Gone),
+            Verdict::Refused(code) => return Err(AlertError::Failed(code)),
+            Verdict::OtherServer => {}
+            Verdict::OtherServerForKey => wrong_key = true,
+        }
+    }
+    // A key for one server only says nothing about the token.
+    Err(if wrong_key { AlertError::Failed("APPLE_BadEnvironmentKeyIdInToken".into()) } else { AlertError::Gone })
+}
+
+fn payload(text: &str) -> serde_json::Value {
+    json!({
         "aps": {
-            "alert": {
-                "title": title.chars().take(120).collect::<String>(),
-                "body": body.chars().take(240).collect::<String>(),
-            },
+            "alert": { "title": "Desk", "body": text },
             "sound": "default",
             "interruption-level": "time-sensitive"
-        }
-    });
-    post_apns(support, &cfg.device_token, "alert", &cfg.bundle_id, None, payload).await
+        },
+        // expo-notifications hands the app only this part.
+        "body": { "kind": "desk_push" }
+    })
 }
 
-pub async fn send_voip_call(
-    support: &Path,
-    ring_id: &str,
-    title: &str,
-    reason: &str,
-) -> Result<(), String> {
+/// Blocks for the answer from Apple. Returns the server that took it (`true`: the test one).
+pub fn send_alert(support: &Path, alert: &Alert) -> Result<bool, AlertError> {
+    static JWT: Mutex<Option<Signature>> = Mutex::new(None);
     let cfg = load_config(support);
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let payload = json!({
-        "ringId": ring_id,
-        "title": title.chars().take(120).collect::<String>(),
-        "body": reason.chars().take(240).collect::<String>(),
-    });
-    if is_hex_token(&cfg.voip_token) {
-        let topic = voip_topic(&cfg.bundle_id);
-        post_apns(support, &cfg.voip_token, "voip", &topic, Some(now + 60), payload).await
-    } else if is_hex_token(&cfg.device_token) {
-        send_alert(support, title, reason).await
-    } else {
-        Ok(())
+    if !status_in(support).configured {
+        return Err(AlertError::NoKey);
     }
-}
-
-/// Fire-and-forget APNs wake push when an agent rings the user on macOS.
-pub fn notify_incoming_call_async(ring_id: String, title: String, reason: String) {
-    let support = crate::env::support_dir();
-    let st = status_in(&support);
-    if !st.configured {
-        return;
-    }
-    tauri::async_runtime::spawn(async move {
-        let _ = send_voip_call(&support, &ring_id, &title, &reason).await;
-    });
+    let pem = fs::read_to_string(key_path(support)).map_err(|_| AlertError::NoKey)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    let jwt = cached_jwt(&JWT, &pem, &cfg, now).map_err(|_| AlertError::Failed("APPLE_KEY_FILE".into()))?;
+    let client = build_h2_client().map_err(|_| AlertError::Failed("APPLE_TLS".into()))?;
+    let body = payload(&alert.text).to_string();
+    try_servers(alert.sandbox, |sandbox| {
+        let request = client
+            .post(endpoint_url(sandbox, &alert.token))
+            .header("authorization", format!("bearer {jwt}"))
+            .header("apns-push-type", "alert")
+            .header("apns-topic", cfg.bundle_id.trim())
+            .header("apns-priority", "10")
+            .header("apns-collapse-id", alert.group)
+            .header("apns-expiration", alert.expires_at.to_string())
+            .header("content-type", "application/json")
+            .body(body.clone());
+        let answer = async {
+            let response = request.send().await.map_err(|_| "APPLE_NETWORK".to_string())?;
+            let status = response.status().as_u16();
+            Ok(verdict(status, &response.text().await.unwrap_or_default()))
+        };
+        // The caller may already be on a runtime thread, where blocking is not allowed.
+        std::thread::scope(|s| s.spawn(|| tauri::async_runtime::block_on(answer)).join())
+            .unwrap_or_else(|_| Err("APPLE_NETWORK".into()))
+    })
 }
 
 #[tauri::command]
@@ -328,65 +358,19 @@ pub fn apns_configure(
     input: ApnsConfigureInput,
 ) -> Result<ApnsStatus, String> {
     crate::unlocked(&lock)?;
-    let support = crate::env::support_dir();
-    let mut cfg = load_config(&support);
-    if let Some(team) = input.team_id {
-        cfg.team_id = team.trim().to_string();
-    }
-    if let Some(kid) = input.key_id {
-        cfg.key_id = kid.trim().to_string();
-    }
-    if let Some(bundle) = input.bundle_id {
-        let trimmed = bundle.trim();
-        if !trimmed.is_empty() {
-            cfg.bundle_id = trimmed.to_string();
-        }
-    }
-    if let Some(sandbox) = input.sandbox {
-        cfg.sandbox = sandbox;
-    }
-    if let Some(tok) = input.device_token {
-        cfg.device_token = tok.trim().to_string();
-    }
-    if let Some(vtok) = input.voip_token {
-        cfg.voip_token = vtok.trim().to_string();
-    }
-    if let Some(p8_src) = input.p8_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let pem = fs::read_to_string(p8_src)
-            .map_err(|e| format!("Nie można odczytać pliku .p8: {e}"))?;
-        // Validate the key parses as a real ES256 PKCS#8 private key before saving.
-        let _ = sign_apns_jwt(&pem, "TESTTEAMID", "TESTKEYID1", 1_700_000_000)?;
-        fs::create_dir_all(&support).map_err(|e| e.to_string())?;
-        let dst = key_path(&support);
-        fs::write(&dst, pem.as_bytes()).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&dst, fs::Permissions::from_mode(0o600));
-        }
-    }
-    save_config(&support, &cfg)?;
-    Ok(status_in(&support))
-}
-
-#[tauri::command]
-pub async fn apns_test(
-    lock: tauri::State<'_, crate::lock::Lock>,
-    voip: Option<bool>,
-) -> Result<(), String> {
-    crate::unlocked(&lock)?;
-    let support = crate::env::support_dir();
-    if voip.unwrap_or(false) {
-        send_voip_call(&support, "test-ring", "Desk 2", "Testowe połączenie CallKit").await
-    } else {
-        send_alert(&support, "Desk 2", "Testowe powiadomienie Apple APNs działa!").await
-    }
+    configure_in(&crate::env::support_dir(), input)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
+
+    fn key_file() -> String {
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(pkcs8.as_ref());
+        format!("-----BEGIN PRIVATE KEY-----\n{b64}\n-----END PRIVATE KEY-----\n")
+    }
 
     #[test]
     fn signs_and_verifies_real_es256_apns_jwt_from_p8_pem() {
@@ -416,45 +400,84 @@ mod tests {
     }
 
     #[test]
-    fn builds_production_and_sandbox_endpoints_and_voip_topic() {
-        assert_eq!(
-            endpoint_url(false, "deadbeef"),
-            "https://api.push.apple.com/3/device/deadbeef"
-        );
-        assert_eq!(
-            endpoint_url(true, "deadbeef"),
-            "https://api.sandbox.push.apple.com/3/device/deadbeef"
-        );
-        assert_eq!(voip_topic("app.desk2.mobile"), "app.desk2.mobile.voip");
-        assert_eq!(voip_topic("app.desk2.mobile.voip"), "app.desk2.mobile.voip");
+    fn a_picked_key_file_is_all_the_setup() {
+        let (downloads, support) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert!(!status_in(support.path()).configured);
+        let file = downloads.path().join("AuthKey_ABC1234567.p8");
+        let pem = key_file();
+        fs::write(&file, &pem).unwrap();
+        let pick = |path: &Path| ApnsConfigureInput { p8_path: Some(path.display().to_string()), ..Default::default() };
+        let ready = configure_in(support.path(), pick(&file)).unwrap();
+        assert!(ready.configured);
+        assert_eq!((ready.key_id.as_str(), ready.bundle_id.as_str()), ("ABC1234567", DEFAULT_BUNDLE_ID));
+        assert!(!serde_json::to_string(&ready).unwrap().contains(pem.lines().nth(1).unwrap()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(key_path(support.path())).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        // A renamed file needs the id by hand; a wrong file changes nothing.
+        let renamed = downloads.path().join("klucz.p8");
+        fs::write(&renamed, key_file()).unwrap();
+        assert_eq!(configure_in(support.path(), pick(&renamed)).unwrap_err(), "KEY_ID");
+        let wrong = downloads.path().join("AuthKey_ZZZ1234567.p8");
+        fs::write(&wrong, "hello").unwrap();
+        assert!(configure_in(support.path(), pick(&wrong)).is_err());
+        assert_eq!(status_in(support.path()).key_id, "ABC1234567");
+        assert_eq!(fs::read_to_string(key_path(support.path())).unwrap(), pem);
+        assert_eq!(key_id_from_name(Path::new("/x/AuthKey_abc1234567 (1).p8")).as_deref(), Some("ABC1234567"));
     }
 
     #[test]
-    fn status_never_exposes_private_key_and_detects_ready_state() {
-        let tmp = tempfile::tempdir().unwrap();
-        let initial = status_in(tmp.path());
-        assert!(!initial.configured);
-        assert!(!initial.has_key);
+    fn a_signature_is_kept_as_long_as_apple_wants() {
+        let slot = Mutex::new(None);
+        let (pem, cfg) = (key_file(), ApnsConfig { key_id: "ABC1234567".into(), ..Default::default() });
+        let first = cached_jwt(&slot, &pem, &cfg, 1000).unwrap();
+        assert_eq!(cached_jwt(&slot, &pem, &cfg, 1000 + 49 * 60).unwrap(), first);
+        assert_ne!(cached_jwt(&slot, &pem, &cfg, 1000 + 51 * 60).unwrap(), first);
+        // Another key does not wait for the old signature to end.
+        let other = ApnsConfig { key_id: "ZZZ1234567".into(), ..Default::default() };
+        let second = cached_jwt(&slot, &pem, &cfg, 9000).unwrap();
+        assert_ne!(cached_jwt(&slot, &pem, &other, 9001).unwrap(), second);
+    }
 
-        fs::write(key_path(tmp.path()), b"dummy").unwrap();
-        save_config(
-            tmp.path(),
-            &ApnsConfig {
-                team_id: "A2DCXJLSYL".into(),
-                key_id: "KEY1234567".into(),
-                bundle_id: "app.desk2.mobile".into(),
-                sandbox: false,
-                device_token: String::new(),
-                voip_token: "a".repeat(64),
-            },
-        )
-        .unwrap();
+    #[test]
+    fn finds_the_server_of_the_token() {
+        let bad = r#"{"reason":"BadDeviceToken"}"#;
+        assert_eq!(try_servers(false, |test| Ok(if test { verdict(200, "") } else { verdict(400, bad) })), Ok(true));
+        assert_eq!(try_servers(true, |_| Ok(verdict(200, ""))), Ok(true));
+        assert_eq!(try_servers(false, |_| Ok(verdict(400, bad))), Err(AlertError::Gone));
+        assert_eq!(try_servers(false, |_| Ok(verdict(410, r#"{"reason":"Unregistered"}"#))), Err(AlertError::Gone));
+        // A key for the test server only: the phone must stay registered.
+        let key = r#"{"reason":"BadEnvironmentKeyIdInToken"}"#;
+        assert_eq!(
+            try_servers(false, |test| Ok(verdict(if test { 400 } else { 403 }, if test { bad } else { key }))),
+            Err(AlertError::Failed("APPLE_BadEnvironmentKeyIdInToken".into()))
+        );
+        assert_eq!(verdict(403, r#"{"reason":"InvalidProviderToken"}"#), Verdict::Refused("APPLE_InvalidProviderToken".into()));
+        assert_eq!(verdict(503, "<html>"), Verdict::Refused("APPLE_503".into()));
+        assert_eq!(endpoint_url(false, "ab"), "https://api.push.apple.com/3/device/ab");
+        assert_eq!(endpoint_url(true, "ab"), "https://api.sandbox.push.apple.com/3/device/ab");
+    }
 
-        let ready = status_in(tmp.path());
-        assert!(ready.configured);
-        assert!(ready.has_key);
-        assert!(ready.has_voip_token);
-        let serialized = serde_json::to_string(&ready).unwrap();
-        assert!(!serialized.contains("dummy"));
+    /// Asks the real Apple with a made-up key: `cargo test --lib apple_answers -- --ignored`.
+    #[test]
+    #[ignore = "needs the network"]
+    fn apple_answers_over_the_real_connection() {
+        let support = tempfile::tempdir().unwrap();
+        fs::write(key_path(support.path()), key_file()).unwrap();
+        fs::write(config_path(support.path()), r#"{"teamId":"TESTTEAM01","keyId":"TESTKEY001"}"#).unwrap();
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), group: "desk-test", expires_at: 0 };
+        // Also from a runtime thread, as the command does.
+        let sent = tauri::async_runtime::block_on(async { send_alert(support.path(), &alert) });
+        assert_eq!(sent, Err(AlertError::Failed("APPLE_InvalidProviderToken".into())));
+    }
+
+    #[test]
+    fn sends_nothing_without_a_key() {
+        let support = tempfile::tempdir().unwrap();
+        let alert = Alert { token: "a".repeat(64), sandbox: false, text: "x".into(), group: "desk-test", expires_at: 0 };
+        assert_eq!(send_alert(support.path(), &alert), Err(AlertError::NoKey));
     }
 }

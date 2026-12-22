@@ -46,6 +46,7 @@ vi.mock('./approvalNotificationService', () => ({
   dismissApprovalNotification: async () => {},
   dismissAllApprovalNotifications: async () => {},
   generateApprovalNotificationNonce: () => 'nonce',
+  readApplePushToken: async () => null,
   presentApprovalNotification: async () => {},
   presentBotReplyNotification: async (id: string, title: string) => { env.botNotifs.push([id, title]); },
   requestApprovalNotificationPermission: async () => true,

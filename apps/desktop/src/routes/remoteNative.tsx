@@ -8,6 +8,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { PhoneApps } from "@/components/PhoneApps";
 import { qrFor } from "./remoteModel";
+import { ApplePush, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
@@ -68,6 +69,7 @@ export function NativeRemoteView() {
   const devices = useQuery({ queryKey: ["remote-devices"], queryFn: api.remoteDevices, refetchInterval: 5000 });
   const settings = useQuery({ queryKey: ["remote-settings"], queryFn: api.remoteSettings });
   const push = useQuery({ queryKey: ["remote-push"], queryFn: remoteNative.push, refetchInterval: 5000 });
+  const appleKey = useAppleKey();
   const servers = useQuery({ queryKey: ["servers-inventory"], queryFn: api.serversLoad });
   const tunnel = useQuery({ queryKey: ["cloudflared"], queryFn: api.cloudflaredStatus, refetchInterval: 5000 });
 
@@ -132,6 +134,10 @@ export function NativeRemoteView() {
     });
 
   const loadError = info.error || devices.error || settings.error || push.error || servers.error || tunnel.error;
+  const applePhones = push.data?.apple ?? [];
+  const pushBadge = applePhones.length
+    ? appleKey.data?.configured ? "Gotowe" : "Brak klucza Apple"
+    : push.data?.server ? "ntfy" : "Nie ustawiono";
   const running = Boolean(info.data?.running);
   const deviceList = devices.data ?? [];
   const onlineCount = deviceList.filter((d) => Boolean(d.route)).length;
@@ -288,18 +294,19 @@ export function NativeRemoteView() {
                       </div>
 
                       <div className="row remote-perms wrap">
-                        <label className="row" style={{ gap: 8 }}>
-                          <button
-                            type="button"
-                            className="switch"
-                            role="switch"
-                            aria-checked={!!push.data?.devices[d.nodeId]}
-                            disabled={!push.data?.server}
-                            aria-label={`${d.name} · ${tr("Powiadomienia o zgodach")}`}
-                            onClick={() => void run(() => remoteNative.device(d.nodeId, !push.data?.devices[d.nodeId]))}
-                          />
-                          <span>{tr("Powiadomienia o zgodach")}</span>
-                        </label>
+                        {(push.data?.server || applePhones.includes(d.nodeId)) && (
+                          <label className="row" style={{ gap: 8 }}>
+                            <button
+                              type="button"
+                              className="switch"
+                              role="switch"
+                              aria-checked={!!push.data?.devices[d.nodeId]}
+                              aria-label={`${d.name} · ${tr("Powiadomienia")}`}
+                              onClick={() => void run(() => remoteNative.device(d.nodeId, !push.data?.devices[d.nodeId]))}
+                            />
+                            <span>{tr("Powiadomienia")}</span>
+                          </label>
+                        )}
                         {RIGHTS.map(([right, label]) => {
                           const rights = rightsOf(d);
                           return (
@@ -570,9 +577,7 @@ export function NativeRemoteView() {
             <section className="surface card stack" style={{ gap: 12 }}>
               <div className="between">
                 <h2 className="subheading">{tr("Powiadomienia na telefon")}</h2>
-                <span className={push.data?.server ? "badge badge--emerald" : "badge"}>
-                  {push.data?.server ? "ntfy" : tr("Nie ustawiono")}
-                </span>
+                <span className={pushBadge === "Gotowe" || pushBadge === "ntfy" ? "badge badge--emerald" : "badge"}>{tr(pushBadge)}</span>
               </div>
               <p className="caption muted">
                 {tr("Tylko ogólne komunikaty bez treści rozmów i ścieżek. Zgody zatwierdzasz dopiero w aplikacji.")}
@@ -638,14 +643,29 @@ export function NativeRemoteView() {
                 )}
               </div>
 
+              <hr className="hr" />
+              <ApplePush phones={applePhones.length} run={run} />
+              <p className="caption muted">
+                <span className="ui-strong">Android</span> · {tr("Dostaje powiadomienia przez połączenie z Deskiem. Nic nie ustawiasz.")}
+              </p>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  disabled={!applePhones.length && !push.data?.server}
+                  onClick={() => void run(async () => setNotice(deliveryLabel(await remoteNative.testPush(), tr)))}
+                >
+                  {tr("Wyślij próbne")}
+                </button>
+              </div>
               {push.data?.lastDelivery && (
                 <p role="status" className="mono-caption muted">
-                  {deliveryLabel(push.data.lastDelivery)}
+                  {deliveryLabel(push.data.lastDelivery, tr)}
                 </p>
               )}
 
               <details className="remote-adv">
-                <summary>{tr("Konfiguracja serwera ntfy i E-mail (bramka HTTP)")}</summary>
+                <summary>{tr("Zaawansowane: własny serwer ntfy i e-mail")}</summary>
                 <div className="stack" style={{ gap: 14, paddingTop: 10 }}>
                   <form
                     className="stack"
@@ -688,13 +708,6 @@ export function NativeRemoteView() {
                     <div className="row wrap" style={{ gap: 8 }}>
                       <button type="submit" className="btn-primary btn-sm" disabled={!push.data || !pushConsent}>
                         {tr("Zapisz ntfy")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost btn-sm"
-                        onClick={() => void run(async () => setNotice(deliveryLabel(await remoteNative.testPush())))}
-                      >
-                        {tr("Wyślij próbne")}
                       </button>
                     </div>
                   </form>
