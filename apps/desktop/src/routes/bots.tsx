@@ -43,7 +43,7 @@ import {
   readCachedCatalogTimestamp,
 } from "@/lib/modelCatalogCache";
 import { buildBotSystemContext, parseBotMemory } from "@/lib/botMemory";
-import { buildHandoffMessage } from "@/lib/botTeam";
+import { botsWorkingInChat, buildHandoffMessage } from "@/lib/botTeam";
 import { addRoutine, removeRoutine as withoutRoutine } from "@/lib/botRoutines";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS, type QuickBotPreset } from "@/lib/botPresets";
 import { botThreadId, botThreadSettings, manageByMessage, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
@@ -482,6 +482,8 @@ export function BotsView() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { store, threads } = useChats();
+  // A bot answering in its own chat is working too, not only one on a routine run.
+  const chatWorking = useMemo(() => botsWorkingInChat(threads), [threads]);
   const { projects, layout, home, agents, accounts, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
   const native = isTauriRuntime();
 
@@ -1133,7 +1135,7 @@ export function BotsView() {
           )}
           {filteredBots.map((bot) => {
             const active = bot.id === selectedId;
-            const isRunning = liveRunningIds.has(bot.id);
+            const isRunning = liveRunningIds.has(bot.id) || chatWorking.has(bot.id);
             const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind !== "manual");
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             return (
@@ -1219,7 +1221,7 @@ export function BotsView() {
           <>
             <header className="pane-bar row between bots-main-head">
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
-                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" busy={activeBotRunning} />
+                <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" busy={activeBotRunning || chatWorking.has(activeBot.id)} />
                 <div className="stack" style={{ gap: 1, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
                     <span className="ui-strong clip">{activeBot.name}</span>

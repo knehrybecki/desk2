@@ -13,6 +13,15 @@ export interface TeamMessage {
   error?: string;
 }
 
+/** Bots whose own chat (`bot:<id>`) is answering or waiting for a decision right now. */
+export function botsWorkingInChat(threads: readonly { meta: { id: string }; chat: { busy: boolean; pending: unknown } }[]): Set<string> {
+  const ids = new Set<string>();
+  for (const t of threads) {
+    if (t.meta.id.startsWith("bot:") && (t.chat.busy || t.chat.pending)) ids.add(t.meta.id.slice("bot:".length));
+  }
+  return ids;
+}
+
 const STORAGE_KEY = "desk2.bots.teamChannel.v1";
 const MAX_TEAM_MESSAGES = 80;
 

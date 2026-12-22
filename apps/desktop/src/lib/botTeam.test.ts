@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildHandoffMessage, buildTeamTurnPrompt, resolveMentionedBots } from "./botTeam";
+import { botsWorkingInChat, buildHandoffMessage, buildTeamTurnPrompt, resolveMentionedBots } from "./botTeam";
 
 const BOTS = [
   { id: "b1", name: "Szef Sztabu" },
@@ -20,6 +20,18 @@ describe("botTeam helpers", () => {
     });
     expect(resolveMentionedBots("@recen zobacz ten diff", BOTS).targets.map((b) => b.id)).toEqual(["b3"]);
     expect(resolveMentionedBots("zwykła wiadomość bez wzmianki", BOTS).targets).toEqual([]);
+  });
+
+  it("finds the bots that are answering in their own chat, not only on a routine run", () => {
+    const thread = (id: string, busy: boolean, pending: unknown = null) => ({ meta: { id }, chat: { busy, pending } });
+    const working = botsWorkingInChat([
+      thread("bot:b1", true),
+      thread("bot:b2", false, { tool: "Bash" }),
+      thread("bot:b3", false),
+      thread("session:x", true),
+      thread("tile:y", true),
+    ]);
+    expect([...working].sort()).toEqual(["b1", "b2"]);
   });
 
   it("builds shared team transcript prompt and clean handoff prompt", () => {
