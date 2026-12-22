@@ -30,6 +30,8 @@ export interface RollupSummary {
 }
 
 export interface ReviewNote {
+  /** Pull request the comment is about; empty for local changes. */
+  pr?: number | null;
   file: string;
   id: string;
   line: number;
@@ -195,7 +197,7 @@ export function formatNotesForAgent(notes: ReviewNote[]): string {
   return notes
     .map((n) => {
       const excerpt = n.code === undefined ? "" : ` [${n.removed ? "-" : " "}${sanitizeNoteText(n.code).slice(0, 240)}]`;
-      return `- ${sanitizeFilePath(n.file)}:${n.line}${excerpt} — ${sanitizeNoteText(n.text)}`;
+      return `- ${n.pr ? `PR #${n.pr} ` : ""}${sanitizeFilePath(n.file)}:${n.line}${excerpt} — ${sanitizeNoteText(n.text)}`;
     })
     .join("\n");
 }

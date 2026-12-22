@@ -27,6 +27,76 @@ function review() {
   return { component, sendNotesToAgent, stageHunk };
 }
 
+const pr = {
+  number: 61, title: "Docs", headRefName: "docs/fresh", author: null, isDraft: false,
+  reviewDecision: null, statusCheckRollup: [], url: "https://github.com/acme/repo/pull/61",
+};
+const prPatch: DiffFile = { ...patch, path: "docs/guide.md", added: 4, removed: 2 };
+
+function withPr(files: ReviewStatusFile[], extra = {}) {
+  const actions = { selectPr: vi.fn(), pickFile: vi.fn(), sendNotesToAgent: vi.fn().mockResolvedValue(undefined) };
+  const component = new Component({
+    status: { files }, projectPath: "/project", unstagedDiffs: files.length ? [patch] : [],
+    prs: [pr], selectedPrNumber: 61, prDiffs: [prPatch], canSend: true, actions, ...extra,
+  });
+  return { component, actions };
+}
+
+describe("pull request changes", () => {
+  it("shows the pull request when there are no local changes", () => {
+    const v = withPr([]).component.renderVals();
+    expect(v.showsPr).toBe(true);
+    expect(v.files.map((f: { path: string }) => f.path)).toEqual(["docs/guide.md"]);
+    expect([v.count, v.added, v.deleted]).toEqual([1, 4, 2]);
+    expect(v.activePathLabel).toBe("docs/guide.md");
+    expect(v.hunks).toHaveLength(1);
+  });
+
+  it("starts with local changes and opens the pull request after a click", () => {
+    const { component, actions } = withPr([file]);
+    expect(component.renderVals().files[0].path).toBe("src/edit.ts");
+    component.renderVals().prs[0].select();
+    expect(actions.selectPr).toHaveBeenCalledWith(61);
+    expect(component.renderVals().files[0].path).toBe("docs/guide.md");
+    component.renderVals().showLocal();
+    expect(component.renderVals().files[0].path).toBe("src/edit.ts");
+  });
+
+  it("offers no index actions on a pull request", () => {
+    const v = withPr([]).component.renderVals();
+    expect([v.canStageActive, v.canUnstageActive, v.canDiscardActive, v.showModes]).toEqual([false, false, false, false]);
+    expect(v.hunks[0].canStage).toBe(false);
+    expect(v.hunks[0].lines.some((l: { canStageLine: boolean }) => l.canStageLine)).toBe(false);
+  });
+
+  it("tells the agent which pull request a comment is about", async () => {
+    const { component, actions } = withPr([]);
+    component.renderVals().hunks[0].lines[1].edit();
+    component.renderVals().typeNote({ target: { value: "Fix it" } });
+    component.renderVals().addNote();
+    component.renderVals().sendNotes();
+    await vi.waitFor(() => expect(component.renderVals().busy).toBe(false));
+    expect(actions.sendNotesToAgent).toHaveBeenCalledWith("- PR #61 docs/guide.md:5 [ next] — Fix it");
+  });
+
+  it("says when the pull request is loading or cannot be read", () => {
+    expect(withPr([], { prDiffs: [], prDiffLoading: true }).component.renderVals().diffNotice).toBe("Wczytuję zmiany z PR…");
+    const failed = withPr([], { prDiffs: [], prDiffError: { kind: "commandFailed", message: "too large" } });
+    expect(failed.component.renderVals().statusError).toBe("too large");
+  });
+});
+
+describe("GitHub Actions runs", () => {
+  it("shows how long ago a run started", () => {
+    const createdAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const component = new Component({
+      projectPath: "/project", actions: {},
+      runs: [{ databaseId: 1, workflowName: "CI", status: "completed", conclusion: "success", createdAt }],
+    });
+    expect(component.renderVals().ghRuns[0].time).toBe("5 min temu");
+  });
+});
+
 describe("review line controls", () => {
   it("stages the exact change the user clicked", () => {
     const { component, stageHunk } = review();

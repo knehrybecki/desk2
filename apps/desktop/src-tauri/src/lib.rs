@@ -2423,6 +2423,13 @@ async fn review_pr_checks(
 }
 
 #[tauri::command]
+async fn review_pr_diff(path: String, pr: u64) -> Result<Vec<review::DiffFile>, review::GhError> {
+    tauri::async_runtime::spawn_blocking(move || review::pr_diff(Path::new(&path), pr))
+        .await
+        .map_err(|e| review::GhError::CommandFailed(e.to_string()))?
+}
+
+#[tauri::command]
 async fn review_list_workflows(path: String) -> Result<Vec<review::GhWorkflow>, review::GhError> {
     tauri::async_runtime::spawn_blocking(move || review::list_workflows(Path::new(&path)))
         .await
@@ -3641,6 +3648,7 @@ pub fn run() {
             review_list_prs,
             review_create_pr,
             review_pr_checks,
+            review_pr_diff,
             review_list_workflows,
             review_list_runs,
             review_dispatch_workflow,

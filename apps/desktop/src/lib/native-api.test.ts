@@ -18,7 +18,7 @@ const reads: [keyof typeof api, unknown[]][] = [
   ["workflowBusMessages", ["test"]], ["automationsList", []], ["automationsRuns", ["test"]],
   ["automationsTemplates", []], ["dockerSnapshot", []], ["dockerContainerLogs", ["test"]],
   ["reviewStatus", ["/test"]], ["reviewDiff", ["/test", false]], ["reviewListCommits", ["/test"]],
-  ["reviewListPrs", ["/test"]], ["reviewPrChecks", ["/test"]], ["serversLoad", []],
+  ["reviewListPrs", ["/test"]], ["reviewPrChecks", ["/test"]], ["reviewPrDiff", ["/test", 61]], ["serversLoad", []],
   ["voiceModelStatus", []], ["voiceShortcut", []], ["screenAx", []], ["screenCapture", []],
   ["screenActivity", []], ["mcpStatus", []], ["mcpPendingApprovals", []], ["mcpActionLog", []], ["mcpPlan", []],
 ];
