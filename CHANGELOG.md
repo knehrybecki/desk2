@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
-- A new Claude session opened with one click starts on the project's account, or on the default one. Before, it always took the account that was not the default.
+- A new session opened with one click or Cmd+D starts with the model, effort and Claude profile picked last. Before, it did not remember them and always took the Claude account that was not the default.
 - A project removed from the list can be found again in the palette (Cmd+P) by its name; opening it, or adding its folder in Settings, puts it back on the list.
 
 ## [2.0.5] - 2026-12-22

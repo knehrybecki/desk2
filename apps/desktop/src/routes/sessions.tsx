@@ -12,7 +12,7 @@ import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
 import { useDesk } from "@/state/deskContext";
-import { currentClaudeAccount } from "@/state/accountPick";
+import { readLastChoice, startChoice } from "@/lib/lastChoice";
 import { usePrefs, useT } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { SessionContextDialogs, SessionContextMenu, type SessionMenuState } from "@/components/SessionContextMenu";
@@ -356,14 +356,14 @@ export function SessionsView() {
   };
   const openUnifiedSession = async (path: string, preferredAgent?: string) => {
     const startAgent = pickUnifiedStartAgent(preferredAgent);
-    // One click asks nothing, so it takes the project's own account, and the default one when it has none.
-    const claudeAccount = startAgent === "claude" ? currentClaudeAccount(layout, path, accounts) : "";
-    const slug = await openProjectSession(path, startAgent, { view: "chat", account: claudeAccount });
+    // One click asks nothing: it takes what the person picked last, else the project's or the default account.
+    const start = startChoice(readLastChoice(), startAgent, path, layout, accounts, agents);
+    const slug = await openProjectSession(path, startAgent, { view: "chat", account: start.account });
     if (!slug) return;
     sessionTileViews.set(slug, "chat");
     // The new tile may have made its chat already, without knowing about Auto.
     if (!store.get(tileChatId(slug))?.chat.turns.length) {
-      store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: claudeAccount }, layout, agents), autoModel: layout.leaderAgent === "auto" });
+      store.create({ ...tileChatOptions({ slug, path, agent: startAgent, account: start.account }, layout, agents), ...start.chat });
     }
   };
   const actions = {

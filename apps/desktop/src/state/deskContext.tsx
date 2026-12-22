@@ -17,6 +17,7 @@ import {
 import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
 import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
 import { unhideProject } from "@/state/hiddenProjects";
+import { rememberAccount } from "@/lib/lastChoice";
 import { chooseNewSessionAccount, currentClaudeAccount, pickedAccountLayout } from "@/state/accountPick";
 import type { Account, AgentInfo, Bootstrap, Layout, Project, RestoredSession, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
 
@@ -385,6 +386,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         if (picked === null) return "";
         if (picked !== undefined) {
           account = picked;
+          rememberAccount(picked);
           keepAccount = pickedAccountLayout(layout ?? {}, path, picked, current);
         }
         if (lockedRef.current) throw new Error("Desk jest zablokowany");
@@ -456,6 +458,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (slug) {
         closedSessionsRef.current.delete(session.slug);
         setActiveSlug(slug);
+        rememberAccount(account);
       }
       setAccountSwitchSlug(null);
     } finally {
