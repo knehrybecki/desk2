@@ -3610,7 +3610,7 @@ pub fn run() {
                 save_restore_snapshots(handle, false);
                 handle.state::<App>().sessions.shutdown();
                 // Sleep goes back to normal (the lid watchdog also notices desk is gone).
-                handle.state::<AppCoffee>().0.shutdown(None);
+                handle.state::<AppCoffee>().0.shutdown();
             }
         });
 }

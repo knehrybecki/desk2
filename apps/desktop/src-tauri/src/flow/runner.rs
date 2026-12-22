@@ -52,6 +52,10 @@ pub trait Host: Send + Sync + 'static {
     fn changed(&self, run: &Run);
     /// What the session wrote in the turn that has ended, once: the next call finds nothing.
     fn answer(&self, slug: &str) -> Option<String>;
+    /// Holds the computer awake, whatever the owner set for it.
+    fn keep_awake(&self, on: bool);
+    /// How full the battery is, when the computer runs on it.
+    fn battery(&self) -> Option<u8>;
     /// Which start of the computer this is; empty when that is not known.
     fn boot(&self) -> String;
     /// Is `text` the last message the session got? `None`: its conversation is not known.
@@ -103,6 +107,8 @@ pub struct Flows {
     wake: Condvar,
     /// When the limits were last read, for each run.
     limits_ms: Mutex<BTreeMap<String, i64>>,
+    /// The computer is being held awake.
+    awake: Mutex<bool>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -130,6 +136,7 @@ impl Flows {
             news: Mutex::default(),
             wake: Condvar::new(),
             limits_ms: Mutex::default(),
+            awake: Mutex::default(),
         })
     }
 
@@ -305,6 +312,20 @@ impl Flows {
         self.do_queued();
         self.look();
         self.do_queued();
+        self.hold_mac();
+    }
+
+    /// Is there work, or soon some, that sleep would break off?
+    pub fn needs_mac(&self) -> bool {
+        lock(&self.slots).iter().any(|s| s.run.works() || !s.run.pending.is_empty())
+    }
+
+    fn hold_mac(&self) {
+        let (needs, mut awake) = (self.needs_mac(), lock(&self.awake));
+        if *awake != needs {
+            *awake = needs;
+            self.host.keep_awake(needs);
+        }
     }
 
     /// Looks at the sessions of every run; what follows from it waits in `pending`.
@@ -477,8 +498,15 @@ impl Flows {
 
     pub fn list(&self, extra_projects: &[PathBuf]) -> Vec<FlowView> {
         let mut all = self.store.list(extra_projects);
+        let battery = self.host.battery().map(|n| {
+            tr!(
+                format!("Mac działa na baterii ({n}%). Przy 15% Desk pozwoli mu zasnąć i workflow stanie. Podłącz zasilanie i nie zamykaj klapy."),
+                format!("The Mac runs on its battery ({n}%). At 15% Desk lets it sleep and the workflow stops. Plug it in and keep the lid open.")
+            )
+        });
         let slots = lock(&self.slots);
         for v in &mut all {
+            v.warnings.extend(battery.clone());
             v.run = slots.iter().rev().find(|s| s.run.flow_id == v.id && s.run.project == v.project).map(|s| s.run.id.clone());
         }
         all
@@ -542,6 +570,7 @@ pub(super) mod fake {
         /// Desk goes down in the middle of pasting.
         pub dies: Mutex<bool>,
         pub boot: Mutex<String>,
+        pub battery: Mutex<Option<u8>>,
         pub heard: Mutex<Option<bool>>,
     }
 
@@ -624,6 +653,12 @@ pub(super) mod fake {
         }
         fn boot(&self) -> String {
             self.boot.lock().unwrap().clone()
+        }
+        fn keep_awake(&self, on: bool) {
+            self.log(format!("awake {on}"));
+        }
+        fn battery(&self) -> Option<u8> {
+            *self.battery.lock().unwrap()
         }
         fn heard(&self, _: &str, _: &str) -> Option<bool> {
             *self.heard.lock().unwrap()
@@ -1029,6 +1064,43 @@ mod tests {
         d.restart();
         let run = d.run(&id);
         assert_eq!((run.state, run.reason.as_str()), (RunState::Stopped, "Desk został zamknięty w trakcie pracy."));
+    }
+
+    #[test]
+    fn the_mac_stays_awake_only_while_there_is_work() {
+        let (d, id) = Desk::started(&sample());
+        let awake = || d.host.done.lock().unwrap().iter().filter(|w| w.starts_with("awake")).cloned().collect::<Vec<_>>();
+        d.ticks(10);
+        assert_eq!(awake(), ["awake true"]);
+        d.flows.event(&id, Event::Pause).unwrap();
+        d.ticks(10);
+        assert_eq!(awake(), ["awake true", "awake false"]);
+        d.flows.event(&id, Event::Resume).unwrap();
+        // The only account has run out: the run sleeps, the Mac does not.
+        d.host.turn("szuka-1", TurnState::Limit);
+        d.ticks(30);
+        assert!(d.run(&id).roles["szuka"].wake_ms.is_some());
+        assert_eq!(awake().len(), 3);
+        d.flows.event(&id, Event::Stop).unwrap();
+        d.ticks(2);
+        assert_eq!(awake()[2..], ["awake true", "awake false"]);
+    }
+
+    #[test]
+    fn a_run_that_waits_for_the_owner_lets_the_mac_sleep() {
+        let (d, id) = Desk::started(&sample());
+        d.hand_in(&id, "szuka", None, Some("Który sklep?"));
+        assert_eq!((d.run(&id).state, d.flows.needs_mac()), (RunState::Waiting, false));
+    }
+
+    #[test]
+    fn a_card_warns_about_a_night_on_the_battery() {
+        let d = Desk::new();
+        d.draft(&sample());
+        let warned = || d.flows.list(&[])[0].warnings.iter().any(|w| w == "Mac działa na baterii (64%). Przy 15% Desk pozwoli mu zasnąć i workflow stanie. Podłącz zasilanie i nie zamykaj klapy.");
+        assert!(!warned());
+        *d.host.battery.lock().unwrap() = Some(64);
+        assert!(warned());
     }
 
     #[test]

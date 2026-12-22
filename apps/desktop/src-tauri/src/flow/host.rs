@@ -139,6 +139,14 @@ impl Host for DeskHost {
         boot()
     }
 
+    fn keep_awake(&self, on: bool) {
+        self.app.state::<crate::AppCoffee>().0.hold(on);
+    }
+
+    fn battery(&self) -> Option<u8> {
+        crate::coffee::on_battery()
+    }
+
     fn heard(&self, slug: &str, text: &str) -> Option<bool> {
         self.meet(slug);
         self.seen().get(slug)?.watch.heard(text)
