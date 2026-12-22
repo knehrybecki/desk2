@@ -76,7 +76,7 @@ dialog form button{width:44px;height:44px;margin-right:-10px;border:0;border-rad
 #version{color:var(--muted);font-size:15px}
 #version:empty{display:none}
 dialog ul{margin-top:10px}
-dialog li{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px}
+dialog li{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:68px;padding:10px 0}
 dialog li+li{border-top:1px solid var(--line)}
 dialog li b,dialog li div span{display:block}
 dialog li div span,.soon{color:var(--muted);font-size:15px}
