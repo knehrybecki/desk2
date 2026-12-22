@@ -384,6 +384,16 @@ describe("the \"/\" list", () => {
   });
 });
 
+describe("the Auto choice of the model menu", () => {
+  it.each([[false, true], [true, false]])("switches Auto from %s to %s", (before, after) => {
+    const s = screen(false, { autoModel: before });
+    s.logic.setState({ menu: "model" });
+    const { picker } = s.logic.renderVals() as unknown as { picker: { props: { onPick: (m: null) => void } } };
+    picker.props.onPick(null);
+    expect(s.actions.configure).toHaveBeenLastCalledWith({ autoModel: after });
+  });
+});
+
 describe("a condensed conversation", () => {
   // The parts of an answer read the language themselves.
   beforeAll(() => setPrefs({ lang: "pl" }));

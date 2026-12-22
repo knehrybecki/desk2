@@ -999,6 +999,10 @@ fn open_session_selected(
         }
     }
     permit.check(&lock)?;
+    // A slug is used again: what ran under it before had a parent, this one does not.
+    if !restore {
+        tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
+    }
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
@@ -1222,6 +1226,25 @@ fn kill_session(
     slug: String,
 ) -> Result<(), String> {
     unlocked(&lock)?;
+    close_tile_session(&handle, &app, slug)
+}
+
+/// Closes a session a lead delegated to, once nothing of its work can be lost.
+fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), String> {
+    let app = handle.state::<App>();
+    if tiles::parent_of(&app.hooks.state_dir, slug).as_deref() != Some(parent) {
+        return Err("only a session you opened with a task can be closed this way".into());
+    }
+    let tiles = app.tiles(&handle.state::<chat::Chats>());
+    let path = |slug: &str| tiles.iter().find(|t| t.info.slug == slug).map(|t| Path::new(&t.info.path).to_path_buf());
+    let child = path(slug).ok_or("there is no such session")?;
+    // With the parent's tile gone, its folder cannot vouch for anything.
+    tiles::work_taken_over(&child, &path(parent).unwrap_or_default())?;
+    close_tile_session(handle, &app, slug.to_string())?;
+    tiles::remember_parent(&app.hooks.state_dir, slug, None)
+}
+
+fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(), String> {
     let mut owners = app.owners();
     if owners.chats.remove(&slug).is_some() {
         handle.state::<chat::Chats>().close(&format!("tile:{slug}"));
@@ -2692,7 +2715,20 @@ impl mcp::McpHost for DesktopMcpHost {
                 instance += 1;
             }
         }
-        let slug = open_session_inner(
+        let extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        // A task must start an agent of its own, never land in a tile that is already there.
+        if extra.is_some() {
+            let taken = |instance| self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).iter().any(|t| {
+                t.info.path == req.project_path && t.info.agent == req.agent && t.info.instance == instance
+            });
+            while taken(instance) && instance < 64 {
+                instance += 1;
+            }
+            if taken(instance) {
+                return Err("no free session slot for this agent in the project".into());
+            }
+        }
+        let slug = open_session_selected(
             &self.app,
             req.project_path.clone(),
             req.agent,
@@ -2702,10 +2738,27 @@ impl mcp::McpHost for DesktopMcpHost {
             false,
             req.account,
             req.nesting_depth,
-            tiles::View::Chat,
+            tiles::View::Term,
+            req.model,
+            None,
+            extra.as_deref().unwrap_or_default(),
+            lock::Permit::Unlocked,
         )?;
-        let _ = chat_mcp::focus_session(&self.app, &slug, &req.project_path, "", "");
+        if let Some(parent) = &req.parent {
+            tiles::remember_parent(&self.app.state::<App>().hooks.state_dir, &slug, Some(parent))?;
+        }
+        // Delegation goes on beside the conversation; it must not pull the person away from it.
+        if extra.is_none() {
+            let _ = chat_mcp::focus_session(&self.app, &slug, &req.project_path, "", "");
+        }
         Ok(slug)
+    }
+
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        if self.is_locked() {
+            return Err("desk is locked".into());
+        }
+        close_child(&self.app, parent, slug)
     }
 
     fn create_worktree(

@@ -976,6 +976,7 @@ export const screensEn: Record<string, string> = {
   "Więcej działań": "More actions",
   "Nowa sesja w {{proj.name}}": "New session in {{proj.name}}",
   "główny": "main",
+  "główna": "lead",
   "Więcej działań · {{wt.branch}}": "More actions · {{wt.branch}}",
   "Czas ważności cache promptów Claude": "Time left in Claude's prompt cache",
   "Więcej działań · {{entry.title}}": "More actions · {{entry.title}}",

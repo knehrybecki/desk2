@@ -19,15 +19,20 @@ pub(crate) struct Tile {
     pub info: SessionInfo,
     pub view: View,
     pub session_id: Option<String>,
+    /// The tile whose agent handed this one its task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 impl Tile {
     pub fn terminal(info: SessionInfo, state: &Path) -> Self {
         let session_id = terminal_id(state, &info);
+        let parent = parent_of(state, &info.slug);
         Self {
             info,
             view: View::Term,
             session_id,
+            parent,
         }
     }
 
@@ -105,6 +110,42 @@ fn marker(state: &Path, slug: &str) -> Option<std::path::PathBuf> {
     Some(state.join(format!("{slug}.thread")))
 }
 
+/// Whether a delegated session can be closed without leaving its work behind:
+/// its folder is committed and another branch holds its commits. In the parent's
+/// own folder the files are the parent's already.
+pub(crate) fn work_taken_over(child: &Path, parent: &Path) -> Result<(), String> {
+    use crate::orchestrator::git;
+    let same = child.canonicalize().ok().is_some_and(|c| parent.canonicalize().ok() == Some(c));
+    if same || git(child, &["rev-parse", "--git-dir"]).is_err() {
+        return Ok(());
+    }
+    if !git(child, &["status", "--porcelain"])?.trim().is_empty() {
+        return Err("the session has uncommitted changes: commit them there and merge its branch first".into());
+    }
+    let own = git(child, &["symbolic-ref", "-q", "HEAD"]).unwrap_or_default();
+    let holders = git(child, &["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads"])?;
+    if holders.lines().all(|branch| branch == own.trim()) {
+        return Err("the session's commits are not merged yet: merge its branch into yours first".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn parent_of(state: &Path, slug: &str) -> Option<String> {
+    let path = marker(state, slug)?.with_extension("parent");
+    std::fs::read_to_string(path).ok().filter(|parent| !parent.is_empty())
+}
+
+/// Kept in a file so the tree survives a restart of Desk. `None` forgets it:
+/// a slug is used again, and its next session is nobody's child.
+pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) -> Result<(), String> {
+    let path = marker(state, slug).ok_or("Invalid tile id")?.with_extension("parent");
+    let done = match parent {
+        Some(parent) => std::fs::write(path, parent),
+        None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+    };
+    done.map_err(|e| e.to_string())
+}
+
 pub(crate) fn remember(state: &Path, slug: &str, id: Option<&str>) -> Result<(), String> {
     let path = marker(state, slug).ok_or("Invalid tile id")?;
     if id.is_some_and(|id| !chat::valid_session(id)) {
@@ -149,6 +190,8 @@ impl Tiles {
             .collect();
         for tile in self.chats.values() {
             let mut tile = tile.clone();
+            // Also after a delegated tile was switched to its chat.
+            tile.parent = parent_of(state, &tile.info.slug);
             if let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug)) {
                 tile.session_id = Some(id);
             }
@@ -177,6 +220,7 @@ impl Tiles {
                 info,
                 view,
                 session_id,
+                parent: None,
             },
         );
         Ok(())
@@ -221,5 +265,36 @@ impl Tiles {
         stop()?;
         let id = terminal_id(state, &info).or(before);
         self.open(info, View::Chat, id, || unreachable!())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestrator::git;
+
+    #[test]
+    fn a_delegated_session_is_closed_only_when_its_work_is_taken_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lead = tmp.path().join("lead");
+        let kid = tmp.path().join("kid");
+        std::fs::create_dir(&lead).unwrap();
+        let commit = |dir: &Path, name: &str| {
+            std::fs::write(dir.join(name), name).unwrap();
+            git(dir, &["add", name]).unwrap();
+            git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "commit", "-qm", name]).unwrap();
+        };
+        git(&lead, &["init", "-q", "-b", "main"]).unwrap();
+        commit(&lead, "base");
+        git(&lead, &["worktree", "add", "-q", "-b", "kid", "--", kid.to_str().unwrap()]).unwrap();
+        // Nothing done yet, and the parent's own folder: nothing to lose.
+        assert!(work_taken_over(&kid, &lead).is_ok());
+        assert!(work_taken_over(&lead, &lead).is_ok());
+        std::fs::write(kid.join("new"), "x").unwrap();
+        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("uncommitted"));
+        commit(&kid, "new");
+        assert!(work_taken_over(&kid, &lead).unwrap_err().contains("not merged"));
+        git(&lead, &["-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", "merge", "-q", "--no-ff", "-m", "m", "kid"]).unwrap();
+        assert!(work_taken_over(&kid, &lead).is_ok());
     }
 }

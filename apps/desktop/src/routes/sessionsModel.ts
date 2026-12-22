@@ -18,8 +18,37 @@ export interface SesSession {
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
+  /** The session that handed this one its task. */
+  parent?: string;
+  /** Agents working inside this session's chat, which have no tile of their own. */
+  helpers?: SesHelper[];
 }
+export interface SesHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
 export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
+
+/**
+ * The rows of one worktree as a tree: each session followed by the ones it gave
+ * work to, wherever in the project those run. `all` are the project's sessions.
+ */
+export function nestSessions<T extends { id: string; parent?: string }>(own: T[], all: T[]): { entry: T; depth: number }[] {
+  const byId = new Map(all.map((x) => [x.id, x]));
+  // A slug can be used again, so two sessions may end up naming each other: neither is then a child.
+  const underParent = (x: T) => {
+    const seen = new Set([x.id]);
+    for (let up = x.parent ? byId.get(x.parent) : undefined; up; up = up.parent ? byId.get(up.parent) : undefined) {
+      if (seen.has(up.id)) return false;
+      seen.add(up.id);
+    }
+    return seen.size > 1;
+  };
+  const rows: { entry: T; depth: number }[] = [];
+  const add = (entry: T, depth: number) => {
+    rows.push({ entry, depth });
+    for (const child of all) if (child.parent === entry.id && underParent(child)) add(child, depth + 1);
+  };
+  for (const entry of own) if (!underParent(entry)) add(entry, 0);
+  return rows;
+}
 
 export interface SessionThreadOverride {
   /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
@@ -32,6 +61,7 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  helpers?: SesHelper[];
 }
 
 export interface SesInput {
@@ -56,14 +86,18 @@ export interface SesInput {
 }
 type Tr = (text: string) => string;
 
-/** Copies of the code that workflows made and the scan of projects has not found yet. */
+/** Copies of the code that workflows and delegating sessions made and the scan of projects has not found yet. */
 function newCopies(i: SesInput): Project[] {
   const known = new Set(i.projects.map((p) => p.path));
-  return [...i.sessions, ...i.hidden].flatMap((s) => {
-    const flow = i.flows?.get(s.slug);
-    if (!flow || flow.project === s.path || known.has(s.path)) return [];
+  const all = [...i.sessions, ...i.hidden];
+  return all.flatMap((s) => {
+    // Only a worktree Desk itself made (<project>-worktrees/…) is taken for a copy of the parent's project.
+    const parent = all.find((x) => x.slug === s.parent)?.path;
+    const from = i.flows?.get(s.slug)?.project
+      ?? (parent && s.path.startsWith(`${rootPathOf(parent, i.projects)}-worktrees/`) ? parent : undefined);
+    if (!from || from === s.path || known.has(s.path)) return [];
     known.add(s.path);
-    return [{ path: s.path, name: baseName(s.path), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(flow.project, i.projects), claudeSessions: 0 }];
+    return [{ path: s.path, name: baseName(s.path), lastActiveMs: 0, isGit: true, worktreeOf: rootPathOf(from, i.projects), claudeSessions: 0 }];
   });
 }
 
@@ -220,6 +254,8 @@ export function buildSesModel(input: SesInput): SesModel {
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
       workflow: i.flows?.has(s.slug) ?? false,
+      parent: s.parent,
+      helpers: asleep ? undefined : override?.helpers,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };
   });

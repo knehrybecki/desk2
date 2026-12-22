@@ -1157,7 +1157,7 @@ export class ChatStore {
       const peers = (meta.availableAgents ?? []).filter(Boolean);
       const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
       notes.push(
-        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
+        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Innym modelom zlecaj narzędziem open_session serwera MCP „desk” (agent, opcjonalnie model, pełna treść zadania w task), a nie po cichu z powłoki: właściciel widzi wtedy te sesje pod Twoją w drzewie sesji. Ich stan sprawdzisz przez list_sessions, a odpowiedź przez read_conversation z otrzymanym slug. Sesjom, które mają zmieniać kod równolegle, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę. Scalanie należy do Ciebie: gdy sesja skończy, przeczytaj wynik, scal jej gałąź do swojej, sprawdź testami i zamknij ją przez close_session, tak że zostajesz jako sesja główna. Scalaj i zamykaj tylko sesje, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
       );
     }
     if (meta.ultracode) {

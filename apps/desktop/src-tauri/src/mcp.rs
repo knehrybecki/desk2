@@ -57,6 +57,8 @@ pub const APPROVAL_TIMEOUT_SECS: u64 = crate::hooks::PERMISSION_WAIT_SECS;
 const MAX_LOG_ENTRIES: usize = 500;
 const MAX_PLAN_ITEMS: usize = 500;
 const MAX_SUMMARY_CHARS: usize = 400;
+/// A delegated task travels on the command line of the new session, which tmux caps.
+const MAX_TASK_CHARS: usize = 8000;
 const MAX_DETAIL_CHARS: usize = 1200;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 256 * 1024;
@@ -111,6 +113,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "run_workflow",
     "open_session",
     "create_worktree",
+    "close_session",
     "add_plan_item",
     "notify_owner",
     "create_project",
@@ -120,6 +123,15 @@ pub const WRITE_TOOLS: &[&str] = &[
 /// Only for the live conversation, which the person has started themselves: Claude sees what they see.
 /// Looking is not control, so nobody is asked and paused control does not matter.
 pub const LOOK_TOOL: &str = "look_at_screen";
+
+/// The tile a session is shown as in Desk's tree. A conversation outside the
+/// tiles has none.
+fn tile_of(session: &ActiveSession) -> Option<String> {
+    match &session.chat {
+        None => Some(session.slug.clone()),
+        Some(chat) => ["seschat:", "tile:"].iter().find_map(|prefix| chat.id.strip_prefix(prefix)).map(str::to_string),
+    }
+}
 
 /// Claude only: the key of a Gemini conversation lies in a settings file that its other sessions read too.
 fn is_live_voice(session: &ActiveSession) -> bool {
@@ -357,6 +369,11 @@ pub struct OpenSessionRequest {
     pub instance: u32,
     pub account: Option<String>,
     pub resume: Option<String>,
+    pub model: Option<String>,
+    /// Work handed to the new session as its first message.
+    pub task: Option<String>,
+    /// The tile that asked. Set by the engine, never taken from tool arguments.
+    pub(crate) parent: Option<String>,
 }
 
 /// First prompt and transcript written when a loose conversation becomes a session.
@@ -428,6 +445,10 @@ pub trait McpHost: Send + Sync + 'static {
     fn run_workflow(&self, id: &str) -> Result<(), String>;
     fn open_session(&self, req: OpenSessionRequest) -> Result<String, String>;
     fn create_worktree(&self, project_path: &str, group: &str, name: &str) -> Result<PathBuf, String>;
+    fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+        let _ = (parent, slug);
+        Err("close_session is not available".into())
+    }
     fn notify_owner(&self, agent: &str, session: &str, title: &str, body: &str) -> Result<(), String>;
     fn projects_parent(&self) -> PathBuf {
         crate::new_project::default_parent(&crate::env::home())
@@ -1078,7 +1099,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "open_session",
-            "description": "Open a new session tab inside the Desk app and switch Desk's UI to it immediately. ALL parameters are OPTIONAL: call with {} (empty arguments) to open a new session right away in the current active project with the default agent — do NOT call desk_state or list_sessions first unless the user asked for a different project. Always use this tool (never external terminals) whenever the user asks to add or open a new session.",
+            "description": "Open a new session tab inside the Desk app. ALL parameters are OPTIONAL: call with {} (empty arguments) to open a new session right away in the current active project with the default agent and switch Desk's UI to it — do NOT call desk_state or list_sessions first unless the user asked for a different project. Always use this tool (never external terminals) whenever the user asks to add or open a new session. To delegate work to another agent or model, pass `task`: the session starts on it in the background, and the person sees it in the session tree under yours. The task must be self-contained. Follow it with list_sessions, then read the answer with read_conversation using the returned slug.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1086,8 +1107,20 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                     "agent": { "type": "string", "default": "claude" },
                     "instance": { "type": "integer", "minimum": 0, "maximum": 64, "default": 1 },
                     "account": { "type": "string" },
-                    "resume": { "type": "string", "description": "Optional Claude conversation id to resume." }
+                    "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
+                    "model": { "type": "string", "description": "Optional model id for that agent." },
+                    "task": { "type": "string", "maxLength": MAX_TASK_CHARS, "description": "Work to hand to the new session as its first message (claude, codex, gemini, antigravity, opencode)." }
                 },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "close_session",
+            "description": "Close a session you opened with open_session and a task, after you have read its answer and merged its work. Only your own delegated sessions; refused while its worktree has uncommitted changes or commits that are on no other branch.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["slug"],
+                "properties": { "slug": { "type": "string", "minLength": 1, "maxLength": 200 } },
                 "additionalProperties": false
             }
         },
@@ -2825,7 +2858,7 @@ impl McpEngine {
                 })
             }
             "open_session" => {
-                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume"])?;
+                reject_unknown_keys(obj, &["projectPath", "agent", "instance", "account", "resume", "model", "task"])?;
                 let raw_project = optional_str(obj, "projectPath", 1024)?
                     .filter(|s| !s.trim().is_empty() && s.trim() != ".")
                     .or_else(|| (!session.project_path.is_empty()).then(|| session.project_path.clone()))
@@ -2871,10 +2904,21 @@ impl McpEngine {
                 {
                     return Err(format!("cannot resume {agent} conversation '{id}'"));
                 }
+                let model = optional_str(obj, "model", 100)?;
+                let task = optional_str(obj, "task", MAX_TASK_CHARS)?;
+                if task.is_some() && resume.is_some() {
+                    return Err("task starts a new conversation and cannot be combined with resume".into());
+                }
+                if let Some(task) = &task {
+                    crate::agents::task_args(&agent, task)?;
+                }
+                let parent = task.as_ref().and_then(|_| tile_of(session));
                 let details = format!(
-                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}",
+                    "Open session\nproject: {project_path}\nagent: {agent}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\ntask: {}",
                     account.as_deref().unwrap_or("(default)"),
-                    resume.as_deref().unwrap_or("(new)")
+                    resume.as_deref().unwrap_or("(new)"),
+                    model.as_deref().unwrap_or("(default)"),
+                    task.as_deref().unwrap_or("(none)")
                 );
                 Ok(PreparedWrite {
                     title: format!("{} ({}) → open_session", session.agent, session.slug),
@@ -2886,7 +2930,20 @@ impl McpEngine {
                         instance,
                         account,
                         resume,
+                        model,
+                        task,
+                        parent,
                     }),
+                })
+            }
+            "close_session" => {
+                reject_unknown_keys(obj, &["slug"])?;
+                let slug = required_str(obj, "slug", 200)?;
+                let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → close_session", session.agent, session.slug),
+                    details: format!("Close delegated session\nsession: {slug}"),
+                    action: WriteAction::CloseSession { parent, slug },
                 })
             }
             "create_worktree" => {
@@ -3055,6 +3112,11 @@ impl McpEngine {
                 let summary = format!("opened session {slug} ({} in {})", req.agent, req.project_path);
                 Ok((json!({ "slug": slug, "agent": req.agent, "projectPath": req.project_path }), summary))
             }
+            WriteAction::CloseSession { parent, slug } => {
+                self.host.close_child_session(&parent, &slug)?;
+                let summary = format!("closed delegated session {slug}");
+                Ok((json!({ "closed": slug }), summary))
+            }
             WriteAction::CreateWorktree {
                 project_path,
                 group,
@@ -3187,6 +3249,10 @@ enum WriteAction {
     UpdateBot { id: String, patch: BotPatch },
     RunWorkflow { id: String },
     OpenSession(OpenSessionRequest),
+    CloseSession {
+        parent: String,
+        slug: String,
+    },
     CreateWorktree {
         project_path: String,
         group: String,
@@ -4031,6 +4097,9 @@ mod tests {
                 account: None,
                 resume: None,
                 nesting_depth: 0,
+                model: None,
+                task: None,
+                parent: None,
             })?;
             let dir = PathBuf::from(&req.project_path).join(".desk");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -5377,6 +5446,29 @@ mod tests {
         })).is_err());
     }
 
+
+    #[test]
+    fn open_session_with_a_task_records_who_gave_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, _) = setup_engine(tmp.path(), 50, Duration::from_secs(1));
+        let mut session = consent_session(&engine, "root", "test-token");
+        let open = |session: &ActiveSession, args: Value| match engine.prepare_write_tool(session, "open_session", &args)?.action {
+            WriteAction::OpenSession(req) => Ok::<_, String>(req),
+            _ => panic!("wrong action"),
+        };
+        let args = json!({"projectPath": host.project_path(), "agent": "codex", "task": "Sprawdź testy", "model": "gpt-x"});
+        let req = open(&session, args.clone()).unwrap();
+        assert_eq!((req.parent.as_deref(), req.task.as_deref(), req.model.as_deref()), (Some("root"), Some("Sprawdź testy"), Some("gpt-x")));
+        // A chat in a tile is named after the tile; a loose conversation has no place in the tree.
+        session.chat = Some(ChatIdentity { id: "seschat:tile-1".into(), permission: crate::chat::Permission::Ask });
+        assert_eq!(open(&session, args.clone()).unwrap().parent.as_deref(), Some("tile-1"));
+        session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
+        assert_eq!(open(&session, args).unwrap().parent, None);
+        // Without a task nothing is delegated; the parent is never an argument.
+        assert_eq!(open(&session, json!({"projectPath": host.project_path()})).unwrap().parent, None);
+        assert!(open(&session, json!({"projectPath": host.project_path(), "parent": "x"})).is_err());
+        assert!(open(&session, json!({"projectPath": host.project_path(), "agent": "claude", "task": "a", "resume": "0f8fad5b-d9cb-469f-a165-70867728950e"})).is_err());
+    }
 
     fn rpc_call(port: u16, token: &str, id: u64, tool: &str, args: Value) -> Value {
         let body = json!({

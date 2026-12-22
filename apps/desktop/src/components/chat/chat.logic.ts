@@ -907,7 +907,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                 }, nextUltra ? "Tryb: Ultracode (Max)" : "Wyłączono tryb Ultracode", true);
               },
               known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, efforts: [] })) : [],
-              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: true }),
+              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
               onEffortChange: (level, m) => {
                 if (m) {
                   void set({ selectedModel: { ...m, effort: level }, autoModel: false, fastMode: false, ultracode: false }, undefined, true);

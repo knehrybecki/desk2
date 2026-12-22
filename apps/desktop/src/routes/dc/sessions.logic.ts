@@ -5,7 +5,7 @@ import { TileViewChoices } from "@/lib/chatUi";
 import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
 import { hasDeskModifier } from "@/lib/platform";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { answerFrameApproval, frameApproval, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { answerFrameApproval, frameApproval, nestSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
@@ -264,7 +264,8 @@ export class Component extends DCLogic {
     this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
-      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
+      // A delegated task, like a workflow's, is typed into the terminal.
+      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow || !!x.parent),
     }));
     const requested = sessions.find((x) => x.slug === active);
     const fs = (externalFocus && requested) || sessions.find((x) => x.id === this.state.focusedSess) || requested || sessions[0];
@@ -1172,8 +1173,10 @@ export class Component extends DCLogic {
         open: s.hostOpen[h.id] !== false,
         toggle: () => this.setState((prev) => ({ hostOpen: { ...prev.hostOpen, [h.id]: prev.hostOpen[h.id] === false } })),
         projects: hProjs.map((p) => {
+          const pSess = s.sessions.filter((x) => x.projId === p.id);
           const pWts = p.worktrees.map((wt) => {
-            const wSess = s.sessions.filter((x) => x.wtId === wt.id);
+            const rows = nestSessions(pSess.filter((x) => x.wtId === wt.id), pSess);
+            const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
             const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
             return {
@@ -1190,9 +1193,20 @@ export class Component extends DCLogic {
                   worktrees: pp.worktrees.map((ww) => (ww.id === wt.id ? { ...ww, open: ww.open === false } : ww))
                 }))
               })),
-              sessions: wSess.map((en) => {
+              sessions: rows.map(({ entry: en, depth }) => {
                 const tm = treeStatusMeta(en.status);
+                const helpers = (en.helpers || []).map((h) => ({
+                  name: h.name,
+                  task: h.task,
+                  status: h.status === 'running' ? 'working' : h.status === 'failed' ? 'error' : 'finished',
+                  stateText: h.status === 'running' ? 'pracuje' : h.status === 'failed' ? 'błąd' : 'zakończony',
+                }));
                 return {
+                  depth: Math.min(depth, 3),
+                  child: depth > 0,
+                  lead: depth === 0 && (helpers.length > 0 || pSess.some((x) => x.parent === en.id)),
+                  helpers,
+                  helperDepth: Math.min(depth + 1, 4),
                   id: en.id,
                   slug: en.slug,
                   path: en.wtId,
@@ -1490,7 +1504,8 @@ export class Component extends DCLogic {
       drawer: s.drawer,
       count: s.sessions.length,
       hideTree: () => this.setState({ showTree: false, drawer: false }),
-      unhideTree: () => this.setState({ showTree: true, drawer: false }),
+      // In a narrow window the tree is a drawer over the board; a wide one ignores `drawer`.
+      unhideTree: () => this.setState({ showTree: true, drawer: true }),
       hosts,
       newWorktree: () => this.setState({ wtModal: true, wtProj: curProj ? curProj.id : (s.projects[0] ? s.projects[0].id : ''), wtHost: 'local', wtQuery: '', wtBase: '', branchMenuId: null, moreMenuId: null }),
       font: s.font,

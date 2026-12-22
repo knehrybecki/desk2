@@ -10,6 +10,7 @@ import {
   buildSesModel,
   claudeCacheCountdown,
   frameApproval,
+  nestSessions,
   pickPreviewFile,
   pickRoleNodeId,
   resolveProjectRoleAccess,
@@ -39,6 +40,26 @@ describe("sessions model", () => {
     expect(crm.auto).toBe(true);
     expect(m.sessions.map((s) => [s.id, s.projId, s.status])).toEqual([["a", "/p/crm", "working"], ["b", "/p/crm", "idle"]]);
     expect(m.sessions[0].elapsed).toBe(90);
+  });
+
+  it("puts delegated sessions under the one that gave the work", () => {
+    const rows = (own: { id: string; parent?: string }[], all = own) => nestSessions(own, all).map((r) => [r.entry.id, r.depth]);
+    const lead = { id: "lead" }, other = { id: "other" }, a = { id: "a", parent: "lead" }, a1 = { id: "a1", parent: "a" };
+    expect(rows([a, other, lead, a1])).toEqual([["other", 0], ["lead", 0], ["a", 1], ["a1", 2]]);
+    // A child in another worktree follows its parent and is not listed a second time.
+    expect(rows([lead], [lead, a])).toEqual([["lead", 0], ["a", 1]]);
+    expect(rows([a], [lead, a])).toEqual([]);
+    // The parent is closed, or a reused slug makes two name each other: nobody disappears.
+    expect(rows([a])).toEqual([["a", 0]]);
+    expect(rows([{ id: "x", parent: "y" }, { id: "y", parent: "x" }])).toEqual([["x", 0], ["y", 0]]);
+  });
+
+  it("keeps a session in a worktree it was delegated to under the parent's project", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("lead", "/p/shop"), { ...sess("kid", "/p/shop-worktrees/mcp/x", "codex"), parent: "lead" }],
+      hidden: [], states: [], branches: new Map(), layout, now,
+    });
+    expect(m.sessions.map((s) => [s.id, s.projId, s.parent])).toEqual([["lead", "/p/shop", undefined], ["kid", "/p/shop", "lead"]]);
   });
 
   // The hook writes Unix seconds (`hooks.rs`), the clock of the app runs in milliseconds.

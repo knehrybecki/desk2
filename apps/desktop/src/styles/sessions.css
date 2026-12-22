@@ -37,6 +37,16 @@
 .se .se-node[data-on=true]{background:var(--elevated-2);box-shadow:var(--specular),0 3px 9px color-mix(in srgb,var(--stage) 25%,transparent)}
 .se .se-node[data-on=true] .se-work{color:var(--fg)}
 .se .se-item{padding:5px 8px 6px 15px;gap:9px}
+/* Delegated work hangs under the session that gave it. */
+.se [data-depth="1"]{padding-left:16px}
+.se [data-depth="2"]{padding-left:32px}
+.se [data-depth="3"]{padding-left:48px}
+.se [data-depth="4"]{padding-left:64px}
+.se .se-branch{color:var(--fg-subtle);flex:none}
+.se .se-item-row .se-branch + .se-item{padding-left:4px}
+.se .se-helper{gap:6px;min-width:0;margin-left:15px;padding-top:2px;padding-bottom:2px;font-size:11px}
+.se .se-helper[data-status=working] .se-meta{color:var(--amber)}
+.se .se-helper[data-status=error] .se-meta{color:var(--rose)}
 .se .se-item[aria-current=true]{background:var(--se-tint)}
 .se .se-host:hover,.se .se-project:hover,.se .se-work:hover,.se .se-item:hover{background:var(--hairline)}
 .se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
@@ -284,7 +294,7 @@
   .se .se-side{position:absolute;inset:0 auto 0 0;width:min(290px,90%);z-index:20;background:var(--rail);box-shadow:var(--shadow-window)}
   .se .se-side[data-compact=true]{display:flex}
   .se .se-side[data-drawer=false]{display:none}
-  .se .se-open-tree{display:flex}
+  .se .se-open-tree,.se .se-bar .se-open-tree[data-hidden="true"]{display:flex}
 }
 @container deskBoard (max-width:765px){
   .se .lanes{flex-direction:column}

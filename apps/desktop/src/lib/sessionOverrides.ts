@@ -1,8 +1,18 @@
 import type { AgentInfo } from "@desk2/protocol";
-import type { SessionThreadOverride } from "@/routes/sessionsModel";
+import type { SesHelper, SessionThreadOverride } from "@/routes/sessionsModel";
 import { brandAvatarId } from "./chatChoices";
+import { subagentCards } from "./chatModel";
 import type { Thread } from "./chatStore";
 import { threadModel } from "./tileChat";
+
+/** The agents of the newest answer: while it is written, and after it those still at work. */
+function helpersOf(t: Thread): SesHelper[] {
+  const last = t.chat.turns.findLast((turn) => turn.role === "agent");
+  if (last?.role !== "agent") return [];
+  return subagentCards(last.blocks)
+    .filter((card) => t.chat.busy || card.status === "running")
+    .map((card) => ({ id: card.id, name: card.agent, task: card.task, status: card.status }));
+}
 
 /** What the chats of the tiles say about their sessions in the list, by slug. */
 export function sessionOverrides(threads: readonly Thread[], agents: readonly AgentInfo[]): Map<string, SessionThreadOverride> {
@@ -25,6 +35,7 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
       title: t.meta.title || undefined,
       accountId: t.meta.account,
       busy: t.chat.busy,
+      helpers: helpersOf(t),
     });
   }
   return map;

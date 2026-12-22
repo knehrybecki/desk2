@@ -870,6 +870,18 @@ pub fn agent_cli_command(lock:tauri::State<crate::lock::Lock>,agent:String)->Res
  Ok(if cfg!(windows){ps}else{sh}.to_string())
 }
 
+/// How each agent takes its first message and stays open afterwards. The header
+/// also keeps a task that starts with a dash from being read as a flag.
+pub(crate) fn task_args(agent: &str, task: &str) -> Result<Vec<String>, String> {
+    let text = format!("{}\n{task}", tr!("Zadanie od sesji głównej:", "Task from the main session:"));
+    Ok(match agent {
+        "claude" | "codex" => vec![text],
+        "gemini" | "antigravity" => vec!["-i".into(), text],
+        "opencode" => vec!["--prompt".into(), text],
+        _ => return Err(format!("agent '{agent}' cannot be given a task on start")),
+    })
+}
+
 /// Chosen catalog values are option values, not an arbitrary command supplied by the UI.
 pub(crate) fn selected_command(agent:&str,command:&str,model:Option<&str>,effort:Option<&str>)->Result<String,String>{
  if model.is_none()&&effort.is_none(){return Ok(command.into());}

@@ -185,6 +185,8 @@ export interface GithubRepo {
 export interface SessionInfo {
   view?: "chat" | "term";
   sessionId?: string | null;
+  /** The session whose agent handed this one its task. */
+  parent?: string;
   slug: string;
   path: string;
   agent: string;
