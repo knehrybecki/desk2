@@ -229,6 +229,8 @@ const COMMANDS: &[&str] = &[
     "flow_list",
     "flow_runs",
     "flow_run",
+    "flow_plan",
+    "flow_unplan",
     "flow_apply",
     "flow_pause",
     "flow_resume",

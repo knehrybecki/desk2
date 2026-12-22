@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 pub const RUN_EVENT: &str = "flow://run";
 pub const DRAFT_EVENT: &str = "flow://draft";
+pub const PLAN_EVENT: &str = "flow://plan";
 /// Lines of a session shown on the diagram.
 const PEEK: usize = 14;
 
@@ -137,6 +138,14 @@ impl Host for DeskHost {
 
     fn boot(&self) -> String {
         boot()
+    }
+
+    fn can_run(&self, def: &Definition) -> Result<(), String> {
+        can_hand_in(def, self.app.state::<crate::mcp::AppMcp>().0.status().running)
+    }
+
+    fn planned(&self) {
+        let _ = self.app.emit_to("main", PLAN_EVENT, ());
     }
 
     fn keep_awake(&self, on: bool) {
@@ -411,11 +420,22 @@ fn can_hand_in(def: &Definition, tools: bool) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, mcp: State<crate::mcp::AppMcp>, project: String, id: String, hash: String) -> Result<String, String> {
+pub fn flow_run(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String, hash: String) -> Result<String, String> {
     unlocked(&lock)?;
-    let folder = Path::new(&project);
-    can_hand_in(&flows.0.store.load(folder, &id)?, mcp.0.status().running)?;
-    flows.0.start(folder, &id, &hash)
+    flows.0.start(Path::new(&project), &id, &hash)
+}
+
+/// The owner confirms the hour now; the start itself also works under a locked Desk.
+#[tauri::command(async)]
+pub fn flow_plan(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String, hash: String, at: String, daily: bool) -> Result<(), String> {
+    unlocked(&lock)?;
+    flows.0.plan(Path::new(&project), &id, &hash, &at, daily)
+}
+
+#[tauri::command(async)]
+pub fn flow_unplan(lock: State<lock::Lock>, flows: State<AppFlows>, project: String, id: String) -> Result<(), String> {
+    unlocked(&lock)?;
+    flows.0.unplan(Path::new(&project), &id)
 }
 
 #[tauri::command(async)]

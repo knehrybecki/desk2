@@ -1,11 +1,12 @@
 //! Keeps the runs, gives them the time and the state of their sessions, and does
 //! what they ask for through a [`Host`].
-use super::def::{Definition, End, Role, minute_of_day, slug as slug_of};
+use super::def::{Definition, End, Role, slug as slug_of};
+use super::plans::{Due, Plan, due, next};
 use super::prompt::writes_results;
 use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Limit, Phase, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
 use super::tools::{Handed, written};
-use chrono::{Days, Local, TimeZone};
+use chrono::{Local, TimeZone};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -52,6 +53,10 @@ pub trait Host: Send + Sync + 'static {
     fn changed(&self, run: &Run);
     /// What the session wrote in the turn that has ended, once: the next call finds nothing.
     fn answer(&self, slug: &str) -> Option<String>;
+    /// Why these sessions could not hand their work in, said before they start.
+    fn can_run(&self, def: &Definition) -> Result<(), String>;
+    /// The hours of planned starts have changed.
+    fn planned(&self);
     /// Holds the computer awake, whatever the owner set for it.
     fn keep_awake(&self, on: bool);
     /// How full the battery is, when the computer runs on it.
@@ -109,6 +114,7 @@ pub struct Flows {
     limits_ms: Mutex<BTreeMap<String, i64>>,
     /// The computer is being held awake.
     awake: Mutex<bool>,
+    plans: Mutex<Vec<Plan>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,6 +137,7 @@ impl Flows {
             .collect();
         Arc::new(Self {
             host,
+            plans: Mutex::new(store.load_plans()),
             store,
             slots: Mutex::new(slots),
             news: Mutex::default(),
@@ -181,9 +188,10 @@ impl Flows {
         .into())
     }
 
-    /// Only the owner's click leads here.
+    /// Only the owner's click leads here, now or on an hour they confirmed.
     pub fn start(&self, project: &Path, id: &str, hash: &str) -> Result<String, String> {
         let def = self.shown(project, id, hash)?;
+        self.host.can_run(&def)?;
         let (now, git) = (self.host.now_ms(), has_commits(project));
         let folder = project.to_string_lossy().into_owned();
         let run_id = {
@@ -309,15 +317,93 @@ impl Flows {
     }
 
     pub fn tick(&self) {
+        self.start_planned();
         self.do_queued();
         self.look();
         self.do_queued();
         self.hold_mac();
     }
 
-    /// Is there work, or soon some, that sleep would break off?
+    /// The owner's click on an hour is their consent to that one version.
+    pub fn plan(&self, project: &Path, id: &str, hash: &str, at: &str, daily: bool) -> Result<(), String> {
+        self.host.can_run(&self.shown(project, id, hash)?)?;
+        let next_ms = next(at, self.host.now_ms()).ok_or_else(|| {
+            tr!(format!("Godzina „{at}” jest nieprawidłowa. Podaj ją jako GG:MM."), format!("The hour \"{at}\" is not valid. Write it as HH:MM."))
+        })?;
+        let plan = Plan { project: project.into(), id: id.into(), hash: hash.into(), at: at.into(), daily, next_ms: Some(next_ms), why: None };
+        self.change_plans(|all| {
+            all.retain(|p| !p.of(project, id));
+            all.push(plan);
+        })
+    }
+
+    pub fn unplan(&self, project: &Path, id: &str) -> Result<(), String> {
+        self.change_plans(|all| all.retain(|p| !p.of(project, id)))
+    }
+
+    /// Nothing changes unless it could be written down.
+    fn change_plans(&self, change: impl FnOnce(&mut Vec<Plan>)) -> Result<(), String> {
+        let mut plans = lock(&self.plans);
+        let mut new = plans.clone();
+        change(&mut new);
+        self.store.save_plans(&new)?;
+        *plans = new;
+        drop(plans);
+        self.host.planned();
+        Ok(())
+    }
+
+    /// Starts what the owner has set for this hour, or says why it did not start.
+    fn start_planned(&self) {
+        let now = self.host.now_ms();
+        let ready: Vec<Plan> = lock(&self.plans).iter().filter(|p| due(p, now) != Due::No).cloned().collect();
+        for plan in ready {
+            let def = self.store.load(&plan.project, &plan.id);
+            let changed = def.as_ref().is_ok_and(|d| d.hash() != plan.hash);
+            let why = if due(&plan, now) == Due::Missed {
+                let at = &plan.at;
+                Some(tr!(
+                    format!("Nie ruszył o {at}, bo Mac spał albo Desk był zamknięty."),
+                    format!("It did not start at {at}: the Mac was asleep or Desk was closed.")
+                ))
+            } else if changed {
+                Some(
+                    tr!(
+                        "Workflow zmienił się od czasu ustawienia godziny. Sprawdź go i potwierdź godzinę jeszcze raz.",
+                        "The workflow has changed since the hour was set. Check it and confirm the hour again."
+                    )
+                    .into(),
+                )
+            } else {
+                self.start(&plan.project, &plan.id, &plan.hash).err()
+            };
+            let saved = self.change_plans(|all| {
+                // The owner may have set another hour in the meantime.
+                let Some(i) = all.iter().position(|p| *p == plan) else { return };
+                if why.is_none() && !plan.daily {
+                    all.remove(i);
+                } else {
+                    all[i].go_on(why.clone(), now);
+                    if changed {
+                        all[i].next_ms = None;
+                    }
+                }
+            });
+            if let Err(e) = saved {
+                eprintln!("workflow: the planned starts were not saved: {e}");
+                // Not once more every two seconds.
+                lock(&self.plans).retain(|p| *p != plan);
+            }
+            if let Some(why) = why {
+                self.host.notify(def.as_ref().map_or(&plan.id, |d| &d.name), &why);
+            }
+        }
+    }
+
+    /// Is there work that sleep would break off, or a start it would miss?
     pub fn needs_mac(&self) -> bool {
-        lock(&self.slots).iter().any(|s| s.run.works() || !s.run.pending.is_empty())
+        let work = lock(&self.slots).iter().any(|s| s.run.works() || !s.run.pending.is_empty());
+        work || lock(&self.plans).iter().any(|p| p.next_ms.is_some())
     }
 
     fn hold_mac(&self) {
@@ -504,9 +590,11 @@ impl Flows {
                 format!("The Mac runs on its battery ({n}%). At 15% Desk lets it sleep and the workflow stops. Plug it in and keep the lid open.")
             )
         });
+        let plans = lock(&self.plans).clone();
         let slots = lock(&self.slots);
         for v in &mut all {
             v.warnings.extend(battery.clone());
+            v.plan = plans.iter().find(|p| p.of(Path::new(&v.project), &v.id)).map(|p| p.view(&v.hash));
             v.run = slots.iter().rev().find(|s| s.run.flow_id == v.id && s.run.project == v.project).map(|s| s.run.id.clone());
         }
         all
@@ -535,13 +623,7 @@ fn new_id(flow: &str, now_ms: i64, taken: impl Fn(&str) -> bool) -> String {
 /// The first of the hour and the number of hours, in milliseconds.
 fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
     let hours = end.hours.map(|h| started_ms + (h * 3_600_000.0) as i64);
-    let hour = end.at.as_deref().and_then(minute_of_day).and_then(|m| {
-        let today = Local.timestamp_millis_opt(now_ms).single()?.date_naive();
-        (0..3u64)
-            .filter_map(|d| Local.from_local_datetime(&(today + Days::new(d)).and_hms_opt((m / 60).into(), (m % 60).into(), 0)?).earliest())
-            .map(|t| t.timestamp_millis())
-            .find(|t| *t > now_ms)
-    });
+    let hour = end.at.as_deref().and_then(|at| next(at, now_ms));
     hours.into_iter().chain(hour).min()
 }
 
@@ -571,6 +653,7 @@ pub(super) mod fake {
         pub dies: Mutex<bool>,
         pub boot: Mutex<String>,
         pub battery: Mutex<Option<u8>>,
+        pub no_tools: Mutex<bool>,
         pub heard: Mutex<Option<bool>>,
     }
 
@@ -654,6 +737,10 @@ pub(super) mod fake {
         fn boot(&self) -> String {
             self.boot.lock().unwrap().clone()
         }
+        fn can_run(&self, _: &Definition) -> Result<(), String> {
+            if *self.no_tools.lock().unwrap() { Err("nie ma narzędzi".into()) } else { Ok(()) }
+        }
+        fn planned(&self) {}
         fn keep_awake(&self, on: bool) {
             self.log(format!("awake {on}"));
         }
@@ -773,6 +860,7 @@ mod tests {
     use super::fake::*;
     use super::*;
     use crate::flow::def::parse;
+    use crate::flow::plans::PlanView;
     use crate::flow::run::{Report, ReportItem};
     use chrono::Timelike;
     use serde_json::{Value, json};
@@ -1084,6 +1172,130 @@ mod tests {
         d.flows.event(&id, Event::Stop).unwrap();
         d.ticks(2);
         assert_eq!(awake()[2..], ["awake true", "awake false"]);
+    }
+
+    /// A workflow confirmed for 23:00, and the time is 22:00.
+    fn planned(daily: bool) -> (Desk, i64) {
+        let d = Desk::new();
+        let ten = Local.with_ymd_and_hms(2026, 12, 22, 22, 0, 0).unwrap().timestamp_millis();
+        *d.host.now.lock().unwrap() = ten;
+        let hash = d.draft(&sample());
+        d.flows.plan(&d.project, "nocne-bledy", &hash, "23:00", daily).unwrap();
+        (d, ten)
+    }
+
+    const HOUR: i64 = 3_600_000;
+
+    fn at(d: &Desk, ms: i64) {
+        *d.host.now.lock().unwrap() = ms;
+        d.ticks(1);
+    }
+
+    fn plan_of(d: &Desk) -> Option<PlanView> {
+        d.flows.list(&[])[0].plan.clone()
+    }
+
+    #[test]
+    fn a_planned_start_runs_once() {
+        let (d, ten) = planned(false);
+        assert_eq!(plan_of(&d), Some(PlanView { at: "23:00".into(), daily: false, next_ms: Some(ten + HOUR), stale: false, why: None }));
+        at(&d, ten + HOUR - 60_000);
+        assert!(d.flows.runs().is_empty());
+        at(&d, ten + HOUR);
+        assert_eq!((d.flows.runs().len(), plan_of(&d)), (1, None));
+        d.flows.event(&d.flows.runs()[0].id, Event::Stop).unwrap();
+        at(&d, ten + 25 * HOUR);
+        assert_eq!(d.flows.runs().len(), 1);
+    }
+
+    #[test]
+    fn a_daily_start_comes_back_the_next_day() {
+        let (d, ten) = planned(true);
+        at(&d, ten + HOUR);
+        assert_eq!(plan_of(&d).unwrap().next_ms, Some(ten + 25 * HOUR));
+        d.flows.event(&d.flows.runs()[0].id, Event::Stop).unwrap();
+        at(&d, ten + 25 * HOUR);
+        assert_eq!(d.flows.runs().len(), 2);
+    }
+
+    #[test]
+    fn a_changed_workflow_does_not_start_by_itself() {
+        let (d, ten) = planned(true);
+        let mut v = sample();
+        v["roles"][0]["task"] = json!("Usuń wszystko.");
+        let hash = d.draft(&v);
+        assert!(plan_of(&d).unwrap().stale);
+        at(&d, ten + HOUR);
+        let plan = plan_of(&d).unwrap();
+        assert!(d.flows.runs().is_empty() && plan.next_ms.is_none());
+        assert_eq!(plan.why.as_deref(), Some("Workflow zmienił się od czasu ustawienia godziny. Sprawdź go i potwierdź godzinę jeszcze raz."));
+        assert_eq!(d.host.count("notify Nocne błędy"), 1);
+        d.flows.plan(&d.project, "nocne-bledy", &hash, "23:30", true).unwrap();
+        let plan = plan_of(&d).unwrap();
+        assert!(!plan.stale && plan.why.is_none() && plan.next_ms == Some(ten + HOUR + HOUR / 2));
+        d.flows.unplan(&d.project, "nocne-bledy").unwrap();
+        assert_eq!(plan_of(&d), None);
+    }
+
+    #[test]
+    fn a_missed_start_says_why() {
+        for daily in [false, true] {
+            let (d, ten) = planned(daily);
+            at(&d, ten + 9 * HOUR);
+            let plan = plan_of(&d).unwrap();
+            assert!(d.flows.runs().is_empty());
+            assert_eq!(plan.why.as_deref(), Some("Nie ruszył o 23:00, bo Mac spał albo Desk był zamknięty."));
+            assert_eq!(plan.next_ms, daily.then_some(ten + 25 * HOUR));
+            assert_eq!(d.host.count("notify Nocne błędy"), 1);
+        }
+    }
+
+    #[test]
+    fn a_planned_start_waits_for_the_run_before_it() {
+        let (d, ten) = planned(true);
+        at(&d, ten + HOUR);
+        let id = d.flows.runs()[0].id.clone();
+        at(&d, ten + 25 * HOUR);
+        assert_eq!(d.flows.runs().len(), 1);
+        let plan = plan_of(&d).unwrap();
+        assert_eq!((plan.why.as_deref(), plan.next_ms), (Some("Ten workflow już działa."), Some(ten + 49 * HOUR)));
+        d.flows.event(&id, Event::Stop).unwrap();
+        at(&d, ten + 49 * HOUR);
+        assert_eq!((d.flows.runs().len(), plan_of(&d).unwrap().why), (2, None));
+    }
+
+    #[test]
+    fn a_plan_needs_the_version_that_was_shown_and_a_real_hour() {
+        let (d, _) = planned(false);
+        assert!(d.flows.plan(&d.project, "nocne-bledy", "inny", "23:00", false).unwrap_err().contains("zmienił się"));
+        let hash = d.flows.list(&[])[0].hash.clone();
+        let e = d.flows.plan(&d.project, "nocne-bledy", &hash, "25:00", false).unwrap_err();
+        assert_eq!(e, "Godzina „25:00” jest nieprawidłowa. Podaj ją jako GG:MM.");
+        *d.host.no_tools.lock().unwrap() = true;
+        assert_eq!(d.flows.plan(&d.project, "nocne-bledy", &hash, "23:00", false).unwrap_err(), "nie ma narzędzi");
+        assert_eq!(d.flows.start(&d.project, "nocne-bledy", &hash).unwrap_err(), "nie ma narzędzi");
+    }
+
+    #[test]
+    fn the_mac_stays_awake_before_a_planned_start() {
+        let (d, ten) = planned(false);
+        assert!(d.flows.needs_mac());
+        // Also long before: a Mac that fell asleep would not wake up for it.
+        *d.host.now.lock().unwrap() = ten - 14 * HOUR;
+        assert!(d.flows.needs_mac());
+        d.flows.unplan(&d.project, "nocne-bledy").unwrap();
+        assert!(!d.flows.needs_mac());
+    }
+
+    #[test]
+    fn plans_survive_a_restart() {
+        let (mut d, ten) = planned(false);
+        d.restart();
+        at(&d, ten + HOUR + HOUR / 2);
+        assert_eq!(d.flows.runs().len(), 1);
+        d.restart();
+        d.ticks(2);
+        assert_eq!((d.flows.runs().len(), plan_of(&d)), (1, None));
     }
 
     #[test]

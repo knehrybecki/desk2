@@ -3431,6 +3431,8 @@ pub fn run() {
             flow::host::flow_list,
             flow::host::flow_runs,
             flow::host::flow_run,
+            flow::host::flow_plan,
+            flow::host::flow_unplan,
             flow::host::flow_apply,
             flow::host::flow_pause,
             flow::host::flow_resume,

@@ -6,6 +6,7 @@ pub mod copies;
 pub mod def;
 pub mod host;
 pub mod limits;
+pub mod plans;
 pub mod prompt;
 pub mod run;
 pub mod runner;
