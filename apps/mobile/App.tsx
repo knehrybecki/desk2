@@ -984,6 +984,11 @@ export function DeskMobileShell({
     notify(t.pairToastCode);
   }, [notify, onPairLink, pairCode, platformStyle, realText.pairUnsupported, t.pairManualNeed6, t.pairToastCode, transport]);
 
+  const handleScanPairCode = useCallback(async (code: string) => {
+    if (onPairLink) await onPairLink(code);
+    else notify(realText.pairUnsupported);
+  }, [notify, onPairLink, realText.pairUnsupported]);
+
   const handleToggleTunnel = useCallback(() => {
     if (transport.kind === 'iroh') {
       void transport.getDeskInfo().then(result => {
@@ -1534,6 +1539,7 @@ export function DeskMobileShell({
               setPairCode(isReal || onPairLink ? raw : raw.replace(/\D/g, '').slice(0, 6))
             }
             onSubmitCode={handleSubmitPairCode}
+            onScanCode={handleScanPairCode}
             onToggleTunnel={handleToggleTunnel}
             onGoStart={() => navigate('start')}
             onGoSession={() => navigate('sesja', { tab: 0 })}

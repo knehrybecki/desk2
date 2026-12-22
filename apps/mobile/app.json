@@ -11,7 +11,10 @@
       "supportsTablet": true,
       "bundleIdentifier": "app.desk2.mobile",
       "infoPlist": {
-        "CFBundleLocalizations": ["pl", "en"],
+        "CFBundleLocalizations": [
+          "pl",
+          "en"
+        ],
         "UIBackgroundModes": [
           "remote-notification",
           "voip"
@@ -23,7 +26,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#1C1C1E",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -54,6 +57,22 @@
         {
           "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem.",
           "speechRecognitionPermission": "Pozwól aplikacji $(PRODUCT_NAME) rozpoznawać Twoją mowę podczas rozmowy z agentem."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 180,
+          "backgroundColor": "#0E0E10"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera.",
+          "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem.",
+          "recordAudioAndroid": false
         }
       ]
     ]

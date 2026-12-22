@@ -38,6 +38,16 @@ jbyteArray output(JNIEnv *env, char *value, char *error) {
 }
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_expo_modules_deskiroh_NativeBridge_install(JNIEnv *env, jobject, jobject context) {
+  JavaVM *vm = nullptr;
+  if (env->GetJavaVM(&vm) != JNI_OK) { fail(env, "no JavaVM"); return; }
+  // Never released: iroh keeps using the context until the process ends.
+  auto global = env->NewGlobalRef(context);
+  if (!global) { fail(env, "no application context"); return; }
+  desk_iroh_android_init(vm, global);
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_expo_modules_deskiroh_NativeBridge_generateSecretKey(JNIEnv *env, jobject) {
   return output(env, desk_iroh_generate_key(), nullptr);

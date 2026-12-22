@@ -44,6 +44,6 @@ yarn-error.*
 modules/desk-iroh/ios/DeskIroh.xcframework/
 
 modules/desk-iroh/android/rustlibs/
-modules/desk-iroh/android/build/
+modules/*/android/build/
 modules/desk-iroh/android/.cxx/
 .local-ios/

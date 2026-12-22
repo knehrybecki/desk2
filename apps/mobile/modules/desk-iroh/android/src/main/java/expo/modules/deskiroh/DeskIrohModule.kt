@@ -26,6 +26,7 @@ class DeskIrohModule : Module() {
     }
     AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, promise: Promise ->
       io(promise) {
+        NativeBridge.prepare(appContext.reactContext ?: throw IllegalStateException("closed"))
         clientRegistry.register(NativeBridge.connect(
           secret.toByteArray(Charsets.UTF_8), node.toByteArray(Charsets.UTF_8),
           relay?.toByteArray(Charsets.UTF_8), addrs.joinToString(",").toByteArray(Charsets.UTF_8)

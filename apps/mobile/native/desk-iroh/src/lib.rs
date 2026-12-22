@@ -184,6 +184,18 @@ unsafe fn set_err(err: *mut *mut c_char, msg: String) {
     }
 }
 
+/// Android only: gives iroh the `JavaVM` and the application context. iroh reads the network
+/// interfaces and the DNS servers through them, and without them it panics, which ends the app.
+///
+/// # Safety
+/// Call it once in a process, before `desk_iroh_connect`. Both pointers must stay valid until
+/// the process ends (`context` is a JNI global reference that is never released).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_android_init(vm: *mut std::ffi::c_void, context: *mut std::ffi::c_void) {
+    unsafe { iroh::dns::install_android_jni_context(vm, context) };
+}
+
 /// New secret key as 64 hex chars. Free with `desk_iroh_free_string`.
 #[unsafe(no_mangle)]
 pub extern "C" fn desk_iroh_generate_key() -> *mut c_char {

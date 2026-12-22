@@ -23,6 +23,7 @@ interface PairingScreenProps {
   onToggleManual: () => void;
   onChangeCode: (raw: string) => void;
   onSubmitCode: () => void;
+  onScanCode: (code: string) => void | Promise<void>;
   onToggleTunnel: () => void;
   onGoStart: () => void;
   onGoSession: () => void;
@@ -42,6 +43,7 @@ export function PairingScreen({
   onToggleManual,
   onChangeCode,
   onSubmitCode,
+  onScanCode,
   onToggleTunnel,
   onGoStart,
   onGoSession,
@@ -51,7 +53,7 @@ export function PairingScreen({
   const insets = useSafeAreaInsets();
   const btnRadius = platformStyle === 'android' ? RADII.pill : RADII.xl;
 
-  if (real) return <PairLinkScreen value={pairCode} onChange={onChangeCode} onSubmit={onSubmitCode} onBack={onBack} />;
+  if (real) return <PairLinkScreen value={pairCode} onChange={onChangeCode} onSubmit={onSubmitCode} onScan={onScanCode} onBack={onBack} />;
 
   const steps = [t.pairTunnelStep1, t.pairTunnelStep2, t.pairTunnelStep3];
 

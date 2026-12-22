@@ -23,6 +23,7 @@ vi.mock('./i18n', () => ({
   formatString:(s:string)=>s,
 }));
 vi.mock('./components/Icons', async (original) => Object.fromEntries(Object.keys(await original() as object).map(k => [k, 'Icon:' + k])));
+vi.mock('./components/QrScanner', () => ({ QrScanner: 'QrScanner' }));
 vi.mock('./components/SwitchToggle', () => ({ SwitchToggle: 'SwitchToggle' }));
 vi.mock('./components/Avatar', () => ({Avatar:'Avatar'}));
 vi.mock('./components/BottomSheet', () => ({BottomSheet:({children,title}:any) => <ViewStub title={title}>{children}</ViewStub>}));
@@ -125,6 +126,12 @@ describe('connected UI content', () => {
     expect(input.maxLength).toBeUndefined();
     expect(input.keyboardType).not.toBe('numeric');
     expect(text(tree)).not.toMatch(/482910|MacBook Pro|pairTunnelStep/);
+  });
+  it('a scanned pairing code goes straight to pairing', () => {
+    const onScanCode=vi.fn();
+    const tree=view(()=>PairingScreen(args({real:true,pairCode:'',onScanCode})));
+    nodes(tree,'QrScanner')[0].onCode('desk://pair/scanned');
+    expect(onScanCode).toHaveBeenCalledWith('desk://pair/scanned');
   });
   it('More uses the live session title and contains no simulated approval banner', () => {
     const tree=view(()=>MoreSheet(args({visible:true,realTitle:'actual session'})));

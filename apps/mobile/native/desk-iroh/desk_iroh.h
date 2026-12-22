@@ -6,6 +6,10 @@
 extern "C" {
 #endif
 typedef struct DeskIrohClient DeskIrohClient;
+#ifdef __ANDROID__
+// Once in a process, before desk_iroh_connect. Without it iroh panics and the app ends.
+void desk_iroh_android_init(void *java_vm, void *application_context);
+#endif
 char *desk_iroh_generate_key(void);
 char *desk_iroh_public_id(const char *secret_hex, char **err);
 DeskIrohClient *desk_iroh_connect(const char *secret_hex, const char *node, const char *relay, const char *addrs, char **err);
