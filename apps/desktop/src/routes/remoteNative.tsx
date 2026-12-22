@@ -311,6 +311,9 @@ export function NativeRemoteView() {
                             </label>
                           );
                         })}
+                        {rightsOf(d).screen && (
+                          <span className="muted">{tr("Kto steruje myszą i klawiaturą, może na tym komputerze wszystko, także zmienić te przełączniki.")}</span>
+                        )}
                       </div>
                     </div>
                   ))}

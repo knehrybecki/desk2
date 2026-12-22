@@ -593,6 +593,8 @@ export const screensEn: Record<string, string> = {
   "Sesje, czat i terminal": "Sessions, chat and terminal",
   "Odpowiadanie na zgody": "Answering approvals",
   "Ekran, mysz i klawiatura": "Screen, mouse and keyboard",
+  "Kto steruje myszą i klawiaturą, może na tym komputerze wszystko, także zmienić te przełączniki.":
+    "Whoever controls the mouse and keyboard can do anything on this computer, and can change these switches too.",
   "Budzenie, blokada i uśpienie": "Wake, lock and sleep",
   "Pliki i schowek": "Files and clipboard",
   "Zeskanuj kod telefonem, aby dodać urządzenie.": "Scan the code with your phone to add it.",

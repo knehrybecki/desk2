@@ -302,17 +302,34 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
 const MAX_FILE: u64 = 400 * 1024;
 const MAX_ENTRIES: usize = 500;
 
-/// `path` with links resolved, only when it lies in one of `roots`. Keys and passwords stay out:
-/// the phone reads projects, not the hidden files of the account.
-pub fn allowed_path(path: &str, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+/// Hidden names that every repository has and that hold no secrets.
+const OPEN_HIDDEN: [&str; 6] = [".github", ".gitignore", ".gitattributes", ".editorconfig", ".nvmrc", ".worktrees"];
+const SECRET_ENDS: [&str; 8] = [".pem", ".p12", ".pfx", ".key", ".p8", ".keystore", ".jks", ".kdbx"];
+const SECRET_STARTS: [&str; 5] = ["id_rsa", "id_ed25519", "id_ecdsa", "credentials", "secrets"];
+
+/// Keys, passwords and hidden files: neither listed nor read.
+fn secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    (name.starts_with('.') && !OPEN_HIDDEN.contains(&name.as_str()))
+        || name == "auth.json"
+        || SECRET_ENDS.iter().any(|end| name.ends_with(end))
+        || SECRET_STARTS.iter().any(|start| name.starts_with(start))
+}
+
+/// `path` with links resolved, only when it lies in one of `roots`. The phone reads projects:
+/// a session opened in the home folder (or above it) does not make the whole account one.
+pub fn allowed_path(path: &str, roots: &[std::path::PathBuf], home: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let real = std::path::Path::new(path).canonicalize().map_err(|e| e.to_string())?;
-    let root = roots.iter().filter_map(|r| r.canonicalize().ok()).find(|r| real.starts_with(r))
-        .ok_or("this folder is not a project in Desk")?;
-    let secret = real.strip_prefix(&root).ok().into_iter().flat_map(|p| p.iter()).any(|part| {
-        let name = part.to_string_lossy().to_lowercase();
-        name == ".git" || name == ".ssh" || name.starts_with(".env") || name.ends_with(".pem") || name.ends_with(".p12") || name.ends_with(".key")
-    });
-    if secret { Err("Desk does not send keys and passwords to the phone".into()) } else { Ok(real) }
+    let home = home.canonicalize().map_err(|e| e.to_string())?;
+    let inside: Vec<_> = roots.iter().filter_map(|r| r.canonicalize().ok()).filter(|r| !home.starts_with(r))
+        .filter_map(|r| real.strip_prefix(r).ok().map(std::path::Path::to_path_buf)).collect();
+    if inside.is_empty() {
+        return Err("this folder is not a project in Desk".into());
+    }
+    if inside.iter().all(|rest| rest.iter().any(|part| secret(&part.to_string_lossy()))) {
+        return Err("Desk does not send keys and passwords to the phone".into());
+    }
+    Ok(real)
 }
 
 pub fn list_files(path: &std::path::Path) -> Result<Value, String> {
@@ -320,7 +337,7 @@ pub fn list_files(path: &std::path::Path) -> Result<Value, String> {
         .filter_map(|e| {
             let name = e.file_name().into_string().ok()?;
             let kind = e.file_type().ok()?;
-            (name != ".git" && name != ".DS_Store").then(|| (kind.is_dir(), name, e.metadata().map_or(0, |m| m.len())))
+            (!secret(&name)).then(|| (kind.is_dir(), name, e.metadata().map_or(0, |m| m.len())))
         })
         .collect();
     entries.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
@@ -452,13 +469,29 @@ mod tests {
         let (project, other) = (tmp.path().join("project"), tmp.path().join("other"));
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        for file in [project.join("a.txt"), project.join(".env.local"), other.join("b.txt")] {
+        let secrets = [".env.local", ".npmrc", "id_ed25519", "Credentials.json", "app.keystore"];
+        for file in secrets.iter().map(|s| project.join(s)).chain([project.join("a.txt"), project.join(".gitignore"), other.join("b.txt")]) {
             std::fs::write(file, "x").unwrap();
         }
         let roots = [project.clone()];
-        let ok = |p: &std::path::Path| allowed_path(p.to_str().unwrap(), &roots).is_ok();
-        assert!(ok(&project) && ok(&project.join("a.txt")));
-        assert!(!ok(&project.join(".env.local")));
+        let ok = |p: &std::path::Path| allowed_path(p.to_str().unwrap(), &roots, &other).is_ok();
+        assert!(ok(&project) && ok(&project.join("a.txt")) && ok(&project.join(".gitignore")));
+        assert!(secrets.iter().all(|s| !ok(&project.join(s))));
         assert!(!ok(&project.join("../other/b.txt")));
+        let listed = list_files(&project).unwrap()["entries"].as_array().unwrap().len();
+        assert_eq!(listed, 2);
+    }
+
+    #[test]
+    fn a_session_in_the_home_folder_does_not_open_the_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("me");
+        let project = home.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(home.join("notes.txt"), "x").unwrap();
+        let roots = [tmp.path().to_path_buf(), home.clone(), project.clone()];
+        let ok = |p: &std::path::Path| allowed_path(p.to_str().unwrap(), &roots, &home).is_ok();
+        assert!(ok(&project));
+        assert!(!ok(&home) && !ok(&home.join("notes.txt")));
     }
 }

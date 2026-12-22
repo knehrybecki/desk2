@@ -1296,13 +1296,19 @@ impl Core {
     }
 
     pub fn set_rights(&self, node_id: &str, rights: crate::phone::Rights) -> Result<bool, String> {
-        let updated = {
+        self.change_rights(node_id, |_| rights)
+    }
+
+    /// Reads and writes under one lock: a phone that gives a right up must not bring back one
+    /// that the owner takes away at the same moment.
+    fn change_rights(&self, node_id: &str, next: impl FnOnce(crate::phone::Rights) -> crate::phone::Rights) -> Result<bool, String> {
+        let taken = {
             let mut store = self.store.lock().unwrap();
             let before = store.rights(node_id);
-            let updated = store.set_rights(node_id, rights)?;
-            updated && before.and(rights) != before
+            let rights = next(before);
+            store.set_rights(node_id, rights)? && before.and(rights) != before
         };
-        if updated {
+        if taken {
             // Something was taken away: work begun under the old rights is void.
             self.invalidate(node_id);
         }
@@ -1361,8 +1367,11 @@ impl Core {
         match req {
             Request::Pair { .. } | Request::Connect { .. } => unreachable!(),
             Request::KeepRights { rights: wanted } => {
-                let kept = rights.and(wanted);
-                match self.set_rights(peer, kept) {
+                let mut kept = wanted;
+                match self.change_rights(peer, |now| {
+                    kept = now.and(wanted);
+                    kept
+                }) {
                     Ok(_) => Response::Done { data: serde_json::json!({ "rights": kept }) },
                     Err(e) => error("internal", e),
                 }

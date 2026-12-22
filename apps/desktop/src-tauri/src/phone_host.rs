@@ -70,8 +70,8 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             app.clipboard().write_text(text).map_err(|e| e.to_string())?;
             done()
         }
-        Action::Files { path } => phone::list_files(&phone::allowed_path(&path, &folders(app))?),
-        Action::ReadFile { path } => phone::read_file(&phone::allowed_path(&path, &folders(app))?),
+        Action::Files { path } => phone::list_files(&phone::allowed_path(&path, &folders(app), &env::home())?),
+        Action::ReadFile { path } => phone::read_file(&phone::allowed_path(&path, &folders(app), &env::home())?),
         Action::Upload { id, name, offset, data } => {
             use base64::Engine;
             let data = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;

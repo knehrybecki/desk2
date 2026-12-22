@@ -18,9 +18,8 @@ Backend to Rust.
 Aplikacja na telefon to Expo.
 Telefon łączy się z komputerem przez sieć.
 Telefon pokazuje sesje, czat, terminal i prośby o zgodę, a także steruje komputerem: ekran, mysz, klawiatura, pliki, schowek, blokada, uśpienie i budzenie.
-Każdy telefon ma pięć praw (sesje, zgody, ekran, zasilanie, pliki), które właściciel włącza przy parowaniu i zmienia w Desku.
-Jego transport `IrohTransport` to jeszcze stub.
-W `App.tsx` działa na razie `createMockTransport`.
+Każdy telefon ma pięć praw (sesje, zgody, ekran, zasilanie, pliki), które właściciel włącza przy parowaniu i zmienia w Desku. Prawo „ekran” to pełna kontrola nad komputerem: ręka telefonu może kliknąć także przełączniki praw. Prawo „pliki” obejmuje projekty, bez plików ukrytych, kluczy i katalogu domowego.
+Łączność prowadzi `IrohTransport` (`apps/mobile/src/irohTransport.ts`) przez moduł natywny `desk-iroh`.
 
 ## 2. Układ repozytorium
 
