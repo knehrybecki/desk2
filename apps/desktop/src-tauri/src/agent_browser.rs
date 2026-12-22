@@ -3,6 +3,7 @@
 //! The webview never supplies paths, executable names or URLs.
 
 pub(crate) mod cdp;
+pub(crate) mod login;
 mod process;
 pub(crate) mod profiles;
 
@@ -295,7 +296,8 @@ enum Profile {
 }
 
 // This records permission to use a manually prepared blank profile. It makes no
-// claim about any website session. Never inspect a browser's cookie store.
+// claim about any website session. Never inspect a browser's cookie store here
+// (only `login.rs` reads cookies: of one site, when the person signs in there).
 fn marker(profile: &Path) -> PathBuf {
     profile.join("Default").join(".desk-access")
 }

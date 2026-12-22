@@ -357,6 +357,8 @@ const COMMANDS: &[&str] = &[
     "browser_embed_frame",
     "browser_embed_input",
     "browser_embed_install_mcp",
+    "browser_login",
+    "browser_login_end",
     "native_browser_state",
     "native_browser_open_tab",
     "native_browser_activate_tab",

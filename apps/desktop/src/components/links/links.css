@@ -27,6 +27,11 @@
 .session-browser-tab button:last-child{flex:none;width:24px;height:28px;display:grid;place-items:center;color:var(--fg-subtle)}
 .session-browser-tab button:last-child:hover{color:var(--fg)}
 .session-browser-stage{flex:1;min-height:0;display:grid;place-items:center;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
+.login-bar{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--hairline);background:var(--elevated);color:var(--fg);font-size:12.5px;line-height:1.4;flex:none}
+.login-bar>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.login-bar>svg,.login-bar>button{flex:none}
+.login-bar>svg{color:var(--fg-muted)}
+.login-bar .btn-primary{padding:6px 12px;border-radius:var(--radius-lg);background:var(--cta-bg);color:var(--cta-fg);font-size:12px;font-weight:600}
 .page-failed{display:flex;flex-direction:column;align-items:center;gap:8px;max-width:420px;margin:auto;padding:24px;color:var(--fg-muted);text-align:center;font-size:13px}
 .page-failed svg{color:var(--fg-subtle)}
 .page-failed h2{margin:4px 0 0;color:var(--fg);font-size:15px;font-weight:600}

@@ -656,6 +656,18 @@ fn no_tab() -> String {
     tr!("Tej karty już nie ma.", "This tab is closed.").into()
 }
 
+/// The session of a tab and the address it shows.
+pub(crate) fn address(tab_id: &str) -> Result<(String, String), String> {
+    lock().find(tab_id).map(|t| (t.session_id.clone(), t.url.clone())).ok_or_else(no_tab)
+}
+
+/// Cookies for the whole session of a tab. A page opened after this has them.
+pub(crate) fn add_cookies(app: &AppHandle, tab_id: &str, cookies: Vec<tauri::webview::Cookie<'static>>) -> Result<(), String> {
+    let label = lock().find(tab_id).map(|t| t.label.clone()).ok_or_else(no_tab)?;
+    let view = app.get_webview(&label).ok_or_else(no_tab)?;
+    cookies.into_iter().try_for_each(|cookie| view.set_cookie(cookie)).map_err(|e| e.to_string())
+}
+
 // ── For the agents (browser_tool.rs) ────────────────────────────────────────
 
 #[derive(Debug, Clone)]

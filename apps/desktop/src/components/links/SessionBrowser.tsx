@@ -7,6 +7,7 @@ import { DESK_SESSION, isBotSession, nativeBrowser, pageArea, type Bounds, type 
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useT } from "@/state/prefs";
 import { BrowserStart } from "./BrowserStart";
+import { LoginBar, LoginButton } from "./LoginBar";
 import { PageFailed } from "./PageFailed";
 import "./links.css";
 
@@ -181,6 +182,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
             onFocus={(e) => { setEditing(true); e.currentTarget.select(); }} onBlur={() => setEditing(false)} onChange={(e) => setAddress(e.target.value)} />
           {active?.agent && <span className="session-browser-agent" title={t("link.agentHint")}><span className="dot dot--accent live-dot" />{t("link.agent")}</span>}
         </form>
+        <LoginButton tab={active} className="icon-btn" />
         <button type="button" className="icon-btn" title={t("link.system")} aria-label={t("link.system")} disabled={!address} onClick={() => openInSystemBrowser(active?.url ?? address)}><ExternalLink size={15} /></button>
         {!own && <button type="button" className="icon-btn" title={t("link.full")} aria-label={t("link.full")} onClick={() => void navigate({ to: SCREEN_ROUTE.przegladarka })}><Maximize2 size={14} /></button>}
         <button type="button" className="icon-btn" title={t("link.close")} aria-label={t("link.close")} onClick={() => closeBeside(session)}><X size={16} /></button>
@@ -198,6 +200,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
           ))}
         </div>
       )}
+      <LoginBar tabs={tabs} active={active} />
       <div ref={stageRef} className="session-browser-stage">
         {error ? <p role="alert">{t("link.failed", { e: error })}</p>
           : active && failed ? <PageFailed url={active.url} onRetry={() => act("reload")} />

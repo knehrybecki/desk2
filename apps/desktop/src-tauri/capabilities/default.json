@@ -364,6 +364,8 @@
     "allow-browser-embed-frame",
     "allow-browser-embed-input",
     "allow-browser-embed-install-mcp",
+    "allow-browser-login",
+    "allow-browser-login-end",
     "allow-native-browser-state",
     "allow-native-browser-open-tab",
     "allow-native-browser-activate-tab",

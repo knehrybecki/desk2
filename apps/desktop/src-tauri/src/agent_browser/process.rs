@@ -44,6 +44,7 @@ fn command_with_mode(
     profile_folder: &str,
     port: Option<u16>,
     headless: bool,
+    page: &str,
 ) -> Command {
     // Launch the bundle executable directly so we own the actual browser
     // process, even if a different profile is already running on macOS.
@@ -68,7 +69,8 @@ fn command_with_mode(
         cmd.arg("--remote-debugging-address=127.0.0.1")
             .arg(format!("--remote-debugging-port={port}"));
     }
-    cmd.arg("about:blank")
+    // Exactly one page: a hidden Chromium without DevTools exits when it gets two.
+    cmd.arg(page)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -77,7 +79,7 @@ fn command_with_mode(
 
 #[cfg(test)]
 fn command(browser: &Browser, profile: &Path, profile_folder: &str, port: Option<u16>) -> Command {
-    command_with_mode(browser, profile, profile_folder, port, false)
+    command_with_mode(browser, profile, profile_folder, port, false, "about:blank")
 }
 
 pub(super) fn endpoint(port: u16) -> Option<String> {
@@ -321,6 +323,25 @@ impl Running {
         Self::start_with_mode(browser, profile, profile_folder, Some(port), true)
     }
 
+    /// An ordinary window on `url`, without DevTools.
+    pub fn start_page(browser: Browser, profile: &Path, url: &str) -> Result<Self, String> {
+        let cmd = command_with_mode(&browser, profile, "Default", None, false, url);
+        Self::spawn(browser, cmd, None, false)
+    }
+
+    #[cfg(test)]
+    pub fn start_page_hidden(browser: Browser, profile: &Path, url: &str) -> Result<Self, String> {
+        let cmd = command_with_mode(&browser, profile, "Default", None, true, url);
+        Self::spawn(browser, cmd, None, true)
+    }
+
+    /// A hidden start that still has the cookies of the last window: without its pages Chromium drops those without a date.
+    pub fn start_to_read(browser: Browser, profile: &Path, port: u16) -> Result<Self, String> {
+        let mut cmd = command_with_mode(&browser, profile, "Default", Some(port), true, "about:blank");
+        cmd.arg("--restore-last-session");
+        Self::spawn(browser, cmd, Some(port), true)
+    }
+
     fn start_with_mode(
         browser: Browser,
         profile: &Path,
@@ -328,7 +349,11 @@ impl Running {
         port: Option<u16>,
         headless: bool,
     ) -> Result<Self, String> {
-        let mut cmd = command_with_mode(&browser, profile, profile_folder, port, headless);
+        let cmd = command_with_mode(&browser, profile, profile_folder, port, headless, "about:blank");
+        Self::spawn(browser, cmd, port, headless)
+    }
+
+    fn spawn(browser: Browser, mut cmd: Command, port: Option<u16>, headless: bool) -> Result<Self, String> {
         // Reject a port already serving another instance before spawning.
         if let Some(port) = port {
             drop(reserve(port)?);
@@ -461,6 +486,24 @@ impl Running {
         send_browser_close(ws);
         let start = Instant::now();
         while self.alive()? && start.elapsed() < Duration::from_secs(4) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.terminate()
+    }
+
+    /// Close a window without DevTools the way a person does, so that it saves its cookies first.
+    pub fn quit(&mut self) -> Result<(), String> {
+        #[cfg(unix)]
+        if self.alive()? {
+            // SAFETY: our own child, not yet waited for, so the PID is still its own.
+            unsafe { libc::kill(self.pid() as i32, libc::SIGTERM) };
+        }
+        #[cfg(windows)]
+        if self.alive()? {
+            let _ = Command::new("taskkill.exe").args(["/PID", &self.pid().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
+        let start = Instant::now();
+        while self.alive()? && start.elapsed() < Duration::from_secs(8) {
             std::thread::sleep(Duration::from_millis(50));
         }
         self.terminate()
