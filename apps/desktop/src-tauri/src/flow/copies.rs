@@ -218,10 +218,11 @@ mod tests {
     /// A repository with one commit, in a folder of its own.
     fn repo() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
-        let p = t.path().canonicalize().unwrap().join("sklep");
+        // Windows: paths as git gives them, without `\\?\`, and files with the line ends they were written with.
+        let p = crate::discovery::strip_verbatim_on_windows(t.path().canonicalize().unwrap()).join("sklep");
         fs::create_dir_all(p.join("app")).unwrap();
         run_git(&p, &["init", "-q", "-b", "main"]);
-        for (k, v) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")] {
+        for (k, v) in [("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
             run_git(&p, &["config", k, v]);
         }
         fs::write(p.join("a.txt"), "raz\n").unwrap();
