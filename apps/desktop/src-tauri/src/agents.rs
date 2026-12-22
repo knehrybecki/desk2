@@ -177,6 +177,32 @@ fn catalog_command_with(entry: &catalog::Entry, which: impl Fn(&str) -> Option<P
     launch.to_string()
 }
 
+/// How Claude starts with full permissions. A company policy may forbid that
+/// mode, and Claude then quietly asks about everything; `auto` is the freest
+/// mode such a policy leaves.
+pub fn claude_full() -> &'static str {
+    claude_full_under(Path::new(if cfg!(test) {
+        "/nonexistent"
+    } else if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode"
+    } else if cfg!(windows) {
+        "C:\\Program Files\\ClaudeCode"
+    } else {
+        "/etc/claude-code"
+    }))
+}
+
+fn claude_full_under(policies: &Path) -> &'static str {
+    let parts = std::fs::read_dir(policies.join("managed-settings.d")).into_iter().flatten().flatten().map(|e| e.path());
+    let forbidden = std::iter::once(policies.join("managed-settings.json")).chain(parts).any(|file| {
+        std::fs::read(file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v["permissions"]["disableBypassPermissionsMode"] == "disable")
+    });
+    if forbidden { "--permission-mode auto" } else { "--dangerously-skip-permissions" }
+}
+
 /// Add Desk's permission setting (`ask`, `edits`, `auto`, `yolo`; anything else
 /// adds nothing) to an agent's command. Returns the command and the environment
 /// to start it with. Agents outside the catalog, and a command that already
@@ -186,6 +212,7 @@ pub fn with_permission(id: &str, command: &str, setting: &str) -> (String, Vec<(
     let id = if id == "gemini" && first_word(command) == Some("agy") { "antigravity" } else { id };
     let Some(entry) = catalog::get(id) else { return (command.to_string(), vec![]) };
     let (flags, env) = entry.permission(Permission::parse(setting));
+    let flags = if id == "claude" && setting == "yolo" { claude_full() } else { flags };
     // A permission flag the owner already wrote (also `--flag=value` or quoted) wins over Desk's setting.
     let names = |flag: &str| command.split_whitespace().any(|tok| tok.trim_matches(['\'', '"']).split('=').next() == Some(flag));
     let own = flags.split_whitespace().next().is_some_and(names)
@@ -769,6 +796,23 @@ printf 'started\n'
         assert_eq!(with_permission("grok", "grok", "yolo").0, "grok --permission-mode bypassPermissions");
         assert_eq!(with_permission("gemini", "gemini", "yolo").0, "gemini --yolo");
         assert_eq!(with_permission("gemini", "agy", "yolo").0, "agy --dangerously-skip-permissions");
+    }
+
+    #[test]
+    fn claude_takes_auto_where_a_policy_forbids_full_permissions() {
+        let t = tempfile::tempdir().unwrap();
+        assert_eq!(claude_full_under(t.path()), "--dangerously-skip-permissions");
+        std::fs::write(t.path().join("managed-settings.json"), r#"{"permissions":{"deny":["Read(~/.npmrc)"]}}"#).unwrap();
+        assert_eq!(claude_full_under(t.path()), "--dangerously-skip-permissions");
+
+        let parts = t.path().join("managed-settings.d");
+        std::fs::create_dir(&parts).unwrap();
+        std::fs::write(parts.join("10-inne.json"), "nie json").unwrap();
+        std::fs::write(parts.join("50-firma.json"), r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#).unwrap();
+        assert_eq!(claude_full_under(t.path()), "--permission-mode auto");
+        std::fs::remove_dir_all(&parts).unwrap();
+        std::fs::write(t.path().join("managed-settings.json"), r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#).unwrap();
+        assert_eq!(claude_full_under(t.path()), "--permission-mode auto");
     }
 
     #[test]
