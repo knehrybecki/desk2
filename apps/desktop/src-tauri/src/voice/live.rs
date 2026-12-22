@@ -278,6 +278,43 @@ fn is_claude_tool_header(text: &str) -> bool {
     false
 }
 
+/// Claude Code's own progress line (`● Hyperspacing… (running UserPromptSubmit hooks… 2/8 · 0s)`). With reduced
+/// motion it starts with the same dot as an answer.
+fn is_claude_progress(text: &str) -> bool {
+    let Some((verb, rest)) = text.trim().split_once('…') else { return false };
+    let words = verb.split_whitespace().count();
+    let rest = rest.trim();
+    (1..=3).contains(&words)
+        && (rest.starts_with('(') || (rest.is_empty() && verb.split_whitespace().next().is_some_and(|w| w.ends_with("ing"))))
+}
+
+/// A hook of the person or their company refused the question: the first sentence of its reason.
+/// Claude Code puts the question back into the box, so sending it again would only go round in circles.
+fn claude_blocked_by_hook(screen: &str) -> Option<String> {
+    let mut lines = screen.lines().map(str::trim);
+    lines.find(|l| l.ends_with("UserPromptSubmit operation blocked by hook:"))?;
+    let mut reason = String::new();
+    let mut in_command = false;
+    for line in lines {
+        if line.is_empty() || is_claude_rule_line(line) || line.starts_with('❯') {
+            break;
+        }
+        // `[sh "/path/of/the/hook.sh"]:` comes before the reason and may wrap.
+        if reason.is_empty() && (in_command || line.starts_with('[')) {
+            in_command = !line.contains("]:");
+            continue;
+        }
+        if !reason.is_empty() {
+            reason.push(' ');
+        }
+        reason.push_str(line);
+        if line.ends_with(['.', ':']) || reason.chars().count() > 240 {
+            break;
+        }
+    }
+    Some(reason.trim_end_matches(':').to_string())
+}
+
 /// Extract the latest assistant prose reply (`⏺ ...` / `● ...`) printed above Claude Code's
 /// bottom composer box, ignoring MCP/tool call headers and TUI chrome.
 pub(crate) fn extract_latest_claude_reply(screen: &str) -> Option<String> {
@@ -305,7 +342,7 @@ pub(crate) fn extract_latest_claude_reply(screen: &str) -> Option<String> {
             .or_else(|| trimmed.strip_prefix('●'));
         if let Some(first_raw) = rest {
             let first = sanitize_pty_status_text(first_raw);
-            if !first.is_empty() && !is_claude_tool_header(&first) {
+            if !first.is_empty() && !is_claude_tool_header(&first) && !is_claude_progress(&first) {
                 let mut parts = vec![first];
                 let mut j = i + 1;
                 while j < composer_top {
@@ -872,6 +909,13 @@ fn run_pty_voice(
                                 ) {
                                     *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(err);
                                 }
+                                if let Some(reason) = claude_blocked_by_hook(&screen_text) {
+                                    let folder = cwd.display();
+                                    *reader_fatal.lock().unwrap_or_else(|e| e.into_inner()) = Some(tr!(
+                                        format!("Zabezpieczenie Claude Code nie przepuściło pytania. {reason}. Folder: {folder}"),
+                                        format!("A Claude Code hook refused the question. {reason}. Folder: {folder}")
+                                    ));
+                                }
                                 if flags.trust_dialog {
                                     let mut ts = reader_claude_trust.lock().unwrap_or_else(|e| e.into_inner());
                                     if ts.is_none() {
@@ -892,6 +936,9 @@ fn run_pty_voice(
                                     || screen_lower.contains("thinking...")
                                     || screen_lower.contains("working…")
                                     || screen_lower.contains("working...")
+                                    || screen_text.lines().any(|l| {
+                                        l.trim_start().strip_prefix(['●', '⏺', '✻', '✶', '✽', '✢', '·']).is_some_and(is_claude_progress)
+                                    })
                                     || flags.processing;
                                 if is_busy {
                                     reader_claude_busy.store(true, Ordering::Release);
@@ -2572,6 +2619,34 @@ mod tests {
         // A transcript that never settles does not block the conversation.
         assert_eq!(claude_submit_step(ms(8100), true, true), SubmitStep::Send);
         assert_eq!(claude_submit_step(ms(8100), true, false), SubmitStep::Listen);
+    }
+
+    #[test]
+    fn claude_progress_line_is_not_an_answer() {
+        let screen = |line: &str| format!("❯ Jakim jesteś modelem?\n\n{line}\n\n────────────────────\n❯ \n────────────────────\n");
+        for line in ["● Hyperspacing…", "● Hyperspacing… (running UserPromptSubmit hooks… 7/8 · 0s)", "● Compacting conversation… (3s)"] {
+            assert_eq!(extract_latest_claude_reply(&screen(line)), None, "{line}");
+        }
+        for answer in ["Jestem Opus 5.6.", "Hmm… sprawdzę to.", "Już otwieram…"] {
+            assert_eq!(extract_latest_claude_reply(&screen(&format!("● {answer}"))).as_deref(), Some(answer));
+        }
+    }
+
+    #[test]
+    fn a_question_refused_by_a_hook_gives_its_reason() {
+        let screen = concat!(
+            "∷ UserPromptSubmit operation blocked by hook:\n",
+            "  [sh \"/plugins/mm/hooks/agent-files-guard.sh\"]:\n",
+            "  Zablokowano: agent wczytuje pliki z instrukcjami albo konfiguracja, ktore przyszly z zewnatrz, zmienily sie po\n",
+            "  zatwierdzeniu albo nie da sie ich sprawdzic:\n",
+            "    /rozmowa/CLAUDE.md (zmieniony po zatwierdzeniu)\n",
+            "────────────────────\n❯ Jakim jesteś modelem?\n────────────────────\n",
+        );
+        assert_eq!(
+            claude_blocked_by_hook(screen).as_deref(),
+            Some("Zablokowano: agent wczytuje pliki z instrukcjami albo konfiguracja, ktore przyszly z zewnatrz, zmienily sie po zatwierdzeniu albo nie da sie ich sprawdzic")
+        );
+        assert_eq!(claude_blocked_by_hook("● Hook zadziałał.\n❯ \n"), None);
     }
 
     #[test]
