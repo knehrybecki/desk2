@@ -324,6 +324,15 @@ fn arguments(agent: &str, trusted: bool, dir: &str) -> Vec<String> {
     }
 }
 
+/// The same for a session that another one, working in `lead`, gives a task to: `dir` is `lead` itself or a
+/// worktree of its repository, so what the owner said about the project counts for it too.
+pub(crate) fn delegated_arguments(agent: &str, home: &Path, env: &[(String, String)], lead: &Path, dir: &str) -> Vec<String> {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
+    let (from, to) = (real(lead), real(Path::new(dir)));
+    let own = from == to || crate::orchestrator::verify_worktree_link(&from, &to).is_ok();
+    arguments(agent, own && trusts(agent, home, env, lead), dir)
+}
+
 /// Has the owner told this agent, on this account, to trust the project? Codex
 /// carries that over to copies by itself, so for it there is nothing to answer.
 fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) -> bool {
@@ -565,6 +574,28 @@ mod tests {
         assert_eq!(arguments("antigravity", true, "/k \"x\""), ["--settings", r#"{"trustedWorkspaces":["/k \"x\""]}"#]);
         assert!(arguments("antigravity", false, "/k").is_empty() && arguments("claude", true, "/k").is_empty());
         assert_eq!(arguments("codex", false, "/k"), ["-c", "check_for_update_on_startup=false"]);
+    }
+
+    #[test]
+    fn delegated_work_is_trusted_only_in_a_worktree_of_the_trusted_project() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        let (lead, copy, other) = (home.join("lead"), home.join("copy"), home.join("other"));
+        fs::create_dir_all(home.join(".gemini/antigravity-cli")).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+            assert!(std::process::Command::new("git").arg("-C").arg(dir).args(id).args(args).output().unwrap().status.success());
+        };
+        for d in [&lead, &other] {
+            fs::create_dir(d).unwrap();
+            git(d, &["init", "-q"]);
+            git(d, &["commit", "-q", "--allow-empty", "-m", "a"]);
+        }
+        git(&lead, &["worktree", "add", "-q", copy.to_str().unwrap(), "-b", "work"]);
+        let given = |dir: &Path| !delegated_arguments("antigravity", &home, &[], &lead, dir.to_str().unwrap()).is_empty();
+        assert!(!given(&lead) && !given(&copy));
+        fs::write(home.join(".gemini/antigravity-cli/settings.json"), json!({ "trustedWorkspaces": [lead] }).to_string()).unwrap();
+        assert!(given(&lead) && given(&copy) && !given(&other) && !given(&home));
     }
 
     #[test]

@@ -27,8 +27,13 @@ fn clean(answer: &str) -> Option<String> {
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
         .collect();
-    let title = line
-        .trim_matches(|c: char| c.is_whitespace() || "\"'`*#„”“«»".contains(c))
+    let marks = |c: char| c.is_whitespace() || "\"'`*#„”“«»".contains(c);
+    let line = line.trim_matches(marks);
+    let title = ["Tytuł:", "Title:"]
+        .iter()
+        .find_map(|label| line.strip_prefix(label))
+        .unwrap_or(line)
+        .trim_matches(marks)
         .trim_end_matches('.')
         .trim_end();
     (!title.is_empty() && title.chars().count() <= MAX_TITLE).then(|| title.to_owned())
@@ -64,6 +69,9 @@ mod tests {
         assert_eq!(clean("\n„Brak sesji mmcad w palecie”\n").as_deref(), Some("Brak sesji mmcad w palecie"));
         assert_eq!(clean("**Naprawa koszyka.**").as_deref(), Some("Naprawa koszyka"));
         assert_eq!(clean("Na\u{202e}prawa\u{7} koszyka").as_deref(), Some("Naprawa koszyka"));
+        assert_eq!(clean("Tytuł: Próba cyklu").as_deref(), Some("Próba cyklu"));
+        assert_eq!(clean("**Title:** \"Cart fix\"").as_deref(), Some("Cart fix"));
+        assert_eq!(clean("Tytuł:"), None);
         assert_eq!(clean(" \n"), None);
         assert_eq!(clean("Oto tytuł:\nNaprawa koszyka"), None);
         assert_eq!(clean(&"a".repeat(61)), None);

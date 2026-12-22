@@ -51,9 +51,9 @@
 .se .se-item-row .se-branch + .se-item{padding-left:4px}
 .se .se-helper{gap:6px;min-width:0;width:calc(100% - 15px);margin-left:15px;padding-top:3px;padding-bottom:3px;padding-right:8px;font-size:11px;text-align:left;border-radius:8px}
 .se .se-helper:hover{background:var(--hairline)}
-.se-helper-dialog{width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
+.se-helper-dialog{margin:auto;width:min(760px,92vw);max-height:80vh;display:flex;flex-direction:column;gap:12px;padding:20px;background:var(--elevated)}
 .se-helper-dialog::backdrop{background:color-mix(in srgb,var(--stage) 55%,transparent)}
-.se-helper-work{min-height:0;overflow:auto}
+.se-helper-work{min-height:0;overflow:hidden auto}
 .se .se-helper[data-status=working] .se-meta{color:var(--amber)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
 .se .se-item[aria-current=true]{background:var(--se-tint)}

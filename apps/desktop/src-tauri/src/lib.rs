@@ -2715,9 +2715,14 @@ impl mcp::McpHost for DesktopMcpHost {
                 instance += 1;
             }
         }
-        let extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
+        let mut extra = req.task.as_deref().map(|task| agents::task_args(&req.agent, task)).transpose()?;
         // A task must start an agent of its own, never land in a tile that is already there.
-        if extra.is_some() {
+        if let Some(task) = &mut extra {
+            let tiles = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>());
+            if let Some(lead) = tiles.iter().find(|t| Some(&t.info.slug) == req.parent.as_ref()) {
+                let (_, env) = accounts::resolve_env(&env::support_dir(), &env::home(), &req.agent, req.account.as_deref())?;
+                task.splice(..0, flow::host::delegated_arguments(&req.agent, &env::home(), &env, Path::new(&lead.info.path), &req.project_path));
+            }
             let taken = |instance| self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).iter().any(|t| {
                 t.info.path == req.project_path && t.info.agent == req.agent && t.info.instance == instance
             });
