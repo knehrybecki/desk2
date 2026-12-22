@@ -784,7 +784,14 @@ export class Component extends DCLogic {
     const editMod = e.metaKey || e.ctrlKey;
     if (editMod && k === 's' && s.mode === 'preview' && s.pvEdit) { e.preventDefault(); e.stopPropagation?.(); void this.savePreviewFile(); return; }
     if (editMod && k === 'enter' && s.wtModal) { e.preventDefault(); e.stopPropagation?.(); void this.createWorktree(); return; }
-    if (typing) return;
+    if (typing) {
+      // Session shortcuts with ⌘ do not edit text, so they work from the chat composer too.
+      if (editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject'].some((id) => matchesKeyEvent(e, id, keys))) {
+        const id = ['second', 'terminal', 'run', 'newProject'].find((x) => matchesKeyEvent(e, x, keys))!;
+        e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(id);
+      }
+      return;
+    }
 
     const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account']
       .find((id) => matchesKeyEvent(e, id, keys));

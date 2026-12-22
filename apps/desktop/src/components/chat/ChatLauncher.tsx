@@ -20,6 +20,25 @@ export interface LaunchChoice {
   auto: boolean;
 }
 
+const LAST_CHOICE_KEY = "desk-last-choice";
+
+interface LastChoice {
+  agent: string;
+  account: string;
+  model?: SelectedModel;
+  view: "chat" | "term";
+}
+
+function readLastChoice(): LastChoice | null {
+  try {
+    const raw = localStorage.getItem(LAST_CHOICE_KEY);
+    const v = raw ? (JSON.parse(raw) as LastChoice) : null;
+    return v && typeof v.agent === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function orderedAgents(agents: AgentInfo[], last: string) {
   return launchableAgents(agents).sort((a, b) => Number(b.id === last) - Number(a.id === last));
 }
@@ -71,15 +90,21 @@ export function ChatLauncher({
     }
   });
   const availableAgents = launchableAgents(agents);
+  // The last model and profile are remembered, so a new session starts with what the person picked before.
+  const [remembered] = useState(() => {
+    const v = readLastChoice();
+    return v && (v.agent === "auto" || availableAgents.some((a) => a.id === v.agent)) ? v : null;
+  });
   const [agent, setAgent] = useState(() => {
+    if (remembered) return remembered.agent;
     if (initial === "auto") return "auto";
     if (availableAgents.some((a) => a.id === initial)) return initial;
     return availableAgents[0]?.id ?? initial;
   });
   const [search, setSearch] = useState("");
-  const [account, setAccount] = useState("");
-  const [view, setView] = useState<"chat" | "term">("chat");
-  const [model, setModel] = useState<SelectedModel | undefined>();
+  const [account, setAccount] = useState(remembered?.account ?? "");
+  const [view, setView] = useState<"chat" | "term">(remembered?.view ?? "chat");
+  const [model, setModel] = useState<SelectedModel | undefined>(remembered?.model);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -139,6 +164,11 @@ export function ChatLauncher({
       await onLaunch(choice);
       try {
         localStorage.setItem("desk-last-agent", choice.agent);
+        // Auto resolves to a concrete agent per launch; remember "auto" itself, not its pick.
+        const picked: LastChoice = agent === "auto"
+          ? { agent: "auto", account: "", view }
+          : { agent, account, model, view };
+        localStorage.setItem(LAST_CHOICE_KEY, JSON.stringify(picked));
       } catch {}
       onClose();
     } catch (e) {
