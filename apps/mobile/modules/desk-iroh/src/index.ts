@@ -13,6 +13,8 @@ export interface DeskIrohNative {
   request(handle: number, json: string): Promise<string>;
   /** Closes only that client. */
   close(handle: number): Promise<void>;
+  /** Wake-on-LAN for `mac`, sent to each IPv4 address. Works without a connection. */
+  wake(mac: string, targets: string[]): Promise<void>;
   /** Android only: keeps the P2P iroh tunnel alive in the background for real-time notifications. */
   startKeepAlive?(title: string, body: string): Promise<boolean>;
   /** Android only: stops the P2P background keep-alive service. */

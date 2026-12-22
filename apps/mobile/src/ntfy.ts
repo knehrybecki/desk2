@@ -8,7 +8,15 @@ const MESSAGES: Record<NoticeKind, string> = {
   botReply: 'Nowa odpowiedź bota. Szczegóły są w Desku.',
   call: 'Agent prosi o rozmowę. Otwórz Desk.',
 };
+const ENGLISH: Record<NoticeKind, string> = {
+  approval: 'An agent waits for approval. Open Desk and check the request.',
+  finished: 'An agent has finished. The details are in Desk.',
+  botReply: 'A new reply from a bot. The details are in Desk.',
+  call: 'An agent asks for a call. Open Desk.',
+};
+/** The text that Desk sends; a notice with any other text is not ours. */
 export const genericMessage = (kind: NoticeKind): string => MESSAGES[kind];
+export const noticeText = (kind: NoticeKind, locale: string): string => (locale === 'en' ? ENGLISH : MESSAGES)[kind];
 export function safeSubscription(value: unknown): RemotePushSubscription | null {
   if (!value || typeof value !== 'object') return null;
   const s = value as Record<string, unknown>;

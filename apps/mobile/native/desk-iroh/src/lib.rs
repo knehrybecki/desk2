@@ -125,10 +125,47 @@ impl Client {
 /// so a text is never typed twice and a call is never started twice.
 pub fn is_idempotent(json: &str) -> bool {
     const SAFE: [&str; 4] = ["listSessions", "readLines", "listPermissions", "pendingCalls"];
-    serde_json::from_str::<serde_json::Value>(json)
-        .ok()
-        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|t| SAFE.contains(&t)))
-        .unwrap_or(false)
+    /// Actions of `do` that only read (see `phone.rs` on the desktop).
+    const READS: [&str; 10] =
+        ["computer", "overview", "chat", "choices", "bots", "usage", "screen", "clipboard", "files", "readFile"];
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return false };
+    match v["type"].as_str() {
+        Some("do") => v["action"]["kind"].as_str().is_some_and(|k| READS.contains(&k)),
+        Some(t) => SAFE.contains(&t),
+        None => false,
+    }
+}
+
+/// A Wake-on-LAN packet: six times FF and sixteen times the hardware address.
+pub fn wake_packet(mac: &str) -> Result<[u8; 102], String> {
+    let parts: Vec<u8> = mac.split(':').filter_map(|p| u8::from_str_radix(p, 16).ok()).collect();
+    let mac: [u8; 6] = parts.try_into().map_err(|_| "bad hardware address".to_string())?;
+    let mut packet = [0xff; 102];
+    packet[6..].as_chunks_mut::<6>().0.fill(mac);
+    Ok(packet)
+}
+
+/// Sends it a few times to every address (comma-separated IPv4). Works when at least one send did:
+/// iOS refuses broadcast without a permit from Apple, and still lets the computer's own address through.
+pub fn wake(mac: &str, targets: &str) -> Result<(), String> {
+    let packet = wake_packet(mac)?;
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
+    let _ = socket.set_broadcast(true);
+    let targets: Vec<std::net::Ipv4Addr> = targets.split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let mut result = Err("no address to wake".to_string());
+    for round in 0..3 {
+        if round > 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        for ip in &targets {
+            match socket.send_to(&packet, (*ip, 9)) {
+                Ok(_) => result = Ok(()),
+                Err(e) if result.is_err() => result = Err(e.to_string()),
+                Err(_) => {}
+            }
+        }
+    }
+    result
 }
 
 async fn dial(endpoint: &Endpoint, addr: &EndpointAddr) -> Result<Connection, String> {
@@ -280,6 +317,16 @@ pub unsafe extern "C" fn desk_iroh_close(client: *mut Client) {
     }
 }
 
+/// Sends a wake-up packet; needs no connection. True when it left the phone, else `*err` is set.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn desk_iroh_wake(mac: *const c_char, targets: *const c_char, err: *mut *mut c_char) -> bool {
+    let result = match (unsafe { from_c(mac) }, unsafe { from_c(targets) }) {
+        (Some(mac), Some(targets)) => wake(mac, targets),
+        _ => Err("address missing".into()),
+    };
+    result.map_err(|e| unsafe { set_err(err, e) }).is_ok()
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn desk_iroh_free_string(s: *mut c_char) {
     if !s.is_null() {
@@ -316,8 +363,24 @@ mod tests {
         for t in ["sendText", "callSay", "callStart", "callEnd", "answerPermission", "pair"] {
             assert!(!is_idempotent(&format!(r#"{{"type":"{t}"}}"#)), "{t}");
         }
+        for k in ["computer", "overview", "chat", "screen", "readFile"] {
+            assert!(is_idempotent(&format!(r#"{{"type":"do","action":{{"kind":"{k}"}}}}"#)), "{k}");
+        }
+        for k in ["say", "input", "power", "newSession", "runBot", "upload", "setClipboard"] {
+            assert!(!is_idempotent(&format!(r#"{{"type":"do","action":{{"kind":"{k}"}}}}"#)), "{k}");
+        }
         assert!(!is_idempotent("not json"));
         assert!(!is_idempotent(r#"{"nope":1}"#));
+    }
+
+    #[test]
+    fn the_wake_packet_repeats_the_address_sixteen_times() {
+        let packet = wake_packet("aa:bb:cc:dd:ee:0f").unwrap();
+        assert_eq!(packet[..6], [0xff; 6]);
+        assert!(packet[6..].chunks(6).all(|c| c == [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x0f]));
+        assert!(wake_packet("aa:bb").is_err());
+        assert!(wake("aa:bb:cc:dd:ee:0f", "not an address").is_err());
+        assert!(wake("aa:bb:cc:dd:ee:0f", "127.0.0.1").is_ok());
     }
 
     #[test]

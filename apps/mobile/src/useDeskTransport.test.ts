@@ -32,27 +32,41 @@ vi.mock('../modules/desk-iroh/src', () => ({ loadDeskIroh: () => env.native, NAT
 vi.mock('./pairingStore', () => ({
   loadPairedHost: async () => env.saved,
   getOrCreateSecretKey: async () => 'key',
-  savePairedHost: async () => {},
+  savePairedHost: async (host: unknown) => { env.saved = host; },
+  forgetPairedHost: async () => { env.saved = null; },
 }));
 
+import { ALL_RIGHTS } from './desk/logic';
 import { useDeskTransport } from './useDeskTransport';
 
-const code = (node: string, token = 't') =>
-  'desk://pair/' + Buffer.from(JSON.stringify({ v: 1, node, token })).toString('base64url');
+const code = (node: string, token = 't', more = {}) =>
+  'desk://pair/' + Buffer.from(JSON.stringify({ v: 1, node, token, ...more })).toString('base64url');
 
 let rt: Runtime;
 const hook = () => rt.render(() => useDeskTransport());
 
-function nativeFake(reply: (n: number, raw: any) => any) {
+function nativeFake(reply: (raw: any) => any) {
   const open = new Set<number>();
+  const asked: any[] = [];
   let next = 1;
   return {
     open,
+    asked,
     connect: async () => (open.add(next), next++),
-    request: async (_h: number, raw: string) => JSON.stringify(reply(0, JSON.parse(raw))),
+    request: async (_h: number, raw: string) => {
+      const r = JSON.parse(raw);
+      asked.push(r);
+      return JSON.stringify(reply(r));
+    },
     close: async (h: number) => void open.delete(h),
   };
 }
+const paired = () => nativeFake((r) => (r.type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] }));
+const pair = async (url: string) => {
+  const done = hook().pairFromUrl(url, ALL_RIGHTS);
+  await flush();
+  return done;
+};
 
 beforeEach(() => {
   env.confirm = [];
@@ -63,30 +77,42 @@ beforeEach(() => {
 afterEach(() => rt.unmount());
 
 describe('useDeskTransport', () => {
+  it('a link only asks: nothing is dialed before the yes', async () => {
+    env.native = paired();
+    hook();
+    await flush();
+    env.receive!({ url: code('nodeA', 't', { name: 'Studio' }) });
+    await flush();
+    expect(hook().ask).toEqual({ url: code('nodeA', 't', { name: 'Studio' }), name: 'Studio' });
+    expect(env.native.open.size).toBe(0);
+    hook().cancelAsk();
+    expect(hook().ask).toBeNull();
+    env.receive!({ url: 'desk://notifications' }); // another desk:// link is not a pairing code
+    expect(hook()).toMatchObject({ ask: null, notice: null });
+  });
+
   it('M06 a spent pairing token frees the native client it dialed', async () => {
     env.native = nativeFake(() => ({ type: 'error', code: 'token', message: 'expired' }));
     hook();
     await flush();
-    env.receive!({ url: code('nodeA', 'spent') });
-    await flush();
+    expect(await pair(code('nodeA', 'spent'))).toBe(false);
     expect(hook().notice?.text).toContain('Kod parowania');
     expect(env.native.open.size).toBe(0);
   });
 
-  it('pairs, then a link for another desktop needs a yes, and a no keeps the first', async () => {
-    env.native = nativeFake((_, r) => (r.type === 'pair' ? { type: 'paired' } : { type: 'sessions', sessions: [] }));
+  it('connects with the rights, then another desktop needs a yes, and a no keeps the first', async () => {
+    env.native = paired();
     hook();
     await flush();
     env.receive!({ url: code('nodeA') });
-    await flush();
+    expect(await pair(code('nodeA'))).toBe(true);
+    expect(env.native.asked).toEqual([{ type: 'connect', token: 't', name: 'iPhone', rights: ALL_RIGHTS }]);
     const first = hook();
-    expect(first.transport.kind).toBe('iroh');
-    expect(first.epoch).toBe(1);
+    expect(first).toMatchObject({ epoch: 1, ask: null });
     expect(env.alerts).toBe(0); // nothing to replace yet
 
     env.confirm = [false];
-    env.receive!({ url: code('nodeB') });
-    await flush();
+    await pair(code('nodeB'));
     const kept = hook();
     expect(env.alerts).toBe(1);
     expect(kept.transport).toBe(first.transport);
@@ -94,8 +120,7 @@ describe('useDeskTransport', () => {
     expect(env.native.open.size).toBe(1); // the refused dial did not leak
 
     env.confirm = [true];
-    env.receive!({ url: code('nodeB') });
-    await flush();
+    await pair(code('nodeB'));
     const replaced = hook();
     expect(replaced.transport).not.toBe(first.transport);
     expect(replaced.epoch).toBe(2); // the shell is keyed by it: all peer state restarts
@@ -103,39 +128,47 @@ describe('useDeskTransport', () => {
   });
 
   it('pairing again with the same desktop does not ask', async () => {
-    env.native = nativeFake((_, r) => (r.type === 'pair' ? { type: 'paired' } : { type: 'sessions', sessions: [] }));
+    env.native = paired();
     hook();
     await flush();
-    env.receive!({ url: code('nodeA') });
-    await flush();
-    env.receive!({ url: code('nodeA', 'again') });
-    await flush();
+    await pair(code('nodeA'));
+    await pair(code('nodeA', 'again'));
     expect(env.alerts).toBe(0);
     expect(hook().epoch).toBe(2);
   });
-});
 
-describe('real pairing without a fixture fallback', () => {
-  it('starts empty instead of displaying a sample computer before pairing', async () => {
+  it('forgets the desktop after disconnecting', async () => {
+    env.native = paired();
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    expect(env.saved.node).toBe('nodeA');
+    await hook().disconnect();
+    expect(env.saved).toBeNull();
+    expect(hook().transport.host).toBeNull();
+    expect(env.native.open.size).toBe(0);
+  });
+
+  it('starts empty before pairing, and with the saved desktop at once even while it sleeps', async () => {
     env.native = null;
-    const state = hook();
-    expect(state.transport.kind).toBe('iroh');
-    expect((await state.transport.getMetadata()).projects).toEqual([]);
-  });
-  it('retains the saved desktop while offline instead of switching to demo data', async () => {
-    env.saved = {node: 'saved', relay: null, addrs: []};
+    expect(hook()).toMatchObject({ starting: false });
+    expect(hook().transport.host).toBeNull();
+    rt.unmount();
+    rt = createRuntime();
+    env.saved = { node: 'saved', relay: null, addrs: [] };
     env.native = nativeFake(() => { throw new Error('connect failed'); });
-    hook(); await flush();
-    const state = hook();
-    expect(state.transport.kind).toBe('iroh');
-    expect((state.transport as any).host.node).toBe('saved');
-    expect((await state.transport.getMetadata()).projects).toEqual([]);
+    expect(hook().starting).toBe(true);
+    await flush();
+    expect(hook().starting).toBe(false);
+    expect(hook().transport.host?.node).toBe('saved');
+    expect(env.native.asked).toEqual([]);
   });
-  it('manual paste uses the same pairing, persistence and replacement confirmation as a link', async () => {
-    env.native = nativeFake((_, r) => r.type === 'pair' ? {type:'paired'} : {type:'sessions',sessions:[]});
-    hook(); await flush();
-    expect(await hook().pairFromUrl(code('manual'))).toBe(true);
-    expect((hook().transport as any).host.node).toBe('manual');
-    expect(await hook().pairFromUrl('123456')).toBe(false);
+
+  it('refuses text that is not a pairing link', async () => {
+    env.native = paired();
+    hook();
+    await flush();
+    hook().askFor('123456');
+    expect(hook()).toMatchObject({ ask: null, notice: { text: expect.stringContaining('desk://pair/') } });
   });
 });

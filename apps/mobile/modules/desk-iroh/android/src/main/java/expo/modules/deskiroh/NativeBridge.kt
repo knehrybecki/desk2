@@ -20,4 +20,6 @@ internal object NativeBridge {
   external fun connect(secret: ByteArray, node: ByteArray, relay: ByteArray?, addrs: ByteArray): Long
   external fun request(pointer: Long, json: ByteArray): ByteArray
   external fun close(pointer: Long)
+  /** Throws when no packet left the phone. */
+  external fun wake(mac: ByteArray, targets: ByteArray)
 }

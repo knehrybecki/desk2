@@ -10,6 +10,8 @@ export interface PairingPayload {
   relay: string | null;
   token: string;
   addrs: string[];
+  /** The computer's name, to ask about before connecting. Older Desks leave it out. */
+  name: string | null;
 }
 
 export const PAIRING_PREFIX = 'desk://pair/';
@@ -60,5 +62,6 @@ export function parsePairingCode(raw: string): PairingPayload {
   if (typeof o.token !== 'string' || o.token.length === 0) throw new PairingCodeError('W kodzie brakuje tokenu');
   const relay = typeof o.relay === 'string' && o.relay.length > 0 ? o.relay : null;
   const addrs = Array.isArray(o.addrs) ? o.addrs.filter((a): a is string => typeof a === 'string') : [];
-  return { v: 1, node: o.node, relay, token: o.token, addrs };
+  const name = typeof o.name === 'string' ? o.name.trim().slice(0, 60) || null : null;
+  return { v: 1, node: o.node, relay, token: o.token, addrs, name };
 }

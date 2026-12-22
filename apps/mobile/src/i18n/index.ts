@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useMemo, useState } from 'react';
+import * as SecureStore from 'expo-secure-store';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { en } from './en';
 import { pl, type Messages } from './pl';
 
@@ -43,10 +44,20 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [locale, setLocale] = useState<Locale>(() => detectDeviceLocale());
 
+  // The language of the phone, unless the user chose another one in the settings.
+  useEffect(() => {
+    let active = true;
+    SecureStore.getItemAsync('desk2.locale').then((v) => { if (active && (v === 'pl' || v === 'en')) setLocale(v); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const value = useMemo<I18nContextValue>(
     () => ({
       locale,
-      setLocale,
+      setLocale: (next) => {
+        setLocale(next);
+        SecureStore.setItemAsync('desk2.locale', next).catch(() => {});
+      },
       t: DICTIONARIES[locale],
     }),
     [locale]

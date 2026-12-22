@@ -41,6 +41,12 @@ class DeskIrohModule : Module() {
       }
     }
     AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { clientRegistry.close(handle); null } }
+    AsyncFunction("wake") { mac: String, targets: List<String>, promise: Promise ->
+      io(promise) {
+        NativeBridge.wake(mac.toByteArray(Charsets.UTF_8), targets.joinToString(",").toByteArray(Charsets.UTF_8))
+        null
+      }
+    }
     AsyncFunction("startKeepAlive") { title: String, body: String ->
       val context = appContext.reactContext ?: return@AsyncFunction false
       DeskKeepAliveService.start(context, title, body)

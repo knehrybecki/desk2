@@ -56,6 +56,13 @@ public class DeskIrohModule: Module {
       self.registry.remove(handle)?.closeWhenIdle()
     }.runOnQueue(queue)
 
+    AsyncFunction("wake") { (mac: String, targets: [String]) in
+      var err: UnsafeMutablePointer<CChar>?
+      guard desk_iroh_wake(mac, targets.joined(separator: ","), &err) else {
+        throw DeskIrohError(Self.take(err))
+      }
+    }.runOnQueue(requestQueue)
+
     OnDestroy {
       self.registry.destroyAll()
     }

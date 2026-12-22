@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
-import type { AvatarId, PlatformStyle } from './types';
+
+export type PlatformStyle = 'ios' | 'android';
 
 /**
  * Calm theme tokens copied verbatim from desk-proto.css ("12 app themes (calm)")
@@ -461,38 +462,6 @@ export const RADII = {
   sheetIos: 24,
   pill: 9999,
 } as const;
-
-export const AVATAR_SIZES = {
-  xs: { size: 18, radius: 5 },
-  sm: { size: 24, radius: 7 },
-  md: { size: 36, radius: 10 },
-  lg: { size: 64, radius: 18 },
-  xl: { size: 96, radius: 26 },
-} as const;
-
-/** Exact dot-blob avatar palettes from desk-proto.css */
-export interface DotBotPalette {
-  bg: string;
-  body: string;
-  eye: string;
-  blinkDelayMs: number;
-}
-
-export const DOT_BOT_PALETTES: Partial<Record<AvatarId, DotBotPalette>> = {
-  'bot-crm': { bg: '#FAF0E7', body: '#E3794A', eye: '#26221F', blinkDelayMs: 700 },
-  'bot-blob-orange': { bg: '#FAF0E7', body: '#E3794A', eye: '#26221F', blinkDelayMs: 700 },
-  'bot-pr': { bg: '#EDF0F5', body: '#5A8BB3', eye: '#26221F', blinkDelayMs: 1800 },
-  'bot-blob-blue': { bg: '#EDF0F5', body: '#5A8BB3', eye: '#26221F', blinkDelayMs: 1800 },
-  'bot-fix': { bg: '#EEF3ED', body: '#699B74', eye: '#26221F', blinkDelayMs: 2600 },
-  'bot-blob-green': { bg: '#EEF3ED', body: '#699B74', eye: '#26221F', blinkDelayMs: 2600 },
-  'bot-morning': { bg: '#F9EDF1', body: '#DC768C', eye: '#26221F', blinkDelayMs: 500 },
-  'bot-blob-pink': { bg: '#F9EDF1', body: '#DC768C', eye: '#26221F', blinkDelayMs: 500 },
-  'bot-sec': { bg: '#EFECF5', body: '#8878A5', eye: '#26221F', blinkDelayMs: 3600 },
-  'bot-blob-violet': { bg: '#EFECF5', body: '#8878A5', eye: '#26221F', blinkDelayMs: 3600 },
-  'bot-blob-teal': { bg: '#EAF4F2', body: '#4E9C96', eye: '#26221F', blinkDelayMs: 0 },
-  'bot-blob-yellow': { bg: '#FAF4E4', body: '#D9A93F', eye: '#26221F', blinkDelayMs: 2300 },
-  'bot-blob-grey': { bg: '#F0F1F2', body: '#8C8F96', eye: '#26221F', blinkDelayMs: 1100 },
-};
 
 export function withAlpha(color: string, alpha: number): string {
   const clamped = Math.max(0, Math.min(1, alpha));

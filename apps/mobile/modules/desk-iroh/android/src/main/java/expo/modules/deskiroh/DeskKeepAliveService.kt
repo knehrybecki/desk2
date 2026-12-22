@@ -130,8 +130,11 @@ class DeskKeepAliveService : Service() {
       @Suppress("DEPRECATION")
       Notification.Builder(this)
     }
+    // The status bar shows only the shape: the app icon would be a white dot there.
+    @Suppress("DiscouragedApi")
+    val shape = resources.getIdentifier("notification_icon", "drawable", packageName)
     builder
-      .setSmallIcon(applicationInfo.icon)
+      .setSmallIcon(if (shape != 0) shape else applicationInfo.icon)
       .setContentTitle(title)
       .setContentText(body)
       .setOngoing(true)

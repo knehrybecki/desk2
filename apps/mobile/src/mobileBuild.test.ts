@@ -22,7 +22,7 @@ describe('mobile distribution contracts', () => {
     const png = (name: string) => readFileSync(resolve(root, 'apps/mobile/assets', name));
     // The same picture as on the computer.
     expect(png('splash-icon.png').readUInt32BE(16)).toBe(readFileSync(resolve(root, 'apps/desktop/public/logo.png')).readUInt32BE(16));
-    expect(read('apps/mobile/src/screens/StartScreen.tsx')).toContain('assets/logo.png');
+    expect(read('apps/mobile/src/desk/StartScreens.tsx')).toContain('assets/logo.png');
     // Apple takes an icon only without transparency: colour type 2 is plain RGB.
     expect([png('icon.png').readUInt32BE(16), png('icon.png')[25]]).toEqual([1024, 2]);
   });

@@ -1,44 +1,72 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PhoneRights } from '@desk2/protocol';
 import { Alert, Linking, Platform, Settings } from 'react-native';
 import { NATIVE_UNAVAILABLE_MESSAGE, loadDeskIroh } from '../modules/desk-iroh/src';
+import { ALL_RIGHTS } from './desk/logic';
 import { DeskRemoteError, IrohTransport } from './irohTransport';
 import { isPairingCode, PairingCodeError, parsePairingCode } from './pairingPayload';
-import { getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
-import type { DeskTransport } from './transport';
+import { forgetPairedHost, getOrCreateSecretKey, loadPairedHost, savePairedHost } from './pairingStore';
 
 export interface DeskTransportState {
-  transport: DeskTransport;
-  pairFromUrl: (url: string) => Promise<boolean>;
+  transport: IrohTransport;
+  /** The saved pairing is still being read: nothing to show yet. */
+  starting: boolean;
+  /** A scanned, pasted or opened code that waits for the user's yes and for the rights. */
+  ask: { url: string; name: string | null } | null;
+  askFor: (url: string) => void;
+  cancelAsk: () => void;
+  pairFromUrl: (url: string, rights?: PhoneRights) => Promise<boolean>;
+  disconnect: () => Promise<void>;
   /** A message for the user (toast), changes on every new event. */
   notice: { text: string; id: number } | null;
   /** Counts the desktops this app has switched to: everything that belongs to one desktop is keyed by it. */
   epoch: number;
 }
 
+const pl = {
+  replaceTitle: 'Zmienić komputer?',
+  replaceText: 'Ten telefon jest połączony z innym komputerem. Zastąpić go nowym? Trwająca rozmowa z tamtym zostanie zakończona.',
+  cancel: 'Anuluj', replace: 'Zastąp', kept: 'Zostajesz przy dotychczasowym komputerze',
+  token: 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.',
+  unreachable: 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.',
+  notCode: 'Wklej pełny link parowania desk://pair/.',
+  native: NATIVE_UNAVAILABLE_MESSAGE, background: 'Połączono z komputerem, powiadomienia działają',
+};
+const en: typeof pl = {
+  replaceTitle: 'Change the computer?',
+  replaceText: 'This phone is connected to another computer. Replace it with the new one? A call with the old one will end.',
+  cancel: 'Cancel', replace: 'Replace', kept: 'You stay with the computer you had',
+  token: 'The pairing code is wrong, used or out of date. Show a new one on the computer.',
+  unreachable: 'Cannot reach the computer. Check that Desk is running and remote access is on.',
+  notCode: 'Paste the whole pairing link desk://pair/.',
+  native: 'This build has no connection module.', background: 'Connected to the computer, notifications work',
+};
+
 /** Asks before a pairing link replaces the desktop the phone is paired with. */
-export function confirmReplaceDesktop(): Promise<boolean> {
+function confirmReplaceDesktop(w: typeof pl): Promise<boolean> {
   return new Promise((resolve) => {
     Alert.alert(
-      'Zmienić komputer?',
-      'Ten telefon jest sparowany z innym komputerem. Zastąpić go nowym? Trwająca rozmowa z tamtym zostanie zakończona.',
+      w.replaceTitle,
+      w.replaceText,
       [
-        { text: 'Anuluj', style: 'cancel', onPress: () => resolve(false) },
-        { text: 'Zastąp', style: 'destructive', onPress: () => resolve(true) },
+        { text: w.cancel, style: 'cancel', onPress: () => resolve(false) },
+        { text: w.replace, style: 'destructive', onPress: () => resolve(true) },
       ],
       { cancelable: true, onDismiss: () => resolve(false) }
     );
   });
 }
 
-function describeError(e: unknown): string {
-  if (e instanceof PairingCodeError) return e.message;
+function describeError(e: unknown, w: typeof pl): string {
+  // The exact reason is in Polish; in English the way out is the same for all of them.
+  if (e instanceof PairingCodeError) return w === en ? en.token : e.message;
   if (e instanceof DeskRemoteError) {
     switch (e.code) {
       case 'token':
-        return 'Kod parowania jest zły, zużyty albo wygasł. Pokaż nowy na komputerze.';
+        return w.token;
       case 'timeout':
       case 'unreachable':
-        return 'Nie można połączyć się z komputerem. Sprawdź, czy Desk działa i zdalny dostęp jest włączony.';
+        return w.unreachable;
       default:
         return e.message;
     }
@@ -48,9 +76,11 @@ function describeError(e: unknown): string {
 
 /**
  * An empty unpaired transport until a desktop is paired; never a demo fallback.
- * Pairing happens when the app opens a `desk://pair/...` link (the QR code content).
+ * A `desk://pair/...` link (the QR code content) only asks; `pairFromUrl` connects after the user's yes.
  */
-export function useDeskTransport(): DeskTransportState {
+export function useDeskTransport(locale = 'pl'): DeskTransportState {
+  const text = useRef(pl);
+  text.current = locale === 'en' ? en : pl;
   const native = useMemo(() => loadDeskIroh(), []);
   // No host means IrohTransport refuses all RPCs before reaching this adapter.
   const unpaired = useMemo(() => new IrohTransport(native ?? {
@@ -61,6 +91,8 @@ export function useDeskTransport(): DeskTransportState {
     close: async () => {},
   }, '', null), [native]);
   const [real, setReal] = useState<IrohTransport | null>(null);
+  const [starting, setStarting] = useState(!!native);
+  const [ask, setAsk] = useState<DeskTransportState['ask']>(null);
   const [epoch, setEpoch] = useState(0);
   const [notice, setNotice] = useState<DeskTransportState['notice']>(null);
   const noticeId = useRef(0);
@@ -78,7 +110,7 @@ export function useDeskTransport(): DeskTransportState {
     setNotice({ text, id: noticeId.current });
   }, []);
 
-  const adopt = useCallback((t: IrohTransport) => {
+  const adopt = useCallback((t: IrohTransport | null) => {
     const old = realRef.current;
     realRef.current = t;
     setReal(t);
@@ -86,7 +118,7 @@ export function useDeskTransport(): DeskTransportState {
     old?.close().catch(() => {});
   }, []);
 
-  // Resume a saved pairing.
+  // Resume a saved pairing. The first request dials, so a sleeping computer does not hold up the start.
   useEffect(() => {
     if (!native) return;
     let cancelled = false;
@@ -96,29 +128,34 @@ export function useDeskTransport(): DeskTransportState {
       const host = await loadPairedHost();
       if (!host || cancelled) return;
       const t = new IrohTransport(native, await getOrCreateSecretKey(native), host);
-      try {
-        await t.listSessions();
-      } catch (e) {
-        say(describeError(e));
-        // Retain the saved peer while offline, so a later retry can reconnect.
-      }
       if (!cancelled && !realRef.current) adopt(t);
-      else t.close().catch(() => {});
-    }).catch((e) => say(describeError(e)));
+    }).catch((e) => say(describeError(e, text.current))).finally(() => { if (!cancelled) setStarting(false); });
     return () => {
       cancelled = true;
     };
   }, [adopt, native, say, serial]);
 
-  // Pair from a desk://pair/... link.
+  const askFor = useCallback((url: string) => {
+    if (!isPairingCode(url)) {
+      say(text.current.notCode);
+      return;
+    }
+    try {
+      setAsk({ url: url.trim(), name: parsePairingCode(url).name });
+    } catch (e) {
+      say(describeError(e, text.current));
+    }
+  }, [say]);
+  const cancelAsk = useCallback(() => setAsk(null), []);
+
   const pairFromUrl = useCallback(
-    async (url: string) => {
+    async (url: string, rights?: PhoneRights) => {
       if (!isPairingCode(url)) {
-        say('Wklej pełny link parowania desk://pair/.');
+        say(text.current.notCode);
         return false;
       }
       if (!native) {
-        say(NATIVE_UNAVAILABLE_MESSAGE);
+        say(text.current.native);
         return false;
       }
       return serial(async () => {
@@ -127,19 +164,19 @@ export function useDeskTransport(): DeskTransportState {
         try {
           // Replacing a paired desktop is the user's decision, never a side effect of a link.
           const current = realRef.current?.host?.node;
-          if (current && current !== parsePairingCode(url).node && !(await confirmReplaceDesktop())) {
-            say('Zostajesz przy dotychczasowym komputerze');
+          if (current && current !== parsePairingCode(url).node && !(await confirmReplaceDesktop(text.current))) {
+            say(text.current.kept);
             return false;
           }
           t = new IrohTransport(native, await getOrCreateSecretKey(native), null);
-          await t.pair(url, Platform.OS === 'android' ? 'Android' : 'iPhone');
+          await t.pair(url, Platform.OS === 'android' ? 'Android' : 'iPhone', rights);
           if (t.host) await savePairedHost(t.host);
           adopt(t);
           adopted = true;
-          say('Sparowano z komputerem');
+          setAsk(null);
           return true;
         } catch (e) {
-          say(describeError(e));
+          say(describeError(e, text.current));
           return false;
         } finally {
           // A rejected token still dialed: free the native client it allocated.
@@ -149,6 +186,11 @@ export function useDeskTransport(): DeskTransportState {
     },
     [adopt, native, say, serial]
   );
+
+  const disconnect = useCallback(() => serial(async () => {
+    await forgetPairedHost();
+    adopt(null);
+  }), [adopt, serial]);
 
   useEffect(() => {
     // Dev builds only: a code placed in NSUserDefaults (`xcrun simctl spawn booted defaults
@@ -160,28 +202,26 @@ export function useDeskTransport(): DeskTransportState {
       // remember the code that was used instead of pairing with it again on every launch.
       if (typeof devCode === 'string' && devCode && Settings.get('desk2.devPairCodeUsed') !== devCode) {
         Settings.set({ 'desk2.devPairCodeUsed': devCode });
-        pairFromUrl(devCode).catch(() => {});
+        pairFromUrl(devCode, ALL_RIGHTS).catch(() => {});
       }
     }
-    Linking.getInitialURL()
-      .then((url) => (url ? pairFromUrl(url) : undefined))
-      .catch(() => {});
-    const sub = Linking.addEventListener('url', ({ url }) => {
-      pairFromUrl(url).catch(() => {});
-    });
+    // Other desk:// links (a notification that opens the inbox) belong to the shell.
+    const open = (url: string | null | undefined) => { if (url && isPairingCode(url)) askFor(url); };
+    Linking.getInitialURL().then(open).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => open(url));
     return () => sub.remove();
-  }, [pairFromUrl]);
+  }, [askFor, pairFromUrl]);
 
   // Keep the P2P iroh tunnel alive on Android while paired so approvals, bot replies,
   // and full-screen calls arrive immediately in the background without Firebase/cloud push.
   useEffect(() => {
     if (Platform.OS !== 'android' || !native) return;
     if (real?.host) {
-      native.startKeepAlive?.('Desk P2P', 'Połączono z komputerem przez iroh — powiadomienia aktywne').catch(() => {});
+      native.startKeepAlive?.('Desk', text.current.background).catch(() => {});
     } else {
       native.stopKeepAlive?.().catch(() => {});
     }
   }, [native, real]);
 
-  return { transport: real ?? unpaired, notice, epoch, pairFromUrl };
+  return { transport: real ?? unpaired, starting, ask, askFor, cancelAsk, notice, epoch, pairFromUrl, disconnect };
 }

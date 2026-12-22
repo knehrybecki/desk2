@@ -10,6 +10,7 @@ import { ChatPane } from "@/components/chat/ChatPane";
 import { ChatStore, type ChatBackend, type Thread } from "./chatStore";
 import { en as mobileEn } from "../../../mobile/src/i18n/en";
 import { pl as mobilePl } from "../../../mobile/src/i18n/pl";
+import { words } from "../../../mobile/src/desk/words";
 
 const state = vi.hoisted(() => ({ lang: "pl" as Lang, ownerFirstName: "", threads: [] as Thread[] }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
@@ -93,9 +94,10 @@ describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
   });
 
   it("never claims that mobile pairing connected to a fictional person's Mac", () => {
-    const messages = lang === "pl" ? mobilePl : mobileEn;
-    for (const key of ["pairDoneTitle", "pairToastQr", "pairToastCode"] as const) {
-      expect(messages[key]).not.toMatch(/Adam|MacBook Pro/);
+    const screens = Object.values(words(lang)).filter((text) => typeof text === "string");
+    expect(screens.length).toBeGreaterThan(100);
+    for (const text of [...screens, ...Object.values(lang === "pl" ? mobilePl : mobileEn)]) {
+      expect(text).not.toMatch(/Adam|MacBook Pro|acme/);
     }
   });
 });

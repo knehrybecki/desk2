@@ -6,7 +6,7 @@
     "version": "2.0.0-alpha.5",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "app.desk2.mobile",
@@ -42,7 +42,8 @@
       [
         "expo-notifications",
         {
-          "enableRemoteNotifications": true
+          "enableRemoteNotifications": true,
+          "icon": "./assets/notification-icon.png"
         }
       ],
       [
@@ -70,9 +71,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera.",
+          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
           "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pozwól aplikacji $(PRODUCT_NAME) wybrać zdjęcia, które chcesz wysłać agentowi.",
+          "cameraPermission": "Pozwól aplikacji $(PRODUCT_NAME) używać aparatu do zeskanowania kodu QR z komputera i do zdjęć dla agenta.",
+          "microphonePermission": "Pozwól aplikacji $(PRODUCT_NAME) używać mikrofonu do rozmów głosowych z agentem."
         }
       ]
     ]

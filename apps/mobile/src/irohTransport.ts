@@ -1,18 +1,16 @@
 import type {
+  PhoneAction,
+  PhoneRights,
   RemoteBotReply,
   RemotePushSubscription,
-  RemoteDevice,
-  RemotePairing,
   RemotePendingCall,
   RemotePermissionRequest,
   RemoteRequest,
   RemoteResponse,
   RemoteSession,
-  RemoteSettings,
 } from '@desk2/protocol';
-import { emptyMetadata } from './liveData';
 import { parsePairingCode } from './pairingPayload';
-import type { DeskDemoMetadata, DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
+import type { DeskInfoResult, DeskTransport, PairResult, StartedCall } from './transport';
 
 export const DESK_IROH_ALPN = 'desk/1';
 
@@ -24,6 +22,8 @@ export interface IrohNative {
   connect(secretKeyHex: string, node: string, relay: string | null, addrs: string[]): Promise<number>;
   request(handle: number, json: string): Promise<string>;
   close(handle: number): Promise<void>;
+  /** Sends a wake-up packet for `mac` to each address (absent in older builds). */
+  wake?(mac: string, targets: string[]): Promise<void>;
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -69,9 +69,6 @@ export function mapNativeError(e: unknown): DeskRemoteError {
  * Real transport to the desktop over iroh (ALPN `desk/1`). The Rust library frames
  * each request (u32 big-endian length + UTF-8 JSON, one per bidirectional stream),
  * so this class only turns calls into `RemoteRequest` JSON and checks the reply.
- *
- * The desktop protocol has no endpoints for demo-UI details (hosts, models, ...);
- * missing data stays empty; unsupported mutations fail explicitly.
  */
 export class IrohTransport implements DeskTransport {
   readonly kind = 'iroh' as const;
@@ -228,46 +225,46 @@ export class IrohTransport implements DeskTransport {
     return res.type === 'pendingCalls' ? res.calls : this.unexpected(res);
   }
 
-  /** `payload` is the QR code (`desk://pair/...`). Dials the desktop and redeems the token. */
-  async pair(payload: string, deviceName = 'Desk Mobile'): Promise<PairResult> {
+  /** One action of `phone.rs`; `T` is its answer (`Phone*` in the protocol). */
+  async act<T = Record<string, never>>(action: PhoneAction): Promise<T> {
+    const res = await this.send({ type: 'do', action });
+    return res.type === 'done' ? (res.data as T) : this.unexpected(res);
+  }
+
+  async keepRights(rights: PhoneRights): Promise<void> {
+    const res = await this.send({ type: 'keepRights', rights });
+    if (res.type !== 'done') this.unexpected(res);
+  }
+
+  async wake(mac: string, targets: string[]): Promise<void> {
+    if (!this.native.wake) throw new DeskRemoteError('unsupported', 'Ta wersja aplikacji nie umie budzić komputera');
+    await this.native.wake(mac, targets).catch((e) => { throw mapNativeError(e); });
+  }
+
+  /**
+   * `payload` is the QR code (`desk://pair/...`). Dials the desktop and redeems the token.
+   * An older Desk refuses `connect` before it looks at the token, so the same token still pairs.
+   */
+  async pair(payload: string, deviceName = 'Desk Mobile', rights?: PhoneRights): Promise<PairResult> {
     const p = parsePairingCode(payload);
     this.hostInfo = { node: p.node, relay: p.relay, addrs: p.addrs };
     await this.dropConnection();
-    const res = await this.send({ type: 'pair', token: p.token, name: deviceName });
+    const plain = { type: 'pair', token: p.token, name: deviceName } as const;
+    const res = await (rights
+      ? this.send({ ...plain, type: 'connect', rights }).catch((e) => {
+          if (e instanceof DeskRemoteError && e.code === 'bad_request') return this.send(plain);
+          throw e;
+        })
+      : this.send(plain));
     if (res.type !== 'paired') this.unexpected(res);
     const now = Math.floor(Date.now() / 1000);
     return {
       paired: true,
-      device: { name: deviceName, nodeId: p.node, pairedAt: now, lastSeen: now, terminalAccess: false, route: null },
+      device: { name: deviceName, nodeId: p.node, pairedAt: now, lastSeen: now, terminalAccess: rights?.sessions ?? false, route: null },
     };
   }
 
   async close(): Promise<void> {
     await this.dropConnection();
-  }
-
-  // The desktop does not list devices or settings over desk/1; show what the phone knows.
-  async getDevices(): Promise<RemoteDevice[]> {
-    return [];
-  }
-
-  async getSettings(): Promise<RemoteSettings> {
-    return { relayUrl: this.hostInfo?.relay ?? null, cloudflareTunnel: null };
-  }
-
-  async updateSettings(_next: RemoteSettings): Promise<RemoteSettings> {
-    throw new DeskRemoteError('unsupported', 'Ustawienia zmienisz w Desk na komputerze');
-  }
-
-  async getPairingPreview(): Promise<RemotePairing> {
-    throw new DeskRemoteError('unsupported', 'Kod parowania wyświetl w Desk na komputerze');
-  }
-
-  async getMetadata(): Promise<DeskDemoMetadata> {
-    return emptyMetadata();
-  }
-
-  async resetDemoState(): Promise<void> {
-    throw new DeskRemoteError('unsupported', 'Połączenie z komputerem nie jest demonstracją');
   }
 }

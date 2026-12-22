@@ -8,7 +8,8 @@ const base = { v: 1, node: 'abc123', relay: 'https://relay.example./', token: 'T
 
 describe('parsePairingCode', () => {
   it('parses what the desktop encodes', () => {
-    expect(parsePairingCode(enc(base))).toEqual({ ...base, addrs: [] });
+    expect(parsePairingCode(enc(base))).toEqual({ ...base, addrs: [], name: null });
+    expect(parsePairingCode(enc({ ...base, name: 'Studio' })).name).toBe('Studio');
   });
 
   it('accepts a null relay, surrounding whitespace and direct addrs', () => {

@@ -48,8 +48,8 @@ export function QrScanner({ busy, onCode }: { busy: boolean; onCode: (code: stri
         onBarcodeScanned={({ data }) => scanned(data)} onMountError={() => { setOpen(false); setMessage(t.scanFailed); }} />
     </View> : null}
     <Pressable accessibilityRole="button" disabled={busy} onPress={() => { if (open) setOpen(false); else void start(); }}
-      style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: RADII.xl, opacity: busy ? 0.4 : 1, backgroundColor: open ? theme.elevated : theme.ctaBg }}>
-      <Text style={{ color: open ? theme.fg : theme.ctaFg, fontFamily: FONTS.sans, fontSize: 16 }}>{open ? t.scanCancel : t.scanButton}</Text>
+      style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 24, opacity: busy ? 0.4 : 1, backgroundColor: open ? theme.elevated : theme.ctaBg }}>
+      <Text style={{ color: open ? theme.fg : theme.ctaFg, fontFamily: FONTS.sans, fontSize: 16, lineHeight: 22, fontWeight: '600' }}>{open ? t.scanCancel : t.scanButton}</Text>
     </Pressable>
     {message ? <Text accessibilityLiveRegion="polite" style={{ color: theme.fgMuted, fontFamily: FONTS.sans, fontSize: 14, lineHeight: 20 }}>{message}</Text> : null}
   </View>;

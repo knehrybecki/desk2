@@ -1,0 +1,227 @@
+import type { RemoteBotReply, RemotePermissionRequest, RemoteSession } from '@desk2/protocol';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
+import {
+  APPROVAL_NOTIFICATION_TTL_SEC, createEmptyApprovalNotificationState, markApprovalNotificationDismissed,
+  reconcileApprovalNotifications, resolveApprovalNotificationAction,
+  type ApprovalNotificationState, type ApprovalRequestSource,
+} from '../approvalNotifications';
+import {
+  authenticateForApprovalAction, dismissAllApprovalNotifications, dismissApprovalNotification, generateApprovalNotificationNonce,
+  presentApprovalNotification, presentBotReplyNotification, registerApprovalNotificationCategory,
+  requestApprovalNotificationPermission, subscribeToApprovalNotificationResponses,
+} from '../approvalNotificationService';
+import { loadBotReplyState, persistBotReplies } from '../botReplyStore';
+import type { Messages } from '../i18n';
+import { DeskRemoteError, type IrohTransport } from '../irohTransport';
+import { approvalBlock, describePermission } from '../permissionView';
+import { folderName } from './logic';
+import { loadNotices, saveNotices } from './memory';
+import type { Words } from './words';
+
+const POLL_MS = 5000;
+
+const same = (a: RemotePermissionRequest, b: RemotePermissionRequest) =>
+  a.id === b.id && a.slug === b.slug && a.message === b.message && a.ts === b.ts && a.tool === b.tool && a.input === b.input && a.inputTruncated === b.inputTruncated;
+const sameList = (a: RemotePermissionRequest[], b: RemotePermissionRequest[]) => a.length === b.length && a.every((r, i) => same(r, b[i]));
+
+/** What waits for the user: questions of the agents and replies of the bots, with their notifications. */
+export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen }: {
+  transport: IrohTransport; sessions: RemoteSession[]; t: Messages; w: Words; locale: string;
+  notify: (text: string) => void;
+  /** A notification was tapped: show this request, or the list. */
+  onOpen: (requestId?: string) => void;
+}) {
+  const [requests, setRequests] = useState<RemotePermissionRequest[]>([]);
+  const [replies, setReplies] = useState<RemoteBotReply[]>([]);
+  const [enabled, setEnabled] = useState(false);
+  const [answering, setAnswering] = useState(false);
+  const [appState, setAppState] = useState<string | null | undefined>(() => AppState.currentState);
+  const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const requestsRef = useRef(requests);
+  const repliesRef = useRef<RemoteBotReply[]>([]);
+  const lastReply = useRef<string | null>(null);
+  const shown = useRef<ApprovalNotificationState>(createEmptyApprovalNotificationState());
+  const handled = useRef<Set<string>>(new Set());
+  const toggling = useRef(false);
+  const busy = useRef(false);
+  const live = useRef({ enabled, notify, t, w, onOpen });
+  live.current = { enabled, notify, t, w, onOpen };
+  const node = transport.host?.node ?? null;
+
+  const take = useCallback((next: RemotePermissionRequest[]) => {
+    if (!sameList(requestsRef.current, next)) requestsRef.current = next;
+    setRequests(requestsRef.current);
+  }, []);
+
+  useEffect(() => {
+    registerApprovalNotificationCategory({ reject: t.notifActionReject, channelName: t.notifChannelName }).catch(() => {});
+  }, [locale]); // eslint-disable-line react-hooks/exhaustive-deps -- the texts change only with the language
+
+  useEffect(() => {
+    let active = true;
+    let fetching = false;
+    // The listener below also tells whether the app is in front, so it stays without a computer.
+    const poll = () => {
+      if (!node) return;
+      void pollReplies();
+      if (shown.current.presentedIds.size > 0) setNowSec(Math.floor(Date.now() / 1000));
+      transport.listPermissions().then((next) => { if (active) take(next); }).catch((e) => {
+        // A question that this phone may no longer answer must not stay on the screen.
+        if (active && e instanceof DeskRemoteError && (e.code === 'forbidden' || e.code === 'unauthorized')) take([]);
+      });
+    };
+    const hydrated = node
+      ? loadBotReplyState(node).then((state) => {
+          if (!active) return;
+          lastReply.current = state.lastAck;
+          repliesRef.current = state.replies;
+          setReplies(state.replies);
+        })
+      : Promise.resolve();
+    const pollReplies = async () => {
+      if (fetching || !node) return;
+      fetching = true;
+      try {
+        await hydrated;
+        if (!active) return;
+        const batch = await transport.botReplies(lastReply.current);
+        if (!active || !batch.length) return;
+        const result = await persistBotReplies(node, repliesRef.current, batch);
+        if (!active) return;
+        if (result.stored !== repliesRef.current) {
+          repliesRef.current = result.stored;
+          setReplies(result.stored);
+        }
+        if (result.lastAck !== null) lastReply.current = result.lastAck;
+        for (const reply of result.newlyStored) {
+          const now = live.current;
+          const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
+          if (AppState.currentState === 'active') now.notify(title);
+          else if (now.enabled) await presentBotReplyNotification(reply.id, title).catch(() => {});
+        }
+      } catch {
+        // A lost response is retried with the same ack.
+      } finally {
+        fetching = false;
+      }
+    };
+    poll();
+    const sub = AppState.addEventListener('change', (next: AppStateStatus) => {
+      setAppState(next);
+      poll();
+    });
+    const timer = setInterval(poll, POLL_MS);
+    return () => { active = false; sub.remove(); clearInterval(timer); };
+  }, [node, take, transport]);
+
+  const sources = useMemo(() => {
+    const map: Record<string, ApprovalRequestSource> = {};
+    for (const s of sessions) map[s.slug] = { agent: s.agent, project: folderName(s.path) };
+    return map;
+  }, [sessions]);
+
+  useEffect(() => {
+    const plan = reconcileApprovalNotifications({
+      requests, state: shown.current, appState, enabled, sourcesBySlug: sources,
+      fallbackBody: t.notifApprovalFallbackBody, redactedBody: t.notifApprovalRedactedBody, platform: Platform.OS,
+      nowSec: Math.max(nowSec, Math.floor(Date.now() / 1000)), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC, generateNonce: generateApprovalNotificationNonce,
+    });
+    shown.current = plan.nextState;
+    for (const id of plan.dismiss) dismissApprovalNotification(id).catch(() => {});
+    for (const payload of plan.notify) presentApprovalNotification(payload).catch(() => {});
+  }, [appState, enabled, nowSec, requests, sources, t.notifApprovalFallbackBody, t.notifApprovalRedactedBody]);
+
+  const settle = useCallback(async (id: string) => {
+    dismissApprovalNotification(id).catch(() => {});
+    shown.current = markApprovalNotificationDismissed(shown.current, id);
+    // Answered: off the screen at once, whatever the next reading says.
+    take(requestsRef.current.filter((r) => r.id !== id));
+    await transport.listPermissions().then(take).catch(() => {});
+  }, [take, transport]);
+
+  /** `seen` is the request as it was on the screen: only that one may be allowed. */
+  const answer = useCallback(async (seen: RemotePermissionRequest, allow: boolean) => {
+    if (busy.current) return;
+    const { t: text, w: words, notify: tell } = live.current;
+    if (allow) {
+      const now = requestsRef.current.find((r) => r.id === seen.id);
+      const block = now && approvalBlock(now, Math.floor(Date.now() / 1000));
+      if (!now || block) {
+        tell(!now || block === 'stale' ? text.approvalStale : block === 'truncated' ? text.approvalTruncated : text.approvalDetailsMissing);
+        return;
+      }
+      if (describePermission(now).full !== describePermission(seen).full) { tell(words.stale); return; }
+    }
+    busy.current = true;
+    setAnswering(true);
+    try {
+      await transport.answerPermission(seen.id, allow);
+      tell(allow ? words.allowed : words.rejected);
+      await settle(seen.id);
+    } catch (e) {
+      tell(words.failed(e instanceof Error ? e.message : String(e)));
+    } finally {
+      busy.current = false;
+      setAnswering(false);
+    }
+  }, [settle, transport]);
+
+  // A tap on a notification opens the request; only "Reject" may answer from there, after the phone's lock.
+  useEffect(() => subscribeToApprovalNotificationResponses({
+    handledKeys: handled.current,
+    getPendingRequestIds: () => new Set(requestsRef.current.map((r) => r.id)),
+    getExpectedNonces: () => shown.current.noncesById,
+    ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
+    onDecision: (decision, meta) => {
+      if (decision.type === 'open') { live.current.onOpen(decision.requestId ?? undefined); return; }
+      if (decision.type !== 'answer') return;
+      const run = async () => {
+        if (decision.requiresAuth) {
+          const { t: text } = live.current;
+          const known = await authenticateForApprovalAction(decision.allow, { allowPrompt: text.notifAuthAllowPrompt, rejectPrompt: text.notifAuthRejectPrompt });
+          if (!known) {
+            live.current.notify(live.current.t.notifAuthFailedToast);
+            live.current.onOpen(decision.requestId);
+            return;
+          }
+        }
+        // The question may have been answered or replaced while the phone asked for the finger.
+        const again = resolveApprovalNotificationAction({
+          actionIdentifier: meta.actionIdentifier, data: meta.data, defaultActionIdentifier: meta.defaultActionIdentifier, platform: Platform.OS,
+          responseDateMs: meta.responseDateMs, nowSec: Math.floor(Date.now() / 1000), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
+          pendingRequestIds: new Set(requestsRef.current.map((r) => r.id)), expectedNonces: shown.current.noncesById,
+        });
+        if (again.type === 'open') { live.current.onOpen(again.requestId ?? undefined); return; }
+        if (again.type !== 'answer') return;
+        await transport.answerPermission(again.requestId, again.allow);
+        await settle(again.requestId);
+      };
+      run().catch(() => {});
+    },
+  }), [settle, transport]);
+
+  const setNotices = useCallback(async (on: boolean) => {
+    if (toggling.current) return;
+    toggling.current = true;
+    try {
+      const granted = on && await requestApprovalNotificationPermission();
+      setEnabled(granted);
+      if (!granted) dismissAllApprovalNotifications().catch(() => {});
+      if (on && !granted) live.current.notify(live.current.t.settingsApprovalNotifsDenied);
+      await saveNotices(granted);
+    } finally {
+      toggling.current = false;
+    }
+  }, []);
+
+  // On from the first connection: a phone that stays silent about questions is of little use.
+  useEffect(() => {
+    if (!node) return;
+    let active = true;
+    void loadNotices().then((saved) => { if (active && saved !== false) void setNotices(true); });
+    return () => { active = false; };
+  }, [node, setNotices]);
+
+  return { requests, replies, enabled, setNotices, answer, answering, active: appState === 'active' };
+}

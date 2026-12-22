@@ -272,16 +272,35 @@ describe('IrohTransport native clients', () => {
   });
 });
 
-describe('real metadata is never a demo fallback', () => {
-  it('returns no sample data and never reports unsupported mutations as saved', async () => {
-    const { native } = fakeNative(() => ({ type: 'sessions', sessions: [] }));
+describe('rights and actions', () => {
+  const rights = { sessions: true, approvals: false, screen: true, power: true, files: true };
+  const code = 'desk://pair/' + Buffer.from(JSON.stringify({ v: 1, node: 'n', relay: null, token: 'once' })).toString('base64url');
+
+  it('connects with the chosen rights, and with the same token by the old request when Desk is older', async () => {
+    const asked: any[] = [];
+    let old = false;
+    const { native } = fakeNative((r: any) => {
+      asked.push(r);
+      return old && r.type === 'connect' ? { type: 'error', code: 'bad_request', message: 'unknown variant' } : { type: 'paired' };
+    });
+    await new IrohTransport(native, SECRET, null).pair(code, 'Telefon', rights);
+    expect(asked).toEqual([{ type: 'connect', token: 'once', name: 'Telefon', rights }]);
+    old = true;
+    await new IrohTransport(native, SECRET, null).pair(code, 'Telefon', rights);
+    expect(asked.slice(1)).toEqual([{ type: 'connect', token: 'once', name: 'Telefon', rights }, { type: 'pair', token: 'once', name: 'Telefon' }]);
+  });
+
+  it('a refused token is not tried again by the old request', async () => {
+    const asked: any[] = [];
+    const { native } = fakeNative((r: any) => { asked.push(r.type); return { type: 'error', code: 'token', message: 'used' }; });
+    await expect(new IrohTransport(native, SECRET, null).pair(code, 'Telefon', rights)).rejects.toMatchObject({ code: 'token' });
+    expect(asked).toEqual(['connect']);
+  });
+
+  it('returns the data of an action and says when this build cannot wake a computer', async () => {
+    const { native } = fakeNative((r: any) => ({ type: 'done', data: { echo: r.action.kind } }));
     const t = new IrohTransport(native, SECRET, host);
-    const metadata = await t.getMetadata();
-    for (const value of Object.values(metadata)) {
-      expect(Array.isArray(value) ? value.length : Object.keys(value).length).toBe(0);
-    }
-    await expect(t.updateSettings({ relayUrl: null, cloudflareTunnel: null })).rejects.toMatchObject({ code: 'unsupported' });
-    await expect(t.getPairingPreview()).rejects.toMatchObject({ code: 'unsupported' });
-    await expect(t.resetDemoState()).rejects.toMatchObject({ code: 'unsupported' });
+    expect(await t.act({ kind: 'computer' })).toEqual({ echo: 'computer' });
+    await expect(t.wake('aa:bb:cc:dd:ee:ff', ['192.168.1.255'])).rejects.toMatchObject({ code: 'unsupported' });
   });
 });

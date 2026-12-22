@@ -59,8 +59,11 @@ class DeskCallsModule : Module() {
       val pending = PendingIntent.getActivity(context, id.hashCode(), launch,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
       val fullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
+      // The status bar shows only the shape: the app icon would be a white dot there.
+      @Suppress("DiscouragedApi")
+      val shape = context.resources.getIdentifier("notification_icon", "drawable", context.packageName)
       val notification = Notification.Builder(context, channel)
-        .setSmallIcon(context.applicationInfo.icon)
+        .setSmallIcon(if (shape != 0) shape else context.applicationInfo.icon)
         .setContentTitle(title.take(160))
         .setContentText(body.take(300))
         .setCategory(Notification.CATEGORY_CALL)

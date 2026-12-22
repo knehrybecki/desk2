@@ -2,6 +2,7 @@
 // Strings returned must be released with desk_iroh_free_string.
 #ifndef DESK_IROH_H
 #define DESK_IROH_H
+#include <stdbool.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,6 +16,8 @@ char *desk_iroh_public_id(const char *secret_hex, char **err);
 DeskIrohClient *desk_iroh_connect(const char *secret_hex, const char *node, const char *relay, const char *addrs, char **err);
 char *desk_iroh_request(DeskIrohClient *client, const char *json, char **err);
 void desk_iroh_close(DeskIrohClient *client);
+// Wake-on-LAN for `mac`, to comma-separated IPv4 addresses. Needs no client.
+bool desk_iroh_wake(const char *mac, const char *targets, char **err);
 void desk_iroh_free_string(char *s);
 #ifdef __cplusplus
 }

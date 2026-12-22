@@ -1,34 +1,43 @@
+import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Alert, Linking, Platform, Pressable, Text, View } from 'react-native';
-import type { RemotePushSubscription } from '@desk2/protocol';
+import { Linking, Platform } from 'react-native';
+import { Card, Row, SwitchRow } from '../desk/ui';
 import { topicUrl } from '../ntfy';
-import { FONTS, useTheme } from '../theme';
-import { SwitchToggle } from './SwitchToggle';
+import type { useNtfy } from '../useNtfy';
 
-interface Props {
-  enabled:boolean;ready:boolean;status:string;subscription:RemotePushSubscription|null;
-  onToggle:()=>void;onRefresh:()=>void;
-}
-export function NtfySettings({enabled,ready,status,subscription,onToggle,onRefresh}:Props) {
-  const { theme } = useTheme();
-  const [show,setShow] = useState(false), [error,setError] = useState('');
-  const text = { color:theme.fg,fontFamily:FONTS.sans,fontSize:16 };
-  return <View style={{gap:12,padding:16,backgroundColor:theme.elevated,borderRadius:16}}>
-    <Text style={{...text,fontWeight:'600'}}>Powiadomienia ntfy</Text>
-    <Text style={text}>Tylko ogólne komunikaty. Włącz serwer i ten telefon w Desk na komputerze. Odbiór w tej aplikacji działa, gdy jest aktywna.</Text>
-    <SwitchToggle value={enabled} onToggle={()=>{if(ready)onToggle();}} accessibilityLabel="Odbieraj ntfy w aktywnym Desk"/>
-    <Text style={text}>{status==='NTFY_OK' ? 'Ostatni odczyt prawidłowy' : status==='NTFY_NOT_ENABLED' ? 'Włącz ntfy przy tym telefonie w Desk na komputerze.' : status || 'Odbiór wyłączony'}</Text>
-    {enabled && <Pressable onPress={onRefresh}><Text style={{...text,color:theme.accent}}>Odśwież</Text></Pressable>}
-    <Text style={text}>iPhone bez własnych uprawnień APNs: w tle użyj osobnej aplikacji ntfy. Desk nie obiecuje dostarczania w tle. Dla własnego serwera skonfiguruj w nim obsługę iOS.</Text>
-    {subscription && <>
-      <Pressable onPress={()=>setShow(v=>!v)}><Text style={{...text,color:theme.accent}}>{show ? 'Ukryj tajny temat' : 'Pokaż dane do wpisania w ntfy'}</Text></Pressable>
-      {show && <><Text selectable style={text}>Serwer: {subscription.server}</Text><Text selectable style={text}>Temat: {subscription.topic}</Text><Text style={text}>Temat jest sekretem. Nie wysyłaj go innym osobom.</Text></>}
-      {Platform.OS==='android' && <Pressable onPress={()=>Alert.alert('Otworzyć ntfy?', 'Tajny temat zostanie przekazany aplikacji ntfy na tym telefonie.', [
-        {text:'Anuluj',style:'cancel'},
-        {text:'Otwórz ntfy',onPress:()=>{void Linking.openURL(topicUrl(subscription).replace('https:','ntfy:')).catch(()=>setError('Zainstaluj aplikację ntfy albo wpisz subskrypcję ręcznie.'));}},
-      ])}><Text style={{...text,color:theme.accent}}>Otwórz w ntfy</Text></Pressable>}
-    </>}
-    <Text style={text}>Wyłączenie odbioru tutaj nie usuwa subskrypcji z aplikacji ntfy. Wyłączenie telefonu na komputerze zatrzymuje nowe wysyłki.</Text>
-    {!!error && <Text style={text}>{error}</Text>}
-  </View>;
+const pl = {
+  title: 'Powiadomienia przez ntfy',
+  note: 'Dla telefonu, który nie dostaje powiadomień w tle. Najpierw włącz ntfy przy tym telefonie w Desku na komputerze.',
+  notEnabled: 'Włącz ntfy przy tym telefonie w Desku na komputerze.',
+  failed: (code: string) => `Nie działa: ${code}`,
+  open: 'Otwórz w aplikacji ntfy', openNote: 'Przekaże jej tajny adres tych powiadomień.',
+  copy: 'Kopiuj adres do aplikacji ntfy', copyNote: 'Adres jest tajny: kto go zna, widzi te powiadomienia.',
+  copied: 'Skopiowano', noApp: 'Najpierw zainstaluj aplikację ntfy.',
+};
+const en: typeof pl = {
+  title: 'Notifications through ntfy',
+  note: 'For a phone that gets no notifications in the background. First turn ntfy on for this phone in Desk on the computer.',
+  notEnabled: 'Turn ntfy on for this phone in Desk on the computer.',
+  failed: (code) => `Does not work: ${code}`,
+  open: 'Open in the ntfy app', openNote: 'Gives it the secret address of these notifications.',
+  copy: 'Copy the address for the ntfy app', copyNote: 'The address is secret: whoever knows it sees these notifications.',
+  copied: 'Copied', noApp: 'Install the ntfy app first.',
+};
+
+export function NtfySettings({ locale, ntfy }: { locale: string; ntfy: ReturnType<typeof useNtfy> }) {
+  const w = locale === 'en' ? en : pl;
+  const [said, setSaid] = useState('');
+  const { subscription, status } = ntfy;
+  const note = status === 'NTFY_NOT_ENABLED' ? w.notEnabled : status && status !== 'NTFY_OK' ? w.failed(status) : w.note;
+  return (
+    <Card>
+      <SwitchRow title={w.title} note={note} on={ntfy.enabled} disabled={!ntfy.ready} onChange={() => { void ntfy.toggle(); }} />
+      {subscription ? (
+        <Row title={w.copy} note={said === w.copied ? said : w.copyNote} onPress={() => { void Clipboard.setStringAsync(topicUrl(subscription)).then(() => setSaid(w.copied)).catch(() => {}); }} />
+      ) : null}
+      {subscription && Platform.OS === 'android' ? (
+        <Row title={w.open} note={said === w.noApp ? said : w.openNote} onPress={() => { Linking.openURL(topicUrl(subscription).replace('https:', 'ntfy:')).catch(() => setSaid(w.noApp)); }} />
+      ) : null}
+    </Card>
+  );
 }
