@@ -1,6 +1,6 @@
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import type { PhoneTurn } from '@desk2/protocol';
+import type { PhoneAsk, PhoneTurn } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { agentName, allFiles, changes, folderName, lasted } from './logic';
@@ -8,15 +8,21 @@ import { Markdown } from './Markdown';
 import { AgentIcon, Button, C, Empty, Icon, IconButton, ICON, MEDIUM, Page, Round, Row, STRONG, T, Top } from './ui';
 import type { Words } from './words';
 
-export interface Ask { id: string; view: PermissionView; block: ApprovalBlock | null; reason: string | null }
+export interface Ask {
+  id: string; view: Pick<PermissionView, 'full'>; block: ApprovalBlock | null; reason: string | null;
+  /** From a chat of the window: what it asks, and questions with ready answers. */
+  title?: string; questions?: PhoneAsk['questions'];
+}
+/** `answers`: by the text of each question. */
+type OnAnswer = (allow: boolean, answers?: Record<string, string>) => void;
 
 /** Back, the title in the middle, the menu and the number of open sessions. */
 function SessionTop({ w, title, note, agent, tabs, onBack, onMenu, onTabs }: {
-  w: Words; title: string; note: string; agent?: string; tabs: number; onBack: () => void; onMenu: () => void; onTabs: () => void;
+  w: Words; title: string; note: string; agent?: string; tabs: number; onBack: () => void; onMenu?: () => void; onTabs?: () => void;
 }) {
   return (
-    <Top onBack={onBack} backLabel={w.backToSessions} middle={(
-      <Pressable accessibilityRole="button" accessibilityLabel={`${title}, ${w.more}`} onPress={onMenu} style={s.title}>
+    <Top onBack={onBack} backLabel={onTabs ? w.backToSessions : w.backToList} middle={(
+      <Pressable accessibilityRole={onMenu ? 'button' : 'header'} accessibilityLabel={onMenu ? `${title}, ${w.more}` : title} disabled={!onMenu} onPress={onMenu} style={s.title}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' }}>
           {agent ? <AgentIcon agent={agent} /> : null}
           <T bold one style={{ flexShrink: 1 }}>{title}</T>
@@ -24,10 +30,12 @@ function SessionTop({ w, title, note, agent, tabs, onBack, onMenu, onTabs }: {
         <T look="xs" muted one>{note}</T>
       </Pressable>
     )}>
-      <IconButton d={ICON.more} width={2.6} label={w.more} onPress={onMenu} />
-      <IconButton label={`${w.openTabs}: ${tabs}`} onPress={onTabs}>
-        <View style={s.tabs}><T style={{ fontSize: 13, lineHeight: 20, ...STRONG }}>{String(tabs)}</T></View>
-      </IconButton>
+      {onMenu ? <IconButton d={ICON.more} width={2.6} label={w.more} onPress={onMenu} /> : <View style={{ width: 44 }} />}
+      {onTabs ? (
+        <IconButton label={`${w.openTabs}: ${tabs}`} onPress={onTabs}>
+          <View style={s.tabs}><T style={{ fontSize: 13, lineHeight: 20, ...STRONG }}>{String(tabs)}</T></View>
+        </IconButton>
+      ) : null}
     </Top>
   );
 }
@@ -58,6 +66,7 @@ function Turn({ w, turn, busy, now, onFiles }: { w: Words; turn: PhoneTurn; busy
     <>
       {turn.user ? <View style={s.mine}><T selectable style={{ lineHeight: 23 }}>{turn.user}</T></View> : null}
       <View style={{ gap: 12 }}>
+        {turn.by ? <T look="xs" muted style={{ marginBottom: -8, ...STRONG }}>{turn.by}</T> : null}
         <Steps w={w} turn={turn} busy={busy} now={now} />
         {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} text={b.text} /> : null))}
         {sum ? (
@@ -78,12 +87,60 @@ function Turn({ w, turn, busy, now, onFiles }: { w: Words; turn: PhoneTurn; busy
   );
 }
 
+/** Questions with ready answers and a place for one's own. */
+function QuestionCard({ w, agent, questions, busy, onAnswer }: { w: Words; agent: string; questions: PhoneAsk['questions']; busy: boolean; onAnswer: OnAnswer }) {
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [own, setOwn] = useState<Record<string, string>>({});
+  const answers = Object.fromEntries(questions.map((q) => [q.question, [...(picked[q.question] ?? []), own[q.question]?.trim() ?? ''].filter(Boolean).join(', ')]));
+  const pick = (q: PhoneAsk['questions'][number], option: string) => {
+    setPicked((all) => {
+      const before = all[q.question] ?? [];
+      const on = before.includes(option);
+      return { ...all, [q.question]: q.multi ? (on ? before.filter((o) => o !== option) : [...before, option]) : on ? [] : [option] };
+    });
+    if (!q.multi) setOwn((all) => ({ ...all, [q.question]: '' }));
+  };
+  return (
+    <View style={s.ask}>
+      <T bold>{w.asksYou(agentName(agent, w))}</T>
+      <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 340, flexGrow: 0 }} contentContainerStyle={{ gap: 14 }}>
+        {questions.map((q) => (
+          <View key={q.question} style={{ gap: 8 }}>
+            <T>{q.question}</T>
+            {q.options.map((option) => {
+              const on = !!picked[q.question]?.includes(option);
+              return (
+                <Pressable
+                  key={option} accessibilityRole={q.multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: on }} accessibilityLabel={option} disabled={busy} onPress={() => pick(q, option)}
+                  style={[s.option, on && { borderColor: C.text, backgroundColor: C.off }]}
+                >
+                  <T style={{ flex: 1, fontSize: 15 }}>{option}</T>
+                  {on ? <Icon d={ICON.check} size={18} width={2.2} /> : null}
+                </Pressable>
+              );
+            })}
+            <TextInput
+              value={own[q.question] ?? ''} editable={!busy} accessibilityLabel={`${w.ownAnswer}: ${q.question}`} placeholder={w.ownAnswer} placeholderTextColor={C.muted} style={s.own}
+              onChangeText={(text) => { setOwn((all) => ({ ...all, [q.question]: text })); if (!q.multi && text) setPicked((all) => ({ ...all, [q.question]: [] })); }}
+            />
+          </View>
+        ))}
+      </ScrollView>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Button kind="soft" label={w.reject} disabled={busy} onPress={() => onAnswer(false)} style={{ flex: 1 }} />
+        <Button kind="main" label={w.reply} disabled={busy || Object.values(answers).some((a) => !a)} onPress={() => onAnswer(true, answers)} style={{ flex: 1 }} />
+      </View>
+    </View>
+  );
+}
+
 /** What is approved must be what is shown: the whole request, or no "Allow". */
-export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: string; ask: Ask; busy: boolean; onAnswer: (allow: boolean) => void }) {
+export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: string; ask: Ask; busy: boolean; onAnswer: OnAnswer }) {
+  if (ask.questions?.length) return <QuestionCard w={w} agent={agent} questions={ask.questions} busy={busy} onAnswer={onAnswer} />;
   return (
     <View style={s.ask}>
       <View style={{ gap: 6 }}>
-        <T bold>{w.wants(agentName(agent, w))}</T>
+        <T bold>{ask.title || w.wants(agentName(agent, w))}</T>
         {ask.view.full ? (
           <ScrollView nestedScrollEnabled style={s.command} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}>
             <T selectable mono style={{ fontSize: 13, lineHeight: 19 }}>{ask.view.full}</T>
@@ -104,15 +161,18 @@ export interface ChatView {
   turns: PhoneTurn[]; busy: boolean; cut: boolean;
   /** Shown instead of an empty conversation. */
   message: string | null;
+  /** The same, for a conversation that has not begun. */
+  hello?: { title: string; text: string };
+  /** What went wrong with the last answer. */
+  error?: string | null;
   /** Written here, not yet in the transcript of the agent. */
   waiting: string[];
-  model: string; permission: string;
 }
 
 export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswer, onTerminal, composer, onBack, onMenu, onTabs, onFiles }: {
   w: Words; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
-  onAnswer: (allow: boolean) => void; onTerminal: () => void; composer: ReactNode;
-  onBack: () => void; onMenu: () => void; onTabs: () => void; onFiles: (files: PhoneTurn['files']) => void;
+  onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
+  onBack: () => void; onMenu?: () => void; onTabs?: () => void; onFiles: (files: PhoneTurn['files']) => void;
 }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
@@ -132,11 +192,17 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
           {turns.length < chat.turns.length
             ? <Button kind="line" label={w.earlier} onPress={() => { atEnd.current = false; setAll(true); }} />
             : chat.cut ? <T look="sm" muted style={{ textAlign: 'center' }}>{w.cut}</T> : null}
-          {chat.message && !chat.turns.length && !chat.waiting.length ? <View style={{ flex: 1, justifyContent: 'center' }}><Empty text={chat.message} /></View> : null}
+          {chat.hello ? (
+            <View style={{ flex: 1, justifyContent: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 40 }}>
+              <T accessibilityRole="header" look="big">{chat.hello.title}</T><T muted>{chat.hello.text}</T>
+            </View>
+          ) : null}
+          {chat.message && !chat.hello && !chat.turns.length && !chat.waiting.length ? <View style={{ flex: 1, justifyContent: 'center' }}><Empty text={chat.message} /></View> : null}
           {turns.map((turn, i) => (
             <Turn key={`${turn.started}:${chat.turns.length - turns.length + i}`} w={w} turn={turn} busy={chat.busy && i === turns.length - 1 && !chat.waiting.length} now={now} onFiles={onFiles} />
           ))}
           {chat.waiting.map((text, i) => <View key={`w${i}`} style={[s.mine, { opacity: 0.6 }]}><T style={{ lineHeight: 23 }}>{text}</T></View>)}
+          {chat.error ? <T selectable look="sm" color={C.minus}>{chat.error}</T> : null}
         </ScrollView>
         {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
         {!ask && terminalHint ? (
@@ -151,9 +217,11 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
   );
 }
 
-export function Composer({ w, draft, onDraft, files, onRemoveFile, onAdd, model, permission, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend }: {
-  w: Words; draft: string; onDraft: (text: string) => void; files: string[]; onRemoveFile: (index: number) => void; onAdd: () => void;
-  model: string; permission: string; onModel: () => void; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, model, permission, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend }: {
+  w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: string[]; onRemoveFile: (index: number) => void;
+  /** Missing where a conversation takes no files or has no model to choose. */
+  onAdd?: () => void; onModel?: () => void;
+  model: string; permission: string; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
   sending: boolean;
   /** The agent works: with nothing written the button stops it. */
   busy: boolean; onStop: () => void; onSend: () => void;
@@ -179,13 +247,13 @@ export function Composer({ w, draft, onDraft, files, onRemoveFile, onAdd, model,
             ) : null}
             <TextInput
               ref={input} autoFocus={writing} multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
-              onBlur={() => setWriting(false)} accessibilityLabel={w.message} placeholder={w.ask} placeholderTextColor={C.muted} style={s.input}
+              onBlur={() => setWriting(false)} accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.muted} style={s.input}
             />
             <View style={s.tools}>
-              <Round d={ICON.plus} label={w.addFile} onPress={onAdd} />
+              {onAdd ? <Round d={ICON.plus} label={w.addFile} onPress={onAdd} /> : null}
               <View style={{ flex: 1, flexDirection: 'row', gap: 7, overflow: 'hidden' }}>
-                <Pressable accessibilityRole="button" onPress={onModel} style={[s.chip, { flexShrink: 1 }]}><T look="sm" one>{model || w.modelUnknown}</T></Pressable>
-                {permission ? <Pressable accessibilityRole="button" onPress={onModel} style={s.chip}><T look="sm" one>{permission}</T></Pressable> : null}
+                {onModel ? <Pressable accessibilityRole="button" onPress={onModel} style={[s.chip, { flexShrink: 1 }]}><T look="sm" one>{model || w.modelUnknown}</T></Pressable> : null}
+                {permission && onModel ?<Pressable accessibilityRole="button" onPress={onModel} style={s.chip}><T look="sm" one>{permission}</T></Pressable> : null}
               </View>
               {mic}
               {busy && !full
@@ -195,8 +263,8 @@ export function Composer({ w, draft, onDraft, files, onRemoveFile, onAdd, model,
           </>
         ) : (
           <View style={s.tools}>
-            <Round d={ICON.plus} label={w.addFile} onPress={onAdd} />
-            <Pressable accessibilityRole="button" onPress={() => setWriting(true)} style={{ flex: 1, minHeight: 38, justifyContent: 'center', paddingHorizontal: 6 }}><T muted one>{w.ask}</T></Pressable>
+            {onAdd ? <Round d={ICON.plus} label={w.addFile} onPress={onAdd} /> : null}
+            <Pressable accessibilityRole="button" onPress={() => setWriting(true)} style={{ flex: 1, minHeight: 38, justifyContent: 'center', paddingHorizontal: onAdd ? 6 : 10 }}><T muted one>{hint}</T></Pressable>
             {mic}
             {busy ? <Round light d={ICON.stop} label={w.stopAgent} onPress={onStop} /> : <Round light d={ICON.wave} label={w.voiceCall} onPress={onCall} />}
           </View>
@@ -214,8 +282,8 @@ export function TerminalScreen({ w, title, note, tabs, text, error, loading, onK
   onKey: (key: string) => void;
   /** Resolves to false when it was not sent: the text stays. */
   onRun: (text: string) => Promise<boolean>;
-  onBack: () => void; onMenu: () => void; onTabs: () => void;
-  ask: Ask | null; agent: string; answering: boolean; onAnswer: (allow: boolean) => void;
+  onBack: () => void; onMenu?: () => void; onTabs?: () => void;
+  ask: Ask | null; agent: string; answering: boolean; onAnswer: OnAnswer;
 }) {
   const [line, setLine] = useState('');
   const [ctrl, setCtrl] = useState(false);
@@ -323,6 +391,8 @@ const s = StyleSheet.create({
   steps: { gap: 6, paddingLeft: 12, borderLeftWidth: 1, borderLeftColor: 'rgba(255,255,255,0.14)' },
   files: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
   ask: { marginHorizontal: 16, marginBottom: 4, borderRadius: 22, backgroundColor: C.button, borderWidth: 1, borderColor: C.edge, padding: 14, gap: 12 },
+  option: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1, borderColor: C.edge, paddingVertical: 10, paddingHorizontal: 14 },
+  own: { minHeight: 44, borderRadius: 14, backgroundColor: C.card, color: C.text, fontFamily: FONTS.sans, fontSize: 15, paddingHorizontal: 14, paddingVertical: 10 },
   command: { maxHeight: 190, backgroundColor: C.card, borderRadius: 10, flexGrow: 0 },
   composer: { paddingTop: 6, paddingHorizontal: 16, paddingBottom: 12 },
   pill: { borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, borderRadius: 27, padding: 7 },

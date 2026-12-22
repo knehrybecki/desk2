@@ -1280,7 +1280,8 @@ export const screensEn: Record<string, string> = {
   "Myślę…": "Thinking…",
   "Łączę…": "Connecting…",
   // Asked from a phone
-  "To pytanie jest już nieaktualne.": "This question is no longer open.",
+  "Ta prośba jest za długa na telefon. Odpowiedz na komputerze.": "This request is too long for the phone. Answer on the computer.",
+  "To pytanie jest już nieaktualne.":"This question is no longer open.",
   "Ta rozmowa działa w terminalu. Model zmienisz w nim.": "This conversation runs in a terminal. Change the model there.",
   "Okno Deska nie pokazało jeszcze tej sesji.": "The Desk window has not shown this session yet.",
   "Tego projektu nie ma w Desku.": "Desk does not know this project.",

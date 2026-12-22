@@ -71,7 +71,8 @@ vi.mock('./desk/FileScreens', () => names('FilesScreen'));
 vi.mock('./desk/ListScreens', () => names('HomeScreen', 'BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/MoreScreens', () => names('NotificationsScreen', 'SettingsScreen'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'ChangesScreen', 'TerminalScreen', 'Composer'));
-vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'UnlockSheet'));
+vi.mock('./desk/Sheets', () => names('BotSheet', 'ClipboardSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PickModelSheet', 'TextSheet', 'UnlockSheet'));
+vi.mock('./desk/BotForm', () => ({ ...names('BotFormScreen'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
 const slug = 'real-session';
@@ -102,7 +103,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
     ...change,
   };
   const requests: any[] = [];
-  const chat = { rev: '1', state: 'idle', agent: 'claude', title: null, found: true, cut: false, model: 'claude-opus-5-6', effort: null, permission: 'ask', turns: [] };
+  const chat = chatOf();
   const act = (a: any) => {
     if (world.on[a.kind]) return world.on[a.kind](a);
     const data: Record<string, unknown> = {
@@ -147,6 +148,8 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
   await settle();
   return { view, settle, get, requests, actions, pass, world, all, composer: () => get('ChatScreen').composer.props };
 }
+const chatOf = () => ({ rev: '1', state: 'idle', agent: 'claude', title: null, found: true, cut: false, model: 'claude-opus-5-6', effort: null, permission: 'ask', turns: [] });
+const rows = (get: (name: string) => any) => get('HomeScreen').places.flatMap((p: any) => p.branches.flatMap((b: any) => b.rows));
 const answers = (requests: any[]) => requests.filter((r) => r.type === 'answerPermission');
 
 beforeEach(() => {
@@ -198,10 +201,11 @@ describe('what waits for the user', () => {
 
   it('M08 the list works without the right to approve and shows the question once it is given', async () => {
     const { get, world, pass } = await shell({ asks: 'forbidden' });
-    expect(get('HomeScreen').groups.ready).toHaveLength(1);
+    expect(rows(get)).toMatchObject([{ group: 'ready' }]);
     world.asks = [ask()];
     await pass(5000);
-    expect(get('HomeScreen').groups.waiting).toMatchObject([{ session: { slug } }]);
+    expect(rows(get)).toMatchObject([{ group: 'waiting', session: { slug } }]);
+    expect(get('HomeScreen').places[0].waiting).toBe(1);
     expect(get('Tabs').waiting).toBe(1);
     world.asks = 'forbidden';
     await pass(5000);
@@ -377,11 +381,127 @@ describe('conversation', () => {
     const { get, world, pass, settle } = await shell({ sessions: [session(slug, { state: 'working' })] });
     world.sessions = [session(slug)];
     await pass(4000);
-    expect(get('HomeScreen').groups.ready[0].fresh).toBe(true);
+    expect(rows(get)[0].fresh).toBe(true);
     get('HomeScreen').onOpen(slug);
     await settle();
     env.back!();
-    expect(get('HomeScreen').groups.ready[0].fresh).toBe(false);
+    expect(rows(get)[0].fresh).toBe(false);
+  });
+
+  it('answers what a chat of the window asks, in the chat, and never a request that was cut', async () => {
+    let pending: any = { id: 'p1', title: 'Claude wants to run', text: 'rm x', cut: false, questions: [] };
+    let n = 0;
+    const { get, actions, requests, settle, pass } = await shell({ on: { chat: () => ({ type: 'done', data: { ...chatOf(), rev: String(++n), state: 'waiting', window: true, pending } }) } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    expect(get('ChatScreen')).toMatchObject({ ask: { id: 'p1', view: { full: 'rm x' }, block: null }, terminalHint: false });
+    get('ChatScreen').onAnswer(true);
+    get('ChatScreen').onAnswer(true);
+    await settle();
+    expect(actions('answer')).toEqual([{ kind: 'answer', slug, request: 'p1', allow: true }]);
+    expect(answers(requests)).toEqual([]);
+    pending = { ...pending, id: 'p2', cut: true };
+    await pass(4000);
+    expect(get('ChatScreen').ask.block).toBe('truncated');
+    get('ChatScreen').onAnswer(true);
+    await settle();
+    expect(actions('answer')).toHaveLength(1);
+    get('ChatScreen').onAnswer(false);
+    await settle();
+    expect(actions('answer')[1]).toMatchObject({ request: 'p2', allow: false });
+  });
+
+  it('shows a message once when the window has it, also in the queue', async () => {
+    let queued: string[] = [];
+    let n = 0;
+    const { get, composer, settle, pass } = await shell({ on: {
+      say: (a) => { queued = [a.text]; return { type: 'done', data: {} }; },
+      chat: () => ({ type: 'done', data: { ...chatOf(), rev: String(++n), state: 'working', window: true, queued } }),
+    } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    composer().onDraft('later');
+    composer().onSend();
+    await settle();
+    await pass(4000);
+    expect(get('ChatScreen').chat.waiting).toEqual(['later']);
+  });
+});
+
+describe('conversations without a project, bots and Dot', () => {
+  const form = { name: 'Fixer', prompt: 'Fix', avatar: 'bot-blob-blue', agent: 'claude', model: '', effort: '', accountId: '', permission: 'yolo', projectPath: '', when: { kind: 'manual' }, replies: 'phone', emailTo: '', fallback: '' };
+  const bot = { id: 'b1', name: 'Fixer', avatar: 'bot-blob-blue', agent: 'claude', last: null, schedule: 'Every day at 7:00', paused: false, state: 'idle', routines: ['Every day at 7:00'], form };
+  const bots = { bots: () => ({ type: 'done', data: { bots: [bot], dot: { id: 'd1', name: 'Dot', connected: true } } }) };
+
+  it('starts a conversation with the chosen agent and goes on in it', async () => {
+    const { get, composer, actions, settle } = await shell({ on: {
+      talks: () => ({ type: 'done', data: { talks: [{ id: 'talk:1', title: 'Dinner', agent: 'codex', at: 1, state: 'idle', said: 'Soup', project: '', canDelete: true }] } }),
+      newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }),
+    } });
+    get('HomeScreen').onPart('talks');
+    await settle();
+    expect(get('HomeScreen').talks).toMatchObject([{ title: 'Dinner', line: 'Codex, Soup' }]);
+    get('HomeScreen').onNewTalk();
+    await settle();
+    expect(actions('chat')).toEqual([]);
+    expect(get('ChatScreen').chat.hello).toBeTruthy();
+    composer().onModel();
+    get('PickModelSheet').onPick({ agent: 'codex', model: 'gpt', effort: '', name: 'Codex, GPT' });
+    await settle();
+    expect(composer().model).toBe('Codex, GPT');
+    composer().onDraft('Hi');
+    composer().onSend();
+    await settle();
+    expect(actions('newTalk')).toEqual([{ kind: 'newTalk', text: 'Hi', files: [], agent: 'codex', model: 'gpt' }]);
+    expect(actions('chat')[0].slug).toBe('talk:2');
+    composer().onDraft('More');
+    composer().onSend();
+    await settle();
+    expect(actions('say')).toEqual([{ kind: 'say', slug: 'talk:2', text: 'More', files: [] }]);
+  });
+
+  it('writes to a bot, the team and Dot', async () => {
+    const { get, composer, actions, settle } = await shell({ on: bots });
+    get('Tabs').onOpen('bots');
+    await settle();
+    for (const go of [() => get('BotsScreen').onOpen(bot), () => get('BotsScreen').onTeam(), () => get('BotsScreen').onDot()]) {
+      go();
+      await settle();
+      composer().onDraft('Hello');
+      composer().onSend();
+      await settle();
+      get('ChatScreen').onBack();
+      await settle();
+    }
+    expect(actions('say').map((a) => a.slug)).toEqual(['bot:b1', 'team:', 'dot:d1']);
+  });
+
+  it('creates a bot, opens its chat, and deletes it only after a yes', async () => {
+    const { get, actions, settle } = await shell({ on: { ...bots, saveBot: () => ({ type: 'done', data: { id: 'b1', form } }) } });
+    get('Tabs').onOpen('bots');
+    await settle();
+    get('BotsScreen').onNew();
+    await settle();
+    expect(get('BotFormScreen').id).toBeUndefined();
+    get('BotFormScreen').onSaved('b1', form);
+    await settle();
+    expect(get('ChatScreen').chat).toMatchObject({ title: 'Fixer', note: 'Every day at 7:00' });
+    get('ChatScreen').onMenu();
+    get('ListSheet').items.at(-1).run();
+    await settle();
+    expect(actions('deleteBot')).toEqual([]);
+    env.alerts[0][2][1].onPress();
+    await settle();
+    expect(actions('deleteBot')).toEqual([{ kind: 'deleteBot', id: 'b1' }]);
+    expect(get('BotsScreen')).toBeTruthy();
+  });
+
+  it('only runs the bots of an older Desk', async () => {
+    const { get, settle } = await shell({ on: { bots: () => ({ type: 'done', data: { bots: [{ id: 'b1', name: 'Fixer', avatar: '', agent: 'claude', last: null }] } }) } });
+    get('Tabs').onOpen('bots');
+    await settle();
+    get('BotsScreen').onOpen(get('BotsScreen').data.bots[0]);
+    expect(get('BotSheet').bot.id).toBe('b1');
   });
 });
 

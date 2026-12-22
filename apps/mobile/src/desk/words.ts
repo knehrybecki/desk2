@@ -22,7 +22,6 @@ const pl = {
   tabSessions: 'Sesje', tabBots: 'Boty', tabComputer: 'Komputer', tabUsage: 'Zużycie', tabMore: 'Więcej', mainScreens: 'Główne ekrany',
   search: 'Szukaj', searchField: 'Szukaj sesji', newSession: 'Nowa sesja',
   connected: (name: string) => `${name}, połączony`, offline: (name: string) => `${name}, brak połączenia`, reaching: 'Łączenie z komputerem…',
-  waiting: 'Czekają na Ciebie', working: 'Pracują', ready: 'Gotowe',
   noSessions: 'Nie ma otwartych sesji. Zacznij nową przyciskiem z plusem.', nothingFound: 'Nic nie pasuje.',
   isWorking: 'Pracuje', isWaiting: 'Czeka na Ciebie', isReady: 'Gotowe', isClosed: 'Zakończona',
   now: 'teraz', minutes: (n: number) => `${n} min`, hours: (n: number) => `${n} h`, yesterday: 'wczoraj',
@@ -55,7 +54,7 @@ const pl = {
   command: 'Wpisz polecenie', commandLabel: 'Polecenie', run: 'Uruchom', terminal: 'Terminal', noOutput: 'Terminal jest pusty.',
   keys: { Escape: 'Escape', Tab: 'Tab', Ctrl: 'Control', Up: 'Strzałka w górę', Down: 'Strzałka w dół', Left: 'Strzałka w lewo', Right: 'Strzałka w prawo' } as Record<string, string>,
 
-  noBots: 'Nie masz jeszcze botów. Dodasz je w Desku na komputerze.', botRunning: 'Pracuje', botFailed: 'Nie udało się', botSkipped: 'Pominięte uruchomienie', botNever: 'Jeszcze nie działał',
+  noBots: 'Nie masz jeszcze botów. Dodaj pierwszego przyciskiem z plusem.', botRunning: 'Pracuje', botFailed: 'Nie udało się', botSkipped: 'Pominięte uruchomienie', botNever: 'Jeszcze nie działał',
   runNow: 'Uruchom teraz', botStarted: 'Bot zaczyna pracę',
 
   hours5: '5 godzin', week: 'Tydzień', left: (n: number) => `zostało ${n}%`, resets: (when: string) => `odnowi się ${when}`, noUsage: 'Nie ma jeszcze danych o zużyciu. Pojawią się, gdy agent popracuje.',
@@ -98,6 +97,26 @@ const pl = {
   notPaired: 'Ten telefon nie jest już połączony z komputerem. Połącz go ponownie w „Więcej”.', stale: 'Treść prośby się zmieniła. Przeczytaj ją jeszcze raz.',
   noDictation: 'Dyktowanie nie działa. Sprawdź zgodę na mikrofon w ustawieniach telefonu.',
   oldDesk: 'Ta funkcja wymaga nowszego Deska na komputerze.', failed: (e: string) => `Nie udało się: ${e}`, noConnection: 'Brak połączenia z komputerem.',
+
+  kinds: 'Rodzaj rozmów', projects: 'Projekty', talks: 'Rozmowy', newIn: (name: string) => `Nowa sesja w ${name}`, waits: (n: number) => (n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? `${n} czekają` : `${n} czeka`),
+  newTalk: 'Nowa rozmowa', noTalks: 'Nie ma jeszcze rozmów. Zacznij nową przyciskiem z plusem.', noProject: 'Bez projektu', talkTitle: 'O czym piszemy?', talkText: 'Zwykła rozmowa, bez projektu i bez zmian w plikach.', writeMessage: 'Napisz wiadomość',
+  backToList: 'Wróć do listy', withWhom: 'Z kim piszesz', defaultAgent: 'Domyślny agent', rename: 'Zmień nazwę', talkName: 'Nazwa rozmowy', toProject: 'Przenieś do projektu', deleteTalk: 'Usuń rozmowę', deleteTalkAsk: 'Usunąć tę rozmowę?', deleteTalkText: 'Zniknie też z Deska na komputerze.', moved: 'Rozmowa przeniesiona', save: 'Zapisz', saving: 'Zapisuję…',
+  onlyRecord: 'Tę rozmowę trzyma sam agent. Napisz w niej, a potem usuniesz ją tutaj.',
+
+  yourBots: 'Twoje boty', team: 'Kanał zespołu', teamNote: (n: number) => (n === 1 ? 'Wspólna rozmowa z 1 botem' : `Wspólna rozmowa z ${n} botami`), teamHint: (name: string) => `Napisz do botów, np. @${name}`, teamEmpty: 'Napisz do wszystkich botów naraz. Żeby zapytać jednego, zacznij od @ i jego nazwy.',
+  dotNote: 'Ta sama rozmowa co w ChatGPT', dotOff: 'Połącz konto ChatGPT w Desku na komputerze', dotHint: 'Napisz do Dota', dotEmpty: 'Napisz do Dota. Zobaczysz tu tę samą rozmowę co w ChatGPT.', refresh: 'Odśwież rozmowę', dotAccount: 'Konto ChatGPT', dotOn: 'Połączone na komputerze',
+  botHint: 'Napisz do bota', botEmpty: 'Napisz do bota. Zna swoje zadanie i pamięta, o czym rozmawialiście.', paused: 'Wstrzymany', routines: 'Rutyny', noRoutines: 'Bot nie ma jeszcze rutyn.', routinesNote: 'Nową rutynę dodasz, pisząc do bota, na przykład: codziennie o 9 sprawdź testy.',
+  memory: 'Pamięć bota', memoryHint: 'Co bot ma zawsze pamiętać', editBot: 'Edytuj', pauseBot: 'Wstrzymaj', resumeBot: 'Wznów', botPaused: 'Bot wstrzymany', botResumed: 'Bot znowu działa', deleteBot: 'Usuń bota', deleteBotAsk: (name: string) => `Usunąć bota ${name}?`, deleteBotText: 'Zniknie razem ze swoimi rutynami.',
+
+  newBot: 'Nowy bot', editTitle: 'Edytuj bota', templates: 'Szablony botów', otherLook: 'Zmień wygląd bota', botName: 'Nazwa bota', botJob: 'Kim jest i co robi', botJobHint: 'Kim jest, co robi i jak ma odpowiadać', createBot: 'Utwórz bota', saved: 'Zapisano',
+  modelRow: 'Model', permissionRow: 'Uprawnienia', folderRow: 'Folder', whenRow: 'Kiedy działa', repliesRow: 'Gdzie odpowiada', effortRow: 'Wysiłek', accountRow: 'Konto', fallbackRow: 'Zapas przy limicie',
+  botPermissions: { read: ['Tylko odczyt', 'Czyta, niczego nie zmienia'], ask: ['Pyta o zgodę', 'Przed zmianą czeka na Ciebie'], yolo: ['Pełny dostęp', 'Pracuje sam, bez pytań'] } as Record<'read' | 'ask' | 'yolo', [string, string]>,
+  ownFolder: 'Prywatny folder bota', byItself: 'Dobiera automatycznie', autoEffort: 'Automatyczny', defaultAccount: 'Domyślne konto', autoFallback: 'Wybiera automatycznie', noFallback: 'Bez zapasu',
+  repliesTo: { phone: 'W Desku i na telefonie', desk: 'Tylko w Desku', email: 'E-mailem' } as Record<'phone' | 'desk' | 'email', string>, email: 'Adres e-mail',
+  triggers: { manual: 'Tylko gdy go uruchomię', gitPush: 'Po każdym git push', gitPr: 'Po nowym pull requeście', fileChange: 'Po zmianie plików', webhook: 'Przez webhook' } as Record<'manual' | 'gitPush' | 'gitPr' | 'fileChange' | 'webhook', string>,
+  hourly: 'Co godzinę', dailyAt: (t: string) => `Codziennie o ${t}`, weekdaysAt: (t: string) => `W dni robocze o ${t}`, ownTime: 'Własny termin', time: 'Godzina, np. 7:30', wrongTime: 'Wpisz godzinę, na przykład 7:30, i wybierz dzień.',
+  days: ['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.'], done: 'Gotowe', pickEffort: 'Wysiłek modelu',
+  asksYou: (agent: string) => `${agent} pyta`, reply: 'Odpowiedz', ownAnswer: 'Własna odpowiedź', askCut: 'Prośba jest za długa na telefon. Zatwierdź ją na komputerze.',
 };
 
 function plural(n: number): string {
@@ -130,7 +149,6 @@ const en: Words = {
   tabSessions: 'Sessions', tabBots: 'Bots', tabComputer: 'Computer', tabUsage: 'Usage', tabMore: 'More', mainScreens: 'Main screens',
   search: 'Search', searchField: 'Search sessions', newSession: 'New session',
   connected: (name) => `${name}, connected`, offline: (name) => `${name}, not connected`, reaching: 'Connecting to the computer…',
-  waiting: 'Waiting for you', working: 'Working', ready: 'Done',
   noSessions: 'No open sessions. Start one with the plus button.', nothingFound: 'Nothing matches.',
   isWorking: 'Working', isWaiting: 'Waiting for you', isReady: 'Done', isClosed: 'Ended',
   now: 'now', minutes: (n) => `${n} min`, hours: (n) => `${n} h`, yesterday: 'yesterday',
@@ -163,7 +181,7 @@ const en: Words = {
   command: 'Type a command', commandLabel: 'Command', run: 'Run', terminal: 'Terminal', noOutput: 'The terminal is empty.',
   keys: { Escape: 'Escape', Tab: 'Tab', Ctrl: 'Control', Up: 'Up arrow', Down: 'Down arrow', Left: 'Left arrow', Right: 'Right arrow' },
 
-  noBots: 'You have no bots yet. Add them in Desk on the computer.', botRunning: 'Working', botFailed: 'Failed', botSkipped: 'Run skipped', botNever: 'Has not run yet',
+  noBots: 'You have no bots yet. Add the first one with the plus button.', botRunning: 'Working', botFailed: 'Failed', botSkipped: 'Run skipped', botNever: 'Has not run yet',
   runNow: 'Run now', botStarted: 'The bot is starting',
 
   hours5: '5 hours', week: 'Week', left: (n) => `${n}% left`, resets: (when) => `resets ${when}`, noUsage: 'No usage data yet. It appears once an agent has worked.',
@@ -206,6 +224,26 @@ const en: Words = {
   notPaired: 'This phone is no longer connected to the computer. Connect it again in “More”.', stale: 'The request has changed. Read it once more.',
   noDictation: 'Dictation does not work. Check the microphone permission in the phone settings.',
   oldDesk: 'This needs a newer Desk on the computer.', failed: (e) => `Failed: ${e}`, noConnection: 'No connection to the computer.',
+
+  kinds: 'Kind of conversations', projects: 'Projects', talks: 'Chats', newIn: (name) => `New session in ${name}`, waits: (n) => `${n} waiting`,
+  newTalk: 'New chat', noTalks: 'No chats yet. Start one with the plus button.', noProject: 'No project', talkTitle: 'What shall we write about?', talkText: 'A plain chat, without a project and without file changes.', writeMessage: 'Write a message',
+  backToList: 'Back to the list', withWhom: 'Who you write with', defaultAgent: 'Default agent', rename: 'Rename', talkName: 'Name of the chat', toProject: 'Move to a project', deleteTalk: 'Delete the chat', deleteTalkAsk: 'Delete this chat?', deleteTalkText: 'It also disappears from Desk on the computer.', moved: 'Chat moved', save: 'Save', saving: 'Saving…',
+  onlyRecord: 'Only the agent keeps this chat. Write in it, then you can delete it here.',
+
+  yourBots: 'Your bots', team: 'Team channel', teamNote: (n) => (n === 1 ? 'A shared chat with 1 bot' : `A shared chat with ${n} bots`), teamHint: (name) => `Write to the bots, e.g. @${name}`, teamEmpty: 'Write to all bots at once. To ask one, start with @ and its name.',
+  dotNote: 'The same chat as in ChatGPT', dotOff: 'Connect the ChatGPT account in Desk on the computer', dotHint: 'Write to Dot', dotEmpty: 'Write to Dot. This is the same chat as in ChatGPT.', refresh: 'Refresh the chat', dotAccount: 'ChatGPT account', dotOn: 'Connected on the computer',
+  botHint: 'Write to the bot', botEmpty: 'Write to the bot. It knows its job and remembers what you talked about.', paused: 'Paused', routines: 'Routines', noRoutines: 'The bot has no routines yet.', routinesNote: 'Add a routine by writing to the bot, for example: check the tests every day at 9.',
+  memory: 'Memory of the bot', memoryHint: 'What the bot should always remember', editBot: 'Edit', pauseBot: 'Pause', resumeBot: 'Resume', botPaused: 'Bot paused', botResumed: 'The bot works again', deleteBot: 'Delete the bot', deleteBotAsk: (name) => `Delete the bot ${name}?`, deleteBotText: 'It disappears together with its routines.',
+
+  newBot: 'New bot', editTitle: 'Edit the bot', templates: 'Bot templates', otherLook: 'Change how the bot looks', botName: 'Name of the bot', botJob: 'Who it is and what it does', botJobHint: 'Who it is, what it does and how it should answer', createBot: 'Create the bot', saved: 'Saved',
+  modelRow: 'Model', permissionRow: 'Permissions', folderRow: 'Folder', whenRow: 'When it works', repliesRow: 'Where it answers', effortRow: 'Effort', accountRow: 'Account', fallbackRow: 'Backup at a limit',
+  botPermissions: { read: ['Read only', 'Reads and changes nothing'], ask: ['Asks for approval', 'Waits for you before a change'], yolo: ['Full access', 'Works on its own, without questions'] },
+  ownFolder: 'Private folder of the bot', byItself: 'Chosen automatically', autoEffort: 'Automatic', defaultAccount: 'Default account', autoFallback: 'Chosen automatically', noFallback: 'No backup',
+  repliesTo: { phone: 'In Desk and on the phone', desk: 'Only in Desk', email: 'By e-mail' }, email: 'E-mail address',
+  triggers: { manual: 'Only when I run it', gitPush: 'After every git push', gitPr: 'After a new pull request', fileChange: 'After files change', webhook: 'By webhook' },
+  hourly: 'Every hour', dailyAt: (t) => `Every day at ${t}`, weekdaysAt: (t) => `On weekdays at ${t}`, ownTime: 'Own time', time: 'Time, e.g. 7:30', wrongTime: 'Type a time, for example 7:30, and choose a day.',
+  days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], done: 'Done', pickEffort: 'Effort of the model',
+  asksYou: (agent) => `${agent} asks`, reply: 'Answer', ownAnswer: 'Your own answer', askCut: 'The request is too long for the phone. Approve it on the computer.',
 };
 
 export const words = (locale: string): Words => (locale === 'en' ? en : pl);

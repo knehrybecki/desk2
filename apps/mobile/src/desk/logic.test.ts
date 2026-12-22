@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blocks, spans } from './blocks';
 import {
-  NO_LAYERS, ago, allFiles, branchName, changes, combo, finished, frameReady, lasted, look, modelName, nextFrame, pointerStep, sessionRows, squeeze, toBase64, twoFingers, typed, type Layers,
+  NO_LAYERS, ago, allFiles, branchName, changes, combo, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, toBase64, twoFingers, typed,
+  whenText, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
 import { words } from './words';
@@ -10,15 +11,36 @@ const w = words('pl');
 const session = (slug: string, state: any, lastActiveTs = 0, more = {}) => ({ slug, state, lastActiveTs, agent: 'claude', path: '/p/' + slug, instance: 0, title: slug, said: '', ...more });
 
 describe('lists', () => {
-  it('puts what waits first, newest on top, and searches in titles and texts', () => {
-    const all = [session('a', 'idle', 1), session('b', 'working', 2), session('c', 'idle', 3), session('d', 'waiting', 4, { said: 'Szukam błędu' })];
+  it('says which agent does what, and searches in titles, texts and projects', () => {
+    const all = [session('a', 'idle'), session('b', 'working', 0, { agent: 'codex' }), session('c', 'idle'), session('d', 'waiting', 0, { said: 'Szukam błędu' })];
     const ask = [{ id: '1', slug: 'a', tool: 'Bash', input: 'command: ls', message: null, ts: 0 }] as any;
     const rows = sessionRows(all, ask, new Set(['c']), w);
-    expect([rows.waiting, rows.working, rows.ready].map((g) => g.map((r) => r.session.slug))).toEqual([['d', 'a'], ['b'], ['c']]);
-    expect(rows.waiting[1].line).toBe('Bash · command: ls');
-    expect(rows.ready[0].fresh).toBe(true);
-    expect(sessionRows(all, [], new Set(), w, 'BŁĘDU').waiting).toHaveLength(1);
-    expect(sessionRows(all, [], new Set(), w, 'zzz').ready).toEqual([]);
+    expect(rows.map((r) => [r.group, r.line, r.fresh])).toEqual([
+      ['waiting', 'Claude, Bash · command: ls', false], ['working', 'Codex, Pracuje', false], ['ready', 'Claude, Gotowe', true], ['waiting', 'Claude, Szukam błędu', false],
+    ]);
+    expect(sessionRows(all, [], new Set(), w, 'BŁĘDU')).toHaveLength(1);
+    expect(sessionRows(all, [], new Set(), w, 'zzz')).toEqual([]);
+  });
+  it('puts sessions under their project and branch, and folders of an older Desk by themselves', () => {
+    const project = { path: '/sklep', name: 'sklep', color: '#fff', group: null };
+    const all = [
+      session('a', 'idle', 0, { project, branch: 'main' }), session('b', 'waiting', 0, { project, branch: 'nowe', path: '/sklep-wt' }),
+      session('c', 'idle', 0, { project, branch: 'main' }), session('d', 'idle', 0, { path: '/x/stary' }),
+    ];
+    expect(places(sessionRows(all, [], new Set(), w)).map((p) => [p.name, p.waiting, p.branches.map((b) => [b.name, b.rows.map((r) => r.session.slug)])])).toEqual([
+      ['sklep', 1, [['main', ['a', 'c']], ['nowe', ['b']]]], ['stary', 0, [['', ['d']]]],
+    ]);
+  });
+  it('knows a session from a chat, a bot, the team and Dot', () => {
+    expect(['desk-claude-1', 'talk:session:1', 'bot:b', 'team:', 'dot:d'].map(kindOf)).toEqual(['session', 'talk', 'bot', 'team', 'dot']);
+  });
+  it('reads and writes the hour and days of a bot', () => {
+    const say = (cron: string) => whenText({ kind: 'schedule', cron }, w);
+    expect(['0 7 * * *', '5 18 * * 1-5', '0 * * * *', '30 8 * * 1,3,0', '*/5 * * * *'].map(say))
+      .toEqual(['Codziennie o 7:00', 'W dni robocze o 18:05', 'Co godzinę', 'pon., śr., niedz., 8:30', '*/5 * * * *']);
+    expect([writeCron('7:30', [1, 2, 3, 4, 5, 6, 7]), writeCron('18.05', [5, 4, 3, 2, 1]), writeCron('8:00', [1, 7]), writeCron('25:00', [1]), writeCron('7:00', [])])
+      .toEqual(['30 7 * * *', '5 18 * * 1-5', '0 8 * * 0,1', null, null]);
+    expect(readCron('0 8 * * 0,1')).toEqual({ time: '8:00', days: [1, 7] });
   });
   it('notices what finished between two readings', () => {
     expect(finished([session('a', 'working'), session('b', 'working'), session('c', 'idle')], [session('a', 'idle'), session('b', 'waiting'), session('c', 'idle')])).toEqual(['a']);

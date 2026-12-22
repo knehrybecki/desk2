@@ -19,7 +19,7 @@ import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotThreadModel } from "@/routes/automationsModel";
 import type { SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
-import { chatState, dotChat, lastSaid, teamChat, threadAgent, threadChat } from "./phoneChat";
+import { chatState, dotChat, lastSaid, phoneAsk, teamChat, threadAgent, threadChat } from "./phoneChat";
 
 /** What Desk's window knows now. Read again for each request. */
 export interface PhoneDesk {
@@ -192,10 +192,15 @@ export class PhoneBridge {
 
   private async decide({ slug, request, allow, answers }: Extract<PhoneAction, { kind: "answer" }>) {
     const { store, desk } = this.p;
+    const { tr } = desk();
     const id = await this.thread(slug);
-    const given = answers && Object.keys(answers).length > 0;
-    const done = !!id && (given && allow ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow));
-    if (!done) throw new Error(desk().tr("To pytanie jest już nieaktualne."));
+    const ask = phoneAsk((id && store.get(id)?.chat.pending) || null, tr);
+    if (!id || ask?.id !== request) throw new Error(tr("To pytanie jest już nieaktualne."));
+    // Checked here too: the phone could not show all that a yes would allow.
+    if (allow && ask.cut) throw new Error(tr("Ta prośba jest za długa na telefon. Odpowiedz na komputerze."));
+    const done = allow && ask.questions.length && answers
+      ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow);
+    if (!done) throw new Error(tr("To pytanie jest już nieaktualne."));
     return {};
   }
 

@@ -91,10 +91,29 @@ function newest(turns: PhoneTurn[]): { turns: PhoneTurn[]; cut: boolean } {
   return { turns: turns.slice(from), cut: from > 0 };
 }
 
+/** The short text of a request and every field that it leaves out: a yes covers the whole input. */
+function wholeRequest(text: string, input: string): string {
+  let fields: unknown;
+  try {
+    fields = JSON.parse(input);
+  } catch {
+    fields = null;
+  }
+  if (!fields || typeof fields !== "object") return text.includes(input) ? text : [text, input].filter(Boolean).join("\n");
+  if (text.includes(input)) return text;
+  const rest = Object.entries(fields).flatMap(([name, value]) => {
+    const shown = typeof value === "string" ? value : JSON.stringify(value);
+    return shown === text ? [] : [`${name}: ${shown}`];
+  });
+  return [text, ...rest].filter(Boolean).join("\n");
+}
+
 export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | null {
   if (!pending) return null;
   const questions = isQuestionTool(pending.tool) ? parseQuestions(pending.summary) : [];
-  const { title, text } = questions.length ? { title: questions[0].question, text: "" } : approvalText(pending.tool, pending.summary, tr);
+  const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr);
+  const title = short ? short.title : questions[0].question;
+  const text = short ? wholeRequest(short.text, pending.summary) : "";
   return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut: text.length > MAX_ASK, questions };
 }
 

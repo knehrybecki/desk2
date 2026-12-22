@@ -1,20 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import type { PhoneAction, PhoneBot, PhoneChoices } from '@desk2/protocol';
+import type { PhoneAction, PhoneBot, PhoneChoices, PhoneModels } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { branchName } from './logic';
 import { BotFace, botLine } from './ListScreens';
-import { Button, C, Card, Empty, Icon, ICON, Row, Sheet, T } from './ui';
+import { Button, C, Card, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
 
 export interface Item { name: string; note?: string; on?: boolean; run?: () => void }
 
-export function ListSheet({ w, title, items, onClose }: { w: Words; title: string; items: Item[]; onClose: () => void }) {
+export function ListSheet({ w, title, items, note, search, onClose }: {
+  w: Words; title: string; items: Item[]; note?: string;
+  /** Lets a long list be searched. */
+  search?: boolean; onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const wanted = query.trim().toLocaleLowerCase();
+  const shown = wanted ? items.filter((i) => `${i.name} ${i.note ?? ''}`.toLocaleLowerCase().includes(wanted)) : items;
   return (
     <Sheet title={title} closeLabel={w.close} onClose={onClose}>
-      {items.map((item, i) => (
+      {search && items.length > 10 ? (
+        <TextInput value={query} onChangeText={setQuery} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16, marginBottom: 8 }]} />
+      ) : null}
+      {note ? <T look="sm" muted style={{ paddingHorizontal: 20, paddingBottom: 8 }}>{note}</T> : null}
+      {shown.length ? null : wanted ? <Empty text={w.nothingFound} /> : null}
+      {shown.map((item, i) => (
         <Row
           key={`${item.name}${i}`} min={54} title={item.name} note={item.note} onPress={item.run}
           right={item.on ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
@@ -44,17 +56,107 @@ export function ModelSheet({ w, agent, model, permission, onModel, onClose }: {
   );
 }
 
+/** Agents, then the models of one, then how hard the current model thinks. */
+export function PickModelSheet({ w, load, explain, onPick, onClose }: {
+  w: Words; load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
+  onPick: (choice: { agent: string; model: string; effort: string; name: string }) => void; onClose: () => void;
+}) {
+  const [data, setData] = useState<PhoneModels | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<string | null>(null);
+  const start = useRef(load);
+  useEffect(() => {
+    let alive = true;
+    start.current().then((d) => { if (alive) setData(d); }).catch((e) => { if (alive) setError(explain(e)); });
+    return () => { alive = false; };
+  }, [explain]);
+  if (!data) return <Sheet title={w.withWhom} closeLabel={w.close} onClose={onClose}><Empty text={error || w.loading} /></Sheet>;
+  const agent = data.agents.find((a) => a.id === open);
+  if (agent) {
+    return (
+      <ListSheet
+        key={agent.id} w={w} title={agent.name} search onClose={() => setOpen(null)}
+        items={agent.models.map((m) => ({
+          name: m.name, on: agent.id === data.agent && m.id === data.model,
+          run: () => onPick({ agent: agent.id, model: m.id, effort: m.efforts.includes(data.effort) ? data.effort : '', name: `${agent.name}, ${m.name}` }),
+        }))}
+      />
+    );
+  }
+  const model = data.agents.find((a) => a.id === data.agent)?.models.find((m) => m.id === data.model);
+  const mark = <Icon d={ICON.check} size={20} width={2.2} />;
+  return (
+    <Sheet title={w.withWhom} closeLabel={w.close} onClose={onClose}>
+      {data.agents.map((a) => (
+        <Row
+          key={a.id} min={54} left={<Mark agent={a.id} />} title={a.name} note={a.id === data.agent ? model?.name ?? (a.id === 'auto' ? w.byItself : undefined) : a.id === 'auto' ? w.byItself : undefined}
+          onPress={() => (a.models.length > 1 ? setOpen(a.id) : onPick({ agent: a.id, model: a.models[0]?.id ?? '', effort: '', name: a.name }))} right={a.id === data.agent ? mark : null}
+        />
+      ))}
+      {model?.efforts.length ? (
+        <>
+          <Section name={w.pickEffort} />
+          {['', ...model.efforts].map((e) => (
+            <Row
+              key={e} min={54} title={e ? w.effort[e] ?? e : w.autoEffort} right={e === data.effort ? mark : null}
+              onPress={() => onPick({ agent: data.agent, model: data.model, effort: e, name: model.name })}
+            />
+          ))}
+        </>
+      ) : null}
+    </Sheet>
+  );
+}
+
+/** One text to change: the name of a conversation, or what a bot remembers. */
+export function TextSheet({ w, title, hint, long, load, save, onClose }: {
+  w: Words; title: string; hint: string; long?: boolean; load: () => Promise<string>;
+  /** What went wrong, or nothing. */
+  save: (text: string) => Promise<string>; onClose: () => void;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const start = useRef(load);
+  useEffect(() => {
+    let alive = true;
+    start.current().then((t) => { if (alive) setText(t); }).catch((e) => { if (alive) setError(w.failed(e instanceof Error ? e.message : String(e))); });
+    return () => { alive = false; };
+  }, [w]);
+  const send = async () => {
+    if (busy || text === null || (!long && !text.trim())) return;
+    setBusy(true);
+    const wrong = await save(text);
+    // Without a mistake the sheet is gone.
+    if (wrong) { setError(wrong); setBusy(false); }
+  };
+  return (
+    <Sheet title={title} closeLabel={w.close} onClose={onClose}>
+      <View style={{ paddingHorizontal: 16, gap: 12 }}>
+        <TextInput
+          multiline={long} autoFocus={!long} value={text ?? ''} editable={text !== null && !busy} onChangeText={setText} onSubmitEditing={long ? undefined : () => { void send(); }}
+          accessibilityLabel={hint} placeholder={text === null && !error ? w.loading : hint} placeholderTextColor={C.muted} style={[s.field, long && { minHeight: 200, maxHeight: 360, textAlignVertical: 'top', lineHeight: 23 }]}
+        />
+        {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
+        <Button kind="main" label={busy ? w.saving : w.save} disabled={busy || text === null || (!long && !text.trim())} onPress={() => { void send(); }} />
+      </View>
+    </Sheet>
+  );
+}
+
 /** Project, agent and branch, then the task. The last choices are remembered while the app runs. */
 let last: { project?: string; agent?: string; copy?: boolean } = {};
 
-export function NewSessionSheet({ w, computer, preset, act, explain, onDone, onClose }: {
+export function NewSessionSheet({ w, computer, preset, place, act, explain, onDone, onClose }: {
   w: Words; computer: string;
+  /** The project whose plus was pressed. */
+  place?: string;
   /** The agent to start with, for example the plain terminal. */
   preset?: string;
   act: Act; explain: (e: unknown) => string; onDone: (slug: string) => void; onClose: () => void;
 }) {
   const [choices, setChoices] = useState<PhoneChoices | null>(null);
-  const [project, setProject] = useState(last.project);
+  const [project, setProject] = useState(place ?? last.project);
   const [agent, setAgent] = useState(preset ?? last.agent);
   const [copy, setCopy] = useState(last.copy ?? false);
   const [task, setTask] = useState('');

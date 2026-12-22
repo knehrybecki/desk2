@@ -1,4 +1,4 @@
-import type { PhoneInput, PhoneRights, PhoneSession, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
+import type { BotTrigger, PhoneInput, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
 
@@ -6,7 +6,7 @@ import type { Words } from './words';
 export const ALL_RIGHTS: PhoneRights = { sessions: true, approvals: true, screen: true, power: true, unlock: false, files: true };
 export const RIGHT_NAMES = ['sessions', 'approvals', 'screen', 'power', 'files', 'unlock'] as const;
 
-const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', grok: 'Grok', aider: 'Aider', opencode: 'OpenCode' };
+const AGENTS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', agy: 'Antigravity', antigravity: 'Antigravity', dot: 'Dot', grok: 'Grok', aider: 'Aider', opencode: 'OpenCode' };
 
 export const isShell = (agent: string) => agent === 'shell' || agent === 'terminal';
 
@@ -53,22 +53,95 @@ export interface SessionRow {
   fresh: boolean;
 }
 
+const found = (query: string, texts: string[]) => {
+  const wanted = query.trim().toLocaleLowerCase();
+  return !wanted || texts.some((t) => t.toLocaleLowerCase().includes(wanted));
+};
+const stateWord = (state: PhoneSession['state'], w: Words) =>
+  state === 'waiting' ? w.isWaiting : state === 'working' ? w.isWorking : state === 'exited' ? w.isClosed : w.isReady;
+
+/** Sessions in the order of the computer. */
 export function sessionRows(
   sessions: PhoneSession[], asks: RemotePermissionRequest[], fresh: ReadonlySet<string>, w: Words, query = '',
-): Record<Group, SessionRow[]> {
-  const out: Record<Group, SessionRow[]> = { waiting: [], working: [], ready: [] };
-  const wanted = query.trim().toLocaleLowerCase();
-  for (const session of sessions) {
+): SessionRow[] {
+  return sessions.flatMap((session) => {
     const ask = asks.find((r) => r.slug === session.slug);
     const group: Group = ask || session.state === 'waiting' ? 'waiting' : session.state === 'working' ? 'working' : 'ready';
     const title = sessionTitle(session, w);
-    const plain = group === 'waiting' ? w.isWaiting : group === 'working' ? w.isWorking : session.state === 'exited' ? w.isClosed : w.isReady;
-    const line = (ask && describePermission(ask).headline) || session.said || plain;
-    if (wanted && ![title, line, session.path, session.agent].some((v) => v.toLocaleLowerCase().includes(wanted))) continue;
-    out[group].push({ session, group, title, line, fresh: group === 'ready' && fresh.has(session.slug) });
+    const said = (ask && describePermission(ask).headline) || session.said || stateWord(ask ? 'waiting' : session.state, w);
+    const line = `${agentName(session.agent, w)}, ${said}`;
+    if (!found(query, [title, line, session.path, session.project?.name ?? '', session.branch ?? ''])) return [];
+    return [{ session, group, title, line, fresh: group === 'ready' && fresh.has(session.slug) }];
+  });
+}
+
+export interface Place {
+  path: string; name: string; color: string; waiting: number;
+  branches: { name: string; rows: SessionRow[] }[];
+}
+
+/** Project, then branch, then its sessions, like the list on the computer. */
+export function places(rows: SessionRow[]): Place[] {
+  const out = new Map<string, Place>();
+  for (const row of rows) {
+    const { project, path, branch } = row.session;
+    // An older Desk does not say which project it is: then each folder is one.
+    const at = project?.path ?? path;
+    const place = out.get(at) ?? { path: at, name: project?.name ?? folderName(path), color: project?.color ?? '#6A6A72', waiting: 0, branches: [] };
+    out.set(at, place);
+    if (row.group === 'waiting') place.waiting += 1;
+    const known = place.branches.find((b) => b.name === (branch ?? ''));
+    if (known) known.rows.push(row);
+    else place.branches.push({ name: branch ?? '', rows: [row] });
   }
-  for (const rows of Object.values(out)) rows.sort((a, b) => (b.session.lastActiveTs ?? 0) - (a.session.lastActiveTs ?? 0));
-  return out;
+  return [...out.values()];
+}
+
+export interface TalkRow { talk: PhoneTalk; title: string; line: string }
+
+export function talkRows(talks: PhoneTalk[], w: Words, query = ''): TalkRow[] {
+  return talks.flatMap((talk) => {
+    const title = talk.title || w.newTalk;
+    const line = [agentName(talk.agent, w), talk.project, talk.state === 'idle' ? talk.said : stateWord(talk.state, w)].filter(Boolean).join(', ');
+    return found(query, [title, line]) ? [{ talk, title, line }] : [];
+  });
+}
+
+/** What a slug is: a session has no ":" in it. */
+export type Kind = 'session' | 'talk' | 'bot' | 'team' | 'dot';
+export const NEW_TALK = 'talk:';
+export const kindOf = (slug: string): Kind => (/^(talk|bot|team|dot):/.exec(slug)?.[1] as Kind | undefined) ?? 'session';
+
+const DAILY = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7](?:[-,][0-7])*)$/;
+
+/** Hour and days (1 = Monday, 7 = Sunday) of a schedule that the phone can show; null: something else. */
+export function readCron(cron: string): { time: string; days: number[] } | null {
+  const m = DAILY.exec(cron.trim());
+  if (!m || +m[1] > 59 || +m[2] > 23) return null;
+  const days = m[3] === '*' ? [1, 2, 3, 4, 5, 6, 7] : m[3].split(',').flatMap((part) => {
+    const [from, to = from] = part.split('-').map(Number);
+    return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i || 7);
+  });
+  return days.length ? { time: `${m[2]}:${m[1].padStart(2, '0')}`, days: [...new Set(days)].sort() } : null;
+}
+
+/** Null when the hour is not one. */
+export function writeCron(time: string, days: number[]): string | null {
+  const m = /^(\d{1,2})[:.](\d{2})$/.exec(time.trim());
+  if (!m || +m[1] > 23 || +m[2] > 59 || !days.length) return null;
+  const all = [...new Set(days)].sort();
+  const part = all.length === 7 ? '*' : all.join() === '1,2,3,4,5' ? '1-5' : all.map((d) => d % 7).sort().join(',');
+  return `${+m[2]} ${+m[1]} * * ${part}`;
+}
+
+export function whenText(when: BotTrigger, w: Words): string {
+  if (when.kind !== 'schedule') return w.triggers[when.kind];
+  if (when.cron.trim() === '0 * * * *') return w.hourly;
+  const at = readCron(when.cron);
+  if (!at) return when.cron;
+  if (at.days.length === 7) return w.dailyAt(at.time);
+  if (at.days.join() === '1,2,3,4,5') return w.weekdaysAt(at.time);
+  return `${at.days.map((d) => w.days[d - 1]).join(', ')}, ${at.time}`;
 }
 
 /** Slugs that went from working to a rest between two readings. */

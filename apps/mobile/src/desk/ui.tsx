@@ -43,6 +43,10 @@ export const ICON = {
   file: 'M7 3h7l4 4v14H7ZM14 3v4h4',
   terminal: 'M4 5h16v14H4ZM8 10l2.5 2L8 14M13 15h3',
   clipboard: 'M8 5H6v15h12V5h-2M9 3h6v4H9Z',
+  branch: 'M7 4v11M7 15a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM17 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM17 9c0 4-4 4-10 6',
+  dot: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9ZM12 8.5l3 1.75v3.5L12 15.5l-3-1.75v-3.5Z',
+  team: 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.5M17 14a5 5 0 0 1 3.5 5',
+  templates: 'M4 4h7v7H4ZM13 4h7v7h-7ZM4 13h7v7H4ZM13 13h7v7h-7Z',
 };
 
 const MARKS: Record<string, [string, string]> = {
@@ -51,6 +55,8 @@ const MARKS: Record<string, [string, string]> = {
   gemini: ['M12 3c1 5 4 8 9 9-5 1-8 4-9 9-1-5-4-8-9-9 5-1 8-4 9-9Z', '#8AB4F8'],
 };
 MARKS.agy = MARKS.gemini;
+MARKS.antigravity = MARKS.gemini;
+MARKS.dot = MARKS.codex;
 const PROMPT: [string, string] = ['M5 7l5 5-5 5M12 17h7', '#A1A1AA'];
 
 export function Icon({ d, size = 22, color = C.text, width = 1.8 }: { d: string; size?: number; color?: string; width?: number }) {
@@ -150,15 +156,15 @@ export function Button({ label, onPress, kind, disabled, style }: {
 }
 
 /** A row of a list: something on the left, one or two lines, something on the right. */
-export function Row({ left, title, note, noteColor, bold, right, onPress, onLongPress, min = 64, label }: {
-  left?: ReactNode; title: string; note?: string; noteColor?: string; bold?: boolean; right?: ReactNode;
+export function Row({ left, title, note, noteColor, bold, right, onPress, onLongPress, min = 64, label, indent }: {
+  left?: ReactNode; title: string; note?: string; noteColor?: string; bold?: boolean; right?: ReactNode; indent?: boolean;
   onPress?: () => void; onLongPress?: () => void; min?: number; label?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label ?? [title, note].filter(Boolean).join(', ')}
       disabled={!onPress} onPress={onPress} onLongPress={onLongPress}
-      style={({ pressed }) => [s.row, { minHeight: min }, pressed && s.pressed]}
+      style={({ pressed }) => [s.row, { minHeight: min }, indent && { paddingLeft: 36 }, pressed && s.pressed]}
     >
       {left}
       <View style={s.rowText}>
