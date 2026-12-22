@@ -3,19 +3,26 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.5] - 2026-12-22
 
 ### Added
 - The model, effort, permissions and MCP servers of a conversation can be changed while the agent is writing. Claude takes a new model, effort and permissions at once; Codex and other agents take them with the next message, and Desk says so.
 - Phone: effort can be chosen for a new conversation and for Claude in a terminal.
 - iPhone: notifications arrive while the app is closed, straight from the computer through Apple. Add your Apple key once in Remote and phone; the phone registers by itself.
+- Claude in a live conversation in Desk bar can look at the whole screen by itself before it answers. Windows of password managers are left out of every picture of the screen, and each look is written in a log.
 
 ### Changed
+- Phone: a new look in the colors of Desk. The first screen starts with calling an agent, what waits for you and the bots; every answer shows who wrote it.
 - Phone: one panel for the agent, model and effort, opened from a button by the message field that always shows the current choice. It stays open while you choose and says when a change starts to work.
 - Approvals, finished work and bot reports are chosen from the start. The ntfy and email fields are under "Advanced".
+- The bot template for repairs is now called Fixer.
 
 ### Fixed
 - The effort of a chosen model is shown in words, not as "high" or "medium".
+- Phone: bots have the same faces as on the computer, and all of them can be chosen in the form of a bot.
+- System questions about the camera, microphone, photos and Face ID are in English, and in Polish on a Polish system.
+- Cmd+D also works from the message field, and a new session remembers the last model and profile.
+- Titles of browser tabs stay in one line.
 
 ## [2.0.4] - 2026-12-22
 
