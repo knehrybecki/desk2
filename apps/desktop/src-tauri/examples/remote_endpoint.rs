@@ -30,6 +30,22 @@ struct DemoBridge {
     said: Mutex<Vec<String>>,
 }
 
+fn demo_agents() -> serde_json::Value {
+    serde_json::json!([
+        { "id": "claude", "name": "Claude Code", "models": [
+            { "id": "claude-opus-5-6", "name": "Opus 5.6", "efforts": ["low", "medium", "high"] }, { "id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "efforts": ["low", "high"] },
+        ] },
+        { "id": "codex", "name": "Codex", "models": [{ "id": "gpt-6.3-astra", "name": "GPT 6.3 Astra", "efforts": ["high", "max"] }] },
+    ])
+}
+
+fn demo_form(name: &str, prompt: &str) -> serde_json::Value {
+    serde_json::json!({
+        "name": name, "prompt": prompt, "avatar": "bot-blob-yellow", "agent": "claude", "model": "claude-opus-5-6", "effort": "high", "accountId": "", "permission": "yolo",
+        "projectPath": "", "when": { "kind": "schedule", "cron": "0 7 * * *" }, "replies": "phone", "emailTo": "", "fallback": "",
+    })
+}
+
 impl Bridge for DemoBridge {
     fn call_start(&self, project: Option<&str>, incoming_id: Option<&str>) -> Result<StartedCall, String> {
         let n = self.next.fetch_add(1, Ordering::SeqCst) + 1;
@@ -86,10 +102,54 @@ impl Bridge for DemoBridge {
                     row["title"] = json!(title);
                     row["said"] = json!(said);
                     row["lastActiveTs"] = json!(now() - 60 * (1 + 40 * i as u64));
+                    let (name, color, branch) = [("desk_2.0", "#e0a458", "main"), ("desk_2.0", "#e0a458", "fix/koszyk"), ("docs", "#6fa8dc", "main")][i];
+                    row["project"] = json!({ "path": format!("/Users/dev/projects/{name}"), "name": name, "color": color, "group": null });
+                    row["branch"] = json!(branch);
                     row
                 }).collect();
                 json!({ "sessions": rows })
             }
+            // Chats of the window: a bot that asks a question, the team, and one that asks for a permission.
+            Action::Chat { slug, .. } if slug.contains(':') => {
+                let turn = |by: &str, user: &str, text: &str| json!({
+                    "by": by, "user": user, "started": ms - 90_000, "ended": ms - 60_000, "files": [], "blocks": [{ "kind": "text", "text": text }],
+                });
+                let mut turns = match slug.as_str() {
+                    "team:" => vec![turn("Poranny raport", "@Poranny raport co nowego?", "3 nowe zamówienia, 1 zwrot."), turn("Pilnuje testów", "", "Testy przechodzą od rana.")],
+                    "talk:2" => vec![],
+                    _ => vec![turn("", "Co dziś na obiad?", "Proponuję **zupę dyniową**. Potrzebujesz dyni, cebuli i imbiru.")],
+                };
+                let said = self.said.lock().unwrap();
+                turns.extend(said.iter().map(|text| turn("", text, &format!("Odpowiadam na: {text}"))));
+                let pending = match slug.as_str() {
+                    "bot:2" => json!({ "id": "q", "title": "Pilnuje testów pyta", "text": "", "cut": false, "questions": [
+                        { "question": "Które testy uruchomić?", "header": "Testy", "options": ["Wszystkie", "Tylko koszyk"], "multi": false },
+                    ] }),
+                    "talk:3" => json!({ "id": "p", "title": "Claude chce uruchomić polecenie", "text": "ls ~/Dokumenty", "cut": false, "questions": [] }),
+                    _ => json!(null),
+                };
+                json!({
+                    "rev": format!("{slug}{}", said.len()), "state": if pending.is_null() { "idle" } else { "waiting" }, "agent": "claude", "title": null, "found": true, "cut": false,
+                    "model": "claude-opus-5-6", "effort": "high", "permission": "yolo", "turns": turns, "window": true, "pending": pending, "queued": [], "error": null,
+                })
+            }
+            Action::Talks => json!({ "talks": [
+                { "id": "talk:1", "title": "Obiad na dziś", "agent": "claude", "at": ms - 300_000, "state": "idle", "said": "Proponuję zupę dyniową.", "project": "", "canDelete": true },
+                { "id": "talk:3", "title": "Porządek w dokumentach", "agent": "codex", "at": ms - 4_000_000, "state": "waiting", "said": "", "project": "docs", "canDelete": false },
+            ] }),
+            Action::NewTalk { text, .. } => {
+                self.said.lock().unwrap().push(text);
+                json!({ "id": "talk:2" })
+            }
+            Action::Models { .. } => json!({ "agent": "claude", "model": "claude-opus-5-6", "effort": "high", "agents": demo_agents() }),
+            Action::BotChoices => json!({
+                "agents": demo_agents(), "accounts": [{ "id": "praca", "agent": "claude", "name": "Praca" }],
+                "projects": [{ "path": "/Users/dev/projects/desk_2.0", "name": "desk_2.0" }, { "path": "/Users/dev/projects/docs", "name": "docs" }],
+                "avatars": ["bot-blob-yellow", "bot-blob-blue", "bot-blob-pink"],
+                "templates": [{ "id": "t", "note": "Codziennie o 7:00", "form": demo_form("Poranny raport", "Zbierz zamówienia z nocy i opisz je krótko.") }],
+            }),
+            Action::BotMemory { .. } => json!({ "text": "Raport ma mieć najwyżej 5 zdań." }),
+            Action::SaveBot { bot, .. } => json!({ "id": "1", "form": bot }),
             Action::Chat { slug, after } => {
                 let said = self.said.lock().unwrap();
                 let rev = said.len().to_string();
@@ -125,9 +185,11 @@ impl Bridge for DemoBridge {
             }),
             Action::NewSession { .. } => json!({ "slug": "desk-iroh-1" }),
             Action::Bots => json!({ "bots": [
-                { "id": "1", "name": "Poranny raport", "avatar": "bot-pet-owl", "agent": "claude", "last": { "status": "ok", "started": ms - 7_300_000, "ended": ms - 7_200_000, "summary": "3 nowe zamówienia, 1 zwrot. Magazyn bez braków." } },
-                { "id": "2", "name": "Pilnuje testów", "avatar": "bot-blob-blue", "agent": "codex", "last": null },
-            ] }),
+                { "id": "1", "name": "Poranny raport", "avatar": "bot-blob-yellow", "agent": "claude", "schedule": "Codziennie o 7:00", "paused": false, "state": "idle",
+                  "routines": ["Codziennie o 7:00"], "form": demo_form("Poranny raport", "Zbierz zamówienia z nocy i opisz je krótko."), "last": { "status": "ok", "started": ms - 7_300_000, "ended": ms - 7_200_000, "summary": "3 nowe zamówienia, 1 zwrot. Magazyn bez braków." } },
+                { "id": "2", "name": "Pilnuje testów", "avatar": "bot-blob-blue", "agent": "codex", "schedule": "Ręcznie", "paused": false, "state": "waiting",
+                  "routines": [], "form": demo_form("Pilnuje testów", "Uruchamiaj testy."), "last": null },
+            ], "dot": { "id": "dot-1", "name": "Dot", "connected": true } }),
             Action::Usage => json!({ "accounts": [
                 { "agent": "claude", "account": "default", "name": null, "windows": [{ "label": "5h", "usedPercent": 42.0, "resetsAt": now() + 6000 }, { "label": "7d", "usedPercent": 81.0, "resetsAt": now() + 260_000 }] },
             ] }),

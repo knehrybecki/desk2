@@ -505,7 +505,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const myRights = computer?.rights ?? null;
 
   const card: Ask | null = pending ? {
-    id: pending.id, title: pending.title, view: { full: pending.text }, questions: pending.questions, block: pending.cut ? 'truncated' : null, reason: pending.cut ? w.askCut : null,
+    id: pending.id, who: bot?.name, title: pending.title, view: { full: pending.text }, questions: pending.questions, block: pending.cut ? 'truncated' : null, reason: pending.cut ? w.askCut : null,
   } : request && (() => {
     const block = approvalBlock(request, Math.floor(now / 1000));
     const reason = block && (block === 'truncated' ? t.approvalTruncated : block === 'stale' ? t.approvalStale : t.approvalDetailsMissing);

@@ -16,7 +16,10 @@ export const NEW_BOT: PhoneBotForm = {
   projectPath: '', when: { kind: 'manual' }, replies: 'phone', emailTo: '', fallback: '',
 };
 
-const same = (a: BotTrigger, b: BotTrigger) => JSON.stringify(a) === JSON.stringify(b);
+/** The computer sends the fields of a trigger in its own order. */
+const sorted = (v: unknown) => JSON.stringify(v && typeof v === 'object' ? Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)) : v);
+const same = (a: unknown, b: unknown) => sorted(a) === sorted(b);
+const big = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 /** When a bot works. Triggers with a branch, a path or a pattern get the ones that the form on the computer starts with. */
 const WHENS: BotTrigger[] = [
@@ -36,7 +39,7 @@ export function botFields(form: PhoneBotForm, choices: PhoneBotChoices | null, w
   const accounts = (choices?.accounts ?? []).filter((a) => a.agent === form.agent);
   const auto = form.agent === 'auto';
   const option = (name: string, change: Partial<PhoneBotForm>, note?: string) => {
-    const on = Object.entries(change).every(([k, v]) => JSON.stringify(form[k as keyof PhoneBotForm]) === JSON.stringify(v));
+    const on = Object.entries(change).every(([k, v]) => same(form[k as keyof PhoneBotForm], v));
     return { name, note, on, next: { ...form, ...change } };
   };
   const whens = WHENS.some((x) => same(x, form.when)) ? WHENS : [form.when, ...WHENS];
@@ -54,8 +57,8 @@ export function botFields(form: PhoneBotForm, choices: PhoneBotChoices | null, w
     when: { value: whenText(form.when, w), options: whens.map((t) => option(whenText(t, w), { when: t })) },
     replies: { value: w.repliesTo[form.replies], options: (['phone', 'desk', 'email'] as const).map((r) => option(w.repliesTo[r], { replies: r })) },
     effort: {
-      value: form.effort ? w.effort[form.effort] ?? form.effort : w.autoEffort, off: auto || !model?.efforts.length,
-      options: [option(w.autoEffort, { effort: '' }), ...(model?.efforts ?? []).map((e) => option(w.effort[e] ?? e, { effort: e }))],
+      value: form.effort ? big(w.effort[form.effort] ?? form.effort) : w.autoEffort, off: auto || !model?.efforts.length,
+      options: [option(w.autoEffort, { effort: '' }), ...(model?.efforts ?? []).map((e) => option(big(w.effort[e] ?? e), { effort: e }))],
     },
     accountId: {
       value: accounts.find((a) => a.id === form.accountId)?.name ?? w.defaultAccount, off: auto || !accounts.length,

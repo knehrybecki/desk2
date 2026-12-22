@@ -12,6 +12,8 @@ export interface Ask {
   id: string; view: Pick<PermissionView, 'full'>; block: ApprovalBlock | null; reason: string | null;
   /** From a chat of the window: what it asks, and questions with ready answers. */
   title?: string; questions?: PhoneAsk['questions'];
+  /** The bot that asks; missing: the agent. */
+  who?: string;
 }
 /** `answers`: by the text of each question. */
 type OnAnswer = (allow: boolean, answers?: Record<string, string>) => void;
@@ -88,7 +90,7 @@ function Turn({ w, turn, busy, now, onFiles }: { w: Words; turn: PhoneTurn; busy
 }
 
 /** Questions with ready answers and a place for one's own. */
-function QuestionCard({ w, agent, questions, busy, onAnswer }: { w: Words; agent: string; questions: PhoneAsk['questions']; busy: boolean; onAnswer: OnAnswer }) {
+function QuestionCard({ w, who, questions, busy, onAnswer }: { w: Words; who: string; questions: PhoneAsk['questions']; busy: boolean; onAnswer: OnAnswer }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [own, setOwn] = useState<Record<string, string>>({});
   const answers = Object.fromEntries(questions.map((q) => [q.question, [...(picked[q.question] ?? []), own[q.question]?.trim() ?? ''].filter(Boolean).join(', ')]));
@@ -102,7 +104,7 @@ function QuestionCard({ w, agent, questions, busy, onAnswer }: { w: Words; agent
   };
   return (
     <View style={s.ask}>
-      <T bold>{w.asksYou(agentName(agent, w))}</T>
+      <T bold>{w.asksYou(who)}</T>
       <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 340, flexGrow: 0 }} contentContainerStyle={{ gap: 14 }}>
         {questions.map((q) => (
           <View key={q.question} style={{ gap: 8 }}>
@@ -136,7 +138,7 @@ function QuestionCard({ w, agent, questions, busy, onAnswer }: { w: Words; agent
 
 /** What is approved must be what is shown: the whole request, or no "Allow". */
 export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: string; ask: Ask; busy: boolean; onAnswer: OnAnswer }) {
-  if (ask.questions?.length) return <QuestionCard w={w} agent={agent} questions={ask.questions} busy={busy} onAnswer={onAnswer} />;
+  if (ask.questions?.length) return <QuestionCard w={w} who={ask.who ?? agentName(agent, w)} questions={ask.questions} busy={busy} onAnswer={onAnswer} />;
   return (
     <View style={s.ask}>
       <View style={{ gap: 6 }}>
