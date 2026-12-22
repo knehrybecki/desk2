@@ -1,6 +1,6 @@
 # Własne workflow opisywane słowami
 
-Data: 2026-12-22. Gałąź: `feat/desk2-custom-workflows`. Stan: zaakceptowany przez właściciela 2026-12-22, w budowie etap 1.
+Data: 2026-12-22. Gałąź: `feat/desk2-custom-workflows`. Stan: zaakceptowany przez właściciela 2026-12-22. Etap 1 gotowy, w budowie etap 2.
 Makieta: https://claude.ai/artifact/88Zi2kzq7nadAx2U7KJhTn (4 ekrany, dane przykładowe).
 
 ## Po co

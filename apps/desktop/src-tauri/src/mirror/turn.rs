@@ -1,13 +1,13 @@
 //! What a session does right now, for a workflow that waits for its turn to end.
 //! Claude says it through Desk's hooks; the others through the conversation file
 //! that belongs to exactly this launch, or, before there is one, through the screen.
-use super::{HookState, dialog, files, read_hook_state, read_new, shows_permission_dialog, stream};
+use super::{HookState, dialog, files, normalized, read_hook_state, read_new, shows_permission_dialog, stream, tail};
 use crate::chat::ChatEvent;
 use crate::flow::run::{Turn, TurnState};
 use crate::hooks::{State, state_for};
 use crate::tmux::{ChatLook, ChatPane, Tmux};
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// A working agent counts seconds on its screen. One that has not moved for this
@@ -74,6 +74,25 @@ fn says_working(screen: &str) -> bool {
     })
 }
 
+/// An error about a used-up limit near the input field; the same words in the prompt are none.
+fn says_spent(screen: &str, prompt: &str) -> bool {
+    let prompt = normalized(prompt);
+    screen.lines().rev().filter(|l| !l.trim().is_empty()).take(12).any(|l| {
+        let words = l.to_lowercase();
+        let error = ["exhausted your quota", "quota reached", "usage limit reached", "resource_exhausted"];
+        error.iter().any(|e| words.contains(e)) && !prompt.contains(&normalized(l))
+    })
+}
+
+/// Codex names the reason at the end of the turn.
+fn codex_spent(line: &str) -> bool {
+    line.contains("usage_limit_exceeded")
+        && serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| {
+            let p = &v["payload"];
+            v["type"] == "event_msg" && [&p["error"]["codex_error_info"], &p["codex_error_info"]].iter().any(|i| **i == "usage_limit_exceeded")
+        })
+}
+
 /// The conversation file of this launch, read as it grows.
 struct Log {
     file: files::Transcript,
@@ -82,18 +101,23 @@ struct Log {
     partial: String,
     stamp: Option<(u64, Option<SystemTime>)>,
     running: bool,
-    /// What the agent has written since the last message to it.
+    /// The last message to the agent.
+    prompt: String,
+    /// What the agent has written since then.
     answer: String,
+    /// The turn ended on the limit of the account.
+    limit: bool,
 }
 
 impl Log {
     fn new(file: files::Transcript) -> Self {
         let stream = stream::Stream::new(file.id.clone());
-        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, answer: String::new() }
+        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, prompt: String::new(), answer: String::new(), limit: false }
     }
 
     fn read(&mut self, agent: &str) {
         let mut out = Vec::new();
+        let mut spent = false;
         let mut echo = |_: &str| false;
         if self.file.path.extension().is_some_and(|e| e == "json") {
             let stamp = std::fs::metadata(&self.file.path).ok().map(|m| (m.len(), m.modified().ok()));
@@ -104,14 +128,21 @@ impl Log {
             }
         } else {
             for line in read_new(&self.file.path, &mut self.pos, &mut self.partial) {
+                let before = out.len();
                 self.stream.line(agent, &line, &mut echo, &mut out);
+                // A later message to the agent starts a turn of its own.
+                spent &= !out[before..].iter().any(|e| matches!(e, ChatEvent::UserMessage { .. }));
+                spent |= agent == "codex" && codex_spent(&line);
             }
         }
         for e in out {
             match e {
                 ChatEvent::TurnStart => self.running = true,
                 ChatEvent::TurnEnd { .. } => self.running = false,
-                ChatEvent::UserMessage { .. } => self.answer.clear(),
+                ChatEvent::UserMessage { text } => {
+                    (self.prompt, self.limit) = (text, false);
+                    self.answer.clear();
+                }
                 ChatEvent::TextDelta { text } => {
                     if !self.answer.is_empty() {
                         self.answer.push_str("\n\n");
@@ -120,6 +151,31 @@ impl Log {
                 }
                 _ => {}
             }
+        }
+        self.limit |= spent;
+    }
+}
+
+/// The end of a Claude conversation, read again when it has grown.
+#[derive(Default)]
+struct End {
+    file: PathBuf,
+    len: u64,
+    /// What came before Desk's last prompt says nothing about the turn after it.
+    since: u64,
+    looked_ms: i64,
+    tail: tail::Tail,
+}
+
+impl End {
+    fn look(&mut self, file: &Path, now_ms: i64) {
+        if self.file != file {
+            *self = Self { file: file.into(), ..Self::default() };
+        }
+        let len = std::fs::metadata(file).map_or(0, |m| m.len());
+        if len != self.len && now_ms - self.looked_ms >= SEARCH_MS {
+            (self.len, self.looked_ms) = (len, now_ms);
+            self.tail = tail::read(file, self.since, tail::END).unwrap_or_default();
         }
     }
 }
@@ -134,6 +190,9 @@ pub(crate) struct Watch {
     asks_trust: bool,
     missing: u32,
     log: Option<Log>,
+    end: End,
+    /// The answer that was taken last.
+    taken: String,
     searched_ms: i64,
     mark: u64,
     moved_ms: i64,
@@ -150,6 +209,8 @@ impl Watch {
             asks_trust: false,
             missing: 0,
             log: None,
+            end: End::default(),
+            taken: String::new(),
             searched_ms: 0,
             mark: 0,
             moved_ms: 0,
@@ -168,11 +229,38 @@ impl Watch {
         self.asks_trust
     }
 
-    /// What the agent wrote in the turn that has ended, once. Only from a conversation
-    /// file, so never for Claude, whose turns are known from its hooks.
+    /// What the agent has written since the last message to it.
+    pub fn said(&self) -> &str {
+        self.log.as_ref().map_or(&self.end.tail.answer, |l| &l.answer)
+    }
+
+    /// The same once the turn has ended, and only once.
     pub fn take_answer(&mut self) -> Option<String> {
-        let log = self.log.as_mut().filter(|l| !l.running)?;
-        Some(std::mem::take(&mut log.answer)).filter(|a| !a.is_empty())
+        if self.log.as_ref().is_some_and(|l| l.running) || self.said().is_empty() || self.said() == self.taken {
+            return None;
+        }
+        self.taken = self.said().to_string();
+        Some(self.taken.clone())
+    }
+
+    /// Desk has just typed a prompt: whatever was written before is no answer to it.
+    pub fn sent(&mut self) {
+        self.taken.clear();
+        if let Some(log) = &mut self.log {
+            log.answer.clear();
+            log.limit = false;
+        }
+        self.end.since = std::fs::metadata(&self.end.file).map_or(0, |m| m.len());
+        (self.end.len, self.end.tail) = (self.end.since, tail::Tail::default());
+    }
+
+    /// Is `text` the last message in the conversation? `None`: the conversation is not known.
+    pub fn heard(&self, text: &str) -> Option<bool> {
+        let prompt = match &self.log {
+            Some(log) => log.prompt.clone(),
+            None => tail::read(&self.end.file, 0, tail::LONG)?.prompt,
+        };
+        Some(normalized(&prompt).contains(&normalized(text)))
     }
 
     pub fn poll(&mut self, tmux: &Tmux, home: &Path, state_dir: &Path, now_ms: i64) -> Turn {
@@ -206,6 +294,8 @@ impl Watch {
         let hook = hook.filter(|h| h.ts as i64 >= pane.created);
         if pane.agent != "claude" {
             self.follow(pane, look, hook.as_ref(), now_ms);
+        } else if let Some(file) = hook.as_ref().and_then(|h| h.transcript.as_ref()) {
+            self.end.look(file, now_ms);
         }
         let mut sum = std::hash::DefaultHasher::new();
         (&look.screen, hook.as_ref().map(|h| (h.ts, &h.event)), self.log.as_ref().map(|l| (l.pos, l.stamp))).hash(&mut sum);
@@ -221,7 +311,21 @@ impl Watch {
         }
         let state = if pane.agent == "claude" { self.claude(look, hook.as_ref()) } else { self.other(pane, look) };
         let still = now_ms - self.moved_ms >= STILL_MS && matches!(field, Screen::Ready { .. }) && !says_working(&look.screen);
-        if state == TurnState::Working && still { TurnState::Idle } else { state }
+        let state = if state == TurnState::Working && still { TurnState::Idle } else { state };
+        match state {
+            TurnState::Approval => state,
+            _ if self.out_of_limit(pane, look, state) => TurnState::Limit,
+            TurnState::Working if self.end.tail.woke => TurnState::Woke,
+            _ => state,
+        }
+    }
+
+    /// The turn broke off because the account has used up its limit.
+    fn out_of_limit(&self, pane: &ChatPane, look: &ChatLook, state: TurnState) -> bool {
+        let Some(log) = &self.log else { return self.end.tail.limit };
+        // Google's agents say it only on the screen, in place of an answer.
+        let silent = matches!(pane.agent.as_str(), "gemini" | "antigravity") && state == TurnState::Idle && !log.prompt.is_empty() && log.answer.is_empty();
+        log.limit || silent && says_spent(&look.screen, &log.prompt)
     }
 
     fn claude(&self, look: &ChatLook, hook: Option<&HookState>) -> TurnState {
@@ -552,6 +656,114 @@ mod tests {
         e.see(&codex_idle(), None);
         let asks = "Would you like to run the following command?\n $ pwd\n› 1. Yes, proceed (y)\n  2. Yes, always\n 3. No, and tell Codex what to do differently (esc)\n Press enter to confirm or esc to cancel";
         assert_eq!(e.see(asks, None), TurnState::Approval);
+    }
+
+    /// A conversation file of Claude and the hook that names it.
+    fn claude_file() -> (tempfile::TempDir, PathBuf, impl Fn(&str, u64) -> Option<HookState>) {
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("rozmowa.jsonl");
+        let path = file.clone();
+        (t, file, move |event: &str, ts: u64| Some(HookState { transcript: Some(path.clone()), ..hook(event, ts).unwrap() }))
+    }
+
+    fn asked(text: &str) -> Value {
+        json!({"type":"user","origin":{"kind":"human"},"message":{"content":text}})
+    }
+
+    fn spent() -> Value {
+        json!({"type":"assistant","error":"rate_limit","isApiErrorMessage":true,
+            "message":{"content":[{"type":"text","text":"You've hit your 5-hour limit · resets 8am (Europe/Warsaw)"}]}})
+    }
+
+    /// No hook tells about it, and the waiting screen says "esc to cancel" like one at work.
+    #[test]
+    fn claude_out_of_its_limit_is_told_from_the_conversation() {
+        let (_t, file, hook) = claude_file();
+        let mut e = Eye::new("claude");
+        write(&file, &[asked("Napraw VAT")]);
+        assert_eq!(e.see(&claude_idle(), hook("PostToolUse", 1_003)), TurnState::Working);
+        write(&file, &[spent()]);
+        let waits = format!("{}\nUsage limit reached · limit resets 3:45pm\nContinuing automatically at 3:45pm · esc to cancel", claude_idle());
+        for _ in 0..3 {
+            e.see(&waits, hook("PostToolUse", 1_003));
+        }
+        assert_eq!(e.w.state, TurnState::Limit);
+        // Desk pastes the case again: the old error is not about this turn.
+        e.w.sent();
+        for _ in 0..3 {
+            assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_100)), TurnState::Working);
+        }
+        write(&file, &[asked("Dokończ VAT")]);
+        for _ in 0..3 {
+            assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_100)), TurnState::Working);
+        }
+        assert_eq!((e.w.heard("Dokończ  VAT"), e.w.heard("Napraw VAT")), (Some(true), Some(false)));
+    }
+
+    #[test]
+    fn claude_going_on_by_itself_is_noticed() {
+        let (_t, file, hook) = claude_file();
+        let mut e = Eye::new("claude");
+        write(&file, &[asked("Napraw VAT"), spent(), json!({"type":"user","isMeta":true,"origin":{"kind":"auto-continuation"},"message":{"content":"Go on."}})]);
+        e.see(&claude_idle(), hook("UserPromptSubmit", 1_003));
+        assert_eq!(e.see(&claude_idle(), hook("UserPromptSubmit", 1_003)), TurnState::Woke);
+        assert_eq!(e.see(&claude_idle(), hook("Stop", 1_009)), TurnState::Idle);
+    }
+
+    #[test]
+    fn the_answer_of_claude_is_taken_once() {
+        let (_t, file, hook) = claude_file();
+        let mut e = Eye::new("claude");
+        write(&file, &[asked("Napraw VAT"), json!({"type":"assistant","message":{"content":[{"type":"text","text":"Zrobione."}]}})]);
+        e.see(&claude_idle(), hook("Stop", 1_003));
+        assert_eq!((e.w.said().to_string(), e.w.take_answer().as_deref(), e.w.take_answer()), ("Zrobione.".into(), Some("Zrobione."), None));
+    }
+
+    #[test]
+    fn codex_out_of_its_limit_is_told_from_the_conversation() {
+        let (_t, mut e, file) = with_file("codex");
+        e.titled(&codex_idle());
+        write(&file, &[
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Napraw błąd"}}),
+            json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":null,
+                "error":{"message":"You’ve hit your usage limit.","codex_error_info":"usage_limit_exceeded"}}}),
+        ]);
+        assert_eq!(e.titled(&codex_idle()), TurnState::Limit);
+        assert_eq!(e.w.heard("Napraw błąd"), Some(true));
+        e.w.sent();
+        assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+    }
+
+    #[test]
+    fn antigravity_out_of_its_quota_is_told_from_the_screen() {
+        let (_t, mut e, file) = with_file("antigravity");
+        write(&file, &[json!({"step_index":0,"type":"USER_INPUT","content":"Popraw napis: usage limit reached"})]);
+        let same_words = format!("Popraw napis: usage limit reached\n{}", agy_idle());
+        for _ in 0..12 {
+            e.titled(&same_words);
+        }
+        assert_eq!(e.w.state, TurnState::Idle, "the words of the prompt are no error");
+        for _ in 0..12 {
+            e.titled(&format!("You have exhausted your quota on this model.\n{}", agy_idle()));
+        }
+        assert_eq!(e.w.state, TurnState::Limit);
+    }
+
+    #[test]
+    fn words_about_a_limit_are_not_a_limit() {
+        let (_t, mut e, file) = with_file("codex");
+        e.titled(&codex_idle());
+        write(&file, &[
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Opisz błąd"}}),
+            json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"usage limit reached, codex_error_info: usage_limit_exceeded"}}),
+        ]);
+        assert_eq!(e.titled(&codex_idle()), TurnState::Idle);
+        let (_t, mut e, file) = with_file("antigravity");
+        write(&file, &[
+            json!({"step_index":0,"type":"USER_INPUT","content":"Opisz błąd"}),
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","content":"usage limit reached"}),
+        ]);
+        assert_eq!(e.titled(&format!("usage limit reached\n{}", agy_idle())), TurnState::Idle);
     }
 
     #[test]

@@ -1,10 +1,10 @@
 //! The real Desk behind the runs: agents in tmux sessions, code copies, and the
 //! commands of the Workflow screen.
-use super::copies;
-use super::def::{Definition, Role};
-use super::prompt::writes_results;
-use super::run::{BUSY, CopyRun, Event, Run, Turn, TurnState};
-use super::runner::{Flows, Host, LOCKED, Opened};
+use super::def::{Definition, Role, Seat};
+use super::prompt::has_no_tools;
+use super::{brief, copies, limits};
+use super::run::{BUSY, CopyRun, Event, Limit, Run, Turn, TurnState};
+use super::runner::{AccountName, Flows, Host, Opened};
 use super::store::{FlowView, Store};
 use super::tools;
 use crate::mirror::turn::{Screen, Watch, screen, trust_key};
@@ -33,8 +33,9 @@ pub fn setup(app: &AppHandle, support: &Path) {
 
 struct Seen {
     watch: Watch,
-    /// Desk may answer the question about trusting the folder.
-    trusted: bool,
+    /// Desk may answer the question about trusting the folder. Not known yet for a
+    /// session from before a restart of Desk.
+    trusted: Option<bool>,
 }
 
 pub struct DeskHost {
@@ -64,11 +65,10 @@ impl DeskHost {
                 return gone;
             }
         }
-        let s = seen.entry(slug.into()).or_insert_with(|| Seen { watch: Watch::new(slug.into()), trusted: false });
+        let s = seen.entry(slug.into()).or_insert_with(|| Seen { watch: Watch::new(slug.into()), trusted: None });
         let turn = s.watch.poll(tmux, &crate::env::home(), &app.hooks.state_dir, now);
-        if s.trusted
-            && s.watch.asks_trust()
-            && !self.locked()
+        if s.watch.asks_trust()
+            && *s.trusted.get_or_insert_with(|| self.opened_trusted(slug))
             && let Some(pane) = s.watch.pane()
         {
             answer_trust(tmux, pane);
@@ -78,6 +78,47 @@ impl DeskHost {
         }
         turn
     }
+
+    /// After a restart of Desk a session is not known before the first look at it.
+    fn meet(&self, slug: &str) {
+        if !self.seen().contains_key(slug) {
+            self.turns(&[slug.to_string()]);
+        }
+    }
+
+    /// Where, and on which account, a session of this run works.
+    fn seat(&self, run: &Run, role: &Role) -> Result<OpensOn, String> {
+        let (home, layout) = (crate::env::home(), self.layout());
+        let agent = installed(&role.agent, &agents::list(&layout.agents))?;
+        let account = account_of(agent, role.account.as_ref(), &run.project, &layout.project_accounts);
+        let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
+        Ok(OpensOn { agent, trusted: run.git && trusts(agent, &home, &env, Path::new(&run.project)), account })
+    }
+
+    /// The same question `open` asks, for a session it opened before Desk was closed.
+    fn opened_trusted(&self, slug: &str) -> bool {
+        let Some(flows) = self.app.try_state::<AppFlows>() else { return false };
+        let of = |run: &Run| run.role_of(slug).and_then(|id| run.to_open(id));
+        flows.0.runs().iter().find_map(|run| Some((run, of(run)?))).is_some_and(|(run, role)| self.seat(run, &role).is_ok_and(|s| s.trusted))
+    }
+}
+
+struct OpensOn {
+    agent: &'static str,
+    account: Option<String>,
+    /// The owner trusts the project, so its copy too.
+    trusted: bool,
+}
+
+/// Which start of this computer it is.
+fn boot() -> String {
+    #[cfg(target_os = "macos")]
+    let id = std::process::Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    #[cfg(target_os = "linux")]
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let id: Option<String> = None;
+    id.unwrap_or_default().trim().to_string()
 }
 
 /// One key towards "yes"; the next look sees where it led.
@@ -94,8 +135,50 @@ impl Host for DeskHost {
         chrono::Utc::now().timestamp_millis()
     }
 
-    fn locked(&self) -> bool {
-        self.app.state::<lock::Lock>().is_locked()
+    fn boot(&self) -> String {
+        boot()
+    }
+
+    fn heard(&self, slug: &str, text: &str) -> Option<bool> {
+        self.meet(slug);
+        self.seen().get(slug)?.watch.heard(text)
+    }
+
+    fn brief(&self, slug: &str, dir: &Path) -> String {
+        self.meet(slug);
+        let said = self.seen().get(slug).map(|s| s.watch.said().to_string()).unwrap_or_default();
+        brief::describe(dir, &said)
+    }
+
+    /// Only from what the agents themselves wrote on this Mac: nobody is asked and no sign-in is read.
+    fn limits(&self, run: &Run) -> BTreeMap<String, Limit> {
+        let (support, home, layout) = (crate::env::support_dir(), crate::env::home(), self.layout());
+        let app = self.app.state::<App>();
+        let (sessions, all) = (app.sessions.list(), accounts::list(&support, &home));
+        let now_s = u64::try_from(self.now_ms() / 1000).unwrap_or_default();
+        let seats: BTreeMap<String, Seat> = run.def.roles.iter().flat_map(Role::seats).map(|s| (s.key(), s)).collect();
+        let read = |seat: &Seat| {
+            let wanted = account_of(&seat.agent, seat.account.as_ref(), &run.project, &layout.project_accounts);
+            let account = all.iter().find(|a| a.agent == seat.agent && wanted.as_ref().map_or(a.is_default, |id| a.id == *id))?;
+            match seat.agent.as_str() {
+                "claude" => {
+                    let own = |s: &&crate::tmux::SessionInfo| s.agent == "claude" && (s.account == account.id || s.account.is_empty() && account.is_default);
+                    let slugs: Vec<String> = sessions.iter().filter(own).map(|s| s.slug.clone()).collect();
+                    limits::claude(&app.hooks.state_dir, &slugs, now_s)
+                }
+                "codex" => {
+                    let windows = crate::usage::usage_for_account("codex", Path::new(&account.dir), account.builtin, &app.hooks.state_dir, &home)?;
+                    limits::worst(&windows, now_s)
+                }
+                _ => None,
+            }
+        };
+        seats.iter().filter_map(|(key, seat)| Some((key.clone(), read(seat)?))).collect()
+    }
+
+    fn accounts(&self) -> Vec<AccountName> {
+        let all = accounts::list(&crate::env::support_dir(), &crate::env::home());
+        all.into_iter().map(|a| AccountName { agent: a.agent, id: a.id, name: a.name, is_default: a.is_default }).collect()
     }
 
     fn turns(&self, slugs: &[String]) -> BTreeMap<String, Turn> {
@@ -106,30 +189,17 @@ impl Host for DeskHost {
     }
 
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
-        if self.locked() {
-            return Err(LOCKED.into());
-        }
-        let (home, layout) = (crate::env::home(), self.layout());
-        let agent = installed(&role.agent, &agents::list(&layout.agents))?;
+        let OpensOn { agent, account, trusted } = self.seat(run, role)?;
         let project = Path::new(&run.project);
-        // The project may have an account of its own; a copy of it is another folder.
-        let account = match agent {
-            "antigravity" => None,
-            "claude" => role.account.clone().or_else(|| layout.project_accounts.get(&run.project).cloned()),
-            _ => role.account.clone(),
-        };
-        let (_, env) = accounts::resolve_env(&crate::env::support_dir(), &home, agent, account.as_deref())?;
         let (dir, branch) = if run.git {
             let c = copies::make(project, &run.id, &role.copy)?;
             (c.dir, Some(c.branch))
         } else {
             (project.to_path_buf(), None)
         };
-        let trusted = run.git && trusts(agent, &home, &env, project);
         let path = dir.to_string_lossy().into_owned();
-        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path))
-            .map_err(|e| if self.locked() { LOCKED.into() } else { e })?;
-        self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted });
+        let slug = open_new(&self.app, &path, agent, account, role.model.clone(), role.effort.clone(), &arguments(agent, trusted, &path), lock::Permit::OwnersRun)?;
+        self.seen().insert(slug.clone(), Seen { watch: Watch::new(slug.clone()), trusted: Some(trusted) });
         Ok(Opened { slug, dir: path, branch })
     }
 
@@ -138,12 +208,13 @@ impl Host for DeskHost {
         send(&self.app, pane, slug, text)?;
         // Whatever the agent wrote before this prompt is no answer to it.
         if let Some(s) = self.seen().get_mut(slug) {
-            let _ = s.watch.take_answer();
+            s.watch.sent();
         }
         Ok(())
     }
 
     fn interrupt(&self, slug: &str) {
+        self.meet(slug);
         let pane = self.seen().get(slug).and_then(|s| s.watch.pane().cloned());
         let app = self.app.state::<App>();
         if let (Some(pane), Ok(tmux)) = (pane, app.sessions.chat_tmux())
@@ -196,6 +267,16 @@ impl Host for DeskHost {
     }
 }
 
+/// The account a session is opened on. The project may have one of its own, and a
+/// copy of the project is another folder, so the project itself is asked.
+fn account_of<'a>(agent: &str, named: Option<&String>, project: &str, own: impl IntoIterator<Item = (&'a String, &'a String)>) -> Option<String> {
+    match agent {
+        "antigravity" => None,
+        "claude" => named.or_else(|| own.into_iter().find(|(p, _)| *p == project).map(|(_, a)| a)).cloned(),
+        _ => named.cloned(),
+    }
+}
+
 /// The agent as this Mac has it. Google's one is Antigravity where that is installed:
 /// the older command signs in no private accounts any more.
 fn installed(agent: &str, all: &[agents::AgentInfo]) -> Result<&'static str, String> {
@@ -243,10 +324,11 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
 }
 
 /// Opens a session next to the ones already there; never takes over one of them.
-fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String]) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn open_new(app: &AppHandle, path: &str, agent: &str, account: Option<String>, model: Option<String>, effort: Option<String>, extra: &[String], permit: lock::Permit) -> Result<String, String> {
     let instance = crate::chat_mcp::next_instance(app, path, agent);
     let before = app.state::<App>().sessions.list();
-    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra)?;
+    let slug = crate::open_session_selected(app, path.into(), agent.into(), instance, None, None, false, account, 0, tiles::View::Term, model, effort, extra, permit)?;
     if before.iter().any(|s| s.slug == slug) {
         return Err(tr!("W tym miejscu ktoś właśnie otworzył inną sesję.", "Someone has just opened another session in this place.").into());
     }
@@ -263,9 +345,6 @@ fn send(app: &AppHandle, pane: Option<ChatPane>, slug: &str, text: &str) -> Resu
     };
     if screen(&pane.agent, &tmux.chat_look(&pane)?) != (Screen::Ready { empty: true }) {
         return Err(BUSY.into());
-    }
-    if app.state::<lock::Lock>().is_locked() {
-        return Err(LOCKED.into());
     }
     tmux.paste_text(&pane, text)
 }
@@ -313,7 +392,7 @@ pub fn flow_runs(lock: State<lock::Lock>, flows: State<AppFlows>) -> Result<Vec<
 
 /// Without Desk's tools a session has no way to hand its work in: say it now, not at night.
 fn can_hand_in(def: &Definition, tools: bool) -> Result<(), String> {
-    if tools || def.roles.iter().all(writes_results) {
+    if tools || def.roles.iter().all(has_no_tools) {
         return Ok(());
     }
     Err(tr!(
@@ -382,7 +461,7 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     }
     let all = agents::list(&layout::load(&app.state::<App>().layout_path).agents);
     let agent = installed("claude", &all).or_else(|_| installed("codex", &all))?;
-    let slug = open_new(&app, &project, agent, None, None, None, &[])?;
+    let slug = open_new(&app, &project, agent, None, None, None, &[], lock::Permit::Unlocked)?;
     let text = tr!(
         format!("W pliku .desk/workflows/{id}.json jest workflow „{}”, a ja chcę go zmienić. Przeczytaj ten plik i wywołaj narzędzie Desk `workflow_guide`. Niczego jeszcze nie zmieniaj: potwierdź jednym zdaniem, a ja napiszę, co poprawić. Poprawioną wersję wyślij przez `workflow_draft` z tym samym id.", def.name),
         format!("The file .desk/workflows/{id}.json holds the workflow \"{}\" and I want to change it. Read that file and call the Desk tool `workflow_guide`. Change nothing yet: confirm in one sentence and I will write what to correct. Send the corrected version through `workflow_draft` with the same id.", def.name)
@@ -391,7 +470,8 @@ pub fn flow_edit(app: AppHandle, lock: State<lock::Lock>, flows: State<AppFlows>
     std::thread::spawn(move || {
         // It may ask about trust first: the owner is right there and answers.
         let until = Instant::now() + Duration::from_secs(120);
-        while Instant::now() < until && send(&app, None, &to, &text).is_err() {
+        let locked = || app.state::<lock::Lock>().is_locked();
+        while Instant::now() < until && (locked() || send(&app, None, &to, &text).is_err()) {
             std::thread::sleep(Duration::from_millis(500));
         }
     });
@@ -451,6 +531,18 @@ mod tests {
         let def = |agent: &str| parse(&json!({ "name": "Nocne", "roles": [{ "id": "a", "agent": agent, "task": "Szukaj." }], "links": [] })).unwrap();
         assert!(can_hand_in(&def("claude"), true).is_ok() && can_hand_in(&def("gemini"), false).is_ok());
         assert!(can_hand_in(&def("claude"), false).unwrap_err().contains("Serwer MCP „desk”"));
+    }
+
+    /// Its limit is read from the same account the session is opened on.
+    #[test]
+    fn a_project_with_its_own_claude_account_uses_it() {
+        let own = HashMap::from([("/sklep".to_string(), "firma2".to_string())]);
+        let named = "k3".to_string();
+        assert_eq!(account_of("claude", None, "/sklep", &own).as_deref(), Some("firma2"));
+        assert_eq!(account_of("claude", Some(&named), "/sklep", &own).as_deref(), Some("k3"));
+        assert_eq!(account_of("claude", None, "/inny", &own), None);
+        assert_eq!(account_of("codex", None, "/sklep", &own), None);
+        assert_eq!(account_of("antigravity", Some(&named), "/sklep", &own), None);
     }
 
     #[test]

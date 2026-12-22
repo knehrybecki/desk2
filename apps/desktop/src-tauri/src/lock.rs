@@ -36,6 +36,22 @@ pub struct Lock {
     covers: Mutex<()>,
 }
 
+/// Who wants a session opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Permit {
+    /// Somebody at the keyboard, the phone or a tool: only while Desk is unlocked.
+    Unlocked,
+    /// A workflow the owner started before locking Desk works on through the night.
+    /// It opens only sessions of the definition the owner approved.
+    OwnersRun,
+}
+
+impl Permit {
+    pub fn check(self, lock: &Lock) -> Result<(), String> {
+        if self == Self::OwnersRun { Ok(()) } else { crate::unlocked(lock) }
+    }
+}
+
 impl Lock {
     fn snapshot(&self) -> (bool, u64) {
         *self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -355,6 +371,38 @@ fn authenticate(_app: &AppHandle, _reason: &str, password: Option<&str>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_owners_run_passes_a_locked_desk() {
+        let lock = Lock::default();
+        assert!(Permit::Unlocked.check(&lock).is_ok() && Permit::OwnersRun.check(&lock).is_ok());
+        lock.set_locked_for_test(true);
+        assert!(Permit::Unlocked.check(&lock).is_err() && Permit::OwnersRun.check(&lock).is_ok());
+    }
+
+    /// A second place that hands the pass out would open Desk's lock to whoever reaches it.
+    #[test]
+    fn the_pass_is_given_out_in_one_place() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for path in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut all = vec![];
+        sources(&src, &mut all);
+        let given: Vec<(String, usize)> = all
+            .iter()
+            .filter(|p| !p.ends_with("lock.rs"))
+            .map(|p| (p.strip_prefix(&src).unwrap().display().to_string().replace('\\', "/"), std::fs::read_to_string(p).unwrap().matches("OwnersRun").count()))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        assert_eq!(given, [("flow/host.rs".to_string(), 1)]);
+    }
 
     #[test]
     fn lock_and_unlock_transitions_bump_epoch_and_fence_queued_work() {

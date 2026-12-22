@@ -48,7 +48,13 @@ pub fn commit(project: &Path, dir: &Path, branch: &str, message: &str) -> Result
         let root = root(project, dir, branch)?;
         let last = last(&root, branch)?;
         let tree = tree(&root)?;
-        let new = if tree == tree_of(&root, &last)? { None } else { Some(write(&root, &tree, &last, message)?) };
+        let new = if tree != tree_of(&root, &last)? {
+            Some(write(&root, &tree, &last, message)?)
+        } else {
+            // Desk went down right after this very commit and asks for it again.
+            let done = at(&root, START).is_some_and(|start| start != last) && git(&root, &["log", "-1", "--format=%B", &last])?.trim() == message.trim();
+            done.then(|| last.clone())
+        };
         settle(&root, branch, new.as_deref().unwrap_or(&last), "--mixed")?;
         Ok(new)
     })
@@ -60,11 +66,12 @@ pub fn set_aside(project: &Path, dir: &Path, branch: &str, to: &str, message: &s
         let root = root(project, dir, branch)?;
         let last = last(&root, branch)?;
         let tree = tree(&root)?;
-        let mut saved = None;
+        let target = format!("refs/heads/{to}");
+        // It is there when an earlier try saved the work and could not clean the copy, or
+        // when Desk went down right after both.
+        let before = at(&root, &target);
+        let mut saved = before.clone();
         if tree != tree_of(&root, &last)? {
-            let target = format!("refs/heads/{to}");
-            // It is there when an earlier try saved the work and could not clean the copy.
-            let before = at(&root, &target);
             saved = match &before {
                 Some(b) if tree_of(&root, b)? == tree => before,
                 _ => {
@@ -298,6 +305,23 @@ mod tests {
         run_git(&c.dir, &["switch", "-q", "--detach"]);
         assert_eq!(make(&p, RUN, "wspolna").unwrap().dir, c.dir);
         assert_eq!(run_git(&c.dir, &["rev-parse", "--abbrev-ref", "HEAD"]), c.branch);
+    }
+
+    /// Desk may go down after git has done its part and before that is written down.
+    #[test]
+    fn a_commit_asked_for_twice_is_one_commit() {
+        let (_t, p) = repo();
+        let c = make(&p, RUN, "wspolna").unwrap();
+        let save = |text: &str| commit(&p, &c.dir, &c.branch, text).unwrap();
+        fs::write(c.dir.join("a.txt"), "dobre\n").unwrap();
+        let first = save("Zły VAT\n\nWorkflow „Nocne”, runda 1.").unwrap();
+        assert_eq!(save("Zły VAT\n\nWorkflow „Nocne”, runda 1."), Some(first));
+        assert_eq!(save("Inna sprawa"), None, "nothing changed for it");
+        fs::write(c.dir.join("a.txt"), "zepsute\n").unwrap();
+        let aside = format!("wf/{RUN}/odlozone-1");
+        let put = || set_aside(&p, &c.dir, &c.branch, &aside, "Odłożone").unwrap();
+        let first = put().unwrap();
+        assert_eq!(put(), Some(first));
     }
 
     #[test]

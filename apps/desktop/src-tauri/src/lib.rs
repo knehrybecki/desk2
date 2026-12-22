@@ -851,7 +851,7 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[])
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[], lock::Permit::Unlocked)
 }
 /// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
@@ -868,9 +868,10 @@ fn open_session_selected(
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
     extra: &[String],
+    permit: lock::Permit,
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
-    unlocked(&lock)?;
+    permit.check(&lock)?;
     let app = handle.state::<App>();
     let dir = Path::new(&path);
     if !dir.is_dir() {
@@ -960,12 +961,12 @@ fn open_session_selected(
             return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
         }
     }
-    unlocked(&lock)?;
+    permit.check(&lock)?;
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {
             tiles::remember(&app.hooks.state_dir, &slug, resume.as_deref())?;
         }
-        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent))
+        start_terminal(handle, &app, &info, command, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
     Ok(slug)
 }
@@ -978,6 +979,7 @@ fn start_terminal(
     acct_env: &[(String, String)],
     nesting_depth: u32,
     perm_default: &str,
+    permit: lock::Permit,
 ) -> Result<(), String> {
     let tmux::SessionInfo { slug, path, agent, instance, account } = info;
     let account_tag = account.as_str();
@@ -1014,7 +1016,7 @@ fn start_terminal(
     let mut env: Vec<(&str, String)> = env.into();
     env.extend(acct_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
     env.extend(permission_env.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    unlocked(&handle.state::<lock::Lock>())?;
+    permit.check(&handle.state::<lock::Lock>())?;
 
     let mcp_reg = handle.try_state::<mcp::AppMcp>().and_then(|mcp| {
         let support = env::support_dir();
@@ -1081,7 +1083,7 @@ fn set_tile_view(handle: AppHandle, slug: String, view: tiles::View) -> Result<(
             let account = (!info.account.is_empty()).then_some(info.account.as_str());
             let env = accounts::env_for(&env::support_dir(), &env::home(), &info.agent, account)?;
             let saved_layout = layout::load(&app.layout_path);
-            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent))
+            start_terminal(&handle, &app, info, command.into(), &env, 0, saved_layout.perm_for(&info.agent), lock::Permit::Unlocked)
         })
     } else {
         let info = app.terminals().into_iter().find(|s| s.slug == slug).ok_or("No such tile")?;
@@ -1115,7 +1117,7 @@ fn open_session(
     model:Option<String>,effort:Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[])
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[], lock::Permit::Unlocked)
 }
 
 /// The server of the VPN config saved for prompt rewriting (never the key).
