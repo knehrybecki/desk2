@@ -900,16 +900,13 @@ export class ChatStore {
   }
 
   /**
-   * Gives a message to the agent while it works. A terminal takes it like a typed line,
-   * Claude reads it at its next step. False: this agent only reads between turns.
+   * Gives a message to the agent while it works; Claude reads it at its next step.
+   * False: the message waits for the end of the turn. So it does with an open permission
+   * request or question, and in a terminal, where pasted text could answer such a dialog.
    */
   async steer(id: string, text: string, attachments: ChatAttachment[] = []): Promise<boolean> {
     const t = this.threads.get(id);
-    if (!t?.chat.busy || t.meta.mcpChanging || this.suspended.has(id)) return false;
-    if (t.meta.mirror && this.mirror) {
-      await this.send(id, text, attachments);
-      return true;
-    }
+    if (!t?.chat.busy || t.chat.pending || t.meta.mirror || t.meta.mcpChanging || this.suspended.has(id) || this.configuring.has(id)) return false;
     if (!this.backend.steer || !t.meta.started || t.meta.apiFallback || threadModel(t.meta).agent !== "claude") return false;
     try {
       await this.backend.steer(id, text, attachments);
