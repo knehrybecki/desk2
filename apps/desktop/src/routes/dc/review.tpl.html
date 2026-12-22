@@ -213,7 +213,7 @@
               <span class="subheading">Commit</span>
               <span class="caption mono muted">{{stagedHint}}</span>
             </div>
-            <textarea class="field mono" rows="3" aria-label="Opis commita" value="{{commitText}}" onChange="{{typeCommit}}" placeholder="Opisz, co się zmieniło"></textarea>
+            <textarea class="field mono" data-autocorrect="on" rows="3" aria-label="Opis commita" value="{{commitText}}" onChange="{{typeCommit}}" placeholder="Opisz, co się zmieniło"></textarea>
             <div class="between wrap">
               <span class="caption muted">{{commitHint}}</span>
               <button type="button" class="btn-primary btn-sm" disabled="{{commitDisabled}}" onClick="{{commit}}">Commit</button>

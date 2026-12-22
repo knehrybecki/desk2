@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "core:default",
+    "allow-autocorrect",
     "core:window:allow-start-dragging",
     "notification:default",
     "dialog:allow-open",

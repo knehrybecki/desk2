@@ -5,11 +5,13 @@ import { RouterProvider } from "@tanstack/react-router";
 import { router } from "@/router";
 import "./index.css";
 import { startBotEyes } from "@/lib/botEyes";
+import { startAutocorrect } from "@/lib/autocorrect";
 import { hasFileDrag } from "@/lib/dropPath";
 import { applyPrefs } from "@/state/prefs";
 
 applyPrefs();
 startBotEyes();
+startAutocorrect();
 
 // A file dropped where nothing takes it would open in place of the whole app.
 for (const type of ["dragover", "drop"] as const) {

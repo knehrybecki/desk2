@@ -190,7 +190,7 @@ export function BotFormScreen({ w, id, start, act, explain, onSaved, onBack }: {
             <TextInput value={form.name} onChangeText={(name) => setForm({ ...form, name })} maxLength={60} accessibilityLabel={w.botName} placeholder={w.botName} placeholderTextColor={C.muted} style={[s.field, { flex: 1 }]} />
           </View>
           <TextInput
-            multiline value={form.prompt} onChangeText={(prompt) => setForm({ ...form, prompt })} accessibilityLabel={w.botJob} placeholder={w.botJobHint} placeholderTextColor={C.muted}
+            autoCorrect multiline value={form.prompt} onChangeText={(prompt) => setForm({ ...form, prompt })} accessibilityLabel={w.botJob} placeholder={w.botJobHint} placeholderTextColor={C.muted}
             style={[s.field, s.job]}
           />
           {cards.map((rows, i) => (

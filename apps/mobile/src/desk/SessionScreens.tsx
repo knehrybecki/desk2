@@ -127,7 +127,7 @@ function QuestionCard({ w, who, questions, busy, onAnswer }: { w: Words; who: st
               );
             })}
             <TextInput
-              value={own[q.question] ?? ''} editable={!busy} accessibilityLabel={`${w.ownAnswer}: ${q.question}`} placeholder={w.ownAnswer} placeholderTextColor={C.muted} style={s.own}
+              autoCorrect value={own[q.question] ?? ''} editable={!busy} accessibilityLabel={`${w.ownAnswer}: ${q.question}`} placeholder={w.ownAnswer} placeholderTextColor={C.muted} style={s.own}
               onChangeText={(text) => { setOwn((all) => ({ ...all, [q.question]: text })); if (!q.multi && text) setPicked((all) => ({ ...all, [q.question]: [] })); }}
             />
           </View>
@@ -253,7 +253,7 @@ export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, 
               </View>
             ) : null}
             <TextInput
-              ref={input} autoFocus={writing} multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
+              ref={input} autoCorrect autoFocus={writing} multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
               onBlur={() => setWriting(false)} accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.muted} style={s.input}
             />
             <View style={s.tools}>

@@ -459,6 +459,7 @@ export const pl = {
   "opt.fontUp": "Zwiększ czcionkę",
   "opt.fontInput": "Czcionka terminali w pikselach",
   "opt.layout": "Układ i zachowanie",
+  "opt.autocorrect": "Poprawiaj literówki podczas pisania",
   "opt.autoPlace": "Nowe projekty w wolne miejsce",
   "opt.columns": "Kolumny",
   "opt.columnsHint": "⌘L układa wszystko od nowa.",

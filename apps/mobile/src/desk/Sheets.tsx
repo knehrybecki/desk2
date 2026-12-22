@@ -134,7 +134,7 @@ export function TextSheet({ w, title, hint, long, load, save, onClose }: {
     <Sheet title={title} closeLabel={w.close} onClose={onClose}>
       <View style={{ paddingHorizontal: 16, gap: 12 }}>
         <TextInput
-          multiline={long} autoFocus={!long} value={text ?? ''} editable={text !== null && !busy} onChangeText={setText} onSubmitEditing={long ? undefined : () => { void send(); }}
+          autoCorrect={long} multiline={long} autoFocus={!long} value={text ?? ''} editable={text !== null && !busy} onChangeText={setText} onSubmitEditing={long ? undefined : () => { void send(); }}
           accessibilityLabel={hint} placeholder={text === null && !error ? w.loading : hint} placeholderTextColor={C.muted} style={[s.field, long && { minHeight: 200, maxHeight: 360, textAlignVertical: 'top', lineHeight: 23 }]}
         />
         {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
@@ -243,7 +243,7 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
             />
           ))}
         </Card>
-        <TextInput multiline value={task} onChangeText={setTask} accessibilityLabel={w.task} placeholder={w.task} placeholderTextColor={C.muted} style={[s.field, s.task]} />
+        <TextInput autoCorrect multiline value={task} onChangeText={setTask} accessibilityLabel={w.task} placeholder={w.task} placeholderTextColor={C.muted} style={[s.field, s.task]} />
         {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
         <Button kind="main" label={busy ? w.starting : w.start} disabled={busy || !project || !agent} onPress={() => { void start(); }} />
       </View>

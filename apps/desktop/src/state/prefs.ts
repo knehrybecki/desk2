@@ -11,6 +11,8 @@ export interface Prefs {
   faceUnlock: boolean;
   /** Explicit opt-in; route changes never own the camera. */
   gesturesEnabled: boolean;
+  /** Typos are corrected while writing (`lib/autocorrect.ts`). On by default. */
+  autocorrect: boolean;
 }
 
 const KEY = "desk2.prefs";
@@ -24,13 +26,15 @@ function storage(): Storage | null {
   }
 }
 
-function load(): Prefs {
+/** What is saved now: another window may have changed it since this one opened. */
+export function readPrefs(): Prefs {
   const fresh: Prefs = {
     lang: detectLang(typeof navigator === "undefined" ? "" : navigator.language),
     windowTheme: DEFAULT_WINDOW_THEME,
     term: DEFAULT_THEME,
     faceUnlock: false,
     gesturesEnabled: false,
+    autocorrect: true,
   };
   try {
     const raw = JSON.parse(storage()?.getItem(KEY) ?? "null") as Partial<Prefs> | null;
@@ -41,13 +45,14 @@ function load(): Prefs {
       term: themeById(raw.term).id,
       faceUnlock: raw.faceUnlock === true,
       gesturesEnabled: raw.gesturesEnabled === true,
+      autocorrect: raw.autocorrect !== false,
     };
   } catch {
     return fresh;
   }
 }
 
-let current: Prefs = load();
+let current: Prefs = readPrefs();
 
 export function getPrefs(): Prefs {
   return current;

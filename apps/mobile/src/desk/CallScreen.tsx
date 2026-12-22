@@ -91,7 +91,7 @@ export function CallScreen({ callState, callSec, callLines, callMuted, callSpeak
         </ScrollView>
         {textReply ? (
           <View style={s.pill}>
-            <TextInput accessibilityLabel={copy.callText} placeholder={copy.callText} placeholderTextColor={C.muted} multiline value={textReply.value} onChangeText={textReply.onChange} style={s.input} />
+            <TextInput accessibilityLabel={copy.callText} placeholder={copy.callText} placeholderTextColor={C.muted} autoCorrect multiline value={textReply.value} onChangeText={textReply.onChange} style={s.input} />
             <Round light d={ICON.up} label={copy.send} disabled={textReply.busy || !textReply.value.trim()} onPress={textReply.onSend} />
           </View>
         ) : null}
