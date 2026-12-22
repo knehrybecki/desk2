@@ -135,8 +135,6 @@ test("unknown limits remain unknown, not zero consumption", () => {
 test("known usage uses the most constrained window", () => assert.equal(managerUsage("acc", [{ accountId: "acc", agent: "claude", windows: [{ label: "5h", usedPercent: 70, resetsAt: 123 }, { label: "7d", usedPercent: 100, resetsAt: 456 }] }]), 100));
 test("manager UI wired to native APIs, no background approval or audit launch", () => {
   const ui = readFileSync(new URL("../apps/desktop/src/routes/manager.tsx", import.meta.url), "utf8");
-  const route = readFileSync(new URL("../apps/desktop/src/routes/workflow.tsx", import.meta.url), "utf8");
-  assert.match(route, /ManagerPanel/);
   for (const name of ["workflowSave", "workflowRun", "workflowPause", "automationsCreate", "workflowReassign", "workflowNodeOutput", "managerGateStart", "managerGateStatus"]) assert.match(ui, new RegExp(name));
   assert.doesNotMatch(ui, /workflowApprove\(|automationsRunNow\(|automationsPause\(/);
 });

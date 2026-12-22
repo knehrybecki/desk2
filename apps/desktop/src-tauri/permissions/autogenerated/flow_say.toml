@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-say"
+description = "Enables the flow_say command without any pre-configured scope."
+commands.allow = ["flow_say"]
+
+[[permission]]
+identifier = "deny-flow-say"
+description = "Denies the flow_say command without any pre-configured scope."
+commands.deny = ["flow_say"]

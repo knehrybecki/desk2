@@ -212,7 +212,7 @@ export function ChatLauncher({
             <Terminal size={13} aria-hidden="true" /> Terminal
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={onWorkflow}>
-            <WorkflowIcon size={13} aria-hidden="true" /> Zadania
+            <WorkflowIcon size={13} aria-hidden="true" /> Workflow
           </button>
           <button type="button" className="btn-ghost btn-sm" onClick={onSettings}>
             <SlidersHorizontal size={13} aria-hidden="true" /> Ustawienia agentów

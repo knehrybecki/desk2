@@ -86,6 +86,16 @@ pub(crate) struct ChatPane {
     pub root: PathBuf,
 }
 
+/// What a pane shows: the visible rows, the cursor in them, and whether the agent still runs there.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ChatLook {
+    pub title: String,
+    pub screen: String,
+    pub row: usize,
+    pub col: usize,
+    pub runs: bool,
+}
+
 impl ChatPane {
     fn accepts(&self, current: &str) -> bool {
         match self.agent.as_str() {
@@ -572,6 +582,26 @@ impl Tmux {
             return Err("expired: pane changed".into());
         }
         Ok((title.to_owned(), screen.to_owned()))
+    }
+
+    /// The pinned pane as it is now, in one tmux call.
+    pub(crate) fn chat_look(&self, pane: &ChatPane) -> Result<ChatLook, String> {
+        let result = self.run(&["display-message", "-p", "-t", &pane.id,
+            "#{pane_pid}\t#{cursor_y}\t#{cursor_x}\t#{pane_current_command}\t#{pane_title}",
+            ";", "capture-pane", "-p", "-t", &pane.id])?;
+        let (header, screen) = result.split_once('\n').ok_or("missing pane")?;
+        let fields: Vec<_> = header.splitn(5, '\t').collect();
+        let [pid, row, col, command, title] = fields.as_slice() else { return Err("missing pane".into()) };
+        if *pid != pane.pid.to_string() {
+            return Err("expired: pane changed".into());
+        }
+        Ok(ChatLook {
+            title: title.to_string(),
+            screen: screen.into(),
+            row: row.parse().map_err(|_| "Invalid terminal cursor")?,
+            col: col.parse().map_err(|_| "Invalid terminal cursor")?,
+            runs: pane.accepts(&foreground_name(pane.pid, command)),
+        })
     }
 
     fn ensure_chat_agent(&self, target: &ChatPane) -> Result<(), String> {

@@ -57,6 +57,7 @@ pub mod preview;
 pub mod process_guard;
 pub mod file_panel;
 pub mod file_panel_preview;
+pub mod flow;
 pub mod project;
 pub mod prompt_ai;
 pub mod pty;
@@ -850,8 +851,9 @@ pub(crate) fn open_session_inner(
     nesting_depth: u32,
     view: tiles::View,
 ) -> Result<String, String> {
-    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None)
+    open_session_selected(handle, path, agent, instance, command, resume, restore, account, nesting_depth, view, None, None, &[])
 }
+/// `extra`: arguments Desk itself adds for this one session.
 #[allow(clippy::too_many_arguments)]
 fn open_session_selected(
     handle: &AppHandle,
@@ -865,6 +867,7 @@ fn open_session_selected(
     nesting_depth: u32,
     _view: tiles::View,
     model:Option<String>,effort:Option<String>,
+    extra: &[String],
 ) -> Result<String, String> {
     let lock = handle.state::<lock::Lock>();
     unlocked(&lock)?;
@@ -936,7 +939,11 @@ fn open_session_selected(
         agents::command_for(&agent, &saved_layout.agents)
             .ok_or_else(|| format!("unknown agent: {agent}"))?
     };
-    let command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    let mut command=agents::selected_command(&agent,&command,model.as_deref(),effort.as_deref())?;
+    for arg in extra {
+        command.push(' ');
+        command.push_str(&if cfg!(windows) { agents::ps_quote(arg) } else { tmux::shell_quote(arg) });
+    }
     if owners.chats.contains_key(&slug) || app.sessions.has(&slug) {
         return Err(format!(
             "tmux session {slug} already belongs to another folder"
@@ -1108,7 +1115,7 @@ fn open_session(
     model:Option<String>,effort:Option<String>,
 ) -> Result<String, String> {
     unlocked(&lock)?;
-    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort)
+    open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[])
 }
 
 /// The server of the VPN config saved for prompt rewriting (never the key).
@@ -2700,6 +2707,10 @@ impl mcp::McpHost for DesktopMcpHost {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
 
+    fn flow_tool(&self, slug: &str, project: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        flow::host::tool(&self.app, slug, project, tool, args, |path| self.is_known_project(path))
+    }
+
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
         let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
     }
@@ -3156,6 +3167,8 @@ pub fn run() {
                 }
             });
             app.manage(mcp::AppMcp(mcp_engine));
+            // After the sessions and the tools they get.
+            flow::host::setup(app.handle(), &support);
             let mut disabled_guardian = saved.guardian.clone();
             disabled_guardian.enabled = false;
             app.manage(guardian::AppGuardian(guardian::Guardian::new(
@@ -3476,6 +3489,17 @@ pub fn run() {
             orchestrator::manager_gate_preview,
             orchestrator::manager_gate_status,
             orchestrator::manager_gate_reset,
+            flow::host::flow_list,
+            flow::host::flow_runs,
+            flow::host::flow_run,
+            flow::host::flow_apply,
+            flow::host::flow_pause,
+            flow::host::flow_resume,
+            flow::host::flow_stop,
+            flow::host::flow_say,
+            flow::host::flow_answer,
+            flow::host::flow_peek,
+            flow::host::flow_edit,
             orchestrator::workflow_pause,
             orchestrator::workflow_stop,
             orchestrator::workflow_approve,
@@ -3885,6 +3909,20 @@ mod acl_tests {
     use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    /// A command missing there is refused only when somebody clicks.
+    #[test]
+    fn every_command_is_granted_to_some_window() {
+        let list = include_str!("../build.rs").split_once("const COMMANDS: &[&str] = &[").unwrap().1.split_once("];").unwrap().0;
+        let granted = [include_str!("../capabilities/default.json"), include_str!("../capabilities/session.json")].concat();
+        let missing: Vec<&str> = list
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+            .filter(|cmd| !granted.contains(&format!("\"allow-{}\"", cmd.replace('_', "-"))))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(list.contains("\"flow_run\""));
+    }
 
     fn call(label: &str, url: &str, cmd: &str) -> Result<String, String> {
         let app = mock_builder()

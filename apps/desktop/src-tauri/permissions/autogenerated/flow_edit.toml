@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-flow-edit"
+description = "Enables the flow_edit command without any pre-configured scope."
+commands.allow = ["flow_edit"]
+
+[[permission]]
+identifier = "deny-flow-edit"
+description = "Denies the flow_edit command without any pre-configured scope."
+commands.deny = ["flow_edit"]

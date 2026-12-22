@@ -447,7 +447,7 @@ impl Config {
             cmd.args(["--permission-prompt-tool", "stdio"]);
         }
         match self.permission {
-            Permission::Yolo => cmd.arg("--dangerously-skip-permissions"),
+            Permission::Yolo => cmd.args(crate::agents::claude_full().split(' ')),
             Permission::Ask => cmd.args(["--permission-mode", "default"]),
             Permission::Edit => cmd.args(["--permission-mode", "acceptEdits"]),
             Permission::Read if self.mcp.inspect => cmd.args(CLAUDE_READ_TOOLS),
