@@ -1,4 +1,5 @@
 import { isTauriRuntime } from "./runtime";
+import type { BarMarks } from "./bar";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -75,6 +76,7 @@ import { FLOW_DRAFT_EVENT, FLOW_PLAN_EVENT, FLOW_RUN_EVENT, WORKFLOW_BUS_EVENT, 
 import { flowFixture } from "./flowFixture";
 import type {
   ScreenActivity,
+  ScreenFront,
   ScreenCapture,
   ScreenPermissions,
   ScreenSnapshot,
@@ -150,6 +152,7 @@ import type {
   VoiceShortcut,
   VoiceSpeakingEvent,
   VoiceStartOptions,
+  VoiceStopOptions,
   IncomingCallEvent,
   McpActionLogEntry,
   McpNotificationEvent,
@@ -1557,23 +1560,32 @@ export const api = {
           activeProfileId: profileId ?? null,
           sessions: [],
         },
-  freefallOpen: async (prompt?: string, autoListen?: boolean): Promise<void> => {
-    if (isTauriRuntime()) {
-      await invoke("freefall_open", { prompt: prompt ?? null, autoListen: autoListen ?? false });
-    }
+  /** The bar over the system (state/bar.tsx). `voice`: called out loud, so it listens at once. */
+  freefallOpen: async (voice = false): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_open", { voice });
   },
   freefallClose: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("freefall_close");
   },
-  freefallToggle: async (prompt?: string, autoListen?: boolean): Promise<boolean> =>
-    isTauriRuntime()
-      ? invoke<boolean>("freefall_toggle", { prompt: prompt ?? null, autoListen: autoListen ?? false })
-      : false,
-  freefallResize: async (height: number): Promise<void> => {
-    if (isTauriRuntime()) await invoke("freefall_resize", { height });
+  /** Registers the keys that call the bar; rejects, with the old ones still working, when they cannot be had. */
+  freefallShortcut: async (keys: Record<string, string>): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_shortcut", { keys });
   },
-  freefallFocusMain: async (): Promise<void> => {
-    if (isTauriRuntime()) await invoke("freefall_focus_main");
+  /** What the person did in the bar since the last time: a BarOrder (JSON) each. */
+  freefallOrders: async (): Promise<string[]> => (isTauriRuntime() ? invoke<string[]>("freefall_orders") : []),
+  onFreefallOrders: async (cb: () => void): Promise<() => void> =>
+    isTauriRuntime() ? listenLocal("freefall://orders", () => cb()) : () => {},
+  /** What the bar should show: a BarView (JSON). */
+  freefallShow: async (view: string): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_show", { view });
+  },
+  /** Draws over the other applications, instead of what was there; null takes it away. Resolves when the core has it. */
+  freefallDraw: async (marks: BarMarks | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("freefall_draw", { marks });
+  },
+  /** Brings Desk's window in front of the other applications. */
+  showDesk: async (): Promise<void> => {
+    if (isTauriRuntime()) await invoke("show_desk");
   },
   localGrounderStatus: async (): Promise<LocalGrounderStatus> =>
     isTauriRuntime()
@@ -2260,9 +2272,10 @@ export const api = {
   },
 
   // --- voice (voice.rs) ---
-  voiceStart: async (opts?: VoiceStartOptions): Promise<void> => {
+  /** The answer: the number of the recording, `captureId` in the events about it. */
+  voiceStart: async (opts?: VoiceStartOptions): Promise<number | null> => {
     if (isTauriRuntime()) {
-      await invoke(
+      return await invoke<number>(
         "voice_start",
         opts
           ? {
@@ -2274,13 +2287,14 @@ export const api = {
             }
           : undefined,
       );
-      return;
     }
     voiceFixtureStart(opts);
+    return null;
   },
-  voiceStop: async (): Promise<void> => {
+  /** Without `which` it stops whoever listens. */
+  voiceStop: async (which?: VoiceStopOptions): Promise<void> => {
     if (isTauriRuntime()) {
-      await invoke("voice_stop");
+      await invoke("voice_stop", { ...which });
       return;
     }
     voiceFixtureStop();
@@ -2369,12 +2383,19 @@ export const api = {
       : { supported: true, accessibility: true, screenRecording: true, reason: null },
   screenAx: async (): Promise<ScreenSnapshot> =>
     isTauriRuntime() ? invoke<ScreenSnapshot>("screen_ax") : { app: "", window: "", elements: [] },
+  /** The application in front and its window, without what is in it. */
+  screenFront: async (): Promise<ScreenFront> =>
+    isTauriRuntime() ? invoke<ScreenFront>("screen_front") : { app: "", window: "", id: null },
+  /** The window that a click at this point goes to, once the bar has stepped aside. */
+  screenWindowAt: async (x: number, y: number): Promise<ScreenFront> =>
+    isTauriRuntime() ? invoke<ScreenFront>("screen_window_at", { x, y }) : { app: "", window: "", id: null },
   screenCapture: async (): Promise<ScreenCapture> =>
     isTauriRuntime() ? invoke<ScreenCapture>("screen_capture") : liveFixtureCapture(),
   screenActivity: async (): Promise<ScreenActivity> =>
     isTauriRuntime() ? invoke<ScreenActivity>("screen_activity") : liveFixtureActivity(),
-  screenClick: async (x: number, y: number, button: "left" | "right", double: boolean): Promise<void> => {
-    if (isTauriRuntime()) await invoke("screen_click", { x, y, button, double });
+  /** `window`: the number of the only window that may get it, when the person was asked about one. */
+  screenClick: async (x: number, y: number, button: "left" | "right", double: boolean, window: number | null): Promise<void> => {
+    if (isTauriRuntime()) await invoke("screen_click", { x, y, button, double, window });
     else liveFixtureDo(`click ${x},${y}`, { x, y });
   },
   screenMove: async (x: number, y: number): Promise<void> => {
@@ -2413,8 +2434,8 @@ export const api = {
       ? invoke("screen_ground_target", { target, preferLocal })
       : null,
   /** Esc Esc guard: while on, two Escapes within 600 ms emit live://stop. */
-  liveGuard: async (active: boolean): Promise<void> => {
-    if (isTauriRuntime()) await invoke("live_guard", { active });
+  liveGuard: async (mode: "off" | "listening" | "working"): Promise<void> => {
+    if (isTauriRuntime()) await invoke("live_guard", { mode });
   },
   onLiveStop: async (cb: () => void): Promise<() => void> =>
     isTauriRuntime() ? listen(LIVE_STOP_EVENT, () => cb()) : () => {},

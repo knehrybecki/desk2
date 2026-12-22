@@ -227,7 +227,7 @@ describe("CallEngine integration (mocked backends, silent)", () => {
     expect(engine.getSnapshot().listening).toBe(true);
 
     engine.end();
-    expect(backend.voiceStop).toHaveBeenCalled();
+    expect(backend.voiceStop).toHaveBeenCalledWith({ owner: "call" });
     expect(engine.getSnapshot().phase).toBe("ended");
   });
 

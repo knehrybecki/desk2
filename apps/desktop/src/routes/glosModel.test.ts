@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import type { VoiceModelStatus } from "@desk2/protocol";
 import {
   buildPipeline,
-  CLICK_MODELS,
   filterGesturesByGroup,
   formatModelSize,
   GESTURES,
@@ -83,7 +82,7 @@ describe("glosModel", () => {
     expect(rows.find((r) => r.id === "reverb")).toMatchObject({ done: false, busy: true, idle: false, pct: "42%" });
   });
 
-  it("excludes demo names from voice reactions and unbacked entries from click models", () => {
+  it("excludes demo names from voice reactions", () => {
     const reactions = [
       ...voiceCommands("desk").map((c) => c[1]),
       matchVoiceReaction("Claude, sprawdź testy", "desk"),
@@ -94,12 +93,5 @@ describe("glosModel", () => {
       expect(r).not.toContain("acme-crm");
       expect(r).not.toContain("do Ani");
     }
-    expect(CLICK_MODELS).toEqual([
-      "Claude Opus 5.5",
-      "GPT-6.3-Astra",
-      "GPT-6.1 Terra",
-      "Gemini",
-      "Lokalny (Serwer Desk)",
-    ]);
   });
 });

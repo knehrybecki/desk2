@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "freefall-marks",
+  "description": "Capability for what Desk draws over the other applications: it shows what Desk's window tells it, nothing more",
+  "webviews": [
+    "freefall-marks"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-freefall-marks"
+  ]
+}

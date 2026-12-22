@@ -19,7 +19,7 @@ describe("composer services", () => {
   final({owner:"chat",captureId:3,text:"hej desk, wpisz tekst"}); expect(text).toHaveBeenCalledWith("hej desk, wpisz tekst");
   await d.stop();await d.start();
   expect(backend.voiceStart).toHaveBeenCalledTimes(2);
-  await d.dispose(); expect(backend.voiceStop).toHaveBeenCalledTimes(2);
+  await d.dispose(); expect(backend.voiceStop.mock.calls).toEqual([[{owner:"chat"}],[{owner:"chat"}]]);
  });
  it("forwards selected native dictation provider and streams live partials verbatim", async () => {
   let partial:(x:any)=>void=()=>{}; let final:(x:any)=>void=()=>{}; let state:(x:any)=>void=()=>{};

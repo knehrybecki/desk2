@@ -16,6 +16,7 @@ import type { CoffeeLevel, Project, RunTarget, SessionInfo, Update } from "@desk
 import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
+import { SystemBar, useBarButton } from "@/state/bar";
 import { GestureProvider } from "@/state/gestures";
 import { WakeProvider } from "@/state/wake";
 import { CallOverlay, KillSessionDialog, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
@@ -47,11 +48,7 @@ type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | { kind: "kill
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
-  const path = useRouterState({ select: (s) => s.location.pathname });
   useTitlebar();
-  if (path === "/freefall") {
-    return <Outlet />;
-  }
   return (
     <div className="app2">
       <ToastProvider>
@@ -355,6 +352,7 @@ function ShellInner() {
     [desk, go, locked, setRunOpen, t, toast],
   );
 
+  const bar = useBarButton();
   const attention = useAttention();
   const openAttention = useCallback((card: { slug: string | null }) => {
     if (!card.slug) return;
@@ -601,7 +599,7 @@ function ShellInner() {
           kawaLevel={kawa}
           listening={listen > 0}
           onToggleListen={toggleListen}
-          onFreefall={() => { void api.freefallToggle(undefined, true).catch((e) => toast(String(e))); }}
+          bar={bar}
           update={update}
           onUpdate={() => setDlg({ kind: "upd" })}
           canQuit={Boolean(layout?.dropdown)}
@@ -612,6 +610,7 @@ function ShellInner() {
             <DeskLockedContext.Provider value={locked}>
               <GestureProvider>
                 <LiveProvider>
+                  <SystemBar />
                   <WakeProvider><Outlet /></WakeProvider>
                 </LiveProvider>
               </GestureProvider>

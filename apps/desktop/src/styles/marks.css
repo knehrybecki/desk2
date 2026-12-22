@@ -1,0 +1,27 @@
+/* What Desk draws over the other applications (routes/marks.tsx), after the mockup "Desk 2.0 — pasek nad systemem".
+   The page is as large as the part of the desktop that the agent has seen, and clear. */
+html, body { background: transparent; overflow: hidden; }
+.mk { position: fixed; inset: 0; overflow: clip; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; pointer-events: none; transition: opacity 0.25s; }
+.mk[data-gone="true"] { opacity: 0; }
+
+.mk-pointer { position: absolute; width: 30px; height: 30px; margin: -4px 0 0 -5px; filter: drop-shadow(0 3px 5px rgba(8, 24, 32, 0.4)); }
+.mk-pointer svg { display: block; }
+
+/* The small corner points at the place. */
+.mk-label { position: absolute; box-sizing: border-box; width: max-content; max-width: 260px; margin: 21px 0 0 17px; padding: 8px 14px; border-radius: 5px 17px 17px 17px; background: #000; color: var(--fg); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 20px 40px -14px rgba(8, 20, 28, 0.55); font-size: 14px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere; }
+[data-left="true"] > .mk-label { margin-left: 0; border-radius: 17px 5px 17px 17px; }
+[data-up="true"] > .mk-label { margin: 0 0 8px; border-radius: 17px 17px 17px 5px; }
+[data-left="true"][data-up="true"] > .mk-label { border-radius: 17px 17px 5px 17px; }
+
+.mk-ring { position: absolute; border-radius: 12px; box-shadow: 0 0 0 2.5px var(--amber), 0 0 0 8px color-mix(in srgb, var(--amber) 28%, transparent); }
+.mk-ring[data-round="true"] { border-radius: 50%; }
+
+/* The pointer comes from the bar, which hangs from the middle of the top edge. */
+@media (prefers-reduced-motion: no-preference) {
+  .mk-target .mk-pointer { animation: mkFly 0.7s cubic-bezier(0.3, 0.9, 0.25, 1) both; }
+  .mk-ring { animation: mkRing 0.5s 0.35s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  [data-left] > .mk-pointer, .mk-label { animation: mkIn 0.25s both; }
+}
+@keyframes mkFly { from { translate: calc(50vw - var(--x)) calc(0px - var(--y)); } }
+@keyframes mkRing { from { opacity: 0; transform: scale(1.35); } }
+@keyframes mkIn { from { opacity: 0; } }

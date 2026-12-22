@@ -1,6 +1,6 @@
 //! Read a single frontmost window on a blocking worker. All retained AX
 //! references stay on that worker and expire with this snapshot.
-use super::{Element, Snapshot, input};
+use super::{Element, Snapshot, frame::Rect, input};
 use core_foundation::{
     array::{CFArray, CFArrayRef},
     base::{CFType, CFTypeID, CFTypeRef, TCFType},
@@ -20,6 +20,12 @@ unsafe extern "C" {
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
     fn AXUIElementGetTypeID() -> CFTypeID;
     fn AXUIElementSetMessagingTimeout(element: CFTypeRef, seconds: f32) -> i32;
+    fn AXUIElementCopyElementAtPosition(
+        application: CFTypeRef,
+        x: f32,
+        y: f32,
+        out: *mut CFTypeRef,
+    ) -> i32;
     fn AXUIElementCopyAttributeValue(
         element: CFTypeRef,
         key: CFStringRef,
@@ -61,6 +67,34 @@ impl Node {
     fn from(v: CFType) -> Option<Self> {
         (v.type_of() == unsafe { AXUIElementGetTypeID() }).then_some(Self(v))
     }
+    fn application(pid: i32) -> Option<Self> {
+        // SAFETY: Create returns an owned AXUIElement for the process, or null.
+        unsafe {
+            let p = AXUIElementCreateApplication(pid);
+            (!p.is_null()).then(|| Self(CFType::wrap_under_create_rule(p)))
+        }
+    }
+    /// How long to wait for an application that does not answer.
+    fn answer_within(self, seconds: f32) -> Self {
+        // SAFETY: a live AXUIElement.
+        let _ = unsafe { AXUIElementSetMessagingTimeout(self.0.as_CFTypeRef(), seconds) };
+        self
+    }
+    /// What this application has at a point of the desktop.
+    fn at(&self, x: f64, y: f64) -> Option<Self> {
+        let mut out = ptr::null();
+        // SAFETY: Copy returns an owned element or an error code.
+        let found = unsafe {
+            let code = AXUIElementCopyElementAtPosition(
+                self.0.as_CFTypeRef(),
+                x as f32,
+                y as f32,
+                &mut out,
+            );
+            (code == 0 && !out.is_null()).then(|| CFType::wrap_under_create_rule(out))
+        };
+        found.and_then(Self::from)
+    }
     fn get(&self, key: &str) -> Option<CFType> {
         let mut out = ptr::null();
         unsafe {
@@ -99,15 +133,9 @@ fn frontmost_window() -> Result<(String, String, Node, i32), String> {
     })
     .ok_or("No frontmost application")?;
 
-    // SAFETY: Create returns an owned AXUIElement for the selected process.
-    let root = unsafe {
-        let p = AXUIElementCreateApplication(pid);
-        if p.is_null() {
-            return Err("Cannot read the frontmost application".into());
-        }
-        let _ = AXUIElementSetMessagingTimeout(p, 0.5);
-        Node(CFType::wrap_under_create_rule(p))
-    };
+    let root = Node::application(pid)
+        .ok_or("Cannot read the frontmost application")?
+        .answer_within(0.5);
     let focused = ["AXFocusedWindow", "AXMainWindow"]
         .iter()
         .find_map(|k| root.get(k).and_then(Node::from))
@@ -133,6 +161,28 @@ pub(super) fn snapshot() -> Result<Snapshot, String> {
         window,
         elements: scan(focused, pid),
     })
+}
+
+/// What the application has at a point: the thing itself first, then what it
+/// lies in. As much as it tells in a moment: a person waits for the answer.
+pub(super) fn chain_at(pid: i32, (x, y): (f64, f64)) -> Vec<(String, Rect)> {
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let keys = ["AXRole", "AXPosition", "AXSize", "AXParent"].map(CFString::new);
+    let keys = CFArray::from_CFTypes(&keys);
+    let mut chain = Vec::new();
+    let mut next = Node::application(pid).and_then(|app| app.answer_within(0.2).at(x, y));
+    for _ in 0..6 {
+        let Some(node) = next.take().filter(|_| Instant::now() < deadline) else { break };
+        let Some(attrs) = node.answer_within(0.1).attributes(&keys) else { break };
+        let role = attrs.get(0).and_then(|v| string(&v));
+        let position = attrs.get(1).and_then(|v| pair(&v, POINT));
+        let size = attrs.get(2).and_then(|v| pair(&v, SIZE));
+        if let (Some(role), Some([x, y]), Some([w, h])) = (role, position, size) {
+            chain.push((role, Rect { x, y, w, h }));
+        }
+        next = attrs.get(3).and_then(|v| Node::from(v.clone()));
+    }
+    chain
 }
 
 fn readable(role: &str) -> bool {

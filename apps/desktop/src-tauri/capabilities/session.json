@@ -1,10 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "session-windows",
-  "description": "Windows beside the main one (detached sessions, Freefall): the main window permissions except human approval of computer control",
+  "description": "Windows beside the main one (detached sessions): the main window permissions except human approval of computer control",
   "webviews": [
-    "session-*",
-    "freefall"
+    "session-*"
   ],
   "permissions": [
     "core:default",
@@ -360,9 +359,6 @@
     "allow-chatgpt-dot-send",
     "allow-freefall-open",
     "allow-freefall-close",
-    "allow-freefall-toggle",
-    "allow-freefall-resize",
-    "allow-freefall-focus-main",
     "allow-local-grounder-status",
     "allow-local-grounder-pull",
     "allow-local-grounder-refine",

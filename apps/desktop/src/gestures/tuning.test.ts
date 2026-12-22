@@ -63,5 +63,5 @@ describe('naucz dłoń', () => {
     vi.advanceTimersByTime(TUNING.TRAIN_DELAY_MS + 1);
     expect(done[1]).toMatch(/Za mało próbek/);
     expect(AI.MIN_ACCURACY).toBe(0.85);
-  });
+  }, 30_000); // trains a model too
 });

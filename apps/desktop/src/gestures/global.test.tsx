@@ -40,7 +40,8 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => ({
   setPaletteOpen: vi.fn(), setRunOpen: vi.fn(), setNewProjectOpen: vi.fn(), setNewProjectName: vi.fn(),
   setSessionPreviewRequested: vi.fn(), clearAutostartNotice: vi.fn(), setLocked: vi.fn(),
 }) }));
-vi.mock("@/state/live", () => ({ LiveProvider: ({ children }: any) => children, useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
+vi.mock("@/state/live", () => ({ LiveProvider: ({ children }: any) => <section data-live>{children}</section>, useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
+vi.mock("@/state/bar", () => ({ SystemBar: () => <i data-bar />, useBarButton: () => undefined }));
 vi.mock("@/state/wake", () => ({ WakeProvider: ({ children }: any) => children, useWake: () => null }));
 vi.mock("@/components/ComputerControl", () => ({ ComputerControl: () => null, ComputerPermissionsPanel: () => null }));
 vi.mock("@/components/RestoredSessions", () => ({ RestoredSessions: () => null }));
@@ -144,6 +145,12 @@ describe("app-wide gestures through the real Shell", () => {
     await act(async () => setPrefs({ gesturesEnabled: false }));
     await act(async () => { await engine.hooks.coffee(); await engine.hooks.lock(); });
     expect(fake.coffeeSet).toHaveBeenCalledOnce(); expect(fake.lock).toHaveBeenCalledOnce();
+  });
+  it("keeps the bar over the system alive on every screen, also while Desk is locked", async () => {
+    fake.path = "/"; await render();
+    const bar = host.querySelector("[data-live] [data-bar]"); expect(bar).not.toBeNull();
+    fake.path = "/settings"; fake.locked = true; await render();
+    expect(host.querySelector("[data-live] [data-bar]")).toBe(bar);
   });
   it("does not leave an engine in Głos, and enables background scheduling only for main", () => {
     const source = readFileSync("src/routes/glos.tsx", "utf8");

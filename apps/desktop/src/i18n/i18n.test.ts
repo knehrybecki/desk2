@@ -36,14 +36,31 @@ describe("i18n", () => {
   });
 });
 
+import { decodeEntities, parseTemplate, type DcNode } from "@/dc/parse";
+import automations from "@/routes/dc/automations.tpl.html?raw";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
 import { makeTr } from "./tpl";
+
+/** Every fixed text of a screen template, as the renderer passes it to the translator. */
+function literals(nodes: DcNode[]): string[] {
+  return nodes.flatMap((n) => {
+    if (n.t === "text") return [decodeEntities(n.s).trim().replace(/\s+/g, " ")];
+    const attrs = n.t === "el" ? ["title", "aria-label", "placeholder"].map((a) => decodeEntities(n.attrs[a] ?? "")) : [];
+    return [...attrs, ...literals(n.kids)];
+  }).filter((s) => /\p{L}{3}/u.test(s.replace(/\{\{.*?\}\}/g, "")));
+}
 
 describe("template i18n (tpl.*)", () => {
   it("has the same keys in pl and en and no empty text", () => {
     expect(Object.keys(tplEn).sort()).toEqual(Object.keys(tplPl).sort());
     for (const v of Object.values(tplEn)) expect(v).not.toBe("");
+  });
+  it("has an English version of every text on the automations screen", () => {
+    const known = new Set<string>(Object.values(tplPl));
+    const sameInBoth = ["Agent", "Cron:", "Model", "SOUL.md", "MEMORY.md", "high / max", "/webhook", "/srv/projekt", "src/**/*.ts"];
+    const missing = literals(parseTemplate(automations)).filter((s) => !known.has(s) && !sameInBoth.includes(s));
+    expect([...new Set(missing)]).toEqual([]);
   });
   it("translates a Polish literal and passes unknown text through", () => {
     expect(makeTr("en")("Pytaj o zgodę")).toBe("Ask for approval");

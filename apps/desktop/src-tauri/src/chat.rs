@@ -604,11 +604,12 @@ impl Config {
                     }
                     // Ordinary path arguments have no picker grant. The only other
                     // source is Desk's own capture in an isolated screen thread.
-                    let root = if is_capture(&path) {
+                    let support = crate::env::support_dir();
+                    let root = if crate::screen::capture::is_own(&support, &path) {
                         if self.permission != Permission::Read || self.agent != Agent::Claude {
                             return Err("Screen captures require a tool-free Claude chat".into());
                         }
-                        crate::env::support_dir().join("live")
+                        support.join("live")
                     } else {
                         self.cwd.clone()
                     };
@@ -730,13 +731,6 @@ fn is_picture(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "heic" | "heif" | "avif" | "tif" | "tiff" | "bmp")
     })
-}
-
-fn is_capture(path: &Path) -> bool {
-    path.parent() == Some(&crate::env::support_dir().join("live"))
-        && path.file_name().and_then(|s| s.to_str())
-            .and_then(|s| s.strip_prefix("live-")?.strip_suffix(".png"))
-            .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn picked_attachment(cwd: &Path, path: PathBuf) -> Result<Attachment, String> {
@@ -1710,15 +1704,7 @@ fn open_chat<R: tauri::Runtime>(
 }
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {
-    // Route each chat strictly to its owning UI window so Tauri listeners never
-    // receive duplicate events when both `main` and `freefall` windows exist.
-    if chat_id.starts_with("freefall-") {
-        if app.get_webview_window(crate::freefall::LABEL).is_some() {
-            let _ = app.emit_to(crate::freefall::LABEL, "chat://event", Payload { chat_id, event });
-        }
-    } else {
-        let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
-    }
+    let _ = app.emit_to("main", "chat://event", Payload { chat_id, event });
 }
 
 /// The folder a chat works in. Empty: it reads no folder at all, and gets an empty one of its own.
@@ -2321,6 +2307,43 @@ mod tests {
         let unsaved = Attachment::Picked { path: "obraz-1.jpg".into(), external: true, image: Some(data) };
         let (text, images) = config(Agent::Codex, Permission::Read).prompt("look".into(), vec![unsaved]).unwrap();
         assert_eq!((text.as_str(), images.len()), ("look", 1));
+    }
+
+    /// Live takes the picture in one module and asks about it through this one.
+    #[test]
+    fn a_picture_of_the_screen_reaches_claude_without_tools_and_nobody_else() {
+        const CHILD: &str = "DESK_TEST_CHAT_PICTURE";
+        if std::env::var_os(CHILD).is_none() {
+            // The support folder comes from the environment, so in a process of its own.
+            let support = tempfile::tempdir().unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "chat::tests::a_picture_of_the_screen_reaches_claude_without_tools_and_nobody_else"])
+                .env(CHILD, "1")
+                .env("DESK_SUPPORT_DIR", support.path())
+                .output()
+                .unwrap();
+            assert!(child.status.success(), "{}", String::from_utf8_lossy(&child.stdout));
+            return;
+        }
+        use crate::screen::capture::{Capture, run_capture_with_fence};
+        let picture = run_capture_with_fence(&crate::env::support_dir(), || Ok(()), |path| {
+            image::DynamicImage::new_rgb8(2, 1).save(path).map_err(|e| e.to_string())?;
+            Ok(Capture { path: path.display().to_string(), ..Default::default() })
+        })
+        .unwrap();
+        let chat_dir = tempfile::tempdir().unwrap();
+        let ask = |agent, permission, path: &Path| {
+            let mut chat = config(agent, permission);
+            chat.cwd = chat_dir.path().to_owned();
+            chat.prompt("look".into(), vec![Attachment::Path(path.to_owned())]).map(|(body, _)| body)
+        };
+        let path = Path::new(&picture.path);
+        let body: Value = serde_json::from_str(&ask(Agent::Claude, Permission::Read, path).unwrap()).unwrap();
+        assert_eq!(body["message"]["content"][1]["type"], "image");
+        assert!(ask(Agent::Claude, Permission::Ask, path).is_err());
+        assert!(ask(Agent::Codex, Permission::Read, path).is_err());
+        let other = image_fixture(path.parent().unwrap());
+        assert!(ask(Agent::Claude, Permission::Read, &other).is_err());
     }
 
     #[test]

@@ -631,10 +631,8 @@ Zasady:\n\
 2. Odpowiadaj zwięźle (1–2 krótkie zdania), bezpośrednio na ostatnią wiadomość użytkownika.\n\
 3. Nigdy nie powtarzaj swoich poprzednich odpowiedzi ani słów użytkownika.\n\
 4. Korzystaj z poniższego kontekstu na żywo, gdy użytkownik pyta o projekty, sesje, limity lub okno.\n\
-5. Gdy użytkownik wyraźnie prosi o otwarcie aplikacji, kliknięcie elementu na ekranie, wpisanie tekstu, sesję lub automatyzację, dopisz na końcu jedną linię:\n\
+5. Gdy użytkownik wyraźnie prosi o otwarcie aplikacji, sesję lub automatyzację, dopisz na końcu jedną linię:\n\
 [AKCJA: open_app {{\"app\":\"Safari\"}}]\n\
-[AKCJA: click {{\"target\":\"<nazwa przycisku lub elementu>\"}}]\n\
-[AKCJA: type {{\"target\":\"<pole tekstowe>\",\"text\":\"<tekst do wpisania>\"}}]\n\
 [AKCJA: focus_session {{\"slug\":\"<slug>\"}}]\n\
 [AKCJA: open_session {{\"project\":\"<nazwa>\",\"agent\":\"codex\"}}]\n\
 [AKCJA: run_workflow {{\"name\":\"<nazwa>\"}}]\n\
@@ -972,21 +970,6 @@ fn strip_think_and_run_actions(app: Option<&tauri::AppHandle>, raw: &str) -> Str
                             .stderr(Stdio::null())
                             .spawn();
                     }
-                } else if matches!(tool, "click" | "type")
-                    && let Some(handle) = app
-                    && let Some(target) = args.get("target").and_then(Value::as_str).map(str::trim)
-                    && !target.is_empty()
-                {
-                    let text_arg = args.get("text").and_then(Value::as_str).map(str::to_string);
-                    crate::freefall::emit_ui(
-                        handle,
-                        "freefall://proposed-action",
-                        json!({
-                            "action": tool,
-                            "target": target,
-                            "text": text_arg,
-                        }),
-                    );
                 } else if matches!(tool, "focus_session" | "open_session" | "run_workflow")
                     && let Some(handle) = app
                     && let Some(mcp) = handle.try_state::<crate::mcp::AppMcp>()

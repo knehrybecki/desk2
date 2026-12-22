@@ -20,7 +20,7 @@ import { useTr } from "@/dc/useTr";
 import { useToast } from "@/components/ui/toast";
 import { useGestures } from "@/state/gestures";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Component as OptionsLogic } from "./dc/options.logic";
 import { browserReport, browserSection, type BrowserRequest } from "./agentBrowser";
 import optionsTemplate from "./dc/options.tpl.html?raw";
@@ -95,10 +95,10 @@ function Stepper({
   );
 }
 
-/** `#/settings?tab=agents` opens a section directly (used by parity screenshots). */
-function initialTab(): Tab {
-  const id = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("tab");
-  return GROUPS.some((g) => g.items.some(([i]) => i === id)) ? (id as Tab) : "general";
+/** The section that a link names: `#/settings?tab=agents`. */
+function linkedTab(search: unknown): Tab | undefined {
+  const id = (search as { tab?: unknown }).tab;
+  return GROUPS.flatMap((g) => g.items).find(([i]) => i === id)?.[0];
 }
 
 const TAB_KEYWORDS: Record<Tab, string> = {
@@ -106,7 +106,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek",
   browser: "przeglądarka komputer sterowanie fn profil cookies chrome",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart",
@@ -120,7 +120,13 @@ export function SettingsView() {
   const tr = useTr();
   const { lang, windowTheme, term } = usePrefs();
   const { version, isDev } = useDesk();
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const location = useRouterState({ select: (s) => s.location });
+  const [tab, setTab] = useState<Tab>(linkedTab(location.search) ?? "general");
+  // A new location comes with every link, also one to the address that is open already.
+  useEffect(() => {
+    const linked = linkedTab(location.search);
+    if (linked) setTab(linked);
+  }, [location]);
   const [search, setSearch] = useState("");
 
   const q = search.trim().toLowerCase();
@@ -212,7 +218,7 @@ function VoiceAndDictationSettings() {
         <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
           <div>
             <h2 className="section">{tr("Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)")}</h2>
-            <span className="opt-hint">{tr("Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, Freefall (⌥⇧Space) i „Hej Desk”.")}</span>
+            <span className="opt-hint">{tr("Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, pasek Desk i „Hej Desk”.")}</span>
           </div>
           {preset === "custom" && <span className="badge">{tr("Własny miks")}</span>}
         </div>
@@ -640,20 +646,18 @@ function OtherSections({ tab }: { tab: Tab }) {
       const keys = { ...layout.keys };
       if (combo === null) delete keys[id];
       else keys[id] = combo;
-      if (id === "dropdown") {
-        try {
-          await api.dropdownApply(keys);
-        } catch (err) {
-          toast(String(err));
-          throw err;
-        }
+      // These two work from any application, so the core has to register them first.
+      const register = id === "dropdown" ? api.dropdownApply : id === "freefall" ? api.freefallShortcut : null;
+      try {
+        await register?.(keys);
+      } catch (err) {
+        toast(String(err));
+        throw err;
       }
       try {
         await updateLayout({ keys });
       } catch (err) {
-        if (id === "dropdown") {
-          void api.dropdownApply(prevKeys).catch(() => {});
-        }
+        void register?.(prevKeys).catch(() => {});
         toast(String(err));
         throw err;
       }

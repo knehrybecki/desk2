@@ -19,7 +19,6 @@ import { AccountsView } from "@/routes/accounts";
 import { DockerView } from "@/routes/docker";
 import { FilesView } from "@/routes/files";
 import { BrowserView } from "@/routes/browser";
-import { FreefallView } from "@/routes/freefall";
 import { GlosView } from "@/routes/glos";
 import { ReviewView } from "@/routes/review";
 import { RemoteView } from "@/routes/remote";
@@ -30,22 +29,15 @@ import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import { SCREEN_ROUTE } from "@/lib/nav";
 
 const rootRoute = createRootRoute({
-  component: () => {
-    // The floating Freefall HUD window must stay lightweight and NEVER mount a
-    // second DeskProvider/ChatProvider/CallProvider competing for voice events.
-    if (typeof window !== "undefined" && window.location.hash.startsWith("#/freefall")) {
-      return <FreefallView />;
-    }
-    return (
-      <DeskProvider>
-        <ChatProvider>
-          <CallProvider>
-            <AppShell />
-          </CallProvider>
-        </ChatProvider>
-      </DeskProvider>
-    );
-  },
+  component: () => (
+    <DeskProvider>
+      <ChatProvider>
+        <CallProvider>
+          <AppShell />
+        </CallProvider>
+      </ChatProvider>
+    </DeskProvider>
+  ),
 });
 
 const startRoute = createRoute({
@@ -152,12 +144,6 @@ const onboardingRoute = createRoute({
   component: OnboardingView,
 });
 
-const freefallRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: "/freefall",
-  component: FreefallView,
-});
-
 const routeTree = rootRoute.addChildren([
   startRoute,
   workspaceRoute,
@@ -176,7 +162,6 @@ const routeTree = rootRoute.addChildren([
   remoteRoute,
   settingsRoute,
   onboardingRoute,
-  freefallRoute,
 ]);
 
 export const router = createRouter({

@@ -121,6 +121,11 @@ describe("shortcut resolution from layout.keys", () => {
 });
 
 
+it("the bar over the system has keys on a Mac only: elsewhere it is not there", () => {
+  expect(displayCombo("freefall", {}, true)).toBe("⌥⇧Spacja");
+  expect(displayCombo("freefall", {}, false)).toBe("");
+});
+
 it("includes the Claude account switch shortcut", () => {
   expect(resolveCombo("account", {}, true)).toBe("⌘⇧A");
 });

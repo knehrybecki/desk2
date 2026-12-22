@@ -585,8 +585,8 @@ Są to komendy własne Deska.
 Każda komenda z `COMMANDS` ma też wpis w `capabilities/default.json`.
 Nazwa to `allow-` plus komenda z myślnikami.
 Przykład: `pty_attach` to `allow-pty-attach`.
-Wszystkie 148 komend się zgadzają.
-Uprawnienie ma tylko webview `main`.
+Pilnuje tego `tauriPermissions.test.ts`.
+Webview `main` ma wszystkie komendy, okna pojedynczych sesji te z `session.json`, a strony paska te z `freefall.json` i `freefall-marks.json`.
 Strony w podglądzie nie wołają komend Deska.
 
 Backend wysyła też zdarzenia do frontendu przez `listen`.
@@ -689,11 +689,14 @@ Dwie uwagi eksploatacyjne:
 
 Moduł `apps/desktop/src-tauri/src/voice/` działa za cechą Cargo `voice` (`default = ["voice"]` w `apps/desktop/src-tauri/Cargo.toml`).
 `lib.rs` wywołuje `voice::setup` przy starcie oraz `voice::cancel` przy blokadzie (`lock_desk`) i wyjściu z aplikacji.
+Gdy strona głównego okna zaczyna się od nowa (po awarii albo przeładowaniu) albo okno znika na dobre, `voice::forget_page` kończy nagranie, które po niej zostało, i porzuca zdanie, które Codex dopiero zapisuje.
 
 - **`mod.rs`** — Zarządza sesją mikrofonu (`Controls`, `Session`) niezależnie od wątku rozpoznawania, więc puszczenie klawisza kończy nagrywanie, ale pozwala dostarczyć wynik końcowy.
   `cancel` unieważnia też zakolejkowane zadania po blokadzie i zatrzymuje TTS.
-  Komendy: `voice_start`, `voice_stop`.
-  Zdarzenia do `main`: `voice://state` (`{ listening, held }`), `voice://error` (`{ message }`).
+  Komendy: `voice_start` (oddaje numer nagrania, czyli `captureId` z jego zdarzeń), `voice_stop`; z `owner` albo `captureId` ta druga kończy tylko to jedno nagranie, a nie cudze.
+  Zdarzenia do `main`: `voice://state` (`{ listening, held, captureId, owner, holdId }`, a gdy nagranie skończyła cisza, także `bySilence`), `voice://error` (`{ message }`).
+- **`native_dictate.rs`** — Dyktowanie z subskrypcji (Claude Code, Antigravity, Codex) z tymi samymi zdarzeniami.
+  Nagranie Ekranu na żywo i paska przez Codex kończy się po `1,5 s` ciszy, bo tam nikt nic nie naciska po zdaniu. Wystarczy `150 ms` mowy („tak”), a pusty tekst w `voice://final` znaczy, że zdania nie było.
 - **`mic.rs`** — Przechwytuje audio przez `cpal` (na macOS najpierw pyta o dostęp przez `AVCaptureDevice`), resampluje do `16 000` Hz i emituje `voice://level` (`{ level, rms, muted }`) do 15 razy na sekundę.
 - **`vad.rs`** — Bramka głośności `Vad` (blok `N = 1024`, `PRE_ROLL = 14`).
   Utrzymuje adaptacyjne tło (minimum `0.0015`, próg `(floor * 3.2).max(0.010)`), startuje po `3` głośnych blokach, ma histerezę `thr * 0.7`, kończy segment po `700 ms` ciszy lub `14 s` (przycina `finish` poniżej `300 ms` mowy) i oddaje prefiks podglądu mniej więcej co sekundę.
@@ -732,24 +735,64 @@ Na `voice://level` podczas mówienia przerywa TTS i wraca do nasłuchu (barge-in
 
 Backend jest w `apps/desktop/src-tauri/src/screen/` (`mod.rs` sprawdza `unlocked` dla każdej komendy; poza macOS działa tylko strażnik):
 
-- **`capture.rs`** — `screen_capture`: `/usr/sbin/screencapture -x -m -t png` i opcjonalnie `sips -Z 1568`, zapisuje `<support>/live/live-*.png`, zostawia maks. `4` najnowsze pliki i zwraca rozmiar PNG, rozmiar ekranu w punktach Quartz oraz `pngBase64`.
-- **`input.rs` i `keys.rs`** — `screen_move`, `screen_click` (lewy/prawy, podwójny), `screen_type` (zdarzenia Unicode po 16 jednostek UTF-16, limit `2000` znaków), `screen_key` (`parse_combo`: `cmd`/`shift`/`alt`/`ctrl` + dokładnie jeden znany klawisz ANSI) oraz `screen_activity` (pozycja kursora i `keyIdleSecs`, bez uprawnień).
+- **`capture.rs`, `frame.rs` i `picture.rs`** — `screen_capture`: zdjęcie ekranu, na którym jest okno używane przez osobę; na ekranie szerszym niż `2100` punktów tylko obszaru wokół tego okna (co najmniej `1800 x 1200`).
+  Robi je ScreenCaptureKit bez okien paska Desk; na macOS starszym niż 14 `/usr/sbin/screencapture` i `sips`.
+  Dłuższy bok ma najwyżej `1568` pikseli, plik trafia do `<support>/live/live-*.png` (zostają maks. `4` najnowsze).
+  Wynik podaje rozmiar PNG, położenie i rozmiar obszaru w globalnych punktach Quartz, okno docelowe (`targetApp`, `targetWindow`, `targetId`) oraz `pngBase64`.
+  `chat.rs` przyjmuje takie zdjęcie (`capture::is_own`) tylko do czatu Claude w trybie `read`, czyli bez narzędzi.
+- **`input.rs`, `input_target.rs` i `keys.rs`** — `screen_move`, `screen_click` (lewy/prawy, podwójny), `screen_type` (zdarzenia Unicode po 16 jednostek UTF-16, limit `2000` znaków), `screen_key` (`parse_combo`: `cmd`/`shift`/`alt`/`ctrl` + dokładnie jeden znany klawisz ANSI) oraz `screen_activity` (pozycja kursora i `keyIdleSecs`, bez uprawnień).
+  Kliknięcie to prawdziwe zdarzenie myszy w miejscu kursora, bo zdarzenia wysłane do jednego procesu aplikacje pomijają.
+  Kursor dojeżdża na miejsce w `12` krokach, a tuż przed naciśnięciem Desk sprawdza, czy nikt nie ruszył myszą i czy jest tam nadal to samo okno: to, na które zgodziła się osoba, i nie okno Desk.
+  Tekst i klawisze idą do procesu aplikacji, która jest z przodu.
+  Każda akcja należy do zadania, w którym się zaczęła (`live_task`): Stop, pauza i dwa razy `Escape` zatrzymują także ruch, który już trwa.
   Akcje wejścia wymagają uprawnienia Accessibility (`AXIsProcessTrusted`).
-- **`guard.rs`** — `live_guard`: dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`.
-  Na macOS używa monitorów `NSEvent` (wymaga Input Monitoring); bez nich albo na innych systemach rejestruje globalny skrót `Escape`.
+- **`desktop.rs` i `windows.rs`** — Lista ekranów i okien. `screen_front` podaje aplikację i okno z przodu, `screen_window_at` okno, które dostanie kliknięcie w danym punkcie (pasek Desk się nie liczy).
+- **`guard.rs`** — `live_guard` z trybem `off`, `listening` albo `working`: dwa naciśnięcia `Escape` w ciągu `600 ms` emitują `live://stop` do `main`, a przy włączonym Sterowaniu komputerem wstrzymują też agentów.
+  Monitor `NSEvent` dla całego systemu wymaga Input Monitoring; bez niego agenci nie mogą sterować komputerem (`require_computer_guard`).
+  Sesji na żywo wystarcza wtedy globalny skrót `Escape` (`require_live_guard`), zarejestrowany tylko w trybie `working`, bo zabiera ten klawisz innym aplikacjom.
+  Nowa strona głównego okna wyłącza strażnika (`page_started` w `lib.rs`), bo sesji poprzedniej nikt już nie skończy.
+- **`handover.rs`** — Praca dla głównego wątku, na którą ktoś czeka najwyżej `3 s`; później nie zaczyna się wcale.
 - **`ax.rs`** — `screen_ax`: czyta okno aktywnej aplikacji (limit `4000` węzłów, `3 s`, maks. `150` elementów); `AXValue` pobiera tylko dla `AXStaticText`, nigdy z pól tekstowych.
+  `control.rs` wybiera z tego przycisk, link albo pole w miejscu kliknięcia, żeby pasek mógł je obrysować.
 - **`ocr.rs`** — `screen_ocr`: macOS Vision (`VNRecognizeTextRequest`, `pl`/`en`) w pamięci, z przekazanego PNG albo bieżącego ekranu.
 
 Frontend rozdziela protokół, pętlę i integrację z aplikacją:
 
-- **`apps/desktop/src/lib/screenLive.ts`** — Definiuje protokół JSON `LIVE_PROTOCOL` (`{ say, actions, done }`; akcje `click`, `move`, `type`, `key`, `label`) i waliduje każdą odpowiedź.
+- **`apps/desktop/src/lib/screenLive.ts`** — Definiuje protokół JSON `LIVE_PROTOCOL` (`{ say, actions, done }`; akcje `click`, `move`, `type`, `key`, `open`, `label`) i waliduje każdą odpowiedź.
   Limity: `MAX_SESSION_ACTIONS = 200`, `MAX_ACTIONS_PER_REPLY = 5`, `MAX_TYPED_CHARS = 200`, `MAX_LABEL_CHARS = 80`, `MAX_WHY_CHARS = 120`, `MAX_HISTORY = 30`.
-  Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt` lub świeży klawisz).
+  Sprawdza granice zrzutu, znaki sterujące (`hasControl`) i kombinacje klawiszy (`validKeyCombo`), skaluje punkty przez `toScreenPoint`, oznacza `click`/`type`/`key`/`open` jako wymagające zgody (`needsConsent`) i wykrywa przejęcie (`tookOver`: ruch > `8 pt` lub świeży klawisz).
   Historia leży w `localStorage` pod kluczem `desk2.live.history`.
 - **`apps/desktop/src/lib/liveSession.ts`** — Pętla `LiveSession` (nasłuch → zrzut → pytanie → walidacja → zgoda → akcja) z odpytywaniem przejęcia co `400 ms`, `MAX_IDLE_STEPS = 4`, `MAX_BAD_REPLIES = 3`, `pause`/`resume` (licznik `epoch` odrzuca nieaktualne odpowiedzi), zgodą `allow(always)` oraz powodami końca `user`/`esc`/`locked`/`limit`/`error`.
+  Pytanie o zgodę podaje okno, które naprawdę dostanie akcję; gdy przed wykonaniem jest tam już inne, sesja robi nowe zdjęcie.
+  Druga odmowa systemu z rzędu (`MAX_REFUSALS`) albo brak uprawnienia (`LiveBlocked`) kończy sesję z powodem.
+  Przejęcie przez osobę sprawdza tylko wtedy, gdy Desk działa bez pytania.
 - **`apps/desktop/src/state/live.tsx`** — Globalny `LiveProvider` (`useScreenLive`), dzięki któremu sesja działa też po wyjściu z `/glos`.
   Wymusza tryb `read` (`LIVE_PERMISSION`) dla wątku sesji na żywo, zatrzymuje ją na blokadzie, `live://stop` i lokalnym podwójnym `Escape` oraz zapisuje historię i przełącznik `desk2.live.fnOn`.
-  Przy przytrzymaniu `Fn` (`voice://state` z `held: true`) robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek w trybie `ask` (`FN_PERMISSION`, `fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+  Przytrzymany `Fn` (`voice://state` z `held: true`) domyślnie dyktuje do aktywnej aplikacji (`screen_dictate_insert`).
+  Gdy globalne dyktowanie jest wyłączone w Opcjach, Desk robi zrzut przy wciśnięciu, czeka maks. `20 s` na `voice://final`, otwiera wątek Claude w trybie `read` (`fnThreadOptions`) z załączonym zrzutem i przechodzi do `/rozmowa`.
+
+### 10.1 Pasek Desk nad systemem (`freefall`)
+
+Pasek wyrasta z notcha, a na ekranie bez niego zwisa z górnej krawędzi. Przyjmuje polecenie pisane albo mówione i pokazuje, co robi sesja na żywo.
+Jest tylko na macOS; na innych systemach te same komendy pokazują okno Desk.
+
+Strona paska tylko pokazuje i przekazuje, co zrobiła osoba. Sesja, mikrofon, zgody i historia należą do głównego okna.
+Dlatego webview `freefall` może wywołać trzy komendy (`freefall_view`, `freefall_order`, `freefall_fit`), a `freefall-marks` jedną (`freefall_marks`).
+Pilnuje tego `tauriPermissions.test.ts`: żadna inna capability nie może wymieniać tych okien.
+
+- **`apps/desktop/src-tauri/src/freefall.rs`** — Ikona w pasku menu, skróty, otwieranie i zamykanie oraz komendy paska.
+  Zablokowany Desk zamiast paska pokazuje swoje okno z blokadą.
+  Gdy strona głównego okna zaczyna się od nowa, pasek się zamyka, chyba że w skrzynce czeka polecenie.
+- **`freefall/panel.rs`, `bar.rs`, `shape.rs` i `page.rs`** — `NSPanel`, który bierze klawiaturę, ale nie przenosi Deska na wierzch: inaczej Desk widziałby i klikał sam siebie.
+  Na czas kliknięcia w miejscu pod paskiem pasek przepuszcza kliknięcia (`step_aside`).
+  Strona powstaje w ukrytym oknie Tauri i jest przenoszona do panelu. `keep_time` wyłącza w głównym oknie spowalnianie timerów, które WebKit stosuje, gdy okna nie widać.
+- **`freefall/mailbox.rs`** — Skrzynka między paskiem a głównym oknem. Zdarzenia `freefall://orders` i `freefall://view` mówią tylko „zajrzyj”, a treść oddają komendy, bo zdarzenie może wysłać każda strona Deska, a polecenie paska może znaczyć „tak, kliknij”.
+- **`freefall/shortcut.rs` i `keys.rs`** — `⌥⇧Spacja` i `⌃Spacja`; skrót z Opcji zastępuje oba (`freefall_shortcut`).
+- **`freefall/overlay.rs` i `marks.rs`** — Przezroczyste okno nad innymi aplikacjami z podpisami agenta i obwódką miejsca kliknięcia, o które Desk pyta. Jest tylko przy otwartym pasku, przepuszcza kliknięcia i nie ma go na zdjęciu dla agenta.
+- **`apps/desktop/src/lib/bar.ts`** — Czyste reguły: `BarView` (co pokazać), `BarOrder` (co zrobiła osoba) i `BarMarks` (co narysować).
+- **`apps/desktop/src/lib/barHost.ts`** — `BarHost` łączy polecenia paska z sesją, mikrofonem i głosem; całe otoczenie dostaje z `apps/desktop/src/state/bar.tsx`.
+- **`apps/desktop/src/lib/liveMic.ts` i `barSpeech.ts`** — `LiveMic` składa zdarzenia głosu w całe zdania, wspólnie dla Ekranu na żywo i paska. `BarSpeech` czyta odpowiedzi na głos, a pasek słucha znowu dopiero potem.
+- **`apps/desktop/src/routes/bar.tsx` i `marks.tsx`** — Strony `bar.html` i `marks.html`. Nie mogą importować `lib/api.ts`.
 
 ## 11. Telefon przez iroh i rozmowy głosowe
 

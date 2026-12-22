@@ -11,15 +11,17 @@ import { getPrefs, setPrefs } from "@/state/prefs";
 import { historyMeta } from "@/lib/screenLive";
 import { CHAT_MODELS } from "@/lib/chatCatalog";
 import {
+  aimsLocally,
+  CLICK_MODEL_OPTIONS,
   getDefaultClickModelIdx,
   getDefaultVoiceAgent,
+  setClickGrounderMode,
   setDefaultClickModelIdx,
   setDefaultVoiceAgent,
   VOICE_DEFAULTS_EVENT,
 } from "@/lib/voiceDefaults";
 import {
   buildPipeline,
-  CLICK_MODELS,
   filterGesturesByGroup,
   FOCUS_POINTS,
   GESTURES,
@@ -91,7 +93,7 @@ export class Component extends DCLogic {
       liveAsk: true,
       liveTakeover: true,
       liveDraw: true,
-      hybridGrounder: (() => { try { return localStorage.getItem("desk2.hybrid.grounder") !== "0"; } catch { return true; } })(),
+      hybridGrounder: aimsLocally(),
       autoDl: true,
     };
   }
@@ -108,6 +110,7 @@ export class Component extends DCLogic {
       this.setState({
         model: idx >= 0 ? idx : 3,
         clickModel: getDefaultClickModelIdx(),
+        hybridGrounder: aimsLocally(),
       });
     };
     if (typeof window !== "undefined") {
@@ -529,8 +532,7 @@ export class Component extends DCLogic {
     const liveAsk = sl ? (liveOpts.ask && !live.trusted) : s.liveAsk;
     const liveTakeover = sl ? liveOpts.takeover : s.liveTakeover;
     const liveDraw = sl ? liveOpts.draw : s.liveDraw;
-    const activeModelName = live.phase !== "idle" && liveOpts.model ? liveOpts.model : (CLICK_MODELS[s.clickModel] ?? CLICK_MODELS[0]);
-    const agentName = CHAT_MODELS[[0, 2][s.clickModel] ?? 0].short;
+    const agentName = CHAT_MODELS[0].short;
     const toast = (text) => this.notify(text);
     const realHistory = sl ? sl.history : [];
     const liveHistory = realHistory.length
@@ -647,13 +649,13 @@ export class Component extends DCLogic {
         live.phase === "idle"
           ? live.error || this.tr("Mikrofon i ekran wyłączone")
           : this.tr("{model} · Parakeet + Reverb · {steps} kroków · {actions} akcji", {
-              model: activeModelName,
+              model: liveOpts.model,
               steps: live.steps,
               actions: live.actions,
             }),
       showConsent: live.phase === "running" && !!live.consent,
       consentText: live.consent ? live.consent.text : "",
-      consentMeta: live.consent ? [live.consent.target, live.consent.display ? this.tr("zrzut") + " " + live.consent.display : ""].filter(Boolean).join(" · ") : "",
+      consentMeta: live.consent ? [live.consent.target?.app, live.consent.target?.window, live.consent.display ? this.tr("zrzut") + " " + live.consent.display : ""].filter(Boolean).join(" · ") : "",
       alwaysLabel: this.tr("Zawsze w tej sesji"),
       liveImage: live.shot && live.shot.pngBase64 ? `data:image/png;base64,${live.shot.pngBase64}` : "",
       liveSample: false,
@@ -667,7 +669,7 @@ export class Component extends DCLogic {
         text: l.text,
       })),
       startLive: () => {
-        if (sl) sl.start({ clickModel: s.clickModel, ask: liveAsk, takeover: liveTakeover, draw: liveDraw });
+        if (sl) sl.start({ ask: liveAsk, takeover: liveTakeover, draw: liveDraw });
       },
       stopLive: () => {
         if (sl) sl.stop();
@@ -693,19 +695,19 @@ export class Component extends DCLogic {
         if (sl) sl.deny(live.consent ? live.consent.frame : undefined);
         this.notify(this.tr("Odrzucono. Agent nie kliknie."));
       },
-      clickModels: CLICK_MODELS.map((name, i) => ({
-        name,
-        active: s.clickModel === i,
+      clickModels: CLICK_MODEL_OPTIONS.map(({ idx, fullName }) => ({
+        name: fullName,
+        active: s.clickModel === idx,
         pick: () => {
-          this.setState({ clickModel: i });
-          setDefaultClickModelIdx(i);
+          this.setState({ clickModel: idx });
+          setDefaultClickModelIdx(idx);
         },
       })),
       hybridGrounder: s.hybridGrounder,
       toggleHybridGrounder: () => {
         const next = !s.hybridGrounder;
         this.setState({ hybridGrounder: next });
-        try { localStorage.setItem("desk2.hybrid.grounder", next ? "1" : "0"); } catch {}
+        setClickGrounderMode(next ? "hybrid" : "subscription");
       },
       grounderMeta: (() => {
         const g = this.props.grounderStatus;

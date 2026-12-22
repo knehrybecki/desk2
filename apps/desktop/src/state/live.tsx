@@ -4,11 +4,12 @@ import { computerPolicy, syncComputerPolicy } from "@/lib/computerPolicy";
 import { useNavigate } from "@tanstack/react-router";
 import type { ScreenCapture } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
-import { CHAT_MODELS, DEFAULT_CHAT } from "@/lib/chatCatalog";
 import { computer, ComputerVoice } from "@/lib/computer";
+import { quickAction } from "@/lib/fastCommands";
 import { FnQuestion } from "@/lib/fnQuestion";
+import { LiveMic } from "@/lib/liveMic";
 import { micLease } from "@/lib/micLease";
-import { LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
+import { LiveBlocked, LiveSession, type LiveDeps, type LiveOptions, type LiveState, type StopReason } from "@/lib/liveSession";
 import { liveFixtureAsk } from "@/lib/liveFixture";
 import { addHistory, fnThreadOptions, isInDisplay, liveThreadOptions, LIVE_PERMISSION, loadHistory, newAgentReply, toScreenPoint, type LiveAction, type LiveHistoryEntry } from "@/lib/screenLive";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -16,11 +17,13 @@ import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useChats } from "./chats";
 import { useDesk } from "./deskContext";
-import { CLICK_MODELS } from "@/routes/glosModel";
 import {
-  getDefaultClickModelIdx,
+  aimsLocally,
+  CLICK_MODEL_OPTIONS,
+  getClickApprovalMode,
   getDictationProvider,
   getGlobalDictationEnabled,
+  useVoiceDefaults,
 } from "@/lib/voiceDefaults";
 
 function insertIntoActiveDeskInput(text: string): boolean {
@@ -64,14 +67,12 @@ function previewSnippet(text: string, max = 72): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** Which chat model drives each CLICK_MODELS entry (Claude, GPT-6.3-Astra, GPT-6.1 Terra, Gemini, Local fallback). */
-export const CLICK_CHAT_MODEL: readonly number[] = [0, 2, 3, 5, 0];
-
 const FN_KEY = "desk2.live.fnOn";
 const store = () => (typeof localStorage === "undefined" ? null : localStorage);
 
-export interface LiveStartOptions extends Omit<LiveOptions, "model"> {
-  clickModel: number;
+export interface LiveStartOptions extends Pick<LiveOptions, "ask" | "takeover" | "draw"> {
+  /** Listens from the start (the default). The bar opens the microphone itself, when the person wants it. */
+  mic?: boolean;
 }
 
 export interface ScreenLiveValue {
@@ -88,7 +89,15 @@ export interface ScreenLiveValue {
   setMuted(muted: boolean): void;
   updateOptions(patch: Partial<Pick<LiveOptions, "ask" | "takeover" | "draw">>): void;
   start(o: LiveStartOptions): void;
-  stop(): void;
+  /** `quiet`: without a message, when the person has just ended it in another place. */
+  stop(quiet?: boolean): void;
+  /** What the person wrote or said. */
+  say(text: string): void;
+  /** For the bar, which shows and steers the same session outside of React; `start` and `stop` above are the only ones. */
+  session: Omit<LiveSession, "start" | "stop">;
+  mic: LiveMic;
+  /** `muted` as it is now; the one above changes only with the next drawing. */
+  isMuted(): boolean;
   pause(): void;
   resume(): void;
   allow(always: boolean, frame?: string): void;
@@ -111,8 +120,6 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   lockedRef.current = locked;
   const threadRef = useRef<string | null>(null);
   const sessionGenRef = useRef(0);
-  const liveMicTokenRef = useRef<number | null>(null);
-  const liveCaptureIdRef = useRef<number | null>(null);
   const mutedRef = useRef(false);
   const [muted, setMutedState] = React.useState(false);
   const fixture = !isTauriRuntime();
@@ -141,11 +148,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const session = useMemo(() => {
     const ask = async (prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string> => {
       if (fixture) return liveFixtureAsk(prompt);
-      const id = threadRef.current;
+      if (lockedRef.current) throw new Error("Sesja została zatrzymana");
+      if (shouldProceed && !shouldProceed()) return "";
+      // The chat begins with the first question: a plain command needs no agent.
+      const id = (threadRef.current ??= chats.create(liveThreadOptions(chatDir.current)));
       const myGen = sessionGenRef.current;
       const alive = () => sessionGenRef.current === myGen && threadRef.current === id && !lockedRef.current;
-      if (!id || !alive()) throw new Error("Sesja została zatrzymana");
-      if (shouldProceed && !shouldProceed()) return "";
       // Rozmowy lets the person change a thread's mode: the live chat never runs stronger than read.
       if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) chats.configure(id, { perm: LIVE_PERMISSION });
       if (chats.get(id)?.meta.perm !== LIVE_PERMISSION) throw new Error("Rozmowa na żywo musi działać w trybie tylko do odczytu");
@@ -185,51 +193,54 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (!t) throw new Error("Rozmowa z agentem została zamknięta");
       return newAgentReply(t.chat, turnsBefore);
     };
-    const exec = async (a: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean) => {
-      if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
-      if (a.type === "click") {
-        let clickTarget = a;
-        const hybridOn = (() => {
-          try { return localStorage.getItem("desk2.hybrid.grounder") !== "0"; } catch { return true; }
-        })();
-        if (!fixture && hybridOn && shot.path && a.why) {
-          try {
-            const refined = await api.localGrounderRefine(shot.path, a.why, shot.width, shot.height);
-            if (refined) {
-              const candidate = toScreenPoint({ ...a, x: refined.x, y: refined.y }, shot);
-              if (isInDisplay(candidate, shot)) {
-                clickTarget = { ...a, x: refined.x, y: refined.y };
-              }
-            }
-          } catch {
-            // Seamless fallback to the brain's original coordinates when local 2B grounder is absent.
-          }
-        }
-        const p = toScreenPoint(clickTarget, shot);
-        if (!isInDisplay(p, shot)) throw new Error("Punkt poza ekranem");
-        await api.screenClick(p.x, p.y, a.button, a.double);
-      } else if (a.type === "move") {
+    const touch = async (a: LiveAction, shot: ScreenCapture, window: number | null) => {
+      if (a.type === "click" || a.type === "move") {
         const p = toScreenPoint(a, shot);
         if (!isInDisplay(p, shot)) throw new Error("Punkt poza ekranem");
-        await api.screenMove(p.x, p.y);
+        if (a.type === "click") await api.screenClick(p.x, p.y, a.button, a.double, window);
+        else await api.screenMove(p.x, p.y);
       } else if (a.type === "type") await api.screenType(a.text);
       else if (a.type === "key") await api.screenKey(a.key);
+      else if (a.type === "open") await api.screenOpenApp(a.app);
     };
+    /** Without its permission the same thing would only fail again and again. */
+    const because = async (e: unknown, needs: "screenRecording" | "accessibility") => {
+      const allowed = await api.screenPermissions().then((p) => p[needs], () => true);
+      return allowed ? e : new LiveBlocked(String(e instanceof Error ? e.message : e));
+    };
+    const exec: LiveDeps["exec"] = async (a, shot, shouldProceed, agreed) => {
+      if (lockedRef.current || (shouldProceed && !shouldProceed())) throw new Error("Akcja przerwana");
+      try {
+        await touch(a, shot, agreed?.id ?? null);
+      } catch (e) {
+        // Opening an application needs no permission.
+        throw a.type === "open" ? e : await because(e, "accessibility");
+      }
+    };
+    const capture: LiveDeps["capture"] = async () => {
+      try {
+        return await api.screenCapture();
+      } catch (e) {
+        throw await because(e, "screenRecording");
+      }
+    };
+    const aim: LiveDeps["aim"] = async (click, shot) => {
+      if (fixture || !aimsLocally() || !shot.path || !click.why) return null;
+      const place = await api.localGrounderRefine(shot.path, click.why, shot.width, shot.height);
+      return place && isInDisplay(toScreenPoint(place, shot), shot) ? { x: place.x, y: place.y } : null;
+    };
+    const locate = (target: string) => api.screenGroundTarget(target, aimsLocally()).catch(() => null);
     const deps: LiveDeps = {
-      capture: api.screenCapture,
+      capture,
       exec,
       activity: api.screenActivity,
-      target:
-        typeof api.screenAx === "function"
-          ? async () => {
-              try {
-                const snap = await api.screenAx();
-                return { app: snap.app, window: snap.window };
-              } catch {
-                return null;
-              }
-            }
-          : undefined,
+      target: () => api.screenFront().catch(() => null),
+      under: async (click, shot) => {
+        const { x, y } = toScreenPoint(click, shot);
+        return api.screenWindowAt(x, y);
+      },
+      quick: async (text, shot) => (fixture ? null : quickAction(text, shot, locate)),
+      aim,
       ask,
       interrupt: () => {
         const id = threadRef.current;
@@ -249,15 +260,25 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
 
   const state = useSyncExternalStore(session.subscribe, session.getState);
 
-  const releaseLiveMic = useCallback(() => {
-    const token = liveMicTokenRef.current;
-    liveMicTokenRef.current = null;
-    liveCaptureIdRef.current = null;
-    if (!fixture && micLease.release("live", token ?? undefined)) void api.voiceStop().catch(() => {});
-  }, [fixture]);
+  const mic = useMemo(
+    () =>
+      new LiveMic({
+        start: () => api.voiceStart({ language: "pl-PL", owner: "live", provider: getDictationProvider() }),
+        stop: (captureId) => api.voiceStop({ owner: "live", captureId: captureId ?? undefined }),
+        lease: micLease,
+        endsOnStop: () => getDictationProvider() !== "local",
+      }),
+    [],
+  );
+  const hear = useCallback(
+    (text: string) => {
+      if (session.active && !mutedRef.current) session.say(text);
+    },
+    [session],
+  );
 
   const finish = useCallback(
-    (reason: StopReason) => {
+    (reason: StopReason, quiet = false) => {
       sessionGenRef.current++;
       session.stop(reason);
       if (reason === "locked") {
@@ -267,10 +288,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       const id = threadRef.current;
       threadRef.current = null;
       if (id) void chats.close(id);
-      releaseLiveMic();
+      mic.close();
+      if (quiet) return;
       toast(reason === "locked" ? "Desk zablokowany. Sesja na żywo zatrzymana." : "Agent zatrzymany. Nie ma już dostępu do ekranu ani mikrofonu.");
     },
-    [chats, releaseLiveMic, session, toast],
+    [chats, mic, session, toast],
   );
 
   // A session that stops by itself (error, 200 actions) cleans up like Stop does.
@@ -282,11 +304,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       const id = threadRef.current;
       threadRef.current = null;
       if (id) void chats.close(id);
-      releaseLiveMic();
+      mic.close();
       toast(state.stopReason === "limit" ? "Agent zatrzymany: limit 200 akcji w jednej sesji." : (state.error ?? "Sesja na żywo zatrzymana przez błąd."));
     }
     if (state.phase !== "idle") reported.current = null;
-  }, [state.phase, state.stopReason, state.error, chats, releaseLiveMic, toast]);
+  }, [state.phase, state.stopReason, state.error, chats, mic, toast]);
 
   useEffect(() => {
     if (locked) {
@@ -330,7 +352,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       clearTimer: (t) => window.clearTimeout(t as number),
       send: (text, shot) => {
         if (!alive || !fnOnRef.current || session.active || lockedRef.current) return;
-        const id = chats.create(fnThreadOptions(chatDir.current, DEFAULT_CHAT.modelIdx, text));
+        const id = chats.create(fnThreadOptions(chatDir.current, text));
         void chats.send(id, text, shot ? [shot.path] : []);
         void navigate({ to: SCREEN_ROUTE.rozmowa });
       },
@@ -375,7 +397,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         if (globalToggleActiveRef.current) {
           globalToggleActiveRef.current = false;
           setFnHold(false);
-          void api.voiceStop().catch(() => {});
+          void api.voiceStop({ owner: "hold" }).catch(() => {});
           toast("Zakończono globalne dyktowanie.");
           return;
         }
@@ -410,15 +432,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
             setFnHold(false);
             return;
           }
-          if (ev.owner === "live" && ev.captureId !== undefined) {
-            if (ev.listening) {
-              if (micLease.bindCapture("live", ev.captureId, liveMicTokenRef.current ?? undefined)) {
-                liveCaptureIdRef.current = ev.captureId;
-              }
-            } else if (liveCaptureIdRef.current === ev.captureId) {
-              liveCaptureIdRef.current = null;
-            }
-          }
+          mic.handleState(ev);
           return;
         }
         const holdKey = ev.holdId ?? ev.captureId ?? undefined;
@@ -451,9 +465,12 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         }
       }),
     );
+    track(api.onVoicePartial((ev) => mic.handlePartial(ev)));
+    track(api.onVoiceError((ev) => mic.handleError(ev)));
     track(
       api.onVoiceFinal((ev) => {
         if (!alive || lockedRef.current) return;
+        if (ev.owner === "live") return mic.handleFinal(ev);
         if (ev.owner === "chat") return;
         if (!session.active && ev.owner !== "call" && ev.owner !== "hold" && computerVoice.accepts(ev.text)) {
           void computerVoice.run(ev.text).catch(e => toast(String(e)));
@@ -471,17 +488,9 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           question.final(ev.text, holdKey);
           return;
         }
-        if (ev.owner === "call" || ev.owner === "live") {
-          if (ev.owner !== "live" || !micLease.accepts("live", ev, liveCaptureIdRef.current)) return;
-          const text = ev.text.trim();
-          if (session.active && !mutedRef.current && text) session.say(text);
-          return;
-        }
+        if (ev.owner === "call") return;
         // Untagged final (e.g. fixture): while Fn is held (and for a moment after) it belongs to the question.
-        if (question.final(ev.text)) return;
-        if (!micLease.accepts("live", ev, liveCaptureIdRef.current)) return;
-        const text = ev.text.trim();
-        if (session.active && !mutedRef.current && text) session.say(text);
+        if (!question.final(ev.text)) mic.handleFinal(ev);
       }),
     );
     return () => {
@@ -491,12 +500,13 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fnQuestion.current = null;
       offs.forEach((o) => o());
     };
-  }, [chats, navigate, session, toast, computerVoice]);
+  }, [chats, mic, navigate, session, toast, computerVoice]);
 
   const start = useCallback(
-    (o: LiveStartOptions) => {
+    ({ mic: listen = true, ...options }: LiveStartOptions) => {
       if (session.active || lockedRef.current) return;
-      if (!fixture && !computerPolicy(layout).enabled) {
+      const { enabled, freeClicks, preview } = computerPolicy(layout, getClickApprovalMode());
+      if (!fixture && !enabled) {
         toast("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
         return;
       }
@@ -504,35 +514,21 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       fnQuestion.current?.drop();
       setFnHold(false);
       sessionGenRef.current++;
-      const requestedIdx = Number.isInteger(o.clickModel) ? o.clickModel : getDefaultClickModelIdx();
-      const safeIdx = CLICK_CHAT_MODEL[requestedIdx] !== undefined ? requestedIdx : getDefaultClickModelIdx();
-      const modelIdx = CLICK_CHAT_MODEL[safeIdx];
-      o = {
-        ...o,
-        clickModel: safeIdx,
-        ask: !fixture ? computerPolicy(layout).ask : o.ask,
-        takeover: !fixture ? computerPolicy(layout).takeover : o.takeover,
-      };
-      if (!fixture) {
-        threadRef.current = chats.create(liveThreadOptions(chatDir.current, CHAT_MODELS[modelIdx] ? modelIdx : 0));
-        const grant = micLease.acquire("live");
-        liveMicTokenRef.current = grant.token;
-        liveCaptureIdRef.current = null;
-        void api.voiceStart({ language: "pl-PL", owner: "live" }).catch((e) => toast(String(e)));
-      }
+      if (!fixture && listen) mic.open(hear, toast);
       mutedRef.current = false;
       setMutedState(false);
-      void session.start({ model: CLICK_MODELS[o.clickModel], ask: o.ask, takeover: o.takeover, draw: o.draw }).then(() => {
+      void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
     },
-    [chats, fixture, layout, session, toast],
+    [fixture, hear, layout, mic, session, toast],
   );
 
+  const { clickApproval } = useVoiceDefaults();
   useEffect(() => {
-    if (!fixture) syncComputerPolicy(session, layout, () => finish("user"));
-  }, [fixture, session, layout?.computerUse, layout?.computerAsk, layout?.computerPause, finish]);
+    if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));
+  }, [fixture, session, layout?.computerUse, layout?.computerPause, clickApproval, finish]);
 
   const value = useMemo<ScreenLiveValue>(
     () => ({
@@ -577,14 +573,18 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       },
       updateOptions: (patch) => session.updateOptions(patch),
       start,
-      stop: () => finish("user"),
+      stop: (quiet) => finish("user", quiet),
+      say: (text) => session.say(text),
+      session,
+      mic,
+      isMuted: () => mutedRef.current,
       pause: () => session.pause(),
       resume: () => session.resume(),
       allow: (always, frame) => session.allow(always, frame),
       deny: (frame) => session.deny(frame),
       holdFn: (down) => api.fixtureHoldFn(down),
     }),
-    [state, history, fixture, fnOn, fnHold, muted, start, finish, session, qc, toast],
+    [state, history, fixture, fnOn, fnHold, muted, start, finish, session, mic, qc, toast],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

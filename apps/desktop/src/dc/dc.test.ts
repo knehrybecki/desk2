@@ -66,6 +66,15 @@ describe("animated avatar template binding", () => {
     expect(out).toContain("stop-color=\"var(--av-base)\"");
   });
 
+  it("renders the maker's mark instead of a character for provider agents, with the same status and label", () => {
+    const out = html(`<desk-avatar id="{{id}}" state="error" size="{{size}}" aria-label="Agent {{id}}"></desk-avatar>`, { id: "claude", size: 20 });
+    expect(out).toContain('data-av-brand="claude"');
+    expect(out).toContain('data-state="error"');
+    expect(out).toContain("--av:20px");
+    expect(out).toContain('aria-label="Agent claude"');
+    expect(out).not.toContain("desk-av__eye");
+  });
+
   it("shows an agent with the mark of its maker, and characters only for bots", () => {
     const out = html(`<desk-avatar id="claude" state="speaking"></desk-avatar><desk-avatar id="codex"></desk-avatar>`, {});
     expect(out).toContain("data-av-brand=\"claude\"");

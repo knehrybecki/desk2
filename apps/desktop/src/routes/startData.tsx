@@ -7,7 +7,7 @@ import { AUTOMATIONS_RUN_EVENT, type BotRun } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
 import { useGestures } from "@/state/gestures";
-import { useOptionalCall } from "@/state/call";
+import { useBarButton } from "@/state/bar";
 import { useOnboardingStatus } from "@/state/onboarding";
 import { useToast } from "@/components/ui/toast";
 import { startGreeting } from "@/lib/greeting";
@@ -28,7 +28,7 @@ export interface StartFeatureToggle {
 export function NativeStartView() {
   const desk = useDesk();
   const gestures = useGestures();
-  const callCtx = useOptionalCall();
+  const bar = useBarButton();
   const toast = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -67,21 +67,8 @@ export function NativeStartView() {
   const patch = (p: Parameters<typeof desk.updateLayout>[0]) =>
     void desk.updateLayout(p).catch(e => toast(String(e)));
 
-  const startFreefall = () => {
-    void api.freefallOpen(undefined, true).catch(e => toast(String(e)));
-  };
-
   const features: StartFeatureToggle[] = layout
     ? [
-        {
-          id: "freefall",
-          label: "Freefall · pływający HUD",
-          hint: "⌥⇧Space z dowolnej aplikacji — słucha cały czas bez klikania",
-          on: true,
-          toggle: () => {
-            void api.freefallToggle(undefined, true).catch(e => toast(String(e)));
-          },
-        },
         {
           id: "mcp",
           label: "Serwer MCP Desk",
@@ -159,7 +146,7 @@ export function NativeStartView() {
       keys={keys}
       features={features}
       onEnableAllFeatures={enableAllFeatures}
-      onStartFreefall={callCtx ? startFreefall : undefined}
+      bar={bar}
       onNewProject={() => desk.setNewProjectOpen(true)}
       snapshot={snapshot}
       loading={queries.some(q => q.isLoading)}
@@ -191,7 +178,7 @@ export function NativeStartContent({
   keys,
   features = [],
   onEnableAllFeatures,
-  onStartFreefall,
+  bar,
   snapshot = emptySnapshot,
   loading = false,
   failed = false,
@@ -203,7 +190,7 @@ export function NativeStartContent({
   keys?: KeyMap;
   features?: StartFeatureToggle[];
   onEnableAllFeatures?: () => void;
-  onStartFreefall?: () => void;
+  bar?: { keys: string; open: () => void };
   snapshot?: StartSnapshot;
   loading?: boolean;
   failed?: boolean;
@@ -261,10 +248,11 @@ export function NativeStartContent({
             <Globe size={14} className="landing-action-icon" aria-hidden="true" />
             <span>Przeglądarka</span>
           </button>
-          {onStartFreefall && (
-            <button type="button" className="landing-action-btn" onClick={onStartFreefall} title="Otwórz pływający asystent Freefall nad dowolną aplikacją (⌥⇧Space)">
+          {bar && (
+            <button type="button" className="landing-action-btn" onClick={bar.open} title={t("start.barHint")}>
               <AudioLines size={14} className="landing-action-icon" aria-hidden="true" />
-              <span>Freefall (⌥⇧Space)</span>
+              <span>{t("nav.bar")}</span>
+              {bar.keys && <span className="landing-action-kbd">{bar.keys}</span>}
             </button>
           )}
         </div>

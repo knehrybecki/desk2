@@ -1,0 +1,65 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, it } from "vitest";
+import { Component as Glos } from "@/routes/dc/glos.logic";
+import { CHAT_MODELS } from "./chatCatalog";
+import {
+  aimsLocally, applyVoicePreset, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
+  getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
+} from "./voiceDefaults";
+
+const glos = () => new Glos({ tr: (s: string) => s }).renderVals() as unknown as {
+  clickModels: { name: string }[];
+  hybridGrounder: boolean;
+  toggleHybridGrounder(): void;
+};
+
+beforeEach(() => localStorage.clear());
+
+it("offers for clicks only what can get a picture of the screen, and says who looks at it", () => {
+  expect(CLICK_MODEL_OPTIONS.map((o) => o.label)).toEqual(["Claude", "Lokalny"]);
+  for (const { fullName } of CLICK_MODEL_OPTIONS) expect(fullName).toContain("Claude");
+  // The same name as in the chat, also after the next release of the model.
+  expect(CLICK_MODEL_OPTIONS[0].fullName).toBe(`Claude ${CHAT_MODELS[0].name}`);
+  expect(glos().clickModels.map((m) => m.name)).toEqual(CLICK_MODEL_OPTIONS.map((o) => o.fullName));
+  for (const { config } of VOICE_PRESETS) expect(CLICK_MODEL_OPTIONS.map((o) => o.idx)).toContain(config.clickModelIdx);
+});
+
+it("a model that Desk no longer offers for clicks gives way to Claude, and its preset stays chosen", () => {
+  applyVoicePreset("subscription");
+  // Gemini, as this preset stored it before.
+  localStorage.setItem(CLICK_MODEL_STORAGE_KEY, "3");
+  expect(getDefaultClickModelIdx()).toBe(0);
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("subscription");
+  localStorage.clear();
+  expect(CLICK_MODEL_OPTIONS.find((o) => o.idx === getDefaultClickModelIdx())?.label).toBe("Lokalny");
+});
+
+it("remembers who looks at the screen, and what a preset says about the place of a click", () => {
+  setDefaultClickModelIdx(0);
+  expect(getDefaultClickModelIdx()).toBe(0);
+  setDefaultClickModelIdx(4);
+  expect(getDefaultClickModelIdx()).toBe(4);
+  for (const [preset, local] of [["subscription", false], ["hybrid", true], ["subscription", false], ["local", true]] as const) {
+    applyVoicePreset(preset);
+    expect(aimsLocally(), preset).toBe(local);
+  }
+});
+
+it("the switch in Głos and the choice in Options are one setting", () => {
+  expect(glos().hybridGrounder).toBe(true);
+  setClickGrounderMode("ax");
+  expect(glos().hybridGrounder).toBe(false);
+  glos().toggleHybridGrounder();
+  expect(getClickGrounderMode()).toBe("hybrid");
+  glos().toggleHybridGrounder();
+  // Without the local model the agent's own place stays, and that is what this choice in Options says.
+  expect(getClickGrounderMode()).toBe("subscription");
+});
+
+it("a choice made in Options before there was a switch in Głos counts there too", () => {
+  for (const [stored, local] of [["ax", false], ["subscription", false], ["hybrid", true]] as const) {
+    localStorage.clear();
+    localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, stored);
+    expect(aimsLocally(), stored).toBe(local);
+  }
+});

@@ -37,6 +37,16 @@ describe("native screen data sources", () => {
     native.invoke.mockResolvedValue(projects);
     expect(await api.listProjects()).toBe(projects);
   });
+  it("tells the core which recording to stop", async () => {
+    native.invoke.mockResolvedValue(undefined);
+    await api.voiceStop({ owner: "live", captureId: 7 });
+    expect(native.invoke).toHaveBeenLastCalledWith("voice_stop", { owner: "live", captureId: 7 });
+  });
+  it("tells the core which window the person has agreed to click", async () => {
+    native.invoke.mockResolvedValue(undefined);
+    await api.screenClick(300, 200, "left", false, 9);
+    expect(native.invoke).toHaveBeenLastCalledWith("screen_click", { x: 300, y: 200, button: "left", double: false, window: 9 });
+  });
   it("routes bot creation, editing and controls to native commands without browser fallback", async () => {
     const spec = {
       name: "Notes", avatar: "bot-fix", prompt: "Read local notes", host: "local" as const,

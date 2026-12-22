@@ -36,18 +36,21 @@ describe("computer consent boundary", () => {
     expect(acl.webviews).toEqual(["main"]);
     expect(acl.permissions).toContain("allow-computer-answer");
     const sessionAcl = JSON.parse(readFileSync(new URL("capabilities/session.json", root), "utf8"));
-    expect(sessionAcl.webviews).toEqual(["session-*", "freefall"]);
+    expect(sessionAcl.webviews).toEqual(["session-*"]);
     expect(sessionAcl.permissions).not.toContain("allow-computer-answer");
     const freefallAcl = JSON.parse(readFileSync(new URL("capabilities/freefall.json", root), "utf8"));
     expect(freefallAcl.webviews).toEqual(["freefall"]);
-    expect(freefallAcl.permissions).toEqual(["allow-screen-dictate-insert", "allow-screen-open-app", "allow-screen-ground-target"]);
+    // The bar only shows and passes on: Desk's window acts on the screen, never the bar itself.
+    expect(freefallAcl.permissions.filter((p: string) => p.startsWith("allow-"))).toEqual(["allow-freefall-fit", "allow-freefall-order", "allow-freefall-view"]);
     const mcp = readFileSync(new URL("src/mcp.rs", root), "utf8");
     expect(mcp).toContain('tool == "computer_control"');
     expect(mcp).not.toContain('"computer_answer"');
     const ui = readFileSync(new URL("../src/components/ComputerControl.tsx", root), "utf8");
     expect(ui).toContain("computerGesture(event.nativeEvent)");
     expect(ui).toContain("computer.answer(p.id, allow, remember, gesture)");
-    expect(ui).toMatch(/if \(locked \|\| !status\.enabled \|\|.*\) return null;/);
+    // Hidden while locked or off. A dismissed notice stays away, a pending approval never does.
+    expect(ui).toContain("if (locked || !status.enabled || isDevPassiveGuard || (!p && dismissedKey === stateKey)) return null");
+    expect(ui).toContain("isDevPassiveGuard = Boolean(import.meta.env.DEV && !p &&");
     expect(ui).toContain("Zatrzymaj wszystko");
     expect(ui).not.toContain("dangerouslySetInnerHTML");
   });

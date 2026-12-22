@@ -3,8 +3,8 @@ import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
 import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/lib/chatUi";
-import { comboSignature, defaultCombo, OPTION_KEYS } from "@/lib/keys";
-import { fmtKey } from "@/lib/platform";
+import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/keys";
+import { fmtKey, isMac } from "@/lib/platform";
 import { formatMcpTodayUsage } from "../mcpModel";
 import { agentBadge } from "@/lib/agentCatalog";
 
@@ -57,9 +57,18 @@ function optionCombo(e) {
   // Option can produce a composed symbol instead of the letter on the key.
   if ((e.altKey || key === 'Dead') && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
   if (e.code === 'Backquote') key = '`';
+  if (e.code === 'Space') key = 'Spacja';
   if (/^Digit\d$/.test(e.code)) key = e.code.slice(5);
   if (key.length === 1) key = key.toUpperCase();
   return (e.metaKey ? '⌘' : '') + (e.ctrlKey ? 'Ctrl+' : '') + (e.altKey ? '⌥' : '') + (e.shiftKey ? '⇧' : '') + key;
+}
+
+const worksEverywhere = id => id === 'freefall' || id === 'dropdown';
+
+/** No application would get such a key any more. The function keys are there for this. */
+function isOneKey(combo) {
+  const { meta, ctrl, alt, key } = parseCombo(combo);
+  return !meta && !ctrl && !alt && !/^f\d+$/.test(key);
 }
 
 export class Component extends DCLogic {
@@ -87,6 +96,7 @@ export class Component extends DCLogic {
     let error = '';
     if (['⌘C','⌘V','⌘Z'].includes(combo) || /^⌘[1-9]$/.test(combo)) error = this.tr('{combo} jest zarezerwowany.', { combo });
     else if (taken >= 0) error = this.tr('{combo} jest już zajęty: {name}', { combo, name: this.tr(OPTION_KEYS[taken][1]) });
+    else if (combo && worksEverywhere(id) && isOneKey(combo)) error = this.tr('Ten skrót działa w każdej aplikacji: dodaj klawisz ⌘, Ctrl lub Alt (⌥).');
     if (error) { this.setState({ invalid: index, keyError: error }); return; }
     Promise.resolve(this.props.actions.setKey(id, combo === initial ? null : combo))
       .catch((e) => this.setState({ invalid: index, keyError: String(e) }));
@@ -159,11 +169,12 @@ export class Component extends DCLogic {
     const tab = this.props.tab;
     const is = {};
     ['general','dropdown','shortcuts','agents','chat','browser','orchestration','projects','coffee','updates','privacy'].forEach(id => { is[id] = tab === id; });
+    const read = combo => fmtKey(combo).replace('Spacja', this.tr('Spacja'));
     const bindings = OPTION_KEYS.map(([id, name], i) => {
       const initial = defaultCombo(id);
       const editing = i === s.editing, combo = this.comboOf(id, initial), changed = combo !== initial;
       const label = this.tr(name);
-      const shown = combo ? fmtKey(combo) : this.tr('brak');
+      const shown = combo ? read(combo) : this.tr('brak');
       return {
         name: label, editing, changed, display: editing ? this.tr('naciśnij…') : shown,
         label: label + ' · ' + (editing ? this.tr('naciśnij…') : shown),
@@ -174,10 +185,11 @@ export class Component extends DCLogic {
         },
         leave: () => { if (this.state.editing === i) this.setState({ editing: -1, invalid: -1, keyError: '' }); },
         capture: e => this.captureKey(i, e),
-        disabled: !changed && !editing, resetLabel: this.tr('Przywróć {name} · {combo}', { name: label, combo: initial ? fmtKey(initial) : this.tr('brak') }),
+        disabled: !changed && !editing, resetLabel: this.tr('Przywróć {name} · {combo}', { name: label, combo: initial ? read(initial) : this.tr('brak') }),
         reset: () => this.changeKey(i, initial)
       };
-    });
+      // The bar over the system is there on macOS only.
+    }).filter((_, i) => isMac() || OPTION_KEYS[i][0] !== 'freefall');
     const setLeader = (agentId) => {
       const target = availableAgents.find(a => a.id === agentId);
       const title = target ? (AGENT_NAME[target.id] || target.name || target.id) : agentId;

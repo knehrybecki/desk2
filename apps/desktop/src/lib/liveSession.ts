@@ -9,6 +9,8 @@ import {
   type LiveHistoryEntry,
   MAX_SESSION_ACTIONS,
   needsConsent,
+  oneLine,
+  type ParsedReply,
   parseReply,
   tookOver,
 } from "./screenLive";
@@ -16,28 +18,47 @@ import {
 export interface LiveTarget {
   app: string;
   window: string;
+  /** The window's own number; a title may change on its own (a spinner, a counter). */
+  id?: number | null;
 }
 
 export interface LiveConsent {
+  action: LiveAction;
   text: string;
   frame: string;
   display: string;
-  target?: string;
+  /** The window that gets it, its names ready to show; null when nobody can tell. */
+  target: LiveTarget | null;
 }
+
+/** Whether Esc Esc is watched: not at all, while Desk waits for a task, or while it works on one. */
+export type LiveGuard = "off" | "listening" | "working";
 
 export interface LiveDeps {
   capture(): Promise<ScreenCapture>;
-  /** Runs click, move, type or key on the Mac (labels never get here). Takes screenshot pixels, not points. */
-  exec(action: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean): Promise<void>;
+  /**
+   * Runs click, move, type, key or open on the Mac (labels never get here). Takes screenshot pixels, not points.
+   * `agreed`: the window that the person has just allowed it for; null when nobody was asked or can tell.
+   */
+  exec(action: LiveAction, shot: ScreenCapture, shouldProceed?: () => boolean, agreed?: LiveTarget | null): Promise<void>;
   activity(): Promise<ScreenActivity>;
   /** Optional check of the frontmost app/window to bind approvals and detect focus changes. */
   target?(): Promise<LiveTarget | null>;
+  /** The window that a click at this place goes to: it need not be the one in front. */
+  under?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<LiveTarget | null>;
+  /** A plain command ("otwórz Safari") as an action on this screenshot; null when it takes an agent. */
+  quick?(text: string, shot: ScreenCapture): Promise<LiveAction | null>;
+  /** Looks for the exact place of the agent's click on the screenshot; null when it finds nothing better. */
+  aim?(click: Extract<LiveAction, { type: "click" }>, shot: ScreenCapture): Promise<{ x: number; y: number } | null>;
   /** Sends the prompt with the screenshot to the agent chat; resolves with the text of its answer. */
   ask(prompt: string, imagePath: string, shouldProceed?: () => boolean): Promise<string>;
   /** Stops the agent's running turn. */
   interrupt(): void;
-  /** Esc Esc guard on or off. */
-  guard(on: boolean): Promise<void>;
+  /**
+   * Sets the Esc Esc guard. "working" lifts an earlier stop, because the person has just given a task, and may
+   * take Escape away from other applications.
+   */
+  guard(mode: LiveGuard): Promise<void>;
   /** Calls fn every ms until the returned function is called. */
   every(ms: number, fn: () => void): () => void;
   now(): number;
@@ -55,11 +76,27 @@ export interface LiveOptions {
   takeover: boolean;
   /** Show labels the agent draws. */
   draw: boolean;
+  /** Clicks run at once; Desk asks only before it types, presses a key or opens an application. */
+  freeClicks?: boolean;
+  /** Only shows what it would do. */
+  preview?: boolean;
 }
 
 export type StopReason = "user" | "esc" | "locked" | "limit" | "error";
 
 export interface LiveLine { who: string; text: string; cls: "ln-u" | "ln-a" }
+
+/** How the last task ended. */
+export interface LiveOutcome {
+  /** The agent's last words. */
+  say: string;
+  /** Actions carried out for it, not counting labels and moves of the pointer. */
+  acted: number;
+  /** The last thing Desk asked about was refused. */
+  denied: boolean;
+  /** The agent said it had finished; false when it only ran out of ideas. */
+  done: boolean;
+}
 
 export interface LiveState {
   phase: "idle" | "running" | "paused";
@@ -70,11 +107,17 @@ export interface LiveState {
   labels: { x: number; y: number; text: string }[];
   cursor: { x: number; y: number } | null;
   consent: LiveConsent | null;
+  /** The action running at the moment. */
+  doing: LiveAction | null;
+  /** Set while the session waits after a task, until the next one. */
+  outcome: LiveOutcome | null;
   lines: LiveLine[];
   steps: number;
   actions: number;
   stopReason: StopReason | null;
   error: string | null;
+  /** The error is macOS not letting Desk work: a permission is missing. */
+  blocked: boolean;
   options: LiveOptions;
   trusted: boolean;
 }
@@ -88,11 +131,14 @@ export const IDLE_STATE: LiveState = {
   labels: [],
   cursor: null,
   consent: null,
+  doing: null,
+  outcome: null,
   lines: [],
   steps: 0,
   actions: 0,
   stopReason: null,
   error: null,
+  blocked: false,
   options: DEFAULT_OPTIONS,
   trusted: false,
 };
@@ -101,13 +147,19 @@ const POLL_MS = 400;
 /** Consecutive steps without an executed action before the session waits for the person. */
 const MAX_IDLE_STEPS = 4;
 const MAX_BAD_REPLIES = 3;
+/** Actions in a row the Mac refused before the session gives up. */
+const MAX_REFUSALS = 2;
+/** Of the name of a window: a web page writes it, and it stands in the question. */
+const MAX_NAME_CHARS = 80;
 
-const formatTarget = (t: LiveTarget | null): string | undefined =>
-  t ? (t.window ? `${t.app} · ${t.window}` : t.app) : undefined;
 const sameTarget = (a: LiveTarget | null, b: LiveTarget | null): boolean =>
-  a?.app === b?.app && a?.window === b?.window;
+  a?.id != null && b?.id != null ? a.id === b.id : a?.app === b?.app && a?.window === b?.window;
+const message = (e: unknown): string => String(e instanceof Error ? e.message : e);
 
 class Stopped extends Error {}
+
+/** Nothing can be done on the Mac until the person changes something, for example gives a permission. */
+export class LiveBlocked extends Error {}
 
 export class LiveSession {
   private state: LiveState = IDLE_STATE;
@@ -123,6 +175,8 @@ export class LiveSession {
   private epoch = 0;
   private expected: { x: number; y: number } | null = null;
   private lastActionAt = 0;
+  private refusals = 0;
+  private guarded: LiveGuard = "off";
   private stopPoll: (() => void) | null = null;
   private title = "";
   private log: string[] = [];
@@ -145,11 +199,28 @@ export class LiveSession {
   private line(who: string, text: string, cls: LiveLine["cls"]) {
     if (text) this.set({ lines: [...this.state.lines, { who, text, cls }] });
   }
+  /** From here on: what the person did before (typing the task, pressing a button) is not a takeover. */
+  private handsOff() {
+    this.expected = null;
+    this.lastActionAt = this.deps.now();
+  }
+  /** The guard of the work that goes on after a pause. */
+  private watched: Promise<void> = Promise.resolve();
+  private async watch(mode: LiveGuard): Promise<void> {
+    if (mode === this.guarded && mode !== "working") return;
+    this.guarded = mode;
+    const id = this.runId;
+    try {
+      await this.deps.guard(mode);
+    } catch (e) {
+      // Esc Esc unavailable: the Stop button still works, and the Mac refuses to be touched. Tell the person.
+      if (this.alive(id)) this.set({ error: message(e) });
+    }
+  }
   private syncPoll() {
     if (this.active && this.opts.takeover) {
       if (!this.stopPoll) {
-        this.expected = null;
-        this.lastActionAt = this.deps.now();
+        this.handsOff();
         this.stopPoll = this.deps.every(POLL_MS, () => void this.checkTakeover());
       }
     } else if (this.stopPoll) {
@@ -159,7 +230,7 @@ export class LiveSession {
   }
 
   /** Updates effective session policy immediately; tightening Ask resets session trust and cancels in-flight actions. */
-  updateOptions(patch: Partial<Pick<LiveOptions, "ask" | "takeover" | "draw">>): void {
+  updateOptions(patch: Partial<Omit<LiveOptions, "model">>): void {
     const prevAsk = this.opts.ask;
     this.opts = { ...this.opts, ...patch };
     if (patch.ask === true) {
@@ -193,13 +264,6 @@ export class LiveSession {
     this.log = [];
     this.state = { ...IDLE_STATE, phase: "running", status: "listening", options: { ...this.opts }, trusted: false };
     this.listeners.forEach((l) => l());
-    try {
-      await this.deps.guard(true);
-    } catch (e) {
-      // Esc Esc unavailable: the Stop button still works; tell the person.
-      this.set({ error: String(e) });
-    }
-    if (this.runId !== id || !this.active) return;
     this.syncPoll();
     void this.loop(id);
   }
@@ -209,6 +273,7 @@ export class LiveSession {
     const t = text.trim();
     if (!t || !this.active) return;
     this.pending = this.pending ? `${this.pending} ${t}` : t;
+    if (this.state.status === "listening") this.set({ status: "looking", outcome: null });
     this.wake?.();
   }
 
@@ -223,7 +288,7 @@ export class LiveSession {
     this.resumeWake?.();
     this.consentWake?.("cancel");
     this.deps.interrupt();
-    void this.deps.guard(false).catch(() => {});
+    void this.watch("off");
     const s = this.state;
     if (s.steps > 0 || s.actions > 0 || this.title) {
       this.deps.save({
@@ -237,6 +302,8 @@ export class LiveSession {
         log: this.log,
       });
     }
+    // "Do not ask" holds for one session: the next one asks unless the person says so again.
+    this.opts.ask = true;
     this.state = {
       ...IDLE_STATE,
       shot: null,
@@ -245,6 +312,7 @@ export class LiveSession {
       actions: s.actions,
       stopReason: reason,
       error: reason === "error" ? s.error : null,
+      blocked: s.blocked,
       options: { ...this.opts },
       trusted: false,
     };
@@ -256,12 +324,13 @@ export class LiveSession {
     this.epoch++;
     this.consentWake?.("cancel");
     this.set({ phase: "paused", consent: null, cursor: null });
+    void this.watch("listening");
   }
 
   resume() {
     if (this.state.phase !== "paused") return;
-    this.expected = null;
-    this.lastActionAt = this.deps.now();
+    this.handsOff();
+    if (this.state.status !== "listening") this.watched = this.watch("working");
     this.set({ phase: "running" });
     this.resumeWake?.();
   }
@@ -281,9 +350,15 @@ export class LiveSession {
     this.consentWake("deny");
   }
 
-  /** One poll of the takeover watcher; public so the timer and tests call the same code. */
+  /**
+   * One poll of the takeover watcher; public so the timer and tests call the same code. It matters only while
+   * Desk acts without asking: an action that waits for the person's consent cannot surprise them, and they have
+   * to move the mouse to give it. The timer (no epoch) looks only between Desk's own movements, because a click
+   * carries the pointer along.
+   */
   async checkTakeover(expectedEpoch?: number): Promise<boolean> {
-    if (this.state.phase !== "running" || !this.opts.takeover) return false;
+    if (this.state.phase !== "running" || !this.opts.takeover || (this.asks("click") && !this.opts.preview)) return false;
+    if (expectedEpoch === undefined && this.state.status !== "looking" && this.state.status !== "thinking") return false;
     const id = this.runId;
     const epoch = expectedEpoch ?? this.epoch;
     if (this.epoch !== epoch) return true;
@@ -311,6 +386,10 @@ export class LiveSession {
     return this.alive(id) && this.epoch === epoch && this.state.phase === "running";
   }
 
+  private asks(type: LiveAction["type"]): boolean {
+    return this.opts.ask && !this.trusted && !this.opts.preview && !(this.opts.freeClicks && type === "click");
+  }
+
   private waitUtterance(id: number): Promise<string | null> {
     return new Promise((resolve) => {
       const check = () => {
@@ -323,7 +402,10 @@ export class LiveSession {
         }
       };
       this.wake = check;
-      this.set({ status: "listening" });
+      if (!this.pending) {
+        this.set({ status: "listening" });
+        void this.watch("listening");
+      }
       check();
     });
   }
@@ -331,8 +413,15 @@ export class LiveSession {
   private async untilRunning(id: number): Promise<boolean> {
     while (this.alive(id) && this.state.phase === "paused") {
       await new Promise<void>((r) => (this.resumeWake = r));
+      // Only from then on Esc Esc can stop it, and the core lets it act.
+      await this.watched;
     }
     return this.alive(id);
+  }
+
+  /** The window that gets this action: for a click the one at its place, for anything else the one in front. */
+  private async receiver(action: LiveAction, shot: ScreenCapture, front: LiveTarget | null): Promise<LiveTarget | null> {
+    return action.type === "click" && this.deps.under ? this.deps.under(action, shot).catch(() => null) : front;
   }
 
   private consent(action: LiveAction, shot: ScreenCapture, target: LiveTarget | null): Promise<"allow" | "always" | "deny" | "cancel"> {
@@ -340,16 +429,18 @@ export class LiveSession {
     const marker = action.type === "click" ? { x: (action.x / shot.width) * 100, y: (action.y / shot.height) * 100 } : null;
     this.set({
       consent: {
+        action,
         text: consentText(action),
         frame: shot.path,
         display: `${shot.screenWidth}x${shot.screenHeight}`,
-        target: formatTarget(target),
+        target: target && { ...target, app: oneLine(target.app, MAX_NAME_CHARS), window: oneLine(target.window, MAX_NAME_CHARS) },
       },
       cursor: marker,
     });
     return new Promise((resolve) => {
       this.consentWake = (v) => {
         this.consentWake = null;
+        this.handsOff();
         this.set({ consent: null, cursor: null });
         resolve(v);
       };
@@ -362,19 +453,27 @@ export class LiveSession {
     let notes: string[] = [];
     let idleSteps = 0;
     let badReplies = 0;
+    let task = { say: "", acted: 0, denied: false };
+    /** What the person said and the agent has not heard yet. */
+    let unsent: string | null = null;
     try {
       while (this.alive(id)) {
-        let utterance: string | null = null;
-        if (!continuing) {
-          utterance = await this.waitUtterance(id);
-          if (utterance === null) return;
-          if (!this.title) this.title = utterance.slice(0, 52);
-          this.line("Ty", utterance, "ln-u");
+        const fresh = !continuing;
+        if (fresh) {
+          unsent = await this.waitUtterance(id);
+          if (unsent === null) return;
+          if (!this.title) this.title = unsent.slice(0, 52);
+          this.line("Ty", unsent, "ln-u");
           idleSteps = 0;
-        } else {
-          utterance = this.pending;
+          task = { say: "", acted: 0, denied: false };
+          this.refusals = 0;
+          this.handsOff();
+          await this.watch("working");
+          if (!this.alive(id)) return;
+        } else if (this.pending) {
+          this.line("Ty", this.pending, "ln-u");
+          unsent = unsent ? `${unsent} ${this.pending}` : this.pending;
           this.pending = null;
-          if (utterance) this.line("Ty", utterance, "ln-u");
         }
         if (!(await this.untilRunning(id))) return;
         const epoch = this.epoch;
@@ -393,7 +492,7 @@ export class LiveSession {
           continue;
         }
         let shotTarget: LiveTarget | null = shot.targetApp
-          ? { app: shot.targetApp, window: shot.targetWindow ?? "" }
+          ? { app: shot.targetApp, window: shot.targetWindow ?? "", id: shot.targetId }
           : null;
         if (shotTarget === null && this.deps.target) {
           shotTarget = await this.deps.target().catch(() => null);
@@ -413,15 +512,24 @@ export class LiveSession {
           continue;
         }
 
-        const reply = await this.deps.ask(
-          buildStepPrompt({ first, utterance, notes }),
-          shot.path,
-          () => this.current(id, epoch),
-        );
-        if (!this.alive(id)) return;
-        first = false;
-        notes = [];
-        this.set({ steps: this.state.steps + 1 });
+        const quick = fresh && unsent ? await this.deps.quick?.(unsent, shot) : null;
+        let parsed: ParsedReply;
+        if (quick) parsed = { say: "", done: true, actions: [quick], rejected: [], error: null };
+        else {
+          const reply = await this.deps.ask(
+            buildStepPrompt({ first, utterance: unsent, notes }),
+            shot.path,
+            () => this.current(id, epoch),
+          );
+          if (!this.alive(id)) return;
+          this.set({ steps: this.state.steps + 1 });
+          if (this.current(id, epoch)) {
+            first = false;
+            unsent = null;
+            notes = [];
+          }
+          parsed = parseReply(reply, shot);
+        }
 
         if (!this.current(id, epoch)) {
           // The person took over or policy changed while the agent was thinking: look again.
@@ -431,7 +539,6 @@ export class LiveSession {
           continue;
         }
 
-        const parsed = parseReply(reply, shot);
         if (parsed.error) {
           if (++badReplies > MAX_BAD_REPLIES) throw new Error("Agent odpowiada w złym formacie (oczekiwany JSON).");
           notes = [`Odpowiedź nie była poprawnym obiektem JSON (${parsed.error}). Odpowiedz samym obiektem JSON z polami say, actions, done.`];
@@ -440,13 +547,15 @@ export class LiveSession {
         }
         badReplies = 0;
         this.line("Agent", parsed.say, "ln-a");
+        if (parsed.say) task.say = parsed.say;
         notes.push(...parsed.rejected.map((r) => `odrzucono: ${r}`));
 
         let executed = 0;
+        let refused = false;
         let interrupted = false;
         let needRecapture = false;
         for (let idx = 0; idx < parsed.actions.length; idx++) {
-          const action = parsed.actions[idx];
+          let action = parsed.actions[idx];
           if (!this.alive(id)) return;
           if (!this.current(id, epoch)) {
             interrupted = true;
@@ -456,13 +565,33 @@ export class LiveSession {
             this.fail(id, "limit");
             return;
           }
-          if (needsConsent(action) && this.opts.ask && !this.trusted) {
-            const verdict = await this.consent(action, shot, shotTarget);
+          if (action.type === "click" && !quick && this.deps.aim) {
+            // Before the question, so the person sees and agrees to the very place that gets the click.
+            const place = await this.deps.aim(action, shot).catch(() => null);
+            if (!this.alive(id)) return;
+            if (!this.current(id, epoch)) {
+              interrupted = true;
+              break;
+            }
+            if (place) action = { ...action, ...place };
+          }
+          // The person named the application themselves; what an agent wants to open they have to see first.
+          const ordered = quick?.type === "open";
+          const asked = needsConsent(action) && this.asks(action.type) && !ordered;
+          const agreed = asked ? await this.receiver(action, shot, shotTarget) : null;
+          if (!this.alive(id)) return;
+          if (!this.current(id, epoch)) {
+            interrupted = true;
+            break;
+          }
+          if (asked) {
+            const verdict = await this.consent(action, shot, agreed);
             if (!this.alive(id)) return;
             if (!this.current(id, epoch) || verdict === "cancel") {
               interrupted = true;
               break;
             }
+            task.denied = verdict === "deny";
             if (verdict === "deny") {
               notes.push(`użytkownik odrzucił: ${consentText(action)}`);
               break;
@@ -482,26 +611,34 @@ export class LiveSession {
             interrupted = true;
             break;
           }
-          if (shotTarget !== null && this.deps.target && needsConsent(action)) {
-            const nowTarget = await this.deps.target().catch(() => null);
+          if (needsConsent(action) && action.type !== "open") {
+            const front = shotTarget && this.deps.target ? await this.deps.target().catch(() => null) : shotTarget;
+            const gets = asked ? await this.receiver(action, shot, agreed) : agreed;
             if (!this.alive(id)) return;
             if (!this.current(id, epoch)) {
               interrupted = true;
               break;
             }
-            if (!sameTarget(shotTarget, nowTarget)) {
+            if (!sameTarget(shotTarget, front) || !sameTarget(agreed, gets)) {
               notes.push("Okno docelowe zmieniło się przed akcją. Wykonuję nowy zrzut ekranu.");
               needRecapture = true;
               break;
             }
           }
-          const ran = await this.perform(id, epoch, action, shot, notes);
+          const result = await this.perform(id, epoch, action, shot, agreed, notes);
           if (!this.alive(id)) return;
-          if (!ran) {
+          this.set({ doing: null });
+          if (result === "interrupted") {
             interrupted = true;
             break;
           }
+          if (result === "refused") {
+            refused = true;
+            break;
+          }
+          if (result === "shown") continue;
           executed++;
+          if (needsConsent(action)) task.acted++;
           if (needsConsent(action) && idx < parsed.actions.length - 1) {
             notes.push("Wykonano akcję mogącą zmienić ekran. Przed kolejną wykonuję nowy zrzut.");
             needRecapture = true;
@@ -518,35 +655,57 @@ export class LiveSession {
           notes.push("Przerwano: użytkownik przejął sterowanie. Zacznij od nowego zrzutu.");
         }
         idleSteps = executed ? 0 : idleSteps + 1;
-        continuing = (needRecapture || interrupted || (!parsed.done && notes.length + executed > 0)) && idleSteps < MAX_IDLE_STEPS;
+        continuing = (needRecapture || interrupted || refused || (!parsed.done && notes.length + executed > 0)) && idleSteps < MAX_IDLE_STEPS;
+        // Something new said in the meantime replaces the task: it goes on without an ending.
+        if (!continuing && !this.pending) this.set({ outcome: { ...task, done: parsed.done } });
         if (continuing && executed && this.current(id, epoch)) await this.deps.settle();
       }
     } catch (e) {
       if (e instanceof Stopped || !this.alive(id)) return;
-      this.fail(id, "error", String(e instanceof Error ? e.message : e));
+      this.set({ blocked: e instanceof LiveBlocked });
+      this.fail(id, "error", message(e));
     }
   }
 
-  private fail(id: number, reason: StopReason, message?: string) {
+  private fail(id: number, reason: StopReason, error?: string) {
     if (!this.alive(id)) return;
-    if (message) this.set({ error: message });
+    if (error) this.set({ error });
     this.stop(reason);
   }
 
-  /** False when the session was paused or epoch changed before completing the action. */
-  private async perform(id: number, epoch: number, action: LiveAction, shot: ScreenCapture, notes: string[]): Promise<boolean> {
+  /**
+   * "interrupted": paused or superseded before the action was complete. "refused": the Mac did not run it.
+   * "shown": the preview, nothing was run.
+   */
+  private async perform(
+    id: number, epoch: number, action: LiveAction, shot: ScreenCapture, agreed: LiveTarget | null, notes: string[],
+  ): Promise<"done" | "interrupted" | "refused" | "shown"> {
     const pct = (p: { x: number; y: number }) => ({ x: (p.x / shot.width) * 100, y: (p.y / shot.height) * 100 });
     if (!this.alive(id)) throw new Stopped();
-    if (!this.current(id, epoch)) return false;
-    this.set({ status: "acting" });
+    if (!this.current(id, epoch)) return "interrupted";
+    this.set({ status: "acting", doing: action });
+    if (this.opts.preview && needsConsent(action)) {
+      if (action.type === "click") this.set({ labels: [...this.state.labels, { ...pct(action), text: action.why || "Tutaj" }] });
+      notes.push(`podgląd: nie wykonano, tylko pokazano: ${consentText(action)}`);
+      return "shown";
+    }
     if (action.type === "label") {
       if (this.opts.draw) this.set({ labels: [...this.state.labels, { ...pct(action), text: action.text }] });
       else notes.push(`podpis pominięty (rysowanie wyłączone): „${action.text}”`);
     } else {
       // The last look before touching the Mac: nothing runs once stopped, paused, or superseded.
       if (!this.alive(id)) throw new Stopped();
-      if (!this.current(id, epoch)) return false;
-      await this.deps.exec(action, shot, () => this.current(id, epoch));
+      if (!this.current(id, epoch)) return "interrupted";
+      try {
+        await this.deps.exec(action, shot, () => this.current(id, epoch), agreed);
+      } catch (e) {
+        if (!this.alive(id)) throw new Stopped();
+        if (!this.current(id, epoch)) return "interrupted";
+        if (e instanceof LiveBlocked || ++this.refusals >= MAX_REFUSALS) throw e;
+        notes.push(`nie wykonano: ${consentText(action)} (${message(e)})`);
+        return "refused";
+      }
+      this.refusals = 0;
       // Stop + Start while the action was running: this run is over, it must not write into the new session.
       if (!this.alive(id)) throw new Stopped();
       const stillCurrent = this.current(id, epoch);
@@ -569,11 +728,11 @@ export class LiveSession {
       notes.push(actionNote(action));
       this.log.push(actionNote(action));
       this.set({ actions: this.state.actions + 1 });
-      return stillCurrent;
+      return stillCurrent ? "done" : "interrupted";
     }
     notes.push(actionNote(action));
     this.log.push(actionNote(action));
     this.set({ actions: this.state.actions + 1 });
-    return true;
+    return "done";
   }
 }

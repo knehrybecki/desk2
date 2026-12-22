@@ -149,11 +149,7 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             break;
         }
         let speaking = app.state::<super::tts::Tts>().is_speaking();
-        if matches!(
-            session.owner,
-            Some(super::MicOwner::Wake | super::MicOwner::Call | super::MicOwner::Chat)
-        ) && speaking
-        {
+        if speaking && session.owner.is_some_and(super::MicOwner::deaf_to_desk) {
             if !was_speaking {
                 vad = new_vad();
                 if let Some(gate) = &session.wake {
@@ -181,10 +177,7 @@ pub(super) fn capture(app: &AppHandle, session: &Session) -> Result<(), String> 
             if let Some(audio) = speech {
                 stt.submit(app, session, prepare_stt_audio(&audio, rate), false)?;
             } else if session.wake.is_none() {
-                let partial_audio = if matches!(
-                    session.owner,
-                    Some(super::MicOwner::Chat | super::MicOwner::Hold)
-                ) {
+                let partial_audio = if session.owner.is_some_and(super::MicOwner::shows_words) {
                     vad.partial_fast()
                 } else {
                     vad.partial()

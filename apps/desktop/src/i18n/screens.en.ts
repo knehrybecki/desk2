@@ -548,7 +548,7 @@ export const screensEn: Record<string, string> = {
   "Szukaj w opcjach…": "Search options…",
   "Brak pasujących opcji.": "No matching options.",
   "Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)": "Voice and clicking on the screen (4 slots · local / subscription)",
-  "Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, Freefall (⌥⇧Space) i „Hej Desk”.": "No API keys. Your choice works everywhere: Home, Chat, Bots, Freefall (⌥⇧Space) and “Hej Desk”.",
+  "Zero kluczy API. Wybrana konfiguracja działa wszędzie: Start, Rozmowa, Boty, pasek Desk i „Hej Desk”.": "No API keys. Your choice works everywhere: Home, Chat, Bots, the Desk bar and “Hej Desk”.",
   "Własny miks": "Your own mix",
   "1. Mikrofon / Wyzwalanie": "1. Microphone / trigger",
   "Tryb mikrofonu": "Microphone mode",

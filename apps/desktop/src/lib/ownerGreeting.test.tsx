@@ -20,9 +20,10 @@ vi.mock("@/state/prefs", () => ({
   getPrefs: () => ({}), setPrefs: vi.fn(),
 }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ ownerFirstName: state.ownerFirstName, projects: [], sessions: [], hiddenSessions: [], states: [], agents: [], accounts: [], branches: {}, dirtyCounts: new Map(), layout: null, setNewProjectOpen: vi.fn() }) }));
+// Shell wraps every screen in the real provider, which needs a camera and a DOM.
+vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false, setEnabled: vi.fn() }) }));
 vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: state.threads, store: {}, queue: {} }) }));
 vi.mock("@/components/chat/QueueBar", () => ({ QueueBar: () => null }));
-vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false }) }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
 
 beforeEach(() => {
@@ -56,21 +57,29 @@ describe.each<Lang>(["pl", "en"])("local owner greeting in %s", (lang) => {
     expect(html).not.toContain("Adam");
   });
 
-  it("passes the owner to the empty conversation; messages carry no name", () => {
+  // Own messages carry a time and actions, no name: the bubble's side says whose they are.
+  const ownMessage = () => {
+    state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
+    const html = chat();
+    expect(html).toContain('<div class="bubble say">Test</div>');
+    expect(html).toContain('<time class="msg-time">');
+    expect(html).not.toMatch(/Zofia|Adam/);
+  };
+
+  it("passes the owner to the real conversation template", () => {
     state.lang = lang;
     state.ownerFirstName = "Zofia";
     expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy, Zofia?" : "What shall we start with, Zofia?");
-    state.threads[0].chat.turns = [{ id: "u1", role: "user", at: 1000, text: "Test", attachments: [] }];
-    expect(chat()).toContain(">Test</div>");
-    expect(chat()).not.toMatch(/Zofia|Adam/);
+    ownMessage();
   });
 
-  it("starts a nameless conversation for an empty or whitespace-only name", () => {
+  it("uses a nameless conversation for an empty or whitespace-only name", () => {
     state.lang = lang;
     for (const name of ["", "   "]) {
       state.ownerFirstName = name;
       state.threads[0].chat.turns = [];
       expect(chat()).toContain(lang === "pl" ? "Od czego zaczynamy?" : "What shall we start with?");
+      ownMessage();
     }
   });
 

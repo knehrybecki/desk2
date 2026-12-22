@@ -43,4 +43,10 @@ describe("real Start data", () => {
     expect(html).not.toMatch(/acme-crm|shop-frontend|Adam|oauth-fix|21:38|74%|4,20/);
     expect(html).toContain("desk-landing");
   });
+  it("opens the bar over the system where there is one, with the keys the person has", () => {
+    const html = (bar?: { keys: string; open: () => void }) => renderToStaticMarkup(<NativeStartContent onNewProject={vi.fn()} bar={bar} />);
+    expect(html({ keys: "⌘⌥J", open: vi.fn() })).toContain('<span>Pasek Desk</span><span class="landing-action-kbd">⌘⌥J</span>');
+    expect(html({ keys: "", open: vi.fn() })).toContain("<span>Pasek Desk</span></button>");
+    expect(html()).not.toContain("Pasek Desk");
+  });
 });

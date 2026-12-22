@@ -16,6 +16,8 @@ export const OPTION_KEYS = [
   ["coffee", "Kawa", "⌘K"],
   ["lock", "Blokada", "⌘B"],
   ["dropdown", "Dropdown", "⌘`"],
+  // Until the person changes it, Control+Space opens the bar too (freefall.rs).
+  ["freefall", "Pasek Desk", "⌥⇧Spacja"],
   ["options", "Opcje", "⌘O"],
   ["full", "Pełny ekran", "⌘E"],
   ["fold", "Zwiń", "⌘J"],
@@ -49,8 +51,10 @@ const DEFAULT_BY_ID = new Map<string, string>(OPTION_KEYS.map(([id, , combo]) =>
 // - dropdown matches dropdown.rs (Ctrl+`)
 // - kill uses Ctrl+Shift+Backspace (distinct from close = Ctrl+Shift+Q)
 // - restore uses Ctrl+Shift+Alt+T (distinct from terminal = Ctrl+Shift+T and OS Ctrl+Alt+T)
+// - freefall: the bar over the system is there on macOS only
 const WIN_LINUX_DEFAULTS: Partial<Record<KeyBindingId, string>> = {
   dropdown: "Ctrl+`",
+  freefall: "",
   kill: "Ctrl+Shift+⌫",
   restore: "Ctrl+Shift+Alt+T",
   peekWaiting: "Ctrl+Shift+Alt+U",

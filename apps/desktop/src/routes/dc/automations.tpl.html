@@ -412,8 +412,7 @@
                 <sc-if value="{{emailSelected}}">
                   <input class="field" type="email" value="{{draft.emailTo}}" onChange="{{typeEmail}}" placeholder="Odbiorca e-mail" maxlength="254" autoComplete="off">
                   <span class="caption muted">Zapisując, zezwalasz na wysyłanie wyników tego bota na podany adres. Agent nie może zmienić odbiorcy.</span>
-                  <sc-if value="{{emailNotReady}}"><p class="t-rose caption" role="alert">Skonfiguruj SMTP w Kanałach automatyzacji.</p></sc-if>
-                </sc-if>
+                  <sc-if value="{{emailNotReady}}"><p class="t-rose caption" role="alert">Skonfiguruj SMTP w Kanałach automatyzacji.</p></sc-if>                </sc-if>
               </div>
             </div>
           </details>

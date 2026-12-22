@@ -1,0 +1,903 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ScreenCapture } from "@desk2/protocol";
+import type { BarMarks, BarOrder, BarPermissionId, BarView } from "./bar";
+import { BarHost } from "./barHost";
+import { BarSpeech } from "./barSpeech";
+import { quickAction } from "./fastCommands";
+import { LiveMic } from "./liveMic";
+import { LiveBlocked, LiveSession } from "./liveSession";
+import { MicLease } from "./micLease";
+import type { LiveAction } from "./screenLive";
+
+const shot: ScreenCapture = {
+  path: "/tmp/1.jpg", width: 1000, height: 500, screenWidth: 1000, screenHeight: 500, pngBase64: "",
+  targetApp: "Poczta", targetWindow: "Plan",
+};
+const click = (why: string, more = {}) => ({ say: "", actions: [{ type: "click", x: 1, y: 1, why }], ...more });
+const answer = (say: string) => ({ say, actions: [], done: true });
+
+/** The bar with a real session, microphone and speech. Only the Mac and the agent are stand-ins. */
+function desk() {
+  const mac = {
+    enabled: true, listens: true, granted: { screen: true, accessibility: true }, muted: false, front: "Finder",
+    look: async () => mac.front,
+    startMic: async () => {},
+    run: async (_a: LiveAction) => {},
+  };
+  /** The agent's next answers; without one it keeps thinking. */
+  const replies: object[] = [];
+  const done: string[] = [];
+  const told: string[] = [];
+  const spoken: string[] = [];
+  const views: BarView[] = [];
+  const drawn: (BarMarks | null)[] = [];
+  const opened: string[] = [];
+  let started = 0;
+  let closed = 0;
+  let checked = 0;
+  let cut = 0;
+  let capture = 0;
+  const speech = new BarSpeech(async (words) => void spoken.push(words), async () => void cut++);
+
+  const session = new LiveSession({
+    capture: async () => shot,
+    exec: async (a) => {
+      await mac.run(a);
+      if (a.type === "open") mac.front = a.app;
+      done.push(a.type === "click" ? `click ${a.why}` : a.type === "open" ? `open ${a.app}` : a.type);
+    },
+    activity: async () => ({ x: 0, y: 0, keyIdleSecs: 999 }),
+    quick: (text, picture) => quickAction(text, picture, async () => null),
+    ask: async (prompt) => {
+      told.push(prompt);
+      const next = replies.shift();
+      return next ? JSON.stringify(next) : new Promise<string>(() => {});
+    },
+    interrupt() {}, guard: async () => {}, every: () => () => {}, now: Date.now, settle: async () => {}, save() {},
+  });
+  const heard = (captureId = capture) => ({ language: null, owner: "live" as const, captureId });
+  const mic: LiveMic = new LiveMic({
+    start: async () => {
+      await mac.startMic();
+      mic.handleState({ listening: true, held: false, owner: "live", captureId: ++capture });
+      return capture;
+    },
+    stop: async () => mic.handleState({ listening: false, held: false, owner: "live", captureId: capture }),
+    lease: new MicLease(),
+    endsOnStop: () => false,
+  });
+  const host = new BarHost({
+    session, mic,
+    start: () => {
+      started++;
+      void session.start(session.getState().options);
+    },
+    stop: () => {
+      session.stop("user");
+      mic.close();
+    },
+    muted: () => mac.muted,
+    mute: (on) => void (mac.muted = on),
+    front: () => mac.look(),
+    permissions: async () => {
+      checked++;
+      return { ...mac.granted };
+    },
+    openPermission: async (id) => void opened.push(id),
+    openOptions: (tab) => void opened.push(tab),
+    speak: (text) => speech.speak(text),
+    hush: () => speech.hush(),
+    show: (view) => void views.push(JSON.parse(view)),
+    draw: (marks) => void drawn.push(marks),
+    close: () => void closed++,
+    settings: () => ({ enabled: mac.enabled, listens: mac.listens, shortcut: "⌃Spacja", lang: "pl" }),
+    tr: (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, key: string) => String(vars[key])),
+  });
+  const pass = (ms = 1) => vi.advanceTimersByTimeAsync(ms);
+  return {
+    mac, replies, done, told, spoken, views, drawn, opened, session, mic, host, pass,
+    /** How many sessions the bar has started. */
+    started: () => started,
+    /** What is drawn on the screen now. */
+    marks: () => drawn[drawn.length - 1],
+    closed: () => closed,
+    /** How many times it has asked macOS for the permissions. */
+    checked: () => checked,
+    /** How many times the voice was cut short. */
+    cut: () => cut,
+    capture: () => capture,
+    bar: () => views[views.length - 1],
+    order: async (order: BarOrder) => {
+      host.handle(order);
+      await pass();
+    },
+    partial: async (text: string) => {
+      mic.handlePartial({ text, ...heard() });
+      await pass();
+    },
+    hear: async (text: string, captureId?: number) => {
+      mic.handleFinal({ text, durationMs: 1, ...heard(captureId) });
+      await pass();
+    },
+    /** The bar has finished speaking. */
+    said: async () => {
+      speech.handleSpeaking({ state: "end", text: spoken[spoken.length - 1] });
+      await pass();
+    },
+  };
+}
+const open: BarOrder = { type: "opened", voice: false };
+/** "Hej Desk". */
+const call: BarOrder = { type: "opened", voice: true };
+/** An open bar, without a microphone unless the test is about it. */
+async function opened(listens = false) {
+  const t = desk();
+  t.mac.listens = listens;
+  await t.order(open);
+  return t;
+}
+const say = (text: string): BarOrder => ({ type: "say", text });
+const missing = (screen: boolean, accessibility: boolean): Record<BarPermissionId, boolean> => ({ screen, accessibility });
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+describe("the bar and what stands behind it", () => {
+  it("opens over the application in front and listens when the person has chosen so", async () => {
+    const t = desk();
+    await t.pass(5000);
+    expect(t.views).toEqual([]);
+    await t.order(open);
+    expect(t.bar()).toMatchObject({ mode: "listening", app: "Finder" });
+    expect((await opened()).bar()).toMatchObject({ mode: "idle", listening: false });
+    const called = desk();
+    called.mac.listens = false;
+    await called.order(call);
+    expect(called.bar().mode).toBe("listening");
+    // The next time the keys open it, and they do what was chosen for them.
+    await called.order({ type: "leave" });
+    await called.order(open);
+    expect(called.bar()).toMatchObject({ mode: "idle", listening: false });
+  });
+
+  it("does not wait for the name of the application in front", async () => {
+    const t = desk();
+    t.mac.listens = false;
+    let tell = (_name: string) => {};
+    t.mac.look = () => new Promise((resolve) => (tell = resolve));
+    await t.order(open);
+    expect(t.bar()).toMatchObject({ mode: "idle", app: "" });
+    tell("Finder");
+    await t.pass();
+    expect(t.bar().app).toBe("Finder");
+  });
+
+  it("called out loud while it is open it listens, but not in the middle of a task", async () => {
+    const t = await opened();
+    await t.order(call);
+    expect(t.bar().mode).toBe("listening");
+    const answered = await opened();
+    answered.replies.push(answer("Lista zadań na dziś."));
+    await answered.order(say("co tu widać?"));
+    await answered.order(open); // the keys only bring the keyboard back
+    expect(answered.bar()).toMatchObject({ mode: "answer", listening: false });
+    await answered.order(call);
+    expect(answered.bar()).toMatchObject({ mode: "answer", listening: true });
+    const working = await opened();
+    await working.order(say("co tu widać?"));
+    await working.order(call);
+    expect(working.mic.getState().on).toBe(false);
+  });
+
+  it("a microphone that opens by itself and does not start is not worth a card", async () => {
+    const broken = async () => {
+      throw new Error("Mikrofon jest zajęty");
+    };
+    const t = await opened();
+    t.mac.startMic = broken;
+    await t.order(call);
+    expect(t.bar().mode).toBe("idle");
+    // Neither when it has worked before: the person would lose the answer.
+    const answered = await opened(true);
+    answered.mac.startMic = broken;
+    answered.replies.push(answer("Lista zadań na dziś."));
+    await answered.hear("co tu widać?");
+    await answered.said();
+    expect(answered.bar()).toMatchObject({ mode: "answer", listening: false });
+    const asked = await opened(true);
+    asked.mac.startMic = broken;
+    asked.replies.push(click("Wyślij", { done: true }));
+    await asked.hear("wyślij to");
+    await asked.order({ type: "answer", allow: true, always: false, frame: asked.bar().frame });
+    expect(asked.bar()).toMatchObject({ mode: "done", ok: true });
+  });
+
+  it("a typed task asks, runs, folds into one line and the bar goes away", async () => {
+    const t = await opened();
+    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }));
+    await t.order(say("wyślij to"));
+    expect(t.bar()).toMatchObject({ mode: "consent", text: "Kliknąć „Wyślij”?", listening: false });
+    await t.order({ type: "answer", allow: true, always: false, frame: t.bar().frame });
+    expect(t.done).toEqual(["click Wyślij"]);
+    expect(t.bar()).toMatchObject({ mode: "done", ok: true, text: "Wysłane." });
+    await t.pass(3000);
+    expect(t.closed()).toBe(0);
+    await t.pass(1000);
+    expect(t.closed()).toBe(1);
+    expect(t.session.active).toBe(false);
+    expect(t.spoken).toEqual([]);
+    // Nothing of this task flashes the next time it opens.
+    expect(t.bar()).toMatchObject({ mode: "idle", text: "" });
+  });
+
+  it("called again right after a task it is ready for the next one, over the application in front now", async () => {
+    const t = await opened();
+    await t.order(say("otwórz Safari"));
+    expect(t.bar().mode).toBe("done");
+    await t.order(open);
+    expect(t.bar()).toMatchObject({ mode: "idle", app: "Safari" });
+    await t.pass(10_000);
+    expect(t.closed()).toBe(0);
+    // It also gets rid of an error.
+    t.session.stop("error");
+    await t.pass();
+    expect(t.bar().mode).toBe("error");
+    await t.order(open);
+    expect(t.bar().mode).toBe("idle");
+  });
+
+  it("keeps an answer on the screen, and the next question goes to the same agent", async () => {
+    const t = await opened();
+    t.replies.push(answer("Lista zadań na dziś."), answer("Stopka."));
+    await t.order(say("co tu widać?"));
+    expect(t.bar()).toMatchObject({ mode: "answer", text: "Lista zadań na dziś." });
+    await t.pass(60_000);
+    expect(t.closed()).toBe(0);
+    await t.order(open); // the keys again, to write in it
+    expect(t.bar().text).toBe("Lista zadań na dziś.");
+    await t.order(say("a niżej?"));
+    expect(t.bar().text).toBe("Stopka.");
+    expect(t.started()).toBe(1);
+  });
+
+  it("answers a spoken question out loud, and listens again when it has finished speaking", async () => {
+    const t = await opened(true);
+    t.replies.push(answer("Lista zadań na dziś."), answer("Stopka."), answer("Nic."));
+    await t.hear("co tu widać?");
+    expect(t.bar()).toMatchObject({ mode: "answer", listening: false });
+    await t.order({ type: "options", draw: false });
+    expect(t.spoken).toEqual(["Lista zadań na dziś."]);
+    await t.said();
+    expect(t.bar()).toMatchObject({ mode: "answer", listening: true });
+    await t.hear("a niżej?");
+    expect(t.spoken).toHaveLength(2);
+    // Whoever writes does not want to be spoken to.
+    await t.order(say("a z boku?"));
+    expect(t.bar()).toMatchObject({ text: "Nic.", listening: false });
+    expect(t.spoken).toHaveLength(2);
+  });
+
+  it("a new answer takes the place of the one it is still saying", async () => {
+    const t = await opened(true);
+    t.replies.push(answer("Lista zadań na dziś."), answer("Stopka."));
+    await t.hear("co tu widać?");
+    // Written in Ekran na żywo, to the same session.
+    t.session.say("a niżej?");
+    await t.pass();
+    expect(t.spoken).toEqual(["Lista zadań na dziś.", "Stopka."]);
+    expect(t.cut()).toBe(1);
+    expect(t.bar()).toMatchObject({ text: "Stopka.", listening: false });
+    await t.said();
+    expect(t.bar()).toMatchObject({ text: "Stopka.", listening: true });
+  });
+
+  it("does not go away while it is still speaking, only a moment after that", async () => {
+    const t = await opened();
+    t.replies.push(click("Wyślij", { say: "Wysłane.", done: true }));
+    await t.order({ type: "options", ask: false });
+    await t.order({ type: "listen", on: true });
+    await t.hear("wyślij to");
+    expect(t.bar()).toMatchObject({ mode: "done", text: "Wysłane." });
+    await t.pass(5000);
+    expect(t.closed()).toBe(0);
+    await t.said();
+    await t.pass(4000);
+    expect(t.closed()).toBe(1);
+  });
+
+  it("whoever writes, speaks, stops it or leaves is not spoken to any more", async () => {
+    const speaking = async () => {
+      const t = await opened(true);
+      t.replies.push(answer("Lista zadań na dziś."));
+      await t.hear("co tu widać?");
+      expect([t.spoken.length, t.cut()]).toEqual([1, 0]);
+      return t;
+    };
+    for (const order of [{ type: "typing" }, { type: "listen", on: true }, { type: "leave" }] satisfies BarOrder[]) {
+      const t = await speaking();
+      await t.order(order);
+      expect(t.cut(), order.type).toBe(1);
+    }
+    const stopped = await speaking();
+    stopped.session.stop("esc");
+    await stopped.pass();
+    expect(stopped.cut()).toBe(1);
+    // The microphone that the person has taken instead goes off like any other.
+    const t = await speaking();
+    await t.order({ type: "listen", on: true });
+    await t.pass(31_000);
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("a microphone that starts only after the person has begun to write stays off", async () => {
+    const t = desk();
+    let ready = () => {};
+    t.mac.startMic = () => new Promise((resolve) => (ready = resolve));
+    await t.order(open);
+    await t.order({ type: "typing" });
+    ready();
+    await t.pass();
+    expect(t.mic.getState().on).toBe(false);
+    // Nor does it start when the bar has not even got so far yet.
+    const quick = desk();
+    quick.host.handle(open);
+    await quick.order({ type: "typing" });
+    expect(quick.mic.getState().on).toBe(false);
+  });
+
+  it("goes on listening after a spoken task, and goes away after a longer silence", async () => {
+    const t = await opened(true);
+    await t.hear("otwórz Safari");
+    expect(t.done).toEqual(["open Safari"]);
+    expect(t.bar()).toMatchObject({ mode: "done", text: "Gotowe", listening: true });
+    await t.pass(11_000);
+    await t.partial("otwórz");
+    await t.pass(11_000);
+    expect(t.bar()).toMatchObject({ mode: "listening", text: "otwórz", app: "Safari" });
+    await t.hear("otwórz Notatki");
+    expect(t.done).toEqual(["open Safari", "open Notatki"]);
+    expect(t.closed()).toBe(0);
+    await t.pass(13_000);
+    expect(t.closed()).toBe(1);
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("with the microphone on demand it hears one sentence and waits for the next press", async () => {
+    const t = await opened();
+    t.replies.push(answer("Lista zadań na dziś."));
+    await t.order({ type: "listen", on: true });
+    expect(t.bar().mode).toBe("listening");
+    await t.hear("co tu widać?");
+    await t.said();
+    expect(t.bar()).toMatchObject({ mode: "answer", listening: false });
+    // Pressed again it goes off.
+    await t.order({ type: "listen", on: true });
+    await t.order({ type: "listen", on: false });
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("the person can answer the question with their voice", async () => {
+    const asked = async (word: string) => {
+      const t = await opened(true);
+      t.replies.push(click("Wyślij", { done: true }));
+      await t.hear("wyślij to");
+      expect(t.bar()).toMatchObject({ mode: "consent", listening: true });
+      await t.hear(word);
+      return t;
+    };
+    for (const yes of ["Tak.", "tak", "Kliknij!", "ok", "Zrób to"]) {
+      const t = await asked(yes);
+      expect(t.done, yes).toEqual(["click Wyślij"]);
+      // This one click, not every other one in the session.
+      expect(t.bar().options.ask, yes).toBe(true);
+    }
+    for (const no of ["Nie.", "nie klikaj"]) {
+      const t = await asked(no);
+      expect(t.done, no).toEqual([]);
+      expect(t.bar(), no).toMatchObject({ mode: "done", ok: false });
+    }
+    // Somebody else talking in the room answers nothing.
+    for (const other of ["taksówka już czeka", "no wiesz, jutro", "wpisz"]) {
+      const t = await asked(other);
+      expect(t.done, other).toEqual([]);
+      expect(t.bar().mode, other).toBe("consent");
+    }
+    expect((await asked("stop")).bar()).toMatchObject({ mode: "done", text: "Zatrzymane" });
+    // Whoever writes the task gets no microphone with the question.
+    const typed = await opened(true);
+    typed.replies.push(click("Wyślij"));
+    await typed.order(say("wyślij to"));
+    expect(typed.bar()).toMatchObject({ mode: "consent", listening: false });
+  });
+
+  it("a no with something to do instead goes to the agent", async () => {
+    const t = await opened(true);
+    t.replies.push(click("Wyślij"));
+    await t.hear("wyślij to");
+    await t.hear("nie, kliknij Zapisz");
+    expect(t.done).toEqual([]);
+    expect(t.told[1]).toContain("użytkownik odrzucił: kliknąć lewym przyciskiem „Wyślij”");
+    expect(t.told[1]).toContain("nie, kliknij Zapisz");
+  });
+
+  it("a yes to the previous question does not answer the next one", async () => {
+    const t = await opened(true);
+    t.replies.push(click("Dalej"), click("Kup teraz"));
+    await t.hear("zamów to");
+    const first = t.capture();
+    await t.order({ type: "answer", allow: true, always: false, frame: t.bar().frame });
+    expect(t.bar().text).toBe("Kliknąć „Kup teraz”?");
+    await t.hear("tak", first);
+    expect(t.done).toEqual(["click Dalej"]);
+    expect(t.bar().mode).toBe("consent");
+  });
+
+  it("Stop ends the work at once, says so and the bar goes away", async () => {
+    const t = await opened();
+    await t.order(say("co tu widać?"));
+    expect(t.bar().mode).toBe("working");
+    await t.order({ type: "stop" });
+    expect(t.session.active).toBe(false);
+    expect(t.bar()).toMatchObject({ mode: "done", ok: false, text: "Zatrzymane" });
+    await t.pass(4000);
+    expect(t.closed()).toBe(1);
+    // Called again before it went away, it is ready for the next task.
+    const again = await opened();
+    await again.order(say("co tu widać?"));
+    await again.order({ type: "stop" });
+    await again.order(open);
+    expect(again.bar()).toMatchObject({ mode: "idle", text: "" });
+  });
+
+  it("gives the control back when the person asks it to go on", async () => {
+    const t = await opened();
+    await t.order(say("co tu widać?"));
+    t.session.pause();
+    await t.pass();
+    expect(t.bar().mode).toBe("paused");
+    await t.order({ type: "resume" });
+    expect(t.bar().mode).toBe("working");
+  });
+
+  it("Esc Esc in another application looks the same as Stop", async () => {
+    const t = await opened();
+    await t.order(say("co tu widać?"));
+    t.session.stop("esc");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "done", text: "Zatrzymane" });
+    // The next task keeps the bar.
+    await t.order(say("co tu widać?"));
+    await t.pass(10_000);
+    expect(t.bar().mode).toBe("working");
+    expect(t.closed()).toBe(0);
+    // In a question it was listening for the answer.
+    const asked = await opened(true);
+    asked.replies.push(click("Wyślij"));
+    await asked.hear("wyślij to");
+    expect(asked.mic.getState().on).toBe(true);
+    asked.session.stop("esc");
+    expect(asked.mic.getState().on).toBe(false);
+    // After an answer it was listening for the next task.
+    const answered = await opened(true);
+    answered.replies.push(answer("Lista zadań na dziś."));
+    await answered.hear("co tu widać?");
+    await answered.said();
+    expect(answered.mic.getState().on).toBe(true);
+    answered.session.stop("esc");
+    expect(answered.mic.getState().on).toBe(false);
+  });
+
+  it("leaving ends everything, unless Desk is in the middle of a task", async () => {
+    const t = await opened(true);
+    await t.hear("co tu widać?");
+    await t.order({ type: "leave" });
+    expect(t.closed()).toBe(0);
+    expect(t.session.active).toBe(true);
+    const answered = await opened(true);
+    answered.replies.push(answer("Lista zadań na dziś."));
+    await answered.hear("co tu widać?");
+    await answered.order({ type: "leave" });
+    expect(answered.closed()).toBe(1);
+    expect(answered.session.active).toBe(false);
+    // The voice was cut short; that must not switch the microphone on in a closed bar.
+    expect(answered.mic.getState().on).toBe(false);
+    // Before any task there is only the microphone.
+    const listening = await opened(true);
+    await listening.order({ type: "leave" });
+    expect(listening.mic.getState().on).toBe(false);
+    // Closed by the person in the last seconds of a task, it does not close for the second time.
+    const done = await opened();
+    await done.order(say("otwórz Safari"));
+    await done.order({ type: "leave" });
+    await done.pass(10_000);
+    expect(done.closed()).toBe(1);
+  });
+
+  it("a session that starts elsewhere after its own one is not its own", async () => {
+    for (const end of [{ type: "stop" }, { type: "leave" }] satisfies BarOrder[]) {
+      const t = await opened();
+      t.replies.push(answer("Lista zadań na dziś."));
+      await t.order(say("co tu widać?"));
+      await t.order(end);
+      void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+      await t.order(open);
+      await t.order({ type: "leave" });
+      expect(t.session.active, end.type).toBe(true);
+    }
+  });
+
+  it("tells what went wrong and can try the same again", async () => {
+    const t = await opened();
+    t.mac.run = async () => {
+      throw new Error("Nie znaleziono aplikacji „Kalendarz”.");
+    };
+    t.replies.push({ say: "", actions: [{ type: "open", app: "Kalendarz" }] }, { say: "", actions: [{ type: "open", app: "Kalendarz" }] });
+    await t.order({ type: "options", ask: false });
+    await t.order(say("jutrzejsze spotkania"));
+    expect(t.bar()).toMatchObject({ mode: "error", detail: "Nie znaleziono aplikacji „Kalendarz”.", yes: "Spróbuj ponownie" });
+    await t.pass(10_000);
+    expect(t.closed()).toBe(0);
+    t.replies.push(answer("Jutro nic nie masz."));
+    await t.order({ type: "retry" });
+    expect(t.told[t.told.length - 1]).toContain("jutrzejsze spotkania");
+    expect(t.bar()).toMatchObject({ mode: "answer", text: "Jutro nic nie masz." });
+    t.session.stop("limit");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "error", detail: "To już 200 czynności w jednej sesji, dlatego Desk się zatrzymał." });
+    // An error of a session from another place, the next time it is open: that task was not its own.
+    await t.order({ type: "leave" });
+    void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    await t.order(open);
+    t.session.stop("error");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "error", yes: "" });
+  });
+
+  it("asks for Screen Recording first, and is ready as soon as the person gives it", async () => {
+    const t = desk();
+    t.mac.granted = missing(false, true);
+    await t.order(open);
+    expect(t.bar()).toMatchObject({ mode: "permissions", permissions: [{ id: "screen", ok: false }, { id: "accessibility", ok: true }] });
+    expect(t.mic.getState().on).toBe(false);
+    await t.order({ type: "permission", id: "screen" });
+    expect(t.opened).toEqual(["screen"]);
+    await t.pass(3000);
+    expect(t.bar().mode).toBe("permissions");
+    // Once a second is enough.
+    expect(t.checked()).toBeLessThan(6);
+    t.mac.granted = missing(true, true);
+    await t.pass(1500);
+    expect(t.bar().mode).toBe("idle");
+    // The card is not what the person sees first the next time.
+    const left = desk();
+    left.mac.granted = missing(false, true);
+    await left.order(open);
+    await left.order({ type: "leave" });
+    expect(left.bar().mode).toBe("idle");
+  });
+
+  it("asks for Accessibility when a click needs it, and tells of other failures as they are", async () => {
+    const t = await opened();
+    t.mac.granted = missing(true, false);
+    t.mac.run = async () => {
+      throw new LiveBlocked("Włącz Dostępność dla Desk.");
+    };
+    await t.order({ type: "options", ask: false });
+    t.replies.push(click("Wyślij"));
+    await t.order(say("wyślij to"));
+    expect(t.bar()).toMatchObject({ mode: "permissions", text: "Desk nie może jeszcze klikać ani pisać" });
+    t.mac.granted = missing(true, true);
+    await t.pass(1500);
+    expect(t.bar().mode).toBe("idle");
+    // Nothing on the card is missing, and still macOS did not let it: then the reason stays.
+    await t.order({ type: "options", ask: false });
+    t.replies.push(click("Wyślij"));
+    await t.order(say("wyślij to"));
+    expect(t.bar()).toMatchObject({ mode: "error", detail: "Włącz Dostępność dla Desk." });
+    const other = await opened();
+    other.mac.granted = missing(true, false);
+    other.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    other.session.stop("error");
+    await other.pass();
+    // The bar has started nothing itself, so it has nothing to try again.
+    expect(other.bar()).toMatchObject({ mode: "error", detail: "Sesja przerwała się przez błąd.", yes: "" });
+  });
+
+  it("tells when control of the computer is switched off, and opens the Options with it", async () => {
+    const t = desk();
+    t.mac.enabled = false;
+    await t.order(open);
+    expect(t.bar().mode).toBe("off");
+    expect(t.mic.getState().on).toBe(false);
+    t.mac.enabled = true;
+    t.host.refresh();
+    expect(t.bar().mode).toBe("idle");
+    t.mac.enabled = false;
+    await t.order(say("co tu widać?"));
+    expect(t.bar().mode).toBe("off");
+    expect(t.started()).toBe(0);
+    await t.order({ type: "settings", tab: "browser" });
+    expect(t.opened).toEqual(["browser"]);
+    expect(t.closed()).toBe(1);
+  });
+
+  it("shows a session that runs already and leaves it alone when it goes away", async () => {
+    const t = desk();
+    void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    t.mic.open(() => {}, () => {});
+    t.replies.push(answer("Lista zadań na dziś."));
+    t.session.say("co tu widać?");
+    await t.pass();
+    await t.order(open);
+    // That answer was given before, in another place.
+    expect(t.bar().mode).toBe("listening");
+    await t.order({ type: "leave" });
+    expect(t.closed()).toBe(1);
+    expect(t.session.active).toBe(true);
+    expect(t.mic.getState().on).toBe(true);
+  });
+
+  it("a session that runs already keeps its own microphone, and the bar only mutes it there", async () => {
+    const t = desk();
+    const words: string[] = [];
+    void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    t.mic.open((text) => words.push(text), () => {});
+    await t.order(open);
+    await t.order({ type: "listen", on: false });
+    expect(t.mac.muted).toBe(true);
+    expect(t.bar().listening).toBe(false);
+    await t.order(call);
+    await t.order({ type: "listen", on: true });
+    expect(t.mac.muted).toBe(false);
+    await t.order({ type: "typing" });
+    await t.order(say("co tu widać?"));
+    expect(t.bar().mode).toBe("working");
+    await t.pass(60_000);
+    expect(t.mic.getState().on).toBe(true);
+    await t.hear("a niżej?");
+    expect(words).toEqual(["a niżej?"]);
+  });
+
+  it("still takes orders when Desk's window has started again under an open bar", async () => {
+    const t = desk();
+    await t.order(say("co tu widać?"));
+    expect(t.bar().mode).toBe("working");
+    const idle = desk();
+    await idle.order({ type: "leave" });
+    expect(idle.closed()).toBe(1);
+  });
+
+  it("\"do not ask\" from its menu holds until the bar goes away", async () => {
+    const t = await opened();
+    await t.order({ type: "options", ask: false });
+    expect(t.bar().options.ask).toBe(false);
+    t.replies.push(click("Wyślij", { done: true }));
+    await t.order({ type: "leave" });
+    await t.order(open);
+    await t.order(say("wyślij to"));
+    expect(t.bar().mode).toBe("consent");
+  });
+
+  it("nothing stays in it when Desk locks", async () => {
+    const t = await opened(true);
+    t.replies.push(answer("Numer konta: 12 3456."));
+    await t.hear("jaki to numer?");
+    t.host.lock();
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "idle", text: "", listening: false });
+    expect(t.session.active).toBe(false);
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("without a working microphone it still takes a written task, and tells why when the person wants to speak", async () => {
+    const t = desk();
+    t.mac.startMic = async () => {
+      throw new Error("Najpierw pobierz model mowy");
+    };
+    await t.order(open);
+    expect(t.bar().mode).toBe("idle");
+    await t.order({ type: "listen", on: true });
+    expect(t.bar()).toMatchObject({ mode: "error", detail: "Najpierw pobierz model mowy" });
+    await t.order({ type: "retry" });
+    expect(t.bar().mode).toBe("error");
+    t.mac.startMic = async () => {};
+    await t.order({ type: "retry" });
+    expect(t.bar().mode).toBe("listening");
+  });
+
+  it("tells when a microphone that has been listening breaks", async () => {
+    const t = await opened(true);
+    t.mic.handleError({ message: "Brak połączenia", owner: "live", captureId: t.capture() });
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "error", detail: "Brak połączenia" });
+  });
+
+  it("does not leave the microphone on when nobody speaks", async () => {
+    const t = await opened(true);
+    await t.pass(29_000);
+    expect(t.bar().mode).toBe("listening");
+    await t.pass(2000);
+    expect(t.mic.getState().on).toBe(false);
+    expect(t.bar().mode).toBe("idle");
+    expect(t.closed()).toBe(0);
+    // The answer stays to be read, only the microphone goes off.
+    const answered = await opened(true);
+    answered.replies.push(answer("Lista zadań na dziś."));
+    await answered.hear("co tu widać?");
+    await answered.said();
+    await answered.pass(31_000);
+    expect(answered.bar()).toMatchObject({ mode: "answer", listening: false });
+  });
+
+  it("a long sentence that shows no words on the way is not lost with it", async () => {
+    const t = await opened(true);
+    await t.pass(31_000);
+    await t.hear("znajdź fakturę z listopada i wyślij ją do księgowości");
+    expect(t.told).toHaveLength(1);
+    expect(t.bar().mode).toBe("working");
+  });
+
+  it("noise without a single word is no task and no answer", async () => {
+    const t = await opened(true);
+    await t.hear("…");
+    expect(t.told).toEqual([]);
+    expect(t.bar().mode).toBe("listening");
+    t.replies.push(click("Wyślij"));
+    await t.hear("wyślij to");
+    await t.hear("?");
+    expect(t.bar().mode).toBe("consent");
+    // Nor is a "tak" to a question that the person cannot see.
+    t.mac.enabled = false;
+    t.host.refresh();
+    await t.hear("tak");
+    expect(t.done).toEqual([]);
+  });
+
+  it("does not listen behind the card with permissions", async () => {
+    const t = await opened(true);
+    await t.hear("otwórz Safari");
+    expect(t.bar()).toMatchObject({ mode: "done", listening: true });
+    t.mac.granted = missing(false, true);
+    await t.order(open);
+    expect(t.bar().mode).toBe("permissions");
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("muted in Ekran na żywo it does not listen here either, until the person presses the microphone", async () => {
+    const t = await opened(true);
+    t.replies.push(answer("Lista zadań na dziś."), answer("Stopka."));
+    await t.hear("co tu widać?");
+    await t.said();
+    t.mac.muted = true;
+    t.host.refresh();
+    expect(t.mic.getState().on).toBe(false);
+    await t.order(call);
+    expect(t.mic.getState().on).toBe(false);
+    await t.order({ type: "listen", on: true });
+    expect(t.mac.muted).toBe(false);
+    expect(t.bar().listening).toBe(true);
+    // Muted for that session only: the next one is another matter.
+    t.mac.muted = true;
+    await t.order({ type: "leave" });
+    await t.order(open);
+    expect(t.bar()).toMatchObject({ mode: "listening", listening: true });
+  });
+
+  it("a session that starts elsewhere takes the place of what the bar was showing", async () => {
+    const t = await opened();
+    await t.order(say("co tu widać?"));
+    t.session.stop("error");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "error", yes: "Spróbuj ponownie" });
+    void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "idle", text: "" });
+    // That session has its own person: what the bar was asked for before is not to be tried again.
+    t.session.stop("error");
+    await t.pass();
+    expect(t.bar()).toMatchObject({ mode: "error", yes: "" });
+  });
+
+  it("what the microphone has heard does not count once the person starts to write", async () => {
+    const t = await opened(true);
+    await t.partial("usuń wszystko");
+    await t.order({ type: "typing" });
+    expect(t.bar()).toMatchObject({ mode: "idle", text: "" });
+    await t.hear("usuń wszystko");
+    expect(t.told).toEqual([]);
+    // Pressing the microphone instead means "I have said it all".
+    await t.order({ type: "listen", on: true });
+    await t.partial("co tu widać");
+    await t.order({ type: "listen", on: false });
+    await t.hear("co tu widać?");
+    expect(t.told).toHaveLength(1);
+    expect(t.mic.getState().on).toBe(false);
+  });
+
+  it("does nothing more once another one has taken its place", async () => {
+    const t = await opened();
+    await t.order(say("otwórz Safari"));
+    const count = t.views.length;
+    t.host.dispose();
+    t.session.say("co tu widać?");
+    await t.pass(10_000);
+    expect(t.views).toHaveLength(count);
+    expect(t.closed()).toBe(0);
+  });
+
+  it("\"stop\" said to a bar that does nothing sends it away", async () => {
+    const t = await opened(true);
+    await t.hear("anuluj");
+    expect(t.closed()).toBe(1);
+    expect(t.told).toEqual([]);
+  });
+
+  it("sends the page a change only", async () => {
+    const t = await opened();
+    const count = t.views.length;
+    await t.order({ type: "options" });
+    t.host.refresh();
+    expect(t.views).toHaveLength(count);
+  });
+});
+
+describe("what Desk draws on the screen", () => {
+  const label = (text: string) => ({ say: "Tędy.", actions: [{ type: "label", x: 100, y: 50, text }], done: true });
+  const placed = (text: string) => ({ area: { x: 0, y: 0, width: 1000, height: 500 }, labels: [{ x: 100, y: 50, text }], target: null });
+
+  it("the agent's labels stay with its answer, and go away with the next task or the bar", async () => {
+    const t = await opened();
+    t.replies.push(label("Załącznik"));
+    await t.order(say("gdzie dodam plik?"));
+    expect(t.bar()).toMatchObject({ mode: "answer", text: "Tędy." });
+    expect(t.marks()).toEqual(placed("Załącznik"));
+    await t.order(say("a gdzie wyślę?"));
+    expect(t.bar().mode).toBe("working");
+    expect(t.marks()).toBeNull();
+    const left = await opened();
+    left.replies.push(label("Załącznik"));
+    await left.order(say("gdzie dodam plik?"));
+    await left.order({ type: "leave" });
+    expect(left.marks()).toBeNull();
+  });
+
+  it("the place of a click is on the screen exactly as long as the question about it", async () => {
+    const t = await opened();
+    t.replies.push({ say: "", actions: [{ type: "click", x: 900, y: 40, why: "Wyślij" }] });
+    await t.order(say("wyślij to"));
+    expect(t.bar().mode).toBe("consent");
+    expect(t.marks()).toMatchObject({ target: { x: 900, y: 40 }, labels: [] });
+    await t.order({ type: "answer", allow: true, always: false, frame: t.bar().frame });
+    expect(t.done).toEqual(["click Wyślij"]);
+    expect(t.marks()).toBeNull();
+  });
+
+  it("a session from another place is drawn only while the bar is open, and what it said before is not", async () => {
+    const t = desk();
+    void t.session.start({ model: "0", ask: true, takeover: false, draw: true });
+    t.replies.push(label("Załącznik"), label("Wyślij"));
+    t.session.say("gdzie dodam plik?");
+    await t.pass();
+    expect(t.marks()).toBeNull();
+    await t.order(open);
+    expect(t.marks()).toBeNull();
+    t.session.say("a gdzie wyślę?");
+    await t.pass();
+    expect(t.marks()).toEqual(placed("Wyślij"));
+    await t.order({ type: "leave" });
+    expect(t.marks()).toBeNull();
+    expect(t.session.active).toBe(true);
+  });
+
+  it("nothing is left on the screen when Desk locks or its window starts again", async () => {
+    const t = await opened();
+    // The window before this one may have left something.
+    expect(t.drawn).toEqual([null]);
+    t.replies.push(label("Załącznik"));
+    await t.order(say("gdzie dodam plik?"));
+    t.host.refresh();
+    expect(t.drawn).toEqual([null, placed("Załącznik")]);
+    t.host.lock();
+    expect(t.marks()).toBeNull();
+  });
+});
