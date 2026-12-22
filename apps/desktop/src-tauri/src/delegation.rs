@@ -54,9 +54,12 @@ pub(crate) struct Talk {
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct Better {
     pub model: String,
     pub name: String,
+    /// The effort that goes with it, "" for none in particular. Added here, the window does not know it.
+    pub effort: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,9 +176,10 @@ pub(crate) fn fit(now: &Talk, p: &Profile, task: &str, spent: Option<&str>, wind
     let again = now.context_used.filter(|used| *used >= LONG_TOKENS);
     if let Some(better) = now.better.as_ref().filter(|_| now.by_desk && p.size == Size::Large) {
         let cost = again.map(|used| format!("; nowy model przeczyta rozmowę od nowa ({}), bo pamięć podręczna przepada", thousands(used))).unwrap_or_default();
-        return Fit { advice: Advice::ChangeModel, why: format!("duże zadanie, a pracuje tu {}; zmień model na {} ({}){cost}", now.name, better.name, better.model) };
+        let effort = if better.effort.is_empty() { String::new() } else { format!(", effort {}", better.effort) };
+        return Fit { advice: Advice::ChangeModel, why: format!("duże zadanie, a pracuje tu {}; zmień model na {} ({}{effort}){cost}", now.name, better.name, better.model) };
     }
-    let model = if now.by_desk { format!("model {}", now.name) } else { format!("model {} wybrany ręcznie", now.name) };
+    let model = if now.by_desk { format!("model {}", now.name) } else { format!("model {} (wskazany)", now.name) };
     let stays = if again.is_some() && p.size == Size::Small { "; zmiana na tańszy się nie opłaca, bo przeczytałby całą rozmowę od nowa" } else { "" };
     Fit::fits(format!("{model}, {context}, {}{stays}", limits(windows)))
 }
@@ -251,9 +255,13 @@ pub(crate) fn fit_session(app: &AppHandle, slug: &str, task: &str) -> Fit {
     };
     let support = crate::env::support_dir();
     let rule = router::load(&support).ok().and_then(|s| s.rules.into_iter().find(|r| r.agent == routed(&agent) && r.matches(&p))).unwrap_or_default();
-    let Some(now) = phone_host::fit(app, slug, p.size, &rule.model) else {
+    let Some(mut now) = phone_host::fit(app, slug, p.size, &rule.model) else {
         return Fit::fits("stan tej rozmowy jest nieznany");
     };
+    if let Some(better) = &mut now.better {
+        let setting = crate::layout::load(&crate::layout::desk2_path(&support)).delegated_effort;
+        better.effort = effort_for(&setting, p.size, &rule.effort);
+    }
     let av = routing_runtime::current_availability(&[routed(&agent)]);
     let account = account.or_else(|| av.accounts.get(routed(&agent)).and_then(|ids| ids.first().cloned()));
     let spent = account.as_ref().and_then(|id| av.spent.get(&format!("account:{id}"))).or_else(|| av.spent_reason(routed(&agent), &now.model));
@@ -338,13 +346,13 @@ mod tests {
         let spent = advice(&talk, SMALL, Some("wykorzystany limit konta (7d)"));
         assert!(spent.advice == Advice::Fresh && spent.why.contains("7d"), "{}", spent.why);
 
-        let better = Some(Better { model: "opus".into(), name: "Opus 5.6".into() });
+        let better = Some(Better { model: "opus".into(), name: "Opus 5.6".into(), effort: "high".into() });
         let weak = advice(&Talk { better: better.clone(), ..talk.clone() }, BIG, None);
         assert_eq!(weak.advice, Advice::ChangeModel);
-        assert!(weak.why.contains("Opus 5.6") && weak.why.contains("pamięć podręczna"), "{}", weak.why);
+        assert!(weak.why.contains("Opus 5.6 (opus, effort high)") && weak.why.contains("pamięć podręczna"), "{}", weak.why);
         // What somebody chose by hand stays.
         let chosen = advice(&Talk { better, by_desk: false, ..talk.clone() }, BIG, None);
-        assert!(chosen.advice == Advice::Fits && chosen.why.contains("wybrany ręcznie"), "{}", chosen.why);
+        assert!(chosen.advice == Advice::Fits && chosen.why.contains("Haiku 5.5 (wskazany)"), "{}", chosen.why);
 
         assert_eq!(advice(&Talk { agent: "opencode".into(), ..talk.clone() }, "Popraw układ według zrzut.png", None).advice, Advice::Fresh);
         assert!(advice(&Talk { context_used: None, window: None, ..talk }, SMALL, None).why.contains("nieznana"));
