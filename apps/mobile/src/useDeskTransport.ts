@@ -79,6 +79,7 @@ function describeError(e: unknown, w: typeof pl): string {
 async function leave(old: IrohTransport, next: string | undefined): Promise<void> {
   if (Platform.OS !== 'ios' || !old.host || old.host.node === next) return;
   // The next computer gets a key of its own, which ends the old one.
+  // Without the server now, `useApplePush` tells it later.
   if (!next) void stopSending().catch(() => {});
   await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }

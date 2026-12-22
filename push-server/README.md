@@ -36,4 +36,4 @@ Potem wpisz adres do `packages/protocol/push-server.json` i wydaj Deska oraz apl
 
 Na koniec próba na prawdziwych iPhone’ach, także u osoby bez własnego klucza: „Wyślij próbne”, potem zakończenie pracy agenta przy zablokowanym ekranie.
 
-**Wymiana klucza:** wgraj nowe `APNS_KEY` i `APNS_KEY_ID`, uruchom `check.mjs`, dopiero potem unieważnij stary klucz w Apple. **Wyłączenie:** `npx wrangler delete`; Desk działa dalej, a „Wyślij próbne” powie, że serwer nie odpowiada.
+**Wymiana klucza:** wgraj nowe `APNS_KEY` i `APNS_KEY_ID`, uruchom `check.mjs`, dopiero potem unieważnij stary klucz w Apple. **Wyłączenie:** `npx wrangler delete`; Desk działa dalej, a „Wyślij próbne” powie, że serwer nie odpowiada. Wyczyść też adres w `push-server.json` i wydaj aplikacje: nowy iPhone czeka z podaniem adresu Deskowi, aż serwer go zarejestruje.

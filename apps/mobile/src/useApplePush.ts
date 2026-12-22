@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { readApplePushToken } from './approvalNotificationService';
 import { loadNotices } from './desk/memory';
 import { DeskRemoteError } from './irohTransport';
-import { allowSending, stopSending } from './pushServer';
+import { allowSending, finishStopping, stopSending } from './pushServer';
 import type { DeskTransport } from './transport';
 
 const RETRY_MS = 15000;
@@ -18,6 +18,26 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
   const [on, setOn] = useState(false);
   const given = useRef<DeskTransport | null>(null);
 
+  // A computer left while the server was away: also without any computer now.
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    let busy = false, done = false;
+    const finish = async () => {
+      if (busy || done || AppState.currentState !== 'active') return;
+      busy = true;
+      done = await finishStopping().catch(() => false);
+      busy = false;
+    };
+    void finish();
+    const timer = setInterval(() => void finish(), RETRY_MS);
+    const listener = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      done = false;
+      void finish();
+    });
+    return () => { clearInterval(timer); listener.remove(); };
+  }, [host]);
+
   useEffect(() => {
     if (Platform.OS !== 'ios' || !host || !transport.pushToken) { setOn(false); return; }
     let alive = true, busy = false, done = false;
@@ -30,7 +50,7 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
           if (!alive) return;
           if (!token) { done = true; return; }
           const right = await allowSending(token, host);
-          if (!alive) return;
+          if (!alive || !right) return;
           await transport.pushToken!(token, language, right.key);
           given.current = transport;
           if (alive) setOn(true);

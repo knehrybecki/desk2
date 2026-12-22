@@ -1,13 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), n: 0, server: { url: 'https://push.test' } }));
+const phone = vi.hoisted(() => ({ saved: new Map<string, string>(), locked: false, n: 0, server: { url: 'https://push.test' } }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1,
-  getItemAsync: async (k: string) => phone.saved.get(k) ?? null,
+  getItemAsync: async (k: string) => { if (phone.locked) throw new Error('locked'); return phone.saved.get(k) ?? null; },
   setItemAsync: async (k: string, v: string) => { phone.saved.set(k, v); },
 }));
 vi.mock('expo-crypto', () => ({ getRandomValues: (b: Uint8Array) => b.fill(++phone.n) }));
 vi.mock('@desk2/protocol/push-server.json', () => ({ default: phone.server }));
-import { allowSending, stopSending } from './pushServer';
+import { allowSending, finishStopping, stopSending } from './pushServer';
 
 const sent: { token: string; owner: string; key: string | null }[] = [];
 let status = 200;
@@ -25,6 +25,7 @@ beforeEach(() => {
 });
 const allow = async (token: string, host: string) => {
   const right = await allowSending(token, host);
+  if (!right) throw new Error('not yet');
   return { key: right.key, registered: await right.registered };
 };
 
@@ -49,10 +50,39 @@ it('ends the right when notifications go off, and pairing right after is not und
 });
 
 it('says when to try again', async () => {
+  status = 0;
+  expect(await allowSending('ab', 'a'), 'the computer must wait for the first registration').toBeNull();
+  status = 200;
+  await allow('ab', 'a');
   for (const [answer, done] of [[0, false], [500, false], [429, false], [403, true], [400, true]] as const) {
     status = answer;
     expect((await allow('ab', 'a')).registered).toBe(done);
   }
+});
+
+it('ends the right later when the server was away, also after a restart', async () => {
+  await allow('ab', 'a');
+  status = 0;
+  expect(await stopSending()).toBe(false);
+  expect(await finishStopping()).toBe(false);
+  status = 200;
+  expect(await finishStopping()).toBe(true);
+  expect(sent.at(-1)!.key).toBeNull();
+  const n = sent.length;
+  await finishStopping();
+  expect(sent).toHaveLength(n);
+  await allow('ab', 'a');
+  await finishStopping();
+  expect(sent.at(-1)!.key, 'a right in use stays').not.toBeNull();
+});
+
+it('never makes a new owner when the old one cannot be read', async () => {
+  await allow('ab', 'a');
+  const before = phone.saved.get('desk2.push');
+  phone.locked = true;
+  await expect(allowSending('ab', 'a')).rejects.toThrow('locked');
+  phone.locked = false;
+  expect(phone.saved.get('desk2.push')).toBe(before);
 });
 
 it('does nothing without a server or before any registration', async () => {

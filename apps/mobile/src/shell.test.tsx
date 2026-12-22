@@ -13,7 +13,7 @@ const env = vi.hoisted(() => ({
   clipboard: '',
   known: true,
 }));
-vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true }));
+vi.mock('./pushServer', () => ({ allowSending: async () => ({ key: null, registered: Promise.resolve(true) }), stopSending: async () => true, finishStopping: async () => true }));
 vi.mock('./callAlerts', () => ({ startCallAlert: () => () => {} }));
 vi.mock('react', async () => (await import('./testing/hookRuntime')).reactMock);
 vi.mock('react-native', () => ({

@@ -9,6 +9,7 @@ Droga: komputer z Deskiem → serwer Deska (`push-server/`) → Apple → aplika
 3. Desk bez własnego klucza Apple wysyła na serwer adres, klucz, rodzaj zdarzenia i język (`push_server.rs`). Tekst układa serwer.
 
 - Nowe sparowanie z innym komputerem, wyłączenie powiadomień i rozłączenie unieważniają stary klucz, także gdy tamten komputer jest wyłączony.
+- Komputer dostaje adres telefonu dopiero po pierwszej rejestracji na serwerze: serwer uznaje za właściciela adresu tego, kto poda go pierwszy. Odwołanie, którego serwer nie usłyszał, telefon ponawia, także po restarcie aplikacji.
 - Telefon rejestruje się także wtedy, gdy Desk ma własny klucz Apple; serwer zapisuje tylko skróty.
 - Gdy serwer nie działa, powiadomienie czeka w kolejce i Desk ponawia je sam. „Wyślij próbne” podaje powód.
 - Limity, wdrożenie i wymiana klucza: `push-server/README.md`.
