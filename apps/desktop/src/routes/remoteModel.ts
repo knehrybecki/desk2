@@ -2,11 +2,12 @@ import qrcode from "qrcode-generator";
 import type { RemoteDevice } from "@desk2/protocol";
 
 /**
- * Where a phone gets the app. Android: the phone releases only, so the newest file is on top.
+ * Where a phone gets the app. Android: the phone releases only, so the newest file is on top
+ * (GitHub finds nothing for "mobile-v", only for the whole word).
  * iPhone: Apple's TestFlight; Desk itself arrives there by an invitation.
  */
 export const PHONE_APPS = {
-  android: "https://github.com/knehrybecki/desk2/releases?q=mobile-v&expanded=true",
+  android: "https://github.com/knehrybecki/desk2/releases?q=mobile&expanded=true",
   iphone: "https://apps.apple.com/app/testflight/id899247664",
 } as const;
 

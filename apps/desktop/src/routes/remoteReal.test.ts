@@ -25,7 +25,7 @@ describe("real remote screen contract", () => {
     expect(logic).toContain("kind: 'mail'");
   });
   it("links to the phone apps next to the pairing code", () => {
-    expect(PHONE_APPS.android).toBe("https://github.com/knehrybecki/desk2/releases?q=mobile-v&expanded=true");
+    expect(PHONE_APPS.android).toBe("https://github.com/knehrybecki/desk2/releases?q=mobile&expanded=true");
     expect(PHONE_APPS.iphone).toBe("https://apps.apple.com/app/testflight/id899247664");
     expect(read("./remoteNative.tsx")).toContain("<PhoneApps />");
     // The first start pairs a phone too.
