@@ -11,6 +11,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "app.desk2.mobile",
       "infoPlist": {
+        "CFBundleLocalizations": ["pl", "en"],
         "UIBackgroundModes": [
           "remote-notification",
           "voip"

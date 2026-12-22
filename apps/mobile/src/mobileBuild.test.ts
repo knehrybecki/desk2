@@ -46,6 +46,10 @@ describe('mobile distribution contracts', () => {
     expect(service).toContain('ACTION_STOP');
     expect(service).toContain('START_STICKY');
   });
+  it('tells iOS that the app speaks Polish, or a Polish iPhone gives it English', () => {
+    const config = JSON.parse(read('apps/mobile/app.json')).expo;
+    expect(config.ios.infoPlist.CFBundleLocalizations).toEqual(['pl', 'en']);
+  });
   it('declares iOS APNs and PushKit/CallKit VoIP support for native Apple notifications', () => {
     const config = JSON.parse(read('apps/mobile/app.json')).expo;
     expect(config.ios.infoPlist.UIBackgroundModes).toEqual(expect.arrayContaining(['remote-notification', 'voip']));
