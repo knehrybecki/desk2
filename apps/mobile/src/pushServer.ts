@@ -12,6 +12,8 @@ interface Right {
   key: string;
   /** The server has confirmed that this token is ours. */
   known?: boolean;
+  /** The server has confirmed exactly this key, so the computer may send with it. */
+  told?: boolean;
   /** The server has confirmed that nobody may send, and nothing was asked of it since. */
   ended?: boolean;
 }
@@ -40,12 +42,13 @@ function serial<T>(job: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Tells the server the saved key, inside `serial`. True only when the server itself has confirmed it:
- * a page of a hotel Wi-Fi answers 200 too. `expected`: do nothing when a later change replaced that key.
+ * Tells the server the saved key, inside `serial`. "ok" only when the server itself has confirmed it:
+ * a page of a hotel Wi-Fi answers 200 too. "taken": another phone holds this token, so asking again
+ * changes nothing. `expected`: do nothing when a later change replaced that key.
  */
-async function tell(expected: string): Promise<boolean> {
+async function tell(expected: string): Promise<'ok' | 'taken' | 'failed'> {
   const right = await load();
-  if (!right || right.key !== expected) return false;
+  if (!right || right.key !== expected) return 'failed';
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
@@ -57,45 +60,50 @@ async function tell(expected: string): Promise<boolean> {
     });
     const { code } = (await res.json()) as { code?: string };
     if (res.ok && code === 'OK') {
-      await save({ ...right, known: true, ended: !right.key });
-      return true;
+      await save({ ...right, known: true, told: !!right.key, ended: !right.key });
+      return 'ok';
     }
-    // The place belongs to someone else, so there is no right of ours to end.
-    if (!right.key && code === 'OTHER_PHONE') {
-      await save({ ...right, known: false, ended: true });
-      return true;
+    if (code === 'OTHER_PHONE') {
+      // The place belongs to someone else, so there is no right of ours to end.
+      await save({ ...right, known: false, told: false, ended: !right.key });
+      return 'taken';
     }
-    return false;
+    return 'failed';
   } catch {
-    return false;
+    return 'failed';
   } finally {
     clearTimeout(timer);
   }
 }
 
 /**
- * The key for this computer, and whether the server knows it already. Without a server there is none.
- * Null: not yet. The server takes the first who names a token as its owner, so the computer must not
- * get the token before the phone is registered.
+ * The key for this computer; `registered` is false when it is worth asking again. The key is null
+ * without a server, and as long as the server does not know it: a computer with an Apple key of its
+ * own sends without the server. Null instead of all this: not yet. The server takes the first who
+ * names a token as its owner, so the computer must not get the token before the phone is registered.
  */
 export async function allowSending(appleToken: string, host: string): Promise<{ key: string | null; registered: Promise<boolean> } | null> {
   if (!server.url) return { key: null, registered: Promise.resolve(true) };
   const token = appleToken.trim().toLowerCase();
   const right = await serial(async () => {
     const old = await load();
+    const key = old?.host === host && old.key ? old.key : secret();
     const next: Right = {
-      owner: old?.owner ?? secret(), host, token,
-      key: old?.host === host && old.key ? old.key : secret(),
+      owner: old?.owner ?? secret(), host, token, key,
       // Never `ended` from here on: the request may arrive although its answer gets lost.
       ended: false,
       known: old?.token === token && old.known === true,
+      told: old?.token === token && old.key === key && old.told === true,
     };
     if (JSON.stringify(next) !== JSON.stringify(old)) await save(next);
     return next;
   });
-  const registered = serial(() => tell(right.key));
-  if (!right.known && !(await registered)) return null;
-  return { key: right.key, registered };
+  const asked = serial(() => tell(right.key));
+  if (right.told) return { key: right.key, registered: asked.then((a) => a !== 'failed') };
+  const answer = await asked;
+  if (answer === 'ok') return { key: right.key, registered: Promise.resolve(true) };
+  if (answer === 'taken') return { key: null, registered: Promise.resolve(true) };
+  return right.known ? { key: null, registered: Promise.resolve(false) } : null;
 }
 
 /** Nobody may send to this phone any more. False when the server could not be told: `finishStopping` goes on. */
@@ -116,4 +124,4 @@ export function finishStopping(): Promise<boolean> {
     return !right || right.key !== '' || finish(right);
   });
 }
-const finish = async (right: Right) => !server.url || right.ended === true || tell('');
+const finish = async (right: Right) => !server.url || right.ended === true || (await tell('')) !== 'failed';

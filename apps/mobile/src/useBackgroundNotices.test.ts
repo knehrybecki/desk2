@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const env = vi.hoisted(() => ({ os: 'android', effects: [] as (() => void | (() => void))[], change: null as null | ((s: string) => void) }));
+const env = vi.hoisted(() => ({ os: 'android', now: 'active', effects: [] as (() => void | (() => void))[], change: null as null | ((s: string) => void) }));
 vi.mock('react', () => ({ useEffect: (run: () => void) => env.effects.push(run) }));
 vi.mock('react-native', () => ({
   Platform: { get OS() { return env.os; } },
-  AppState: { currentState: 'active', addEventListener: (_: string, f: (s: string) => void) => { env.change = f; return { remove: () => { env.change = null; } }; } },
+  AppState: { get currentState() { return env.now; }, addEventListener: (_: string, f: (s: string) => void) => { env.change = (s) => { env.now = s; f(s); }; return { remove: () => { env.change = null; } }; } },
 }));
 import { IrohTransport, type IrohNative } from './irohTransport';
 import { useBackgroundNotices } from './useBackgroundNotices';
@@ -29,6 +29,14 @@ describe('useBackgroundNotices', () => {
     expect(clearNotices).toHaveBeenCalledTimes(2);
     stop!();
     expect(env.change).toBeNull();
+  });
+  it('a change behind another app reaches the service, and the notices stay', () => {
+    env.now = 'background';
+    const { startKeepAlive, clearNotices } = run(true);
+    expect(startKeepAlive).toHaveBeenCalledTimes(1);
+    expect(clearNotices).not.toHaveBeenCalled();
+    env.change!('active');
+    expect(clearNotices).toHaveBeenCalledTimes(1);
   });
   it('tells the service that notifications are off, and nothing before the switch is known', () => {
     expect(run(false).startKeepAlive).toHaveBeenCalledWith('key', 'home', null, ['10.0.0.1:1'], false, true);

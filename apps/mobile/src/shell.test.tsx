@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRuntime, findProps, flush, type Runtime } from './testing/hookRuntime';
 
 const env = vi.hoisted(() => ({
-  app: { currentState: 'active', addEventListener: () => ({ remove: () => {} }) },
+  app: {
+    currentState: 'active', runs: new Set<(s: string) => void>(),
+    addEventListener: (_: string, run: (s: string) => void) => { env.app.runs.add(run); return { remove: () => { env.app.runs.delete(run); } }; },
+    go: (state: string) => { env.app.currentState = state; for (const run of [...env.app.runs]) run(state); },
+  },
+  permission: 'granted' as 'granted' | 'ask' | 'blocked',
+  settingsOpened: 0,
   store: new Map<string, string>(),
   failSubstr: null as string | null,
   botNotifs: [] as Array<[string, string]>,
@@ -24,7 +30,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: (...a: unknown[]) => env.alerts.push(a) },
   BackHandler: { addEventListener: (_: string, cb: () => boolean) => { env.back = cb; return { remove: () => {} }; } },
   AppState: env.app,
-  Linking: { getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
+  Linking: { openSettings: async () => { env.settingsOpened += 1; }, getInitialURL: async () => null, addEventListener: () => ({ remove: () => {} }) },
 }));
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x',
@@ -50,7 +56,8 @@ vi.mock('./approvalNotificationService', () => ({
   readApplePushToken: async () => null,
   presentApprovalNotification: async () => {},
   presentBotReplyNotification: async (id: string, title: string) => { env.botNotifs.push([id, title]); },
-  requestApprovalNotificationPermission: async () => true,
+  notificationPermission: async () => env.permission,
+  requestApprovalNotificationPermission: async () => env.permission !== 'blocked',
   authenticateForApprovalAction: async () => env.known,
 }));
 // Strings come back as their own key, so a test can look for `approvalDetailsMissing`.
@@ -157,6 +164,8 @@ const answers = (requests: any[]) => requests.filter((r) => r.type === 'answerPe
 beforeEach(() => {
   vi.useFakeTimers();
   env.app.currentState = 'active';
+  env.permission = 'granted';
+  env.settingsOpened = 0;
   env.store.clear();
   env.failSubstr = null;
   env.botNotifs.length = 0;
@@ -199,6 +208,38 @@ describe('what waits for the user', () => {
     expect(env.botNotifs).toEqual([['run-1', 'One: botRunDone'], ['run-2', 'Two: botRunFailed'], ['run-3', 'Three: botRunDone']]);
     await pass(5000);
     expect(requests.filter((r) => r.type === 'botReplies').map((r) => r.ack)).toEqual([null, null, 'run-1', 'run-3']);
+  });
+
+  it('the switch follows the permission in the settings of the phone, there and back', async () => {
+    const { get, settle } = await shell();
+    get('Tabs').onMore();
+    get('ListSheet').items.find((i: any) => i.name === 'Settings').run();
+    await settle();
+    expect(get('SettingsScreen').notices).toBe(true);
+    const away = async (change: () => void = () => {}) => {
+      env.app.go('background');
+      await settle();
+      change();
+      env.app.go('active');
+      await settle();
+    };
+    await away(() => { env.permission = 'blocked'; });
+    expect(get('SettingsScreen').notices).toBe(false);
+    expect(env.alerts, 'the user did it, so no question').toHaveLength(0);
+    expect(env.store.get('desk2.notices'), 'the choice in the app stays').toBe('on');
+    // Switched on in the app while the phone blocks them: the way leads through the settings.
+    get('SettingsScreen').onNotices();
+    await settle();
+    env.alerts[0][2][1].onPress();
+    await settle();
+    expect(env.settingsOpened).toBe(1);
+    await away(() => { env.permission = 'granted'; });
+    expect(get('SettingsScreen').notices).toBe(true);
+    // Off by choice stays off, whatever the phone allows.
+    get('SettingsScreen').onNotices();
+    await settle();
+    await away();
+    expect(get('SettingsScreen').notices).toBe(false);
   });
 
   it('M08 the list works without the right to approve and shows the question once it is given', async () => {

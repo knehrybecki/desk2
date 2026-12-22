@@ -100,12 +100,33 @@ it('goes on ending an old right without any computer until the server hears it',
   expect(server.finished).toBe(3);
 });
 
-it('stays quiet on Android and in an app signed without notifications', async () => {
+it('does nothing while the switch is not known, and tells Desk nothing of "off" before it is', async () => {
+  phone.saved = false;
+  const { pushToken, show } = mount();
+  runtime.render(() => useApplePush({ kind: 'iroh', pushHostId: 'desk', pushToken } as unknown as DeskTransport, null, 'pl')); await flush();
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(pushToken).not.toHaveBeenCalled();
+  expect(server.allowed).toEqual([]);
+  expect(server.stopped).toBe(0);
+  show(true); await flush();
+  expect(pushToken).toHaveBeenCalledTimes(1);
+});
+
+it('waits for the address from Apple instead of giving up, and stays quiet on Android', async () => {
   phone.token = null;
   const free = mount();
-  free.show(true); await flush(); await vi.advanceTimersByTimeAsync(60000);
+  free.show(true); await flush();
   expect(free.pushToken).not.toHaveBeenCalled();
-  expect(free.show(true)).toBe(false);
+  phone.token = 'ab'.repeat(32);
+  await vi.advanceTimersByTimeAsync(15000); await flush();
+  expect(free.pushToken).toHaveBeenCalledTimes(1);
+  expect(free.show(true)).toBe(true);
+  runtime.unmount();
+  phone.token = null;
+  const none = mount();
+  none.show(true); await flush(); await vi.advanceTimersByTimeAsync(60000);
+  expect(none.pushToken).not.toHaveBeenCalled();
+  expect(none.show(true)).toBe(false);
   runtime.unmount();
   Object.assign(phone, { os: 'android', token: 'x' });
   const android = mount();

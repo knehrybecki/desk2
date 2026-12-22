@@ -14,9 +14,11 @@ export function useBackgroundNotices(transport: IrohTransport, on: boolean | nul
     if (Platform.OS !== 'android' || !node || on === null) return;
     const start = () => {
       transport.keepAlive(on, language).catch(() => {});
-      transport.clearNotices().catch(() => {});
+      // Behind another app they are still news.
+      if (AppState.currentState === 'active') transport.clearNotices().catch(() => {});
     };
-    if (AppState.currentState === 'active') start();
+    // Also with the question of Android on top of the app: a change must not wait for the next return.
+    start();
     const listener = AppState.addEventListener('change', (next) => { if (next === 'active') start(); });
     return () => listener.remove();
   }, [transport, node, on, language]);

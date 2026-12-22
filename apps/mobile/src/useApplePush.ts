@@ -12,8 +12,9 @@ const RETRY_MS = 15000;
  * Gives Desk the address of this iPhone at Apple, so that notifications come while the app is asleep.
  * It repeats at every return to the app: Apple may change the address, and Desk may have lost it.
  * True once Desk has it. An app signed without the push entitlement gets no address and stays as it was.
+ * `enabled` is null while the switch is being read or the user is being asked: nothing happens then.
  */
-export function useApplePush(transport: DeskTransport, enabled: boolean, language: 'pl' | 'en'): boolean {
+export function useApplePush(transport: DeskTransport, enabled: boolean | null, language: 'pl' | 'en'): boolean {
   const host = transport.pushHostId || '';
   const [on, setOn] = useState(false);
   const given = useRef<DeskTransport | null>(null);
@@ -40,6 +41,7 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
 
   useEffect(() => {
     if (Platform.OS !== 'ios' || !host || !transport.pushToken) { setOn(false); return; }
+    if (enabled === null) return;
     let alive = true, busy = false, done = false;
     const sync = async () => {
       if (!alive || busy || done || AppState.currentState !== 'active') return;
@@ -48,7 +50,8 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
         if (enabled) {
           const token = await readApplePushToken();
           if (!alive) return;
-          if (!token) { done = true; return; }
+          // Not yet, perhaps: Apple may give the address a moment after the permission.
+          if (!token) return;
           const right = await allowSending(token, host);
           if (!alive || !right) return;
           await transport.pushToken!(token, language, right.key);
@@ -57,7 +60,7 @@ export function useApplePush(transport: DeskTransport, enabled: boolean, languag
           if (!(await right.registered)) return;
         } else {
           setOn(false);
-          // Also off when the switch is still being read; only a real "off" is told to Desk.
+          // A computer that was never given an address needs no news, unless "off" is what the user chose.
           if (given.current !== transport && (await loadNotices()) !== false) { done = true; return; }
           if (!alive) return;
           const stopped = stopSending();

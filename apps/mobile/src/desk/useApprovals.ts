@@ -111,7 +111,8 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
           const now = live.current;
           const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
           if (AppState.currentState === 'active') now.notify(title);
-          else if (now.enabled) await presentBotReplyNotification(reply.id, title).catch(() => {});
+          // On Android the service tells about it; two notifications of one reply would come.
+          else if (now.enabled && Platform.OS !== 'android') await presentBotReplyNotification(reply.id, title).catch(() => {});
         }
       } catch {
         // A lost response is retried with the same ack.
@@ -136,7 +137,8 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
 
   useEffect(() => {
     const plan = reconcileApprovalNotifications({
-      requests, state: shown.current, appState, enabled, sourcesBySlug: sources,
+      // On Android the service tells about them, also while this app sleeps.
+      requests, state: shown.current, appState, enabled: enabled && Platform.OS !== 'android', sourcesBySlug: sources,
       fallbackBody: t.notifApprovalFallbackBody, redactedBody: t.notifApprovalRedactedBody, platform: Platform.OS,
       nowSec: Math.max(nowSec, Math.floor(Date.now() / 1000)), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC, generateNonce: generateApprovalNotificationNonce,
     });
@@ -218,9 +220,10 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
     if (toggling.current) return;
     toggling.current = true;
     try {
-      const before = on && Platform.OS === 'android' ? await notificationPermission() : 'granted';
-      if (before !== 'granted') {
-        // Android shows its own question without a reason, and after two refusals not at all.
+      const before = on ? await notificationPermission() : 'granted';
+      if (before === 'blocked' || (before === 'ask' && Platform.OS === 'android')) {
+        // Android shows its own question without a reason, and after two refusals not at all; an iPhone
+        // asks only once.
         setKnown(true);
         const { w: words } = live.current;
         const yes = await askForNotices(words, before === 'blocked');
@@ -246,11 +249,23 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
     }
   }, []);
 
+  // The permission may have changed in the settings of the phone, also without a word from here.
   useEffect(() => {
-    if (appState !== 'active' || !inSettings.current) return;
+    if (appState !== 'active' || !known || toggling.current) return;
+    let active = true;
+    const asked = inSettings.current;
     inSettings.current = false;
-    void notificationPermission().then((now) => { if (now === 'granted') void setNotices(true); else void saveNotices(false); });
-  }, [appState, setNotices]);
+    void (async () => {
+      const [now, saved] = await Promise.all([notificationPermission(), loadNotices()]);
+      if (!active || toggling.current) return;
+      if (now === 'granted') {
+        if (!live.current.enabled && (asked || saved !== false)) await setNotices(true);
+      } else if (asked) await saveNotices(false);
+      // Not saved: with the permission back, the switch goes back too.
+      else setEnabled(false);
+    })().catch(() => {});
+    return () => { active = false; };
+  }, [appState, known, setNotices]);
 
   // On from the first connection: a phone that stays silent about questions is of little use.
   useEffect(() => {

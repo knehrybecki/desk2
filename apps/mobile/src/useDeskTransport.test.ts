@@ -153,6 +153,30 @@ describe('useDeskTransport', () => {
     expect(env.native.open.size).toBe(0);
   });
 
+  it('a pairing right after leaving a computer waits until that computer has been told', async () => {
+    const order: string[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((done) => { release = done; });
+    env.native = nativeFake((r) => (r.type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] }));
+    const request = env.native.request;
+    env.native.request = async (h: number, raw: string) => {
+      const r = JSON.parse(raw);
+      order.push(r.type);
+      if (r.type === 'pushToken') await gate;
+      return request(h, raw);
+    };
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    await hook().disconnect();
+    const next = hook().pairFromUrl(code('nodeB'), ALL_RIGHTS);
+    await flush();
+    expect(order).toEqual(['connect', 'pushToken']);
+    release();
+    expect(await next).toBe(true);
+    expect(order).toEqual(['connect', 'pushToken', 'connect']);
+  });
+
   it('starts empty before pairing, and with the saved desktop at once even while it sleeps', async () => {
     env.native = null;
     expect(hook()).toMatchObject({ starting: false });

@@ -139,7 +139,8 @@ export async function readApplePushToken(): Promise<string | null> {
 export async function notificationPermission(): Promise<'granted' | 'ask' | 'blocked'> {
   try {
     const now = await Notifications.getPermissionsAsync();
-    return now.granted ? 'granted' : now.canAskAgain ? 'ask' : 'blocked';
+    const allowed = now.granted || now.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL;
+    return allowed ? 'granted' : now.canAskAgain ? 'ask' : 'blocked';
   } catch {
     return 'blocked';
   }

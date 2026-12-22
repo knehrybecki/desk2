@@ -160,8 +160,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       else { setSheet(null); setStack([]); setTab('home'); }
     },
   });
-  const applePush = useApplePush(transport, approvals.enabled, locale === 'en' ? 'en' : 'pl');
-  useBackgroundNotices(transport, approvals.known ? approvals.enabled : null, locale === 'en' ? 'en' : 'pl');
+  // Null until the switch has been read: neither the iPhone nor the Android service may guess it.
+  const noticesOn = approvals.known ? approvals.enabled : null;
+  const applePush = useApplePush(transport, noticesOn, locale === 'en' ? 'en' : 'pl');
+  useBackgroundNotices(transport, noticesOn, locale === 'en' ? 'en' : 'pl');
   const active = approvals.active && !!node;
   const current = sessions?.find((s) => s.slug === slug) ?? null;
   const chat = slug ? chats[slug] ?? null : null;

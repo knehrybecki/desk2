@@ -107,6 +107,8 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
   const [notice, setNotice] = useState<DeskTransportState['notice']>(null);
   const noticeId = useRef(0);
   const realRef = useRef<IrohTransport | null>(null);
+  /** A computer being left: it is told that this phone no longer wants its notifications. */
+  const leaving = useRef<Promise<unknown>>(Promise.resolve());
   // Resume and pairing run one after the other, never interleaved.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const serial = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
@@ -125,7 +127,11 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     realRef.current = t;
     setReal(t);
     setEpoch((n) => n + 1);
-    if (old) void leave(old, t?.host?.node).finally(() => { old.close().catch(() => {}); });
+    if (old) {
+      // A pairing that follows waits for it: the new computer's key must not come before the old one's end.
+      const left = leave(old, t?.host?.node).catch(() => {}).finally(() => { old.close().catch(() => {}); });
+      leaving.current = Promise.all([leaving.current, left]);
+    }
   }, []);
 
   // Resume a saved pairing. The first request dials, so a sleeping computer does not hold up the start.
@@ -171,6 +177,7 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
       return serial(async () => {
         let t: IrohTransport | null = null;
         let adopted = false;
+        await leaving.current;
         try {
           // Replacing a paired desktop is the user's decision, never a side effect of a link.
           const current = realRef.current?.host?.node;

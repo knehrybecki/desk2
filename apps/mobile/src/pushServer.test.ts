@@ -105,7 +105,7 @@ it('switching off during a registration wins', async () => {
 });
 
 it('believes only the server itself, and the computer gets nothing otherwise', async () => {
-  for (const [s, b] of [[200, 'html'], [200, { ok: true }], [403, 'html'], [403, { code: 'OTHER_PHONE' }], [400, { code: 'BAD_REQUEST' }]] as const) {
+  for (const [s, b] of [[200, 'html'], [200, { ok: true }], [403, 'html'], [400, { code: 'BAD_REQUEST' }]] as const) {
     status = s; body = b;
     expect(await allowSending('ab', 'a')).toBeNull();
   }
@@ -113,6 +113,25 @@ it('believes only the server itself, and the computer gets nothing otherwise', a
   expect(await stopSending()).toBe(false);
   body = { code: 'OTHER_PHONE' };
   expect(await stopSending()).toBe(true);
+});
+
+it('gives no key to a computer while the server does not know the phone, but never makes it wait', async () => {
+  // Another phone holds the address: the computer sends with an Apple key of its own, or not at all.
+  status = 403; body = { code: 'OTHER_PHONE' };
+  const taken = await allowSending('ab', 'a');
+  expect(taken!.key).toBeNull();
+  expect(await taken!.registered, 'nothing to retry every 15 s').toBe(true);
+  // The server was reached once, then goes away: the key it never confirmed is not given out.
+  status = 200; body = null;
+  expect((await allow('cd', 'a')).key).not.toBeNull();
+  status = 0;
+  const away = await allowSending('cd', 'a');
+  expect(away!.key, 'confirmed before, so it stays').not.toBeNull();
+  expect(await away!.registered).toBe(false);
+  status = 500;
+  const next = await allowSending('cd', 'b');
+  expect(next, 'a new key for the same phone is not confirmed').toMatchObject({ key: null });
+  expect(await next!.registered).toBe(false);
 });
 
 it('never makes a new owner when the old one cannot be read', async () => {
