@@ -1264,7 +1264,8 @@ esac
         let t = Tmux::new(dir.path(), bin).unwrap();
         let first = t.clone();
         let a = std::thread::spawn(move || first.send_text("unit", "first"));
-        for _ in 0..200 {
+        // The first start of a new script can take seconds on a busy Mac.
+        for _ in 0..1000 {
             if dir.path().join("ready").exists() {
                 break;
             }
