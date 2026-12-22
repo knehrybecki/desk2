@@ -61,6 +61,8 @@ pub trait Host: Send + Sync + 'static {
     fn keep_awake(&self, on: bool);
     /// How full the battery is, when the computer runs on it.
     fn battery(&self) -> Option<u8>;
+    /// Will this agent stop to ask for permission before it runs a command?
+    fn asks(&self, agent: &str) -> bool;
     /// Which start of the computer this is; empty when that is not known.
     fn boot(&self) -> String;
     /// Is `text` the last message the session got? `None`: its conversation is not known.
@@ -594,10 +596,28 @@ impl Flows {
         let slots = lock(&self.slots);
         for v in &mut all {
             v.warnings.extend(battery.clone());
+            v.warnings.extend(v.def.as_ref().and_then(|d| self.will_ask(d)));
             v.plan = plans.iter().find(|p| p.of(Path::new(&v.project), &v.id)).map(|p| p.view(&v.hash));
             v.run = slots.iter().rev().find(|s| s.run.flow_id == v.id && s.run.project == v.project).map(|s| s.run.id.clone());
         }
         all
+    }
+
+    /// Nobody answers a question about permission at night: say it before the start.
+    fn will_ask(&self, def: &Definition) -> Option<String> {
+        let names = [("claude", "Claude Code"), ("codex", "Codex"), ("gemini", "Gemini")];
+        let used = |agent: &str| def.roles.iter().flat_map(|r| r.seats()).any(|s| s.agent == agent);
+        let asking: Vec<&str> = names.into_iter().filter(|(id, _)| used(id) && self.host.asks(id)).map(|(_, name)| name).collect();
+        let who = match asking.as_slice() {
+            [] => return None,
+            [one] => (*one).to_string(),
+            [rest @ .., last] => format!("{} {} {last}", rest.join(", "), tr!("i", "and")),
+        };
+        let will = if asking.len() == 1 { "będzie" } else { "będą" };
+        Some(tr!(
+            format!("{who} {will} pytać o zgodę na polecenia, a gdy nikt nie odpowie, sesja stanie. Na noc włącz „Auto-zgody agentów” na Starcie."),
+            format!("{who} will ask for permission to run commands, and with nobody to answer the session stops. For the night turn on the agents' auto-approval on Start.")
+        ))
     }
 }
 
@@ -653,6 +673,7 @@ pub(super) mod fake {
         pub dies: Mutex<bool>,
         pub boot: Mutex<String>,
         pub battery: Mutex<Option<u8>>,
+        pub asks: Mutex<Vec<&'static str>>,
         pub no_tools: Mutex<bool>,
         pub heard: Mutex<Option<bool>>,
     }
@@ -746,6 +767,9 @@ pub(super) mod fake {
         }
         fn battery(&self) -> Option<u8> {
             *self.battery.lock().unwrap()
+        }
+        fn asks(&self, agent: &str) -> bool {
+            self.asks.lock().unwrap().contains(&agent)
         }
         fn heard(&self, _: &str, _: &str) -> Option<bool> {
             *self.heard.lock().unwrap()
@@ -1313,6 +1337,22 @@ mod tests {
         assert!(!warned());
         *d.host.battery.lock().unwrap() = Some(64);
         assert!(warned());
+    }
+
+    #[test]
+    fn a_card_warns_about_sessions_that_will_ask_for_permission() {
+        let d = Desk::new();
+        d.draft(&json!({ "version": 1, "id": "noc", "name": "Noc", "goal": "Szukać", "roles": [
+            { "id": "a", "name": "A", "agent": "claude", "task": "Szukaj.", "relay": [{ "agent": "codex" }] },
+        ] }));
+        let warned = || d.flows.list(&[])[0].warnings.iter().find(|w| w.contains("o zgodę")).cloned();
+        assert_eq!(warned(), None);
+        *d.host.asks.lock().unwrap() = vec!["gemini"];
+        assert_eq!(warned(), None, "an agent this workflow does not use");
+        *d.host.asks.lock().unwrap() = vec!["codex"];
+        assert_eq!(warned().unwrap(), "Codex będzie pytać o zgodę na polecenia, a gdy nikt nie odpowie, sesja stanie. Na noc włącz „Auto-zgody agentów” na Starcie.");
+        *d.host.asks.lock().unwrap() = vec!["claude", "codex"];
+        assert!(warned().unwrap().starts_with("Claude Code i Codex będą pytać"));
     }
 
     #[test]

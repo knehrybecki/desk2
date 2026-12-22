@@ -156,6 +156,11 @@ impl Host for DeskHost {
         crate::coffee::on_battery()
     }
 
+    fn asks(&self, agent: &str) -> bool {
+        let layout = self.layout();
+        installed(agent, &agents::list(&layout.agents)).is_ok_and(|id| !matches!(layout.perm_for(id), "auto" | "yolo"))
+    }
+
     fn heard(&self, slug: &str, text: &str) -> Option<bool> {
         self.meet(slug);
         self.seen().get(slug)?.watch.heard(text)
