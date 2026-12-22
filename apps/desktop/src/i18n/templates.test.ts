@@ -1,18 +1,32 @@
 import { expect, it } from "vitest";
 import { decodeEntities, parseTemplate, type DcNode } from "@/dc/parse";
 import { TRANSLATED_ATTRS } from "@/dc/render";
+import { screensEn } from "./screens.en";
 import { tplEn } from "./tpl.en";
 import { tplPl } from "./tpl.pl";
 
-// The other screens still show Polish in the English version: add each one here together with its texts.
-const templates = import.meta.glob<string>(["../components/chat/chat.tpl.html", "../routes/dc/{rozmowa,automations}.tpl.html"], { query: "?raw", import: "default", eager: true });
+const templates = import.meta.glob<string>(["../components/chat/chat.tpl.html", "../routes/dc/*.tpl.html"], { query: "?raw", import: "default", eager: true });
 const sources = import.meta.glob<string>(
-  ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../lib/{answerParts,chatModel}.ts"],
+  ["../components/chat/{AnswerParts,ChangesPane,DiffLines,RichMarkdown}.tsx", "../components/chat/chat.logic.ts", "../routes/*.{ts,tsx}", "!../routes/*.test.*", "../routes/dc/*.logic.ts", "../lib/{answerParts,chatModel}.ts"],
   { query: "?raw", import: "default", eager: true },
 );
-const known = new Set<string>(Object.values(tplPl));
-/** Not words of a language: they need no translation. */
-const SAME = new Set(["2-digit", "normal", "Ctrl+G", "Cron:", "SOUL.md", "MEMORY.md", "rozmowa/CLAUDE.md", "/webhook", "src/**/*.ts", "high / max"]);
+const known = new Set<string>([...Object.values(tplPl), ...Object.keys(screensEn)]);
+/** Not words of a language, or the same in both: they need no translation. */
+const SAME = new Set([
+  // Names, terms and units
+  "ACP", "API_KEY", "Actions", "Alias", "Android", "· Android", "App", "Auto", "Auto · {{availableCount}}", "Beta", "Branch:", "Browser", "CLI", "CPU", "ChatGPT Dot", "ChatGPT Dot · sync",
+  "ChatGPT OAuth", "Claude", "Claude Code", "Codex", "Commit", "Desk", "Desk Relay E2E", "Docker", "Dropdown", "E-mail", "Effort", "Finder", "GitHub Actions", "GitHub ↗", "HEAD", "Host",
+  "Host / IP", "Info", "LAN", "Pixel 10", "ProxyJump", "RAM", "Read", "Relay E2E", "SKILL.md", "Session", "Stage", "Stage hunk", "Standalone", "Stop", "Tag", "Terminal", "Terminal SSH",
+  "Terminal {{pane.name}}", "Transport", "Unstage", "desk", "docker compose", "docker compose · {path}", "iOS", "· iOS", "iPhone 17 Pro", "known_hosts", "known_hosts: {n}", "min", "offline",
+  "ok", "servers.json", "shell", "ssh", "staged", "{{online}} online", "{wake}, …", "1 host", "git switch · {{branchMenuFrame}}", "git switch · {{frame.branch}}",
+  // Keys
+  "Ctrl+`", "Esc", "Tab", "⌥⌘Space",
+  // Sample content of the previews, paths and commands
+  "Adam", "Explain login", "M src/auth.ts", "Opus ⌄", "Opus · ~/projects/acme-web", "acme-crm", "adam@example.test", "api-prod", "auth.ts", "(src/auth.ts)", "bastion", "codex · wt/oauth-fix",
+  "deploy", "localhost:5173", "nginx", "pmset disablesleep", "pnpm test auth", "src/oauth.ts", "wt/oauth-fix", "~/.claude", "~/.claude/projects", "~/.ssh/id_ed25519", "~/acme-crm",
+  "/etc/sudoers.d/desk-pmset", "/login", "/srv/app", "└ Read 84 lines", "◉ Read", "✓ oauth.callback.test.ts", "✓ oauth.session.test.ts", "* main", "## main...origin/main",
+  "$ git branch", "$ git diff --stat", "$ git status -sb", "$ pnpm test oauth",
+"2-digit", "normal", "Ctrl+G", "Cron:", "SOUL.md", "MEMORY.md", "rozmowa/CLAUDE.md", "/webhook", "src/**/*.ts", "high / max"]);
 
 /** The phrases of a template as the renderer hands them to the translator. */
 function phrases(nodes: DcNode[], out: string[] = []): string[] {
@@ -26,10 +40,10 @@ function phrases(nodes: DcNode[], out: string[] = []): string[] {
   return out;
 }
 
-/** The texts written right in the calls `tr("…")`; what a condition compares with is not one. */
+/** The texts written right in the calls `tr("…")`; what a condition compares with or a key of another list is not one. */
 const literals = (code: string) =>
   [...code.matchAll(/\btr\(((?:[^()"]|"(?:[^"\\]|\\.)*"|\([^()]*\))*)\)/g)].flatMap(([, args]) =>
-    [...args.matchAll(/(===? |!== )?("(?:[^"\\]|\\.)*")/g)].flatMap(([, compared, text]) => (compared ? [] : [JSON.parse(text) as string])));
+    [...args.matchAll(/(===? |!== |Pl\[)?("(?:[^"\\]|\\.)*")/g)].flatMap(([, compared, text]) => (compared ? [] : [JSON.parse(text) as string])));
 
 it("has an English text for every Polish phrase of the screens", () => {
   const missing = Object.entries(templates).flatMap(([file, html]) =>
@@ -47,4 +61,5 @@ it("keeps the placeholders of a phrase in both languages", () => {
   const holes = (text: string) => (text.match(/\{\{?[\w.]+\}?\}/g) ?? []).sort().join(" ");
   const en = tplEn as Record<string, string>;
   expect(Object.entries(tplPl as Record<string, string>).filter(([key, text]) => key in en && holes(text) !== holes(en[key])).map(([key]) => key)).toEqual([]);
+  expect(Object.entries(screensEn).filter(([pl, text]) => holes(pl) !== holes(text)).map(([pl]) => pl)).toEqual([]);
 });

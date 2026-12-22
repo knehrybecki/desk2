@@ -61,7 +61,7 @@ describe.each<Lang>(["pl", "en"])("installed screens in %s", lang => {
     const html = render(remoteTemplate, logic, lang);
     expect(logic.state.machines).toEqual([]);
     expect(html).toContain(copy["native.remote"]);
-    expect(html).toContain("Nie ma zapisanych hostów.");
+    expect(html).toContain(makeTr(lang)("Nie ma zapisanych hostów."));
     expect(html).not.toMatch(/acme-crm|iPhone 17|Pixel 10|gpu-box|desk.mm.local|Slack|Telegram/);
     logic.setState({host: "example.test", user: "test"});
     logic.addHost();
