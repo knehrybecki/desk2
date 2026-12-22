@@ -79,6 +79,7 @@ const IDLE_POLL_MS = 25;
 const IDLE_POLLS = 200;
 const ECHO_GUARD_WINDOW_MS = 5500;
 const VOICE_DEDUPE_WINDOW_MS = 8000;
+const WORKING = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
 
 const WHISPER_NOISE_PATTERNS = [
   "napisy stworzone przez",
@@ -135,6 +136,8 @@ export class CallEngine {
   private micCaptureId: number | null = null;
   private pendingVoiceLines: string[] = [];
   private localInFlight = false;
+  /** The call whose session is working on what the person has said. */
+  private sessionTurn: string | null = null;
   /** The agent called, not the person. */
   private agentCalled = false;
   private lastSpokenText = "";
@@ -224,7 +227,7 @@ export class CallEngine {
 
   private speakText(text: string): void {
     const engine = this.preferredTtsEngine();
-    if (!engine) return;
+    if (!engine || !text.trim()) return;
     this.recordSpoken(text);
     void this.backend.voiceSpeak(text, engine).catch((e) => this.reportError(e));
   }
@@ -609,31 +612,13 @@ export class CallEngine {
     this.sentenceBuf = emptySentenceBuffer();
     void this.backend.voiceSpeakStop().catch(() => {});
     this.dispatch({ type: "append_line", role: "u", text, at: this.now() });
-    this.dispatch({ type: "set_thinking", thinking: true });
     if (this.state.call?.sessionSlug) {
-      try {
-        if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
-        let reply = "";
-        let words = text;
-        for (let wait = 0; ; wait++) {
-          try { reply = await this.backend.agentCallSay(chatId, words); break; }
-          catch (e) {
-            if (String(e) !== "timeout" || wait >= 5 ||
-                this.state.phase !== "active" || this.state.chatId !== chatId) throw e;
-            words = ""; // collect the same running turn, never resend the user's words
-          }
-        }
-        this.dispatch({ type: "set_thinking", thinking: false });
-        if (reply && this.state.phase === "active" && this.state.chatId === chatId) {
-          this.dispatch({type:"append_line",role:"a",text:reply,at:this.now()});
-          if (speakReply) this.speakSentences(reply);
-        }
-      } catch (e) {
-        this.dispatch({ type: "set_thinking", thinking: false });
-        this.reportError(e);
-      }
+      // The session takes one thing at a time: what is added to a running job goes right after it.
+      if (this.sessionTurn === chatId) this.pendingVoiceLines.push(text);
+      else await this.saySession(chatId, text, speakReply);
       return;
     }
+    this.dispatch({ type: "set_thinking", thinking: true });
     this.chat.flush();
     if (this.chat.isBusy(chatId)) {
       await this.chat.interrupt(chatId).catch(() => {});
@@ -667,6 +652,45 @@ export class CallEngine {
       this.dispatch({ type: "set_thinking", thinking: false });
       this.reportError(e);
     });
+  }
+
+  /** Gives the words to the session that called and waits as long as it works. After hanging up it calls back itself. */
+  private async saySession(chatId: string, text: string, speakReply: boolean): Promise<void> {
+    const here = () => this.state.phase === "active" && this.state.chatId === chatId;
+    const answer = (said: string) => {
+      this.dispatch({ type: "append_line", role: "a", text: said, at: this.now() });
+      if (speakReply) this.speakSentences(said);
+    };
+    this.sessionTurn = chatId;
+    this.pendingVoiceLines = [];
+    try {
+      if (!this.backend.agentCallSay) throw new Error("Brak obsługi połączenia z sesją.");
+      for (let words = text; words; words = this.pendingVoiceLines.splice(0).join(" ")) {
+        this.dispatch({ type: "set_thinking", thinking: true });
+        let reply: string | null = null;
+        let told = false;
+        while (reply === null) {
+          try {
+            reply = await this.backend.agentCallSay(chatId, words);
+          } catch (e) {
+            if (String(e) !== "timeout") throw e;
+            if (!here()) return;
+            words = ""; // collect the same running turn, never resend the user's words
+            if (!told) answer(WORKING);
+            told = true;
+          }
+        }
+        if (!here()) return;
+        this.dispatch({ type: "set_thinking", thinking: false });
+        if (reply) answer(reply);
+      }
+    } catch (e) {
+      if (!here()) return;
+      this.dispatch({ type: "set_thinking", thinking: false });
+      this.reportError(e);
+    } finally {
+      if (this.sessionTurn === chatId) this.sessionTurn = null;
+    }
   }
 
   private async waitIdle(chatId: string): Promise<boolean> {

@@ -24,6 +24,7 @@ export const en: Messages = {
   callNoPermission: 'No permission for the microphone or speech recognition. Turn it on in the phone Settings.',
   callUnreachable: 'Cannot reach the computer.',
   callTimeout: 'The agent did not answer in time.',
+  callWorking: 'I am working on it. You can hang up, I will call when it is done.',
   callEndedRealToast: 'Call ended.',
   callFailedToast: 'The call failed: {error}',
 

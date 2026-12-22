@@ -387,8 +387,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const callTexts = useMemo(() => ({
     ringChannel: t.callRingChannel, ringTitle: (ring: { title: string }) => ring.title,
-    noPermission: t.callNoPermission, unreachable: t.callUnreachable, timeout: t.callTimeout,
-  }), [t.callNoPermission, t.callRingChannel, t.callTimeout, t.callUnreachable]);
+    noPermission: t.callNoPermission, unreachable: t.callUnreachable, timeout: t.callTimeout, working: t.callWorking,
+  }), [t.callNoPermission, t.callRingChannel, t.callTimeout, t.callUnreachable, t.callWorking]);
   const openCall = useRef(() => {});
   const live = useLiveCall({ transport, appActive: approvals.active, speaker, notificationsEnabled: approvals.enabled, texts: callTexts, onDevOpen: () => openCall.current() });
   const showCall = useCallback(() => {

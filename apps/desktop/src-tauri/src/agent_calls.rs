@@ -78,6 +78,8 @@ pub enum Reason {
     Deploy,
     Limit,
     Test,
+    /// A job that the person gave in a call, which they have left.
+    Done,
 }
 impl Reason {
     pub fn text(self) -> &'static str {
@@ -89,8 +91,19 @@ impl Reason {
             Self::Deploy => "Wdrożenie zakończyło się pomyślnie.",
             Self::Limit => "Wykorzystano co najmniej 90% limitu konta.",
             Self::Test => "Połączenie próbne z wybraną sesją.",
+            Self::Done => "Zlecona praca jest skończona.",
         }
     }
+}
+/// Enough of the result to hear it: whole sentences, at most 600 characters.
+fn in_short(words: &str) -> String {
+    let words = words.trim();
+    let Some((end, _)) = words.char_indices().nth(600) else {
+        return words.into();
+    };
+    let head = &words[..end];
+    let whole = head.rfind(['.', '!', '?', '\n']).map_or(head, |at| &head[..=at]);
+    whole.trim().into()
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -113,6 +126,15 @@ pub struct Ring {
     target: Option<runtime::CallTarget>,
     #[serde(skip)]
     reminder: bool,
+    /// The result of a job. Only for the person who answers: not for the file, nor for a notification.
+    #[serde(skip)]
+    words: String,
+}
+impl Ring {
+    /// What the agent says first.
+    pub fn spoken(&self) -> String {
+        format!("{} {}", self.reason.text(), self.words).trim().into()
+    }
 }
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -122,6 +144,7 @@ pub enum Event {
     Deployment { id: String, ok: bool },
     Limit { used: f64, reset: u64 },
     Test,
+    Done { words: String },
 }
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Seen {
@@ -146,6 +169,7 @@ impl Engine {
         minute: u16,
     ) -> Option<Ring> {
         let seen = self.seen.entry(session.slug.clone()).or_default();
+        let mut result = String::new();
         let reason = match event {
             Event::NotWaiting => {
                 seen.approval = None;
@@ -199,9 +223,15 @@ impl Engine {
                 Reason::Limit
             }
             Event::Test => Reason::Test,
+            Event::Done { words } => {
+                result = in_short(&words);
+                Reason::Done
+            }
         };
+        // A test and a job are what the person asked for, whatever agents may call by themselves.
+        let asked_for = matches!(reason, Reason::Test | Reason::Done);
         if self.rules.quiet_at(minute)
-            || (reason != Reason::Test && !self.rules.agents.contains(&session.agent))
+            || (!asked_for && !self.rules.agents.contains(&session.agent))
         {
             return None;
         }
@@ -222,6 +252,7 @@ impl Engine {
             later_at: None,
             target: None,
             reminder: false,
+            words: result,
         };
         self.history.push(ring.clone());
         if self.history.len() > 100 {
@@ -269,14 +300,15 @@ impl Engine {
             .filter(|r| r.status == "later" && r.later_at.is_some_and(|t| t <= now))
             .map(|r| {
                 r.later_at = None;
-                (r.session.clone(), r.reason, r.target.take())
+                (r.session.clone(), r.reason, r.target.take(), std::mem::take(&mut r.words))
             })
             .collect();
         pending
             .into_iter()
-            .filter_map(|(session, reason, target)| {
+            .filter_map(|(session, reason, target, words)| {
                 let mut r = self.observe(&session, Event::Test, now, minute)?;
                 r.reason = reason;
+                r.words = words;
                 r.target = target;
                 r.reminder = true;
                 if let Some(saved) = self.history.last_mut() {
@@ -560,6 +592,31 @@ mod tests {
             )
             .is_none()
         );
+    }
+    #[test]
+    fn a_job_given_in_a_call_rings_back_with_its_result() {
+        let done = |words: &str| Event::Done { words: words.into() };
+        // No reason is switched on and no agent chosen: the person asked for this one in the call.
+        let mut e = Engine::default();
+        let first = e.observe(&session(), Event::Test, 200, 600).unwrap();
+        assert!(e.observe(&session(), done("Gotowe."), 201, 600).is_none(), "one call at a time");
+        e.finish(&first.id, "ended", 202);
+        assert!(e.observe(&session(), done("Gotowe."), 203, 1380).is_none(), "not at night");
+        let ring = e.observe(&session(), done("Testy przechodzą."), 204, 600).unwrap();
+        assert_eq!(ring.reason, Reason::Done);
+        assert_eq!(ring.spoken(), "Zlecona praca jest skończona. Testy przechodzą.");
+        // The result stays out of the file, and comes again after "in 5 minutes".
+        assert!(!serde_json::to_string(&ring).unwrap().contains("przechodzą"));
+        e.finish(&ring.id, "later", 205);
+        assert_eq!(e.tick(505, 600)[0].spoken(), ring.spoken());
+    }
+    #[test]
+    fn a_long_result_is_told_in_short() {
+        assert_eq!(in_short("  Krótko. "), "Krótko.");
+        let long = "Zdanie o ósmej łące. ".repeat(60);
+        let short = in_short(&long);
+        assert!(short.chars().count() <= 600 && short.ends_with("łące."), "{short}");
+        assert_eq!(in_short(&"ż".repeat(900)).chars().count(), 600);
     }
     #[test]
     fn quiet_applies_to_test_and_automatic() {

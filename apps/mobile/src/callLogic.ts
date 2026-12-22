@@ -38,6 +38,8 @@ export interface CallState {
   /** Last failure, cleared by the next thing the user says. */
   error: string | null;
   seq: number;
+  /** The agent said only that it is working: its answer is still to come. */
+  working?: boolean;
 }
 
 export type CallEvent =
@@ -47,6 +49,8 @@ export type CallEvent =
   | { type: 'connected'; callId: string; greeting: string | null }
   | { type: 'heard'; text: string }
   | { type: 'reply'; text: string }
+  /** A longer job: say so once, then wait on. */
+  | { type: 'working'; text: string }
   | { type: 'spoken' }
   | { type: 'barge_in' }
   /** `fatal`: the call cannot go on (it is gone on the desktop, or access was withdrawn). */
@@ -89,15 +93,18 @@ export function callReducer(s: CallState, e: CallEvent): CallState {
       return { ...withLine(s, 'u', text), phase: 'thinking', error: null };
     }
     case 'reply': {
-      if (s.phase !== 'thinking') return s;
+      if (s.phase !== 'thinking' && !s.working) return s;
       const text = e.text.trim();
-      return text ? { ...withLine(s, 'a', text), phase: 'speaking' } : { ...s, phase: 'listening' };
+      const next = { ...s, working: false };
+      return text ? { ...withLine(next, 'a', text), phase: 'speaking' } : { ...next, phase: 'listening' };
     }
+    case 'working':
+      return s.phase === 'thinking' ? { ...withLine(s, 'a', e.text), phase: 'speaking', working: true } : s;
     case 'spoken':
-      return s.phase === 'speaking' ? { ...s, phase: 'listening' } : s;
     case 'barge_in':
-      return s.phase === 'speaking' ? { ...s, phase: 'listening' } : s;
+      return s.phase === 'speaking' ? { ...s, phase: s.working ? 'thinking' : 'listening' } : s;
     case 'fail':
+      if (s.working) return callReducer({ ...s, phase: 'thinking', working: false }, e);
       if (e.fatal && (s.phase === 'connecting' || LIVE.has(s.phase))) {
         return { ...s, phase: 'ended', error: e.message };
       }
@@ -204,6 +211,11 @@ export function ringIdFromNotificationData(data: unknown): string | null {
 
 /** `callSay` waits at most this many extra rounds for a turn that outlasts one request. */
 export const MAX_TURN_WAITS = 8;
+
+/** The call of a running session: a job goes on after hanging up, and the session calls back with the result. */
+export function callsBack(callId: string): boolean {
+  return callId.startsWith('agent-call-');
+}
 
 function errorCode(e: unknown): unknown {
   return typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;

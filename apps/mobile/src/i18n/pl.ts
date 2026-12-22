@@ -23,6 +23,7 @@ export const pl = {
   callNoPermission: 'Brak zgody na mikrofon lub rozpoznawanie mowy. Włącz je w Ustawieniach telefonu.',
   callUnreachable: 'Nie można połączyć się z komputerem.',
   callTimeout: 'Agent nie odpowiedział na czas.',
+  callWorking: 'Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.',
   callEndedRealToast: 'Połączenie zakończone.',
   callFailedToast: 'Połączenie nie powiodło się: {error}',
 

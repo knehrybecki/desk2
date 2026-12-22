@@ -133,6 +133,32 @@ describe('live call: ownership of attempts, peers and turns', () => {
     expect(view().state.phase).toBe('listening');
   });
 
+  it('a longer job from the call of a session: says once that it is working and waits for the result', async () => {
+    const sent: string[] = [], spoken: string[] = [], result = deferred<string>();
+    const voice = fakeVoice();
+    voice.speak = (s: string[], done: () => void) => { spoken.push(...s); done(); };
+    const { view, opts } = mount(client({
+      callStart: async () => ({ callId: 'agent-call-1', greeting: null }),
+      callSay: async (_: string, text: string) => { sent.push(text); if (sent.length <= 20) throw new DeskRemoteError('timeout', 'x'); return result.promise; },
+    }), voice);
+    opts.texts = { working: 'Pracuję nad tym.' };
+    view().open();
+    view().answer();
+    await flush();
+    view();
+    voice.handlers.onFinal('Popraw testy');
+    for (let i = 0; i < 30; i++) await flush();
+    view();
+    expect(spoken).toEqual(['Pracuję nad tym.']);
+    expect(view().state.phase).toBe('thinking');
+    result.resolve('Zrobione.');
+    await flush();
+    view();
+    expect(sent.filter(Boolean)).toEqual(['Popraw testy']);
+    expect(view().state.lines.map((l) => l.text)).toEqual(['Popraw testy', 'Pracuję nad tym.', 'Zrobione.']);
+    expect(spoken).toEqual(['Pracuję nad tym.', 'Zrobione.']);
+  });
+
   it('M05 a call the desktop no longer has ends the call and stops listening', async () => {
     const turn = deferred<string>();
     const voice = fakeVoice();

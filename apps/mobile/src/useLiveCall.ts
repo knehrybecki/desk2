@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Settings } from 'react-native';
 import {
   callReducer,
+  callsBack,
   initialCallState,
   isFatalCallError,
   isNotAdmitted,
@@ -30,6 +31,8 @@ export interface LiveCallTexts {
   noPermission: string;
   unreachable: string;
   timeout: string;
+  /** Said once when a job takes longer. */
+  working: string;
 }
 
 export interface UseLiveCallOptions {
@@ -125,7 +128,9 @@ export function useLiveCall(opts: UseLiveCallOptions): LiveCall {
             // Words the desktop refused (`busy`) were never a turn: do not go on to collect one.
             // Empty text only collects, so a `busy` there is the server being briefly full.
             const retry = isTurnTimeout(e) || (say === '' && isNotAdmitted(e));
-            if (!retry || wait >= MAX_TURN_WAITS || !current()) throw e;
+            const job = callsBack(callId);
+            if (!retry || (!job && wait >= MAX_TURN_WAITS) || !current()) throw e;
+            if (job && wait === 0) send({ type: 'working', text: live.current.texts.working });
             say = ''; // the turn is still running: keep waiting for it
           }
         }

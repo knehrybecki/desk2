@@ -283,6 +283,51 @@ describe("managed calls keep the exact live session", () => {
     expect(sent).toEqual([["c1","Wyjaśnij wynik."],["c1",""]]);
     expect(a.engine.getSnapshot().lines.map(l=>l.text)).toContain("Gotowe.");
   });
+  it("a longer job: says once that it is working, keeps waiting, and passes on what was added meanwhile", async () => {
+    const sent: string[] = [];
+    const said: string[] = [];
+    let finish: () => void = () => {};
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      voiceSpeak: async (text) => void said.push(text),
+      agentCallSay: async (_id, text) => {
+        sent.push(text);
+        if (sent.length <= 9) throw "timeout";
+        if (sent.length === 10) await new Promise<void>((r) => (finish = r));
+        return "Zrobione.";
+      },
+    } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    const job = a.engine.sendUserMessage("Popraw testy.");
+    await new Promise((r) => setTimeout(r, 0));
+    await a.engine.sendUserMessage("I dopisz opis.", true, true);
+    expect(sent.filter(Boolean)).toEqual(["Popraw testy."]);
+    finish();
+    await job;
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent.filter(Boolean)).toEqual(["Popraw testy.", "I dopisz opis."]);
+    const working = "Pracuję nad tym. Możesz się rozłączyć, zadzwonię, gdy skończę.";
+    expect(said).toEqual([working, "Zrobione.", "Zrobione."]);
+    expect(a.engine.getSnapshot().error).toBeNull();
+  });
+  it("what was added to a job is not sent after hanging up", async () => {
+    const sent: string[] = [];
+    let finish: () => void = () => {};
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      agentCallSay: async (_id, text) => { sent.push(text); await new Promise<void>((r) => (finish = r)); throw "Połączenie zakończone."; },
+    } });
+    a.engine.handleIncoming(incoming({ sessionSlug: "p" }));
+    await a.engine.answer();
+    const job = a.engine.sendUserMessage("Popraw testy.");
+    await a.engine.sendUserMessage("I dopisz opis.");
+    a.engine.end();
+    finish();
+    await job;
+    expect(sent).toEqual(["Popraw testy."]);
+    expect(a.engine.getSnapshot().error).toBeNull();
+  });
   it("failed claim never starts a microphone or creates a substitute conversation",async()=>{
     const a=make({backend:{agentCallAnswer:async()=>{throw new Error("Sesja zakończona");}}});
     a.engine.handleIncoming(incoming({sessionSlug:"project-1"}));await a.engine.answer();
