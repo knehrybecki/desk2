@@ -2980,7 +2980,12 @@ impl McpEngine {
             "send_task" => {
                 reject_unknown_keys(obj, &["slug", "task"])?;
                 let slug = required_str(obj, "slug", 200)?;
-                let task = required_str(obj, "task", MAX_TASK_CHARS)?;
+                let task = required_str(obj, "task", MAX_TASK_CHARS)?.replace("\r\n", "\n");
+                // It may be pasted into a terminal, where these end the paste and press keys. Refused, not removed:
+                // the person agrees to exactly what the agent gets.
+                if task.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+                    return Err("task must not contain control characters".into());
+                }
                 let parent = tile_of(session).ok_or("this conversation has no sessions of its own")?;
                 self.child_depth(session)?;
                 self.host.check_child_session(&parent, &slug)?;
@@ -5592,6 +5597,12 @@ mod tests {
         assert!(send(&session, json!({ "slug": "kid", "task": "x", "parent": "other" })).is_err());
         assert!(send(&session, json!({ "slug": "kid", "task": "  " })).is_err());
         assert!(send(&session, json!({ "slug": "kid", "task": "x".repeat(MAX_TASK_CHARS + 1) })).is_err());
+        // A terminal would take these for the end of the paste and for keys.
+        for keys in ["a\u{1b}[201~\rrm -rf x", "a\rb", "a\u{3}", "a\u{9b}201~"] {
+            assert!(send(&session, json!({ "slug": "kid", "task": keys })).err().unwrap().contains("control characters"), "{keys:?}");
+        }
+        let WriteAction::SendTask { task, .. } = send(&session, json!({ "slug": "kid", "task": "a\r\n\tb" })).unwrap().action else { panic!("wrong action") };
+        assert_eq!(task, "a\n\tb");
         session.chat = Some(ChatIdentity { id: "loose-1".into(), permission: crate::chat::Permission::Ask });
         assert!(send(&session, args.clone()).is_err());
         // The chat of the tile is the same session. The limit of sessions under sessions counts as in open_session.
