@@ -2227,9 +2227,9 @@ impl McpEngine {
             }
             self.increment_read_count(&session.agent);
             let seen = self.host.look_at_screen();
-            // What was in front, never the picture.
+            // Only the application: a title may hold the subject of a mail or the name of a customer.
             let note = match &seen {
-                Ok(v) => format!("{} · {}", v["app"].as_str().unwrap_or("-"), v["window"].as_str().unwrap_or("-")),
+                Ok(v) => v["app"].as_str().unwrap_or("-").to_string(),
                 Err(e) => e.clone(),
             };
             self.log_action(session, tool, args, ActionDecision::Approved, Some("voice-live".into()), seen.is_ok(), &note);
@@ -4500,6 +4500,9 @@ mod tests {
         assert_eq!(seen["result"]["isError"], false, "{seen}");
         assert!(seen["result"]["content"][0]["text"].as_str().unwrap().contains("Google Play"));
         assert_eq!(seen["result"]["content"][1], json!({"type":"image","mimeType":"image/png","data":"cG5n"}));
+
+        let log = std::fs::read_to_string(state_path(&engine.support_dir)).unwrap();
+        assert!(log.contains("Brave") && !log.contains("Google Play"), "{log}");
 
         assert!(!listed(ask("loose-1", "tools/list", json!({}))));
         assert_eq!(ask("loose-2", "tools/call", look.clone())["result"]["isError"], true);
