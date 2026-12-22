@@ -21,7 +21,9 @@ import {
   aimsLocally,
   CLICK_MODEL_OPTIONS,
   getClickApprovalMode,
+  adoptDictationProvider,
   getDictationProvider,
+  rememberAsking,
   getGlobalDictationEnabled,
   useVoiceDefaults,
 } from "@/lib/voiceDefaults";
@@ -505,7 +507,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const start = useCallback(
     ({ mic: listen = true, ...options }: LiveStartOptions) => {
       if (session.active || lockedRef.current) return;
-      const { enabled, freeClicks, preview } = computerPolicy(layout, getClickApprovalMode());
+      const { enabled, free, freeClicks, preview } = computerPolicy(layout, getClickApprovalMode());
       if (!fixture && !enabled) {
         toast("Sterowanie komputerem jest wyłączone. Włącz je w Opcjach → Przeglądarka i komputer.");
         return;
@@ -517,7 +519,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       if (!fixture && listen) mic.open(hear, toast);
       mutedRef.current = false;
       setMutedState(false);
-      void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, freeClicks, preview }).then(() => {
+      void session.start({ model: CLICK_MODEL_OPTIONS[0].fullName, ...options, free, freeClicks, preview }).then(() => {
         // The browser has no microphone: the fixture person says the scripted request.
         if (fixture) window.setTimeout(() => session.say("Puść migrację webhooków na stagingu i pokaż mi, gdzie to klikasz."), 400);
       });
@@ -525,6 +527,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     [fixture, hear, layout, mic, session, toast],
   );
 
+  useEffect(() => adoptDictationProvider(layout?.dictationProvider), [layout?.dictationProvider]);
   const { clickApproval } = useVoiceDefaults();
   useEffect(() => {
     if (!fixture) syncComputerPolicy(session, layout, clickApproval, () => finish("user"));
@@ -571,7 +574,10 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         mutedRef.current = m;
         setMutedState(m);
       },
-      updateOptions: (patch) => session.updateOptions(patch),
+      updateOptions: (patch) => {
+        session.updateOptions(patch);
+        if (patch.ask !== undefined) rememberAsking(patch.ask);
+      },
       start,
       stop: (quiet) => finish("user", quiet),
       say: (text) => session.say(text),

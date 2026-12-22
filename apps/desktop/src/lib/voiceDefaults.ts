@@ -6,9 +6,9 @@ import { CHAT_MODELS } from "./chatCatalog";
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
 export type MicTriggerMode = "ptt" | "live";
 export type ClickGrounderMode = "hybrid" | "ax" | "subscription";
-export type ClickApprovalMode = "ask" | "safe" | "dry-run";
+export type ClickApprovalMode = "ask" | "safe" | "free" | "dry-run";
 export type TtsOutputMode = "auto" | "piper" | "reverb" | "off";
-export type VoicePresetId = "hybrid" | "local" | "subscription" | "custom";
+export type VoicePresetId = "claude" | "hybrid" | "local" | "subscription" | "custom";
 export type DictationProvider = "claude" | "antigravity" | "codex" | "local";
 
 export const VOICE_AGENT_STORAGE_KEY = "desk2.voice.cliAgent";
@@ -31,7 +31,7 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
 }[] = [
   {
     id: "claude",
-    label: "Claude (natywne /voice)",
+    label: "Claude (natywne /voice, zalecane)",
     agentId: "claude",
     hint: "Natywne dyktowanie Claude Code z Twojej subskrypcji (bez naszego czyszczenia, bez API)",
     requiresAnyAgent: ["claude"],
@@ -54,7 +54,7 @@ export const DICTATION_PROVIDER_OPTIONS: readonly {
     id: "local",
     label: "Lokalny (Whisper Turbo PL)",
     agentId: "local",
-    hint: "Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu (zero chmury, bez czyszczenia AI)",
+    hint: "Wbudowany Whisper Large-v3-Turbo PL offline na tym Macu. Szybki, ale gubi krótkie słowa, na przykład „tak”",
   },
 ];
 
@@ -88,22 +88,23 @@ export const MIC_MODE_OPTIONS: readonly { id: MicTriggerMode; label: string; hin
   { id: "ptt", label: "Klik / Push-to-Talk", hint: "Mikrofon aktywny tylko po kliknięciu lub przytrzymaniu przycisku" },
 ];
 
-export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: string; hint: string }[] = [
-  { id: "hybrid", label: "AX + Lokalny 2B", hint: "Natywne AX (0 ms) + lokalny Qwen3-VL-2B (~150 ms, zero API)" },
+export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: string; hint: string; recommended?: true }[] = [
+  { id: "hybrid", label: "AX + Lokalny 2B", hint: "Mały model lokalny poprawia miejsce kliknięcia. Zawodny: w próbie trafił 1 raz na 8, około 1,2 s na kliknięcie" },
   { id: "ax", label: "Tylko AX (0 ms)", hint: "Wyłącznie drzewko dostępności macOS bez modelu wizyjnego" },
-  { id: "subscription", label: "AX + Subskrypcja", hint: "AX + analiza zrzutu ekranu przez wybranego agenta" },
+  { id: "subscription", label: "AX + Subskrypcja", hint: "Miejsce kliknięcia wskazuje Claude. W próbie trafił 6 razy na 6, około 1,5 s na krok", recommended: true },
 ];
 
 export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: string; hint: string }[] = [
   { id: "ask", label: "Zawsze pytaj", hint: "Mówi, co chce kliknąć lub wpisać, i robi to dopiero po Twojej zgodzie: przyciskiem albo głosem" },
   { id: "safe", label: "Pytaj przy wpisywaniu", hint: "Bezpieczne kliknięcia wykonuje od razu, wpisywanie potwierdzasz" },
+  { id: "free", label: "Bez pytania", hint: "Klika, pisze i otwiera aplikacje od razu. Zatrzymasz go przyciskiem Stop albo dwa razy Esc" },
   { id: "dry-run", label: "Tylko podgląd", hint: "Pokazuje kursorem gdzie kliknąć, ale sam nigdy nie klika" },
 ];
 
-export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string }[] = [
-  { id: "auto", label: "Auto", hint: "Natywny głos subskrypcji, Reverb dla Lokalnego, Piper dla Claude" },
+export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string; recommended?: true }[] = [
+  { id: "auto", label: "Auto", hint: "Piper dla Claude (zaczyna mówić od razu), Reverb dla Lokalnego, własny głos Codexa i Antigravity w rozmowie na żywo", recommended: true },
   { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
-  { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU" },
+  { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" },
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
 ];
 
@@ -112,19 +113,34 @@ export const VOICE_PRESETS: readonly {
   label: string;
   badge: string;
   desc: string;
-  config: VoicePipelineConfig;
+  config: Omit<VoicePipelineConfig, "clickApproval">;
+  /** Only when the set depends on it. */
+  dictation?: DictationProvider;
 }[] = [
+  {
+    id: "claude",
+    label: "Claude",
+    badge: "Zalecane",
+    desc: "Claude słucha, patrzy na ekran i klika, a Piper od razu odpowiada głosem. W próbach najszybszy i najcelniejszy.",
+    config: {
+      micMode: "live",
+      voiceAgent: "claude",
+      clickModelIdx: CLAUDE_CLICK_MODEL,
+      clickGrounder: "subscription",
+      ttsMode: "auto",
+    },
+    dictation: "claude",
+  },
   {
     id: "hybrid",
     label: "Hybryda",
-    badge: "Zalecane",
-    desc: "Ciągły nasłuch bez klikania + Antigravity (subskrypcja) + klikanie AX i Lokalny 2B.",
+    badge: "Mieszany",
+    desc: "Ciągły nasłuch bez klikania + Antigravity (subskrypcja) + klikanie AX i Lokalny 2B, który często nie trafia.",
     config: {
       micMode: "live",
       voiceAgent: "gemini",
       clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
-      clickApproval: "ask",
       ttsMode: "auto",
     },
   },
@@ -138,7 +154,6 @@ export const VOICE_PRESETS: readonly {
       voiceAgent: "local",
       clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
-      clickApproval: "ask",
       ttsMode: "reverb",
     },
   },
@@ -152,7 +167,6 @@ export const VOICE_PRESETS: readonly {
       voiceAgent: "gemini",
       clickModelIdx: CLAUDE_CLICK_MODEL,
       clickGrounder: "subscription",
-      clickApproval: "ask",
       ttsMode: "auto",
     },
   },
@@ -223,11 +237,18 @@ export function aimsLocally(): boolean {
 
 export function getClickApprovalMode(): ClickApprovalMode {
   const raw = readStorage(CLICK_APPROVAL_STORAGE_KEY);
-  return raw === "safe" || raw === "dry-run" || raw === "ask" ? raw : "ask";
+  return raw === "safe" || raw === "free" || raw === "dry-run" || raw === "ask" ? raw : "ask";
 }
 
 export function setClickApprovalMode(mode: ClickApprovalMode): void {
   writeStorage(CLICK_APPROVAL_STORAGE_KEY, mode);
+}
+
+/** The switch "ask before clicking and typing" in the bar and in Ekran na żywo. Finer choices from Options stay. */
+export function rememberAsking(ask: boolean): void {
+  const mode = getClickApprovalMode();
+  if (ask && mode === "free") setClickApprovalMode("ask");
+  else if (!ask && mode !== "dry-run") setClickApprovalMode("free");
 }
 
 export function getTtsOutputMode(): TtsOutputMode {
@@ -247,9 +268,17 @@ export function setGlobalDictationEnabled(enabled: boolean): void {
   writeStorage(GLOBAL_DICTATION_STORAGE_KEY, enabled ? "1" : "0");
 }
 
+const isDictationProvider = (raw: unknown): raw is DictationProvider =>
+  DICTATION_PROVIDER_OPTIONS.some((o) => o.id === raw);
+
 export function getDictationProvider(): DictationProvider {
   const raw = readStorage(DICTATION_PROVIDER_STORAGE_KEY);
-  return raw === "claude" || raw === "antigravity" || raw === "codex" || raw === "local" ? raw : "local";
+  return isDictationProvider(raw) ? raw : "local";
+}
+
+/** The choice is also in the settings of Desk: a window that has forgotten it (another build) takes it from there. */
+export function adoptDictationProvider(saved: string | undefined): void {
+  if (isDictationProvider(saved) && !isDictationProvider(readStorage(DICTATION_PROVIDER_STORAGE_KEY))) setDictationProvider(saved);
 }
 
 export function setDictationProvider(provider: DictationProvider): void {
@@ -300,8 +329,8 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
     localStorage.setItem(VOICE_AGENT_STORAGE_KEY, c.voiceAgent);
     localStorage.setItem(CLICK_MODEL_STORAGE_KEY, String(c.clickModelIdx));
     localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, c.clickGrounder);
-    localStorage.setItem(CLICK_APPROVAL_STORAGE_KEY, c.clickApproval);
     localStorage.setItem(TTS_MODE_STORAGE_KEY, c.ttsMode);
+    if (preset.dictation) localStorage.setItem(DICTATION_PROVIDER_STORAGE_KEY, preset.dictation);
     localStorage.setItem(LOCAL_AIM_STORAGE_KEY, c.clickGrounder === "hybrid" ? "1" : "0");
   } catch { /* ignore */ }
   emitChanged();

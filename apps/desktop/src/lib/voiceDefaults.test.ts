@@ -3,7 +3,8 @@ import { beforeEach, expect, it } from "vitest";
 import { Component as Glos } from "@/routes/dc/glos.logic";
 import { CHAT_MODELS } from "./chatCatalog";
 import {
-  aimsLocally, applyVoicePreset, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
+  adoptDictationProvider, aimsLocally, CLICK_GROUNDER_OPTIONS, TTS_MODE_OPTIONS, applyVoicePreset, getClickApprovalMode, getDictationProvider, rememberAsking,
+  setClickApprovalMode, setDictationProvider, CLICK_GROUNDER_STORAGE_KEY, CLICK_MODEL_OPTIONS, CLICK_MODEL_STORAGE_KEY, detectVoicePreset,
   getClickGrounderMode, getDefaultClickModelIdx, getVoicePipelineConfig, setClickGrounderMode, setDefaultClickModelIdx, VOICE_PRESETS,
 } from "./voiceDefaults";
 
@@ -62,4 +63,49 @@ it("a choice made in Options before there was a switch in Głos counts there too
     localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, stored);
     expect(aimsLocally(), stored).toBe(local);
   }
+});
+
+it("dictation goes through what the person has chosen, also in a window that has forgotten it", () => {
+  adoptDictationProvider(undefined);
+  expect(getDictationProvider()).toBe("local");
+  adoptDictationProvider("claude");
+  expect(getDictationProvider()).toBe("claude");
+  // The newer choice stays.
+  setDictationProvider("codex");
+  adoptDictationProvider("claude");
+  expect(getDictationProvider()).toBe("codex");
+  localStorage.clear();
+  adoptDictationProvider("something else");
+  expect(getDictationProvider()).toBe("local");
+});
+
+it("remembers whether Desk asks, and a preset does not change it", () => {
+  rememberAsking(false);
+  expect(getClickApprovalMode()).toBe("free");
+  applyVoicePreset("subscription");
+  expect(getClickApprovalMode()).toBe("free");
+  rememberAsking(true);
+  expect(getClickApprovalMode()).toBe("ask");
+  // "Only a preview" stays one, and "ask before typing" is asking too.
+  for (const mode of ["dry-run", "safe"] as const) {
+    setClickApprovalMode(mode);
+    rememberAsking(mode === "safe");
+    expect(getClickApprovalMode()).toBe(mode);
+  }
+});
+
+it("recommends one set, and one press sets all of it: Claude hears, looks and clicks, Piper speaks", () => {
+  expect(VOICE_PRESETS.filter((p) => p.badge === "Zalecane").map((p) => p.id)).toEqual(["claude"]);
+  expect(VOICE_PRESETS[0].id).toBe("claude");
+  applyVoicePreset("claude");
+  expect(detectVoicePreset(getVoicePipelineConfig())).toBe("claude");
+  expect(getDictationProvider()).toBe("claude");
+  // The small local model would only spoil the place that Claude has found.
+  expect(aimsLocally()).toBe(false);
+  const { clickGrounder, ttsMode } = getVoicePipelineConfig();
+  expect(CLICK_GROUNDER_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([clickGrounder]);
+  expect(TTS_MODE_OPTIONS.filter((o) => o.recommended).map((o) => o.id)).toEqual([ttsMode]);
+  // The other sets leave the dictation as it is.
+  applyVoicePreset("local");
+  expect(getDictationProvider()).toBe("claude");
 });

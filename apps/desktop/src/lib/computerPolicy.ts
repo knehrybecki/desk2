@@ -12,6 +12,7 @@ export function computerPolicy(layout: ComputerSettings | null | undefined, appr
   return {
     enabled: layout?.computerUse === true,
     takeover: layout?.computerPause !== false,
+    free: approval === "free",
     freeClicks: approval === "safe",
     preview: approval === "dry-run",
   };

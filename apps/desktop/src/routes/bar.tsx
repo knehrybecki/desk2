@@ -243,7 +243,7 @@ function Bar({ view, notch }: { view: BarView | null; notch: Size | null }) {
                       <div className="pk-acts" key={view.frame} ref={watchAnswers}>
                         <button type="button" className="pk-b pk-b--go" onClick={() => answer(true)}>{view.yes}</button>
                         <button type="button" className="pk-b" onClick={() => answer(false)}>{view.no}</button>
-                        <button type="button" className="pk-b pk-b--text" onClick={() => answer(true, true)}>{tr("Nie pytaj w tej sesji")}</button>
+                        <button type="button" className="pk-b pk-b--text" onClick={() => answer(true, true)}>{tr("Nie pytaj więcej")}</button>
                       </div>
                     )}
                     {mode === "error" && (

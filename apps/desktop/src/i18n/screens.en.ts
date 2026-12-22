@@ -616,6 +616,8 @@ export const screensEn: Record<string, string> = {
   "Połączenie spoza domu": "Connection away from home",
   "W tej samej sieci telefon łączy się z Makiem bezpośrednio. Poza domem Desk sam przełącza się na wybraną drogę, a sesje działają dalej.": "On the same network the phone connects to the Mac directly. Away from home Desk switches to the chosen way by itself, and sessions keep running.",
   "Zalecane": "Recommended",
+  "zalecane": "recommended",
+  "Mieszany": "Mixed",
   "Własny przekaźnik iroh": "Your own iroh relay",
   "Sprawdź połączenie z internetu": "Test the connection from the internet",
   "Powiadomienia na telefon": "Phone notifications",

@@ -211,6 +211,10 @@ function VoiceAndDictationSettings() {
     ttsMode,
     setTtsMode,
   } = useVoiceDefaults();
+  const marked = <T extends string>(o: { id: T; label: string; recommended?: true }) => ({
+    id: o.id,
+    label: o.recommended ? `${o.label} (${tr("zalecane")})` : o.label,
+  });
 
   return (
     <div className="stack" style={{ gap: 22 }}>
@@ -223,7 +227,7 @@ function VoiceAndDictationSettings() {
           {preset === "custom" && <span className="badge">{tr("Własny miks")}</span>}
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 8 }}>
           {VOICE_PRESETS.map((p) => {
             const active = preset === p.id;
             return (
@@ -247,7 +251,7 @@ function VoiceAndDictationSettings() {
               >
                 <div className="between" style={{ gap: 6 }}>
                   <strong style={{ fontSize: 13 }}>{p.label}</strong>
-                  <span className="badge" style={{ fontSize: 10 }}>{p.badge}</span>
+                  <span className="badge" style={{ fontSize: 10 }}>{tr(p.badge)}</span>
                 </div>
                 <span className="opt-hint" style={{ fontSize: 11, lineHeight: "15px" }}>{p.desc}</span>
               </button>
@@ -290,7 +294,7 @@ function VoiceAndDictationSettings() {
             label={tr("Celownik klikania")}
             value={clickGrounder}
             onChange={(v) => setClickGrounder(v as ClickGrounderMode)}
-            options={CLICK_GROUNDER_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            options={CLICK_GROUNDER_OPTIONS.map(marked)}
           />
         </div>
 
@@ -329,7 +333,7 @@ function VoiceAndDictationSettings() {
             label={tr("Silnik głosu wyjściowego")}
             value={ttsMode}
             onChange={(v) => setTtsMode(v as TtsOutputMode)}
-            options={TTS_MODE_OPTIONS.map((o) => ({ id: o.id, label: o.label }))}
+            options={TTS_MODE_OPTIONS.map(marked)}
           />
         </div>
       </div>

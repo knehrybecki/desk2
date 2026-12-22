@@ -529,7 +529,7 @@ export class Component extends DCLogic {
     const liveMuted = sl ? sl.muted : s.liveMuted;
     const live = sl ? sl.state : IDLE_LIVE;
     const liveOpts = live.options || { model: "", ask: s.liveAsk, takeover: s.liveTakeover, draw: s.liveDraw };
-    const liveAsk = sl ? (liveOpts.ask && !live.trusted) : s.liveAsk;
+    const liveAsk = sl ? (liveOpts.ask && !liveOpts.free && !live.trusted) : s.liveAsk;
     const liveTakeover = sl ? liveOpts.takeover : s.liveTakeover;
     const liveDraw = sl ? liveOpts.draw : s.liveDraw;
     const agentName = CHAT_MODELS[0].short;

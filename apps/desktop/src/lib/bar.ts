@@ -165,11 +165,11 @@ function ending(o: LiveOutcome, labels: number, tr: Tr): Pick<BarView, "mode" | 
 
 export function barView(s: BarState, tr: Tr): BarView {
   const { live } = s;
-  const { ask, takeover, draw } = live.options;
+  const { ask, free, takeover, draw } = live.options;
   const show = (mode: BarMode, more: Partial<BarView> = {}): BarView => ({
     mode, lang: s.lang, app: live.shot?.targetApp || s.app, listening: s.listening, text: "", detail: "", ok: false,
     yes: "", no: "", frame: "", permissions: [],
-    options: { ask: ask && !live.trusted, takeover, draw, shortcut: s.shortcut },
+    options: { ask: ask && !free && !live.trusted, takeover, draw, shortcut: s.shortcut },
     ...more,
   });
   if (s.off) {
