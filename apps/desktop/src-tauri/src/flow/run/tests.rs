@@ -353,6 +353,20 @@ fn an_empty_list_next_to_work_does_not_skip_the_next_session() {
     assert_eq!((s.run.state, s.commits.len()), (RunState::Done, 1));
 }
 
+/// The same when nothing is left of the list: its titles are blank or known from before.
+#[test]
+fn a_list_without_new_cases_next_to_work_does_not_skip_the_next_session() {
+    let mut s = Sim::new(two_devs());
+    s.found("a", &[" "]);
+    assert_eq!(s.working(), ["b"]);
+    s.report("b", "ok");
+    s.found("a", &["Koszyk"]);
+    s.report("b", "ok");
+    let saved = s.commits.len();
+    s.found("a", &["koszyk."]);
+    assert_eq!((s.run.round, s.working(), s.commits.len()), (3, vec!["b"], saved), "checked before it is saved");
+}
+
 #[test]
 fn an_empty_list_from_a_checker_is_a_check_like_any_other() {
     let mut v = two_devs();

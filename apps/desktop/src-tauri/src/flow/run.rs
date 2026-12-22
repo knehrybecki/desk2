@@ -1137,14 +1137,14 @@ impl Run {
         let hand = |items: Vec<ReportItem>| Handover { role: id.into(), result: report.result.clone(), text: report.summary.clone(), items };
         let given = report.items.clone().unwrap_or_default();
 
-        // Agents add an empty list also next to work they have done. It says "nothing new"
-        // only where nobody who changes files has had the case.
-        let worked = || {
-            let writes = |r: &String| self.def.role(r).is_some_and(|r| r.access == Access::Zmienia);
-            self.jobs.iter().any(|j| j.id == case && j.visited.iter().any(writes))
-        };
-        if item.is_none() && report.items.is_some() && (!given.is_empty() || !worked()) {
-            let new = self.take_items(id, given, now);
+        // Agents add a list without new cases also next to work they have done. It says "nothing
+        // new" only where nobody who changes files has had the case: work goes on to be checked.
+        let writes = |r: &String| self.def.role(r).is_some_and(|r| r.access == Access::Zmienia);
+        let worked = self.jobs.iter().any(|j| j.id == case && j.visited.iter().any(writes));
+        let lists = item.is_none() && report.items.is_some();
+        let new = if lists { self.take_items(id, given.clone(), now) } else { vec![] };
+
+        if lists && !(new.is_empty() && worked) {
             if new.is_empty() {
                 self.nothing_new = true;
                 self.note(now, tr!(format!("„{}”: nic nowego.", self.role_name(id)), format!("\"{}\": nothing new.", self.role_name(id))));
