@@ -47,7 +47,7 @@ const page = (lang, t) => `<!doctype html>
     <i class="wire w1"></i><i class="wire w2"></i>
     ${t.steps.map(([agent, doing, done], i) => `<div class="step s${i + 1}"><b>${agent}</b><span class="doing">${doing}</span><span class="done">${done}</span></div>`).join("\n    ")}
     <div class="slab"><img src="/assets/workflow-${lang}.webp" alt=""><i class="white"></i></div>
-    <div class="steel"><i class="metal"></i><div class="talk"><p class="who"><b>${t.callName}</b> ${t.callState}</p>${t.call.map((c) => `<p class="says">${c}</p>`).join("")}<p class="says you">${t.you}</p></div></div>
+    <div class="steel"><i class="metal"></i><div class="talk"><p class="who"><b>${t.callName}</b><span>${t.callState}</span></p><div class="voice">${"<i></i>".repeat(5)}</div><p class="says">${t.call}</p><p class="says you">${t.you}</p></div></div>
     <div class="petal"><i class="eye"></i></div>
   </div>
   <div class="end">
@@ -72,7 +72,6 @@ ${Object.entries(t.systems).map(([k, [name, note]]) => `    <li data-system="${k
 </html>
 `;
 
-fs.rmSync(dist, { recursive: true, force: true });
 fs.mkdirSync(path.join(dist, "en"), { recursive: true });
 fs.cpSync(path.join(here, "assets"), path.join(dist, "assets"), { recursive: true });
 for (const f of ["style.css", "app.js", "film.js", "_headers"]) fs.copyFileSync(path.join(here, f), path.join(dist, f));

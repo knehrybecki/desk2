@@ -44,7 +44,7 @@
     // 2. The words of the task: the voice moves with each of them.
     const asked = $$(".ask span");
     asked.forEach((_, i) => talk.push([2.3 + i * 0.21, orb(0, top, 1.75), "ease-out"], [2.38 + i * 0.21, orb(0, top, 2.1), "ease-in"]));
-    const call = tall ? [0, 4.1, 8, 4.4] : [4, 2, 6.8, 3.7];
+    const call = tall ? [0, 4, 8, 5.5] : [4, 1.45, 6.8, 5];
     const face = [call[0] - call[2] / 2 + 0.95, call[1] - call[3] / 2 + 0.9];
     track($(".petal"), [
       [0.1, orb(0, top, 0.01), OUT], [0.8, orb(0, top, 1.9), "ease-in-out"], [1.25, orb(0, top, 2.15), "ease-in-out"], [1.8, orb(0, top, 1.75), "ease-in-out"],
@@ -99,7 +99,13 @@
     track($(".metal"), [[13.3, { opacity: 0 }], [13.9, { opacity: 1 }]]);
     track($(".talk"), [[13.1, { opacity: 1 }], [13.35, { opacity: 0 }]]);
     show($(".who"), 10);
-    $$(".says").forEach((el, i) => show(el, [10.4, 11.1, 12.2][i], 0, u * 0.12));
+    $$(".says").forEach((el, i) => show(el, [10.4, 12.2][i], 0, u * 0.12));
+    // The bars move while the bot speaks.
+    $$(".voice i").forEach((el, i) => track(el, [
+      [10.3, { transform: "scaleY(.2)" }],
+      ...Array.from({ length: 11 }, (_, n) => [10.45 + n * 0.15, { transform: `scaleY(${0.35 + 0.65 * Math.abs(Math.sin(n * 1.9 + i * 1.3))})` }, "ease-in-out"]),
+      [12.2, { transform: "scaleY(.2)" }],
+    ]));
 
     // 6. The icon, the name and the button stay.
     track($(".plate"), [[13.8, { ...mark(0, 0, 780, 780, [180, 180, 180, 180]), opacity: 0 }, OUT], [14.5, { ...mark(0, 0, 823, 823, [190, 190, 190, 190]), opacity: 1 }]]);
