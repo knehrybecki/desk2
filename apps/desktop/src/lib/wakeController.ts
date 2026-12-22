@@ -8,7 +8,9 @@ export type WakePhase = "off" | "starting" | "listening" | "paused" | "error";
 export interface WakeSnapshot extends WakeSettings { phase: WakePhase; error: string | null; lastCommand: string | null }
 export type WakeCommand =
   | { type: "navigate"; screen: Screen }
-  | { type: "coffee" | "lock" | "new-project" | "stop" | "freefall" };
+  | { type: "coffee" | "lock" | "new-project" | "stop" | "freefall" }
+  /** Not a command of Desk: a question for the assistant the person has chosen. */
+  | { type: "ask"; text: string };
 
 export function wakePhrase(raw: unknown): string {
   if (typeof raw !== "string") return "hej desk";
@@ -41,7 +43,7 @@ const ROUTES: Record<string, Screen> = {
   zdalnie: "zdalnie", serwery: "serwery", docker: "docker", opcje: "opcje", ustawienia: "opcje",
 };
 
-/** A deliberately closed local command set. Speech never becomes shell code or an implicit remote agent request. */
+/** A deliberately closed local command set. Speech never becomes shell code; what is not here goes to the assistant as a question. */
 export function parseWakeCommand(raw: string): WakeCommand | null {
   const text = raw.toLocaleLowerCase("pl").trim().replace(/[.!?]+$/u, "").replace(/\s+/gu, " ");
   if (!text) return null;
@@ -174,8 +176,7 @@ export class WakeController {
 
   handleCommand = (event: VoiceAgentEvent): void => {
     if (this.blocked || this.state.phase !== "listening" || event.owner !== ("wake" as MicOwner) || event.captureId !== this.capture || !this.mic.accepts("wake", event)) return;
-    const command = parseWakeCommand(event.text);
-    if (!command) { this.backend.error("Nie znam tego polecenia głosowego. Otwórz Głos, aby zobaczyć obsługiwane polecenia."); return; }
+    const command = parseWakeCommand(event.text) ?? { type: "ask" as const, text: event.text.trim() };
     this.patch({ lastCommand: event.text });
     if (command.type === "stop") this.configure({ ...this.state, enabled: false });
     void this.backend.run(command).catch((e) => this.backend.error(String(e)));

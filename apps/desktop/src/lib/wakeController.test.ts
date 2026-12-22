@@ -44,8 +44,9 @@ describe("global wake listener", () => {
     await flush();
     expect(backend.run).toHaveBeenCalledWith({ type: "navigate", screen: "konta" });
     controller.handleCommand({ text: "wyślij pliki klientom", owner: "wake", captureId: 4 });
-    expect(backend.run).toHaveBeenCalledTimes(1);
-    expect(backend.error).toHaveBeenCalled();
+    // Anything that is not a command of Desk is a question for the assistant.
+    expect(backend.run).toHaveBeenLastCalledWith({ type: "ask", text: "wyślij pliki klientom" });
+    expect(backend.error).not.toHaveBeenCalled();
   });
 
   it("yields to calls and holds without stopping their microphone and resumes after they end", async () => {

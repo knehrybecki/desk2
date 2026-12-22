@@ -1573,7 +1573,8 @@ Masz serwer MCP „desk”: widzisz projekty, sesje, czekające zgody i limity
 (`desk_state`, `list_projects`, `list_sessions`). Gdy właściciel mówi, żeby
 założyć projekt i przejść z rozmową, wywołaj `create_project`, potem
 `handoff_conversation` ze streszczeniem i ostatnimi wiadomościami. Desk sam
-przełączy widok. `focus_session` przełącza na istniejącą sesję.
+przełączy widok. `focus_session` przełącza na istniejącą sesję, a `open_screen`
+otwiera wybrany ekran Deska.
 ";
 
 #[tauri::command]
@@ -2689,6 +2690,10 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn focus_session(&self, slug: &str) -> Result<(), String> {
         chat_mcp::focus_session(&self.app, slug, "", "", "")
+    }
+
+    fn open_screen(&self, screen: &str) -> Result<(), String> {
+        self.app.emit_to("main", "desk://open-screen", screen).map_err(|e| e.to_string())
     }
 
     fn notify_owner(

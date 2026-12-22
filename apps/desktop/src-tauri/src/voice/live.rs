@@ -492,6 +492,77 @@ fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::pa
     home.to_path_buf()
 }
 
+/// How loud the person speaks, for the light of the conversation. The command line tool has its own microphone
+/// stream and does not tell, so Desk opens a second one; it only measures, and nothing of it is kept or sent.
+struct VoiceMeter {
+    wanted: Arc<AtomicBool>,
+    over: Arc<AtomicBool>,
+}
+
+impl VoiceMeter {
+    fn start(app: &AppHandle) -> Self {
+        let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
+        // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
+        if !cfg!(target_os = "linux") {
+            let (app, wanted, over) = (app.clone(), meter.wanted.clone(), meter.over.clone());
+            let _ = std::thread::Builder::new()
+                .name("voice-live-meter".into())
+                .spawn(move || Self::run(&app, &wanted, &over));
+        }
+        meter
+    }
+
+    /// Off while muted: then the microphone must really be closed.
+    fn listen(&self, on: bool) {
+        self.wanted.store(on, Ordering::Release);
+    }
+
+    fn run(app: &AppHandle, wanted: &AtomicBool, over: &AtomicBool) {
+        while !over.load(Ordering::Acquire) {
+            if !wanted.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(60));
+                continue;
+            }
+            // Without a measure the light only moves by itself: no reason to disturb the conversation with an error.
+            #[cfg(target_os = "macos")]
+            if super::mic::permission().is_err() {
+                return;
+            }
+            let (tx, rx) = mpsc::sync_channel(12);
+            let gate = Arc::new(super::transcription_flow::CaptureGate::default());
+            let Ok((stream, _)) = super::mic::open_input_stream(tx, gate) else { return };
+            if stream.play().is_err() {
+                return;
+            }
+            let mut next = std::time::Instant::now();
+            while wanted.load(Ordering::Acquire) && !over.load(Ordering::Acquire) {
+                let block = match rx.recv_timeout(Duration::from_millis(60)) {
+                    Ok(Ok(frame)) => frame.data,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                };
+                let now = std::time::Instant::now();
+                if now >= next {
+                    next = now + Duration::from_millis(50);
+                    crate::freefall::emit_ui(app, "voice://level", loudness(&block));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for VoiceMeter {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::Release);
+    }
+}
+
+/// `VoiceLevelEvent`: an ordinary voice near the Mac comes to about 0.08 RMS.
+fn loudness(block: &[f32]) -> Value {
+    let rms = (block.iter().map(|s| s * s).sum::<f32>() / block.len().max(1) as f32).sqrt();
+    json!({ "level": (rms / 0.08).clamp(0.0, 1.0), "rms": rms, "muted": false })
+}
+
 fn run_pty_voice(
     app: AppHandle,
     kind: PtyVoiceKind,
@@ -576,12 +647,13 @@ fn run_pty_voice(
                 cmd.env(k, v);
             }
             cmd.env("DISABLE_AUTOUPDATER", "1");
+            // Full access where the company's policy allows it, otherwise "auto", as for every session.
+            cmd.args(crate::agents::claude_full().split(' '));
             cmd.args([
-                "--dangerously-skip-permissions",
                 "--effort",
                 "low",
                 "--append-system-prompt",
-                "Jesteś w trybie głosowym Desk Live. Odpowiadaj bardzo krótko i naturalnie po polsku (1-2 zdania). Masz narzędzia MCP Desk — np. open_session bez parametrów od razu otwiera nową sesję w Desku.",
+                "Jesteś asystentem głosowym Deska: rozmawiasz o wszystkim, jak w zwykłym czacie. Odpowiadaj bardzo krótko i naturalnie po polsku (1-2 zdania). Gdy użytkownik chce coś zobaczyć albo zrobić, zrób to od razu narzędziami MCP Desk: open_screen przełącza ekrany Deska, focus_session przechodzi do działającej sesji, open_session bez parametrów otwiera nową, desk_state mówi, co się dzieje, a computer_control klika i pisze w aplikacjach na Macu.",
                 "--settings",
                 r#"{"language":"polish","voiceEnabled":true,"voice":{"enabled":true,"mode":"hold","autoSubmit":false},"prefersReducedMotion":true}"#,
             ]);
@@ -994,6 +1066,9 @@ fn run_pty_voice(
         }
     }
 
+    let meter = VoiceMeter::start(&app);
+    let mut muted = false;
+    meter.listen(true);
     let mut claude_muted = false;
     let mut claude_submitting_until: Option<std::time::Instant> = None;
     let mut claude_turn_pending = false;
@@ -1167,6 +1242,8 @@ fn run_pty_voice(
             Ok(msg) => {
                 if let Ok(mut w) = writer.lock() {
                     if msg == "__MUTE__" {
+                        muted = !muted;
+                        meter.listen(!muted);
                         match kind {
                             PtyVoiceKind::Antigravity => {
                                 let _ = w.write_all(b"\x1b[17~"); // F6 mute toggle
@@ -1208,6 +1285,7 @@ fn run_pty_voice(
         }
     }
 
+    drop(meter);
     // Hang up cleanly before killing the background PTY process.
     if let Ok(mut w) = writer.lock() {
         match kind {
@@ -2358,6 +2436,15 @@ mod tests {
         let mut cost = CostCounter::default();
         add_claude_usage(&mut cost, &response);
         assert!(cost.usd > 0.0);
+    }
+
+    #[test]
+    fn the_light_gets_a_loudness_from_silence_to_a_loud_voice() {
+        assert_eq!(loudness(&[0.0; 1024])["level"], 0.0);
+        let speech = loudness(&[0.04; 1024])["level"].as_f64().unwrap();
+        assert!((speech - 0.5).abs() < 0.01, "{speech}");
+        assert_eq!(loudness(&[0.9; 1024])["level"], 1.0);
+        assert_eq!(loudness(&[])["level"], 0.0);
     }
 
     #[test]

@@ -81,6 +81,12 @@ pub const READ_TOOLS: &[&str] = &[
     "read_plan",
     "desk_state",
     "focus_session",
+    "open_screen",
+];
+/// Desk's screens, as src/lib/nav.ts names them.
+const SCREENS: &[&str] = &[
+    "start", "sesje", "rozmowa", "boty", "pliki", "przegladarka", "workflow", "przeglad", "automaty",
+    "glos", "skille", "konta", "zdalnie", "serwery", "docker", "opcje",
 ];
 /// Tools scoped to the calling chat. Delegation requires approval in Ask mode.
 pub const CHAT_TOOLS: &[&str] = &[
@@ -420,6 +426,9 @@ pub trait McpHost: Send + Sync + 'static {
     fn focus_session(&self, slug: &str) -> Result<(), String> {
         let _ = slug;
         Err("focus_session is not available".into())
+    }
+    fn open_screen(&self, _screen: &str) -> Result<(), String> {
+        Err("open_screen is not available".into())
     }
     /// A chat agent's own tool (persistent mode, local worker).
     fn chat_tool(&self, _chat_id: &str, _tool: &str, _args: &Value) -> Result<Value, String> {
@@ -984,6 +993,16 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                 "properties": {
                     "slug": { "type": "string", "minLength": 1, "maxLength": 200 }
                 },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "open_screen",
+            "description": "Switch the Desk window to one of its screens (no approval needed). Names are Polish: start = home, sesje = sessions, rozmowa = chat, boty = bots, pliki = files, przegladarka = browser, przeglad = git review and pull requests, automaty = automations, glos = voice, skille = skills, konta = accounts and limits, zdalnie = phone and remote access, serwery = servers, opcje = settings.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["screen"],
+                "properties": { "screen": { "type": "string", "enum": SCREENS } },
                 "additionalProperties": false
             }
         },
@@ -2444,6 +2463,15 @@ impl McpEngine {
                     .ok_or_else(|| "slug is required".to_string())?;
                 self.host.focus_session(slug)?;
                 Ok(json!({ "focused": true, "slug": slug }))
+            }
+            "open_screen" => {
+                let screen = args
+                    .get("screen")
+                    .and_then(Value::as_str)
+                    .filter(|s| SCREENS.contains(s))
+                    .ok_or_else(|| format!("screen must be one of: {}", SCREENS.join(", ")))?;
+                self.host.open_screen(screen)?;
+                Ok(json!({ "opened": true, "screen": screen }))
             }
             _ => Err(format!("unknown read tool: {tool}")),
         }
@@ -3908,6 +3936,10 @@ mod tests {
             self.focused.lock().unwrap().push(slug.to_string());
             Ok(())
         }
+        fn open_screen(&self, screen: &str) -> Result<(), String> {
+            self.focused.lock().unwrap().push(format!("screen:{screen}"));
+            Ok(())
+        }
         fn on_approvals_changed(&self, pending: Vec<PendingApproval>) {
             *self.approvals.lock().unwrap() = pending;
             if let Some(tx) = self.approval_signal.lock().unwrap().as_ref() {
@@ -5270,6 +5302,12 @@ mod tests {
 
         let focused = rpc_call(port, &token, 5, "focus_session", json!({ "slug": slug }));
         assert_eq!(focused["result"]["isError"], false, "{focused}");
+
+        let opened = rpc_call(port, &token, 6, "open_screen", json!({ "screen": "konta" }));
+        assert_eq!(opened["result"]["isError"], false, "{opened}");
+        assert_eq!(host.focused.lock().unwrap().last().map(String::as_str), Some("screen:konta"));
+        let unknown = rpc_call(port, &token, 7, "open_screen", json!({ "screen": "../etc" }));
+        assert_eq!(unknown["result"]["isError"], true, "{unknown}");
 
         drop(lease);
         engine.shutdown();

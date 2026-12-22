@@ -9,6 +9,9 @@ import { FaceUnlockTrigger, faceUnlockCameraWanted } from "@/gestures/faceUnlock
 import { FaceUnlockWatch } from "@/lib/faceUnlockWatch";
 import { startCallRingtone } from "@/lib/callRingtone";
 import { Dialog } from "@/components/ui/dialog";
+import { LiveStage } from "@/components/LiveStage";
+import { useTr } from "@/dc/useTr";
+import { nextCaption, type LiveCaption, type LiveMode } from "@/lib/liveStage";
 import "@/styles/live-voice.css";
 
 /**
@@ -239,6 +242,7 @@ import { useDesk } from "@/state/deskContext";
 /** Incoming and active agent call overlay (`.call`), backed by `CallEngine` + Reverb-TTS / system voice. */
 export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; onBus: () => void; toast: (text: string) => void }) {
   const t = useT();
+  const tr = useTr();
   const { engine, state } = useCall();
   const { home, projects } = useDesk();
   const [approved, setApproved] = useState(false);
@@ -247,8 +251,10 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const [submitting, setSubmitting] = useState(false);
   const [nativeLive, setNativeLive] = useState<{
     engine: string;
-    mode: "listening" | "speaking" | "thinking" | "muted";
-    text: string;
+    mode: LiveMode;
+    caption: LiveCaption | null;
+    /** It has listened once: from then on "thinking" is about the answer, not about connecting. */
+    ready: boolean;
     startedAt: number;
     muted: boolean;
   } | null>(null);
@@ -273,14 +279,9 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
         if (raw.kind === "start" && isNativeEngine && raw.engine) {
           setNativeLive({
             engine: raw.engine,
-            mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || "thinking",
-            text:
-              raw.text ||
-              (raw.engine === "gemini"
-                ? "Uruchamiam natywny głos Antigravity (Google Live)…"
-                : raw.engine === "claude"
-                  ? "Uruchamiam natywny głos Claude Code (/voice)…"
-                  : "Uruchamiam natywny głos Codex (ChatGPT)…"),
+            mode: (raw.mode as LiveMode) || "thinking",
+            caption: null,
+            ready: false,
             startedAt: Date.now(),
             muted: false,
           });
@@ -288,8 +289,9 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
         } else if (raw.kind === "status" && isNativeEngine) {
           setNativeLive((prev) => ({
             engine: raw.engine || prev?.engine || "gemini",
-            mode: (raw.mode as "listening" | "speaking" | "thinking" | "muted") || prev?.mode || "listening",
-            text: raw.text || prev?.text || "",
+            mode: (raw.mode as LiveMode) || prev?.mode || "listening",
+            caption: nextCaption(prev?.caption ?? null, raw),
+            ready: prev?.ready || raw.mode === "listening",
             startedAt: prev?.startedAt ?? Date.now(),
             muted:
               raw.mode === "muted"
@@ -334,20 +336,15 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
   const call = state.call;
 
   if (nativeLive && !inlineNativeLive && (!call || (state.phase !== "ringing" && state.phase !== "active"))) {
-    const title =
-      nativeLive.engine === "gemini"
-        ? "Antigravity · Gemini Live"
-        : nativeLive.engine === "claude"
-          ? "Claude · /voice"
-          : "Codex · OpenAI Voice";
+    const title = nativeLive.engine === "gemini" ? "Antigravity" : nativeLive.engine === "claude" ? "Claude" : "Codex";
     const modeLabel =
       nativeLive.mode === "muted"
-        ? "Wyciszony"
+        ? t("call.mutedStatus")
         : nativeLive.mode === "speaking"
-          ? "Mówi…"
+          ? title
           : nativeLive.mode === "thinking"
-            ? "Łączę…"
-            : "Słucham";
+            ? tr(nativeLive.ready ? "Myślę…" : "Łączę…")
+            : t("call.listeningStatus");
     const sendNative = async () => {
       const text = draft.trim();
       if (!text || submitting) return;
@@ -374,8 +371,14 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
       toast(t("call.ended"));
     };
     return (
-      <div className="live-voice-floating" data-mode={nativeLive.mode} role="region" aria-label={title}>
-        {typing && (
+      <LiveStage
+        label={title}
+        mode={nativeLive.mode}
+        status={modeLabel}
+        caption={nativeLive.caption}
+        time={formatCallDuration(nativeElapsed)}
+        onEnd={endNative}
+        above={typing && (
           <div className="live-voice-drawer">
             <form
               className="row"
@@ -388,36 +391,27 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               <input
                 autoFocus
                 className="field grow"
-                placeholder="Wpisz wiadomość do sesji głosowej…"
-                aria-label="Wpisz wiadomość do sesji głosowej"
+                placeholder={tr("Wpisz wiadomość do asystenta…")}
+                aria-label={tr("Wpisz wiadomość do asystenta…")}
                 value={draft}
                 disabled={submitting}
                 onChange={(event) => setDraft(event.target.value)}
               />
-              <button type="submit" className="btn-primary btn-sm" disabled={submitting || !draft.trim()}>
+              <button type="submit" className="btn-primary btn-sm" disabled={submitting || !draft.trim()} aria-label={t("agentCalls.sendReply")}>
                 <Send size={14} />
               </button>
             </form>
           </div>
         )}
-        <div className="live-voice-pill">
-          <div className="live-pill-orb" aria-hidden="true" />
-          <div className="live-pill-info" aria-live="polite">
-            <div className="live-pill-top">
-              <strong>{title}</strong>
-              <span className="live-pill-badge">{modeLabel}</span>
-              <span className="live-pill-time mono">{formatCallDuration(nativeElapsed)}</span>
-            </div>
-            <div className="live-pill-caption">{nativeLive.text}</div>
-          </div>
-          <div className="live-pill-actions">
+        actions={
+          <>
             <button
               type="button"
               className="live-pill-btn"
               data-muted={nativeLive.muted}
               aria-pressed={nativeLive.muted}
-              title={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
-              aria-label={nativeLive.muted ? "Włącz mikrofon" : "Wycisz mikrofon"}
+              title={nativeLive.muted ? t("call.unmute") : t("call.mute")}
+              aria-label={nativeLive.muted ? t("call.unmute") : t("call.mute")}
               onClick={toggleNativeMute}
             >
               {nativeLive.muted ? <MicOff size={16} /> : <Mic size={16} />}
@@ -427,24 +421,18 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               className="live-pill-btn"
               data-active={typing}
               aria-pressed={typing}
-              title="Wpisz wiadomość"
-              aria-label="Wpisz wiadomość"
+              title={tr("Wpisz wiadomość")}
+              aria-label={tr("Wpisz wiadomość")}
               onClick={() => setTyping((v) => !v)}
             >
               <MessageSquareText size={15} />
             </button>
-            <button
-              type="button"
-              className="live-pill-btn is-end"
-              onClick={endNative}
-              title={t("call.end")}
-              aria-label={t("call.end")}
-            >
-              <X size={17} />
+            <button type="button" className="live-stage-end" onClick={endNative} title={`${t("call.end")} (Esc)`} aria-label={t("call.end")}>
+              {tr("Zakończ")}
             </button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
     );
   }
 
@@ -511,87 +499,77 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
         : liveMode === "speaking"
           ? t("call.speakingStatus")
           : liveMode === "thinking"
-            ? "Myślę…"
+            ? tr("Myślę…")
             : t("call.listeningStatus");
     const lastLine = state.lines[state.lines.length - 1] ?? null;
-    const orbScale = liveMode === "listening" ? 1 + state.micLevel * 0.22 : 1;
-
     return (
-      <div
-        className="live-voice-floating"
-        data-mode={liveMode}
-        role="region"
-        aria-label={who}
-      >
-        {typing && (
-          <div className="live-voice-drawer">
-            {state.lines.length > 0 && (
-              <div className="live-voice-log" ref={logRef}>
-                {state.lines.map((l, i) => (
-                  <div key={i} className={l.role === "u" ? "ln-u" : "ln-a"}>
-                    {l.text}
+      <LiveStage
+        label={who}
+        mode={liveMode}
+        status={modeLabel}
+        caption={lastLine && { role: lastLine.role === "u" ? "u" : "a", text: lastLine.text }}
+        time={time}
+        onEnd={end}
+        above={
+          <>
+            {typing && (
+              <div className="live-voice-drawer">
+                {state.lines.length > 0 && (
+                  <div className="live-voice-log" ref={logRef}>
+                    {state.lines.map((l, i) => (
+                      <div key={i} className={l.role === "u" ? "ln-u" : "ln-a"}>
+                        {l.text}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
+                <form
+                  className="row"
+                  style={{ width: "100%", gap: 8 }}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void sendReply();
+                  }}
+                >
+                  <input
+                    autoFocus
+                    className="field grow"
+                    placeholder="Napisz wiadomość…"
+                    aria-label={t("call.reply")}
+                    value={draft}
+                    disabled={submitting}
+                    onChange={(event) => setDraft(event.currentTarget.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    disabled={submitting || !draft.trim()}
+                    aria-label={t("agentCalls.sendReply")}
+                  >
+                    <Send size={14} />
+                  </button>
+                </form>
               </div>
             )}
-            <form
-              className="row"
-              style={{ width: "100%", gap: 8 }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void sendReply();
-              }}
-            >
-              <input
-                autoFocus
-                className="field grow"
-                placeholder="Napisz wiadomość…"
-                aria-label={t("call.reply")}
-                value={draft}
-                disabled={submitting}
-                onChange={(event) => setDraft(event.currentTarget.value)}
-              />
-              <button
-                type="submit"
-                className="btn-primary btn-sm"
-                disabled={submitting || !draft.trim()}
-                aria-label={t("agentCalls.sendReply")}
-              >
-                <Send size={14} />
-              </button>
-            </form>
-          </div>
-        )}
 
-        {state.error && (
-          <div className="live-voice-error" role="alert">
-            <span>{state.error}</span>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 20, height: 20, color: "#fecaca" }}
-              aria-label="Zamknij błąd"
-              onClick={() => engine.clearError()}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        )}
-
-        <div className="live-voice-pill">
-          <div className="live-pill-orb" style={{ transform: `scale(${orbScale.toFixed(3)})` }} aria-hidden="true" />
-          <div className="live-pill-info" aria-live="polite">
-            <div className="live-pill-top">
-              <strong>{sub}</strong>
-              <span className="live-pill-badge">{modeLabel}</span>
-              <span className="live-pill-time mono">{time}</span>
-            </div>
-            <div className={`live-pill-caption${lastLine?.role === "u" ? " is-user" : ""}`}>
-              {lastLine ? lastLine.text : "Mów po polsku — słucham…"}
-            </div>
-          </div>
-
-          <div className="live-pill-actions">
+            {state.error && (
+              <div className="live-voice-error" role="alert">
+                <span>{state.error}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 20, height: 20, color: "#fecaca" }}
+                  aria-label="Zamknij błąd"
+                  onClick={() => engine.clearError()}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+          </>
+        }
+        actions={
+          <>
             <button
               type="button"
               className="live-pill-btn"
@@ -634,18 +612,12 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
               </button>
             )}
 
-            <button
-              type="button"
-              className="live-pill-btn is-end"
-              onClick={end}
-              title={t("call.end")}
-              aria-label={t("call.end")}
-            >
-              <X size={17} />
+            <button type="button" className="live-stage-end" onClick={end} title={`${t("call.end")} (Esc)`} aria-label={t("call.end")}>
+              {tr("Zakończ")}
             </button>
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
     );
   }
 

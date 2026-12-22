@@ -1,35 +1,78 @@
 // @vitest-environment happy-dom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { setMicTriggerMode } from "@/lib/voiceDefaults";
-import { WakeControls, WakeProvider } from "./wake";
+import { WAKE_SETTINGS_KEY } from "@/lib/wakeController";
+import { setDefaultVoiceAgent, setMicTriggerMode } from "@/lib/voiceDefaults";
+import { WakeChip, WakeControls, WakeProvider } from "./wake";
 
+type Live = { kind: string; engine?: string };
 const runtime = vi.hoisted(() => ({
-  native: true, lang: "pl" as "pl" | "en", invoke: vi.fn(), navigate: vi.fn(), toast: vi.fn(),
+  native: true, lang: "pl" as "pl" | "en", locked: false, invoke: vi.fn(async () => {}), navigate: vi.fn(async () => {}), toast: vi.fn(),
   listen: vi.fn(async (_event: string, _handler: (event: { payload: unknown }) => void) => () => {}),
-  freefallOpen: vi.fn(async (_voice?: boolean) => {}),
+  live: null as ((ev: { kind: string; engine?: string }) => void) | null,
+  screen: null as ((screen: string) => void) | null,
+  startLocal: vi.fn(async () => {}), sayLocal: vi.fn(async () => {}),
+  api: {
+    freefallOpen: vi.fn(async (_voice?: boolean) => {}),
+    showDesk: vi.fn(async () => {}),
+    chatDir: vi.fn(async () => "/rozmowy"),
+    voiceLiveStart: vi.fn(async (_agent: string, _cwd?: string) => ({ active: "claude" })),
+    voiceLiveText: vi.fn(async (_text: string) => ""),
+  },
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: runtime.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: runtime.listen }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => runtime.navigate }));
-vi.mock("@/lib/api", () => ({ api: { freefallOpen: runtime.freefallOpen }, isTauriRuntime: () => runtime.native }));
+vi.mock("@/lib/api", () => ({
+  api: {
+    ...runtime.api,
+    onVoiceLive: async (cb: typeof runtime.live) => { runtime.live = cb; return () => {}; },
+    onOpenScreen: async (cb: typeof runtime.screen) => { runtime.screen = cb; return () => {}; },
+  },
+  isTauriRuntime: () => runtime.native,
+}));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => runtime.toast }));
-vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ locked: false, sessions: [] }) }));
-vi.mock("@/state/call", () => ({ useCall: () => ({ state: { phase: "idle" } }) }));
+vi.mock("@/state/deskContext", () => ({
+  useDesk: () => ({ locked: runtime.locked, sessions: [{ slug: "a", path: "/projekt" }], activeSlug: "a", setPaletteOpen: () => {} }),
+}));
+vi.mock("@/state/call", () => ({
+  useCall: () => ({ state: { phase: "idle" }, engine: { startLive: runtime.startLocal, sendUserMessage: runtime.sayLocal } }),
+}));
 vi.mock("@/state/live", () => ({ useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
 vi.mock("@/state/prefs", () => ({ usePrefs: () => ({ lang: runtime.lang }) }));
 
-beforeEach(() => { runtime.native = true; runtime.lang = "pl"; vi.clearAllMocks(); });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root;
+let box: HTMLElement;
+const render = async () => {
+  box = document.createElement("div");
+  root = createRoot(box);
+  await act(async () => root.render(<><WakeProvider><p /></WakeProvider><footer><WakeChip /></footer></>));
+};
+const emit = (event: string, payload: unknown = {}) =>
+  act(async () => runtime.listen.mock.calls.filter(([name]) => name === event).at(-1)![1]({ payload }));
+const live = (ev: Live) => act(async () => runtime.live!(ev));
+const starts = () => (runtime.invoke.mock.calls as unknown[][]).filter(([name]) => name === "voice_start").length;
+
+beforeEach(() => {
+  runtime.native = true;
+  runtime.lang = "pl";
+  runtime.locked = false;
+  localStorage.clear();
+  vi.clearAllMocks();
+});
+afterEach(async () => { if (root) await act(async () => root.unmount()); });
+
 describe("wake controls", () => {
   it("opening any route alone neither starts capture nor claims that it listens", () => {
     for (const screen of ["Start", "Konta", "Głos"]) {
-      const html = renderToStaticMarkup(<WakeProvider><h1>{screen}</h1><WakeControls /></WakeProvider>);
+      const html = renderToStaticMarkup(<><WakeProvider><h1>{screen}</h1><WakeControls /></WakeProvider><WakeChip /></>);
       expect(html).toContain(`<h1>${screen}</h1>`);
       expect(html).toContain("Nasłuch wyłączony");
       expect(html).not.toContain('checked=""');
-      expect(html).not.toContain('class="desk-wake-indicator"');
+      expect(html).not.toContain("sbar-btn");
     }
     expect(runtime.invoke).not.toHaveBeenCalled();
   });
@@ -42,26 +85,110 @@ describe("wake controls", () => {
     expect(runtime.invoke).not.toHaveBeenCalled();
   });
 
-  it("has an English explanation instead of implying a remote assistant hears ambient audio", () => {
+  it("says that waiting for the phrase is local and that the conversation is not", () => {
     runtime.lang = "en";
     const html = renderToStaticMarkup(<WakeProvider><WakeControls /></WakeProvider>);
     expect(html).toContain("Listening off");
-    expect(html).toContain("Audio and ordinary conversations never go to the network.");
+    expect(html).toContain("Until you say the phrase, nothing leaves this Mac.");
     expect(html).toContain("Polish command");
   });
+});
 
-  it("without a continuous conversation, the wake word opens the bar over the system, which listens at once", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    setMicTriggerMode("ptt");
-    const root = createRoot(document.createElement("div"));
-    await act(async () => root.render(<WakeProvider><p /></WakeProvider>));
-    const heard = () => act(async () => runtime.listen.mock.calls.find(([event]) => event === "voice://wake")![1]({ payload: {} }));
-    await heard();
-    expect(runtime.freefallOpen).toHaveBeenLastCalledWith(true);
+describe("Hej Desk", () => {
+  it("shows that it listens only in the bar at the bottom, never as a bubble over the screen", async () => {
+    localStorage.setItem(WAKE_SETTINGS_KEY, JSON.stringify({ enabled: true, phrase: "hej desk" }));
+    await render();
+    await emit("voice://state", { listening: true, held: false, owner: "wake", captureId: 1 });
+    expect(box.querySelector(".desk-wake-indicator")).toBeNull();
+    const chip = box.querySelector<HTMLButtonElement>("footer .sbar-btn")!;
+    expect(chip.dataset.phase).toBe("listening");
+    expect(chip.title).toContain("Nasłuch lokalny");
+    await act(async () => chip.click());
+    expect(runtime.navigate).toHaveBeenCalledWith({ to: "/glos" });
+  });
+
+  it("starts the general conversation of the chosen assistant, in front and in no project", async () => {
+    setDefaultVoiceAgent("claude");
+    await render();
+    await emit("voice://wake");
+    expect(runtime.api.showDesk).toHaveBeenCalled();
+    expect(runtime.api.voiceLiveStart).toHaveBeenCalledWith("claude", "/rozmowy");
+    expect(runtime.api.voiceLiveText).not.toHaveBeenCalled();
     expect(runtime.toast).not.toHaveBeenCalled();
-    runtime.freefallOpen.mockRejectedValueOnce("Pasek nie odpowiada");
-    await heard();
+  });
+
+  it("hands over a question said together with the phrase", async () => {
+    localStorage.setItem(WAKE_SETTINGS_KEY, JSON.stringify({ enabled: true, phrase: "hej desk" }));
+    setDefaultVoiceAgent("claude");
+    await render();
+    await emit("voice://state", { listening: true, held: false, owner: "wake", captureId: 1 });
+    await emit("voice://agent", { text: "co robią moje sesje", owner: "wake", captureId: 1 });
+    expect(runtime.api.voiceLiveStart).toHaveBeenCalledTimes(1);
+    expect(runtime.api.voiceLiveText).toHaveBeenCalledWith("co robią moje sesje");
+  });
+
+  it("starts one conversation, also when the phrase is heard twice", async () => {
+    await render();
+    let started!: (v: { active: string }) => void;
+    runtime.api.voiceLiveStart.mockImplementationOnce(() => new Promise((resolve) => { started = resolve; }));
+    await emit("voice://wake");
+    await emit("voice://wake");
+    await act(async () => started({ active: "gemini" }));
+    await live({ kind: "start", engine: "gemini" });
+    await emit("voice://wake");
+    expect(runtime.api.voiceLiveStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens for the phrase again after the conversation has ended", async () => {
+    localStorage.setItem(WAKE_SETTINGS_KEY, JSON.stringify({ enabled: true, phrase: "hej desk" }));
+    await render();
+    await emit("voice://state", { listening: true, held: false, owner: "wake", captureId: 1 });
+    expect(starts()).toBe(1);
+    await emit("voice://state", { listening: false, held: false, owner: "wake", captureId: 1 });
+    await live({ kind: "start", engine: "claude" });
+    expect(starts()).toBe(1);
+    await live({ kind: "stop" });
+    expect(starts()).toBe(2);
+  });
+
+  it("listens again also when the conversation could not start", async () => {
+    localStorage.setItem(WAKE_SETTINGS_KEY, JSON.stringify({ enabled: true, phrase: "hej desk" }));
+    runtime.api.voiceLiveStart.mockRejectedValueOnce("Brak Claude Code");
+    await render();
+    await emit("voice://state", { listening: true, held: false, owner: "wake", captureId: 1 });
+    await emit("voice://wake");
+    expect(runtime.toast).toHaveBeenCalledWith("Brak Claude Code");
+    expect(starts()).toBe(2);
+  });
+
+  it("with the local assistant it starts the local conversation", async () => {
+    setDefaultVoiceAgent("local");
+    await render();
+    await emit("voice://wake");
+    expect(runtime.startLocal).toHaveBeenCalledTimes(1);
+    expect(runtime.api.voiceLiveStart).not.toHaveBeenCalled();
+  });
+
+  it("without a continuous conversation it opens the bar over the system, which listens at once", async () => {
+    setMicTriggerMode("ptt");
+    await render();
+    await emit("voice://wake");
+    expect(runtime.api.freefallOpen).toHaveBeenLastCalledWith(true);
+    expect(runtime.toast).not.toHaveBeenCalled();
+    runtime.api.freefallOpen.mockRejectedValueOnce("Pasek nie odpowiada");
+    await emit("voice://wake");
     expect(runtime.toast).toHaveBeenCalledWith("Pasek nie odpowiada");
-    await act(async () => root.unmount());
+  });
+
+  it("the assistant switches the screens of Desk, but not behind the lock", async () => {
+    await render();
+    await act(async () => runtime.screen!("konta"));
+    expect(runtime.navigate).toHaveBeenLastCalledWith({ to: "/accounts" });
+    await act(async () => runtime.screen!("nieznany"));
+    expect(runtime.navigate).toHaveBeenCalledTimes(1);
+    runtime.locked = true;
+    await act(async () => root.render(<WakeProvider><p /></WakeProvider>));
+    await act(async () => runtime.screen!("start"));
+    expect(runtime.navigate).toHaveBeenCalledTimes(1);
   });
 });

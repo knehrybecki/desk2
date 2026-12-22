@@ -41,6 +41,7 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
 type Tab = "general" | "dropdown" | "shortcuts" | "agents" | "chat" | "browser" | "orchestration" | "projects" | "coffee" | "updates" | "privacy";
@@ -106,7 +107,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   dropdown: "dropdown wysuwane okno animacja wysokość",
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
-  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek",
+  chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala",
   browser: "przeglądarka komputer sterowanie fn profil cookies chrome",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart",
@@ -335,6 +336,14 @@ function VoiceAndDictationSettings() {
             onChange={(v) => setTtsMode(v as TtsOutputMode)}
             options={TTS_MODE_OPTIONS.map(marked)}
           />
+        </div>
+
+        <div className="stack" style={{ gap: 8 }}>
+          <div>
+            <span>{tr("5. Wygląd rozmowy na żywo")}</span>
+            <span className="opt-hint">{tr("Pokazuje się po „Hej Desk” i w każdej rozmowie głosowej. Najedź na obrazek, żeby zobaczyć ruch.")}</span>
+          </div>
+          <LiveLookPicker />
         </div>
       </div>
 

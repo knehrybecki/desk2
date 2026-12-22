@@ -1255,4 +1255,18 @@ export const screensEn: Record<string, string> = {
   "Zapisano w pamięci bota.": "Saved in the bot's memory.",
   "Zespół botów w jednym miejscu": "The bot team in one place",
   "Zmień model, konto i zapas bota": "Change the bot's model, account and fallback",
+  // Live conversation
+  "Wygląd rozmowy na żywo": "Look of a live conversation",
+  "5. Wygląd rozmowy na żywo": "5. Look of a live conversation",
+  "Pokazuje się po „Hej Desk” i w każdej rozmowie głosowej. Najedź na obrazek, żeby zobaczyć ruch.": "Shown after “Hej Desk” and in every voice conversation. Point at a picture to see it move.",
+  "Zorza": "Aurora",
+  "Kula": "Orb",
+  "Fala": "Wave",
+  "Światło biegnie wokół okna. Najmniej zasłania": "Light runs around the window. Covers the least",
+  "Żywa kropla światła na dole okna": "A living drop of light at the bottom of the window",
+  "Pasma światła nad dolną belką. Najspokojniejsza": "Bands of light over the bottom bar. The calmest one",
+  "Wpisz wiadomość do asystenta…": "Write to the assistant…",
+  "Wpisz wiadomość": "Write a message",
+  "Myślę…": "Thinking…",
+  "Łączę…": "Connecting…",
 };

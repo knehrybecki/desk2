@@ -699,7 +699,8 @@ function ShellInner() {
           }}
         />
       )}
-      {callOpen && !locked && (
+      {/* Always there: a native live conversation is no call, and only this shows it. */}
+      {!locked && (
         <CallOverlay
           onReply={() => go("rozmowa")}
           onBus={() => go("workflow")}

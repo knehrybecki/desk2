@@ -1,6 +1,6 @@
 // Global 4-slot voice & screen-click configuration (3 one-click presets + custom slots),
 // synced across Start, Settings, Voice, Rozmowa, Bots, the bar over the system, and "Hej Desk".
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { CHAT_MODELS } from "./chatCatalog";
 
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
@@ -258,6 +258,38 @@ export function getTtsOutputMode(): TtsOutputMode {
 
 export function setTtsOutputMode(mode: TtsOutputMode): void {
   writeStorage(TTS_MODE_STORAGE_KEY, mode);
+}
+
+/** How a live conversation looks over the window (livePaint.ts). */
+export type LiveLook = "zorza" | "kula" | "fala";
+export const LIVE_LOOK_STORAGE_KEY = "desk2.voice.liveLook";
+
+export const LIVE_LOOK_OPTIONS: readonly { id: LiveLook; label: string; hint: string }[] = [
+  { id: "zorza", label: "Zorza", hint: "Światło biegnie wokół okna. Najmniej zasłania" },
+  { id: "kula", label: "Kula", hint: "Żywa kropla światła na dole okna" },
+  { id: "fala", label: "Fala", hint: "Pasma światła nad dolną belką. Najspokojniejsza" },
+];
+
+export function getLiveLook(): LiveLook {
+  const raw = readStorage(LIVE_LOOK_STORAGE_KEY);
+  return raw === "kula" || raw === "fala" ? raw : "zorza";
+}
+
+export function setLiveLook(look: LiveLook): void {
+  writeStorage(LIVE_LOOK_STORAGE_KEY, look);
+}
+
+const watchDefaults = (fn: () => void) => {
+  window.addEventListener(VOICE_DEFAULTS_EVENT, fn);
+  window.addEventListener("storage", fn);
+  return () => {
+    window.removeEventListener(VOICE_DEFAULTS_EVENT, fn);
+    window.removeEventListener("storage", fn);
+  };
+};
+
+export function useLiveLook(): LiveLook {
+  return useSyncExternalStore(watchDefaults, getLiveLook, getLiveLook);
 }
 
 export function getGlobalDictationEnabled(): boolean {
