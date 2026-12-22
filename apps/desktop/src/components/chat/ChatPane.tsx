@@ -220,7 +220,7 @@ export function ChatPane({
           if (done && meta?.tile && !meta.mirror && !meta.tileAgent) rememberChoice(meta, patch);
           return done;
         },
-        changeWaits: () => store.waits(id),
+        changeApplies: (before) => store.applies(id, before),
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {
           const p = roots.find((r) => r.path === path);

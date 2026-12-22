@@ -1,5 +1,6 @@
 import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
+import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
 import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
 
@@ -22,6 +23,8 @@ export interface SesSession {
   manager?: boolean;
   /** The session that handed this one its task. */
   parent?: string;
+  /** Why Desk took this model for that task. */
+  why?: string;
   /** Agents working inside this session's chat, which have no tile of their own. */
   helpers?: SesHelper[];
 }
@@ -57,6 +60,10 @@ export interface SessionThreadOverride {
   brandAvatar: string;
   /** Live model label shown under the session item. */
   modelLabel: string;
+  /** Effort of the chat; shown at a session that another one gave work to. */
+  effort?: string | null;
+  /** Why Desk took this model for work from another session. */
+  why?: string;
   /** Optional first-prompt title when user has not set a custom layout title. */
   title?: string;
   /** Active account id (for Claude profile display). */
@@ -246,7 +253,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
-      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: name, shortModel: name,
+      id: s.slug, slug: s.slug, projId: rootPathOf(s.path, i.projects), wtId: s.path, agent: effectiveAgent, name, model: s.parent && override?.effort ? `${name} · ${tr(effortLabel(override.effort))}` : name, shortModel: name,
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
@@ -260,6 +267,7 @@ export function buildSesModel(input: SesInput): SesModel {
       workflow: i.flows?.has(s.slug) ?? false,
       manager: override?.manager,
       parent: s.parent,
+      why: override?.why,
       helpers: asleep ? undefined : override?.helpers,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };

@@ -177,6 +177,26 @@ describe("MessageQueue", () => {
     expect(q.list(id).map((m) => m.text)).toEqual(["queued"]);
   });
 
+  it("keeps a task from another session out of the running work and out of the talk beside it", async () => {
+    const { s, q, b, id, calls, emit, end, sideId, reads } = mk();
+    reads();
+    await s.send(id, "first");
+    emit(id, { type: "text_delta", text: "Working." });
+    q.add(id, "what is left?", []);
+    q.setMode(id, q.list(id)[0].id, "now");
+    await tick();
+    q.add(id, "next task", [], "after");
+    await tick();
+    expect(q.list(id).map((m) => [m.text, m.mode])).toEqual([["what is left?", "now"], ["next task", "after"]]);
+    expect(vi.mocked(b.steer!).mock.calls.map((c) => c[2])).not.toContain("next task");
+    emit(sideId(), { type: "text_delta", text: "Tests." });
+    emit(sideId(), { type: "turn_end", sessionId: "x", interrupted: false });
+    await end();
+    await end();
+    expect(calls.at(-1)).toBe("send c1 next task");
+    expect(q.list(id)).toEqual([]);
+  });
+
   it("keeps a message for later until the owner sends it, also after a restart", async () => {
     const first = mk();
     await first.s.send(first.id, "first");

@@ -1,7 +1,9 @@
 //! Carries out what a paired phone asked for (`phone.rs`), through the same code as the window.
 //! `remote.rs` has already checked the right, Desk's lock and that the phone is still paired.
 
+use crate::delegation::{Rate, Talk};
 use crate::phone::{self, Action, Block, PowerAct};
+use crate::router::Size;
 use crate::{App, AppCoffee, accounts, agents, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, phone_window, remote, screen};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -35,7 +37,7 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
     match action {
         Action::Computer => Ok(computer(app)),
         Action::Overview => Ok(overview(app)),
-        Action::Chat { slug, after } => chat(app, &slug, after.as_deref()),
+        Action::Chat { slug, after } => chat(app, &slug, after.as_deref(), false),
         Action::Say { .. } | Action::Interrupt { .. } => {
             // A tile that shows the chat has a conversation of its own, apart from its terminal: the phone writes
             // where the owner looks. No answer is an error, never a second delivery to the terminal.
@@ -331,22 +333,94 @@ fn asked_window(app: &AppHandle) -> Value {
     answer.unwrap_or_default()
 }
 
-/// Whether a new session of this agent shows a chat. A window that does not answer cannot give it a message either.
-pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str) -> bool {
-    phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent }), READ).is_ok_and(|v| v == json!(true))
+/// Whether a new session of this agent shows a chat. `delegated`: another session opens it, in the background.
+pub(crate) fn starts_in_chat(app: &AppHandle, agent: &str, delegated: bool) -> Result<bool, phone_window::Miss> {
+    let time = if delegated { WRITE } else { READ };
+    phone_window::ask(app, &json!({ "kind": "startsInChat", "agent": agent, "delegated": delegated }), time).map(|v| v == json!(true))
 }
 
-/// The first message of a session just opened, in its chat.
-pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>) -> Result<(), phone_window::Miss> {
-    phone_window::ask(app, &json!({ "kind": "begin", "slug": slug, "text": text, "model": model }), WRITE).map(drop)
+/// The first message of a session just opened, in its chat. `effort`: asked for, a model without it is an error.
+/// `usual_effort`: used as far as the model has it. `reason`: why Desk chose the model, when it did.
+pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>, effort: Option<&str>, usual_effort: Option<&str>, reason: Option<&str>) -> Result<(), phone_window::Miss> {
+    let ask = json!({ "kind": "begin", "slug": slug, "text": text, "model": model, "effort": effort, "usualEffort": usual_effort, "reason": reason });
+    phone_window::ask(app, &ask, WRITE).map(drop)
+}
+
+/// Agent and account that the chat of a tile works with. `None`: the tile shows its terminal, or nobody answered.
+pub(crate) fn chat_agent(app: &AppHandle, slug: &str) -> Option<(String, Option<String>)> {
+    let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
+    Some((answer["agent"].as_str()?.into(), answer["account"].as_str().map(Into::into)))
+}
+
+/// What the window knows of a model for new work. An empty `model` lets it take the one that suits the size.
+pub(crate) fn rate(app: &AppHandle, agent: &str, model: &str, effort: &str, size: Size) -> Option<Rate> {
+    let ask = json!({ "kind": "rate", "agent": agent, "model": model, "effort": effort, "size": size });
+    serde_json::from_value(phone_window::ask(app, &ask, WRITE).ok()?).ok()
+}
+
+/// The chat of a session before a further task. `model`: what the rules of Auto would take for it.
+pub(crate) fn fit(app: &AppHandle, slug: &str, size: Size, model: &str) -> Option<Talk> {
+    serde_json::from_value(phone_window::ask(app, &json!({ "kind": "fit", "slug": slug, "size": size, "model": model }), WRITE).ok()?).ok()
+}
+
+/// A further message for a session that is open already: where its tile works. Returns its place among what waits for
+/// the agent, 0 when the agent has it.
+pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, String> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "assign", "slug": slug, "text": text }), WRITE) {
+        Ok(Value::Null) => {
+            // An agent that works in a terminal keeps what is typed until it is free.
+            let works = crate::build_remote_sessions(app).iter().any(|s| s.slug == slug && s.state.as_deref() == Some("working"));
+            match crate::flow::host::send(app, None, slug, text) {
+                Ok(()) => Ok(usize::from(works)),
+                Err(e) if e == crate::flow::run::BUSY => Err(format!("nothing was sent: session {slug} works in its terminal, which now shows a question or a text that somebody is writing. Try again later")),
+                Err(e) => Err(format!("nothing was sent to session {slug}: {e}")),
+            }
+        }
+        Ok(answer) => Ok(answer["waiting"].as_u64().unwrap_or_default() as usize),
+        // The chat may have it: a second delivery would do the work twice.
+        Err(Miss::Silent) => Err(format!("Desk's window did not confirm that session {slug} got the task; check it with read_conversation before you send it again")),
+        Err(Miss::Failed(why)) => Err(format!("the task did not reach session {slug}: {why}")),
+    }
 }
 
 /// The hooks know only what happens in the terminal; a tile that shows a chat works there.
 pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Vec<crate::remote::RemoteSession> {
-    chat_states(sessions, &asked_window(app))
+    chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
 }
 
-fn chat_states(mut sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Vec<crate::remote::RemoteSession> {
+/// The sessions for an agent: with the model and effort of their chats, and with what went wrong in them.
+pub(crate) fn sessions_for_agents(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Value {
+    with_chats(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
+}
+
+fn with_chats(sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Value {
+    let rows = chat_states(sessions, window).into_iter().map(|session| {
+        let mut row = json!(session);
+        if let Some(chat) = window.as_array().into_iter().flatten().find(|r| r["slug"] == session.slug.as_str()) {
+            // The person may have changed the agent of the chat, and the model belongs to that one.
+            for key in ["agent", "model", "effort", "error", "why"] {
+                if chat[key].as_str().is_some_and(|text| !text.is_empty()) { row[key] = chat[key].clone(); }
+            }
+            if row["state"] == "idle" && row["error"].is_string() { row["state"] = "error".into(); }
+        }
+        row
+    });
+    rows.collect()
+}
+
+/// Another model or effort for the chat of a session. Returns `{ model, effort, applies }`.
+pub(crate) fn tune(app: &AppHandle, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
+    phone_window::ask(app, &json!({ "kind": "tune", "slug": slug, "model": model, "effort": effort }), WRITE).map_err(Into::into)
+}
+
+fn chat_states(mut sessions:Vec<crate::remote::RemoteSession>, window: &Value) -> Vec<crate::remote::RemoteSession> {
+    if window.is_null() {
+        // A terminal at rest says nothing about the chat in its tile, which may be at work: better no state than a wrong one.
+        for session in &mut sessions {
+            session.state.take_if(|state| state == "idle");
+        }
+    }
     for row in window.as_array().into_iter().flatten() {
         if let (Some(state), Some(session)) = (row["state"].as_str(), sessions.iter_mut().find(|s| row["slug"] == s.slug.as_str())) {
             session.state = Some(state.into());
@@ -371,9 +445,19 @@ fn as_in_window(mut rows: Vec<Value>, window: Value) -> Vec<Value> {
     out
 }
 
-fn chat(app: &AppHandle, slug: &str, after: Option<&str>) -> Result<Value, String> {
-    let shown = phone_window::ask(app, &json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) }), READ);
-    if let Ok(chat @ Value::Object(_)) = shown {
+/// A conversation as the window has it; `None`: it goes on in the terminal. A window that does not answer leaves that
+/// open. The phone then gets what the terminal has, `sure` asks for an error instead of an answer that may be wrong.
+fn in_window(answer: Result<Value, phone_window::Miss>, sure: bool) -> Result<Option<Value>, String> {
+    match answer {
+        Ok(chat @ Value::Object(_)) => Ok(Some(chat)),
+        Err(miss) if sure => Err(miss.into()),
+        _ => Ok(None),
+    }
+}
+
+fn chat(app: &AppHandle, slug: &str, after: Option<&str>, sure: bool) -> Result<Value, String> {
+    let ask = json!(Action::Chat { slug: slug.into(), after: after.map(Into::into) });
+    if let Some(chat) = in_window(phone_window::ask(app, &ask, if sure { WRITE } else { READ }), sure)? {
         return Ok(chat);
     }
     let state = app.state::<App>();
@@ -443,7 +527,7 @@ pub(crate) fn conversation(app: &AppHandle, id: &str) -> Result<Value, String> {
             _ => Err("There is no such conversation".into()),
         };
     }
-    chat(app, id, None)
+    chat(app, id, None, true)
 }
 
 fn choices(app: &AppHandle) -> Value {
@@ -487,8 +571,8 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
         None => project,
     };
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-    // An agent whose tile opens as a chat gets the task in that chat.
-    let (for_chat, task) = if starts_in_chat(app, &agent) { (task, None) } else { (None, task) };
+    // An agent whose tile opens as a chat gets the task in that chat. A window that does not answer cannot give it one.
+    let (for_chat, task) = if starts_in_chat(app, &agent, false).unwrap_or_default() { (task, None) } else { (None, task) };
     // These two take the first message as an argument, so it cannot get lost while they start.
     let (extra, later) = match (agent.as_str(), task) {
         ("claude" | "codex", Some(t)) if !t.starts_with('-') => (vec![t], None),
@@ -512,7 +596,7 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     }
     let _ = chat_mcp::focus_session(app, &slug, &path, "", "");
     if let Some(text) = for_chat {
-        begin(app, &slug, &text, None).map_err(|miss| {
+        begin(app, &slug, &text, None, None, None, None).map_err(|miss| {
             let why = String::from(miss);
             tr!("Sesja jest otwarta, ale zadanie do niej nie doszło: {why}", "The session is open, but the task did not reach it: {why}")
         })?;
@@ -557,7 +641,37 @@ mod tests {
         let window = json!([{ "slug": "chat", "state": "working" }, { "slug": "term" }, { "slug": "gone", "state": "working" }]);
         let states = |window: &Value| chat_states(vec![session("term"), session("chat")], window).into_iter().map(|s| s.state.unwrap()).collect::<Vec<_>>();
         assert_eq!(states(&window), ["idle", "working"]);
-        assert_eq!(states(&Value::Null), ["idle", "idle"]);
+        assert_eq!(states(&json!([])), ["idle", "idle"]);
+    }
+
+    #[test]
+    fn an_agent_sees_the_model_the_effort_and_the_failure_of_a_session() {
+        let session = |slug: &str| crate::remote::RemoteSession {
+            slug: slug.into(), path: "/a".into(), agent: "claude".into(), instance: 1, state: Some("idle".into()), branch: None, last_active_ts: None,
+        };
+        let window = json!([
+            { "slug": "limit", "state": "idle", "agent": "codex", "model": "gpt-x", "effort": "low", "error": "usage limit" },
+            { "slug": "again", "state": "working", "agent": "claude", "model": "opus", "effort": null, "error": "usage limit" },
+        ]);
+        let list = with_chats(vec![session("limit"), session("again"), session("term")], &window);
+        let seen = |i: usize| ["agent", "model", "effort", "state", "error"].map(|key| list[i][key].as_str().unwrap_or("-").to_string());
+        assert_eq!(seen(0), ["codex", "gpt-x", "low", "error", "usage limit"]);
+        assert_eq!(seen(1), ["claude", "opus", "-", "working", "usage limit"]);
+        assert_eq!(seen(2), ["claude", "-", "-", "idle", "-"]);
+    }
+
+    #[test]
+    fn a_silent_window_does_not_make_a_working_chat_look_idle() {
+        let session = |slug: &str, state: &str| crate::remote::RemoteSession {
+            slug: slug.into(), path: "/a".into(), agent: "claude".into(), instance: 1, state: Some(state.into()), branch: None, last_active_ts: None,
+        };
+        let states = chat_states(vec![session("a", "idle"), session("b", "working"), session("c", "waiting")], &Value::Null).into_iter().map(|s| s.state);
+        assert_eq!(states.collect::<Vec<_>>(), [None, Some("working".to_string()), Some("waiting".to_string())]);
+        // The same for reading: what the terminal has is an answer only when the window says that the tile shows it.
+        assert_eq!(in_window(Ok(json!({ "turns": [] })), true), Ok(Some(json!({ "turns": [] }))));
+        assert_eq!(in_window(Ok(Value::Null), true), Ok(None));
+        assert!(in_window(Err(phone_window::Miss::Silent), true).is_err());
+        assert_eq!(in_window(Err(phone_window::Miss::Silent), false), Ok(None));
     }
 
     #[test]

@@ -12,12 +12,15 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", () => ({ api, isTauriRuntime: () => false }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
+const fetchCatalog = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/modelCatalogCache", async (real) => ({ ...await real<object>(), fetchChatCatalogCached: fetchCatalog }));
 
 import { ChatStore } from "@/lib/chatStore";
 import { sessionTileViews } from "@/lib/chatUi";
 import { KeptChats } from "@/lib/keptChats";
 import { MessageQueue } from "@/lib/messageQueue";
 import { TeamChannel } from "@/lib/teamChannel";
+import { setAcpAgents } from "@/lib/tileChat";
 import { buildSesModel } from "@/routes/sessionsModel";
 import { PhoneBridge, type PhoneDesk } from "./bridge";
 
@@ -60,6 +63,7 @@ function setup() {
 beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue(null);
   localStorage.clear();
+  fetchCatalog.mockReset().mockResolvedValue({ models: [], errors: [] });
   sessionTileViews.retain([]);
   api.automationsList.mockResolvedValue([bot()]);
   api.automationsUpdate.mockImplementation(async (id: string, spec: Bot) => ({ ...spec, id }));
@@ -105,12 +109,13 @@ describe("sessions", () => {
     Object.assign(backend, { adjust });
     await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
-    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "low" })).toEqual({ waits: false });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "low" })).toEqual({ waits: false, applies: "stepAndMessage" });
     expect(adjust).toHaveBeenCalledWith("seschat:a", { model: "sonnet", effort: "low" });
     expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
     expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ agent: "claude", model: "sonnet", effort: "low" });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "sonnet", effort: "medium" })).toEqual({ waits: false, applies: "message" });
     adjust.mockResolvedValue(false);
-    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "opus", effort: "high" })).toEqual({ waits: true });
+    expect(await bridge.answer({ kind: "setModel", slug: "a", agent: "claude", model: "opus", effort: "high" })).toEqual({ waits: true, applies: "turn" });
     store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
     store.flush();
     expect(backend.close).toHaveBeenCalledWith("seschat:a");
@@ -170,6 +175,177 @@ describe("sessions", () => {
     await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
     expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "claude", "/a", "sonnet"]);
     expect(sessionTileViews.peek("kid", "claude")).toBe("chat");
+  });
+
+  it("starts Antigravity on the chosen model, which the models know under another name", async () => {
+    const { bridge, backend, now } = setup();
+    now.agents = [...now.agents, { id: "antigravity", name: "Antigravity", command: "agy", installed: true, acp: true } as AgentInfo];
+    setAcpAgents(now.agents);
+    now.sessions = [...now.sessions, session("kid", "/a", "antigravity")];
+    await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "gemini-4-pro" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith("seschat:kid", expect.stringContaining("Zadanie"), []));
+    expect((backend.start.mock.calls[0] as unknown[]).slice(0, 4)).toEqual(["seschat:kid", "gemini", "/a", "gemini-4-pro"]);
+    setAcpAgents([]);
+  });
+
+  it("gives a further task to a free session at once, and one that works gets it after its work", async () => {
+    const { bridge, backend, store, chat } = setup();
+    const assign = (text: string) => bridge.answer({ kind: "assign", slug: "a", text });
+    const sent = () => backend.send.mock.calls.map((c) => (c as unknown[])[1] as string);
+    const end = () => {
+      store.handleEvent({ chatId: "seschat:a", type: "text_delta", text: "Gotowe." });
+      store.handleEvent({ chatId: "seschat:a", type: "usage", inputTokens: 10, outputTokens: 1, contextUsed: 170_000, contextLimit: 200_000 } as never);
+      store.handleEvent({ chatId: "seschat:a", type: "turn_end", sessionId: "x", interrupted: false } as never);
+      store.flush();
+    };
+    expect(await assign("Pierwsze")).toEqual({ waiting: 0 });
+    await vi.waitFor(() => expect(sent()).toEqual([expect.stringContaining("Pierwsze")]));
+    expect((await chat("a")).context).toBeNull();
+    expect(await assign("Drugie")).toEqual({ waiting: 1 });
+    expect(await assign("Trzecie")).toEqual({ waiting: 2 });
+    expect(await chat("a")).toMatchObject({ state: "working", queued: ["Drugie", "Trzecie"] });
+    end();
+    await vi.waitFor(() => expect(sent()).toHaveLength(2));
+    expect(sent()[1]).toContain("Drugie");
+    expect(await chat("a")).toMatchObject({ queued: ["Trzecie"], context: 85 });
+    end();
+    await vi.waitFor(() => expect(sent()).toHaveLength(3));
+  });
+
+  it("changes only what a lead asks for: a new effort keeps the model, also one that the models do not list", async () => {
+    const { bridge, backend, store, chat } = setup();
+    const adjust = vi.fn(async () => true);
+    Object.assign(backend, { adjust });
+    const tune = (change: { model?: string; effort?: string }) => bridge.answer({ kind: "tune", slug: "a", ...change });
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const { perm, account } = store.get("seschat:a")!.meta;
+    // A tile starts on "opus", which is not an id from the models of Claude.
+    fetchCatalog.mockResolvedValue({ models: [{ id: "claude-sonnet-5-6", name: "Sonnet 5.6", agent: "claude", efforts: ["low", "high"] }], errors: [] });
+    // Claude confirms a new effort at once, but works with it only from the next message on.
+    expect(await tune({ effort: "low" })).toEqual({ model: "opus", effort: "low", applies: { effort: "nextMessage" } });
+    expect(adjust).toHaveBeenLastCalledWith("seschat:a", { effort: "low" });
+    expect(await tune({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: "low", applies: { model: "now" } });
+    expect(adjust).toHaveBeenLastCalledWith("seschat:a", { model: "claude-sonnet-5-6" });
+    expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
+    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", model: "claude-sonnet-5-6", effort: "low" }));
+    // Nothing is replaced without a word.
+    await expect(tune({ model: "gpt-6.2-sol" })).rejects.toThrow("claude-sonnet-5-6");
+    await expect(tune({ effort: "max" })).rejects.toThrow("low, high");
+    expect(store.get("seschat:a")!.meta).toMatchObject({ perm, account, selectedModel: { id: "claude-sonnet-5-6", effort: "low" } });
+    // An agent that cannot change while it works takes it with the next message.
+    adjust.mockResolvedValue(false);
+    expect(await tune({ model: "claude-sonnet-5-6", effort: "high" })).toEqual({ model: "claude-sonnet-5-6", effort: "high", applies: { model: "nextMessage", effort: "nextMessage" } });
+    sessionTileViews.set("a", "term");
+    await expect(tune({ effort: "low" })).rejects.toThrow("terminal");
+  });
+
+  it("starts delegated work with little effort, as far as the model has it, and holds on to what was asked for", async () => {
+    const { bridge, backend, store, now } = setup();
+    fetchCatalog.mockResolvedValue({ errors: [], models: [
+      { id: "sonnet", name: "Sonnet", agent: "claude", efforts: ["low", "high"] }, { id: "haiku", name: "Haiku", agent: "claude", efforts: [] },
+      { id: "deep", name: "Deep", agent: "claude", efforts: ["medium", "high"] },
+    ] });
+    let n = 0;
+    const begin = async (ask: object) => {
+      const slug = `kid${++n}`;
+      now.sessions = [...now.sessions, session(slug, "/a")];
+      await bridge.answer({ kind: "begin", slug, text: "Zadanie", ...ask });
+      await vi.waitFor(() => expect(backend.send).toHaveBeenCalledWith(`seschat:${slug}`, expect.stringContaining("Zadanie"), []));
+      const { selectedModel } = store.get(`seschat:${slug}`)!.meta;
+      return [selectedModel?.id, selectedModel?.effort];
+    };
+    expect(await begin({ usualEffort: "low" })).toEqual(["opus", "low"]);
+    expect(await begin({ model: "sonnet", usualEffort: "low" })).toEqual(["sonnet", "low"]);
+    // The setting is a wish, what the lead asks for is not.
+    expect(await begin({ model: "haiku", usualEffort: "low" })).toEqual(["haiku", null]);
+    expect(await begin({ model: "deep", usualEffort: "low" })).toEqual(["deep", "medium"]);
+    expect(await begin({ model: "deep", effort: "high", usualEffort: "low" })).toEqual(["deep", "high"]);
+    now.sessions = [...now.sessions, session("no", "/a")];
+    await expect(bridge.answer({ kind: "begin", slug: "no", text: "Zadanie", model: "deep", effort: "low" })).rejects.toThrow("medium, high");
+    expect(backend.send).not.toHaveBeenCalledWith("seschat:no", expect.anything(), expect.anything());
+  });
+
+  it("tells which account the chat of a lead works with", async () => {
+    const { bridge, store } = setup();
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: null });
+    await store.configure("seschat:a", { account: "claude-office" });
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toEqual({ agent: "claude", account: "claude-office" });
+    sessionTileViews.set("a", "term");
+    expect(await bridge.answer({ kind: "account", slug: "a" })).toBeNull();
+  });
+
+  describe("how well a model fits a task", () => {
+    const catalog = { errors: [], models: [
+      { id: "opus", name: "Opus 5.6", agent: "claude", efforts: ["low", "high"] }, { id: "haiku", name: "Haiku 5.5", agent: "claude", efforts: ["low", "high"] },
+    ] };
+    const small = { id: "tiny", name: "Tiny", agent: "claude", efforts: ["low"] };
+
+    it("tells what a model costs and holds", async () => {
+      const { bridge } = setup();
+      fetchCatalog.mockResolvedValue(catalog);
+      const rate = (ask: object) => bridge.answer({ kind: "rate", agent: "claude", effort: "low", size: "small", ...ask } as never);
+      expect(await rate({ model: "haiku" })).toMatchObject({ model: "haiku", effort: "low", source: "Artificial Analysis", window: 1_000_000 });
+      expect(await rate({ model: "" })).toMatchObject({ model: "opus" });
+      expect(await rate({ model: "gone" })).toBeNull();
+    });
+
+    it("tells a stronger model only while Desk chose the present one", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue(catalog);
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "haiku", usualEffort: "low", reason: "małe zadanie" });
+      expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "kid", why: "małe zadanie" }));
+      store.handleEvent({ chatId: "seschat:kid", type: "usage", inputTokens: 1, outputTokens: 1, contextUsed: 900, contextLimit: 1000 } as never);
+      const fit = () => bridge.answer({ kind: "fit", slug: "kid", size: "large", model: "opus" });
+      expect(await fit()).toMatchObject({ agent: "claude", name: "Haiku 5.5", contextUsed: 900, window: 1000, byDesk: true, better: { model: "opus", name: "Opus 5.6" } });
+      // Another effort is not another model; a model that somebody picked stays.
+      await bridge.answer({ kind: "tune", slug: "kid", effort: "high" });
+      expect(await fit()).toMatchObject({ byDesk: true });
+      await bridge.answer({ kind: "tune", slug: "kid", model: "opus" });
+      await bridge.answer({ kind: "tune", slug: "kid", model: "haiku" });
+      expect(await fit()).toMatchObject({ byDesk: false, better: null });
+    });
+
+    it("does not let a lead put a long conversation into a model that cannot hold it", async () => {
+      const { bridge, store, now } = setup();
+      fetchCatalog.mockResolvedValue({ ...catalog, models: [...catalog.models, small] });
+      now.sessions = [...now.sessions, session("kid", "/a")];
+      await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "opus" });
+      const used = (contextUsed: number) => store.handleEvent({ chatId: "seschat:kid", type: "usage", inputTokens: 1, outputTokens: 1, contextUsed, contextLimit: 2_000_000 } as never);
+      used(1_200_000);
+      await expect(bridge.answer({ kind: "tune", slug: "kid", model: "haiku" })).rejects.toThrow(/1200 tys\..*1000 tys\./);
+      expect(store.get("seschat:kid")!.meta.selectedModel?.id).toBe("opus");
+      // The window of this one is not known: said, not guessed.
+      expect(await bridge.answer({ kind: "tune", slug: "kid", model: "tiny", effort: "low" })).toMatchObject({ note: expect.stringMatching(/1200 tys\..*nieznane/s) });
+    });
+  });
+
+  it("tells a lead that the work of a session failed", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    store.handleEvent({ chatId: "seschat:a", type: "error", message: "You've hit your usage limit" } as never);
+    store.flush();
+    expect(await chat("a")).toMatchObject({ error: "You've hit your usage limit" });
+    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", error: "You've hit your usage limit" }));
+  });
+
+  it("does not take a task for a session that works in its terminal", async () => {
+    const { bridge, store } = setup();
+    sessionTileViews.set("a", "term");
+    expect(await bridge.answer({ kind: "assign", slug: "a", text: "Zadanie" })).toBeNull();
+    expect(store.getSnapshot()).toEqual([]);
+  });
+
+  it("gives work from another session to the view that the owner set, and a phone's to the chat", async () => {
+    const { bridge, now } = setup();
+    const starts = (agent: string, delegated?: boolean) => bridge.answer({ kind: "startsInChat", agent, delegated });
+    expect([await starts("claude", true), await starts("shell", true)]).toEqual([true, false]);
+    now.layout = { ...layout, launchModes: { claude: "cli" } } as Layout;
+    expect([await starts("claude", true), await starts("claude")]).toEqual([false, true]);
+    now.layout = { ...layout, chatUi: false } as Layout;
+    expect([await starts("claude", true), await starts("claude")]).toEqual([false, false]);
   });
 
   it("gives it the permissions set for its agent, not those of the chat that had its slug before", async () => {

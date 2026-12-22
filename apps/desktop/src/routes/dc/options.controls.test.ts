@@ -33,6 +33,17 @@ describe("native Options controls", () => {
     ]);
     expect(options(inst.props.layout).inst.renderVals().s).toMatchObject({ computerUse: true, computerAsk: false, computerPause: false, autoClose: true });
   });
+  it("starts delegated work with low effort until the owner picks another level", async () => {
+    const { inst, patchLayout } = options();
+    expect(inst.renderVals().delegatedEffort).toBe("low");
+    expect(inst.renderVals().delegatedEfforts.map((e: any) => e.id)).toEqual(["low", "medium", "high", ""]);
+    await inst.renderVals().pickDelegatedEffort({ target: { value: "medium" } });
+    expect(patchLayout).toHaveBeenCalledWith({ delegatedEffort: "medium" });
+    expect(inst.renderVals().delegatedEffort).toBe("medium");
+    expect(options({ delegatedEffort: "" }).inst.renderVals().delegatedEffort).toBe("");
+    // Set by hand in the file: shown as it is, not as something else.
+    expect(options({ delegatedEffort: "max" }).inst.renderVals().delegatedEfforts.map((e: any) => e.id)).toContain("max");
+  });
   it("does not offer an agent a way to replace owner consent", async () => {
     const { inst, patchLayout, toast } = options({ coordApprove: true });
     expect(inst.renderVals().coordApproveDisabled).toBe(true);

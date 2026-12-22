@@ -458,6 +458,15 @@
 <input type="number" aria-label="Limit zagnieżdżenia workerów" min="1" max="8" value="{{nest.raw}}" onChange="{{nest.type}}" onBlur="{{nest.finish}}">
 <button class="icon-btn" aria-label="Więcej poziomów" disabled="{{nest.atMax}}" onClick="{{nest.up}}">+</button>
 </div></div>
+<div class="between"><div><h2 class="section">Wysiłek zleconych sesji</h2><span class="opt-hint">Z takim wysiłkiem zaczyna sesja, której zadanie daje inna sesja, np. Kierownik. Przy ustawieniu „Niski” Desk podnosi go dla dużych zadań. Dotyczy modeli, które mają wybór wysiłku.</span></div>
+<div class="opt-select-pill">
+<select class="opt-select" aria-label="Wysiłek zleconych sesji" value="{{delegatedEffort}}" onChange="{{pickDelegatedEffort}}">
+<sc-for list="{{delegatedEfforts}}" as="de" hint-placeholder-count="4">
+<option value="{{de.id}}">{{de.name}}</option>
+</sc-for>
+</select>
+<span class="opt-select-chev" aria-hidden="true">⌄</span>
+</div></div>
 <div class="between"><div><h2 class="section">Zamykaj skończone workery</h2><span class="opt-hint">Czat ukończonego kroku aktywnego workflow zamyka się po 2 min. Nie dotyczy terminali ani sub-agentów wewnątrz CLI.</span></div><button class="switch" role="switch" aria-label="Zamykaj skończone workery" aria-checked="{{s.autoClose}}" onClick="{{toggleAutoClose}}"></button></div>
 <div class="between"><div><h2 class="section">Koordynator zatwierdza zgody workerów</h2><span class="opt-hint">Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.</span></div><button class="switch" role="switch" aria-label="Koordynator zatwierdza zgody workerów" aria-checked="{{s.coordApprove}}" disabled="{{coordApproveDisabled}}" onClick="{{toggleCoordApprove}}"></button></div>
 </div>

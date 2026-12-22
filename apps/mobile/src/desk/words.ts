@@ -48,6 +48,10 @@ const pl = {
   models: { opus: 'Najlepszy do trudnych zadań', sonnet: 'Szybszy, na co dzień', haiku: 'Najszybszy' } as Record<string, string>,
   modelHint: 'Możesz zmieniać także wtedy, gdy agent pracuje.', modelNew: 'Dla tej nowej rozmowy.', modelMove: (agent: string) => `Wybierz model, żeby przełączyć na: ${agent}.`,
   changing: 'Zmieniam…', changed: 'Zmienione.', changeWaits: 'Zapisane. Zadziała, gdy agent skończy to, co robi teraz.',
+  changeApplies: {
+    step: 'Zapisane. Nowy model zadziała od następnego kroku.', message: 'Zapisane. Nowy wysiłek zadziała od następnej wiadomości.',
+    stepAndMessage: 'Zapisane. Nowy model zadziała od następnego kroku, a wysiłek od następnej wiadomości.',
+  },
   permissionLong: { read: 'Tylko odczyt', ask: 'Pytaj o zgodę', edits: 'Sam zmienia pliki', auto: 'Automatycznie', yolo: 'Pełny dostęp' } as Record<string, string>,
   permissionNote: 'Zmienisz to w Desku na komputerze.',
   effort: { low: 'niski', medium: 'średni', high: 'wysoki', xhigh: 'bardzo wysoki', max: 'maksymalny' } as Record<string, string>, effortShort: { xhigh: 'b. wysoki', max: 'maks.' } as Record<string, string>, effortNote: 'Wyższy myśli dłużej i zużywa więcej limitu.',
@@ -179,6 +183,10 @@ const en: Words = {
   models: { opus: 'Best for hard tasks', sonnet: 'Faster, for every day', haiku: 'The fastest' },
   modelHint: 'You can change it also while the agent works.', modelNew: 'For this new chat.', modelMove: (agent) => `Choose a model to switch to ${agent}.`,
   changing: 'Changing…', changed: 'Changed.', changeWaits: 'Saved. It starts to work when the agent is done with what it does now.',
+  changeApplies: {
+    step: 'Saved. The new model works from the next step.', message: 'Saved. The new effort works from the next message.',
+    stepAndMessage: 'Saved. The new model works from the next step, and the effort from the next message.',
+  },
   permissionLong: { read: 'Read only', ask: 'Ask for approval', edits: 'Edits files on its own', auto: 'Automatic', yolo: 'Full access' },
   permissionNote: 'Change it in Desk on the computer.',
   effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'very high', max: 'maximum' }, effortShort: { max: 'max' }, effortNote: 'Higher thinks longer and uses more of the limit.',

@@ -76,7 +76,7 @@ impl Default for Rule {
 }
 
 impl Rule {
-    fn matches(&self, p: &Profile) -> bool {
+    pub(crate) fn matches(&self, p: &Profile) -> bool {
         self.kind.is_none_or(|k| k == p.kind)
             && self.min_size.is_none_or(|s| p.size >= s)
             && self.max_size.is_none_or(|s| p.size <= s)
@@ -156,7 +156,7 @@ pub struct Availability {
 }
 
 impl Availability {
-    fn spent_reason(&self, agent: &str, model: &str) -> Option<&String> {
+    pub(crate) fn spent_reason(&self, agent: &str, model: &str) -> Option<&String> {
         if agent == "agy" {
             if model.is_empty() { return self.spent.get("agy").or_else(|| self.spent.get("agy/gemini")).or_else(|| self.spent.get("agy/other")); }
             let group = if model.to_ascii_lowercase().contains("gemini") { "agy/gemini" } else { "agy/other" };
@@ -167,7 +167,7 @@ impl Availability {
 }
 
 /// Providers that take images as input.
-fn sees_images(agent: &str) -> bool {
+pub(crate) fn sees_images(agent: &str) -> bool {
     matches!(agent, "claude" | "codex" | "gemini" | "agy")
 }
 
@@ -484,6 +484,14 @@ impl Default for Store {
     }
 }
 
+impl Store {
+    fn note(&mut self, who: &str, decision: &Decision, at_ms: i64) {
+        self.log.push(LogEntry { at_ms, who: who.to_string(), decision: decision.clone() });
+        let cut = self.log.len().saturating_sub(LOG_MAX);
+        self.log.drain(..cut);
+    }
+}
+
 pub fn store_path(support: &Path) -> PathBuf {
     support.join("router.json")
 }
@@ -527,13 +535,17 @@ pub fn resolve(
     let _guard = STORE_LOCK.lock().map_err(|_| "router lock unavailable")?;
     let mut s = load_checked(support)?;
     let d = route(profile, &s.rules, av, exclude)?;
-    s.log.push(LogEntry { at_ms, who: who.to_string(), decision: d.clone() });
-    if s.log.len() > LOG_MAX {
-        let cut = s.log.len() - LOG_MAX;
-        s.log.drain(..cut);
-    }
+    s.note(who, &d, at_ms);
     save(support, &s)?;
     Ok(d)
+}
+
+/// Records a decision that was made with `route`.
+pub fn record(support: &Path, who: &str, decision: &Decision, at_ms: i64) -> Result<(), String> {
+    let _guard = STORE_LOCK.lock().map_err(|_| "router lock unavailable")?;
+    let mut s = load_checked(support)?;
+    s.note(who, decision, at_ms);
+    save(support, &s)
 }
 
 /// Counts a finished Auto run into the savings counter.

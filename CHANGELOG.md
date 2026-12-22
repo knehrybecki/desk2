@@ -3,6 +3,24 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Manager mode: the lead gives corrections and next steps to the session that already knows the topic, instead of opening a new one each time. While that session works, the task waits in its message queue. The lead can give tasks only to sessions it opened itself, and you confirm them like the first one.
+- Manager mode: the lead can change the model and effort of the sessions it opened, also while they work: Claude takes a new model at once, and a new effort with the next message. The list of sessions shows the effort next to their model.
+- Manager mode: a session opened by the lead starts with low effort, in every agent whose model has a choice of effort. The lead can ask for more when the work is hard, and you change the usual level in Settings, Orchestration.
+- Manager mode: Desk chooses the agent, model and effort for a task by its kind and size, the limits of your accounts and the cost, with the rules of Auto. A simple task gets a cheaper model, a hard one a stronger model and more effort. The reason is in the question for your approval, at the session in the list, and in the history of Auto. What you or the lead name stays as named, and Desk never takes an API key on its own.
+- Manager mode: before the next task, Desk checks whether the session still suits it: how full its context is, the limit of its account, and its model. If it does not, nothing is sent, and the lead hears whether to change the model or open a fresh session. A change to a model too small for the conversation is stopped.
+- Manager mode: the lead sees when the work of a session failed, for example at a usage limit, and why. Before, such a session looked idle.
+- Manager mode: the lead sees how full the context of a session is and which tasks wait in it. After it gives work away, it is free for your next message.
+
+### Fixed
+- When you change the effort while Claude works, the chat says that it counts from your next message, and for a new model that it counts from the next step. Since 2.0.5 Desk said nothing, or that both work at once; for the effort that was not true. The phone says the same.
+- Manager mode: a session opened by the lead shows the view chosen in Settings, with the task and the progress in it. Before, the task ran in the chat while the session showed an empty terminal, and the lead read no answers from it.
+- Manager mode: a session opened by the lead works on the account of the lead, or on the account of the project. Before, it could get the account of a session closed long ago, even one with its limit used up. The question for your approval names the account.
+- Manager mode: work can be given to Antigravity together with a chosen model.
+- When the window of Desk does not answer, an agent that reads another session gets an error instead of an empty conversation.
+
 ## [2.0.6] - 2026-12-22
 
 ### Added

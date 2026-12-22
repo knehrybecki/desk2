@@ -2,6 +2,7 @@
 import { isBrowserPreview } from "@/lib/runtime";
 import { nativePl } from "@/i18n/native";
 import { DCLogic } from "@/dc/logic";
+import { effortLabel } from "@/lib/chatChoices";
 import { chatSettings, hasTileChat, launchMode, normalizeChatContrast } from "@/lib/chatUi";
 import { comboSignature, defaultCombo, OPTION_KEYS, parseCombo } from "@/lib/keys";
 import { fmtKey, isMac } from "@/lib/platform";
@@ -136,6 +137,7 @@ export class Component extends DCLogic {
       ? rawLeader
       : (availableNonShell[0]?.id || availableAgents[0]?.id || 'claude');
     const nestLimit = preview ? s.nestLimit : (layout.nestLimit || 4);
+    const delegatedEffort = (preview ? s.delegatedEffort : layout.delegatedEffort) ?? 'low';
     const autoClose = preview ? s.autoClose : !!layout.autoCloseWorkers;
     const coordApprove = false;
     const computerUse = preview ? s.computerUse : !!layout.computerUse;
@@ -473,6 +475,14 @@ export class Component extends DCLogic {
         if (preview) this.setState({ nestLimit: n });
         else return Promise.resolve(actions.patchLayout({ nestLimit: n })).catch(e => toast(String(e)));
       }),
+      delegatedEffort,
+      delegatedEfforts: [...new Set(['low', 'medium', 'high', delegatedEffort, ''])]
+        .map(id => ({ id, name: this.tr(id ? effortLabel(id) : 'Domyślny agenta') })),
+      pickDelegatedEffort: e => {
+        const delegatedEffort = e.target.value;
+        if (preview) this.setState({ delegatedEffort });
+        else return Promise.resolve(actions.patchLayout({ delegatedEffort })).catch(e => toast(String(e)));
+      },
       toggleAutoClose: () => {
         const next = !autoClose;
         if (preview) this.setState({ autoClose: next });

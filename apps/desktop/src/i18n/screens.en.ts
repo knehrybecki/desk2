@@ -517,6 +517,8 @@ export const screensEn: Record<string, string> = {
   "Limit nowych sesji tworzonych przez Desk MCP. Przy 1 tylko sesja główna uruchamia workery. Nie ogranicza sub-agentów wewnątrz samego CLI.": "Limit of new sessions made through Desk MCP. At 1 only the main session starts workers. It does not limit sub-agents inside the CLI itself.",
   "Mniej poziomów": "Fewer levels",
   "Więcej poziomów": "More levels",
+  "Wysiłek zleconych sesji": "Effort of delegated sessions",
+  "Z takim wysiłkiem zaczyna sesja, której zadanie daje inna sesja, np. Kierownik. Przy ustawieniu „Niski” Desk podnosi go dla dużych zadań. Dotyczy modeli, które mają wybór wysiłku.": "A session that gets its task from another one, for example from the Manager, starts with this effort. At “Low”, Desk raises it for big tasks. It applies to models with a choice of effort.",
   "Zamykaj skończone workery": "Close finished workers",
   "Czat ukończonego kroku aktywnego workflow zamyka się po 2 min. Nie dotyczy terminali ani sub-agentów wewnątrz CLI.": "The chat of a finished step of an active workflow closes after 2 min. Terminals and sub-agents inside the CLI are not affected.",
   "Koordynator zatwierdza zgody workerów": "The coordinator answers workers' approvals",

@@ -457,6 +457,7 @@ const FALLBACK_LAYOUT: Layout = {
   computerPause: true,
   leaderAgent: "claude",
   nestLimit: 4,
+  delegatedEffort: "low",
   autoCloseWorkers: false,
   coordApprove: false,
   lastSeenVersion: "",

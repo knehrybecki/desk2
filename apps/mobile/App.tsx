@@ -1,4 +1,4 @@
-import type { PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneModels, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage } from '@desk2/protocol';
+import type { ChangeApplies, PhoneBot, PhoneBotChoices, PhoneBotForm, PhoneBots, PhoneChat, PhoneChoices, PhoneComputer, PhoneModels, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, PhoneUsage } from '@desk2/protocol';
 import * as Clipboard from 'expo-clipboard';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -449,9 +449,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const tell = (text: string) => { if (sheetRef.current?.k !== 'model') notify(text); return text; };
     try {
       if (chat?.window) {
-        const { waits } = await act<{ waits?: boolean }>({ kind: 'setModel', slug, agent, model, effort });
+        const { waits, applies } = await act<{ waits?: boolean; applies?: ChangeApplies }>({ kind: 'setModel', slug, agent, model, effort });
         askChat();
-        return tell(waits ? w.changeWaits : w.changed);
+        if (waits || applies === 'turn') return tell(w.changeWaits);
+        return tell(applies ? w.changeApplies[applies] : w.changed);
       }
       for (const what of ['model', 'effort'] as const) {
         if (!next[what] || next[what] === before[what]) continue;

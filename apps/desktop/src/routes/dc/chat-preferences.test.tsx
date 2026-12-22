@@ -126,6 +126,22 @@ describe("new and restored session view", () => {
     expect(update(true)).toBe("chat");
   });
 
+  // Desk gives the task to the chat or to the terminal by the same settings (`startsInChat`).
+  it.each([
+    ["claude", {}, "chat"],
+    ["codex", {}, "chat"],
+    ["gemini", {}, "chat"],
+    ["opencode", {}, "chat"],
+    ["claude", { chatUi: false }, "term"],
+    ["claude", { launchModes: { claude: "cli" } }, "term"],
+    ["shell", {}, "term"],
+  ])("shows a session of %s that another one gave work to like one opened by hand (%o)", (agent, layout, expected) => {
+    const c = sessions(agent as string, layout as Record<string, unknown>);
+    c.props = { ...c.props, model: { projects: [], sessions: [{ id: "kid", slug: "kid", agent, parent: "sample" }] } };
+    c.sync();
+    expect(c.state.sessions[0].view).toBe(expected);
+  });
+
   it("keeps a manual choice when returning from Options until the tile closes", () => {
     const c = sessions("claude");
     c.setSessionView("sample", "term");

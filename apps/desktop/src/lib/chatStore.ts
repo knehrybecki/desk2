@@ -1,4 +1,4 @@
-import type { ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
+import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -44,6 +44,8 @@ export interface ThreadMeta {
   fastMode?: boolean;
   ultracode?: boolean;
   autoDecision?: RouteDecision;
+  /** Why Desk took this model for work that another session gave. Gone once somebody picks a model. */
+  routeReason?: string;
   account?: string;
   disabledMcp?: string[];
   mcpChanging?: boolean;
@@ -129,7 +131,7 @@ function isLimitErrorMessage(msg: string | null | undefined): boolean {
 }
 
 /** What a person can change in a conversation. */
-export type ChatChange = Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>;
+export type ChatChange = Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "selectedModel" | "routeReason" | "autoModel" | "autoFailover" | "botContext" | "managerMode" | "availableAgents" | "fastMode" | "ultracode" | "account" | "disabledMcp" | "perm" | "cwd" | "projectPath" | "projectName">>;
 
 /** Only the text that Desk adds to a message: the process does not know about these. */
 const SOFT: ReadonlySet<string> = new Set(["managerMode", "availableAgents", "fastMode", "ultracode", "botContext", "autoFailover"]);
@@ -676,10 +678,11 @@ export class ChatStore {
     const t = this.threads.get(id);
     if (!t) return true;
     if (t.meta.mirror) return this.configureMirror(id, p);
+    if (t.meta.routeReason && !("routeReason" in p) && threadModel({ ...t.meta, ...p }).id !== threadModel(t.meta).id) p = { ...p, routeReason: undefined };
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
     const acp = isAcp(t.meta.tileAgent);
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
@@ -702,6 +705,21 @@ export class ChatStore {
   /** The last change waits until the agent is done with what it does now. */
   waits(id: string): boolean {
     return !!this.held.get(id)?.size || !!this.later.get(id)?.waits;
+  }
+
+  /**
+   * When what was changed since `before` starts to work. Claude confirms a new effort at once like a new model, but its
+   * requests carry it only from the next message on (seen in 2.1.356).
+   */
+  applies(id: string, before: ThreadMeta): ChangeApplies {
+    const t = this.threads.get(id);
+    if (!t) return null;
+    if (this.waits(id)) return "turn";
+    if (!t.chat.busy) return null;
+    const effort = effortOf(t.meta);
+    const newEffort = !!effort && effort !== effortOf(before);
+    if (threadModel(t.meta).id === threadModel(before).id) return newEffort ? "message" : null;
+    return newEffort ? "stepAndMessage" : "step";
   }
 
   private forgetChanges(id: string) {
@@ -742,7 +760,7 @@ export class ChatStore {
     if (!taken || this.later.get(id)?.from !== later.from) return true;
     const latest = this.later.get(id)!;
     // The tools of Desk learn the permissions only from a new process, so these stay for the end of the turn as well.
-    const from = { ...later.from, autoModel: next.autoModel, modelIdx: next.modelIdx, selectedModel: next.selectedModel, effort: next.effort, fastMode: next.fastMode, ultracode: next.ultracode };
+    const from = { ...later.from, autoModel: next.autoModel, modelIdx: next.modelIdx, selectedModel: next.selectedModel, routeReason: next.routeReason, effort: next.effort, fastMode: next.fastMode, ultracode: next.ultracode };
     const patch = Object.fromEntries(Object.entries(latest.patch).filter(([k, v]) => from[k as keyof ThreadMeta] !== v)) as ChatChange;
     if (Object.keys(patch).length) this.later.set(id, { from, patch, waits: Object.keys(patch).some((k) => k !== "perm" || patch.perm !== next.perm) });
     else this.later.delete(id);
@@ -1192,7 +1210,21 @@ export class ChatStore {
       const peers = (meta.availableAgents ?? []).filter(Boolean);
       const peerList = peers.length ? peers.join(", ") : "claude, codex, agy";
       notes.push(
-        `[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Rozbij większe zadania na niezależne kroki i zlecaj podzadania innym dostępnym lokalnym agentom/modelom (${peerList}) lub sub-agentom, równolegle gdy to możliwe. Innym modelom zlecaj narzędziem open_session serwera MCP „desk” (agent, opcjonalnie model, pełna treść zadania w task), a nie po cichu z powłoki: właściciel widzi wtedy te sesje pod Twoją w drzewie sesji. Ich stan sprawdzisz przez list_sessions, a odpowiedź przez read_conversation z otrzymanym slug. Sesjom, które mają zmieniać kod równolegle, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę. Scalanie należy do Ciebie: gdy sesja skończy, przeczytaj wynik, scal jej gałąź do swojej, sprawdź testami i zamknij ją przez close_session, tak że zostajesz jako sesja główna. Scalaj i zamykaj tylko sesje, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj. Zweryfikuj ich wyniki, połącz całość i przedstaw zwięzłe podsumowanie.]`,
+        [
+          "[Tryb Kierownika: jesteś modelem prowadzącym (koordynatorem). Właściciel pisze Ci po kolei różne rzeczy. Każdą wiadomość od razu rozdziel na zadania i zleć je podsesjom.",
+          `- Zlecaj dostępnym lokalnym agentom/modelom (${peerList}) narzędziami serwera MCP „desk”, a nie po cichu z powłoki: właściciel widzi wtedy podsesje pod Twoją w drzewie sesji. Drobne kroki możesz też dać sub-agentom.`,
+          "- Nowy temat dostaje nową podsesję: open_session (pełna treść zadania w task). Niezależne tematy zlecaj równolegle.",
+          "- Agenta, model i konto podaj tylko wtedy, gdy właściciel je wskazał. Bez nich Desk dobiera je sam: do rodzaju i wielkości zadania, limitów i kosztu; powód jest w „why”.",
+          "- Poprawka albo dalszy ciąg tego samego tematu idzie do tej samej podsesji, bo zna już kontekst: send_task (jej slug i task). Gdy podsesja pracuje, zadanie czeka w jej kolejce. Gdy Desk odmówi, bo podsesja już nie pasuje do zadania, zrób to, co radzi: zmień jej model albo otwórz świeżą ze streszczeniem.",
+          "- Poziom myślenia podsesji: domyślnie niski (low), a przy dużym zadaniu wyższy, albo taki, jaki właściciel ustawił w Opcjach; nie podawaj effort w open_session, chyba że zadanie jest trudniejsze, niż wygląda. Model i poziom zmieniasz przez set_session_model, także w trakcie pracy; gdy właściciel o to prosi, zrób to od razu dla wszystkich wskazanych podsesji.",
+          "- Podsesjom, które mają zmieniać kod, daj osobne worktree (create_worktree) i każ im w task zatwierdzić (commit) swoją pracę.",
+          "- Po zleceniu napisz w jednym lub dwóch zdaniach, co komu zleciłeś, i zakończ odpowiedź, żeby być wolnym na następną wiadomość. Nie czekaj na wynik i nie odpytuj podsesji w pętli.",
+          "- Przy następnej wiadomości właściciela sprawdź stan podsesji przez list_sessions, a odpowiedzi gotowych przeczytaj przez read_conversation z ich slug; „queued” to zadania, które tam czekają, a stan „error” znaczy, że praca padła (powód w „error”).",
+          "- Scalanie należy do Ciebie: zweryfikuj wynik, scal gałąź podsesji do swojej i sprawdź testami. Podsesja zostaje otwarta, dopóki temat żyje; zamknij ją przez close_session dopiero, gdy temat jest skończony i scalony.",
+          "- Gdy contextPercent z read_conversation dochodzi do 80, nie dopisuj tam zadań: otwórz świeżą podsesję w tym samym miejscu, ze streszczeniem tematu w task, a starą zamknij, gdy skończy i jej praca jest scalona.",
+          "- Zadania dopisuj, scalaj i zamykaj tylko w sesjach, które sam otworzyłeś; cudzych sesji i gałęzi nie ruszaj.",
+          "Gdy podajesz stan, zrób to krótko: co zrobione, co w trakcie, co czeka.]",
+        ].join("\n"),
       );
     }
     if (meta.ultracode) {

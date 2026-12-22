@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
-import type { Catalog } from "@/lib/chatChoices";
+import type { Catalog, SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
 import { preparePicked } from "@/lib/attachments";
@@ -11,12 +11,15 @@ import { initialTileView, sessionTileViews } from "@/lib/chatUi";
 import { awaitsDot, dotHistoryKey, dotOutgoingKey, readDotPage, sendToDot, withNewest, type DotOutgoing, type DotPage } from "@/lib/dotChat";
 import { forgetTileChat, isLoose, looseRows, TRANSCRIPT_ROW, type KeptChats } from "@/lib/keptChats";
 import type { MessageQueue } from "@/lib/messageQueue";
+import { fetchModelBenchmarks, FALLBACK_BENCHMARKS_SNAPSHOT } from "@/lib/modelBenchmarks";
 import { fetchChatCatalogCached, readCachedCatalog } from "@/lib/modelCatalogCache";
+import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit";
+import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
-import { supportsTileChat, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { supportsTileChat, threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { BOT_AVATARS } from "@/lib/botPresets";
-import { botModelsForAgent, detectGeminiProgram, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotThreadModel } from "@/routes/automationsModel";
+import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import type { SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
 import { chatState, dotChat, lastSaid, phoneAsk, teamChat, threadAgent, threadChat } from "./phoneChat";
@@ -49,13 +52,24 @@ export interface PhoneParts {
 /** Files come from Rust with the bytes of the pictures. */
 type Picked<A> = A extends { files?: string[] } ? Omit<A, "files"> & { files?: PickedAttachment[] } : A;
 export type PhoneAskAction = Picked<PhoneAction>
-  | { kind: "startsInChat"; agent: string }
-  | { kind: "begin"; slug: string; text: string; model?: string | null }
+  | { kind: "startsInChat"; agent: string; delegated?: boolean }
+  /** `effort`: exactly this one. `usualEffort`: without one, this or the nearest that the model has. */
+  | { kind: "begin"; slug: string; text: string; model?: string | null; effort?: string | null; usualEffort?: string | null; reason?: string | null }
+  /** What is known of a model for new work of this size. No model: the one that suits it best. */
+  | { kind: "rate"; agent: string; model: string; effort: string; size: RoutingSize }
+  /** How the chat of a session stands before a further task; `model`: what the rules would take for it. */
+  | { kind: "fit"; slug: string; size: RoutingSize; model: string }
+  | { kind: "account"; slug: string }
+  | { kind: "assign"; slug: string; text: string }
+  | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
   | { kind: "botCallSay"; call: string; id: string; text: string; greeting: string | null };
 
 interface DotStatus { available: boolean; connected: boolean; dotId: string | null; dotName: string | null }
 
+/** A stronger model is worth a change only when the difference is clear. */
+const CLEARLY_BETTER = 1.1;
+const thousands = (tokens: number) => `${Math.round(tokens / 1000)} tys. tokenów`;
 const CATALOG_MS = 6_000;
 const NEW_SESSION_MS = 15_000;
 
@@ -82,10 +96,20 @@ export class PhoneBridge {
       case "setModel": return this.setModel(ask);
       case "startsInChat": {
         const { layout } = this.p.desk();
-        // The new session comes to the front with its chat asked for.
-        return initialTileView(ask.agent, layout ?? {}, "#?view=chat") === "chat";
+        // From a phone the new session comes to the front with its chat asked for. One that another session gives work
+        // to stays in the background: its tile opens as the owner set it, and the task has to go to the same place.
+        return initialTileView(ask.agent, layout ?? {}, ask.delegated ? "" : "#?view=chat") === "chat";
       }
-      case "begin": return this.begin(ask.slug, ask.text, ask.model);
+      case "begin": return this.begin(ask);
+      case "account": {
+        const id = this.tile(ask.slug);
+        const thread = id ? this.p.store.get(id) : undefined;
+        return thread ? { agent: threadModel(thread.meta).agent, account: thread.meta.account ?? null } : null;
+      }
+      case "rate": return this.rate(ask);
+      case "fit": return this.fit(ask);
+      case "assign": return this.assign(ask.slug, ask.text);
+      case "tune": return this.tune(ask);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "talks": return { talks: await this.talks() };
       case "newTalk": return this.newTalk(ask);
@@ -282,7 +306,7 @@ export class PhoneBridge {
     const { store, desk } = this.p;
     const { meta } = await this.open(slug);
     if (!await store.configure(meta.id, await this.picked(agent, model, effort))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
-    return { waits: store.waits(meta.id) };
+    return { waits: store.waits(meta.id), applies: store.applies(meta.id, meta) };
   }
 
   private async picked(agent: string, model: string, effort: string) {
@@ -318,13 +342,17 @@ export class PhoneBridge {
         title: s.title,
         ...(project && { project: { path: project.path, name: project.name, color: project.color, group: project.groupName } }),
         ...(branch && { branch }),
-        ...(thread?.chat.turns.length && { state: chatState(thread.chat), said: lastSaid(thread.chat.turns), agent: threadAgent(thread) }),
+        ...(thread?.chat.turns.length && {
+          state: chatState(thread.chat), said: lastSaid(thread.chat.turns), agent: threadAgent(thread),
+          model: thread.meta.autoModel ? "auto" : threadModel(thread.meta).id, effort: threadEffort(thread.meta), error: thread.chat.error,
+          why: thread.meta.routeReason,
+        }),
       };
     });
   }
 
   /** The first message of a session that the phone, or another session, has just opened. */
-  private async begin(slug: string, text: string, model?: string | null) {
+  private async begin({ slug, text, model, effort, usualEffort, reason }:Extract<PhoneAskAction, { kind: "begin" }>) {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
@@ -332,7 +360,10 @@ export class PhoneBridge {
     void qc.refetchQueries({ queryKey: ["sessions"] });
     const until = Date.now() + NEW_SESSION_MS;
     // The computer waits a little longer than this for the whole answer: the models are read in the meantime.
-    if (model) void this.catalog();
+    const chosen = !!(model || effort || usualEffort);
+    // A chat starts with high effort when nobody set one, which the chosen model may not have.
+    const choice = { model, effort, usualEffort: usualEffort || "high" };
+    if (chosen) void this.catalog();
     while (!desk().sessions.some((s) => s.slug === slug)) {
       if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
       await later(100, null);
@@ -340,12 +371,133 @@ export class PhoneBridge {
     sessionTileViews.set(slug, "chat");
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
-    if (model) {
-      const { agent } = desk().sessions.find((s) => s.slug === slug)!;
-      if (!await store.configure(id, await this.picked(agent, model, ""))) throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    if (chosen && !await store.configure(id, { selectedModel: await this.choose(id, choice), routeReason: reason ?? undefined })) {
+      throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
     }
     await this.deliver(id, text);
     return {};
+  }
+
+  /**
+   * A further task for a session, from the one that opened it. `waiting`: its place among what waits for the agent,
+   * 0 when the agent has it already. Null: the tile shows its terminal.
+   */
+  private async assign(slug: string, text: string) {
+    const { queue } = this.p;
+    const id = this.tile(slug);
+    if (!id) return null;
+    const task = queue.add(id, text, [], "after");
+    // The queue gives a free agent its message right after this.
+    await Promise.resolve();
+    const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
+    return { waiting: waits.findIndex((m) => m.id === task) + 1 };
+  }
+
+  /** Antigravity goes by the name of its command in the models, and Gemini too when that command runs it. */
+  private modelsUnder(agent: string): string {
+    return agent === "antigravity" || this.p.desk().agents.some((a) => a.id === agent && a.command === "agy") ? "agy" : agent;
+  }
+
+  /** The settings of a chat with another model or effort. With `usualEffort` a level that the model lacks gives the nearest one. */
+  private async choose(id: string, { model, effort, usualEffort }: { model?: string | null; effort?: string | null; usualEffort?: string | null }): Promise<SelectedModel> {
+    const { store, desk } = this.p;
+    const thread = store.get(id)!;
+    const chatAgent = threadAgent(thread);
+    const antigravity = desk().sessions.some((s) => tileChatId(s.slug) === id && s.agent === "antigravity");
+    const agent = this.modelsUnder(chatAgent === "gemini" && antigravity ? "antigravity" : chatAgent);
+    const catalog = await this.catalog();
+    const models = botModelsForAgent(agent, catalog, detectGeminiProgram(desk().agents, catalog));
+    // The models may have taken a while to read.
+    const { meta } = store.get(id) ?? thread;
+    const current = threadModel(meta);
+    const wanted = model && model !== current.id ? findBotModelOption(models, model) : undefined;
+    // Without the models of this agent nobody can tell which one is wrong: its own program will.
+    const listed = !!catalog?.models.some((m) => m.agent === current.agent);
+    if (model && model !== current.id && !wanted && listed) {
+      throw new Error(`${agent} has no model "${model}"; allowed: ${models.map((m) => m.id).slice(0, 60).join(", ")}`);
+    }
+    const target = wanted?.id ?? (model || current.id);
+    const known = wanted ?? findBotModelOption(models, target);
+    const efforts = known?.efforts ?? (agent === "claude" || agent === "codex" ? effortsForBotModel(agent, target, models) : []);
+    const name = wanted?.name ?? (target === current.id ? meta.selectedModel?.name ?? current.name : target);
+    if (effort && !efforts.length) {
+      const others = models.filter((m) => m.efforts.length).map((m) => `${m.id} (${m.efforts.join(", ")})`);
+      throw new Error(`the effort of ${name} cannot be set; models of ${agent} with an effort: ${others.slice(0, 60).join(", ") || "none"}`);
+    }
+    let level = effort || usualEffort || threadEffort(meta);
+    if (efforts.length && (!level || !efforts.includes(level))) {
+      if (effort || !usualEffort) throw new Error(`${name} has no effort "${level ?? ""}"; give one of: ${efforts.join(", ")}`);
+      level = nearestEffort(efforts, usualEffort)!;
+    }
+    return {
+      agent: current.agent, id: known ? resolveBotModelIdForEffort(known, level ?? "") : target, name, efforts: [...efforts], effort: efforts.length ? level : null,
+      ...(agent === "agy" ? { program: "agy" } : meta.selectedModel?.program ? { program: meta.selectedModel.program } : {}),
+    };
+  }
+
+  /**
+   * Another model or effort for a session, asked for by the one that opened it. Its agent, account and permissions stay,
+   * and a new effort never changes the model. What cannot be done is an error with the choices, not something close to it.
+   */
+  private async tune({ slug, model, effort }: Extract<PhoneAskAction, { kind: "tune" }>) {
+    const { store } = this.p;
+    const id = this.tile(slug);
+    const thread = id ? store.get(id) : undefined;
+    if (!id || !thread) throw new Error("this session works in its terminal; its model and effort can be changed only there");
+    if (thread.meta.autoModel) throw new Error("this session uses Auto, which picks the model and the effort by itself");
+    const selectedModel = await this.choose(id, { model, effort });
+    let note: string | undefined;
+    const used = store.get(id)?.chat.usage?.contextUsed;
+    if (model && used && selectedModel.id !== threadModel(thread.meta).id) {
+      const { window } = await this.known(threadAgent(thread), selectedModel, selectedModel.effort ?? "");
+      if (window && used > window) {
+        throw new Error(`model bez zmian: rozmowa zajmuje ${thousands(used)}, a ${selectedModel.name} mieści ${thousands(window)}. Otwórz świeżą sesję ze streszczeniem tematu`);
+      }
+      note = `Nowy model przeczyta całą rozmowę od nowa (${thousands(used)}), bo pamięć podręczna poprzedniego przepada.${window ? "" : ` Okno modelu ${selectedModel.name} jest nieznane.`}`;
+    }
+    if (!await store.configure(id, { selectedModel })) throw new Error("this session cannot be changed now");
+    // A working Claude takes a new model at its next step. It confirms a new effort too, but its requests carry that one
+    // only from the next message on (seen in 2.1.356).
+    const now = store.get(id)?.chat.busy && !store.waits(id) ? "now" : "nextMessage";
+    return { model: selectedModel.id, effort: selectedModel.effort, applies: { ...(model && { model: now }), ...(effort && { effort: "nextMessage" }) }, ...(note && { note }) };
+  }
+
+  private async modelsOf(agent: string) {
+    const catalog = await this.catalog();
+    return botModelsForAgent(agent, catalog, detectGeminiProgram(this.p.desk().agents, catalog));
+  }
+
+  private benchmarks = () => Promise.race([fetchModelBenchmarks(), later(CATALOG_MS, FALLBACK_BENCHMARKS_SNAPSHOT)]);
+
+  private async known(agent: string, model: { id: string; name: string; efforts: string[] }, effort: string): Promise<ModelRate> {
+    return rateOf({ ...model, agent: (agent === "agy" ? "gemini" : agent) as SelectedModel["agent"] }, effort, await this.benchmarks());
+  }
+
+  private async rate({ agent, model, effort, size }: Extract<PhoneAskAction, { kind: "rate" }>): Promise<ModelRate | null> {
+    const [models, data] = await Promise.all([this.modelsOf(this.modelsUnder(agent)), this.benchmarks()]);
+    const row = model ? findBotModelOption(models, model) : pickModel(models, effort, size, data.models);
+    return row ? rateOf(row, effort, data) : null;
+  }
+
+  private async fit({ slug, size, model }: Extract<PhoneAskAction, { kind: "fit" }>) {
+    const { store } = this.p;
+    const id = this.tile(slug);
+    const thread = id ? store.get(id) : undefined;
+    if (!thread) return null;
+    const agent = threadAgent(thread);
+    const now = threadModel(thread.meta);
+    const effort = threadEffort(thread.meta) ?? "";
+    const row = findBotModelOption(await this.modelsOf(this.modelsUnder(agent)), now.id);
+    const present = await this.known(agent, row ?? { id: now.id, name: thread.meta.selectedModel?.name ?? now.name, efforts: [] }, effort);
+    // What somebody chose stays; so does a model that nothing is known about.
+    const byDesk = !!thread.meta.routeReason;
+    const rule = byDesk ? await this.rate({ kind: "rate", agent, model, effort, size }) : null;
+    const better = rule?.intelligence && present.intelligence && rule.intelligence > present.intelligence * CLEARLY_BETTER ? { model: rule.model, name: rule.name } : null;
+    const { usage } = thread.chat;
+    return {
+      agent, model: now.id, name: present.name, effort: effort || null, byDesk, better,
+      contextUsed: usage?.contextUsed ?? null, window: usage?.contextLimit ?? present.window,
+    };
   }
 
   // ---- Rozmowy -----------------------------------------------------------------------------------------------

@@ -212,6 +212,20 @@ describe("ChatStore", () => {
     expect(vi.mocked(b.send).mock.lastCall![1]).toBe("dzięki");
   });
 
+  it("tells the lead to keep one session for a topic, and to be free after it gave the work", async () => {
+    const { s, id, b } = mk();
+    await s.configure(id, { managerMode: true, availableAgents: ["claude", "codex"] });
+    await s.send(id, "popraw nagłówek");
+    const sent = vi.mocked(b.send).mock.lastCall![1];
+    expect(sent).toContain("(claude, codex)");
+    expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
+    expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
+    expect(sent).toMatch(/domyślnie niski[^\n]*set_session_model[^\n]*od razu/i);
+    expect(sent).toMatch(/zostaje otwarta, dopóki temat żyje/i);
+    expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
+    expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
+  });
+
   it("sends a command as it is written and gives the note with the next message", async () => {
     const { s, id, b } = mk();
     const say = async (text: string) => {
@@ -457,6 +471,24 @@ describe("ChatStore", () => {
       end();
       await s.send(id, "next");
       expect(calls).toEqual([`start ${id} claude opus high yolo`, `send ${id} long task`, `send ${id} next`]);
+    });
+
+    it("tells when a change starts to work: a model at the next step, an effort with the next message", async () => {
+      const adjust = vi.fn(async () => true);
+      const { s, id, end } = await working(adjust);
+      const change = async (p: Parameters<typeof s.configure>[1]) => {
+        const before = s.get(id)!.meta;
+        await s.configure(id, p);
+        return s.applies(id, before);
+      };
+      expect(await change({ effort: 0 })).toBe("message");
+      expect(await change({ modelIdx: 1 })).toBe("step");
+      expect(await change({ modelIdx: 0, effort: 2 })).toBe("stepAndMessage");
+      expect(await change({ perm: "ask" })).toBeNull();
+      adjust.mockResolvedValue(false);
+      expect(await change({ effort: 0 })).toBe("turn");
+      end();
+      expect(await change({ effort: 1 })).toBeNull();
     });
 
     it("gives permissions at once and to the tools of Desk with the next message", async () => {
