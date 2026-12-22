@@ -90,6 +90,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, Response};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 /// Coffee state lives in its own managed value so the guard thread can reach it.
@@ -2867,6 +2868,36 @@ pub(crate) fn menu(app: &AppHandle, locked: bool) -> tauri::Result<Menu<tauri::W
     Menu::with_items(app, &[&app_menu, &edit, &window])
 }
 
+/// Does Desk's page start now? The window of a single session shows the same app
+/// beside it, and must not end what goes on in it.
+fn begins_anew(label: &str, load: PageLoadEvent) -> bool {
+    label == "main" && load == PageLoadEvent::Started
+}
+
+/// After a crash or a reload nobody ends any more what the last page has begun:
+/// a Live session, a recording, the work that the bar shows.
+fn page_started(app: &AppHandle) {
+    page_gone(app);
+    freefall::page_started(app);
+}
+
+/// Also when Desk's window is closed for good while one of a single session
+/// keeps Desk running.
+fn page_gone(app: &AppHandle) {
+    let _ = screen::guard::live_guard(app.clone(), screen::guard::Live::Off);
+    #[cfg(feature = "voice")]
+    voice::forget_page(app);
+}
+
+#[test]
+fn only_a_new_page_of_desk_ends_what_the_last_one_has_begun() {
+    assert!(begins_anew("main", PageLoadEvent::Started));
+    assert!(!begins_anew("main", PageLoadEvent::Finished), "by then it has begun something itself");
+    for other in ["session-chat-1", "preview", "freefall", "freefall-marks"] {
+        assert!(!begins_anew(other, PageLoadEvent::Started), "{other}");
+    }
+}
+
 /// One expansion only: it embeds Info.plist, which may be defined once.
 fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     tauri::generate_context!()
@@ -2886,6 +2917,11 @@ pub fn run() {
                 gesture_environment::camera_permission(webview.label(), webview.url().ok().as_ref())
             } else {
                 tauri::webview::PermissionResponse::Default
+            }
+        })
+        .on_page_load(|webview, load| {
+            if begins_anew(webview.label(), load.event()) {
+                page_started(webview.app_handle());
             }
         })
         .plugin(tauri_plugin_notification::init())
@@ -3217,6 +3253,8 @@ pub fn run() {
             #[cfg(feature = "voice")]
             voice::transcription::transcription_delete,
             screen::screen_ax,
+            screen::screen_front,
+            screen::screen_window_at,
             gesture_environment::gesture_environment,
             gesture_environment::open_camera_settings,
             screen::screen_ocr,
@@ -3357,9 +3395,15 @@ pub fn run() {
             dropdown_leave,
             freefall::freefall_open,
             freefall::freefall_close,
-            freefall::freefall_toggle,
-            freefall::freefall_resize,
-            freefall::freefall_focus_main,
+            freefall::freefall_orders,
+            freefall::freefall_show,
+            freefall::freefall_order,
+            freefall::freefall_view,
+            freefall::freefall_fit,
+            freefall::freefall_shortcut,
+            freefall::freefall_draw,
+            freefall::freefall_marks,
+            freefall::show_desk,
             local_grounder::local_grounder_status,
             local_grounder::local_grounder_pull,
             local_grounder::local_grounder_refine,
@@ -3518,6 +3562,10 @@ pub fn run() {
             }
             if window.label() != "main" {
                 return;
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                page_gone(window.app_handle());
+                freefall::forget(window.app_handle());
             }
             if matches!(event, tauri::WindowEvent::Focused(false)) {
                 computer::clear_local_gesture(window.app_handle());
@@ -3903,19 +3951,46 @@ mod acl_tests {
     #[test]
     fn only_the_main_window_can_call_desk_commands() {
         assert!(call("main", LOCAL, "is_locked").is_ok());
-        // Verify newly added embedded browser & Freefall commands are permitted for main & freefall
-        // (they fail only because mock_builder only registers is_locked, never with "not allowed").
-        for cmd in ["browser_embed_status", "browser_embed_start", "freefall_open"] {
-            let main_res = call("main", LOCAL, cmd);
-            assert!(
-                !main_res.as_ref().is_err_and(|e| e.contains("not allowed")),
-                "main must be allowed to call {cmd}: {main_res:?}"
-            );
-            let ff_res = call("freefall", LOCAL, cmd);
-            assert!(
-                !ff_res.as_ref().is_err_and(|e| e.contains("not allowed")),
-                "freefall must be allowed to call {cmd}: {ff_res:?}"
-            );
+        // Allowed commands still fail here, because mock_builder registers only is_locked,
+        // but never with "not allowed".
+        let refused = |label, cmd| call(label, LOCAL, cmd).is_err_and(|e| e.contains("not allowed"));
+        for cmd in ["browser_embed_status", "browser_embed_start", "freefall_open", "freefall_draw", "freefall_shortcut", "show_desk"] {
+            assert!(!refused("main", cmd), "main must be allowed to call {cmd}");
+        }
+        // The bar over the system only shows things and passes on what the person did in it.
+        for cmd in ["freefall_order", "freefall_view", "freefall_fit"] {
+            assert!(!refused("freefall", cmd), "the bar must be allowed to call {cmd}");
+            assert!(refused("freefall-marks", cmd), "a drawing must not be allowed to call {cmd}");
+        }
+        // What Desk draws there only shows things.
+        assert!(!refused("freefall-marks", "freefall_marks"));
+        assert!(refused("freefall", "freefall_marks"));
+        for cmd in [
+            "chat_send",
+            "screen_capture",
+            "screen_click",
+            "voice_start",
+            "freefall_orders",
+            "freefall_show",
+            "freefall_draw",
+            "freefall_open",
+            "freefall_shortcut",
+            "show_desk",
+            "computer_answer",
+            "mcp_answer_approval",
+            "chat_answer_permission",
+            "pty_write",
+            "write_text",
+            "browser_embed_start",
+        ] {
+            assert!(refused("freefall", cmd), "the bar must not be allowed to call {cmd}");
+            assert!(refused("freefall-marks", cmd), "a drawing must not be allowed to call {cmd}");
+        }
+        // An order from the bar can mean "yes, click": the window of a single session
+        // may neither take nor give one.
+        assert!(!refused("main", "freefall_orders"));
+        for cmd in ["freefall_orders", "freefall_show", "freefall_order"] {
+            assert!(refused("session-chat-1", cmd), "a session window must not be allowed to call {cmd}");
         }
         // Granted by webview, not window: the panel shares the main window.
         assert!(call_panel(LOCAL, "is_locked").is_err());
@@ -3971,6 +4046,8 @@ mod acl_tests {
             "transcription_send_phone",
             "transcription_delete",
             "screen_ax",
+            "screen_front",
+            "screen_window_at",
             "gesture_environment",
             "open_camera_settings",
             "screen_ocr",
@@ -3989,9 +4066,9 @@ mod acl_tests {
             "dropdown_leave",
             "freefall_open",
             "freefall_close",
-            "freefall_toggle",
-            "freefall_resize",
-            "freefall_focus_main",
+            "freefall_orders",
+            "freefall_show",
+            "freefall_draw",
             "local_grounder_status",
             "local_grounder_pull",
             "local_grounder_refine",

@@ -44,7 +44,9 @@ describe("computer consent boundary", () => {
     const ui = readFileSync(new URL("../src/components/ComputerControl.tsx", root), "utf8");
     expect(ui).toContain("computerGesture(event.nativeEvent)");
     expect(ui).toContain("computer.answer(p.id, allow, remember, gesture)");
-    expect(ui).toContain("if (locked || !status.enabled) return null");
+    // Hidden while locked or off. A dismissed notice stays away, a pending approval never does.
+    expect(ui).toContain("if (locked || !status.enabled || isDevPassiveGuard || (!p && dismissedKey === stateKey)) return null");
+    expect(ui).toContain("isDevPassiveGuard = Boolean(import.meta.env.DEV && !p &&");
     expect(ui).toContain("Zatrzymaj wszystko");
     expect(ui).not.toContain("dangerouslySetInnerHTML");
   });

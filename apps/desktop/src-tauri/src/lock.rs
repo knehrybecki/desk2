@@ -107,6 +107,8 @@ impl Lock {
         if !self.lock_transition() {
             return Ok(());
         }
+        // The bar stands above every window, also above the lock.
+        let _ = crate::freefall::close(app);
         if cfg!(target_os = "macos") {
             let _ = crate::menu(app, true).and_then(|m| app.set_menu(m));
         }

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "freefall",
+  "description": "Capability for the bar over the system: it shows what Desk's window tells it and passes on what the person did, nothing more",
+  "webviews": [
+    "freefall"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-freefall-fit",
+    "allow-freefall-order",
+    "allow-freefall-view"
+  ]
+}

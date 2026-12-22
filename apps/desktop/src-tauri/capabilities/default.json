@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Capability for the main window",
   "webviews": [
-    "main",
-    "freefall"
+    "main"
   ],
   "permissions": [
     "core:default",
@@ -67,6 +66,8 @@
     "allow-transcription-send-phone",
     "allow-transcription-delete",
     "allow-screen-ax",
+    "allow-screen-front",
+    "allow-screen-window-at",
     "allow-gesture-environment",
     "allow-open-camera-settings",
     "allow-screen-ocr",
@@ -360,9 +361,15 @@
     "allow-chatgpt-dot-send",
     "allow-freefall-open",
     "allow-freefall-close",
-    "allow-freefall-toggle",
-    "allow-freefall-resize",
-    "allow-freefall-focus-main",
+    "allow-freefall-orders",
+    "allow-freefall-show",
+    "allow-freefall-order",
+    "allow-freefall-view",
+    "allow-freefall-fit",
+    "allow-freefall-shortcut",
+    "allow-freefall-draw",
+    "allow-freefall-marks",
+    "allow-show-desk",
     "allow-local-grounder-status",
     "allow-local-grounder-pull",
     "allow-local-grounder-refine",

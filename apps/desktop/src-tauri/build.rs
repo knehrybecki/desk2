@@ -65,6 +65,8 @@ const COMMANDS: &[&str] = &[
     "transcription_send_phone",
     "transcription_delete",
     "screen_ax",
+    "screen_front",
+    "screen_window_at",
     "gesture_environment",
     "open_camera_settings",
     "screen_ocr",
@@ -352,9 +354,15 @@ const COMMANDS: &[&str] = &[
     "chatgpt_dot_send",
     "freefall_open",
     "freefall_close",
-    "freefall_toggle",
-    "freefall_resize",
-    "freefall_focus_main",
+    "freefall_orders",
+    "freefall_show",
+    "freefall_order",
+    "freefall_view",
+    "freefall_fit",
+    "freefall_shortcut",
+    "freefall_draw",
+    "freefall_marks",
+    "show_desk",
     "local_grounder_status",
     "local_grounder_pull",
     "local_grounder_refine",
@@ -394,6 +402,8 @@ fn main() {
     };
     println!("cargo:rustc-env=DESK_UPDATER_SIGNING_MISSING={signing_missing}");
     println!("cargo:rerun-if-changed=capabilities/default.json");
+    println!("cargo:rerun-if-changed=capabilities/freefall.json");
+    println!("cargo:rerun-if-changed=capabilities/freefall-marks.json");
     println!("cargo:rerun-if-changed=capabilities/session.json");
     let mut attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));

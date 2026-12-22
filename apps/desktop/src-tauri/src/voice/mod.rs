@@ -44,6 +44,39 @@ pub enum MicOwner {
     Wake,
 }
 
+impl MicOwner {
+    /// Does not listen while Desk itself speaks.
+    fn deaf_to_desk(self) -> bool {
+        self != Self::Hold
+    }
+
+    /// The person watches their words appear as they speak.
+    fn shows_words(self) -> bool {
+        matches!(self, Self::Chat | Self::Hold | Self::Live)
+    }
+
+    /// Nobody presses anything after a task for the screen: the silence ends it.
+    fn ends_by_silence(self) -> bool {
+        self == Self::Live
+    }
+}
+
+/// Which recording is meant. What is left out may be anything.
+#[derive(Clone, Copy, Debug, Default)]
+struct Which {
+    held_only: bool,
+    owner: Option<MicOwner>,
+    capture_id: Option<u64>,
+}
+
+impl Which {
+    fn is(&self, id: u64, owner: Option<MicOwner>, held: bool) -> bool {
+        (!self.held_only || held)
+            && self.owner.is_none_or(|one| owner == Some(one))
+            && self.capture_id.is_none_or(|one| id == one)
+    }
+}
+
 #[derive(Default)]
 struct Controls {
     current: Option<Session>,
@@ -112,10 +145,14 @@ impl Controls {
         (prev, session)
     }
 
-    fn stop_session(&mut self, held_only: bool) -> Option<Session> {
-        let session = self.current.take_if(|s| !held_only || s.held)?;
+    fn take(&mut self, which: Which) -> Option<Session> {
+        let session = self.current.take_if(|s| which.is(s.id, s.owner, s.held))?;
         session.running.store(false, Ordering::Release);
         Some(session)
+    }
+
+    fn stop_session(&mut self, held_only: bool) -> Option<Session> {
+        self.take(Which { held_only, ..Which::default() })
     }
 
     #[cfg(test)]
@@ -221,6 +258,27 @@ fn listening(
     owner: Option<MicOwner>,
     hold_id: Option<u64>,
 ) {
+    crate::freefall::emit_ui(app, "voice://state", state(listening, held, capture_id, owner, hold_id));
+}
+
+/// The recording has ended by itself after a sentence, and the sentence is on its way.
+fn sentence_over(app: &AppHandle, capture_id: u64, owner: Option<MicOwner>) {
+    crate::freefall::emit_ui(app, "voice://state", over(capture_id, owner));
+}
+
+fn over(capture_id: u64, owner: Option<MicOwner>) -> serde_json::Value {
+    let mut payload = state(false, false, Some(capture_id), owner, None);
+    payload["bySilence"] = serde_json::json!(true);
+    payload
+}
+
+fn state(
+    listening: bool,
+    held: bool,
+    capture_id: Option<u64>,
+    owner: Option<MicOwner>,
+    hold_id: Option<u64>,
+) -> serde_json::Value {
     let mut payload = serde_json::json!({ "listening": listening, "held": held });
     if let Some(id) = capture_id {
         payload["captureId"] = serde_json::json!(id);
@@ -231,26 +289,48 @@ fn listening(
     if let Some(hold_id) = hold_id {
         payload["holdId"] = serde_json::json!(hold_id);
     }
-    crate::freefall::emit_ui(app, "voice://state", payload);
+    payload
+}
+
+/// Why the microphone stays off now, whoever asks for it and whatever turns it into text.
+fn refusal(locked: bool, transcribing: bool) -> Option<&'static str> {
+    if locked {
+        return Some(tr!("Desk jest zablokowany", "Desk is locked"));
+    }
+    transcribing.then_some("Najpierw zakończ transkrypcję, aby użyć mikrofonu w innym trybie.")
 }
 
 fn start(app: &AppHandle, held: bool, owner: Option<MicOwner>) -> Result<(), String> {
-    start_with_wake_and_provider(app, held, owner, None, None)
+    start_with_wake_and_provider(app, held, owner, None, None).map(|_| ())
 }
 
 fn start_with_wake(app: &AppHandle, held: bool, owner: Option<MicOwner>, wake_word: Option<String>) -> Result<(), String> {
-    start_with_wake_and_provider(app, held, owner, wake_word, None)
+    start_with_wake_and_provider(app, held, owner, wake_word, None).map(|_| ())
 }
 
+/// Strictly honor the user's configured speech provider (Claude `/voice`, Antigravity `/voice dictate`,
+/// or Codex `/transcribe`) for dictation (`Chat` / `Hold`). NEVER silently fall back to local Whisper
+/// when the user configured a subscription provider.
+/// For `Call` (which only runs when the user explicitly selected `Lokalny` live voice) and `Live` (a task for
+/// the screen), use native_dictate only if a non-local `provider` was explicitly requested.
+fn native_provider(owner: Option<MicOwner>, requested: Option<&str>) -> Option<native_dictate::NativeDictateProvider> {
+    match owner {
+        Some(MicOwner::Chat | MicOwner::Hold) if requested.is_none() => native_dictate::saved_provider(),
+        Some(MicOwner::Wake) | None => None,
+        Some(_) => requested.and_then(native_dictate::NativeDictateProvider::parse),
+    }
+}
+
+/// Gives the number of the recording.
 fn start_with_wake_and_provider(
     app: &AppHandle,
     held: bool,
     owner: Option<MicOwner>,
     wake_word: Option<String>,
     provider: Option<String>,
-) -> Result<(), String> {
-    if transcription::is_active(app) {
-        return Err("Najpierw zakończ transkrypcję, aby użyć mikrofonu w innym trybie.".into());
+) -> Result<u64, String> {
+    if let Some(why) = refusal(app.state::<crate::lock::Lock>().is_locked(), transcription::is_active(app)) {
+        return Err(why.into());
     }
     if matches!(owner, Some(MicOwner::Chat | MicOwner::Hold)) {
         if let Some(tts) = app.try_state::<tts::Tts>() {
@@ -260,22 +340,7 @@ fn start_with_wake_and_provider(
     if app.try_state::<live::LiveHub>().is_some_and(|l| l.is_running()) {
         return Err("Trwa natywna rozmowa głosowa (Antigravity / Codex / Claude). Najpierw ją zakończ.".into());
     }
-    // Strictly honor the user's configured speech provider (Claude `/voice`, Antigravity `/voice dictate`,
-    // or Codex `/transcribe`) for dictation (`Chat` / `Hold`). NEVER silently fall back to local Whisper
-    // when the user configured a subscription provider.
-    // For `Call` (which only runs when the user explicitly selected `Lokalny` live voice), use native_dictate
-    // only if a non-local `provider` was explicitly requested.
-    let native_provider = match owner {
-        Some(MicOwner::Chat | MicOwner::Hold) => match provider.as_deref() {
-            Some(p) => native_dictate::NativeDictateProvider::parse(p),
-            None => native_dictate::saved_provider(),
-        },
-        Some(MicOwner::Call) => provider
-            .as_deref()
-            .and_then(native_dictate::NativeDictateProvider::parse),
-        _ => None,
-    };
-    if let Some(np) = native_provider {
+    if let Some(np) = native_provider(owner, provider.as_deref()) {
         // Stop any running local mic session before handing CoreAudio to the native CLI.
         stop(app, false);
         let (capture_id, hold_id) = {
@@ -290,23 +355,19 @@ fn start_with_wake_and_provider(
             };
             (controls.next_id, hid)
         };
-        return native_dictate::start(app, np, capture_id, owner, held, hold_id);
+        return native_dictate::start(app, np, capture_id, owner, held, hold_id).map(|()| capture_id);
     }
     native_dictate::cancel(app);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
-    if app.state::<crate::lock::Lock>().is_locked() {
-        return Err(tr!("Desk jest zablokowany", "Desk is locked").into());
-    }
-    if controls.same_active(held, owner) && controls.current.as_ref().is_some_and(|session| {
-        session.wake.as_ref().map(|gate| gate.lock().unwrap().phrase().to_string()) == wake_word
-    }) {
-        if let Some(cur) = controls.current.as_ref() {
-            // Re-emit listening=true with the current captureId so a newly mounted
-            // chat dictation / Freefall listener binds the active capture immediately.
-            listening(app, true, cur.held, Some(cur.id), cur.owner, cur.hold_id);
-        }
-        return Ok(());
+    if controls.same_active(held, owner)
+        && let Some(cur) = controls.current.as_ref()
+        && cur.wake.as_ref().map(|gate| gate.lock().unwrap().phrase().to_string()) == wake_word
+    {
+        // Re-emit listening=true with the current captureId so a newly mounted
+        // chat dictation / Freefall listener binds the active capture immediately.
+        listening(app, true, cur.held, Some(cur.id), cur.owner, cur.hold_id);
+        return Ok(cur.id);
     }
     if !app.state::<WhisperModel>().installed() && !app.state::<Model>().installed() {
         return Err(tr!(
@@ -363,14 +424,18 @@ fn start_with_wake_and_provider(
         return Err(e.to_string());
     }
     // The capture thread emits listening=true only after permission and stream.play() succeed.
-    Ok(())
+    Ok(worker.id)
 }
 
 fn stop(app: &AppHandle, held_only: bool) {
-    let _ = native_dictate::stop(app, held_only);
+    stop_one(app, Which { held_only, ..Which::default() });
+}
+
+fn stop_one(app: &AppHandle, which: Which) {
+    let _ = native_dictate::stop(app, which);
     let mic = app.state::<Mic>();
     let mut controls = mic.0.lock().unwrap();
-    if let Some(session) = controls.stop_session(held_only) {
+    if let Some(session) = controls.take(which) {
         listening(
             app,
             false,
@@ -384,9 +449,16 @@ fn stop(app: &AppHandle, held_only: bool) {
 
 pub fn cancel(app: &AppHandle) {
     app.state::<tts::Tts>().stop();
-    native_dictate::cancel(app);
     transcription::cancel(app);
-    let mic = app.state::<Mic>();
+    forget_page(app);
+}
+
+/// Desk's page has started anew: what the last one was recording is for nobody.
+/// A transcription goes on, the new page finds it.
+pub fn forget_page(app: &AppHandle) {
+    native_dictate::forget(app);
+    // The first page may come before the setup has got this far.
+    let Some(mic) = app.try_state::<Mic>() else { return };
     let mut controls = mic.0.lock().unwrap();
     if let Some(session) = controls.cancel_session() {
         listening(
@@ -415,7 +487,7 @@ pub fn voice_start(
     wake_word: Option<String>,
     owner: Option<MicOwner>,
     provider: Option<String>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let _ = language; // The current local recognizer detects language itself.
     if let Some(id) = model_id
         && id != model::MODEL_ID
@@ -429,24 +501,10 @@ pub fn voice_start(
     start_with_wake_and_provider(&app, false, owner, wake_word, provider)
 }
 
+/// Without `owner` and `capture_id` it stops whoever listens.
 #[tauri::command]
 pub fn voice_stop(app: AppHandle, owner: Option<MicOwner>, capture_id: Option<u64>) {
-    if owner.is_some() || capture_id.is_some() {
-        let mic = app.state::<Mic>();
-        let mut controls = mic.0.lock().unwrap();
-        if !controls.current.as_ref().is_some_and(|session| {
-            owner.is_none_or(|owner| session.owner == Some(owner)) && capture_id.is_none_or(|id| session.id == id)
-        }) {
-            drop(controls);
-            let _ = native_dictate::stop(&app, false);
-            return;
-        }
-        if let Some(session) = controls.stop_session(false) {
-            listening(&app, false, session.held, Some(session.id), session.owner, session.hold_id);
-        }
-        return;
-    }
-    stop(&app, false);
+    stop_one(&app, Which { held_only: false, owner, capture_id });
 }
 
 #[test]
@@ -499,6 +557,46 @@ fn handover_displaces_previous_owner_and_tags_distinct_captures_and_holds() {
     assert!(prev.is_none());
     assert_ne!(hold2.id, hold1.id);
     assert_eq!(hold2.hold_id, Some(2));
+}
+
+#[test]
+fn a_task_for_the_screen_is_heard_by_the_dictation_chosen_in_options() {
+    use native_dictate::NativeDictateProvider::Claude;
+    assert_eq!(native_provider(Some(MicOwner::Live), Some("claude")), Some(Claude));
+    // Without a choice, or with the local model, it stays on this computer.
+    assert_eq!(native_provider(Some(MicOwner::Live), Some("local")), None);
+    assert_eq!(native_provider(Some(MicOwner::Live), None), None);
+    assert_eq!(native_provider(Some(MicOwner::Wake), Some("claude")), None, "the wake word is never sent out");
+}
+
+#[test]
+fn a_locked_desk_opens_the_microphone_for_nobody() {
+    assert!(refusal(true, false).is_some());
+    assert!(refusal(false, true).is_some());
+    assert_eq!(refusal(false, false), None);
+}
+
+#[test]
+fn the_window_learns_that_the_silence_has_ended_a_sentence() {
+    assert_eq!(
+        over(7, Some(MicOwner::Live)),
+        serde_json::json!({ "listening": false, "held": false, "captureId": 7, "owner": "live", "bySilence": true }),
+    );
+    assert!(MicOwner::Live.ends_by_silence());
+    assert!(!MicOwner::Chat.ends_by_silence() && !MicOwner::Hold.ends_by_silence());
+}
+
+#[test]
+fn desks_own_voice_is_not_a_task_for_the_screen() {
+    assert!(MicOwner::Live.deaf_to_desk());
+    // Whoever holds the key down wants to be heard over Desk.
+    assert!(!MicOwner::Hold.deaf_to_desk());
+}
+
+#[test]
+fn the_words_of_a_task_for_the_screen_appear_as_they_are_said() {
+    assert!(MicOwner::Live.shows_words());
+    assert!(!MicOwner::Wake.shows_words(), "what is said around the wake word stays in the core");
 }
 
 #[test]

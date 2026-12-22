@@ -11,6 +11,12 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  // Desk's window, the bar over the system and what it draws there: each has a page of its own.
+  build: {
+    rollupOptions: {
+      input: Object.fromEntries(["index", "bar", "marks"].map((page) => [page, path.resolve(__dirname, `${page}.html`)])),
+    },
+  },
   // The window-theme test reads the mockup stylesheet as text.
   test: { css: { include: [/desk-proto\.css/] } },
   clearScreen: false,

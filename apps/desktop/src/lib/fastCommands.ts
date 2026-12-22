@@ -1,5 +1,5 @@
-// OpenSky-style 0 ms deterministic Polish command parser (zero LLM round-trip)
-// + parser for `[AKCJA: ...]` directives returned by any Planner (Local 2B, Claude, Codex, Antigravity).
+// OpenSky-style 0 ms deterministic Polish command parser (zero LLM round-trip).
+import { type LiveAction, type LiveScreen, toPicturePoint, validKeyCombo, validateAction } from "./screenLive";
 
 export type FastDesktopCommand =
   | { kind: "stop" }
@@ -54,43 +54,24 @@ export function parseFastPolishCommand(raw: string): FastDesktopCommand | null {
   return null;
 }
 
-export interface ParsedPlannerAction {
-  action: "open_app" | "click" | "type";
-  app?: string;
-  target?: string;
-  text?: string;
-}
-
-/** Extracts `[AKCJA: click/type/open_app {...}]` lines from any agent's text reply. */
-export function extractPlannerActions(raw: string): { cleanText: string; actions: ParsedPlannerAction[] } {
-  const actions: ParsedPlannerAction[] = [];
-  const kept: string[] = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    const m = /^\[AKCJA:\s*(\w+)\s+(\{.*\})\]$/u.exec(trimmed);
-    if (m) {
-      const tool = m[1];
-      try {
-        const args = JSON.parse(m[2]) as Record<string, unknown>;
-        if (tool === "open_app" && typeof args.app === "string" && args.app.trim()) {
-          actions.push({ action: "open_app", app: args.app.trim() });
-          continue;
-        }
-        if (tool === "click" && typeof args.target === "string" && args.target.trim()) {
-          actions.push({ action: "click", target: args.target.trim() });
-          continue;
-        }
-        if (tool === "type" && typeof args.text === "string") {
-          actions.push({
-            action: "type",
-            target: typeof args.target === "string" ? args.target.trim() : undefined,
-            text: args.text,
-          });
-          continue;
-        }
-      } catch { /* keep line as plain text if malformed JSON */ }
-    }
-    kept.push(line);
+/**
+ * A plain command as the one action it means; null when it takes an agent. `locate` finds the named control on the
+ * desktop. Only what is certain is done here: a wrong guess would be a click in the wrong place.
+ */
+export async function quickAction(
+  text: string,
+  shot: LiveScreen,
+  locate: (target: string) => Promise<{ x: number; y: number; label: string } | null>,
+): Promise<LiveAction | null> {
+  const command = parseFastPolishCommand(text);
+  let raw: object | null = null;
+  if (command?.kind === "open_app") raw = { type: "open", app: command.app };
+  // "Napisz do Anny, że…" asks for a message; only "wpisz" is a dictation.
+  else if (command?.kind === "type" && !command.target && /^wpisz\s/iu.test(text.trim())) raw = { type: "type", text: command.text };
+  else if (command?.kind === "click" && !validKeyCombo(command.target)) {
+    const found = await locate(command.target);
+    if (found) raw = { type: "click", ...toPicturePoint(found, shot), why: found.label };
   }
-  return { cleanText: kept.join("\n").trim(), actions };
+  const action = raw && validateAction(raw, shot);
+  return typeof action === "string" ? null : action;
 }

@@ -52,7 +52,7 @@ describe("animated avatar template binding", () => {
   it("renders real SVG characters with scoped status, numeric audio level and translated labels", () => {
     const out = html(
       `<sc-for list="{{agents}}" as="a"><desk-avatar id="{{a.id}}" state="{{a.state}}" audio-level="{{a.level}}" size="{{a.size}}" aria-label="Agent {{a.name}}"></desk-avatar></sc-for>`,
-      { agents: [{ id: "claude", state: "speaking", level: 0.6, size: 40, name: "One" }, { id: "codex", state: "error", level: 0, size: 20, name: "Two" }] },
+      { agents: [{ id: "bot-fix", state: "speaking", level: 0.6, size: 40, name: "One" }, { id: "bot-review", state: "error", level: 0, size: 20, name: "Two" }] },
       (text) => text.replace("Agent ", "Pomocnik "),
     );
     expect(out).not.toContain("<desk-avatar");
@@ -64,6 +64,15 @@ describe("animated avatar template binding", () => {
     const clips = [...out.matchAll(/<clipPath id="([^"]+)"/g)].map((m) => m[1]);
     expect(new Set(clips).size).toBe(2);
     expect(out).toContain("stop-color=\"var(--av-base)\"");
+  });
+
+  it("renders the maker's mark instead of a character for provider agents, with the same status and label", () => {
+    const out = html(`<desk-avatar id="{{id}}" state="error" size="{{size}}" aria-label="Agent {{id}}"></desk-avatar>`, { id: "claude", size: 20 });
+    expect(out).toContain('data-av-brand="claude"');
+    expect(out).toContain('data-state="error"');
+    expect(out).toContain("--av:20px");
+    expect(out).toContain('aria-label="Agent claude"');
+    expect(out).not.toContain("desk-av__eye");
   });
 
   it("binds boolean false, hides decorative avatars and ignores an invalid numeric size", () => {

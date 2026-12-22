@@ -247,8 +247,16 @@ pub fn status() -> RuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The cooldown list belongs to the whole process: tests that touch it take turns and start from an empty one.
+    fn own_cooldowns() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner()).clear();
+        turn
+    }
     #[test]
     fn fallback_preserves_permissions_and_stops_before_budgeted_launch() {
+        let _turn = own_cooldowns();
         let dir = tempfile::tempdir().unwrap();
         let mut spec = crate::automations::BotSpec::default();
         spec.agent = "auto".into(); spec.token_budget = 100;
@@ -334,6 +342,7 @@ mod tests {
 
     #[test]
     fn runtime_cooldown_skips_spent_accounts_and_falls_through_to_next_provider() {
+        let _turn = own_cooldowns();
         let acc1 = "claude-rt-cooldown-test-1";
         let acc2 = "claude-rt-cooldown-test-2";
         let mut av = Availability {
@@ -355,10 +364,5 @@ mod tests {
         apply_runtime_spent(&mut av);
         let d2 = router::route(&prof, &router::default_rules(), &av, &[]).unwrap();
         assert_eq!((d2.agent.as_str(), d2.account_id.as_str()), ("codex", "codex-rt-cooldown-test"));
-
-        // Clean up test keys from the process-wide cooldown map.
-        let mut map = runtime_spent_map().lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&format!("account:{acc1}"));
-        map.remove(&format!("account:{acc2}"));
     }
 }

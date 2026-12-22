@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-freefall-order"
+description = "Enables the freefall_order command without any pre-configured scope."
+commands.allow = ["freefall_order"]
+
+[[permission]]
+identifier = "deny-freefall-order"
+description = "Denies the freefall_order command without any pre-configured scope."
+commands.deny = ["freefall_order"]

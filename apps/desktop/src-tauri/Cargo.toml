@@ -109,8 +109,8 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 objc2-vision = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "block2"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSPanel", "NSScreen", "NSColor", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "NSBitmapImageRep", "NSImageRep", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSEnumerator", "block2"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 
 [dev-dependencies]

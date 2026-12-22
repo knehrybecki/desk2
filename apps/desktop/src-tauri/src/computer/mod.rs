@@ -224,9 +224,11 @@ impl Controller {
             guard_error: None,
         }
     }
-    pub fn enabled_and_running(&self) -> bool {
+    /// An action is running on its own. False while it waits for the person's
+    /// answer: they have to move the mouse to give it.
+    pub fn acting(&self) -> bool {
         let s = self.state.lock().unwrap();
-        s.enabled && !s.paused
+        s.enabled && !s.paused && s.active && s.pending.is_empty()
     }
     fn local_intent(&self) -> Option<LocalIntent> {
         let s = self.state.lock().unwrap();

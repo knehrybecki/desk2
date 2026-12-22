@@ -1,13 +1,17 @@
+//! The hand of a Live session: moves the pointer, clicks and types.
+//!
+//! A click is a real one, at the pointer, as if the person made it. Mouse
+//! events sent to a single process carry no window, and applications ignore
+//! them. So the target is checked again right before the button goes down:
+//! the person has not taken the mouse, the same window is still there, it is the
+//! one that they have agreed to and it is not Desk. Every event carries
+//! `LIVE_EVENT_TAG`, so Desk never takes it for the person's own consent.
+//! Keys go straight to the application in front: they cannot land in Desk.
 use super::{
-    Button,
-    input_target::{WindowAtPoint, allowed_owner, pointer_owner},
-    keys,
-};
-use core_foundation::{
-    base::{CFType, TCFType},
-    dictionary::CFDictionary,
-    number::CFNumber,
-    string::CFString,
+    Button, ax, control, desktop, frame,
+    input_target::{Receiver, allowed_owner, click_target, still_there},
+    keys, on_main,
+    windows::ScreenWindow,
 };
 use core_graphics::{
     display::CGDisplay,
@@ -17,14 +21,11 @@ use core_graphics::{
     },
     event_source::{CGEventSource, CGEventSourceStateID},
     geometry::CGPoint,
-    window::{
-        copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
-        kCGWindowListOptionOnScreenOnly,
-    },
 };
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use std::ffi::c_void;
+use std::{thread::sleep, time::Duration};
+use tauri::AppHandle;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -52,6 +53,22 @@ pub(super) fn require_access() -> Result<(), String> {
 const EVENT_ERROR: &str = "Cannot create CoreGraphics event";
 const WINDOW_ERROR: &str = "Nie można ustalić okna docelowego. Nic nie wykonano.";
 
+fn taken() -> String {
+    tr!("Mysz się poruszyła, więc nic nie kliknięto.", "The mouse moved, so nothing was clicked.").into()
+}
+
+/// The way of the pointer: 12 steps, about a fifth of a second.
+const STEPS: u32 = 12;
+const STEP: Duration = Duration::from_millis(14);
+/// Time for the page or menu under the pointer to react to it.
+const ARRIVED: Duration = Duration::from_millis(40);
+const HELD: Duration = Duration::from_millis(30);
+const BETWEEN_CLICKS: Duration = Duration::from_millis(60);
+
+type Point = (f64, f64);
+/// Fails once the person stopped, paused or locked Desk.
+pub(super) type Check<'a> = &'a dyn Fn() -> Result<(), String>;
+
 fn tagged(event: &CGEvent) {
     event.set_integer_value_field(
         EventField::EVENT_SOURCE_USER_DATA,
@@ -73,102 +90,124 @@ fn foreground_pid() -> Result<i32, String> {
     })
 }
 
-fn pointer_pid(pos: CGPoint) -> Result<i32, String> {
-    let list = copy_window_info(
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-        kCGNullWindowID,
-    )
-    .ok_or(WINDOW_ERROR)?;
-    let mut windows = Vec::new();
-    for raw in list.iter() {
-        // SAFETY: the Quartz window array owns a CFDictionary per entry.
-        let entry = unsafe { CFType::wrap_under_get_rule(*raw) };
-        let dictionary = |item: &CFType| {
-            (item.type_of() == CFDictionary::<*const c_void, *const c_void>::type_id()).then(
-                || unsafe {
-                    CFDictionary::<CFString, CFType>::wrap_under_get_rule(
-                        item.as_CFTypeRef().cast(),
-                    )
-                },
-            )
-        };
-        let info = dictionary(&entry).ok_or(WINDOW_ERROR)?;
-        let pid = info
-            .find(&CFString::new("kCGWindowOwnerPID"))
-            .and_then(|v| v.downcast::<CFNumber>())
-            .and_then(|v| v.to_i64())
-            .and_then(|pid| i32::try_from(pid).ok())
-            .ok_or(WINDOW_ERROR)?;
-        let raw_bounds = info
-            .find(&CFString::new("kCGWindowBounds"))
-            .ok_or(WINDOW_ERROR)?;
-        let bounds = dictionary(&raw_bounds).ok_or(WINDOW_ERROR)?;
-        let get = |key| {
-            bounds
-                .find(&CFString::new(key))
-                .and_then(|v| v.downcast::<CFNumber>())
-                .and_then(|v| v.to_f64())
-                .ok_or(WINDOW_ERROR)
-        };
-        windows.push(WindowAtPoint {
-            pid,
-            bounds: [get("X")?, get("Y")?, get("Width")?, get("Height")?],
-        });
-    }
+/// The process and the window behind the number that macOS gave for a place.
+/// Never Desk.
+fn target(hit: i64) -> Result<(i32, ScreenWindow), String> {
+    let windows = desktop::windows()?;
     autoreleasepool(|_| {
-        pointer_owner(pos.x, pos.y, windows, |pid| {
+        let owner = |pid| {
             let bundle = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
                 .and_then(|app| app.bundleIdentifier())
                 .map(|value| value.to_string());
             allowed_owner(std::process::id() as i32, pid, bundle.as_deref())
-        })
+        };
+        click_target(hit, &windows, owner, foreground_pid).map(|(pid, window)| (pid, window.clone()))
     })
+}
+
+/// Who would get a click at this point now.
+fn receiver_at(app: &AppHandle, at: Point) -> Result<Receiver, String> {
+    target(super::hit(app, at)?).map(|(pid, window)| (pid, window.number))
+}
+
+/// Who gets a click of Desk at this point. Its bar steps aside for that, so what
+/// counts is below the bar.
+fn below_bar(app: &AppHandle, (x, y): Point) -> Result<(i32, ScreenWindow), String> {
+    target(on_main(app, move |main| match desktop::window_at(x, y, 0, main) {
+        bar if crate::freefall::is_bar(bar) => desktop::window_at(x, y, bar, main),
+        hit => hit,
+    })?)
+}
+
+/// The application and the window that get a click at this point.
+pub(super) fn window_at(app: &AppHandle, x: f64, y: f64) -> Result<super::Front, String> {
+    let (pid, window) = below_bar(app, place(x, y)?)?;
+    let app = autoreleasepool(|_| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|app| app.localizedName())
+            .map(|name| name.to_string())
+    });
+    Ok(super::Front {
+        app: app.unwrap_or_default(),
+        window: window.name().into(),
+        id: Some(window.number),
+    })
+}
+
+/// The box of the button, link or field that a click at this point would press.
+pub(super) fn control_at(app: &AppHandle, at: Point) -> Option<frame::Rect> {
+    let (pid, _) = below_bar(app, at).ok()?;
+    control::around(at, &ax::chain_at(pid, at))
 }
 
 fn source() -> Result<CGEventSource, String> {
     CGEventSource::new(CGEventSourceStateID::CombinedSessionState).map_err(|_| EVENT_ERROR.into())
 }
 
-fn point(x: f64, y: f64) -> Result<CGPoint, String> {
-    let bounds = CGDisplay::main().bounds();
-    let (rx, ry) = super::point_in_bounds(
-        x,
-        y,
-        bounds.origin.x,
-        bounds.origin.y,
-        bounds.size.width,
-        bounds.size.height,
-    )?;
-    Ok(CGPoint::new(rx, ry))
+fn pointer() -> Result<Point, String> {
+    let at = CGEvent::new(source()?).map_err(|_| EVENT_ERROR)?.location();
+    Ok((at.x, at.y))
 }
 
-fn move_cursor(pos: CGPoint) -> Result<(), String> {
-    let event = CGEvent::new_mouse_event(source()?, Kind::MouseMoved, pos, CGMouseButton::Left)
+fn displays() -> Vec<frame::Rect> {
+    desktop::displays().iter().map(|d| d.bounds).collect()
+}
+
+fn place(x: f64, y: f64) -> Result<Point, String> {
+    frame::on_desktop(x, y, &displays())
+}
+
+fn put_pointer((x, y): Point) -> Result<(), String> {
+    let at = CGPoint::new(x, y);
+    let event = CGEvent::new_mouse_event(source()?, Kind::MouseMoved, at, CGMouseButton::Left)
         .map_err(|_| EVENT_ERROR)?;
-    CGDisplay::warp_mouse_cursor_position(pos).map_err(|e| format!("Cannot move cursor: {e:?}"))?;
+    CGDisplay::warp_mouse_cursor_position(at).map_err(|e| format!("Cannot move cursor: {e:?}"))?;
+    // After a warp macOS ignores the real mouse for a quarter of a second.
+    // This ends that at once: the person must be able to take the mouse.
+    let _ = CGDisplay::associate_mouse_and_mouse_cursor_position(true);
     tagged(&event);
     event.post(HID);
     Ok(())
 }
 
-pub(super) fn move_to(x: f64, y: f64) -> Result<(), String> {
-    require_access()?;
-    move_cursor(point(x, y)?)
+fn glide(to: Point, check: Check) -> Result<(), String> {
+    let mut placed = pointer()?;
+    for step in frame::path(placed, to, STEPS, &displays()) {
+        check()?;
+        if frame::moved_away(placed, pointer()?) {
+            return Err(taken());
+        }
+        put_pointer(step)?;
+        placed = step;
+        sleep(STEP);
+    }
+    sleep(ARRIVED);
+    Ok(())
 }
 
+pub(super) fn move_to(x: f64, y: f64, check: Check) -> Result<(), String> {
+    require_access()?;
+    glide(place(x, y)?, check)
+}
+
+/// `agreed`: the number of the window that the person has agreed to.
 pub(super) fn click(
+    app: &AppHandle,
     x: Option<f64>,
     y: Option<f64>,
     button: Button,
     double: bool,
+    agreed: Option<i64>,
+    check: Check,
 ) -> Result<(), String> {
     require_access()?;
-    let pos = match (x, y) {
-        (Some(x), Some(y)) => point(x, y)?,
-        (None, None) => CGEvent::new(source()?).map_err(|_| EVENT_ERROR)?.location(),
+    let at = match (x, y) {
+        (Some(x), Some(y)) => place(x, y)?,
+        (None, None) => pointer()?,
         _ => return Err("Specify both x and y, or neither".into()),
     };
-    let pid = pointer_pid(pos)?;
+    let meant = receiver_at(app, at)?;
+    glide(at, check)?;
     let (down, up, button) = match button {
         Button::Left => (Kind::LeftMouseDown, Kind::LeftMouseUp, CGMouseButton::Left),
         Button::Right => (
@@ -181,19 +220,23 @@ pub(super) fn click(
     for count in 1..=if double { 2 } else { 1 } {
         // Construct both events before posting either to avoid a stuck button.
         let make = |kind| {
-            CGEvent::new_mouse_event(src.clone(), kind, pos, button).map_err(|_| EVENT_ERROR)
-        };
-        let events = [make(down)?, make(up)?];
-        if pointer_pid(pos)? != pid {
-            return Err(WINDOW_ERROR.into());
-        }
-        for event in events {
+            let event =
+                CGEvent::new_mouse_event(src.clone(), kind, CGPoint::new(at.0, at.1), button)
+                    .map_err(|_| EVENT_ERROR)?;
             event.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, count);
             tagged(&event);
-            // Never hand the event to whatever happens to be frontmost after
-            // validation. In particular it cannot be routed to Desk.
-            event.post_to_pid(pid);
+            Ok::<_, String>(event)
+        };
+        let (down, up) = (make(down)?, make(up)?);
+        check()?;
+        if frame::moved_away(at, pointer()?) {
+            return Err(taken());
         }
+        still_there(meant, agreed, receiver_at(app, at)?)?;
+        down.post(HID);
+        sleep(HELD);
+        up.post(HID);
+        sleep(BETWEEN_CLICKS);
     }
     Ok(())
 }
@@ -211,7 +254,7 @@ pub(super) fn desk_is_frontmost() -> bool {
 const MAX_TYPED: usize = 2000;
 
 /// Types text as Unicode key events (layout independent), 16 UTF-16 units at a time.
-pub(super) fn type_text(text: &str) -> Result<(), String> {
+pub(super) fn type_text(text: &str, check: Check) -> Result<(), String> {
     require_access()?;
     if text.chars().count() > MAX_TYPED {
         return Err("Text is too long".into());
@@ -232,6 +275,7 @@ pub(super) fn type_text(text: &str) -> Result<(), String> {
         let (down, up) = (make(true)?, make(false)?);
         down.set_string(&chunk);
         up.set_string(&chunk);
+        check()?;
         if foreground_pid()? != pid {
             return Err(WINDOW_ERROR.into());
         }
@@ -245,7 +289,7 @@ pub(super) fn type_text(text: &str) -> Result<(), String> {
 }
 
 /// Presses one key combination such as `return` or `cmd+t`.
-pub(super) fn press_key(combo: &str) -> Result<(), String> {
+pub(super) fn press_key(combo: &str, check: Check) -> Result<(), String> {
     require_access()?;
     let (code, mods) = keys::parse_combo(combo)?;
     let pid = foreground_pid()?;
@@ -265,6 +309,7 @@ pub(super) fn press_key(combo: &str) -> Result<(), String> {
     let (down, up) = (make(true)?, make(false)?);
     down.set_flags(flags);
     up.set_flags(flags);
+    check()?;
     if foreground_pid()? != pid {
         return Err(WINDOW_ERROR.into());
     }
@@ -278,12 +323,8 @@ pub(super) fn press_key(combo: &str) -> Result<(), String> {
 /// Pointer position and seconds since the last key press, to notice the
 /// person taking over. Reads only; needs no permission.
 pub(super) fn activity() -> Result<super::Activity, String> {
-    let pos = CGEvent::new(source()?).map_err(|_| EVENT_ERROR)?.location();
+    let (x, y) = pointer()?;
     // SAFETY: plain value arguments; 1 = HID system state, 10 = key down.
-    let key_idle = unsafe { CGEventSourceSecondsSinceLastEventType(1, 10) };
-    Ok(super::Activity {
-        x: pos.x,
-        y: pos.y,
-        key_idle_secs: key_idle,
-    })
+    let key_idle_secs = unsafe { CGEventSourceSecondsSinceLastEventType(1, 10) };
+    Ok(super::Activity { x, y, key_idle_secs })
 }

@@ -7,6 +7,9 @@ pub const N: usize = 1024;
 pub type Block = [f32; N];
 const PRE_ROLL: usize = 24;
 const DEFAULT_SILENCE_MS: usize = 950;
+/// What the local models take at once.
+const MAX_SECS: usize = 14;
+const MIN_SPEECH_MS: usize = 300;
 
 #[derive(Clone, Copy)]
 pub struct Level {
@@ -58,6 +61,8 @@ struct Segment {
 pub struct Vad {
     rate: usize,
     silence_ms: usize,
+    max_secs: usize,
+    min_speech_ms: usize,
     floor: f32,
     pre: VecDeque<Block>,
     hot: usize,
@@ -70,9 +75,16 @@ impl Vad {
     }
 
     pub fn new_with_silence_ms(rate: u32, silence_ms: usize) -> Self {
+        Self::with_limit(rate, silence_ms, MAX_SECS, MIN_SPEECH_MS)
+    }
+
+    /// `max_secs`: a longer sentence is cut there. `min_speech_ms`: anything shorter is none.
+    pub fn with_limit(rate: u32, silence_ms: usize, max_secs: usize, min_speech_ms: usize) -> Self {
         Self {
             rate: rate as usize,
             silence_ms: silence_ms.max(250),
+            max_secs,
+            min_speech_ms,
             floor: 0.004,
             pre: VecDeque::with_capacity(PRE_ROLL),
             hot: 0,
@@ -116,7 +128,7 @@ impl Vad {
         } else {
             segment.quiet += N;
         }
-        if segment.quiet * 1000 >= self.rate * self.silence_ms || segment.audio.len() >= self.rate * 14 {
+        if segment.quiet * 1000 >= self.rate * self.silence_ms || segment.audio.len() >= self.rate * self.max_secs {
             return (level, self.finish());
         }
         (level, None)
@@ -141,8 +153,8 @@ impl Vad {
     /// Key-up also ends speech, without waiting for 700 ms of silence.
     pub fn finish(&mut self) -> Option<Vec<f32>> {
         let mut segment = self.segment.take()?;
-        segment.audio.truncate(self.rate * 14);
-        (segment.speech * 10 >= self.rate * 3).then_some(segment.audio)
+        segment.audio.truncate(self.rate * self.max_secs);
+        (segment.speech * 1000 >= self.rate * self.min_speech_ms).then_some(segment.audio)
     }
 }
 

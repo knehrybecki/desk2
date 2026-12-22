@@ -159,6 +159,68 @@ fn pause_revokes_pending_requests_observations_and_app_grants() {
     assert!(c.call("voice", observe(), &*f, &|| true).is_ok());
     a.join().unwrap();
 }
+/// Runs one action and notes at each step whether moving the mouse would pause it.
+struct Watched {
+    fake: Fake,
+    controller: Arc<Controller>,
+    acting_during_act: AtomicBool,
+}
+impl Backend for Watched {
+    fn permissions(&self) -> Permissions {
+        self.fake.permissions()
+    }
+    fn target(&self, app: &str) -> Result<Target, String> {
+        self.fake.target(app)
+    }
+    fn observe(
+        &self,
+        target: &Target,
+        screenshot: bool,
+        check: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(Vec<Element>, Option<String>), String> {
+        self.fake.observe(target, screenshot, check)
+    }
+    fn act(&self, plan: &Plan, check: &dyn Fn() -> Result<(), String>) -> Result<Value, String> {
+        self.acting_during_act.store(self.controller.acting(), Ordering::SeqCst);
+        self.fake.act(plan, check)
+    }
+}
+#[test]
+fn the_persons_mouse_interrupts_a_running_action_but_not_the_way_to_the_consent_button() {
+    let c = Arc::new(Controller::default());
+    c.configure(true, true);
+    // Nothing runs: the person simply uses the Mac.
+    assert!(!c.acting());
+    let backend = Arc::new(Watched {
+        fake: Fake::default(),
+        controller: c.clone(),
+        acting_during_act: AtomicBool::new(false),
+    });
+    let worker = {
+        let (c, backend) = (c.clone(), backend.clone());
+        let open = Action::Open { app: "test.notes".into() };
+        std::thread::spawn(move || c.call("chat", open, &*backend, &|| true))
+    };
+    let until = Instant::now() + Duration::from_secs(3);
+    while c.status().pending.is_empty() {
+        assert!(Instant::now() < until, "no pending human approval");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!c.acting(), "the person has to move the mouse to answer");
+    c.answer(&c.status().pending[0].id.clone(), true, false).unwrap();
+    assert!(worker.join().unwrap().is_ok());
+    assert!(backend.acting_during_act.load(Ordering::SeqCst));
+    assert!(!c.acting());
+}
+#[test]
+fn a_pause_holds_agents_but_not_the_persons_own_live_session() {
+    let c = Controller::default();
+    assert!(require_switched_on(&c.status()).is_err());
+    c.configure(true, true);
+    c.pause();
+    assert!(require_status(&c.status()).is_err());
+    assert!(require_switched_on(&c.status()).is_ok());
+}
 #[test]
 fn revoked_caller_and_disabled_setting_cannot_use_an_old_approval() {
     let c = Arc::new(Controller::default());

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-freefall-view"
+description = "Enables the freefall_view command without any pre-configured scope."
+commands.allow = ["freefall_view"]
+
+[[permission]]
+identifier = "deny-freefall-view"
+description = "Denies the freefall_view command without any pre-configured scope."
+commands.deny = ["freefall_view"]

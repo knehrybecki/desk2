@@ -304,14 +304,6 @@ export const RIPPLES = Array.from({ length: 17 }, (_, i) => {
   };
 });
 
-export const CLICK_MODELS = [
-  "Claude Opus 5.5",
-  "GPT-6.3-Astra",
-  "GPT-6.1 Terra",
-  "Gemini",
-  "Lokalny (Serwer Desk)",
-] as const;
-
 export const LIVE_HISTORY_SEED: readonly { title: string; meta: string }[] = [
   { title: "Migracja webhooków na stagingu", meta: "dziś 21:44 · 3 min 12 s · Claude" },
   { title: "Raport sprzedaży w arkuszu", meta: "dziś 16:05 · 7 min · GPT-6.3" },

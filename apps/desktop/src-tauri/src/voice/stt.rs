@@ -69,10 +69,8 @@ impl DictJob {
     fn stale(&self) -> bool {
         self.session.stale(self.partial)
             || self.app.state::<crate::lock::Lock>().is_locked()
-            || (matches!(
-                self.session.owner,
-                Some(MicOwner::Wake | MicOwner::Call | MicOwner::Chat)
-            ) && self.app.state::<super::tts::Tts>().is_speaking())
+            || (self.session.owner.is_some_and(MicOwner::deaf_to_desk)
+                && self.app.state::<super::tts::Tts>().is_speaking())
     }
 }
 
@@ -121,16 +119,16 @@ impl Stt {
                                 if let Some((kind, engine)) = &mut recognizer
                                     && !job.stale()
                                 {
-                                    // Skip mid-utterance partials on CPU-heavy WhisperSmall and
-                                    // non-dictation WhisperTurbo calls; for interactive dictation
-                                    // (`Chat`/`Hold`) stream live words into the input box.
                                     let is_dictation = matches!(
                                         job.session.owner,
                                         Some(MicOwner::Chat | MicOwner::Hold)
                                     );
+                                    // Skip mid-utterance partials on CPU-heavy WhisperSmall, and on
+                                    // WhisperTurbo when nobody watches the words appear.
+                                    let watched = job.session.owner.is_some_and(MicOwner::shows_words);
                                     if job.partial
                                         && (*kind == ActiveSttKind::WhisperSmall
-                                            || (*kind == ActiveSttKind::WhisperTurbo && !is_dictation))
+                                            || (*kind == ActiveSttKind::WhisperTurbo && !watched))
                                     {
                                         pending.store(false, Ordering::Release);
                                         continue;

@@ -1,0 +1,265 @@
+// The bar over the whole system. Its page only shows a BarView and sends back BarOrders; the session, the
+// microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
+import type { Lang } from "@/i18n";
+import type { LiveOutcome, LiveState } from "./liveSession";
+import type { LiveAction } from "./screenLive";
+
+export type BarMode =
+  | "idle" | "listening" | "working" | "consent" | "paused" | "done" | "answer" | "off" | "permissions" | "error";
+
+export type BarPermissionId = "screen" | "accessibility";
+export interface BarPermission { id: BarPermissionId; name: string; why: string; ok: boolean }
+
+export interface BarOptions {
+  /** Pytaj przed kliknięciem i pisaniem. */
+  ask: boolean;
+  takeover: boolean;
+  draw: boolean;
+  /** The keys that open the bar, as shown to the person. */
+  shortcut: string;
+}
+
+export interface BarView {
+  mode: BarMode;
+  /** For the few fixed texts of the page: all others come from here ready to show. */
+  lang: Lang;
+  /** The application Desk works in. */
+  app: string;
+  listening: boolean;
+  /** The one large line: what Desk hears, does, asks, answers, or what went wrong. */
+  text: string;
+  /** The smaller line below it. */
+  detail: string;
+  /** The task ended well. */
+  ok: boolean;
+  /** The two answers to the question, and the picture that it is about. After an error `yes` tries it once more. */
+  yes: string;
+  no: string;
+  frame: string;
+  permissions: BarPermission[];
+  options: BarOptions;
+}
+
+/** What Desk draws over the other applications while the bar is open. */
+export interface BarMarks {
+  /** The part of the desktop from the agent's picture, in points. The rest is counted from its corner. */
+  area: { x: number; y: number; width: number; height: number };
+  labels: { x: number; y: number; text: string }[];
+  /** The place that gets the click Desk asks about. */
+  target: { x: number; y: number } | null;
+}
+
+export type BarOrder =
+  /** The bar has opened; `voice`: the person called it out loud, so it listens whatever they have chosen for the keys. */
+  | { type: "opened"; voice: boolean }
+  /** The person is done with the bar: Esc, or its shortcut again. */
+  | { type: "leave" }
+  | { type: "say"; text: string }
+  /** Off: the person has said it all, and the sentence counts. */
+  | { type: "listen"; on: boolean }
+  /** The person writes instead: whatever the microphone has heard does not count. */
+  | { type: "typing" }
+  | { type: "stop" }
+  | { type: "resume" }
+  | { type: "retry" }
+  | { type: "answer"; allow: boolean; always: boolean; frame: string }
+  | ({ type: "options" } & Partial<Omit<BarOptions, "shortcut">>)
+  | { type: "permission"; id: BarPermissionId }
+  /** Desk's Options: the switch for control of the computer, or the keys that open the bar. */
+  | { type: "settings"; tab: "browser" | "shortcuts" };
+
+export interface BarState {
+  live: LiveState;
+  /** The application in front. */
+  app: string;
+  listening: boolean;
+  /** What the microphone has heard so far. */
+  heard: string;
+  /** The person stopped the last task. */
+  stopped: boolean;
+  error: string;
+  /** The bar has something to try again after that error. */
+  again: boolean;
+  /** Control of the computer is switched off in Options. */
+  off: boolean;
+  /** Set while Desk lacks a permission it needs now. */
+  missing: Record<BarPermissionId, boolean> | null;
+  shortcut: string;
+  lang: Lang;
+}
+
+type Tr = (text: string, vars?: Record<string, string | number>) => string;
+
+/** What fits in the small form of the bar. */
+const ONE_LINE = 44;
+
+const KEYS: Record<string, string> = {
+  cmd: "⌘", command: "⌘", meta: "⌘", shift: "⇧", alt: "⌥", option: "⌥", ctrl: "⌃", control: "⌃",
+  return: "Enter", enter: "Enter", tab: "Tab", backspace: "Backspace", delete: "Delete", escape: "Esc", esc: "Esc",
+  left: "←", right: "→", up: "↑", down: "↓", home: "Home", end: "End", pageup: "Page Up", pagedown: "Page Down",
+};
+/** "cmd+shift+t" as it stands on the keyboard: ⌘⇧T. */
+const keysText = (combo: string, tr: Tr): string =>
+  combo.split("+").map((k) => (k === "space" ? tr("Spacja") : (KEYS[k] ?? k.toUpperCase()))).join("");
+
+/** What Desk does at the moment. */
+function activity(live: LiveState, tr: Tr): string {
+  const last = live.lines.at(-1);
+  const said = last?.cls === "ln-a" ? last.text : "";
+  const a = live.doing;
+  if (!a) return said ? tr("Sprawdzam, co się zmieniło") : tr("Patrzę na ekran");
+  switch (a.type) {
+    case "click":
+      if (!a.why) return tr("Klikam");
+      if (a.double) return tr("Klikam dwa razy „{x}”", { x: a.why });
+      return a.button === "right" ? tr("Klikam prawym przyciskiem „{x}”", { x: a.why }) : tr("Klikam „{x}”", { x: a.why });
+    case "type":
+      return said && said.length <= ONE_LINE ? said : tr("Piszę");
+    case "key":
+      return tr("Naciskam {x}", { x: keysText(a.key, tr) });
+    case "open":
+      return tr("Otwieram {x}", { x: a.app });
+    case "move":
+    case "label":
+      return tr("Pokazuję na ekranie");
+  }
+}
+
+/** The person approves exactly this: the text is never shortened. */
+function question(a: LiveAction, window: string, tr: Tr): Pick<BarView, "text" | "detail" | "yes" | "no"> {
+  const where = window ? tr("Okno „{x}”", { x: window }) : "";
+  switch (a.type) {
+    case "type": {
+      const answers = { yes: tr("Wpisz"), no: tr("Nie wpisuj") };
+      return a.text.length <= ONE_LINE
+        ? { text: tr("Wpisać „{x}”?", { x: a.text }), detail: where, ...answers }
+        // The window first: the end of a long text lies below the edge, until the person scrolls.
+        : { text: tr("Wpisać ten tekst?"), detail: `${where && `${where}\n`}„${a.text}”`, ...answers };
+    }
+    case "key":
+      return { text: tr("Nacisnąć {x}?", { x: keysText(a.key, tr) }), detail: where, yes: tr("Naciśnij"), no: tr("Nie naciskaj") };
+    case "open":
+      return { text: tr("Otworzyć aplikację {x}?", { x: a.app }), detail: "", yes: tr("Otwórz"), no: tr("Nie otwieraj") };
+    default: {
+      const click = a.type === "click" ? a : null;
+      const text = !click?.why
+        ? tr("Kliknąć w tym miejscu?")
+        : click.double
+          ? tr("Kliknąć dwa razy „{x}”?", { x: click.why })
+          : click.button === "right"
+            ? tr("Kliknąć prawym przyciskiem „{x}”?", { x: click.why })
+            : tr("Kliknąć „{x}”?", { x: click.why });
+      return { text, detail: where, yes: tr("Kliknij"), no: tr("Nie klikaj") };
+    }
+  }
+}
+
+/** A task that is simply over folds into one line; what the person should read or answer stays open. */
+function ending(o: LiveOutcome, labels: number, tr: Tr): Pick<BarView, "mode" | "text" | "ok"> {
+  const simple = o.say.length <= ONE_LINE && !o.say.endsWith("?");
+  if (simple && o.denied) return { mode: "done", ok: false, text: o.say || tr("Dobrze, nie robię tego") };
+  if (simple && o.done && o.acted > 0) return { mode: "done", ok: true, text: o.say || tr("Gotowe") };
+  const nothing = labels > 0 ? tr("Pokazuję na ekranie") : tr("Nie wiem, jak to zrobić. Powiedz to inaczej.");
+  return { mode: "answer", ok: false, text: o.say || nothing };
+}
+
+export function barView(s: BarState, tr: Tr): BarView {
+  const { live } = s;
+  const { ask, takeover, draw } = live.options;
+  const show = (mode: BarMode, more: Partial<BarView> = {}): BarView => ({
+    mode, lang: s.lang, app: live.shot?.targetApp || s.app, listening: s.listening, text: "", detail: "", ok: false,
+    yes: "", no: "", frame: "", permissions: [],
+    options: { ask: ask && !live.trusted, takeover, draw, shortcut: s.shortcut },
+    ...more,
+  });
+  if (s.off) {
+    return show("off", { text: tr("Sterowanie komputerem jest wyłączone"), detail: tr("Desk nie patrzy teraz na ekran i niczego nie klika.") });
+  }
+  if (s.missing) {
+    const { screen, accessibility } = s.missing;
+    return show("permissions", {
+      text: accessibility
+        ? tr("Desk nie widzi jeszcze ekranu")
+        : screen
+          ? tr("Desk nie może jeszcze klikać ani pisać")
+          : tr("Desk nie widzi jeszcze ekranu i nie może klikać"),
+      detail: screen ? "" : tr("Po włączeniu macOS poprosi o ponowne otwarcie Desk."),
+      permissions: [
+        { id: "screen", name: tr("Nagrywanie ekranu"), why: tr("widzi to, co Ty"), ok: screen },
+        { id: "accessibility", name: tr("Dostępność"), why: tr("klika i pisze"), ok: accessibility },
+      ],
+    });
+  }
+  if (live.consent) {
+    const { action, target, frame } = live.consent;
+    return show("consent", { ...question(action, target?.window ?? "", tr), frame, app: target?.app ?? "" });
+  }
+  if (live.phase === "paused") return show("paused");
+  if (live.phase === "running" && live.status !== "listening") return show("working", { text: activity(live, tr) });
+  if (s.error) {
+    return show("error", { text: tr("Nie udało się tego zrobić"), detail: s.error, yes: s.again ? tr("Spróbuj ponownie") : "" });
+  }
+  if (s.stopped) return show("done", { text: tr("Zatrzymane") });
+  const words = s.listening ? s.heard : "";
+  if (live.outcome && !words) return show("done", ending(live.outcome, live.labels.length, tr));
+  return show(s.listening ? "listening" : "idle", { text: words, app: s.app });
+}
+
+/** Null when there is nothing to draw. */
+export function barMarks({ shot, labels, consent, cursor }: LiveState): BarMarks | null {
+  const target = consent && cursor;
+  if (!shot || (labels.length === 0 && !target)) return null;
+  const { screenX = 0, screenY = 0, screenWidth: width, screenHeight: height } = shot;
+  const place = (p: { x: number; y: number }) => ({ x: (p.x / 100) * width, y: (p.y / 100) * height });
+  return {
+    area: { x: screenX, y: screenY, width, height },
+    labels: labels.map(({ text, ...at }) => ({ ...place(at), text })),
+    target: target && place(target),
+  };
+}
+
+/** Null for anything that is not exactly an order: one of them means "yes, click". */
+export function parseOrder(text: string): BarOrder | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  switch (o.type) {
+    case "leave":
+    case "typing":
+    case "stop":
+    case "resume":
+    case "retry":
+      return { type: o.type };
+    case "opened":
+      return typeof o.voice === "boolean" ? { type: "opened", voice: o.voice } : null;
+    case "listen":
+      return typeof o.on === "boolean" ? { type: "listen", on: o.on } : null;
+    case "say":
+      return typeof o.text === "string" && o.text.trim() ? { type: "say", text: o.text } : null;
+    case "answer":
+      return typeof o.allow === "boolean" && typeof o.always === "boolean" && typeof o.frame === "string"
+        ? { type: "answer", allow: o.allow, always: o.always, frame: o.frame }
+        : null;
+    case "permission":
+      return o.id === "screen" || o.id === "accessibility" ? { type: "permission", id: o.id } : null;
+    case "settings":
+      return o.tab === "browser" || o.tab === "shortcuts" ? { type: "settings", tab: o.tab } : null;
+    case "options": {
+      const order: BarOrder = { type: "options" };
+      for (const key of ["ask", "takeover", "draw"] as const) {
+        const value = o[key];
+        if (value === undefined) continue;
+        if (typeof value !== "boolean") return null;
+        order[key] = value;
+      }
+      return order;
+    }
+    default:
+      return null;
+  }
+}

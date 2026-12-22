@@ -625,6 +625,8 @@ export interface VoiceEvents {
     captureId?: number;
     owner?: MicOwner | null;
     holdId?: number | null;
+    /** It has ended by itself after a sentence, and the sentence is still on its way. */
+    bySilence?: boolean;
   };
   "voice://error": { message: string; owner?: MicOwner | null; captureId?: number };
   "voice://live": VoiceLiveEvent;
@@ -660,13 +662,19 @@ export interface ScreenOcr {
   confidence: number;
 }
 
-/** A screenshot of the primary display, kept in the support dir (newest few only). */
+/**
+ * A picture of the display with the front window (on a very wide display: of the area around that window),
+ * kept in the support dir (newest few only).
+ */
 export interface ScreenCapture {
   path: string;
   /** Size of the PNG in pixels (what the model sees). */
   width: number;
   height: number;
-  /** Size of the primary display in Quartz points (what clicks use). */
+  /** Top left corner of the captured area in global Quartz points; 0 when missing. */
+  screenX?: number;
+  screenY?: number;
+  /** Size of the captured area in Quartz points (what clicks use). */
   screenWidth: number;
   screenHeight: number;
   /** The same PNG, for the preview (the webview cannot read local files). */
@@ -674,6 +682,15 @@ export interface ScreenCapture {
   /** Frontmost application and focused window title when the frame was captured. */
   targetApp?: string;
   targetWindow?: string;
+  /** Quartz number of that window: it stays the same while the title changes. */
+  targetId?: number;
+}
+
+/** The application in front and its window, read without scanning the window's contents. */
+export interface ScreenFront {
+  app: string;
+  window: string;
+  id: number | null;
 }
 
 /** Pointer position and seconds since the last key press: to notice a person taking over. */
@@ -686,6 +703,8 @@ export interface ScreenActivity {
 export type ScreenClick = (ScreenPoint | { x?: never; y?: never }) & {
   button?: "left" | "right";
   double?: boolean;
+  /** Quartz number of the only window that may get it. */
+  window?: number | null;
 };
 
 /** Argument objects and resolved Tauri command results. */
@@ -694,7 +713,8 @@ export interface VoiceScreenCommands {
   /** Returns at once; progress and the outcome arrive on voice://download. */
   voice_model_download(args: { modelId: string }): void;
   voice_model_cancel(): void;
-  voice_start(args?: { language?: string | null; modelId?: string | null; wakeWord?: string | null }): void;
+  /** The number of the recording: `captureId` in the events about it. */
+  voice_start(args?: { language?: string | null; modelId?: string | null; wakeWord?: string | null }): number;
   voice_stop(): void;
   voice_speak(args: { text: string }): void;
   voice_speak_stop(): void;
@@ -715,13 +735,16 @@ export interface VoiceScreenCommands {
   /** Omit the coordinates to click at the current pointer. */
   screen_click(args?: ScreenClick): void;
   screen_capture(): ScreenCapture;
+  screen_front(): ScreenFront;
+  /** The window that a click at this point goes to, once the bar has stepped aside. */
+  screen_window_at(args: ScreenPoint): ScreenFront;
   /** Types text as Unicode key events (max 2000 characters). */
   screen_type(args: { text: string }): void;
   /** One key or combination such as "return" or "cmd+t". */
   screen_key(args: { combo: string }): void;
   screen_activity(): ScreenActivity;
   /** On: two Escape presses within 600 ms emit live://stop. */
-  live_guard(args: { active: boolean }): void;
+  live_guard(args: { mode: "off" | "listening" | "working" }): void;
 }
 
 /** Emitted to the main window by live_guard. */
@@ -1218,6 +1241,12 @@ export interface VoiceStartOptions {
   owner?: MicOwner;
   /** Native subscription dictation provider (`"claude" | "antigravity" | "codex" | "local"`). */
   provider?: string;
+}
+
+/** Which recording to stop. Without both it is whoever listens. */
+export interface VoiceStopOptions {
+  owner?: MicOwner;
+  captureId?: number;
 }
 
 export interface VoiceLevelEvent {

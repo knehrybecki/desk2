@@ -41,9 +41,13 @@ pub(crate) enum GesturePhase {
 #[cfg(target_os = "macos")]
 pub(crate) fn record_local_gesture(app: &AppHandle, kind: GestureKind, phase: GesturePhase) {
     let c = app.state::<Controller>();
-    if guard::require_computer_guard().is_ok()
-        && !app.state::<crate::lock::Lock>().is_locked()
-        && let Some(intent) = c.local_intent()
+    // Lifting a pause gives no right by itself: every action checks its own
+    // guard. An agent's request needs the strict one to be answered at all.
+    let intent = c.local_intent().filter(|intent| {
+        *intent == LocalIntent::Resume || guard::require_computer_guard().is_ok()
+    });
+    if !app.state::<crate::lock::Lock>().is_locked()
+        && let Some(intent) = intent
     {
         let now = Instant::now();
         match phase {
@@ -195,6 +199,7 @@ pub fn computer_answer(
     c.answer(&id, allow, remember)
 }
 pub fn pause(app: &AppHandle) {
+    guard::stop_live();
     if let Some(c) = app.try_state::<Controller>() {
         c.pause();
         publish(app, c.status());
@@ -203,18 +208,32 @@ pub fn pause(app: &AppHandle) {
         let _ = w.close();
     }
 }
-/// Existing Live UI cannot bypass the master switch or a stop from MCP/voice.
-pub fn require_enabled(app: &AppHandle) -> Result<(), String> {
+fn current_status(app: &AppHandle) -> Status {
     let l = crate::layout::load(&app.state::<crate::App>().layout_path);
     let c = app.state::<Controller>();
     c.configure(l.computer_use, l.computer_ask);
-    require_status(&c.status())?;
+    c.status()
+}
+pub fn require_enabled(app: &AppHandle) -> Result<(), String> {
+    require_status(&current_status(app))?;
     guard::require_computer_guard()
 }
-pub fn require_status(s: &Status) -> Result<(), String> {
-    if !s.enabled {
-        return Err("Włącz Sterowanie komputerem w Opcjach.".into());
+/// A Live session is the person's own work: they start it, watch it and answer
+/// it. The master switch and every stop hold it too, but a stop ends with their
+/// next task. Agents stay paused until the person resumes them in Desk.
+/// `task`: the one that the action belongs to, from `guard::live_task`.
+pub fn require_live(app: &AppHandle, task: u64) -> Result<(), String> {
+    require_switched_on(&current_status(app))?;
+    guard::require_live_guard(task)
+}
+pub(super) fn require_switched_on(s: &Status) -> Result<(), String> {
+    if s.enabled {
+        return Ok(());
     }
+    Err("Włącz Sterowanie komputerem w Opcjach.".into())
+}
+pub fn require_status(s: &Status) -> Result<(), String> {
+    require_switched_on(s)?;
     if s.paused {
         return Err("Sterowanie jest wstrzymane. Wznów je ręcznie w Desk.".into());
     }
@@ -232,7 +251,6 @@ pub fn computer_resume(
     gesture: GestureKind,
 ) -> Result<(), String> {
     app.state::<crate::lock::Lock>().require_unlocked()?;
-    guard::require_computer_guard()?;
     let c = app.state::<Controller>();
     require_local_gesture(&webview, &c, LocalIntent::Resume, gesture)?;
     c.resume();

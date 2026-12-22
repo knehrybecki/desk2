@@ -11,9 +11,9 @@
 //! own dictation engine and is emitted on standard `voice://state`, `voice://partial`,
 //! `voice://level`, and `voice://final` events.
 
-use super::MicOwner;
-use super::transcription_flow::CaptureGate;
-use super::vad::N as VAD_BLOCK_N;
+use super::{MicOwner, Which};
+use super::transcription_flow::{AudioFrame, CaptureGate};
+use super::vad::{Block, N as VAD_BLOCK_N, Vad};
 use base64::Engine as _;
 use cpal::traits::StreamTrait;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -23,7 +23,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Condvar, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
     mpsc,
 };
@@ -41,6 +41,8 @@ const CODEX_FEDRAMP_CHATGPT_BASE_URL: &str = "https://gov.chatgpt.com/backend-ap
 const CODEX_TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(25);
 const CODEX_TRANSCRIBE_MAX_RESPONSE_BYTES: usize = 65_536;
 const CODEX_MAX_RECORDING_SECS: usize = 120;
+/// As long as Desk's window waits after the last word of a dictation that shows them (`liveMic.ts`).
+const SENTENCE_PAUSE_MS: usize = 1500;
 const CODEX_USER_AGENT: &str = "codex-cli/0.177.1";
 // Claude Code push-to-talk state machine (`mode: "hold"`):
 // - warmup requires 5 spaces with <= 120ms gap between consecutive spaces
@@ -169,6 +171,9 @@ impl WarmPty {
 
 pub struct NativeDictateHub {
     active: Mutex<Option<ActiveCapture>>,
+    /// The `cancelled` of every dictation that has not come to its end: the
+    /// microphone may be off already while the words are still on their way.
+    running: Mutex<Vec<Weak<AtomicBool>>>,
     warm: Arc<Mutex<Option<WarmPty>>>,
     claude_env_cache: Mutex<Option<(Instant, Vec<(String, String)>)>>,
     codex_env_cache: Mutex<Option<(Instant, Vec<(String, String)>)>>,
@@ -180,6 +185,7 @@ impl Default for NativeDictateHub {
     fn default() -> Self {
         Self {
             active: Mutex::new(None),
+            running: Mutex::default(),
             warm: Arc::new(Mutex::new(None)),
             claude_env_cache: Mutex::new(None),
             codex_env_cache: Mutex::new(None),
@@ -205,6 +211,24 @@ impl Drop for NativeDictateHub {
 impl NativeDictateHub {
     pub fn is_active(&self) -> bool {
         self.active.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    fn remember(&self, cancelled: &Arc<AtomicBool>) {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        running.retain(|one| one.strong_count() > 0);
+        running.push(Arc::downgrade(cancelled));
+    }
+
+    fn cancel_all(&self) {
+        for one in self.running.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            if let Some(cancelled) = one.upgrade() {
+                cancelled.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn take(&self, which: Which) -> Option<ActiveCapture> {
+        self.active.lock().unwrap_or_else(|e| e.into_inner()).take_if(|a| which.is(a.id, a.owner, a.held))
     }
 
     fn ensure_reaper(&self) {
@@ -626,6 +650,7 @@ pub fn start(
 
     {
         let hub = app.state::<NativeDictateHub>();
+        hub.remember(&cancelled);
         *hub.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(ActiveCapture {
             id: capture_id,
             owner,
@@ -656,11 +681,23 @@ pub fn start(
             );
             thread_done.store(true, Ordering::Release);
 
+            let no_words = matches!(outcome, CaptureOutcome::NoWords);
             match outcome {
-                CaptureOutcome::Done => {
+                CaptureOutcome::Done | CaptureOutcome::NoWords => {
                     let still_same = clear_active_if_matches(&handle, capture_id);
                     if still_same {
                         super::listening(&handle, false, held, Some(capture_id), owner, hold_id);
+                    }
+                    // The microphone of a task for the screen waits for the sentence.
+                    if no_words
+                        && owner.is_some_and(MicOwner::ends_by_silence)
+                        && !thread_cancelled.load(Ordering::Acquire)
+                    {
+                        crate::freefall::emit_ui(
+                            &handle,
+                            "voice://final",
+                            json!({ "text": "", "language": "pl", "durationMs": 0, "captureId": capture_id, "owner": owner }),
+                        );
                     }
                 }
                 CaptureOutcome::FallbackToLocal(reason) => {
@@ -692,6 +729,8 @@ pub fn start(
 
 enum CaptureOutcome {
     Done,
+    /// Codex: it has ended, and there is no sentence.
+    NoWords,
     FallbackToLocal(String),
     Failed(String),
 }
@@ -721,14 +760,8 @@ fn emit_dictate_error(app: &AppHandle, message: &str, owner: Option<MicOwner>, c
     );
 }
 
-pub fn stop(app: &AppHandle, held_only: bool) -> bool {
-    let entry = {
-        let hub = app.state::<NativeDictateHub>();
-        let mut guard = hub.active.lock().unwrap_or_else(|e| e.into_inner());
-        let matches = guard.as_ref().is_some_and(|a| !held_only || a.held);
-        if matches { guard.take() } else { None }
-    };
-    let Some(active) = entry else {
+pub(super) fn stop(app: &AppHandle, which: Which) -> bool {
+    let Some(active) = app.state::<NativeDictateHub>().take(which) else {
         return false;
     };
     super::listening(
@@ -741,6 +774,14 @@ pub fn stop(app: &AppHandle, held_only: bool) -> bool {
     );
     let _ = active.stop_tx.send(StopCmd::Finish);
     true
+}
+
+/// Like `cancel`, and what is still being written down comes to nobody either.
+pub fn forget(app: &AppHandle) {
+    if let Some(hub) = app.try_state::<NativeDictateHub>() {
+        hub.cancel_all();
+    }
+    cancel(app);
 }
 
 pub fn cancel(app: &AppHandle) {
@@ -2407,6 +2448,84 @@ fn post_codex_transcribe(
     result
 }
 
+/// What the microphone has heard until somebody, or the silence, ended it.
+#[derive(Default)]
+struct Recording {
+    audio: Vec<f32>,
+    peak: f32,
+    speech_samples: usize,
+    /// Nobody pressed anything: the sentence was over.
+    by_silence: bool,
+}
+
+/// "Tak", said quickly. Anything shorter is a knock.
+const SHORTEST_WORD_MS: usize = 150;
+
+/// Notices that a sentence is over, however long it was.
+fn sentence_end(rate: u32) -> Vad {
+    Vad::with_limit(rate, SENTENCE_PAUSE_MS, CODEX_MAX_RECORDING_SECS, SHORTEST_WORD_MS)
+}
+
+/// Records until it is told to finish or until the limit; with `sentence` only until one sentence is over.
+/// None: it was cancelled, or nobody said a sentence.
+fn record(
+    frames: &mpsc::Receiver<Result<AudioFrame<Block>, String>>,
+    stop_rx: &mpsc::Receiver<StopCmd>,
+    cancelled: &AtomicBool,
+    rate: u32,
+    mut sentence: Option<Vad>,
+    mut on_level: impl FnMut(f32),
+) -> Result<Option<Recording>, String> {
+    let max_samples = (rate as usize).saturating_mul(CODEX_MAX_RECORDING_SECS);
+    let mut heard = Recording {
+        audio: Vec::with_capacity((rate as usize).saturating_mul(6)),
+        ..Recording::default()
+    };
+    while !cancelled.load(Ordering::Acquire) {
+        match stop_rx.try_recv() {
+            Ok(StopCmd::Finish) | Err(mpsc::TryRecvError::Disconnected) => {
+                return Ok(match &mut sentence {
+                    Some(vad) => vad.finish().map(|audio| Recording { audio, ..heard }),
+                    None => Some(heard),
+                });
+            }
+            Ok(StopCmd::Cancel) => {
+                cancelled.store(true, Ordering::Release);
+                break;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        match frames.recv_timeout(Duration::from_millis(30)) {
+            Ok(Ok(frame)) => {
+                let block = frame.data;
+                let rms = (block.iter().map(|s| s * s).sum::<f32>() / VAD_BLOCK_N as f32).sqrt();
+                heard.peak = block.iter().fold(heard.peak, |peak, s| peak.max(s.abs()));
+                if rms > 0.006 {
+                    heard.speech_samples = heard.speech_samples.saturating_add(VAD_BLOCK_N);
+                }
+                on_level(rms);
+                if let Some(vad) = &mut sentence {
+                    if let Some(audio) = vad.push(block).1 {
+                        return Ok(Some(Recording { audio, by_silence: true, ..heard }));
+                    }
+                    continue;
+                }
+                let room = max_samples.saturating_sub(heard.audio.len());
+                heard.audio.extend_from_slice(&block[..room.min(block.len())]);
+                if heard.audio.len() >= max_samples {
+                    return Ok(Some(heard));
+                }
+            }
+            Ok(Err(err)) => return Err(err),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("Mikrofon został rozłączony.".into());
+            }
+        }
+    }
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_codex_dictation(
     app: &AppHandle,
@@ -2476,88 +2595,47 @@ fn run_codex_dictation(
 
     super::listening(app, true, held, Some(capture_id), owner, hold_id);
 
-    let max_samples = (rate as usize).saturating_mul(CODEX_MAX_RECORDING_SECS);
-    let mut captured: Vec<f32> = Vec::with_capacity((rate as usize).saturating_mul(6));
-    let mut peak: f32 = 0.0;
-    let mut speech_samples: usize = 0;
     let mut next_level = Instant::now();
-    let mut finish_requested = false;
-
-    while !cancelled.load(Ordering::Acquire) {
-        match stop_rx.try_recv() {
-            Ok(StopCmd::Finish) | Err(mpsc::TryRecvError::Disconnected) => {
-                finish_requested = true;
-                break;
-            }
-            Ok(StopCmd::Cancel) => {
-                cancelled.store(true, Ordering::Release);
-                break;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
+    let sentence = owner.is_some_and(MicOwner::ends_by_silence).then(|| sentence_end(rate));
+    let heard = record(&audio_rx, &stop_rx, &cancelled, rate, sentence, |rms| {
+        let now = Instant::now();
+        if now >= next_level {
+            let level = (rms / 0.08).clamp(0.0, 1.0);
+            crate::freefall::emit_ui(
+                app,
+                "voice://level",
+                json!({ "level": level, "rms": rms, "muted": false }),
+            );
+            next_level = now + Duration::from_nanos(1_000_000_000 / 15);
         }
-
-        match audio_rx.recv_timeout(Duration::from_millis(30)) {
-            Ok(Ok(frame)) => {
-                let block = frame.data;
-                let rms = (block.iter().map(|s| s * s).sum::<f32>() / VAD_BLOCK_N as f32).sqrt();
-                for &s in &block {
-                    let a = s.abs();
-                    if a > peak {
-                        peak = a;
-                    }
-                }
-                if rms > 0.006 {
-                    speech_samples = speech_samples.saturating_add(VAD_BLOCK_N);
-                }
-                if captured.len() < max_samples {
-                    let room = max_samples - captured.len();
-                    let take = room.min(block.len());
-                    captured.extend_from_slice(&block[..take]);
-                }
-                let now = Instant::now();
-                if now >= next_level {
-                    let level = (rms / 0.08).clamp(0.0, 1.0);
-                    crate::freefall::emit_ui(
-                        app,
-                        "voice://level",
-                        json!({ "level": level, "rms": rms, "muted": false }),
-                    );
-                    next_level = now + Duration::from_nanos(1_000_000_000 / 15);
-                }
-                if captured.len() >= max_samples {
-                    finish_requested = true;
-                    break;
-                }
-            }
-            Ok(Err(err)) => {
-                drop(stream);
-                return CaptureOutcome::Failed(err);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                drop(stream);
-                return CaptureOutcome::Failed("Mikrofon został rozłączony.".into());
-            }
-        }
-    }
+    });
 
     // Release CoreAudio immediately before network transcription.
     drop(stream);
 
-    if cancelled.load(Ordering::Acquire) || !finish_requested {
-        return CaptureOutcome::Done;
+    let heard = match heard {
+        Ok(Some(heard)) => heard,
+        Ok(None) => return CaptureOutcome::NoWords,
+        Err(err) => return CaptureOutcome::Failed(err),
+    };
+    if heard.by_silence
+        && hub.take(Which { capture_id: Some(capture_id), ..Which::default() }).is_some()
+    {
+        super::sentence_over(app, capture_id, owner);
     }
 
     // Ignore ultra-short accidental taps or pure silence (same benign no-speech behavior as Claude).
     let min_samples = (rate as usize) / 6; // ~165ms
-    if captured.len() < min_samples || (peak < 0.012 && speech_samples < (rate as usize) / 10) {
-        return CaptureOutcome::Done;
+    if heard.audio.len() < min_samples
+        || (heard.peak < 0.012 && heard.speech_samples < (rate as usize) / 10)
+    {
+        return CaptureOutcome::NoWords;
     }
 
     // 3. Resample to 16kHz mono PCM16 WAV (with high-pass + gentle AGC) and POST to Codex `/transcribe`.
-    let pcm_16k = super::mic::prepare_stt_audio(&captured, rate);
+    let pcm_16k = super::mic::prepare_stt_audio(&heard.audio, rate);
     if pcm_16k.is_empty() {
-        return CaptureOutcome::Done;
+        return CaptureOutcome::NoWords;
     }
     let wav = encode_wav_pcm16_mono(&pcm_16k, super::stt::RATE);
 
@@ -2593,7 +2671,7 @@ fn run_codex_dictation(
                 );
                 CaptureOutcome::Done
             }
-            Ok(_) => CaptureOutcome::Done,
+            Ok(_) => CaptureOutcome::NoWords,
             Err(err) => CaptureOutcome::Failed(err),
         },
         Ok(Err((status, body))) => {
@@ -3044,6 +3122,117 @@ fn run_native_dictation(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopping_one_recording_leaves_anybody_elses_alone() {
+        let hub = NativeDictateHub::default();
+        let start = |id, owner, held| {
+            *hub.active.lock().unwrap() = Some(ActiveCapture {
+                id,
+                owner: Some(owner),
+                held,
+                hold_id: None,
+                stop_tx: mpsc::channel().0,
+                cancelled: Arc::default(),
+                done: Arc::default(),
+            });
+        };
+        let which = |owner, capture_id| Which { held_only: false, owner, capture_id };
+        // Fn is held down while the bar listens, and only then the bar lets go of its own recording.
+        start(7, MicOwner::Hold, true);
+        assert!(hub.take(which(Some(MicOwner::Live), Some(6))).is_none());
+        assert!(hub.take(which(Some(MicOwner::Live), None)).is_none());
+        assert!(hub.take(which(None, Some(6))).is_none());
+        assert!(hub.is_active());
+        assert!(hub.take(which(Some(MicOwner::Hold), Some(7))).is_some());
+        assert!(!hub.is_active());
+        // Letting the key go ends only what the key has started; without a word about whose, it is anybody's.
+        start(8, MicOwner::Chat, false);
+        assert!(hub.take(Which { held_only: true, ..Which::default() }).is_none());
+        assert!(hub.take(Which::default()).is_some());
+    }
+
+    const RATE: u32 = 48_000;
+
+    fn blocks(secs: f32) -> usize {
+        (secs * RATE as f32 / VAD_BLOCK_N as f32) as usize
+    }
+
+    /// Records `(seconds, volume)` one after another, then somebody ends it, or the microphone breaks.
+    fn recorded(
+        parts: &[(f32, f32)],
+        ended: bool,
+        sentence: Option<Vad>,
+    ) -> Result<Option<Recording>, String> {
+        let (frames, rx) = mpsc::channel();
+        let (stop, stop_rx) = mpsc::channel();
+        let mut left = 0;
+        for &(secs, volume) in parts {
+            left += blocks(secs);
+            for _ in 0..blocks(secs) {
+                frames.send(Ok(AudioFrame { epoch: 0, data: [volume; VAD_BLOCK_N] })).unwrap();
+            }
+        }
+        drop(frames);
+        record(&rx, &stop_rx, &AtomicBool::new(false), RATE, sentence, |_| {
+            left -= 1;
+            if left == 0 && ended {
+                stop.send(StopCmd::Finish).unwrap();
+            }
+        })
+    }
+
+    #[test]
+    fn a_task_for_the_screen_ends_with_the_silence_after_it() {
+        // A sentence longer than what a local model takes at once, with a pause for breath in it.
+        let parts = [(5.0, 0.0), (12.0, 0.1), (1.0, 0.0), (8.0, 0.1), (3.0, 0.0)];
+        let heard = recorded(&parts, false, Some(sentence_end(RATE))).unwrap().unwrap();
+        assert!(heard.by_silence);
+        // All of it, without the silence that the microphone has waited through.
+        let secs = heard.audio.len() as f32 / RATE as f32;
+        assert!((22.0..24.0).contains(&secs), "{secs} s");
+    }
+
+    #[test]
+    fn a_task_for_the_screen_can_also_be_ended_by_hand() {
+        let said = [(1.0, 0.0), (2.0, 0.1), (0.5, 0.0)];
+        let heard = recorded(&said, true, Some(sentence_end(RATE))).unwrap().unwrap();
+        assert!(!heard.by_silence && heard.audio.len() > 2 * RATE as usize);
+        // A fan or a street is no task, although it is no silence either.
+        assert!(recorded(&[(3.0, 0.008)], true, Some(sentence_end(RATE))).unwrap().is_none());
+    }
+
+    /// "Tak" and "nie" answer the question before a click.
+    #[test]
+    fn a_short_word_is_a_sentence_and_a_knock_is_none() {
+        for ended in [false, true] {
+            let said = |secs| recorded(&[(1.0, 0.0), (secs, 0.1), (2.0, 0.0)], ended, Some(sentence_end(RATE)));
+            assert!(said(0.2).unwrap().is_some());
+        }
+        assert!(recorded(&[(1.0, 0.0), (0.1, 0.1), (2.0, 0.0)], true, Some(sentence_end(RATE))).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_lock_or_a_new_page_ends_also_what_is_only_being_written_down() {
+        let hub = NativeDictateHub::default();
+        let (first, second) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        hub.remember(&first);
+        hub.remember(&second);
+        hub.cancel_all();
+        assert!(first.load(Ordering::Acquire) && second.load(Ordering::Acquire));
+        let next = Arc::new(AtomicBool::new(false));
+        hub.remember(&next);
+        assert!(!next.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn any_other_dictation_waits_for_whoever_ends_it() {
+        let parts = [(2.0, 0.1), (3.0, 0.0), (1.0, 0.1)];
+        let heard = recorded(&parts, true, None).unwrap().unwrap();
+        assert!(!heard.by_silence);
+        assert_eq!(heard.audio.len(), (blocks(2.0) + blocks(3.0) + blocks(1.0)) * VAD_BLOCK_N);
+        assert!(recorded(&parts, false, None).is_err(), "the microphone broke");
+    }
 
     #[test]
     fn extracts_clean_dictated_text_from_agy_and_claude_prompts() {

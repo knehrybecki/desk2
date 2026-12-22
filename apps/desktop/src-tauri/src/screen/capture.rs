@@ -1,28 +1,28 @@
-//! Main-display screenshots for the Live screen session. The PNG goes to
-//! `<support>/live/` and only the newest few are kept.
+//! Screenshots for the Live screen session: the display with the window the
+//! person works in. The PNG goes to `<support>/live/` and only the newest few
+//! are kept.
 use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// Longest edge sent to the model; keeps the image cheap and the click
-/// coordinates easy to scale back to display points.
-const MAX_EDGE: u32 = 1568;
 const KEEP: usize = 4;
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Capture {
     pub path: String,
     /// Size of the PNG in pixels (what the model sees).
     pub width: u32,
     pub height: u32,
-    /// Size of the primary display in Quartz points (what clicks use).
+    /// The captured area in global Quartz points (what clicks use): its top
+    /// left corner and its size.
+    pub screen_x: f64,
+    pub screen_y: f64,
     pub screen_width: f64,
     pub screen_height: f64,
     /// The same PNG, for the preview (the webview cannot read local files).
@@ -31,6 +31,19 @@ pub struct Capture {
     pub target_app: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_window: Option<String>,
+    /// Quartz number of that window: stays the same while its title changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<i64>,
+}
+
+impl Capture {
+    /// A pixel of the picture as a point of the desktop.
+    pub fn to_desktop(&self, x: f64, y: f64) -> (f64, f64) {
+        (
+            self.screen_x + x * self.screen_width / f64::from(self.width),
+            self.screen_y + y * self.screen_height / f64::from(self.height),
+        )
+    }
 }
 
 /// Width and height from the IHDR chunk of a PNG.
@@ -72,9 +85,21 @@ fn next_path(dir: &Path) -> PathBuf {
     dir.join(format!("live-{ms:016}-{seq:06}.png"))
 }
 
+/// Is it one of the pictures that Desk takes itself? The chat asks before it
+/// gives a file from outside of its own folder to the agent.
+pub fn is_own(support: &Path, path: &Path) -> bool {
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    path.parent() == Some(&support.join("live"))
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("live-")?.strip_suffix(".png")?.split_once('-'))
+            .is_some_and(|(ms, seq)| ms.len() == 16 && seq.len() >= 6 && digits(ms) && digits(seq))
+}
+
 /// Checks lock state before preparing or collecting a capture, and deletes any
 /// artifact written if lock state changed before completion or collection failed.
-pub(super) fn run_capture_with_fence<C, F>(
+pub fn run_capture_with_fence<C, F>(
     support: &Path,
     check_unlocked: C,
     collect: F,
@@ -106,66 +131,111 @@ where
 }
 
 #[cfg(target_os = "macos")]
-pub fn capture_with_fence<C>(support: &Path, check_unlocked: C) -> Result<Capture, String>
-where
-    C: Fn() -> Result<(), String>,
-{
-    let denied = || {
+mod mac {
+    use super::*;
+    use crate::screen::{
+        desktop::{self, Display},
+        frame::{self, Rect},
+        picture,
+    };
+    use std::process::Command;
+
+    /// Longest edge sent to the model; keeps the image cheap and the click
+    /// coordinates easy to scale back to display points.
+    const MAX_EDGE: f64 = 1568.;
+    /// Times to look again when the person switches windows meanwhile.
+    const TRIES: u32 = 3;
+
+    fn denied() -> String {
         tr!(
             "Włącz Nagrywanie ekranu dla Desk w ustawieniach prywatności macOS.",
             "Enable Screen Recording for Desk in macOS Privacy & Security."
         )
         .to_string()
-    };
-    // Preflight before invoking `/usr/sbin/screencapture` so macOS never spams
-    // the modal "wants to record this computer's screen" prompt on every turn.
-    if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
-        return Err(denied());
     }
-    run_capture_with_fence(support, &check_unlocked, |path| {
-        let target_before = super::ax::active_window();
-        check_unlocked()?;
+
+    /// The system's own tool, for macOS older than 14. It shows Desk's bar too.
+    fn with_system_tool(path: &Path, area: Rect) -> Result<Vec<u8>, String> {
         let status = Command::new("/usr/sbin/screencapture")
-            .args(["-x", "-m", "-t", "png"])
+            .args(["-x", "-t", "png", "-R"])
+            .arg(format!("{},{},{},{}", area.x, area.y, area.w, area.h))
             .arg(path)
             .status()
             .map_err(|e| e.to_string())?;
         if !status.success() || !path.exists() {
             return Err(denied());
         }
-        check_unlocked()?;
         // Best effort: shrink the long edge; the original is fine if sips is missing.
         let _ = Command::new("/usr/bin/sips")
             .arg("-Z")
             .arg(MAX_EDGE.to_string())
             .arg(path)
             .output();
-        check_unlocked()?;
-        let target_after = super::ax::active_window();
-        if target_before != target_after {
-            return Err("Active window changed during capture".into());
+        fs::read(path).map_err(|e| e.to_string())
+    }
+
+    /// A picture without the windows in `hidden` (Desk's bar and drawings).
+    pub fn capture_with_fence<C>(
+        support: &Path,
+        hidden: &[u32],
+        check_unlocked: C,
+    ) -> Result<Capture, String>
+    where
+        C: Fn() -> Result<(), String>,
+    {
+        // Preflight before taking a picture so macOS never spams the modal
+        // "wants to record this computer's screen" prompt on every turn.
+        if !objc2_core_graphics::CGPreflightScreenCaptureAccess() {
+            return Err(denied());
         }
-        let head = fs::read(path).map_err(|e| e.to_string())?;
-        let (width, height) = png_size(&head).ok_or_else(denied)?;
-        use base64::Engine;
-        let png_base64 = base64::engine::general_purpose::STANDARD.encode(&head);
-        let bounds = core_graphics::display::CGDisplay::main().bounds();
-        let (target_app, target_window) = match target_after {
-            Some((app, window)) => (Some(app), Some(window)),
-            None => (None, None),
-        };
-        Ok(Capture {
-            path: path.display().to_string(),
-            width,
-            height,
-            screen_width: bounds.size.width,
-            screen_height: bounds.size.height,
-            png_base64,
-            target_app,
-            target_window,
+        run_capture_with_fence(support, &check_unlocked, |path| {
+            for _ in 0..TRIES {
+                check_unlocked()?;
+                let front = desktop::front();
+                let window = front.as_ref().and_then(|front| front.window.as_ref());
+                let displays = desktop::displays();
+                let bounds: Vec<Rect> = displays.iter().map(|display| display.bounds).collect();
+                let (index, area) =
+                    frame::view(window.map(|window| window.bounds), &bounds).ok_or_else(denied)?;
+                let display: &Display = &displays[index];
+                let size = frame::picture_size(area, display.pixels_per_point, MAX_EDGE);
+                let png = match picture::take(display, area, size, hidden) {
+                    Some(png) => {
+                        fs::write(path, &png).map_err(|e| e.to_string())?;
+                        png
+                    }
+                    None => with_system_tool(path, area)?,
+                };
+                let now = desktop::front().and_then(|front| front.window);
+                if window.map(|window| window.number) != now.map(|window| window.number) {
+                    continue;
+                }
+                let (width, height) = png_size(&png).ok_or_else(denied)?;
+                use base64::Engine;
+                return Ok(Capture {
+                    path: path.display().to_string(),
+                    width,
+                    height,
+                    screen_x: area.x,
+                    screen_y: area.y,
+                    screen_width: area.w,
+                    screen_height: area.h,
+                    png_base64: base64::engine::general_purpose::STANDARD.encode(&png),
+                    target_app: front.as_ref().map(|front| front.app.clone()),
+                    target_window: window.map(|window| window.title.clone()),
+                    target_id: window.map(|window| window.number),
+                });
+            }
+            Err(tr!(
+                "Okno zmieniało się podczas robienia zdjęcia ekranu. Spróbuj jeszcze raz.",
+                "The window kept changing while Desk looked at the screen. Try again."
+            )
+            .into())
         })
-    })
+    }
 }
+#[cfg(target_os = "macos")]
+pub use mac::capture_with_fence;
 
 #[cfg(test)]
 mod tests {
@@ -213,21 +283,61 @@ mod tests {
         assert!(next_path(&dir).to_string_lossy().contains("live-"));
     }
 
-    #[test]
-    fn capture_fence_rejects_locked_queue_and_deletes_late_artifacts() {
-        use std::sync::atomic::AtomicBool;
-        let dir = std::env::temp_dir().join(format!("desk-live-fence-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let sample = |path: &Path| Capture {
+    fn sample(path: &Path) -> Capture {
+        Capture {
             path: path.display().to_string(),
             width: 10,
             height: 10,
+            screen_x: 0.0,
+            screen_y: 0.0,
             screen_width: 100.0,
             screen_height: 100.0,
             png_base64: String::new(),
             target_app: None,
             target_window: None,
+            target_id: None,
+        }
+    }
+
+    #[test]
+    fn a_pixel_of_the_picture_is_found_on_the_desktop_also_left_of_the_main_display() {
+        let picture = Capture {
+            width: 1568,
+            height: 1045,
+            screen_x: -2013.0,
+            screen_y: -458.0,
+            screen_width: 1800.0,
+            screen_height: 1200.0,
+            ..sample(Path::new("live.png"))
         };
+        assert_eq!(picture.to_desktop(784.0, 0.0), (-1113.0, -458.0));
+        assert_eq!(picture.to_desktop(0.0, 1045.0), (-2013.0, 742.0));
+    }
+
+    /// protocol ScreenCapture.
+    #[test]
+    fn the_payload_uses_the_field_names_of_the_protocol() {
+        let target = Capture {
+            target_app: Some("Mail".into()),
+            target_window: Some("Inbox".into()),
+            target_id: Some(94),
+            ..sample(Path::new("live.png"))
+        };
+        assert_eq!(
+            serde_json::to_value(target).unwrap(),
+            serde_json::json!({
+                "path": "live.png", "width": 10, "height": 10,
+                "screenX": 0.0, "screenY": 0.0, "screenWidth": 100.0, "screenHeight": 100.0,
+                "pngBase64": "", "targetApp": "Mail", "targetWindow": "Inbox", "targetId": 94
+            })
+        );
+    }
+
+    #[test]
+    fn capture_fence_rejects_locked_queue_and_deletes_late_artifacts() {
+        use std::sync::atomic::AtomicBool;
+        let dir = std::env::temp_dir().join(format!("desk-live-fence-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
 
         // 1. Locked before queued capture starts: collect must never run.
         let ran = AtomicBool::new(false);

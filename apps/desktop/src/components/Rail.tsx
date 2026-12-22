@@ -22,7 +22,8 @@ interface RailProps {
   kawaLevel: 0 | 1 | 2;
   listening: boolean;
   onToggleListen: () => void;
-  onFreefall?: () => void;
+  /** The bar over the system, where there is one: it takes the place of the voice screen. */
+  bar?: { keys: string; open: () => void };
   /** A newer Desk exists: dot on Więcej plus an entry in its menu. */
   update?: { version: string } | null;
   onUpdate?: () => void;
@@ -129,6 +130,7 @@ export function Rail(p: RailProps) {
   const inboxLabel = t("nav.inbox") + (read || !inbox.length ? "" : ` · ${inbox.length}`);
   const onbLabel = t("nav.onb") + (onbTotal ? ` · ${onbDone}/${onbTotal}` : "");
   const kawaLabel = [t("more.kawa0"), t("more.kawa1"), t("more.kawa2")][p.kawaLevel];
+  const talkLabel = t(p.bar ? "nav.bar" : "nav.talk");
 
   const navBtn = (id: Screen, Icon: typeof I.IconHome, tip?: string, pip?: string) => (
     <button
@@ -161,25 +163,13 @@ export function Rail(p: RailProps) {
       <span className="sep" />
       {NAV_MAIN[1].map((n) => navBtn(n.id, n.icon, n.tip, n.pip))}
       <span className="push" />
-      {p.onFreefall && (
-        <button
-          type="button"
-          className="dk"
-          onClick={p.onFreefall}
-          aria-label="Freefall · Asystent ekranu i głosu (⌃Space)"
-          title="Freefall · Asystent ekranu i głosu (⌃Space / ⌥⇧Space)"
-        >
-          <I.IconSparkles width={16} height={16} />
-          <span className="tip">Freefall · ⌃Space</span>
-        </button>
-      )}
       <button
         type="button"
         className="orb-btn"
         data-state={p.listening ? "listening" : "idle"}
-        onClick={p.onFreefall ?? p.onToggleListen}
-        aria-label={t("nav.talk")}
-        title="Freefall — rozmowa i sterowanie ekranem (⌃Space)"
+        onClick={p.bar?.open ?? p.onToggleListen}
+        aria-label={talkLabel}
+        title={p.bar?.keys ? `${talkLabel} · ${p.bar.keys}` : talkLabel}
       >
         <span className="ring" /><span className="ring" /><span className="ring" /><span className="orb" />
       </button>

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { CHAT_MODELS } from "./chatCatalog";
 import {
+  actionNote,
   addHistory,
   consentText,
   newAgentReply,
   fnThreadOptions,
+  isInDisplay,
   liveThreadOptions,
   historyMeta,
   loadHistory,
@@ -11,6 +14,7 @@ import {
   MAX_TYPED_CHARS,
   needsConsent,
   parseReply,
+  toPicturePoint,
   toScreenPoint,
   tookOver,
   validateAction,
@@ -68,6 +72,16 @@ describe("validateAction", () => {
     expect(validateAction({ type: "type", text: "a".repeat(201) }, screen)).toMatch(/longer than 200/);
     expect(validateAction({ type: "key", key: "return" }, screen)).toMatchObject({ type: "key" });
   });
+  it("refuses characters nobody sees, or that turn the text around: the person agrees to what they read", () => {
+    // Zero width, a mark of direction, an override of it, an isolate, a word joiner, a soft hyphen, a tag.
+    for (const hidden of ["\u200b", "\u200f", "\u202e", "\u2067", "\u2060", "\ufeff", "\u00ad", "\u{e0041}"]) {
+      const text = `rachunek${hidden}7`;
+      expect(validateAction({ type: "type", text }, screen), text).toMatch(/control characters/);
+      expect(validateAction({ type: "click", x: 1, y: 1, why: text }, screen), text).toMatch(/why has control/);
+    }
+    // This one holds the parts of an emoji together.
+    expect(validateAction({ type: "type", text: "Zdrówka 👩‍🚀 żółć" }, screen)).toMatchObject({ text: "Zdrówka 👩‍🚀 żółć" });
+  });
   it("shows the whole typed text on the consent card", () => {
     const text = "x".repeat(MAX_TYPED_CHARS);
     const line = consentText({ type: "type", text, why: "" });
@@ -112,6 +126,11 @@ describe("parseReply", () => {
     expect(over.rejected).toHaveLength(1);
     expect(over.done).toBe(false);
   });
+  it("what the agent says is one line without hidden characters, cut when it is too long", () => {
+    const said = (say: string) => parseReply(JSON.stringify({ say, actions: [], done: true }), screen).say;
+    expect(said(" Zapisałem.\n\u202eWysłać\u200b 👩‍🚀? ")).toBe("Zapisałem. Wysłać 👩‍🚀?");
+    expect(said("a".repeat(1000))).toBe(`${"a".repeat(899)}…`);
+  });
   it("flags a reply without JSON or with invalid envelope fields", () => {
     expect(parseReply("Kliknę w przycisk", screen).error).toBeTruthy();
     expect(parseReply("[1,2]", screen).error).toBeTruthy();
@@ -123,6 +142,27 @@ describe("parseReply", () => {
 describe("helpers", () => {
   it("maps screenshot pixels to display points", () => {
     expect(toScreenPoint({ x: 500, y: 250 }, screen)).toEqual({ x: 1000, y: 500 });
+  });
+  it("counts from the corner of the captured area, also on a display left of the main one", () => {
+    const area = { ...screen, screenX: -2013, screenY: -458 };
+    expect(toScreenPoint({ x: 500, y: 250 }, area)).toEqual({ x: -1013, y: 42 });
+    expect(toPicturePoint({ x: -1013, y: 42 }, area)).toEqual({ x: 500, y: 250 });
+    expect(toPicturePoint({ x: 1000, y: 500 }, screen)).toEqual({ x: 500, y: 250 });
+    expect(isInDisplay({ x: -1013, y: 42 }, area)).toBe(true);
+    // On the main display, outside the picture.
+    expect(isInDisplay({ x: 10, y: 10 }, area)).toBe(false);
+    expect(validateAction({ type: "click", x: 500, y: 250, why: "OK" }, area)).toMatchObject({ type: "click", x: 500, y: 250 });
+  });
+  it("opens an application by name after consent, and only by name", () => {
+    expect(validateAction({ type: "open", app: " Safari ", why: "sprawdzę kurs" }, screen)).toEqual({ type: "open", app: "Safari", why: "sprawdzę kurs" });
+    expect(validateAction({ type: "open", app: "Zdjęcia" }, screen)).toEqual({ type: "open", app: "Zdjęcia", why: "" });
+    for (const app of ["", "  ", "-a Terminal", "/bin/sh", "Safari; rm", "a\nb", "x".repeat(81), 7]) {
+      expect(typeof validateAction({ type: "open", app }, screen)).toBe("string");
+    }
+    const open = { type: "open", app: "Safari", why: "sprawdzę kurs" } as const;
+    expect(needsConsent(open)).toBe(true);
+    expect(consentText(open)).toBe("otworzyć aplikację „Safari” (sprawdzę kurs)");
+    expect(actionNote(open)).toBe("otwarto aplikację „Safari”");
   });
   it("asks consent for click, type and key only", () => {
     expect(needsConsent({ type: "click", x: 1, y: 1, button: "left", double: false, why: "" })).toBe(true);
@@ -170,9 +210,11 @@ describe("history", () => {
 });
 
 describe("chat threads", () => {
-  it("never use the YOLO default: Fn asks, the live chat is read-only", () => {
-    expect(fnThreadOptions("/tmp", 0, "pytanie").perm).toBe("ask");
-    expect(liveThreadOptions("/tmp", 0).perm).toBe("read");
+  it("a picture of the screen goes only to Claude without tools: the core refuses any other chat", () => {
+    for (const thread of [fnThreadOptions("/tmp", "pytanie"), liveThreadOptions("/tmp")]) {
+      expect(CHAT_MODELS[thread.modelIdx!].agent).toBe("claude");
+      expect(thread.perm).toBe("read");
+    }
   });
 });
 

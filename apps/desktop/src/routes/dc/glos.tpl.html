@@ -255,7 +255,7 @@ Zadzwoń teraz (test)
 </div>
 <span class="muted caption">Agent proponuje kliknięcia, a klika dopiero po Twojej zgodzie. Wybierz model z obrazem:</span>
 <div class="seg" role="group" aria-label="Model, który klika">
-<sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="5"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
+<sc-for list="{{clickModels}}" as="cm" hint-placeholder-count="2"><button aria-pressed="{{cm.active}}" onClick="{{cm.pick}}">{{cm.name}}</button></sc-for>
 </div>
 <div class="hr"></div>
 <div class="between">

@@ -69,8 +69,7 @@ async function summonPreferredAssistant(toast: (msg: string) => void, cwd?: stri
       return;
     }
   }
-  toast("Słucham…");
-  await api.freefallOpen(undefined, true).catch(() => {});
+  await api.freefallOpen(true).catch((e) => toast(String(e)));
 }
 interface WakeValue {
   state: WakeSnapshot;

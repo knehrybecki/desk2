@@ -10,6 +10,7 @@ import type {
   VoiceLevelEvent,
   VoiceSpeakingEvent,
   VoiceStartOptions,
+  VoiceStopOptions,
 } from "@desk2/protocol";
 import { CHAT_MODELS } from "./chatCatalog";
 import type { SelectedModel } from "./chatChoices";
@@ -50,8 +51,8 @@ export interface CallChatHandle {
 
 export interface CallBackend {
   homeDir(): Promise<string>;
-  voiceStart(opts?: VoiceStartOptions): Promise<void>;
-  voiceStop(): Promise<void>;
+  voiceStart(opts?: VoiceStartOptions): Promise<unknown>;
+  voiceStop(which?: VoiceStopOptions): Promise<void>;
   voiceSpeak(text: string, engine?: "reverb" | "piper"): Promise<void>;
   voiceSpeakStop(): Promise<void>;
   voiceCallStart(call: IncomingCallEvent): Promise<void>;
@@ -174,7 +175,7 @@ export class CallEngine {
     const grant = this.micGrant;
     this.micGrant = null;
     this.micCaptureId = null;
-    if (grant && this.mic.release("call", grant.token)) void this.backend.voiceStop().catch(() => {});
+    if (grant && this.mic.release("call", grant.token)) void this.backend.voiceStop({ owner: "call" }).catch(() => {});
   }
 
   private stopTurn(): void {

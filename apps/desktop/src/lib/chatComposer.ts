@@ -1,7 +1,7 @@
-import type { VoiceFinalEvent, VoicePartialEvent, VoiceEvents, VoiceStartOptions } from "@desk2/protocol";
+import type { VoiceFinalEvent, VoicePartialEvent, VoiceEvents, VoiceStartOptions, VoiceStopOptions } from "@desk2/protocol";
 import { MicLease, type MicGrant } from "./micLease";
 interface VoiceBackend {
- voiceStart(opts: VoiceStartOptions): Promise<void>; voiceStop(): Promise<void>;
+ voiceStart(opts: VoiceStartOptions): Promise<unknown>; voiceStop(which: VoiceStopOptions): Promise<void>;
  voiceLiveStop?(): Promise<void>;
  voiceSpeakStop?(): Promise<void>;
  onVoicePartial?(cb:(event:VoicePartialEvent)=>void):Promise<()=>void>;
@@ -61,11 +61,11 @@ export class ChatDictation {
    if(this.dead){this.cleanup();return;}
    if(!this.lease.holds("chat",grant.token)){this.cleanup();return;}
    await this.api.voiceStart({owner:"chat", ...(this.provider ? {provider:this.provider} : {})});
-   if(this.dead){if(this.lease.holds("chat",grant.token))await this.api.voiceStop();this.cleanup();return;}
+   if(this.dead){if(this.lease.holds("chat",grant.token))await this.api.voiceStop({owner:"chat"});this.cleanup();return;}
    this.listening(true);
   } catch(e){this.cleanup();this.listening(false);throw e;}
  }
- async stop() { if(this.active && this.grant && this.lease.holds("chat",this.grant.token))await this.api.voiceStop(); this.active=false;this.listening(false); }
+ async stop() { if(this.active && this.grant && this.lease.holds("chat",this.grant.token))await this.api.voiceStop({owner:"chat"}); this.active=false;this.listening(false); }
  private cleanup(){this.active=false;this.offs.splice(0).forEach(f=>f());if(this.grant)this.lease.release("chat",this.grant.token);this.grant=null;}
  async dispose(){this.dead=true;this.onPartial?.("");await this.stop();this.cleanup();}
 }

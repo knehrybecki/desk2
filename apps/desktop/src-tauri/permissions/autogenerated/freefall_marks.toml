@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-freefall-marks"
+description = "Enables the freefall_marks command without any pre-configured scope."
+commands.allow = ["freefall_marks"]
+
+[[permission]]
+identifier = "deny-freefall-marks"
+description = "Denies the freefall_marks command without any pre-configured scope."
+commands.deny = ["freefall_marks"]

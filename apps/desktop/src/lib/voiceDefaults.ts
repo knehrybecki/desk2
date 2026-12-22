@@ -1,7 +1,7 @@
 // Global 4-slot voice & screen-click configuration (3 one-click presets + custom slots),
-// synced across Start, Settings, Voice, Rozmowa, Bots, Freefall, and "Hej Desk".
+// synced across Start, Settings, Voice, Rozmowa, Bots, the bar over the system, and "Hej Desk".
 import { useEffect, useState } from "react";
-import { CLICK_MODELS } from "@/routes/glosModel";
+import { CHAT_MODELS } from "./chatCatalog";
 
 export type DefaultVoiceAgent = "gemini" | "codex" | "claude" | "local";
 export type MicTriggerMode = "ptt" | "live";
@@ -19,6 +19,7 @@ export const CLICK_APPROVAL_STORAGE_KEY = "desk2.voice.clickApproval";
 export const TTS_MODE_STORAGE_KEY = "desk2.voice.ttsMode";
 export const GLOBAL_DICTATION_STORAGE_KEY = "desk2.voice.globalDictation";
 export const DICTATION_PROVIDER_STORAGE_KEY = "desk2.voice.dictationProvider";
+const LOCAL_AIM_STORAGE_KEY = "desk2.hybrid.grounder";
 export const VOICE_DEFAULTS_EVENT = "desk2:voice-defaults-changed";
 
 export const DICTATION_PROVIDER_OPTIONS: readonly {
@@ -73,17 +74,18 @@ export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: strin
   { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
 ];
 
+const CLAUDE_CLICK_MODEL = 0;
+const LOCAL_CLICK_MODEL = 4;
+
+/** Only Claude gets a picture of the screen (see screenLive.ts), so 1 to 3, which were GPT and Gemini, could never click. */
 export const CLICK_MODEL_OPTIONS: readonly { idx: number; label: string; fullName: string }[] = [
-  { idx: 0, label: "Claude", fullName: CLICK_MODELS[0] },
-  { idx: 1, label: "GPT-6.3", fullName: CLICK_MODELS[1] },
-  { idx: 2, label: "GPT-6.1", fullName: CLICK_MODELS[2] },
-  { idx: 3, label: "Gemini", fullName: CLICK_MODELS[3] },
-  { idx: 4, label: "Lokalny", fullName: CLICK_MODELS[4] },
+  { idx: CLAUDE_CLICK_MODEL, label: "Claude", fullName: `Claude ${CHAT_MODELS[CLAUDE_CLICK_MODEL].name}` },
+  { idx: LOCAL_CLICK_MODEL, label: "Lokalny", fullName: "Lokalny (Serwer Desk) · ekran ogląda Claude" },
 ];
 
 export const MIC_MODE_OPTIONS: readonly { id: MicTriggerMode; label: string; hint: string }[] = [
-  { id: "live", label: "Ciągły (bez klikania)", hint: "Słucha cały czas jak Freefall / OpenSky — mówisz kiedy chcesz" },
-  { id: "ptt", label: "Klik / Push-to-Talk", hint: "Mikrofon aktywny tylko po kliknięciu lub przytrzymaniu kuli" },
+  { id: "live", label: "Ciągły (bez klikania)", hint: "Mikrofon włącza się sam po otwarciu rozmowy albo paska Desk, mówisz kiedy chcesz" },
+  { id: "ptt", label: "Klik / Push-to-Talk", hint: "Mikrofon aktywny tylko po kliknięciu lub przytrzymaniu przycisku" },
 ];
 
 export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: string; hint: string }[] = [
@@ -93,7 +95,7 @@ export const CLICK_GROUNDER_OPTIONS: readonly { id: ClickGrounderMode; label: st
 ];
 
 export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: string; hint: string }[] = [
-  { id: "ask", label: "Zawsze pytaj", hint: "Wskazuje cel na ekranie i klika dopiero po Twoim Enter / „kliknij”" },
+  { id: "ask", label: "Zawsze pytaj", hint: "Mówi, co chce kliknąć lub wpisać, i robi to dopiero po Twojej zgodzie: przyciskiem albo głosem" },
   { id: "safe", label: "Pytaj przy wpisywaniu", hint: "Bezpieczne kliknięcia wykonuje od razu, wpisywanie potwierdzasz" },
   { id: "dry-run", label: "Tylko podgląd", hint: "Pokazuje kursorem gdzie kliknąć, ale sam nigdy nie klika" },
 ];
@@ -120,7 +122,7 @@ export const VOICE_PRESETS: readonly {
     config: {
       micMode: "live",
       voiceAgent: "gemini",
-      clickModelIdx: 4,
+      clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
       clickApproval: "ask",
       ttsMode: "auto",
@@ -130,11 +132,11 @@ export const VOICE_PRESETS: readonly {
     id: "local",
     label: "100% Lokalny",
     badge: "Offline",
-    desc: "Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + Reverb-TTS. Zero chmury i API.",
+    desc: "Ciągły Whisper Turbo PL + Serwer Desk 2B + AX/2B + Reverb-TTS. Rozmowa bez chmury; ekran przy klikaniu ogląda Claude.",
     config: {
       micMode: "live",
       voiceAgent: "local",
-      clickModelIdx: 4,
+      clickModelIdx: LOCAL_CLICK_MODEL,
       clickGrounder: "hybrid",
       clickApproval: "ask",
       ttsMode: "reverb",
@@ -148,7 +150,7 @@ export const VOICE_PRESETS: readonly {
     config: {
       micMode: "live",
       voiceAgent: "gemini",
-      clickModelIdx: 3,
+      clickModelIdx: CLAUDE_CLICK_MODEL,
       clickGrounder: "subscription",
       clickApproval: "ask",
       ttsMode: "auto",
@@ -188,13 +190,11 @@ export function setDefaultVoiceAgent(agent: DefaultVoiceAgent): void {
 
 export function getDefaultClickModelIdx(): number {
   const raw = readStorage(CLICK_MODEL_STORAGE_KEY);
-  const n = raw === null ? NaN : Number(raw);
-  return Number.isInteger(n) && n >= 0 && n < CLICK_MODELS.length ? n : 4;
+  return raw === null || raw === String(LOCAL_CLICK_MODEL) ? LOCAL_CLICK_MODEL : CLAUDE_CLICK_MODEL;
 }
 
 export function setDefaultClickModelIdx(idx: number): void {
-  const safe = Math.max(0, Math.min(CLICK_MODELS.length - 1, Math.round(idx)));
-  writeStorage(CLICK_MODEL_STORAGE_KEY, String(safe));
+  writeStorage(CLICK_MODEL_STORAGE_KEY, String(idx));
 }
 
 export function getMicTriggerMode(): MicTriggerMode {
@@ -212,6 +212,13 @@ export function getClickGrounderMode(): ClickGrounderMode {
 
 export function setClickGrounderMode(mode: ClickGrounderMode): void {
   writeStorage(CLICK_GROUNDER_STORAGE_KEY, mode);
+  writeStorage(LOCAL_AIM_STORAGE_KEY, mode === "hybrid" ? "1" : "0");
+}
+
+/** The small local model corrects the place of a click; what the switch in Głos and the choice in Options come to. */
+export function aimsLocally(): boolean {
+  const chosen = readStorage(LOCAL_AIM_STORAGE_KEY);
+  return chosen === null ? getClickGrounderMode() === "hybrid" : chosen !== "0";
 }
 
 export function getClickApprovalMode(): ClickApprovalMode {
@@ -295,7 +302,7 @@ export function applyVoicePreset(presetId: Exclude<VoicePresetId, "custom">): vo
     localStorage.setItem(CLICK_GROUNDER_STORAGE_KEY, c.clickGrounder);
     localStorage.setItem(CLICK_APPROVAL_STORAGE_KEY, c.clickApproval);
     localStorage.setItem(TTS_MODE_STORAGE_KEY, c.ttsMode);
-    localStorage.setItem("desk2.hybrid.grounder", c.clickGrounder === "hybrid" ? "1" : "0");
+    localStorage.setItem(LOCAL_AIM_STORAGE_KEY, c.clickGrounder === "hybrid" ? "1" : "0");
   } catch { /* ignore */ }
   emitChanged();
 }

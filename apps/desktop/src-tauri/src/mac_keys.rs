@@ -20,6 +20,10 @@ pub fn install(
         let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit passes a valid event for the duration of the call.
             let e = unsafe { event.as_ref() };
+            // The bar over the system has its own keys: ⌘Q there must not close a tile here.
+            if crate::freefall::is_bar(e.windowNumber() as i64) {
+                return event.as_ptr();
+            }
             let flags = e.modifierFlags();
             let key = e.charactersIgnoringModifiers().map(|c| c.to_string().to_lowercase());
             if !flags.contains(M::Command) || flags.intersects(M::Control | M::Option) {

@@ -1,7 +1,10 @@
 //! Esc Esc is a persistent stop latch, including between computer tool calls.
-//! The macOS monitor does not consume Escape and also witnesses local consent.
-//! The legacy Escape shortcut fallback is available only for an active Live
-//! session; it is not sufficient to authorize any computer input.
+//! Two monitors watch input. The one for Desk's own windows needs no permission
+//! and witnesses the person's consent. The one for the whole Mac needs Input
+//! Monitoring; agents may not touch the computer without it.
+//! A Live session is started, watched and answered by the person, so for it a
+//! global Escape shortcut is enough. It takes Escape away from other
+//! applications, so it is registered only while such a session works.
 use std::{
     sync::{
         Mutex,
@@ -37,10 +40,57 @@ impl DoubleTap {
 
 static COMPUTER: AtomicBool = AtomicBool::new(false);
 static AUTO_PAUSE: AtomicBool = AtomicBool::new(false);
-static LIVE: AtomicBool = AtomicBool::new(false);
+static LIVE: Mutex<Session> = Mutex::new(Session::new());
 static NATIVE: AtomicBool = AtomicBool::new(false);
 static TAP: Mutex<DoubleTap> = Mutex::new(DoubleTap { last: None });
 static VIA_SHORTCUT: AtomicBool = AtomicBool::new(false);
+
+/// The Live session, as far as the person lets it act.
+struct Session {
+    mode: Live,
+    /// Counts the person's tasks. An action takes a moment, so it remembers
+    /// the one it belongs to and does not go on in the next.
+    task: u64,
+    /// They stopped it. It holds until their next task.
+    stopped: bool,
+}
+
+impl Session {
+    const fn new() -> Self {
+        Self { mode: Live::Off, task: 0, stopped: false }
+    }
+
+    /// Working means that the person has just given a task, or resumed it.
+    fn enter(&mut self, mode: Live) {
+        self.mode = mode;
+        if mode == Live::Working {
+            self.task += 1;
+            self.stopped = false;
+        }
+    }
+
+    /// The task that may act now. None while they have paused it.
+    fn task(&self) -> Option<u64> {
+        (self.mode == Live::Working && !self.stopped).then_some(self.task)
+    }
+}
+
+pub(crate) fn stop_live() {
+    LIVE.lock().unwrap().stopped = true;
+}
+
+fn live() -> Live {
+    LIVE.lock().unwrap().mode
+}
+
+fn stopped() -> String {
+    tr!("Zatrzymane. Nic nie wykonano.", "Stopped. Nothing was done.").into()
+}
+
+/// The task that an action started now belongs to.
+pub fn live_task() -> Result<u64, String> {
+    LIVE.lock().unwrap().task().ok_or_else(stopped)
+}
 
 fn escape() -> Shortcut {
     Shortcut::new(None, Code::Escape)
@@ -55,9 +105,10 @@ fn pressed(app: &AppHandle) {
     if stop_requested(
         &mut TAP.lock().unwrap(),
         computer,
-        LIVE.load(Ordering::SeqCst),
+        live() != Live::Off,
         Instant::now(),
     ) {
+        stop_live();
         if computer {
             crate::computer::pause(app);
         }
@@ -65,13 +116,13 @@ fn pressed(app: &AppHandle) {
     }
 }
 
+/// The person used the Mac while an agent was acting on it. A Live session
+/// notices this by itself (liveSession.ts) and can be resumed in one click.
 #[cfg(target_os = "macos")]
 fn takeover(app: &AppHandle) {
     if COMPUTER.load(Ordering::SeqCst)
         && AUTO_PAUSE.load(Ordering::SeqCst)
-        && app
-            .state::<crate::computer::Controller>()
-            .enabled_and_running()
+        && app.state::<crate::computer::Controller>().acting()
     {
         crate::computer::pause(app);
         let _ = app.emit_to("main", "live://stop", ());
@@ -104,10 +155,25 @@ fn remove_fallback(app: &AppHandle) {
     }
 }
 
-/// Turns the Esc Esc guard on or off. Runs on the AppKit thread (sync command).
+/// What the Live session does (`LiveGuard` in liveSession.ts).
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Live {
+    Off,
+    Listening,
+    Working,
+}
+
+/// Escape is taken away from other applications only while Desk does a task and
+/// nothing else would notice it.
+fn takes_escape(live: Live, whole_mac_watched: bool) -> bool {
+    live == Live::Working && !whole_mac_watched
+}
+
+/// Sets the Esc Esc guard. Runs on the AppKit thread (sync command).
 #[tauri::command]
-pub fn live_guard(app: AppHandle, active: bool) -> Result<(), String> {
-    LIVE.store(active, Ordering::SeqCst);
+pub fn live_guard(app: AppHandle, mode: Live) -> Result<(), String> {
+    LIVE.lock().unwrap().enter(mode);
     apply_guard(&app)
 }
 
@@ -133,19 +199,45 @@ pub fn require_computer_guard() -> Result<(), String> {
     Err("Sterowanie jest dostępne tylko na macOS.".into())
 }
 
-fn apply_guard(app: &AppHandle) -> Result<(), String> {
-    let live = LIVE.load(Ordering::SeqCst);
+/// The task still goes on, and Esc Esc works: without it a Live session may not
+/// move anything.
+pub fn require_live_guard(task: u64) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let want_native = (live || COMPUTER.load(Ordering::SeqCst)) && monitor::available();
-        if want_native && !NATIVE.load(Ordering::SeqCst) {
-            NATIVE.store(monitor::install(app).is_ok(), Ordering::SeqCst);
-        } else if !want_native && NATIVE.swap(false, Ordering::SeqCst) {
-            monitor::remove();
+        if live_task()? != task {
+            return Err(stopped());
+        }
+        if VIA_SHORTCUT.load(Ordering::SeqCst)
+            || (NATIVE.load(Ordering::SeqCst) && monitor::available())
+        {
+            return Ok(());
+        }
+        Err(tr!(
+            "Nie działa zatrzymywanie klawiszem Esc. Nic nie wykonano.",
+            "Stopping with the Esc key does not work. Nothing was done."
+        )
+        .into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = task;
+        Err("Sterowanie jest dostępne tylko na macOS.".into())
+    }
+}
+
+fn apply_guard(app: &AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let watch = live() != Live::Off || COMPUTER.load(Ordering::SeqCst);
+        if !monitor::watch_own_windows(app, watch) {
             crate::computer::clear_local_gesture(app);
         }
+        NATIVE.store(
+            monitor::watch_everything(app, watch && monitor::available()),
+            Ordering::SeqCst,
+        );
     }
-    if live && !NATIVE.load(Ordering::SeqCst) {
+    if takes_escape(live(), NATIVE.load(Ordering::SeqCst)) {
         if !VIA_SHORTCUT.load(Ordering::SeqCst) {
             install_fallback(app)?;
         }
@@ -163,11 +255,14 @@ mod monitor {
         NSEvent, NSEventMask as Mask, NSEventModifierFlags as Mods, NSEventType as Kind,
     };
     use objc2_core_graphics::{CGEvent, CGEventField as Field, CGEventSourceStateID};
-    use std::{cell::RefCell, ptr::NonNull};
+    use std::{cell::RefCell, ptr::NonNull, sync::atomic::Ordering, thread::LocalKey};
     use tauri::AppHandle;
 
+    type Token = RefCell<Option<Retained<AnyObject>>>;
+    // AppKit's handles, touched on its thread only.
     thread_local! {
-        static MONITORS: RefCell<Vec<Retained<AnyObject>>> = const { RefCell::new(Vec::new()) };
+        static OWN: Token = const { RefCell::new(None) };
+        static ALL: Token = const { RefCell::new(None) };
     }
 
     pub fn available() -> bool {
@@ -208,7 +303,13 @@ mod monitor {
         let kind = event.r#type();
         let key = matches!(kind, Kind::KeyDown | Kind::KeyUp).then(|| event.keyCode());
         // Stopping does not require the stricter provenance of granting consent.
-        if kind == Kind::KeyDown && key == Some(0x35) && !event.isARepeat() {
+        // Without a session or the monitor of the whole Mac there is nothing to
+        // stop, and Esc Esc in a terminal must not leave control paused.
+        if kind == Kind::KeyDown
+            && key == Some(0x35)
+            && !event.isARepeat()
+            && (super::live() != super::Live::Off || super::NATIVE.load(Ordering::SeqCst))
+        {
             super::pressed(app);
         }
         if !physical(event) || !main_window_event(app, event) {
@@ -235,64 +336,73 @@ mod monitor {
         }
     }
 
-    pub fn install(app: &AppHandle) -> Result<(), String> {
-        let handle = app.clone();
-        let global = RcBlock::new(move |e: NonNull<NSEvent>| {
-            // SAFETY: AppKit owns the event for the callback duration.
-            let event = unsafe { e.as_ref() };
-            if event.r#type() == Kind::KeyDown && event.keyCode() == 0x35 {
-                if !event.isARepeat() {
-                    super::pressed(&handle);
-                }
-            } else if physical(event) {
-                super::takeover(&handle);
+    /// Starts or ends one monitor; true while it works.
+    fn switch(
+        slot: &'static LocalKey<Token>,
+        on: bool,
+        start: impl FnOnce() -> Option<Retained<AnyObject>>,
+    ) -> bool {
+        slot.with_borrow_mut(|token| {
+            if on && token.is_none() {
+                *token = start();
+            } else if !on && let Some(old) = token.take() {
+                // SAFETY: AppKit's own handle, removed once.
+                unsafe { NSEvent::removeMonitor(&old) };
             }
-        });
-        let global = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
-            Mask::KeyDown
-                | Mask::MouseMoved
-                | Mask::LeftMouseDown
-                | Mask::RightMouseDown
-                | Mask::OtherMouseDown
-                | Mask::LeftMouseDragged
-                | Mask::RightMouseDragged,
-            &global,
-        )
-        .ok_or("Cannot monitor global input")?;
-        let handle = app.clone();
-        let local = RcBlock::new(move |e: NonNull<NSEvent>| {
-            // SAFETY: AppKit owns the event for the callback duration.
-            local_event(&handle, unsafe { e.as_ref() });
-            e.as_ptr()
-        });
-        // SAFETY: the handler returns the original event, still owned by AppKit.
-        let local = unsafe {
-            NSEvent::addLocalMonitorForEventsMatchingMask_handler(
-                Mask::KeyDown
-                    | Mask::KeyUp
-                    | Mask::LeftMouseDown
-                    | Mask::LeftMouseUp
-                    | Mask::RightMouseDown
-                    | Mask::OtherMouseDown,
-                &local,
-            )
-        };
-        let Some(local) = local else {
-            // SAFETY: remove the monitor just installed exactly once.
-            unsafe { NSEvent::removeMonitor(&global) };
-            return Err("Cannot monitor local keys".into());
-        };
-        MONITORS.with_borrow_mut(|tokens| tokens.extend([global, local]));
-        Ok(())
+            token.is_some()
+        })
     }
 
-    pub fn remove() {
-        MONITORS.with_borrow_mut(|tokens| {
-            for token in tokens.drain(..) {
-                // SAFETY: AppKit's monitor handles, removed once.
-                unsafe { NSEvent::removeMonitor(&token) };
+    /// Input in other applications. Needs Input Monitoring.
+    pub fn watch_everything(app: &AppHandle, on: bool) -> bool {
+        switch(&ALL, on, || {
+            let handle = app.clone();
+            let seen = RcBlock::new(move |e: NonNull<NSEvent>| {
+                // SAFETY: AppKit owns the event for the callback duration.
+                let event = unsafe { e.as_ref() };
+                if event.r#type() == Kind::KeyDown && event.keyCode() == 0x35 {
+                    if !event.isARepeat() {
+                        super::pressed(&handle);
+                    }
+                } else if physical(event) {
+                    super::takeover(&handle);
+                }
+            });
+            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(
+                Mask::KeyDown
+                    | Mask::MouseMoved
+                    | Mask::LeftMouseDown
+                    | Mask::RightMouseDown
+                    | Mask::OtherMouseDown
+                    | Mask::LeftMouseDragged
+                    | Mask::RightMouseDragged,
+                &seen,
+            )
+        })
+    }
+
+    /// Input in Desk's own windows. Needs no permission.
+    pub fn watch_own_windows(app: &AppHandle, on: bool) -> bool {
+        switch(&OWN, on, || {
+            let handle = app.clone();
+            let seen = RcBlock::new(move |e: NonNull<NSEvent>| {
+                // SAFETY: AppKit owns the event for the callback duration.
+                local_event(&handle, unsafe { e.as_ref() });
+                e.as_ptr()
+            });
+            // SAFETY: the handler returns the original event, still owned by AppKit.
+            unsafe {
+                NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+                    Mask::KeyDown
+                        | Mask::KeyUp
+                        | Mask::LeftMouseDown
+                        | Mask::LeftMouseUp
+                        | Mask::RightMouseDown
+                        | Mask::OtherMouseDown,
+                    &seen,
+                )
             }
-        });
+        })
     }
 }
 
@@ -314,6 +424,64 @@ mod tests {
     }
 
     #[test]
+    fn other_applications_keep_escape_unless_desk_does_a_task_and_cannot_see_it() {
+        assert!(takes_escape(Live::Working, false));
+        assert!(!takes_escape(Live::Working, true), "the monitor of the whole Mac sees it");
+        assert!(!takes_escape(Live::Listening, false), "the bar only waits for a task");
+        assert!(!takes_escape(Live::Off, false));
+    }
+
+    /// An action takes a moment: the pointer glides, a long text is typed in parts.
+    #[test]
+    fn a_stop_or_a_pause_ends_the_action_on_its_way_and_the_next_task_does_not_revive_it() {
+        let mut session = Session::new();
+        assert_eq!(session.task(), None, "nobody has given a task yet");
+        session.enter(Live::Working);
+        let gliding = session.task();
+        assert!(gliding.is_some());
+        session.enter(Live::Listening);
+        assert_eq!(session.task(), None, "paused");
+        session.enter(Live::Working);
+        assert!(session.task().is_some(), "resumed");
+        assert_ne!(session.task(), gliding);
+
+        let gliding = session.task();
+        session.enter(Live::Off);
+        assert_eq!(session.task(), None, "ended with the Stop button");
+        session.enter(Live::Working);
+        assert_ne!(session.task(), gliding);
+
+        let gliding = session.task();
+        session.stopped = true;
+        assert_eq!(session.task(), None, "Esc Esc");
+        session.enter(Live::Working);
+        assert!(session.task().is_some());
+        assert_ne!(session.task(), gliding);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn after_a_stop_nothing_moves_until_the_person_gives_a_new_task() {
+        let enter = |mode| LIVE.lock().unwrap().enter(mode);
+        VIA_SHORTCUT.store(true, Ordering::SeqCst);
+        enter(Live::Working);
+        let first = live_task().unwrap();
+        assert!(require_live_guard(first).is_ok());
+        stop_live();
+        let refused = require_live_guard(first).unwrap_err();
+        assert!(refused.contains("Nic nie wykonano"), "{refused}");
+        // Looking or listening on does not lift it, only a new task does.
+        enter(Live::Listening);
+        assert!(live_task().is_err());
+        enter(Live::Working);
+        assert!(require_live_guard(first).is_err(), "what was on its way stays stopped");
+        let second = live_task().unwrap();
+        assert!(require_live_guard(second).is_ok());
+        VIA_SHORTCUT.store(false, Ordering::SeqCst);
+        assert!(require_live_guard(second).is_err(), "no way to stop it, so no way to start");
+    }
+
+    #[test]
     fn esc_esc_latches_the_controller_while_enabled_but_idle() {
         let c = crate::computer::Controller::default();
         c.configure(true, false);
@@ -327,7 +495,6 @@ mod tests {
             c.pause();
         }
         assert!(c.status().paused);
-        assert!(!c.enabled_and_running());
         assert!(crate::computer::require_status(&c.status()).is_err());
         c.resume();
         assert!(crate::computer::require_status(&c.status()).is_ok());
