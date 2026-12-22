@@ -47,7 +47,7 @@ pub fn definitions() -> Vec<Value> {
     vec![
         tool(
             SAVE,
-            "Save an artifact in Desk and show it to the owner on a card: a mockup (\"makieta\") of a screen, a document or a picture. Use it whenever the owner asks for a mockup or for something to look at. With `id` it saves a new version of an existing one; older versions stay. A mockup then waits for the owner's review: only the owner accepts it, on the card. Everything stays on this computer. An HTML page must be one self-contained file: styles, scripts, fonts and pictures inside it (data: URIs). It runs with no network, no cookies and no localStorage. No approval.",
+            "Save an artifact in Desk and show it to the owner on a card: a mockup (\"makieta\") of a screen, a document or a picture. Use it whenever the owner asks for a mockup or for something to look at. With `id` it saves a new version of an existing one; older versions stay. A mockup then waits for the owner's review: only the owner accepts it, on the card. Everything stays on this computer. An HTML page must be one self-contained file: styles, scripts, fonts and pictures inside it (data: URIs). It runs with no network, no cookies and no localStorage. Write what it shows into the HTML itself: the small picture on the card is made without scripts. No approval.",
             json!({
                 "name": { "type": "string", "maxLength": 120, "description": "A short name for the owner. Needed for a new artifact." },
                 "kind": { "type": "string", "enum": Kind::NAMES, "description": "Of a new artifact; \"mockup\" when left out." },

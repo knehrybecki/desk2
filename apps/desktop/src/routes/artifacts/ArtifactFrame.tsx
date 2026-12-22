@@ -14,7 +14,7 @@ export const artifactUrl = (id: string, version: number, how: "live" | "still") 
  */
 function Frame({ id, version, how, title, className }: { id: string; version: number; how: "live" | "still"; title: string; className?: string }) {
   const where = isTauriRuntime() ? { src: artifactUrl(id, version, how) } : { srcDoc: artifactFixture.page };
-  return <iframe {...where} className={className} title={title} sandbox={how === "live" ? "allow-scripts" : ""} referrerPolicy="no-referrer" loading={how === "still" ? "lazy" : undefined} />;
+  return <iframe {...where} className={className} title={title} sandbox={how === "live" ? "allow-scripts" : ""} loading={how === "still" ? "lazy" : undefined} />;
 }
 
 /** A small picture of a version: the page itself, scaled down, with nothing in it running. */

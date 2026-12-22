@@ -8,13 +8,16 @@ export interface SavedArtifact {
 }
 
 const TOOL = /(?:save|restore)_artifact\b/;
+/** An ACP agent may tell the kind of a step ("execute" becomes Bash) and put the tool only in its fields. */
+const FIELD = /"(?:ToolName|title)":"[^"\\]*(?:save|restore)_artifact"/;
+const saves = (name: string, input: string) => TOOL.test(name === "exec" ? input : name) || FIELD.test(input);
 
 /** Every artifact the agent has saved with a tool in these blocks, in order. */
 export function artifactsIn(blocks: Block[]): SavedArtifact[] {
   return blocks.flatMap((b) => {
     if (b.kind === "subagent") return artifactsIn(b.children);
     // Codex calls tools from inside a script, so there the name stands in the code.
-    if (b.kind !== "tool" || b.status !== "ok" || !TOOL.test(b.name === "exec" ? b.input : b.name)) return [];
+    if (b.kind !== "tool" || b.status !== "ok" || !saves(b.name, b.input)) return [];
     // The answer may be wrapped in other JSON, with its quotes escaped, and cut at the end.
     const text = (b.output ?? "").replace(/\\+(["\\/])/g, "$1");
     return [...text.matchAll(/"artifact":\s*"([^"]+)",\s*"card":\s*true/g)].flatMap(({ 1: id, index }) => {

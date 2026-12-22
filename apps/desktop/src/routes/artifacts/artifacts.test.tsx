@@ -59,6 +59,14 @@ describe("artifacts in a conversation", () => {
     expect(found(call("1", { ...script, input: "tools.exec_command({cmd:'ls'})", output: said(answer()) }))).toEqual([]);
   });
 
+  it("is found where the agent only calls it a command, the way Antigravity does", () => {
+    const input = (tool: string) => JSON.stringify({ Arguments: { content: '<p title="save_artifact">' }, ServerName: "desk", ToolName: tool, title: `MCP Tool ${tool}` });
+    expect(found(call("1", { name: "Bash", input: input("save_artifact") }))).toEqual([`${ID} 1`]);
+    expect(found(call("1", { name: "Bash", input: '{"title":"MCP Tool save_artifact"}' }))).toEqual([`${ID} 1`]);
+    expect(found(call("1", { name: "Bash", input: input("read_artifact") }))).toEqual([]);
+    expect(found(call("1", { name: "Bash", input: '{"command":"cat save_artifact.json"}' }))).toEqual([]);
+  });
+
   it("a file belongs to the turn it was written in, of its own terminal", () => {
     const file = (tile: string | null, at: number) => artifactOf([artifactVersion(1, { atMs: at, author: { agent: "pi", session: tile ?? "", tile, via: "file" } })]);
     const turns: Turn[] = [turn("a", [], 100), { id: "u", role: "user", text: "x", attachments: [], at: 200 } as Turn, turn("b", [], 210)];

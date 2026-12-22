@@ -3,6 +3,14 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Artifacts: an agent saves a mockup, a document or a picture in Desk, and a card with a small picture of it appears in the conversation. A click opens it with all its versions; an older one can be brought back. Other agents in the project can find it, read it and correct it.
+- A mockup waits for your review: accept it, or write what should change. The agent reads your decision, but only you can make it.
+- Agents without Desk's tools save artifacts as files in `.desk/artifacts/` of the project.
+- A page made by an agent opens closed off from Desk, your files and the network.
+
 ## [2.0.6] - 2026-12-22
 
 ### Added

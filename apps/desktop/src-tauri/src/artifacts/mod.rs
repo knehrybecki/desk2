@@ -2,6 +2,8 @@
 //! mockups. Every save is a new version; what the owner thinks of a mockup is
 //! written only by the owner's click. Nothing leaves this computer.
 pub mod folder;
+#[cfg(target_os = "macos")]
+mod hints;
 pub mod host;
 pub mod page;
 pub mod store;

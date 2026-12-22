@@ -26,10 +26,15 @@ const LIVE_SCRIPTS: bool = cfg!(target_os = "macos");
 /// among them, and neither is the bridge to Desk's commands.
 macro_rules! take_away {
     () => {
-        r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "WebTransport", "webkit", "ipc"]) {
+        r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription", "RTCIceCandidate", "WebTransport", "ipc"]) {
     try { delete window[name]; } catch {}
     try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch {}
-  }"#
+  }
+  // `window.webkit` itself cannot be taken away, only its way of sending.
+  try {
+    const bridge = Object.getPrototypeOf(window.webkit.messageHandlers.ipc);
+    Object.defineProperty(bridge, "postMessage", { value: undefined, configurable: false, writable: false });
+  } catch {}"#
     };
 }
 
@@ -37,19 +42,31 @@ macro_rules! take_away {
 const GUARD: &str = concat!("<!doctype html><script>(() => {\n  ", take_away!(), "\n  document.currentScript.remove();\n})();</script>");
 
 /// A page can make frames of its own, with new objects in them. The webview runs this in every
-/// frame before anything else; it acts in those inside Desk's window, not on the sites of the browser.
+/// frame before anything else. It lets go only the frames of a site in the browser; a frame can
+/// hide who is above it, so not knowing counts as being in Desk.
 const FRAME_GUARD: &str = concat!(
     r#"(() => {
   if (window === window.top) return;
   const above = location.ancestorOrigins;
-  if (above?.length && !/^(tauri:\/\/localhost|https?:\/\/(tauri\.)?localhost(:\d+)?)$/.test(above[above.length - 1])) return;
+  const top = above?.[above.length - 1];
+  if (/^https?:/.test(top) && !/^https?:\/\/(tauri\.)?localhost(:\d+)?$/.test(top)) return;
   "#,
     take_away!(),
     "\n})();"
 );
 
 pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
-    tauri::plugin::Builder::new("artifact-frames").js_init_script_on_all_frames(FRAME_GUARD).build()
+    tauri::plugin::Builder::new("artifact-frames")
+        .js_init_script_on_all_frames(FRAME_GUARD)
+        .on_webview_ready(|webview| {
+            #[cfg(target_os = "macos")]
+            if may_ask(webview.label()) {
+                super::hints::block(&webview, &crate::env::support_dir().join("artifact-rules"));
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = webview;
+        })
+        .build()
 }
 
 /// Only the windows that show conversations; a page in the browser panel gets nothing.
@@ -170,7 +187,7 @@ mod tests {
         // The guard comes before anything of the page.
         assert!(live.body.starts_with(GUARD) && live.body.ends_with(hostile));
         for guard in [GUARD, FRAME_GUARD] {
-            assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("\"webkit\""));
+            assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("messageHandlers.ipc"));
         }
 
         let still = show(&store, &format!("/{}/1/still", a.id));
