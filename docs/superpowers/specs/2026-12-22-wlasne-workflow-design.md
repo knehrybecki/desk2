@@ -144,7 +144,7 @@ Każdy etap da się używać osobno.
 - [x] Schemat na żywo pokazuje pracującą sesję, rundę i przekazane wiadomości.
 - [x] „Zadania” zniknęły z menu.
 
-Sprawdzone 22.12.2026 w próbnym Desku na repo z trzema podłożonymi błędami, na prawdziwych sesjach Claude: karta po 45 s, poprawka po 15 s; trzy role, trzy rundy, trzy błędy naprawione w osobnych commitach; pętla „do poprawy”, pytanie i odpowiedź w drugim przebiegu; koniec po rundzie bez nowych spraw, po liczbie rund i o godzinie (6 s po czasie, po dokończonej turze). Nie sprawdzone na żywo: role Codex (limit konta do 27.12) i Gemini.
+Sprawdzone 22.12.2026 w próbnym Desku na repo z trzema podłożonymi błędami, na prawdziwych sesjach Claude: karta po 45 s, poprawka po 15 s; trzy role, trzy rundy, trzy błędy naprawione w osobnych commitach; pętla „do poprawy”, pytanie i odpowiedź w drugim przebiegu; koniec po rundzie bez nowych spraw, po liczbie rund i o godzinie (6 s po czasie, po dokończonej turze). Nie sprawdzone na żywo: role Codex i Gemini.
 
 **Etap 2: wytrzymuje noc.** Gotowe, gdy:
 - [ ] Przy progu limitu drugie konto kończy zaczętą pracę, a po odnowieniu pierwsze może ją przejąć z powrotem.
