@@ -229,8 +229,10 @@ fn trusts(agent: &str, home: &Path, env: &[(String, String)], project: &Path) ->
         "claude" => {
             let own = env.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").map(|(_, dir)| PathBuf::from(dir));
             let settings = read(own.unwrap_or_else(|| home.into()).join(".claude.json"));
-            // Claude itself lets a trusted folder count for everything inside it.
-            [project, &real].iter().flat_map(|p| p.ancestors()).any(|p| settings["projects"][&*p.to_string_lossy()]["hasTrustDialogAccepted"] == json!(true))
+            // Claude itself lets a trusted folder count for what is inside it, but
+            // asks again about every repository.
+            let within = |p: &'_ Path| p.ancestors().scan(false, |past, a| (!std::mem::replace(past, a.join(".git").exists())).then(|| a.to_path_buf())).collect::<Vec<_>>();
+            [project, &real].iter().flat_map(|p| within(p)).any(|p| settings["projects"][&*p.to_string_lossy()]["hasTrustDialogAccepted"] == json!(true))
         }
         "antigravity" => {
             let settings = read(home.join(".gemini/antigravity-cli/settings.json"));
@@ -416,6 +418,14 @@ mod tests {
 
         assert!(trusts("claude", &home, &[], &yes) && trusts("claude", &home, &[], &inside));
         assert!(!trusts("claude", &home, &[], &no));
+        // A repository of its own is a question of its own, wherever it lies.
+        let (cloned, part) = (yes.join("sklonowane"), yes.join("sklonowane/app"));
+        fs::create_dir_all(&part).unwrap();
+        fs::create_dir_all(cloned.join(".git")).unwrap();
+        assert!(!trusts("claude", &home, &[], &cloned) && !trusts("claude", &home, &[], &part));
+        // In a repository the owner trusts, every folder of it is trusted.
+        fs::create_dir_all(yes.join(".git")).unwrap();
+        assert!(trusts("claude", &home, &[], &yes) && trusts("claude", &home, &[], &inside));
         // Another account has said nothing about this project yet.
         let office = [("CLAUDE_CONFIG_DIR".to_string(), home.join("biuro").display().to_string())];
         assert!(!trusts("claude", &home, &office, &yes));
