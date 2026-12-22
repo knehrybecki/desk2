@@ -29,6 +29,12 @@ function readCargoPackageVersion(text: string): string {
 }
 
 describe("version consistency and dev isolation", () => {
+  it("never packs an app without the hand and face models", () => {
+    const build = (JSON.parse(tauriConfRaw) as { build: { beforeBuildCommand: string } }).build.beforeBuildCommand;
+    // Plain `assets` only warns about a missing model; this one downloads, verifies and fails the build.
+    expect(build.split(" && ")).toContain("pnpm assets:models");
+  });
+
   it("keeps the exact same version across root, desktop, mobile, protocol, tauri.conf.json and Cargo.toml", () => {
     const versions = [
       { file: "package.json", version: (JSON.parse(rootPkgRaw) as { version?: string }).version },

@@ -14,6 +14,12 @@ describe("dc template runtime", () => {
     );
   });
 
+  it("negates a condition and an attribute", () => {
+    const tpl = `<sc-if value="{{!ready}}"><b>not yet</b></sc-if><button disabled="{{!ready}}">Go</button>`;
+    expect(html(tpl, { ready: false })).toBe('<div><b>not yet</b><button disabled="">Go</button></div>');
+    expect(html(tpl, { ready: true })).toBe("<div><button>Go</button></div>");
+  });
+
   it("sc-if and sc-for with nested scopes", () => {
     const tpl = `<sc-for list="{{rows}}" as="r"><sc-if value="{{r.on}}"><b>{{r.name}}</b></sc-if><sc-for list="{{r.kids}}" as="k"><i>{{r.name}}{{k}}</i></sc-for></sc-for>`;
     const out = html(tpl, { rows: [{ on: true, name: "a", kids: [1, 2] }, { on: false, name: "b", kids: [] }] });
