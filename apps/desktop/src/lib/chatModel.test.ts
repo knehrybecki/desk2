@@ -343,7 +343,10 @@ describe("questions of the agents", () => {
     expect(acp({}).text).toBe("");
     expect(acp({ rawInput: { command: "make", cwd: "/etc", env: { A: "1" } }, locations: [{ path: "/p" }] }).text).toBe('make\n/p\n{"cwd":"/etc","env":{"A":"1"}}');
     expect(acp({ rawInput: { command: ["rm", "a b; ls", "it's"] } }).text).toBe(`rm 'a b; ls' 'it'\\''s'`);
-    expect(acp({ rawInput: { filePath: "/p/a.ts", newString: "x", mode: "all" }, content: [{ type: "diff", path: "/p/a.ts" }] }).text).toBe('/p/a.ts\n{"mode":"all"}');
+    expect(acp({ rawInput: { filePath: "/p/a.ts", newString: "x", mode: "all" }, content: [{ type: "diff", path: "/p/a.ts", newText: "x" }] }).text).toBe('/p/a.ts\n{"mode":"all"}');
+    expect(acp({ kind: "edit", rawInput: { newString: "other" }, content: [{ type: "diff", path: "/p/a.ts", newText: "x" }] }).text).toBe('/p/a.ts\n{"newString":"other"}');
+    expect(acp({ kind: "delete", rawInput: { path: "/p/a.ts", target: "/p/a.ts" }, locations: [{ path: "/p/a.ts" }] }).text).toBe('kind: delete\n/p/a.ts\n{"target":"/p/a.ts"}');
+    expect(acp({ kind: "execute", rawInput: { command: "ls" } }).text).toBe("ls");
   });
 
   it("shows the whole request of an ACP agent when something in it is not known here", () => {

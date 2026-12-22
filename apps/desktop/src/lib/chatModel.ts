@@ -526,10 +526,11 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const shellWord = (word: string) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
 
 const ACP_REQUEST = new Set(["sessionId", "options", "toolCall", "_meta"]);
-/** The title is in the question itself; the others say nothing about what will happen. */
+/** The title is in the question itself, the id and the status say nothing about what will happen, the rest is shown. */
 const ACP_INNER = new Set(["toolCallId", "title", "kind", "status", "content", "locations", "rawInput"]);
-/** The text of a change, which the step in the chat shows as a diff. */
-const ACP_CHANGE = new Set(["old_string", "new_string", "oldString", "newString", "content", "diff"]);
+const ACP_PATH = new Set(["path", "file_path", "filePath"]);
+/** The text of a change: left out only when it is the one that the step in the chat shows as a diff. */
+const ACP_CHANGE = new Set(["old_string", "new_string", "oldString", "newString", "content"]);
 
 /**
  * What an ACP agent (Gemini, OpenCode) asks about: its command, the files, and everything else it told about the step.
@@ -546,8 +547,12 @@ function acpRequest(request: Record<string, unknown>): string | null {
   const { command: told, ...rest } = raw;
   const command = Array.isArray(told) && told.every((word) => typeof word === "string") ? told.map(shellWord).join(" ") : str(told);
   const paths = [...new Set([...content, ...locations].map((part) => str(part.path)))];
-  const left = Object.entries(command ? rest : raw).filter(([key, value]) => value != null && !paths.includes(str(value)) && !(content.length && ACP_CHANGE.has(key)));
-  return [command, ...paths, left.length ? JSON.stringify(Object.fromEntries(left)) : ""].filter(Boolean).join("\n");
+  const seen = content.flatMap((part) => [part.oldText, part.newText]);
+  const left = Object.entries(command ? rest : raw).filter(([key, value]) =>
+    value != null && !(ACP_PATH.has(key) && paths.includes(str(value))) && !(ACP_CHANGE.has(key) && seen.includes(value)));
+  // A command and a diff speak for themselves; of other steps only the kind may tell that files get deleted or moved.
+  const plain = call.kind == null || call.kind === "other" || (call.kind === "execute" && command) || (call.kind === "edit" && content.length);
+  return [plain ? "" : `kind: ${str(call.kind) || JSON.stringify(call.kind)}`, command, ...paths, left.length ? JSON.stringify(Object.fromEntries(left)) : ""].filter(Boolean).join("\n");
 }
 
 /** Lossless approval summary: full paths, full multiline commands, and raw input for MCP/other tools. */

@@ -64,9 +64,11 @@ fn next_address(url: &Url) -> String {
     if url.host_str() != Some("accounts.google.com") || !url.path().contains("rejected") {
         return url.to_string();
     }
+    // Any page can link to this address, so it may lead only to Google itself.
     url.query_pairs()
-        .find(|(key, value)| key == "continue" && value.starts_with("https://"))
-        .map_or_else(|| "https://myaccount.google.com/".into(), |(_, value)| value.into_owned())
+        .filter(|(key, _)| key == "continue")
+        .find_map(|(_, value)| Url::parse(&value).ok().filter(|to| to.scheme() == "https" && is_google(to)))
+        .map_or_else(|| "https://myaccount.google.com/".into(), String::from)
 }
 
 /// The cookies that a browser would send to these addresses are taken, nothing else.
@@ -237,7 +239,10 @@ mod tests {
         let refused = url("https://accounts.google.com/v3/signin/rejected?continue=https%3A%2F%2Fmail.google.com%2Fmail&rrk=46");
         assert_eq!(start_address(&refused), "https://accounts.google.com/");
         assert_eq!(next_address(&refused), "https://mail.google.com/mail");
-        assert_eq!(next_address(&url("https://accounts.google.com/v3/signin/rejected?continue=javascript:1")), "https://myaccount.google.com/");
+        for bad in ["javascript:1", "https://evil.example/", "https://google.com@evil.example/", "http://mail.google.com/"] {
+            let refused = url(&format!("https://accounts.google.com/v3/signin/rejected?continue={bad}"));
+            assert_eq!(next_address(&refused), "https://myaccount.google.com/", "{bad}");
+        }
         let consent = url("https://accounts.google.com/o/oauth2/auth?client_id=1");
         assert_eq!(next_address(&consent), consent.as_str());
         let shop = url("https://shop.example/login");
