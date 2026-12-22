@@ -157,10 +157,16 @@ interface PaneState {
   tick: number;
 }
 
+/** How long a message waits for its last dictated words, also when none are on the screen yet. */
+const LAST_WORDS_MS = 1500;
+const LAST_WORDS_UNSEEN_MS = 6000;
+
 /** Rozmowa.dc.html conversation (history + composer) on a real chat thread. */
 export class Component extends DCLogic<ChatPaneProps, PaneState> {
   private timer: number | undefined;
   private dictation: ChatDictation | undefined;
+  /** Set while a message waits for the last dictated words. */
+  private lastWords: number | undefined;
   private rewriting = false;
   private disposed = false;
   private field: HTMLTextAreaElement | null = null;
@@ -234,10 +240,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     window.clearInterval(this.timer);
     window.clearTimeout(this.dropTimer);
     this.disposed = true;
+    this.forgetLastWords();
     void this.dictation?.dispose();
   }
   componentDidUpdate(prev: ChatPaneProps) {
-    if (prev.thread.meta.id !== this.props.thread.meta.id && (this.state.listening || this.state.partialDraft)) {
+    if (prev.thread.meta.id !== this.props.thread.meta.id && (this.state.listening || this.state.partialDraft || this.lastWords !== undefined)) {
+      this.forgetLastWords();
       void this.dictation?.dispose();
       this.setState({ listening: false, partialDraft: "" });
     }
@@ -422,8 +430,33 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     actions.send(text, attachments);
   }
 
-  private submit(asked = false) {
+  /** Dictated text goes where the draft is; a message that waited for it goes out. */
+  private heard(text: string) {
+    this.setDraft((this.draft.trimEnd() + " " + text).trim(), { partialDraft: "" });
+    if (this.lastWords !== undefined) this.sendHeard();
+  }
+
+  /** Sent while still dictating: the microphone goes off and the last words have a moment to come. */
+  private awaitLastWords() {
+    this.lastWords = window.setTimeout(() => this.sendHeard(), this.state.partialDraft.trim() ? LAST_WORDS_MS : LAST_WORDS_UNSEEN_MS);
+    void this.dictation?.stop().catch((e) => this.props.toast(String(e)));
+  }
+
+  private forgetLastWords() {
+    window.clearTimeout(this.lastWords);
+    this.lastWords = undefined;
+  }
+
+  private sendHeard() {
+    this.forgetLastWords();
+    this.submit(false, true);
+  }
+
+  private submit(asked = false, heard = false) {
     const { thread: { meta, chat }, actions } = this.props;
+    if (this.state.listening && this.dictation && !heard && this.lastWords === undefined) return this.awaitLastWords();
+    // Pressed again, it does not wait any more.
+    this.forgetLastWords();
     if (this.reading) return void this.reading.then(() => this.submit());
     const combined = (this.state.partialDraft
       ? [this.draft.trimEnd(), this.state.partialDraft.trim()].filter(Boolean).join(" ")
@@ -432,9 +465,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const atts = this.atts();
     if (this.command(combined, atts.length > 0, asked)) return;
     if ((!combined && !atts.length) || meta.mcpChanging || (chat.busy && !actions.queue)) return;
-    if (this.state.listening) {
-      void this.dictation?.dispose();
-    }
+    // Words that come later would land in the next message.
+    if (this.state.listening || this.state.partialDraft || heard) void this.dictation?.dispose();
     this.deliver(combined, atts);
     this.setState((s) => ({
       drafts: { ...s.drafts, [this.id]: "" },
@@ -941,7 +973,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           this.dictation = new ChatDictation(
             api,
             micLease,
-            (text) => this.setDraft((this.draft.trimEnd() + " " + text).trim(), { partialDraft: "" }),
+            (text) => this.heard(text),
             (on) => this.setState((prev) => ({ listening: on, partialDraft: on ? prev.partialDraft : prev.partialDraft })),
             (msg) => this.props.toast(msg),
             (partialText) => this.setState({ partialDraft: partialText }),
@@ -950,13 +982,14 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
           await this.dictation.start();
         })().catch((e) => this.props.toast(String(e)));
       },
-      // While the agent works, Stop stays and Send appears as soon as there is something to queue.
-      working: chat.busy,
+      // While the agent works, Stop stays and Send appears as soon as there is something to queue. During dictation
+      // the only square stops the dictation, and the round button always sends.
+      working: chat.busy && !s.listening,
       stop: () => actions.interrupt(),
       stopLabel: this.tr("Zatrzymaj odpowiedź"),
       stopClass: queueing ? "ctool" : "btn-round send",
-      showSend: !chat.busy || queueing,
-      disabled: !!meta.mcpChanging || (!displayDraft.trim() && !atts.length),
+      showSend: !chat.busy || queueing || (s.listening && !!actions.queue),
+      disabled: !!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening),
       sendLabel: chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
       queueBar: actions.queue
         ? createElement(QueueBar, {
