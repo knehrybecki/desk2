@@ -89,6 +89,8 @@ const COMMANDS: &[&str] = &[
     "agent_call_answer",
     "agent_call_say",
     "agent_call_end",
+    "agent_call_talk",
+    "agent_call_mute",
 
     "remote_start",
     "remote_stop",

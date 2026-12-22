@@ -71,7 +71,7 @@ export interface VoicePipelineConfig {
 export const VOICE_AGENT_OPTIONS: readonly { id: DefaultVoiceAgent; label: string; hint: string }[] = [
   { id: "gemini", label: "Antigravity", hint: "Natywny głos Google Live (subskrypcja, bez API)" },
   { id: "codex", label: "Codex", hint: "Natywny głos ChatGPT Voice (subskrypcja, bez API)" },
-  { id: "claude", label: "Claude", hint: "Słucha przez /voice z Claude Code (subskrypcja, bez API), odpowiedzi czyta głos Deska" },
+  { id: "claude", label: "Claude", hint: "Rozmawia własnym głosem (subskrypcja, bez API)" },
   { id: "local", label: "Lokalny", hint: "Wbudowany serwer Desk · Qwen3-VL-2B + Reverb (offline)" },
 ];
 
@@ -103,7 +103,7 @@ export const CLICK_APPROVAL_OPTIONS: readonly { id: ClickApprovalMode; label: st
 ];
 
 export const TTS_MODE_OPTIONS: readonly { id: TtsOutputMode; label: string; hint: string; recommended?: true }[] = [
-  { id: "auto", label: "Auto", hint: "Piper dla Claude (zaczyna mówić od razu), Reverb, gdy dzwoni agent, i dla Lokalnego, własny głos Codexa i Antigravity w rozmowie na żywo", recommended: true },
+  { id: "auto", label: "Auto", hint: "W rozmowie własny głos Claude, Codexa i Antigravity, a Reverb, gdy dzwoni agent, i dla Lokalnego. Resztę czyta Piper", recommended: true },
   { id: "piper", label: "Piper PL", hint: "Ultra-szybki lokalny polski głos (< 50 ms, MIT)" },
   { id: "reverb", label: "Reverb-TTS", hint: "Neuralny lokalny głos na Mac GPU. Po dłuższej ciszy potrzebuje około 7 s, żeby zacząć mówić" },
   { id: "off", label: "Tylko tekst", hint: "Bez odczytywania odpowiedzi głosem" },
@@ -122,7 +122,7 @@ export const VOICE_PRESETS: readonly {
     id: "claude",
     label: "Claude",
     badge: "Zalecane",
-    desc: "Claude słucha, patrzy na ekran i klika, a Piper od razu odpowiada głosem. W próbach najszybszy i najcelniejszy.",
+    desc: "Claude rozmawia własnym głosem, patrzy na ekran i klika. W próbach klikał najcelniej.",
     config: {
       micMode: "live",
       voiceAgent: "claude",

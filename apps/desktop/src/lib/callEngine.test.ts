@@ -253,6 +253,74 @@ describe("CallEngine answer needs the one atomic claim", () => {
   });
 });
 
+describe("Claude talks in the session that called", () => {
+  const ring = (talk: (id: string) => Promise<void>, agent = "claude") => {
+    const did: string[] = [];
+    const a = make({ backend: {
+      agentCallAnswer: async (id) => id,
+      agentCallTalk: (id) => { did.push(`talk ${id}`); return talk(id); },
+      agentCallMute: async (id) => void did.push(`mute ${id}`),
+      agentCallEnd: async (id) => void did.push(`end ${id}`),
+    } });
+    a.engine.handleIncoming(incoming({ agent, sessionSlug: "p", reason: "Testy przeszły." }));
+    return { ...a, did };
+  };
+
+  it("says why it calls and, once it listens, that one can speak; Desk opens no microphone", async () => {
+    const a = ring(async () => {});
+    await a.engine.answer();
+    expect(a.did).toEqual(["talk c1"]);
+    expect(a.spoken).toEqual(["Testy przeszły.", "Słucham."]);
+    expect(a.calls).not.toContain("voiceStart");
+
+    a.engine.handleAgentTalk({ id: "c1", mode: "listening", text: "Ty: Popraw opis." });
+    a.engine.handleAgentTalk({ id: "c1", mode: "speaking", text: "Claude: Już poprawiam." });
+    a.engine.handleAgentTalk({ id: "other", mode: "listening", text: "Ty: Nie do mnie." });
+    const s = a.engine.getSnapshot();
+    expect(s.lines.map((l) => [l.role, l.text])).toEqual([["a", "Testy przeszły."], ["u", "Popraw opis."], ["a", "Już poprawiam."]]);
+    expect(s.speaking).toBe(true);
+    // Claude says its own words itself.
+    expect(a.spoken).toHaveLength(2);
+
+    a.engine.toggleMute();
+    a.engine.end();
+    expect(a.did).toEqual(["talk c1", "mute c1", "end c1"]);
+    expect(a.calls).not.toContain("voiceStart");
+  });
+
+  it("ends here when Claude has hung up, and says why", async () => {
+    const a = ring(async () => {});
+    await a.engine.answer();
+    a.engine.handleAgentTalk({ id: "c1", ended: true, text: "Claude rozłączył się po dłuższej ciszy." });
+    expect(a.engine.getSnapshot().phase).toBe("ended");
+    expect(a.engine.getSnapshot().error).toContain("ciszy");
+  });
+
+  it("without such a call it is Desk that listens and speaks, as with the other agents", async () => {
+    const none = ring(async () => { throw "Rozmowy głosowe nie są dostępne."; });
+    await none.engine.answer();
+    expect(none.calls).toContain("voiceStart");
+    expect(none.spoken).toEqual(["Testy przeszły."]);
+    expect(none.engine.getSnapshot().error).toBeNull();
+
+    const codex = ring(async () => {}, "codex");
+    await codex.engine.answer();
+    expect(codex.did).toEqual([]);
+    expect(codex.calls).toContain("voiceStart");
+  });
+
+  it("hanging up while it connects opens no microphone afterwards", async () => {
+    let fail!: (e: string) => void;
+    const a = ring(() => new Promise<void>((_, no) => (fail = no)));
+    const answering = a.engine.answer();
+    await new Promise((r) => setTimeout(r, 0));
+    a.engine.end();
+    fail("Połączenie zakończone.");
+    await answering;
+    expect(a.calls).not.toContain("voiceStart");
+  });
+});
+
 describe("managed calls keep the exact live session", () => {
   it.each(["claude", "codex", "agy", "opencode"])("replies by text to the %s call without opening a new chat or microphone", async (agent) => {
     const sent: [string, string][] = [];

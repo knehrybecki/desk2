@@ -1,6 +1,7 @@
 // The bar over the whole system. Its page only shows a BarView and sends back BarOrders; the session, the
 // microphone and the screen belong to Desk's window (state/bar.tsx). Pure rules, no DOM, no Tauri.
 import type { Lang } from "@/i18n";
+import type { BarTalkState } from "./barTalk";
 import type { LiveOutcome, LiveState } from "./liveSession";
 import type { LiveAction } from "./screenLive";
 
@@ -86,6 +87,8 @@ export interface BarState {
   missing: Record<BarPermissionId, boolean> | null;
   shortcut: string;
   lang: Lang;
+  /** Claude leads the conversation itself. */
+  talk?: BarTalkState | null;
 }
 
 type Tr = (text: string, vars?: Record<string, string | number>) => string;
@@ -196,6 +199,13 @@ export function barView(s: BarState, tr: Tr): BarView {
   }
   if (live.phase === "paused") return show("paused");
   if (live.phase === "running" && live.status !== "listening") return show("working", { text: activity(live, tr) });
+  if (s.talk) {
+    const { mode, you, claude } = s.talk;
+    const app = s.app;
+    if (mode === "thinking") return show("working", { app, text: you || claude ? tr("Claude pracuje") : tr("Łączę z Claude") });
+    if (claude) return show("answer", { app, text: claude });
+    return show("listening", { app, text: you });
+  }
   if (s.error) {
     return show("error", { text: tr("Nie udało się tego zrobić"), detail: s.error, yes: s.again ? tr("Spróbuj ponownie") : "" });
   }

@@ -40,6 +40,8 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
           callPendingDismiss: api.callPendingDismiss,
           agentCallAnswer: agentCalls.answer,
           agentCallSay: agentCalls.say,
+          agentCallTalk: agentCalls.talk,
+          agentCallMute: agentCalls.mute,
           agentCallEnd: agentCalls.end,
           agentCallFinish: agentCalls.finish,
           captureScreen: api.screenCapture,
@@ -70,6 +72,7 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         engine.remoteHandled(id);
       }),
     );
+    track(agentCalls.onTalk(engine.handleAgentTalk));
     track(api.onVoiceState(engine.handleVoiceState));
     track(api.onVoiceFinal(engine.handleVoiceFinal));
     track(api.onVoiceLevel(engine.handleVoiceLevel));

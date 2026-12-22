@@ -2,6 +2,7 @@
 // and sends back what the page should show. Everything outside is injected (see state/bar.tsx). No DOM, no Tauri.
 import type { Lang } from "@/i18n";
 import { barMarks, barView, type BarMarks, type BarOrder, type BarPermissionId, type BarView } from "./bar";
+import type { BarTalk } from "./barTalk";
 import type { LiveMic } from "./liveMic";
 import { plain, spokenAnswer } from "./spokenAnswer";
 import { IDLE_STATE, type LiveOutcome, type LiveSession, type LiveState } from "./liveSession";
@@ -25,6 +26,8 @@ export interface BarHostDeps {
   /** The one session of Desk; `start` and `stop` below look after its chat and its microphone too. */
   session: Omit<LiveSession, "start" | "stop">;
   mic: LiveMic;
+  /** Takes the place of the microphone when Claude leads conversations. */
+  talk?: BarTalk;
   /** Starts a session with the switches that the session has now. */
   start(): void;
   stop(): void;
@@ -89,12 +92,14 @@ export class BarHost {
   constructor(private deps: BarHostDeps) {
     this.live = deps.session.getState();
     this.offs = [deps.session.subscribe(this.sessionChanged), deps.mic.subscribe(this.micChanged)];
+    if (deps.talk) this.offs.push(deps.talk.subscribe(() => this.refresh()));
     // Desk's window may have started again and left something on the screen.
     deps.draw(null);
   }
 
   dispose(): void {
     this.fresh();
+    this.deps.talk?.close();
     this.offs.forEach((off) => off());
   }
 
@@ -134,15 +139,21 @@ export class BarHost {
       case "listen":
         if (this.foreign) this.deps.mute(!order.on);
         else if (order.on) this.listen(false);
+        else if (this.talking) this.deps.talk?.close();
         else mic.commit();
         break;
       case "typing":
-        if (this.foreign) break;
+        // In a conversation one may write and speak in turns.
+        if (this.foreign || this.talking) break;
         this.fresh();
         mic.close();
         break;
       case "stop":
-        this.deps.stop();
+        if (this.talking) {
+          this.fresh();
+          this.stopped = true;
+          this.deps.talk?.close();
+        } else this.deps.stop();
         break;
       case "resume":
         session.resume();
@@ -175,6 +186,10 @@ export class BarHost {
     return this.deps.session.active && !this.own;
   }
 
+  private get talking(): boolean {
+    return !!this.deps.talk?.getState();
+  }
+
   /** The person has switched the microphone off in Ekran na żywo, for the session that runs. */
   private get silenced(): boolean {
     const { session, muted } = this.deps;
@@ -197,6 +212,7 @@ export class BarHost {
       this.missing = granted;
       // It would go on listening behind the card.
       if (!this.foreign) this.deps.mic.close();
+      this.deps.talk?.close();
     } else if (this.deps.settings().enabled && this.handsFree && !this.foreign) this.listen(true);
     this.refresh();
   }
@@ -208,6 +224,7 @@ export class BarHost {
   }
 
   private say(text: string, spoken: boolean) {
+    if (this.talking) return this.deps.talk?.say(text);
     this.fresh();
     this.spoken = spoken;
     this.again = () => this.say(text, spoken);
@@ -223,6 +240,20 @@ export class BarHost {
 
   /** `byItself`: nobody has pressed the microphone, so one that does not even start is not worth a card. */
   private listen(byItself: boolean) {
+    if (this.talking) return;
+    const { session, talk } = this.deps;
+    // A task that the bar has begun by itself goes on with the microphone it began with.
+    if (talk?.available && !session.active) {
+      this.fresh();
+      this.old = session.getState().outcome;
+      this.deps.mic.close();
+      // Without the conversation the bar listens itself.
+      return talk.open(() => this.open && this.dictate(byItself));
+    }
+    this.dictate(byItself);
+  }
+
+  private dictate(byItself: boolean) {
     if (this.silenced) {
       if (byItself) return;
       this.deps.mute(false);
@@ -275,6 +306,7 @@ export class BarHost {
       // Somebody has started a session elsewhere: what the bar was showing belongs to the one before.
       this.fresh();
       this.again = null;
+      this.deps.talk?.close();
     } else if (now.consent && !before.consent) {
       if (this.own && this.handsFree) this.listen(true);
     } else if (now.outcome && now.outcome !== before.outcome) void this.finished(now.outcome.say);
@@ -339,6 +371,7 @@ export class BarHost {
     this.called = false;
     this.again = null;
     if (!this.foreign) mic.close();
+    this.deps.talk?.close();
     if (this.own) {
       this.own = false;
       this.deps.stop();
@@ -351,7 +384,11 @@ export class BarHost {
   private wait() {
     clearTimeout(this.timer);
     if (this.speaking) return;
-    const { mic } = this.deps;
+    const { mic, talk } = this.deps;
+    if (this.talking) {
+      if (talk?.getState()?.mode === "listening") this.timer = setTimeout(() => talk.close(), UNANSWERED_MIC_MS);
+      return;
+    }
     const { on } = mic.getState();
     if (this.view?.mode === "permissions") this.timer = setTimeout(() => void this.check(), CHECK_MS);
     else if (this.view?.mode === "done") this.timer = setTimeout(() => this.shut(), on ? DONE_LISTENING_MS : DONE_MS);
@@ -366,11 +403,13 @@ export class BarHost {
     let live = this.open ? session.getState() : IDLE_STATE;
     if (live.outcome && live.outcome === this.old) live = { ...live, outcome: null, labels: [] };
     const { on, heard } = mic.getState();
+    const talk = this.open ? (this.deps.talk?.getState() ?? null) : null;
     this.view = barView(
       {
         live,
+        talk,
         app: this.app,
-        listening: this.open && on && !(this.foreign && muted()),
+        listening: talk ? talk.mode === "listening" : this.open && on && !(this.foreign && muted()),
         heard,
         stopped: this.stopped,
         error: this.error,

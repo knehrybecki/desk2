@@ -10,8 +10,8 @@ describe("the words of a live conversation", () => {
   it("does not show a note of the tool as if somebody had said it, and keeps the last words", () => {
     const said = { role: "u", text: "pokaż limity" } as const;
     expect(nextCaption(said, { mode: "thinking", text: "Claude odpowiada…" })).toBe(said);
-    expect(nextCaption(said, { mode: "listening", text: "Słucham po polsku — mów teraz (Claude /voice)" })).toBe(said);
-    expect(nextCaption(said, { mode: "muted", text: "Mikrofon wyciszony (Claude /voice)" })).toBe(said);
+    expect(nextCaption(said, { mode: "listening", text: "Słucham, mów teraz" })).toBe(said);
+    expect(nextCaption(said, { mode: "muted", text: "Mikrofon wyciszony" })).toBe(said);
   });
 
   it("shows why the voice does not work", () => {

@@ -1,5 +1,6 @@
 //! Microphone capture and offline recognition have independent lifetimes.
 //! Releasing the key closes the input stream but must still deliver its final.
+mod claude_live;
 pub mod engine;
 pub mod keys;
 pub mod live;

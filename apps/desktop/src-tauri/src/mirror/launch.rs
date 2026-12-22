@@ -24,7 +24,7 @@ pub(crate) fn options(agent: &str, command: &str) -> Option<(String, String)> {
     }
 }
 
-fn uuid_v4() -> String {
+pub(crate) fn uuid_v4() -> String {
     let n: u128 = rand::random();
     let n = (n & !(0xf << 76 | 3 << 62)) | (4 << 76 | 2 << 62);
     let s = format!("{n:032x}");

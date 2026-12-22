@@ -335,13 +335,6 @@ export function GlosView() {
               if (liveSt.active === "openai" || liveSt.active === "gemini" || liveSt.active === "claude") {
                 cloudEngineRef.current = liveSt.active;
                 setCloudLive(true);
-                toast(
-                  liveSt.active === "openai"
-                    ? "Codex Voice uruchomiony w tle (Twoje konto ChatGPT, bez Whispera i API)."
-                    : liveSt.active === "claude"
-                      ? "Claude /voice uruchomiony w tle (Twoja subskrypcja Claude, bez Whispera i API)."
-                      : "Antigravity Live uruchomiony w tle (natywny głos Google, bez Whispera i API).",
-                );
                 return;
               }
               toast(`Nie udało się uruchomić natywnej rozmowy na żywo (${chosenProvider}).`);

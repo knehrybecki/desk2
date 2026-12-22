@@ -62,6 +62,10 @@ export interface CallBackend {
   callPendingDismiss?(id: string): Promise<boolean>;
   agentCallAnswer?(id: string): Promise<string>;
   agentCallSay?(id: string, text: string): Promise<string>;
+  /** Claude's own spoken conversation in that session; resolves when it listens, fails when there can be none. */
+  agentCallTalk?(id: string): Promise<void>;
+  /** Switches the microphone of that conversation off, or on again. */
+  agentCallMute?(id: string): Promise<void>;
   agentCallEnd?(id: string): Promise<void>;
   agentCallFinish?(id: string, status: "declined" | "later" | "ended"): Promise<void>;
   /** Captures the live screen for Freefall (voice + screen vision) mode. */
@@ -73,6 +77,15 @@ export interface CallBackend {
     imagePath?: string | null,
   ): Promise<string>;
   onError?: (message: string) => void;
+}
+
+/** What happens in the conversation that Claude leads itself in the session that called. */
+export interface AgentTalkEvent {
+  id: string;
+  mode?: "thinking" | "listening" | "speaking" | "muted";
+  /** "Ty: …" or "Claude: …"; at the end the reason, if there is one. */
+  text?: string;
+  ended?: boolean;
 }
 
 const IDLE_POLL_MS = 25;
@@ -140,6 +153,10 @@ export class CallEngine {
   private sessionTurn: string | null = null;
   /** The agent called, not the person. */
   private agentCalled = false;
+  /** The call in which Claude listens and speaks itself, so Desk does neither. */
+  private talk: string | null = null;
+  /** That conversation is connected, so it can be muted. */
+  private talkReady = false;
   private lastSpokenText = "";
   private lastSpokenAt = 0;
   private lastVoiceSentNorm = "";
@@ -333,6 +350,9 @@ export class CallEngine {
         this.dispatch({type:"append_line",role:"a",text:call.reason,at:this.now()});
         if (writtenReply) {
           await this.sendUserMessage(writtenReply, false);
+        } else if (call.agent === "claude" && this.backend.agentCallTalk) {
+          this.speakSentences(call.reason);
+          await this.startTalk(call.id);
         } else {
           if (!this.state.muted) this.micStart({language:"pl-PL"});
           this.speakSentences(call.reason);
@@ -380,6 +400,48 @@ export class CallEngine {
       void this.chat.send(chatId, initialPrompt).catch((e) => this.reportError(e));
     }
   }
+
+  /** Claude takes the conversation over. Where it cannot, Desk listens and reads the answers, as with the other agents. */
+  private async startTalk(id: string): Promise<void> {
+    const here = () => this.state.phase === "active" && this.state.call?.id === id;
+    this.talk = id;
+    this.talkReady = false;
+    this.dispatch({ type: "set_listening", listening: false });
+    this.dispatch({ type: "set_thinking", thinking: true });
+    try {
+      await this.backend.agentCallTalk?.(id);
+    } catch {
+      if (this.talk === id) this.talk = null;
+      if (!here()) return;
+      this.dispatch({ type: "set_thinking", thinking: false });
+      this.dispatch({ type: "set_listening", listening: !this.state.muted });
+      if (!this.state.muted) this.micStart({ language: "pl-PL" });
+      return;
+    }
+    if (!here()) return;
+    this.talkReady = true;
+    this.dispatch({ type: "set_thinking", thinking: false });
+    this.dispatch({ type: "set_listening", listening: !this.state.muted });
+    // Switched off while it was connecting.
+    if (this.state.muted) void this.backend.agentCallMute?.(id).catch((e) => this.reportError(e));
+    else this.speakText("Słucham.");
+  }
+
+  handleAgentTalk = (ev: AgentTalkEvent): void => {
+    if (this.talk !== ev.id || this.state.phase !== "active" || this.state.call?.id !== ev.id) return;
+    if (ev.ended) {
+      if (ev.text) this.reportError(ev.text);
+      this.end();
+      return;
+    }
+    const said = /^(Ty|Claude): ([\s\S]+)$/.exec(ev.text ?? "");
+    if (said) this.dispatch({ type: "append_line", role: said[1] === "Ty" ? "u" : "a", text: said[2], at: this.now() });
+    if (!ev.mode) return;
+    if (this.state.muted !== (ev.mode === "muted")) this.dispatch({ type: "set_muted", muted: ev.mode === "muted" });
+    this.dispatch({ type: "set_thinking", thinking: ev.mode === "thinking" });
+    this.dispatch({ type: "set_speaking", speaking: ev.mode === "speaking" });
+    this.dispatch({ type: "set_listening", listening: ev.mode === "listening" });
+  };
 
   async startLive(
     call: IncomingCallEvent,
@@ -506,6 +568,7 @@ export class CallEngine {
 
   end(): void {
     if (this.state.call?.sessionSlug) void this.backend.agentCallEnd?.(this.state.call.id).catch(e=>this.reportError(e));
+    this.talk = null;
     this.stopTurn();
     this.sentenceBuf = emptySentenceBuffer();
     this.pendingVoiceLines = [];
@@ -530,6 +593,11 @@ export class CallEngine {
   toggleMute(): void {
     this.dispatch({ type: "toggle_mute" });
     if (this.state.phase !== "active") return;
+    if (this.talk) {
+      // While it connects there is nothing to switch yet: startTalk does it then.
+      if (this.talkReady) void this.backend.agentCallMute?.(this.talk).catch((e) => this.reportError(e));
+      return;
+    }
     if (this.state.muted) this.micStop();
     else this.micStart({ language: "pl-PL" });
   }

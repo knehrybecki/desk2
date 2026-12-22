@@ -11,12 +11,12 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub struct Calls {
     pub store: Store,
-    active: Mutex<BTreeMap<String, Active>>,
+    pub(super) active: Mutex<BTreeMap<String, Active>>,
 }
 #[derive(Clone)]
-struct Active {
-    session: Session,
-    target: CallTarget,
+pub(super) struct Active {
+    pub(super) session: Session,
+    pub(super) target: CallTarget,
     waiter: Arc<crate::remote::TurnWaiter>,
     /// The turn that nobody waits for any more: its end is a reason to call back. 0: none.
     left: Arc<AtomicU64>,
@@ -35,8 +35,8 @@ impl Active {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CallTarget {
-    pane: CallPane,
-    agent: Agent,
+    pub(super) pane: CallPane,
+    pub(super) agent: Agent,
     claude_id: Option<String>,
 }
 
@@ -60,7 +60,7 @@ impl CallTarget {
         Ok(target)
     }
 
-    fn frame(&self, app: &AppHandle, history: u32) -> Result<CallFrame, String> {
+    pub(super) fn frame(&self, app: &AppHandle, history: u32) -> Result<CallFrame, String> {
         let frame = app
             .state::<crate::App>()
             .sessions
@@ -70,7 +70,7 @@ impl CallTarget {
         Ok(frame)
     }
 
-    fn hook(
+    pub(super) fn hook(
         &self,
         app: &AppHandle,
         session: &Session,
@@ -422,7 +422,7 @@ const TERMINAL_REPLY_HISTORY: u32 = 200;
 /// How long an agent may show no sign that it took the words.
 const REPLY_DEADLINE: Duration = Duration::from_secs(120);
 /// A job may take the whole night.
-const WORK_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
+pub(super) const WORK_LIMIT: Duration = Duration::from_secs(12 * 60 * 60);
 const REPLY_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Often while somebody listens, then seldom.
@@ -445,7 +445,7 @@ fn check_turn(app: &AppHandle, id: &str, a: &Active, turn: u64) -> Result<(), St
 }
 
 /// Waits for a free line and an unlocked Desk. In the quiet hours there is no call.
-fn call_back(app: &AppHandle, session: &Session, words: &str) {
+pub(super) fn call_back(app: &AppHandle, session: &Session, words: &str) {
     let until = Instant::now() + Duration::from_secs(60 * 60);
     while Instant::now() < until {
         if !app.state::<crate::lock::Lock>().is_locked() {
@@ -466,7 +466,7 @@ fn call_back(app: &AppHandle, session: &Session, words: &str) {
     }
 }
 
-fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
+pub(super) fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
     crate::unlocked(&app.state::<crate::lock::Lock>())?;
     if !app.state::<Calls>().active.lock().unwrap().contains_key(id) {
         return Err("Połączenie zakończone.".into());
@@ -474,7 +474,7 @@ fn check_call_active(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_hook_permission(state: &crate::mirror::HookState) -> Result<(), String> {
+pub(super) fn check_hook_permission(state: &crate::mirror::HookState) -> Result<(), String> {
     if state.is_permission() {
         return Err("Agent czeka na zgodę. Otwórz okno zatwierdzenia.".into());
     }

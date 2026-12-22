@@ -38,6 +38,10 @@ const api = vi.hoisted(() => {
     onVoiceError: listen("error"),
     onVoiceSpeaking: listen("speaking"),
     onFreefallOrders: listen("orders"),
+    onVoiceLive: listen("live"),
+    voiceLiveStart: vi.fn(async (_agent: string, _dir?: string) => ({ active: "claude" })),
+    voiceLiveStop: vi.fn(async () => {}),
+    voiceLiveText: vi.fn(async (_text: string) => {}),
     voiceStart: vi.fn(async (_options: object) => {}),
     voiceStop: vi.fn(async () => {}),
     voiceSpeak: vi.fn(async (_text: string, _engine: string) => {}),
@@ -96,7 +100,7 @@ vi.mock("./chats", () => ({ useChats: () => ({ store: chats }) }));
 vi.mock("./deskContext", () => ({ useDesk: () => ({ layout: world.layout }) }));
 
 import { CHAT_MODELS } from "@/lib/chatCatalog";
-import { CLICK_MODEL_STORAGE_KEY, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
+import { CLICK_MODEL_STORAGE_KEY, setDefaultVoiceAgent, setMicTriggerMode, setTtsOutputMode } from "@/lib/voiceDefaults";
 import { SystemBar, useBarButton } from "./bar";
 import { LiveProvider, useScreenLive, type ScreenLiveValue } from "./live";
 import { setPrefs } from "./prefs";
@@ -139,13 +143,27 @@ beforeEach(async () => {
   api.screenPermissions.mockReset().mockResolvedValue(ALLOWED);
   setPrefs({ lang: "pl" });
   setMicTriggerMode("ptt");
-  root = createRoot(document.createElement("div"));
+  // Claude does not dictate, it talks: see the test of its own.
+  setDefaultVoiceAgent("codex");
+  root =createRoot(document.createElement("div"));
 });
 afterEach(async () => {
   await act(async () => root.unmount());
 });
 
 describe("the bar over the system", () => {
+  it("called by voice, lets Claude lead the conversation itself, and hangs up when it goes away", async () => {
+    setDefaultVoiceAgent("claude");
+    await render();
+    await order({ type: "opened", voice: true });
+    expect(api.voiceLiveStart).toHaveBeenCalledWith("claude", "/tmp/chat");
+    expect(api.voiceStart).not.toHaveBeenCalled();
+    await emit("live", { kind: "status", mode: "speaking", text: "Claude: Cześć." });
+    expect(view()).toMatchObject({ mode: "answer", text: "Cześć." });
+    await order({ type: "leave" });
+    expect(api.voiceLiveStop).toHaveBeenCalled();
+  });
+
   it("does on the Mac what the person writes in the bar, and shows it there", async () => {
     await render();
     await order({ type: "opened", voice: false });

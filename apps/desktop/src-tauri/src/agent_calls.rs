@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 mod runtime;
+pub mod talk;
 mod terminal;
 pub use runtime::*;
 

@@ -227,9 +227,9 @@ fn parse_antigravity_pty_status(clean: &str, voice_started: bool) -> Option<(&'s
             || lower.contains("mic muted")
             || lower.starts_with("muted")
         {
-            latest = Some(("muted", "Mikrofon wyciszony (Antigravity)".into()));
+            latest = Some(("muted", "Mikrofon wyciszony".into()));
         } else if lower.contains("listening") || lower.contains("started voice chat") {
-            latest = Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()));
+            latest = Some(("listening", "Słucham, mów teraz".into()));
         }
     }
     latest
@@ -480,7 +480,7 @@ impl Drop for AgyMcpConfigGuard {
     }
 }
 
-fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::path::Path) -> PathBuf {
+pub(super) fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::path::Path) -> PathBuf {
     if let Some(dir) = requested.filter(|p| p.is_dir()) {
         return dir;
     }
@@ -494,13 +494,13 @@ fn resolve_voice_cwd(app: &AppHandle, requested: Option<PathBuf>, home: &std::pa
 
 /// How loud the person speaks, for the light of the conversation. The command line tool has its own microphone
 /// stream and does not tell, so Desk opens a second one; it only measures, and nothing of it is kept or sent.
-struct VoiceMeter {
+pub(super) struct VoiceMeter {
     wanted: Arc<AtomicBool>,
     over: Arc<AtomicBool>,
 }
 
 impl VoiceMeter {
-    fn start(app: &AppHandle) -> Self {
+    pub(super) fn start(app: &AppHandle) -> Self {
         let meter = Self { wanted: Arc::new(AtomicBool::new(false)), over: Arc::new(AtomicBool::new(false)) };
         // ALSA may give the microphone to one program only, and the conversation needs it more than the light.
         if !cfg!(target_os = "linux") {
@@ -513,7 +513,7 @@ impl VoiceMeter {
     }
 
     /// Off while muted: then the microphone must really be closed.
-    fn listen(&self, on: bool) {
+    pub(super) fn listen(&self, on: bool) {
         self.wanted.store(on, Ordering::Release);
     }
 
@@ -831,14 +831,14 @@ fn run_pty_voice(
                                     reader_listening.store(true, Ordering::Release);
                                 }
                                 let next: Option<(&str, String)> = if flags.warming_up || lower.contains("connecting") {
-                                    Some(("thinking", "Łączę z natywnym głosem Codex…".into()))
+                                    Some(("thinking", "Łączę z Codex…".into()))
                                 } else if flags.recording
                                     || lower.contains("/voice stop")
                                     || lower.contains("voice conversation started")
                                     || lower.contains("use /voice mute")
                                     || (lower.contains("mic") && lower.contains("codex"))
                                 {
-                                    Some(("listening", "Słucham po polsku — mów teraz (Codex Voice)".into()))
+                                    Some(("listening", "Słucham, mów teraz".into()))
                                 } else {
                                     None
                                 };
@@ -895,7 +895,7 @@ fn run_pty_voice(
                                     || flags.processing;
                                 if is_busy {
                                     reader_claude_busy.store(true, Ordering::Release);
-                                    let msg = "Claude myśli (natywny /voice)…".to_string();
+                                    let msg = "Claude myśli…".to_string();
                                     if last_state != format!("thinking:{msg}") {
                                         last_state = format!("thinking:{msg}");
                                         emit_live(
@@ -1017,7 +1017,7 @@ fn run_pty_voice(
                     "kind": "status",
                     "engine": engine_name,
                     "mode": "listening",
-                    "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                    "text": "Słucham, mów teraz",
                 }),
             );
         } else {
@@ -1109,7 +1109,7 @@ fn run_pty_voice(
                             "kind": "status",
                             "engine": engine_name,
                             "mode": "listening",
-                            "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                            "text": "Słucham, mów teraz",
                         }),
                     );
                 }
@@ -1155,7 +1155,7 @@ fn run_pty_voice(
                         "kind": "status",
                         "engine": engine_name,
                         "mode": "listening",
-                        "text": "Słucham po polsku — mów teraz (Claude /voice)",
+                        "text": "Słucham, mów teraz",
                     }),
                 );
             };
@@ -1260,9 +1260,9 @@ fn run_pty_voice(
                                         "engine": engine_name,
                                         "mode": if claude_muted { "muted" } else { "listening" },
                                         "text": if claude_muted {
-                                            "Mikrofon wyciszony (Claude /voice)"
+                                            "Mikrofon wyciszony"
                                         } else {
-                                            "Słucham po polsku — mów teraz (Claude /voice)"
+                                            "Słucham, mów teraz"
                                         },
                                     }),
                                 );
@@ -1340,9 +1340,9 @@ fn start_pty_voice(
     live.claude_history.lock().unwrap().clear();
     let engine = kind.engine_str();
     let initial_text = match kind {
-        PtyVoiceKind::Antigravity => "Uruchamiam natywny głos Antigravity (Google Live)…",
-        PtyVoiceKind::Codex => "Uruchamiam natywny głos Codex (ChatGPT)…",
-        PtyVoiceKind::Claude => "Uruchamiam natywny głos Claude Code (/voice)…",
+        PtyVoiceKind::Antigravity => "Łączę z Antigravity…",
+        PtyVoiceKind::Codex => "Łączę z Codex…",
+        PtyVoiceKind::Claude => "Łączę z Claude…",
     };
     emit_live(
         app,
@@ -1358,7 +1358,22 @@ fn start_pty_voice(
     std::thread::Builder::new()
         .name(format!("voice-live-pty-{engine}"))
         .spawn(move || {
-            let res = run_pty_voice(handle.clone(), kind, bin, cwd, stop.clone(), rx);
+            let called = if kind == PtyVoiceKind::Claude {
+                super::claude_live::run(&handle, &bin, cwd.clone(), &stop, &rx)
+            } else {
+                Err(super::claude_live::Failed::NotStarted(String::new()))
+            };
+            let res = match called {
+                Ok(()) => Ok(()),
+                Err(super::claude_live::Failed::Lost(reason)) => Err(reason),
+                // No calls on this account or computer: Claude listens through dictation, and Desk reads the answers.
+                Err(super::claude_live::Failed::NotStarted(reason)) => {
+                    if !reason.is_empty() {
+                        eprintln!("voice call: {reason}");
+                    }
+                    run_pty_voice(handle.clone(), kind, bin, cwd, stop.clone(), rx)
+                }
+            };
             done.store(true, Ordering::Release);
             let is_current = handle
                 .try_state::<LiveHub>()
@@ -1394,7 +1409,7 @@ fn start_pty_voice(
     Ok(st)
 }
 
-fn emit_live(app: &AppHandle, payload: Value) {
+pub(super) fn emit_live(app: &AppHandle, payload: Value) {
     crate::freefall::emit_ui(app, "voice://live", payload);
 }
 
@@ -2484,7 +2499,7 @@ mod tests {
         let res = parse_antigravity_pty_status(banner, false);
         assert_eq!(
             res,
-            Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()))
+            Some(("listening", "Słucham, mów teraz".into()))
         );
 
         let banner_only = "Talk to the agent; typed prompts still work. f6 mutes the microphone; Esc on an empty prompt hangs up.";
@@ -2505,13 +2520,13 @@ mod tests {
         let speaking_then_listening = "● Live 00:07 · speaking · f6 mute · esc hang up\n● Live 00:10 · listening · f6 mute · esc hang up";
         assert_eq!(
             parse_antigravity_pty_status(speaking_then_listening, true),
-            Some(("listening", "Słucham po polsku — mów teraz (Antigravity Live)".into()))
+            Some(("listening", "Słucham, mów teraz".into()))
         );
 
         let muted = "● Live 00:12 · muted · f6 unmute · esc hang up";
         assert_eq!(
             parse_antigravity_pty_status(muted, true),
-            Some(("muted", "Mikrofon wyciszony (Antigravity)".into()))
+            Some(("muted", "Mikrofon wyciszony".into()))
         );
 
         let real_err = "Voice chat isn't available for this account.";

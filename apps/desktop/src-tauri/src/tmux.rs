@@ -726,6 +726,35 @@ impl Tmux {
         self.paste_text_guarded(&pane.id, text, |pasted| verify(self.call_frame(pane, history)?, pasted), || Ok(()))
     }
 
+    pub(crate) fn call_keys(&self, pane: &CallPane, keys: &[&str]) -> Result<(), String> {
+        let lock = self.pane_lock(&pane.id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.call_frame(pane, 0)?;
+        self.run(&[&["send-keys", "-t", &pane.id], keys].concat()).map(drop)
+    }
+
+    /// Types a command of the agent itself. `verify` sees the pane before, and again before Enter; when it refuses
+    /// then, the command is taken back and what was there stays.
+    pub(crate) fn type_call_command(
+        &self,
+        pane: &CallPane,
+        command: &str,
+        verify: impl Fn(CallFrame, bool) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let lock = self.pane_lock(&pane.id);
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        verify(self.call_frame(pane, 0)?, false)?;
+        self.run(&["send-keys", "-t", &pane.id, "-l", command])?;
+        // The agent draws what was typed, and its list of commands.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        if let Err(error) = self.call_frame(pane, 0).and_then(|frame| verify(frame, true)) {
+            let count = command.chars().count().to_string();
+            let _ = self.run(&["send-keys", "-t", &pane.id, "-N", &count, "BSpace"]);
+            return Err(error);
+        }
+        self.run(&["send-keys", "-t", &pane.id, "Enter"]).map(drop)
+    }
+
     fn paste_text_guarded(
         &self,
         pane: &str,
@@ -1238,6 +1267,46 @@ esac
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(!tmux.call_frame(&other, 0).unwrap().text.contains("same session"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_is_not_sent_together_with_words_left_in_the_composer() {
+        if Command::new("tmux").arg("-V").output().is_err() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let socket = format!("desk-command-test-{}", std::process::id());
+        let tmux = Tmux { socket, ..Tmux::new(dir.path(), "tmux".into()).unwrap() };
+        struct OwnedServer<'a>(&'a Tmux);
+        impl Drop for OwnedServer<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.run(&["kill-server"]);
+            }
+        }
+        let _server = OwnedServer(&tmux);
+        tmux.run(&["new-session", "-d", "-s", "caller", "/bin/sh", "-c",
+            "while :; do printf '❯ '; read -r line; printf 'sent: %s\\n' \"$line\"; done"]).unwrap();
+        let pane = tmux.call_pane("caller").unwrap();
+        let screen = || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            tmux.call_frame(&pane, 0).unwrap().text
+        };
+        let command = || tmux.type_call_command(&pane, "/voice call", |frame, typed| {
+            let ok = !typed || crate::claude_call::composer(&frame.text) == Some("/voice call");
+            ok.then_some(()).ok_or("words".into())
+        });
+        screen();
+        tmux.run(&["send-keys", "-t", &pane.id, "-l", "my words"]).unwrap();
+        assert!(command().is_err());
+        let after = screen();
+        assert!(!after.contains("sent:"), "{after}");
+        assert_eq!(crate::claude_call::composer(&after), Some("my words"));
+
+        tmux.run(&["send-keys", "-t", &pane.id, "Enter"]).unwrap();
+        screen();
+        command().unwrap();
+        assert!(screen().contains("sent: /voice call"));
     }
 
     #[cfg(unix)]

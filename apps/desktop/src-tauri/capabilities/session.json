@@ -329,6 +329,8 @@
     "allow-agent-call-answer",
     "allow-agent-call-say",
     "allow-agent-call-end",
+    "allow-agent-call-talk",
+    "allow-agent-call-mute",
     "allow-review-list-workflows",
     "allow-review-list-runs",
     "allow-review-dispatch-workflow",
