@@ -3,6 +3,30 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-22
+
+The first stable version of Desk 2.
+
+### Added
+- "Hej Desk" starts an ordinary live conversation with the chosen assistant. A question said together with the phrase is passed on at once.
+- Three looks of a live conversation: Aurora, Orb and Wave, chosen in Settings and on the Voice screen.
+- The assistant can switch the screens of Desk, and its cursor shows what it opens.
+- Phone: a new app with sessions, chat, terminal, bots, the computer and account limits, in Polish and English.
+- Phone: controls the computer with its screen, mouse and keyboard, locks it, puts it to sleep and wakes it, and shares files and the clipboard. Five separate permissions for each phone.
+- Git: choosing a pull request shows its files and changes.
+
+### Changed
+- Listening for the phrase is shown only by a small mark in the bottom bar, no longer by a bubble over the screen.
+- Remote access comes back with Desk when a phone is paired, unless it was turned off or Desk was closed while locked.
+- Desk bar: remembers "do not ask", listens for the answer and dictates through the subscription.
+
+### Fixed
+- A live conversation started outside a chat was not visible.
+- Gestures and face unlock work in every build: the camera models are always included.
+- Git: a pull request without checks is no longer an error, and the running time of Actions no longer shows NaN.
+- The calls screen says what to turn on so that the phone rings.
+- A task sent from the phone reaches Claude.
+
 ## [2.0.0-alpha.5] - 2026-12-22
 
 ### Added

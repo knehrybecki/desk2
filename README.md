@@ -24,11 +24,7 @@ Desk 2 is a desktop workspace for working with multiple AI agents in `tmux` term
 
 ## Installation
 
-Download the alpha release from GitHub Releases. Alpha builds are unsigned. On macOS, right-click the app and choose **Open**, or run:
-
-```sh
-xattr -dr com.apple.quarantine "/Applications/Desk 2.app"
-```
+Download the latest release from GitHub Releases. The macOS app is signed and notarized. The Windows installer is not signed, so Windows may ask you to confirm before it starts.
 
 ## Build from source
 
