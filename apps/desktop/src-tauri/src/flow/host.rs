@@ -98,6 +98,10 @@ impl Host for DeskHost {
         self.app.state::<lock::Lock>().is_locked()
     }
 
+    fn brief(&self, _slug: &str, _dir: &std::path::Path) -> String {
+        String::new()
+    }
+
     fn accounts(&self) -> Vec<AccountName> {
         let all = accounts::list(&crate::env::support_dir(), &crate::env::home());
         all.into_iter().map(|a| AccountName { agent: a.agent, id: a.id, name: a.name, is_default: a.is_default }).collect()

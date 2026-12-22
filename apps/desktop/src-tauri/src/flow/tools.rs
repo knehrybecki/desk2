@@ -54,7 +54,8 @@ pub fn definitions() -> Vec<Value> {
                     "properties": { "text": { "type": "string" }, "options": { "type": "array", "items": { "type": "string" } } },
                     "required": ["text"],
                     "additionalProperties": false
-                }
+                },
+                "handoff": { "type": "string", "description": "Only when Desk asks for it near the limit of the account, instead of the other fields: what is done, what is left and where the next session begins." }
             }),
             &[],
         ),
@@ -90,7 +91,7 @@ pub fn call(flows: &Flows, slug: &str, project: &Path, tool: &str, args: &Value)
             r.done()?;
             draft(flows, slug, project, args.get("definition").unwrap_or(&Value::Null))
         }
-        REPORT => Ok(json!({ "next": flows.report(slug, report(args)?)? })),
+        REPORT => Ok(json!({ "next": flows.hand_in(slug, handed(args)?)? })),
         _ => Err(tr!(format!("Nie ma narzędzia „{tool}”."), format!("There is no tool \"{tool}\"."))),
     }
 }
@@ -170,11 +171,24 @@ fn draft(flows: &Flows, slug: &str, project: &Path, given: &Value) -> Result<Val
     }))
 }
 
-/// A result as an agent gives it, in the tool or written in its answer.
-fn report(args: &Map<String, Value>) -> Result<Report, String> {
+/// What a session hands in: the result of its case, or what the next one must know to finish it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Handed {
+    Result(Report),
+    Description(String),
+}
+
+/// The same as an agent gives it, in the tool or written in its answer.
+fn handed(args: &Map<String, Value>) -> Result<Handed, String> {
     const LONG: usize = 60_000;
     let mut r = Reader::default();
-    r.keys(args, &["result", "summary", "items", "question"]);
+    r.keys(args, &["result", "summary", "items", "question", "handoff"]);
+    let description = r.text(args, "handoff", LONG);
+    // Some agents fill every field in; a result says more than a description.
+    if !description.is_empty() && r.text(args, "result", 200).is_empty() {
+        r.done()?;
+        return Ok(Handed::Description(description));
+    }
     let mut items = Vec::new();
     for v in r.list(args, "items") {
         if let Some(title) = v.as_str() {
@@ -200,12 +214,12 @@ fn report(args: &Map<String, Value>) -> Result<Report, String> {
         question: question.filter(|q| !q.text.is_empty()),
     };
     r.done()?;
-    Ok(report)
+    Ok(Handed::Result(report))
 }
 
-/// The result at the end of an answer, for an agent that has no Desk tools:
+/// The same at the end of an answer, for a session that has no Desk tools:
 /// a code block named `workflow_report` with the same fields.
-pub fn written_report(answer: &str) -> Option<Report> {
+pub fn written(answer: &str) -> Option<Handed> {
     let fence = format!("```{REPORT}");
     let block = answer[answer.rfind(&fence)? + fence.len()..].trim_start();
     // The summary may itself hold a code block, so the JSON says where it ends.
@@ -215,7 +229,7 @@ pub fn written_report(answer: &str) -> Option<Report> {
         text[all.byte_offset()..].trim_start().starts_with("```").then_some(value)
     };
     let value = read(block).or_else(|| read(&one_line_strings(block)))?;
-    report(value.as_object()?).ok()
+    handed(value.as_object()?).ok()
 }
 
 /// Models often break lines inside a JSON text, which JSON does not allow.
@@ -237,7 +251,7 @@ fn one_line_strings(json: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flow::run::{BusKind, TurnState};
+    use crate::flow::run::{BusKind, Event, Limit, TurnState};
     use crate::flow::runner::AccountName;
     use crate::flow::runner::fake::{Desk, sample};
 
@@ -429,9 +443,47 @@ mod tests {
     }
 
     #[test]
+    fn a_description_for_the_next_session_goes_the_same_way_as_a_result() {
+        let mut def = sample();
+        def["roles"][0]["relay"] = json!([{ "agent": "gemini" }]);
+        let (d, first) = running(def);
+        let id = d.flows.runs()[0].id.clone();
+        let used = |claude: f64, gemini: f64| {
+            let limit = |used| Limit { used, resets_ms: i64::MAX };
+            d.flows.event(&id, Event::Limits([("claude/".into(), limit(claude)), ("gemini/".into(), limit(gemini))].into())).unwrap();
+        };
+        let last = || d.host.sent.lock().unwrap().last().cloned().unwrap();
+        let e = use_tool(&d, &first, REPORT, json!({ "handoff": "x" })).unwrap_err();
+        assert!(e.starts_with("Nikt teraz nie przejmuje tej sprawy."), "{e}");
+
+        used(95.0, 5.0);
+        d.host.turn(&first, TurnState::Idle);
+        d.ticks(8);
+        assert!(last().0 == first && last().1.contains("handoff"), "{:?}", last());
+        let out = use_tool(&d, &first, REPORT, json!({ "handoff": "Koszyk sprawdzony, został VAT." })).unwrap();
+        assert_eq!(out["next"], "Opis przyjęty. Zakończ turę, sprawę dokończy następna sesja.");
+        d.host.turn(&first, TurnState::Idle);
+        d.ticks(4);
+        let (second, prompt) = last();
+        assert!(second != first && prompt.contains("Koszyk sprawdzony, został VAT.") && prompt.contains("```workflow_report"), "{prompt}");
+
+        // The next one has no Desk tools: it writes its description down.
+        used(5.0, 95.0);
+        d.host.says(&second, "Nic więcej.");
+        d.ticks(8);
+        assert!(last().0 == second && last().1.contains("handoff"), "{:?}", last());
+        d.host.says(&second, "```workflow_report\n{\"handoff\": \"Został sam VAT.\"}\n```");
+        d.ticks(4);
+        assert!(last().0 == first && last().1.contains("Został sam VAT."), "{:?}", last());
+    }
+
+    #[test]
     fn only_the_last_finished_block_of_an_answer_is_a_result() {
         let block = |s: &str| format!("```workflow_report\n{{\"result\": \"ok\", \"summary\": \"{s}\"}}\n```\n");
-        let summary = |text: &str| written_report(text).map(|r| r.summary);
+        let summary = |text: &str| match written(text) {
+            Some(Handed::Result(r)) => Some(r.summary),
+            _ => None,
+        };
         assert_eq!(summary(&format!("Tak będzie wyglądać: {}\nA teraz: {}", block("wzór"), block("prawda"))).as_deref(), Some("prawda"));
         // A code block inside the summary does not end it.
         assert_eq!(summary("```workflow_report\n{\"result\":\"ok\",\"summary\":\"użyj ```rust\\nfn a(){}``` tu\"}\n```").as_deref(), Some("użyj ```rust\nfn a(){}``` tu"));

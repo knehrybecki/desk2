@@ -2,9 +2,9 @@
 //! what they ask for through a [`Host`].
 use super::def::{Definition, End, Role, minute_of_day, slug as slug_of};
 use super::prompt::writes_results;
-use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Phase, Report, Run, RunState, Turn, TurnState};
+use super::run::{BUSY, BusKind, CopyRun, Effect, Event, Phase, Run, RunState, Turn, TurnState};
 use super::store::{FlowView, Store, has_commits, too_old};
-use super::tools::written_report;
+use super::tools::{Handed, written};
 use chrono::{Days, Local, TimeZone};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -52,6 +52,8 @@ pub trait Host: Send + Sync + 'static {
     fn changed(&self, run: &Run);
     /// What the session wrote in the turn that has ended, once: the next call finds nothing.
     fn answer(&self, slug: &str) -> Option<String>;
+    /// What the session did so far, put together from its conversation and its folder.
+    fn brief(&self, slug: &str, dir: &Path) -> String;
     /// A session wrote or corrected a workflow: its card goes to the owner.
     fn drafted(&self, card: &FlowView);
 }
@@ -229,7 +231,7 @@ impl Flows {
 
     /// The project a session works on. One of a run sits in a copy of it.
     pub fn project_of(&self, slug: &str, folder: &Path) -> PathBuf {
-        let of_run = lock(&self.slots).iter().rev().find(|s| s.run.role_of(slug).is_some()).map(|s| s.run.project.clone().into());
+        let of_run = lock(&self.slots).iter().rev().find(|s| s.run.slugs().iter().any(|s| s == slug)).map(|s| s.run.project.clone().into());
         of_run.unwrap_or_else(|| folder.into())
     }
 
@@ -252,16 +254,17 @@ impl Flows {
     /// Results that sessions without Desk's tools wrote at the end of their answer.
     fn read_answers(&self, run: &str, turns: &BTreeMap<String, Turn>) {
         let idle = |slug: &String| turns.get(slug).is_some_and(|t| t.state == TurnState::Idle);
+        let writes = |s: &Slot, id: &str| s.run.to_open(id).is_some_and(|role| writes_results(&role));
         let waiting: Vec<String> = lock(&self.slots)
             .iter()
             .filter(|s| s.run.id == run)
-            .flat_map(|s| s.run.roles.iter().filter(|(id, r)| r.phase == Phase::Working && s.run.def.role(id).is_some_and(writes_results)))
+            .flat_map(|s| s.run.roles.iter().filter(|(id, r)| matches!(r.phase, Phase::Working | Phase::Handing) && writes(s, id)))
             .filter_map(|(_, r)| r.slug.clone().filter(idle))
             .collect();
         for slug in waiting {
             // What does not fit is not an answer: the session gets a reminder, as for none at all.
-            if let Some(report) = self.host.answer(&slug).as_deref().and_then(written_report)
-                && let Err(e) = self.report(&slug, report)
+            if let Some(handed) = self.host.answer(&slug).as_deref().and_then(written)
+                && let Err(e) = self.hand_in(&slug, handed)
             {
                 eprintln!("workflow {run}: the written result of {slug} was not taken: {e}");
             }
@@ -269,9 +272,16 @@ impl Flows {
     }
 
     /// What a session handed in through `workflow_report`; the answer is for that session.
-    pub fn report(&self, slug: &str, report: Report) -> Result<String, String> {
+    pub fn hand_in(&self, slug: &str, handed: Handed) -> Result<String, String> {
         let found = lock(&self.slots).iter().filter(|s| s.run.active()).find_map(|s| Some((s.run.id.clone(), s.run.role_of(slug)?.to_string())));
         let (run, role) = found.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
+        let report = match handed {
+            Handed::Result(report) => report,
+            Handed::Description(text) => {
+                self.event(&run, Event::HandedOff { role, text })?;
+                return Ok(tr!("Opis przyjęty. Zakończ turę, sprawę dokończy następna sesja.", "The description is in. End your turn, the next session finishes the case.").into());
+            }
+        };
         let (asks, result) = (report.question.is_some(), slug_of(&report.result));
         self.event(&run, Event::Reported { role: role.clone(), report })?;
         if asks {
@@ -297,8 +307,7 @@ impl Flows {
     /// Looks at the sessions of every run and does what follows from it.
     pub fn tick(&self) {
         self.do_queued();
-        let slugs = |r: &Run| r.roles.values().filter_map(|x| x.slug.clone()).collect::<Vec<_>>();
-        let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), slugs(&s.run))).collect();
+        let active: Vec<_> = lock(&self.slots).iter().filter(|s| s.run.active()).map(|s| (s.run.id.clone(), s.run.slugs())).collect();
         for (run, slugs) in active {
             if self.host.locked() {
                 let _ = self.event(&run, Event::Locked);
@@ -371,6 +380,7 @@ impl Flows {
                 self.host.interrupt(&slug);
                 return true;
             }
+            Effect::Brief { role, slug, dir } => Event::Briefed { role, text: self.host.brief(&slug, Path::new(&dir)) },
             Effect::Commit { job, copy, message } => match run.copies.get(&copy).ok_or_else(missing).and_then(|c| self.host.commit(Path::new(&run.project), c, &message)) {
                 Ok(commit) => Event::Saved { job, copy, commit },
                 Err(error) => Event::SaveFailed { job, copy, error },
@@ -397,7 +407,7 @@ impl Flows {
         let ended: Vec<Run> = lock(&self.slots).iter().filter(|s| !s.run.active()).map(|s| s.run.clone()).collect();
         for run in ended {
             for (name, _) in run.copies.iter().filter(|(_, c)| c.commits == 0 && c.path.is_some()) {
-                let slugs: Vec<String> = run.roles.values().filter(|r| r.copy == *name).filter_map(|r| r.slug.clone()).collect();
+                let slugs: Vec<String> = run.roles.values().filter(|r| r.copy == *name).flat_map(|r| r.sessions()).cloned().collect();
                 let turns = self.host.turns(&slugs);
                 if slugs.iter().any(|s| turns.get(s).is_none_or(|t| t.state != TurnState::Gone)) {
                     continue;
@@ -465,7 +475,7 @@ fn end_at(end: &End, started_ms: i64, now_ms: i64) -> Option<i64> {
 pub(super) mod fake {
     use super::*;
     use crate::flow::def::parse;
-    use crate::flow::run::{Ask, ReportItem};
+    use crate::flow::run::{Ask, Report, ReportItem};
     use serde_json::{Value, json};
 
     #[derive(Default)]
@@ -563,6 +573,10 @@ pub(super) mod fake {
         fn accounts(&self) -> Vec<AccountName> {
             self.accounts.lock().unwrap().clone()
         }
+        fn brief(&self, slug: &str, dir: &Path) -> String {
+            self.log(format!("brief {slug}"));
+            format!("Zmienione pliki w {}.", dir.display())
+        }
         fn drafted(&self, card: &FlowView) {
             self.log(format!("card {} {}", card.id, card.author.as_deref().unwrap_or("?")));
         }
@@ -627,7 +641,8 @@ pub(super) mod fake {
             let slug = self.run(id).roles[role].slug.clone().unwrap();
             let items = items.map(|l| l.iter().map(|t| ReportItem { title: (*t).into(), detail: String::new() }).collect());
             let question = question.map(|t| Ask { text: t.into(), options: vec![] });
-            self.flows.report(&slug, Report { result: "ok".into(), summary: "zrobione".into(), items, question }).unwrap();
+            let report = Report { result: "ok".into(), summary: "zrobione".into(), items, question };
+            self.flows.hand_in(&slug, Handed::Result(report)).unwrap();
             self.host.turn(&slug, TurnState::Idle);
             self.ticks(4);
         }
@@ -639,6 +654,7 @@ mod tests {
     use super::fake::*;
     use super::*;
     use crate::flow::def::parse;
+    use crate::flow::run::Report;
     use chrono::Timelike;
     use serde_json::{Value, json};
 
@@ -842,7 +858,7 @@ mod tests {
     fn a_report_from_a_stranger_is_refused() {
         let (d, _) = Desk::started(&sample());
         let report = Report { result: "ok".into(), summary: String::new(), items: None, question: None };
-        assert_eq!(d.flows.report("obca-1", report).unwrap_err(), "Ta sesja nie ma teraz sprawy do oddania.");
+        assert_eq!(d.flows.hand_in("obca-1", Handed::Result(report)).unwrap_err(),"Ta sesja nie ma teraz sprawy do oddania.");
     }
 
     #[test]

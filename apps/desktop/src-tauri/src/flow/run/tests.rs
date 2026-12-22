@@ -27,6 +27,16 @@ pub(super) struct Sim {
     /// Commits fail with this text.
     pub unsaved: Option<String>,
     pub messages: Vec<String>,
+    /// The sessions of `sent`, in the same order.
+    pub sent_to: Vec<String>,
+    /// What the accounts show as used.
+    pub limits: BTreeMap<String, Limit>,
+    /// Sessions Desk described for their successors.
+    pub briefs: Vec<String>,
+    /// Accounts nobody is signed in to: a session does not open...
+    pub broken_seats: Vec<String>,
+    /// ...or opens and never gets ready.
+    pub starting_seats: Vec<String>,
     slugs: u32,
 }
 
@@ -61,6 +71,11 @@ impl Sim {
             busy: vec![],
             unsaved: None,
             messages: vec![],
+            sent_to: vec![],
+            limits: BTreeMap::new(),
+            briefs: vec![],
+            broken_seats: vec![],
+            starting_seats: vec![],
             slugs: 0,
         }
     }
@@ -76,14 +91,16 @@ impl Sim {
         for e in effects {
             match e {
                 Effect::Open { role } => {
-                    if let Some(error) = self.broken.clone() {
+                    let seat = self.run.to_open(&role).unwrap().seats()[0].key();
+                    let signed_out = self.broken_seats.contains(&seat).then(|| "nie jesteś zalogowany".to_string());
+                    if let Some(error) = self.broken.clone().or(signed_out) {
                         self.ev(Event::OpenFailed { role, error })?;
                         continue;
                     }
                     self.slugs += 1;
                     let slug = format!("{role}-{}", self.slugs);
                     self.opened.push(role.clone());
-                    self.turn(&slug, TurnState::Idle);
+                    self.turn(&slug, if self.starting_seats.contains(&seat) { TurnState::Starting } else { TurnState::Idle });
                     let copy = self.run.def.role(&role).unwrap().copy.clone();
                     self.ev(Event::Opened { role, slug, dir: format!("/w/{copy}"), branch: Some(format!("wf/{copy}")) })?;
                 }
@@ -93,6 +110,7 @@ impl Sim {
                 Effect::Send { role, slug, text } => {
                     assert_ne!(self.turns[&slug].state, TurnState::Working, "pasted into a working session");
                     self.sent.push((role.clone(), text));
+                    self.sent_to.push(slug.clone());
                     if !self.deaf {
                         self.turn(&slug, TurnState::Working);
                     }
@@ -119,6 +137,10 @@ impl Sim {
                     self.aside.push(branch.clone());
                     let commit = (!self.nothing_changed).then(|| "a1".to_string());
                     self.ev(Event::Saved { job, copy, commit })?;
+                }
+                Effect::Brief { role, slug, dir: _ } => {
+                    self.briefs.push(slug);
+                    self.ev(Event::Briefed { role, text: "(zebrane przez Deska)".into() })?;
                 }
                 Effect::Notify { title, .. } => self.notices.push(title),
             }

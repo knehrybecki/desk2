@@ -6,10 +6,15 @@
 //! every new item becomes a case of its own. A case that comes back to a
 //! starting session ends, and its changes are committed. When all cases of a
 //! round have ended, the next round starts or the run ends.
-use super::def::{ASIDE, Access, Definition, Link, Role, Stuck, slug};
+use super::def::{ASIDE, Access, Definition, Link, Role, Seat, Stuck, slug};
 use super::prompt;
+use seats::Handing;
+pub use seats::{AccountRun, Limit, Parked};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[path = "run/seats.rs"]
+mod seats;
 
 /// How long open turns may finish after the hour of the end.
 const LAST_TURN_MS: i64 = 10 * 60_000;
@@ -53,6 +58,8 @@ pub enum Phase {
     Sending,
     Working,
     Approval,
+    /// Its account is near the limit: the case is being described for the next one.
+    Handing,
 }
 
 /// What a session does right now, read from its hooks, transcript and screen.
@@ -65,6 +72,10 @@ pub enum TurnState {
     Working,
     /// It asks for permission in its terminal.
     Approval,
+    /// The turn broke off on the limit of the account.
+    Limit,
+    /// The agent went on by itself after such a limit; nobody told it to.
+    Woke,
     /// The session is gone.
     Gone,
 }
@@ -183,6 +194,9 @@ pub struct Job {
     pub asked: Vec<u32>,
     pub decided: bool,
     pub reopened: u8,
+    /// A limit broke the case off: what the session before says about it, if anything.
+    #[serde(default)]
+    pub brief: Option<String>,
     /// What the last session that changes files said it did.
     work: String,
     /// What its parts came back with.
@@ -209,6 +223,7 @@ impl Job {
             asked: vec![],
             decided: false,
             reopened: 0,
+            brief: None,
             work: String::new(),
             parts: vec![],
             halted: false,
@@ -263,6 +278,25 @@ pub struct RoleRun {
     pub done: u32,
     /// The owner's words for the next prompt.
     pub notes: Vec<String>,
+    /// Which of its accounts works now, and that account as [`Seat::key`] names it.
+    #[serde(default)]
+    pub seat: usize,
+    #[serde(default)]
+    pub account: String,
+    /// The sessions of its other accounts.
+    #[serde(default)]
+    pub parked: BTreeMap<usize, Parked>,
+    /// Every account has run out: the case waits until then.
+    #[serde(default)]
+    pub wake_ms: Option<i64>,
+    #[serde(default)]
+    handing: Option<Handing>,
+    /// What the session wrote for the next one.
+    #[serde(default)]
+    handoff: Option<String>,
+    /// When a session going on by itself was last stopped.
+    #[serde(default)]
+    woke_ms: i64,
     /// The definition changed so much that the next case needs a new session.
     renew: bool,
     #[serde(skip)]
@@ -301,6 +335,13 @@ impl RoleRun {
             since_ms: 0,
             done: 0,
             notes: vec![],
+            seat: 0,
+            account: String::new(),
+            parked: BTreeMap::new(),
+            wake_ms: None,
+            handing: None,
+            handoff: None,
+            woke_ms: i64::MIN / 2,
             renew: false,
             watch: Watch::default(),
             report: None,
@@ -311,6 +352,18 @@ impl RoleRun {
     fn forget_session(&mut self) {
         self.slug = None;
         self.turn = TurnState::Gone;
+    }
+
+    /// Lets go of its case; the session itself stays open.
+    fn leave(&mut self, now: i64) -> Option<u32> {
+        (self.phase, self.since_ms) = (Phase::Idle, now);
+        (self.report, self.handing, self.handoff) = (None, None, None);
+        self.job.take()
+    }
+
+    /// Its sessions on every account.
+    pub fn sessions(&self) -> impl Iterator<Item = &String> {
+        self.slug.iter().chain(self.parked.values().map(|p| &p.slug))
     }
 }
 
@@ -387,6 +440,9 @@ pub struct Run {
     pub copies: BTreeMap<String, CopyRun>,
     pub bus: Vec<BusMsg>,
     pub questions: Vec<Question>,
+    /// The accounts it works on, by [`Seat::key`].
+    #[serde(default)]
+    pub accounts: BTreeMap<String, AccountRun>,
     /// Goes up with every visible change (set by the runner).
     pub seq: u64,
     pub git: bool,
@@ -417,6 +473,12 @@ pub enum Event {
     Sent { role: String },
     SendFailed { role: String, error: String },
     Reported { role: String, report: Report },
+    /// What the accounts show as used, by [`Seat::key`].
+    Limits(BTreeMap<String, Limit>),
+    /// A session near its limit describes the case for the next one...
+    HandedOff { role: String, text: String },
+    /// ...or Desk does it.
+    Briefed { role: String, text: String },
     Saved { job: u32, copy: String, commit: Option<String> },
     SaveFailed { job: u32, copy: String, error: String },
     Answer { question: u32, text: String },
@@ -438,6 +500,8 @@ pub enum Effect {
     /// The owner's words, typed into a session as they are.
     Say { slug: String, text: String },
     Interrupt { slug: String },
+    /// Describe what the session did so far, for the one that takes over.
+    Brief { role: String, slug: String, dir: String },
     Commit { job: u32, copy: String, message: String },
     SetAside { job: u32, copy: String, branch: String, message: String },
     Notify { title: String, body: String },
@@ -495,6 +559,7 @@ impl Run {
             copies,
             bus: vec![],
             questions: vec![],
+            accounts: BTreeMap::new(),
             seq: 0,
             git,
             msgs: 0,
@@ -517,15 +582,21 @@ impl Run {
         match effect {
             Effect::Open { role: id } => role(id).is_some_and(|r| r.phase == Phase::Opening && r.slug.is_none()),
             Effect::Send { role: id, slug, .. } => role(id).is_some_and(|r| r.phase == Phase::Sending && r.slug.as_ref() == Some(slug)),
+            Effect::Brief { role: id, .. } => role(id).is_some_and(|r| r.handing == Some(Handing::Collecting)),
             _ => true,
         }
     }
 
-    /// A role as its session is to be opened: in the copy its case was given, also
-    /// when a newer definition already names another one.
+    /// A role as its session is to be opened: on the account whose turn it is, in the
+    /// copy its case was given, also when a newer definition already names another one.
     pub fn to_open(&self, id: &str) -> Option<Role> {
         let (role, r) = (self.def.role(id)?, self.roles.get(id)?);
-        Some(Role { copy: r.copy.clone(), ..role.clone() })
+        Some(Role { copy: r.copy.clone(), ..role.at(r.seat) })
+    }
+
+    /// Every session of the run, also the ones whose account rests.
+    pub fn slugs(&self) -> Vec<String> {
+        self.roles.values().flat_map(RoleRun::sessions).cloned().collect()
     }
 
     /// Desk was closed in the middle of the run.
@@ -568,9 +639,13 @@ impl Run {
             }
             Event::Sent { role } => {
                 if let Some(r) = self.roles.get_mut(&role).filter(|r| r.phase == Phase::Sending) {
-                    r.phase = Phase::Working;
+                    if r.handing.is_some() {
+                        (r.phase, r.handing) = (Phase::Handing, Some(Handing::Writing(now)));
+                    } else {
+                        r.phase = Phase::Working;
+                        r.notes.clear();
+                    }
                     r.since_ms = now;
-                    r.notes.clear();
                     let w = &mut r.watch;
                     (w.alive_ms, w.busy, w.idle_since, w.errors, w.refused_ms) = (now, false, None, 0, None);
                 }
@@ -583,7 +658,9 @@ impl Run {
                 if let Some(r) = self.roles.get_mut(&role).filter(|r| r.phase == Phase::Sending) {
                     r.phase = Phase::Opening;
                     r.since_ms = now;
-                    if error == BUSY {
+                    if r.handing.is_some() {
+                        self.collect(&role, now, &mut fx);
+                    } else if error == BUSY {
                         r.watch.refused_ms.get_or_insert(now);
                     } else {
                         let text = tr!(format!("Nie udało się wkleić polecenia: {error}"), format!("The prompt could not be pasted: {error}"));
@@ -592,6 +669,13 @@ impl Run {
                 }
             }
             Event::Reported { role, report } => self.reported(&role, report)?,
+            Event::HandedOff { role, text } => self.handed_off(&role, &text)?,
+            Event::Briefed { role, text } => self.briefed(&role, text, now),
+            Event::Limits(all) => {
+                for (key, limit) in all {
+                    self.accounts.entry(key).or_default().limit = Some(limit);
+                }
+            }
             Event::Saved { job, copy, commit } => self.saved(job, &copy, commit, now),
             Event::Note { kind, text } => drop(self.say(now, kind, None, None, text)),
             Event::Locked => {
@@ -644,12 +728,24 @@ impl Run {
         let ids: Vec<String> = self.roles.keys().cloned().collect();
         for id in ids {
             let Some(r) = self.roles.get_mut(&id) else { continue };
-            let Some(turn) = r.slug.as_ref().and_then(|s| turns.get(s)) else { continue };
-            if turn.mark != r.watch.mark || r.watch.alive_ms == 0 {
-                (r.watch.mark, r.watch.alive_ms) = (turn.mark, now);
+            for p in r.parked.values_mut() {
+                p.turn = turns.get(&p.slug).map_or(p.turn, |t| t.state);
             }
-            r.turn = turn.state;
-            self.watch(&id, now, fx);
+            r.parked.retain(|_, p| p.turn != TurnState::Gone);
+            if let Some(turn) = r.slug.as_ref().and_then(|s| turns.get(s)) {
+                if turn.mark != r.watch.mark || r.watch.alive_ms == 0 {
+                    (r.watch.mark, r.watch.alive_ms) = (turn.mark, now);
+                }
+                r.turn = match turn.state {
+                    // With a case of its own it does what it should, whoever woke it.
+                    TurnState::Woke if r.phase != Phase::Idle => TurnState::Working,
+                    // The limit of an earlier turn: a new prompt can go in.
+                    TurnState::Limit if r.phase == Phase::Opening => TurnState::Idle,
+                    state => state,
+                };
+                self.watch(&id, now, fx);
+            }
+            self.stop_woken(&id, now, fx);
         }
         // A session still to be opened has no turn to look at.
         let again: Vec<String> = self
@@ -671,6 +767,14 @@ impl Run {
         let Some(r) = self.roles.get_mut(id) else { return };
         if r.turn == TurnState::Gone {
             return self.gone(id, now, fx);
+        }
+        let has_case = matches!(r.phase, Phase::Working | Phase::Approval | Phase::Handing) && r.handing != Some(Handing::Collecting);
+        if r.turn == TurnState::Limit && has_case {
+            // Right after a paste it may still be the limit of the turn before.
+            if r.watch.busy || now - r.since_ms >= STARTED_MS {
+                self.ran_out(id, now, fx);
+            }
+            return;
         }
         let quiet = now - r.watch.alive_ms >= QUIET_MS;
         match r.phase {
@@ -701,24 +805,35 @@ impl Run {
                 TurnState::Idle => r.since_ms = now,
                 _ if now - r.since_ms >= READY_MS => {
                     let text = tr!("Sesja nie jest gotowa do pracy. Otwórz ją i sprawdź, o co pyta.", "The session is not ready to work. Open it and see what it asks.");
-                    self.stuck(id, text.into(), vec![], After::Replace, now, fx);
+                    if !self.skip_account(id, text, now) {
+                        self.stuck(id, text.into(), vec![], After::Replace, now, fx);
+                    }
                 }
                 _ => {}
             },
+            Phase::Handing => self.hand_over(id, now, fx),
             Phase::Working | Phase::Approval => {
                 r.phase = if r.turn == TurnState::Approval { Phase::Approval } else { Phase::Working };
                 if r.turn != TurnState::Idle {
                     (r.watch.busy, r.watch.idle_since) = (true, None);
+                    let goes_on = r.phase == Phase::Working && r.report.is_none() && !held;
                     if quiet && self.state != RunState::Paused {
                         self.quiet(id, now, fx);
+                    } else if goes_on && self.nearly_out(id, now) {
+                        self.stop_for_relief(id, now, fx);
                     }
                 } else if let Some(report) = r.report.take() {
                     self.finish(id, report, now, fx);
                 } else if held {
                     r.watch.idle_since = None;
                 } else {
-                    let since = *r.watch.idle_since.get_or_insert(now);
-                    if now - since >= if r.watch.busy { ENDED_MS } else { STARTED_MS } {
+                    let (since, busy) = (*r.watch.idle_since.get_or_insert(now), r.watch.busy);
+                    if now - since < if busy { ENDED_MS } else { STARTED_MS } {
+                        return;
+                    }
+                    if busy && self.relief(id, now) {
+                        self.ask_handoff(id, now, fx);
+                    } else {
                         self.nudge(id, now, fx);
                     }
                 }
@@ -752,8 +867,8 @@ impl Run {
         if !r.watch.busy {
             return self.send(id, now, fx);
         }
-        if let Some(role) = self.def.role(id) {
-            let text = prompt::reminder(self, role);
+        if let Some(role) = self.to_open(id) {
+            let text = prompt::reminder(self, &role);
             self.name_results(id);
             self.paste(id, text, now, fx);
         }
@@ -776,10 +891,12 @@ impl Run {
         let Some(job) = r.job else { return r.forget_session() };
         if self.closing.is_some() || self.def.role(id).is_none() {
             r.forget_session();
-            r.phase = Phase::Idle;
-            r.job = None;
-            if let Some(j) = self.job_mut(job) {
-                j.state = JobState::Queued;
+            return self.take_back(id);
+        }
+        if let Some(handing) = r.handing {
+            // Its conversation can still be read.
+            if handing != Handing::Collecting {
+                self.collect(id, now, fx);
             }
             return;
         }
@@ -823,7 +940,7 @@ impl Run {
         let Some(r) = self.roles.get_mut(id).filter(|r| r.job.is_some()) else { return };
         r.watch.errors += 1;
         r.watch.retry_ms = now + RETRY_MS;
-        if r.watch.errors >= ATTEMPTS {
+        if r.watch.errors >= ATTEMPTS && !self.skip_account(id, &text, now) {
             self.stuck(id, text, vec![], After::Replace, now, fx);
         }
     }
@@ -835,8 +952,8 @@ impl Run {
         }
         // The rights may have changed since the case was given.
         self.hold(self.case_of(job), id);
-        let (Some(role), Some(job)) = (self.def.role(id), self.jobs.iter().find(|j| j.id == job)) else { return };
-        let text = prompt::job_prompt(self, role, job);
+        let (Some(role), Some(job)) = (self.to_open(id), self.jobs.iter().find(|j| j.id == job)) else { return };
+        let text = prompt::job_prompt(self, &role, job);
         self.name_results(id);
         self.paste(id, text, now, fx);
     }
@@ -853,7 +970,7 @@ impl Run {
 
     fn reported(&mut self, id: &str, report: Report) -> Result<(), String> {
         // Before its prompt a session can only hand in something left from an earlier case.
-        let told = |r: &RoleRun| r.phase != Phase::Opening && (r.phase != Phase::Sending || r.watch.reminders > 0);
+        let told = |r: &RoleRun| r.phase != Phase::Opening && (r.phase != Phase::Sending || r.watch.reminders > 0 || r.handing.is_some());
         let r = self.roles.get_mut(id).filter(|r| r.job.is_some() && told(r));
         let r = r.ok_or_else(|| tr!("Ta sesja nie ma teraz sprawy do oddania.", "This session has nothing to hand in right now.").to_string())?;
         if r.report.is_some() {
@@ -892,9 +1009,7 @@ impl Run {
             return self.stuck(id, ask.text, ask.options, After::Keep, now, fx);
         }
         let Some(r) = self.roles.get_mut(id) else { return };
-        let Some(job) = r.job.take() else { return };
-        r.phase = Phase::Idle;
-        r.since_ms = now;
+        let Some(job) = r.leave(now) else { return };
         r.done += 1;
         self.route(job, id, report, now, fx);
     }
@@ -902,9 +1017,8 @@ impl Run {
     /// The case cannot go on: it waits for the owner and the rest carries on.
     fn stuck(&mut self, id: &str, text: String, options: Vec<String>, after: After, now: i64, fx: &mut Vec<Effect>) {
         let Some(r) = self.roles.get_mut(id) else { return };
-        let Some(job) = r.job.take() else { return };
+        let Some(job) = r.leave(now) else { return };
         let slug = r.slug.clone();
-        (r.phase, r.since_ms, r.report) = (Phase::Idle, now, None);
         if after != After::Keep {
             r.forget_session();
         }
@@ -998,7 +1112,7 @@ impl Run {
         let writer = j.visited.iter().rev().find(|r| writes(r)).filter(|_| !j.branches.is_empty() && !writes(&asker));
         let (role, item, round) = (writer.cloned().unwrap_or(asker), j.item, self.round);
         if let Some(j) = self.job_mut(case) {
-            (j.state, j.round, j.role, j.reopened) = (JobState::Queued, round, role, 0);
+            (j.state, j.round, j.role, j.reopened, j.brief) = (JobState::Queued, round, role, 0, None);
             j.tries.clear();
         }
         if let Some(i) = self.items.iter_mut().find(|i| Some(i.id) == item) {
@@ -1053,7 +1167,7 @@ impl Run {
             let copy = copy_of(self.git, &new.copy);
             self.copies.entry(copy.to_string()).or_default();
             let old = self.def.role(&new.id);
-            let same = old.is_some_and(|o| (&o.agent, &o.model, &o.effort, &o.account, &o.copy) == (&new.agent, &new.model, &new.effort, &new.account, &new.copy));
+            let same = old.is_some_and(|o| o.seats() == new.seats() && o.copy == new.copy);
             let r = self.roles.entry(new.id.clone()).or_insert_with(|| RoleRun::new(copy));
             r.renew |= !same;
         }
@@ -1071,8 +1185,7 @@ impl Run {
     /// The session was not told about its case yet: the case waits in the queue again.
     fn take_back(&mut self, id: &str) {
         let Some(r) = self.roles.get_mut(id) else { return };
-        r.phase = Phase::Idle;
-        let job = r.job.take();
+        let job = r.leave(r.since_ms);
         if let Some(j) = self.jobs.iter_mut().find(|j| Some(j.id) == job) {
             j.state = JobState::Queued;
         }
@@ -1219,7 +1332,7 @@ impl Run {
         }
         let max = self.def.max_tries;
         let Some(j) = self.job_mut(case) else { return };
-        (j.asked, j.reopened) = (vec![], 0);
+        (j.asked, j.reopened, j.brief) = (vec![], 0, None);
         let mut over = None;
         for (to, _) in next.iter().filter(|(to, _)| visited.contains(to)) {
             let tries = j.tries.entry(to.clone()).or_default();
@@ -1510,9 +1623,8 @@ impl Run {
         self.reason = reason.clone();
         self.ended_ms = Some(now);
         for r in self.roles.values_mut() {
-            r.phase = Phase::Idle;
-            r.job = None;
-            r.report = None;
+            r.leave(now);
+            r.wake_ms = None;
         }
         self.note(now, reason);
     }
@@ -1577,6 +1689,10 @@ impl Run {
         // A case with changes in a copy goes first: the others wait for that copy.
         let holds = |id: u32| self.jobs.iter().any(|j| j.id == self.case_of(id) && !j.copies.is_empty());
         queue.sort_by_key(|id| (!holds(*id), *id));
+        for (id, r) in &mut self.roles {
+            // Nothing left to wait for: the case went another way.
+            r.wake_ms = r.wake_ms.filter(|_| self.jobs.iter().any(|j| j.state == JobState::Queued && j.role == *id));
+        }
         for id in &queue {
             self.give(*id, now, fx);
         }
@@ -1617,9 +1733,6 @@ impl Run {
     }
 
     fn give(&mut self, id: u32, now: i64, fx: &mut Vec<Effect>) {
-        if self.roles.values().filter(|r| r.job.is_some()).count() >= usize::from(self.def.max_sessions) {
-            return;
-        }
         let case = self.case_of(id);
         let Some(role) = self.jobs.iter().find(|j| j.id == id).map(|j| j.role.clone()) else { return };
         let new_copy = self.def.role(&role).map(|d| copy_of(self.git, &d.copy).to_string());
@@ -1631,19 +1744,27 @@ impl Run {
             r.forget_session();
             r.renew = false;
             r.copy = new_copy.unwrap_or_else(|| r.copy.clone());
-        }
-        // Mid-turn (the owner may be writing there): wait until it ends, unless it hangs.
-        if r.slug.is_some() && r.turn != TurnState::Idle {
-            if now - r.watch.alive_ms < QUIET_MS {
-                return;
-            }
-            fx.extend(r.slug.clone().map(|slug| Effect::Interrupt { slug }));
-            r.forget_session();
+            (r.seat, r.parked) = (0, BTreeMap::new());
         }
         let copy = r.copy.clone();
         let taken = self.roles.values().any(|o| o.job.is_some() && o.copy == copy);
         if taken || self.held(id) {
             return;
+        }
+        // Before the number of sessions: one that sleeps takes nobody's place.
+        let Some(seat) = self.seat_for(&role, now) else { return };
+        if self.roles.values().filter(|r| r.job.is_some()).count() >= usize::from(self.def.max_sessions) {
+            return;
+        }
+        self.sit(&role, seat, now);
+        let Some(r) = self.roles.get_mut(&role) else { return };
+        // Mid-turn (the owner may be writing there): wait until it ends, unless it hangs.
+        if r.slug.is_some() && !matches!(r.turn, TurnState::Idle | TurnState::Limit) {
+            if now - r.watch.alive_ms < QUIET_MS {
+                return;
+            }
+            fx.extend(r.slug.clone().map(|slug| Effect::Interrupt { slug }));
+            r.forget_session();
         }
         if let Some(j) = self.job_mut(id) {
             j.state = JobState::Active;
@@ -1713,6 +1834,9 @@ pub fn plural<'a>(n: u32, one: &'a str, few: &'a str, many: &'a str) -> &'a str 
 #[cfg(test)]
 #[path = "run/chaos.rs"]
 mod chaos;
+#[cfg(test)]
+#[path = "run/night.rs"]
+mod night;
 #[cfg(test)]
 #[path = "run/tests.rs"]
 mod tests;
