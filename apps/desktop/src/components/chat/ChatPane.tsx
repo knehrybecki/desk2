@@ -1,3 +1,4 @@
+import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
 import type { PickedAttachment } from "@/lib/chatStore";
 import { attachFiles, preparePicked } from "@/lib/attachments";
@@ -213,7 +214,12 @@ export function ChatPane({
         enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
-        configure: (patch) => store.configure(id, patch),
+        configure: async (patch) => {
+          const done = await store.configure(id, patch);
+          const meta = store.get(id)?.meta;
+          if (done && meta?.tile && !meta.mirror && !meta.tileAgent) rememberChoice(meta, patch);
+          return done;
+        },
         changeWaits: () => store.waits(id),
         setMcp: (name, enabled) => store.setMcp(id, name, enabled),
         setFolder: (path) => {

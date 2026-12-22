@@ -16,7 +16,7 @@ mod stt;
 mod tools;
 mod system_audio;
 pub mod transcription;
-mod transcription_agent;
+pub(crate) mod transcription_agent;
 mod transcription_flow;
 pub mod tts;
 mod vad;

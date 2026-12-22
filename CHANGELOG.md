@@ -14,10 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - A message written while the agent works goes to it at once. Claude reads it at its next step, other agents when they finish. The other choices stay until the agent has read it: choosing one takes the message back first.
 - Stop takes back a message that the agent has not read yet; it waits in the queue.
+- A conversation is named by AI from its first message, on the same account. Until the title is ready, and when it cannot be written, the beginning of the message is shown as before.
 
 ### Fixed
 - The prompt cache timer of a Claude session knows whether the cache lives 5 minutes or an hour, and appears only for the last 10 minutes.
 - "Auto" in the choice of a model can be turned off again.
+- A new session opened with one click or Cmd+D starts with the model, effort and Claude profile picked last. Before, it did not remember them and always took the Claude account that was not the default.
+- A project removed from the list can be found again in the palette (Cmd+P) by its name; opening it, or adding its folder in Settings, puts it back on the list.
 
 ## [2.0.5] - 2026-12-22
 

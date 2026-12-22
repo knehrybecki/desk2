@@ -1682,6 +1682,9 @@ export const api = {
   /** False: the change waits for a new process. */
   chatAdjust: async (chatId: string, { model, effort, perm }: { model?: string; effort?: string; perm?: ChatPermission }): Promise<boolean> =>
     isTauriRuntime() ? invoke<boolean>("chat_adjust", { chatId, model: model ?? null, effort: effort ?? null, permission: perm ?? null }) : true,
+  /** A title for a conversation with this first message; null when its agent cannot write one. */
+  chatTitle: async (agent: string, account: string | undefined, message: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("chat_title", { agent, account: account ?? null, message }) : null,
   chatAnswerPermission: async (chatId: string, requestId: string, allow: boolean, always: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_answer_permission", { chatId, requestId, allow, always });
     else fixtureAnswer(chatId, allow);

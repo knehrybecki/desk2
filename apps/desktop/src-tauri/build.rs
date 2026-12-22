@@ -220,6 +220,7 @@ const COMMANDS: &[&str] = &[
     "chat_steer",
     "chat_unsteer",
     "chat_adjust",
+    "chat_title",
     "chat_answer_permission",
     "chat_answer_question",
     "chat_close",

@@ -16,6 +16,8 @@ import {
 } from "@/state/sessionParity";
 import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
 import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
+import { unhideProject } from "@/state/hiddenProjects";
+import { rememberAccount } from "@/lib/lastChoice";
 import { chooseNewSessionAccount, currentClaudeAccount, pickedAccountLayout } from "@/state/accountPick";
 import type { Account, AgentInfo, Bootstrap, Layout, Project, RestoredSession, SessionInfo, SessionState, TileInfo } from "@desk2/protocol";
 
@@ -384,6 +386,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         if (picked === null) return "";
         if (picked !== undefined) {
           account = picked;
+          rememberAccount(picked);
           keepAccount = pickedAccountLayout(layout ?? {}, path, picked, current);
         }
         if (lockedRef.current) throw new Error("Desk jest zablokowany");
@@ -408,6 +411,12 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         );
         forgetTileChat(slug);
         if (keepAccount) await persistLayout(keepAccount).catch(console.warn);
+        // A project removed from the list comes back when it is opened again.
+        const stored = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout;
+        if (stored && unhideProject(stored, path)) {
+          await persistLayout((layout) => unhideProject(layout, path) ?? {}).catch(console.warn);
+          void qc.invalidateQueries({ queryKey: ["projects"] });
+        }
         if (opts.input) await api.typeIntoSession(slug, opts.input);
         setHiddenSlugs((prev) => {
           const next = new Set(prev);
@@ -449,6 +458,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       if (slug) {
         closedSessionsRef.current.delete(session.slug);
         setActiveSlug(slug);
+        rememberAccount(account);
       }
       setAccountSwitchSlug(null);
     } finally {

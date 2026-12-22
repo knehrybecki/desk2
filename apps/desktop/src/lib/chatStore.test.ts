@@ -24,6 +24,63 @@ const mk = (fileBases?: string[]) => {
   return { s, id, calls, b };
 };
 
+describe("the title of a conversation", () => {
+  const first = "dalej nie mgoe odpalić mmcad bo nie widać sesji pod command +p";
+  const named = (title: ChatBackend["title"]) => {
+    const all = mk();
+    all.b.title = title;
+    return all;
+  };
+
+  it("is the beginning of the message until the model writes one", async () => {
+    let answer = (_: string | null) => {};
+    const title = vi.fn(() => new Promise<string | null>((resolve) => { answer = resolve; }));
+    const { s, id } = named(title);
+    await s.send(id, first);
+    expect(title).toHaveBeenCalledExactlyOnceWith("claude", undefined, first);
+    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52));
+    answer("Brak sesji mmcad w palecie");
+    await vi.waitFor(() => expect(s.get(id)!.meta.title).toBe("Brak sesji mmcad w palecie"));
+    s.handleEvent(ev(id, { type: "turn_end", sessionId: "s", interrupted: false }));
+    s.flush();
+    await s.send(id, "dalej");
+    expect(title).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays as the person wrote it", async () => {
+    let answer = (_: string | null) => {};
+    const { s, id } = named(() => new Promise((resolve) => { answer = resolve; }));
+    await s.send(id, first);
+    s.rename(id, "Moja nazwa");
+    answer("Brak sesji mmcad");
+    await Promise.resolve(); await Promise.resolve();
+    expect(s.get(id)!.meta.title).toBe("Moja nazwa");
+  });
+
+  it("is not asked for when the message did not reach its agent", async () => {
+    const title = vi.fn(async () => "Tytuł");
+    const failed = named(title);
+    vi.mocked(failed.b.send).mockRejectedValueOnce(new Error("Agent exited"));
+    await failed.s.send(failed.id, first);
+    const auto = named(title);
+    auto.b.resolveAuto = async () => { throw new Error("no model"); };
+    await auto.s.configure(auto.id, { autoModel: true });
+    await auto.s.send(auto.id, first);
+    const stopped = named(title);
+    vi.mocked(stopped.b.start).mockImplementationOnce(async () => { await stopped.s.interrupt(stopped.id); });
+    await stopped.s.send(stopped.id, first);
+    expect(stopped.b.send).not.toHaveBeenCalled();
+    expect(title).not.toHaveBeenCalled();
+  });
+
+  it("stays the beginning of the message when the model fails", async () => {
+    const { s, id } = named(async () => { throw new Error("limit"); });
+    await s.send(id, first);
+    await Promise.resolve();
+    expect(s.get(id)!.meta.title).toBe(first.slice(0, 52));
+  });
+});
+
 describe("ChatStore", () => {
   it("reports review delivery failures and never starts a replacement conversation", async () => {
     const { s, id, b } = mk();

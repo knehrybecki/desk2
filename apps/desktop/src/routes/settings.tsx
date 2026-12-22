@@ -9,6 +9,7 @@ import { WINDOW_THEMES } from "@/lib/windowThemes";
 import { fmtHint } from "@/lib/platform";
 import type { Lang, MessageKey } from "@/i18n";
 import { useDesk } from "@/state/deskContext";
+import { unhideProject } from "@/state/hiddenProjects";
 import { forgetKeptWords } from "@/lib/autocorrect";
 import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import { Seg } from "@/components/ui/seg";
@@ -702,8 +703,11 @@ function OtherSections({ tab }: { tab: Tab }) {
     addFolder: async () => {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const picked = await open({ directory: true, multiple: false });
-      if (typeof picked === "string" && !layout.extraFolders.includes(picked)) {
-        await updateLayout({ extraFolders: [...layout.extraFolders, picked] });
+      if (typeof picked !== "string") return;
+      const back = unhideProject(layout, picked);
+      if (back || !layout.extraFolders.includes(picked)) {
+        await updateLayout({ ...back, extraFolders: [...new Set([...layout.extraFolders, picked])] });
+        await qc.invalidateQueries({ queryKey: ["projects"] });
       }
     },
     removeFolder: (path: string) => updateLayout({ extraFolders: layout.extraFolders.filter((f) => f !== path) }),

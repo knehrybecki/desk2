@@ -35,6 +35,7 @@ const agentChats: ChatBackend = {
   steer: api.chatSteer,
   unsteer: api.chatUnsteer,
   adjust: api.chatAdjust,
+  title: api.chatTitle,
   answer: api.chatAnswerPermission,
   answerQuestion: api.chatAnswerQuestion,
   close: api.chatClose,

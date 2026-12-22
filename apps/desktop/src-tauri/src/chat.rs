@@ -5,6 +5,7 @@
 pub(crate) mod catalog;
 pub(crate) mod changes;
 pub(crate) mod control;
+pub mod title;
 mod generic;
 pub(crate) mod connectors;
 mod parse;

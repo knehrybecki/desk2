@@ -13,6 +13,8 @@ export interface PaletteAction {
 
 interface PaletteProps {
   projects: Project[];
+  /** Projects removed from the list: found only by typing their name; opening one brings it back. */
+  hiddenProjects?: Project[];
   sessions: SessionInfo[];
   states: SessionState[];
   colors: Record<string, number>;
@@ -57,10 +59,12 @@ export function Palette(props: PaletteProps) {
   const agent = agentList[agentIdx % agentList.length];
   const q = query.trim().toLowerCase();
 
+  const removed = props.hiddenProjects;
   const shownProjects = useMemo(
-    () => projects.filter((p) => !q || p.name.toLowerCase().includes(q)).slice(0, q ? 30 : 6),
-    [projects, q],
+    () => (q ? [...projects, ...(removed ?? [])].filter((p) => p.name.toLowerCase().includes(q)).slice(0, 30) : projects.slice(0, 6)),
+    [projects, removed, q],
   );
+  const isRemoved = (p: Project) => Boolean(removed?.includes(p));
   const shownActions = useMemo(() => actions.filter((a) => !q || a.label.toLowerCase().includes(q)), [actions, q]);
 
   const open = (p: Project) => {
@@ -81,7 +85,9 @@ export function Palette(props: PaletteProps) {
       props.onClose();
     } else if (e.key === "Enter") {
       const first = shownProjects[0];
-      if (e.metaKey && first) props.onToggleAuto(first);
+      if (e.metaKey && first) {
+        if (!isRemoved(first)) props.onToggleAuto(first);
+      }
       else if (first) open(first);
       else if (shownActions[0]) shownActions[0].run();
       else props.onNewProject(query);
@@ -135,8 +141,8 @@ export function Palette(props: PaletteProps) {
                     {p.path}
                   </span>
                 </button>
-                <span className="mono" style={{ fontSize: 10, color: STATE_COLOR[status] }}>{stText[status]}</span>
-                <button
+                <span className="mono" style={{ fontSize: 10, color: STATE_COLOR[status] }}>{isRemoved(p) ? t("pal.removed") : stText[status]}</span>
+                {!isRemoved(p) && <button
                   type="button"
                   className="icon-btn"
                   aria-pressed={auto}
@@ -146,7 +152,7 @@ export function Palette(props: PaletteProps) {
                   style={{ color: auto ? "var(--amber)" : "var(--fg-subtle)" }}
                 >
                   ★
-                </button>
+                </button>}
                 {status !== "none" && (
                   <button
                     type="button"

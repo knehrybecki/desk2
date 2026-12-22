@@ -206,6 +206,7 @@
     "allow-chat-steer",
     "allow-chat-unsteer",
     "allow-chat-adjust",
+    "allow-chat-title",
     "allow-chat-answer-permission",
     "allow-chat-answer-question",
     "allow-chat-close",
