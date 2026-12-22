@@ -3321,6 +3321,7 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
+            bot_calls::bot_call_live,
             onboarding_open_permission,
             #[cfg(feature = "voice")]
             voice::model::voice_model_status,

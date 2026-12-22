@@ -181,7 +181,7 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
         } else {
             let turn = waiter.begin()?;
             let ask = serde_json::json!({
-                "kind": "botCallSay", "id": active.caller.id, "text": text, "greeting": active.greeting.take(),
+                "kind": "botCallSay", "call": id, "id": active.caller.id, "text": text, "greeting": active.greeting.take(),
             });
             let (app, id, active) = (app.clone(), id.to_string(), active.clone());
             std::thread::spawn(move || work(&app, &id, &active, &ask));
@@ -189,6 +189,17 @@ pub fn say(app: &AppHandle, id: &str, text: &str) -> Result<String, String> {
         }
     };
     waiter.wait_turn(turn, remote::CALL_TURN_TIMEOUT)
+}
+
+/// The window asks right before it gives the words to the bot, which may have been busy for long: a call that is over
+/// (also because the phone was unpaired) or a locked Desk starts nothing.
+#[tauri::command]
+pub fn bot_call_live(app: AppHandle, id: String) -> bool {
+    !app.state::<crate::lock::Lock>().is_locked() && is_live(&id)
+}
+
+fn is_live(id: &str) -> bool {
+    line().active.contains_key(id)
 }
 
 /// One turn of the bot in the window. When the person has hung up meanwhile, the bot calls back with the answer.
@@ -249,6 +260,10 @@ mod tests {
         assert!(claim(app.handle(), &id));
         assert!(!claim(app.handle(), &id), "somebody has it already");
         let next = take_line(ring()).unwrap();
-        assert!(claim(app.handle(), &next));
+        let Ring { caller, .. } = take(app.handle(), &next).unwrap();
+        line().active.insert(next.clone(), Active { caller, greeting: None, waiter: Arc::default() });
+        assert!(is_live(&next));
+        end(&next);
+        assert!(!is_live(&next), "words that still wait are not given to the bot");
     }
 }
