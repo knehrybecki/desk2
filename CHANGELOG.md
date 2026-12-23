@@ -27,8 +27,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - An approval of Desk waits up to 30 minutes instead of 55 seconds. It goes away sooner when the agent stops waiting, and then nothing is done. Agents that are already running keep their old limit until they start again.
+- Cmd+S folds and unfolds the sidebar of the sessions screen. It no longer opens Conversations, which stay under Cmd+R.
 
 ### Fixed
+- Cmd+1-9, Cmd+D, Cmd+T and the other shortcuts of the sessions screen work while the focus is in a chat or a terminal.
+- A click in a chat makes its session the active one, and Cmd+1-9 follows the order shown on the screen.
 - When you change the effort while Claude works, the chat says that it counts from your next message, and for a new model that it counts from the next step. Since 2.0.5 Desk said nothing, or that both work at once; for the effort that was not true. The phone says the same.
 - Manager mode: a session opened by the lead shows the view chosen in Settings, with the task and the progress in it. Before, the task ran in the chat while the session showed an empty terminal, and the lead read no answers from it.
 - Manager mode: a session opened by the lead works on the account of the lead, or on the account of the project. Before, it could get the account of a session closed long ago, even one with its limit used up. The question for your approval names the account.

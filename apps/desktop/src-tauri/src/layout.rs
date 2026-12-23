@@ -455,7 +455,6 @@ fn load_startup_layout(support: &Path) -> std::io::Result<Layout> {
         let id = match id.as_str() {
             "new" => "newProject",
             "sub" => "second",
-            "sessions" => "recent",
             "settings" => "options",
             "fullscreen" => "full",
             "minimize" => "fold",
@@ -520,7 +519,7 @@ const MAC_DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("files", "⌘F"),
     ("run", "⌘U"),
     ("chat", "⌘R"),
-    ("recent", "⌘S"),
+    ("sidebar", "⌘S"),
     ("bots", "⌘⌥B"),
     ("account", "⌘⇧A"),
     ("preview", "⌘W"),

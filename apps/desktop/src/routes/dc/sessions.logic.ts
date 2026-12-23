@@ -189,6 +189,7 @@ export class Component extends DCLogic {
     // React StrictMode unmounts and remounts the same controller instance in dev.
     this.alive = true;
     this.props.bindShortcutRef?.((id) => this.runShortcutAction(id));
+    this.props.bindKeysRef?.((e) => this.handleKeyDown(e));
     if (isReducedMotion()) return;
     this.timers.push(setInterval(() => this.setState((s) => ({ tick: s.tick + 1 })), 1000));
   }
@@ -214,6 +215,7 @@ export class Component extends DCLogic {
     this.pvLoadingProj = '';
     this.lastNativeKey = '';
     this.props.bindShortcutRef?.(null);
+    this.props.bindKeysRef?.(null);
     this.props.actions?.closeNativePreview?.();
     this.timers.forEach((id) => {
       clearTimeout(id);
@@ -757,7 +759,20 @@ export class Component extends DCLogic {
       return true;
     }
     if (id === 'close') { this.closeFocused(); return true; }
+    if (id === 'sidebar') { this.toggleTree(); return true; }
+    // `session3` is ⌘3: the numbers follow the order shown here.
+    const nth = /^session([1-9])$/.exec(id);
+    const target = nth && s.sessions[Number(nth[1]) - 1];
+    if (target) { this.focusSession(target.id); return true; }
     return false;
+  }
+
+  /** In a narrow window the tree is a drawer, so what is on the screen decides, not `showTree` alone. */
+  toggleTree() {
+    const shown = this.rootEl
+      ? [...this.rootEl.querySelectorAll('.se-side')].some((el) => getComputedStyle(el).display !== 'none')
+      : this.state.showTree;
+    this.setState({ showTree: !shown, drawer: !shown });
   }
 
   handleKeyDown(e) {
@@ -786,14 +801,14 @@ export class Component extends DCLogic {
     if (editMod && k === 'enter' && s.wtModal) { e.preventDefault(); e.stopPropagation?.(); void this.createWorktree(); return; }
     if (typing) {
       // Session shortcuts with ⌘ do not edit text, so they work from the chat composer too.
-      if (editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject'].some((id) => matchesKeyEvent(e, id, keys))) {
-        const id = ['second', 'terminal', 'run', 'newProject'].find((x) => matchesKeyEvent(e, x, keys))!;
-        e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(id);
-      }
+      const idx = focusShortcutIndex(e);
+      const id = idx !== null ? `session${idx + 1}`
+        : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys));
+      if (id && this.runShortcutAction(id)) { e.preventDefault(); e.stopPropagation?.(); }
       return;
     }
 
-    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account']
+    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account', 'sidebar']
       .find((id) => matchesKeyEvent(e, id, keys));
     if (handled) { e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(handled); }
     else if (mod && (k === '-' || k === '_')) { e.preventDefault(); this.setFont(Math.max(10, s.font - 1)); }
@@ -801,8 +816,7 @@ export class Component extends DCLogic {
     else if (mod && k === '0') { e.preventDefault(); this.setFont(12); }
     else {
       const idx = focusShortcutIndex(e);
-      const target = idx === null ? undefined : s.sessions[idx];
-      if (target) { e.preventDefault(); e.stopPropagation?.(); this.focusSession(target.id); }
+      if (idx !== null && this.runShortcutAction(`session${idx + 1}`)) { e.preventDefault(); e.stopPropagation?.(); }
     }
   }
 

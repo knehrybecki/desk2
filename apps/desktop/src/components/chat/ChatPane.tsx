@@ -441,7 +441,12 @@ export function ChatPane({
   useEffect(() => {
     if (!focusInput || !ready) return;
     // After the click that switched here: the browser focuses the clicked button last.
-    const frame = requestAnimationFrame(() => paneRef.current?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus());
+    const frame = requestAnimationFrame(() => {
+      const pane = paneRef.current;
+      // The person already clicked another field of this chat.
+      if (pane?.contains(document.activeElement)) return;
+      pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+    });
     return () => cancelAnimationFrame(frame);
   }, [threadId, focusInput, ready]);
   useEffect(() => (ready && paneRef.current ? watchVisibleChat(paneRef.current, threadId) : undefined), [threadId, ready]);

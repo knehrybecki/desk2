@@ -988,6 +988,7 @@ export const screensEn: Record<string, string> = {
   "Drzewo pracy": "Work tree",
   "Nowy projekt ⌘N": "New project ⌘N",
   "Ukryj drzewo pracy": "Hide the work tree",
+  "Zwiń panel boczny": "Fold the sidebar",
   "Więcej działań · {{proj.name}}": "More actions · {{proj.name}}",
   "Więcej działań": "More actions",
   "Nowa sesja w {{proj.name}}": "New session in {{proj.name}}",

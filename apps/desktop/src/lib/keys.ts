@@ -9,7 +9,7 @@ export const OPTION_KEYS = [
   ["files", "Pliki", "⌘F"],
   ["run", "Uruchom", "⌘U"],
   ["chat", "Rozmowa", "⌘R"],
-  ["recent", "Rozmowy", "⌘S"],
+  ["sidebar", "Zwiń panel boczny", "⌘S"],
   ["bots", "Boty", "⌘⌥B"],
   ["account", "Zmień konto Claude", "⌘⇧A"],
   ["preview", "Podgląd", "⌘W"],
