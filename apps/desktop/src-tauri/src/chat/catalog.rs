@@ -13,7 +13,7 @@ fn agent_id(agent:Agent)->&'static str{match agent{Agent::Claude=>"claude",Agent
 fn choices(agent:Agent,result:&Value)->Vec<Choice>{
  if agent.acp() && let Some((models, _)) = super::rpc::models(result) {
   return models.into_iter().take(500).map(|m| Choice {
-   agent: agent_id(agent), id: m.id, name: m.name.chars().take(200).collect(), efforts: vec![], program: None,
+   agent: agent_id(agent), id: m.id, name: m.name.chars().take(200).collect(), efforts: m.efforts, program: None,
   }).collect();
  }
  let rows=match agent {Agent::Claude=>result["models"].as_array(),Agent::Codex=>result["data"].as_array(),_=>result["models"]["availableModels"].as_array()};
@@ -104,6 +104,41 @@ mod tests{
   let pool=choices(Agent::Gemini,&json!({"models":{"availableModels":[{"modelId":"pool-a","name":"Gemini Fast"},{"modelId":"pool-b","name":"Claude High"},{"modelId":"pool-c","name":"GPT Code"}]}}));
   assert_eq!(pool.iter().map(|m|m.id.as_str()).collect::<Vec<_>>(),["pool-a","pool-b","pool-c"]);
   assert!(pool.iter().all(|m|m.agent=="gemini"&&m.efforts.is_empty()));
+  // Antigravity ACP 1.6+: configOptions[model] + thought_level + per-model variants in availableModels.
+  let agy=choices(Agent::Gemini,&json!({
+   "models":{"availableModels":[
+    {"modelId":"gemini-4-neon-high","name":"Gemini Neon (High)"},
+    {"modelId":"gemini-4-neon-xhigh","name":"Gemini Neon (XHigh)"},
+    {"modelId":"gemini-4-neon-medium","name":"Gemini Neon (Medium)"},
+    {"modelId":"gemini-4-neon-low","name":"Gemini Neon (Low)"},
+    {"modelId":"gemini-4-carbon-low","name":"Gemini Carbon (Low)"},
+    {"modelId":"gemini-4-carbon-medium","name":"Gemini Carbon (Medium)"},
+    {"modelId":"gemini-4-carbon-high","name":"Gemini Carbon (High)"},
+    {"modelId":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}
+   ]},
+   "configOptions":[
+    {"id":"model","type":"select","currentValue":"gemini-4-neon","options":[
+     {"value":"gemini-4-neon","name":"Gemini Neon"},
+     {"value":"gemini-4-carbon","name":"Gemini Carbon"},
+     {"value":"gemini-pro-orchestrator-neon","name":"Orchestrator (Neon)"}
+    ]},
+    {"id":"thought_level","category":"thought_level","type":"select","currentValue":"high","options":[
+     {"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}
+    ]}
+   ]
+  }));
+  assert_eq!(agy.len(),3);
+  assert_eq!(agy[0].efforts,["low","medium","high","xhigh"]);
+  assert_eq!(agy[1].efforts,["low","medium","high"]);
+  assert!(agy[2].efforts.is_empty());
+  // ACP server with configOptions only (no availableModels): falls back to thought_level options.
+  let cfg_only=choices(Agent::Gemini,&json!({
+   "configOptions":[
+    {"id":"model","type":"select","currentValue":"m1","options":[{"value":"m1","name":"Model 1"}]},
+    {"id":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}
+   ]
+  }));
+  assert_eq!(cfg_only[0].efforts,["low","high"]);
  }
  #[cfg(unix)]
  #[test]fn fake_cli_lists_without_a_prompt_or_tools_and_is_stopped(){

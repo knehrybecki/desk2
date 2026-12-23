@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@desk2/protocol";
 import { ChatStore } from "./chatStore";
-import { isAcp, launchView, supportsTileChat, threadModel, tileQuestion } from "./tileChat";
+import { isAcp, launchView, openTileChat, supportsTileChat, threadModel, tileQuestion } from "./tileChat";
 
 describe("tileChat", () => {
   it("asks in the bar of a tile only for the chat of the tile, not for its terminal", async () => {
@@ -31,5 +31,11 @@ describe("tileChat", () => {
   it("ACP nie podstawia modelu z katalogu", () => {
     expect(isAcp("gemini")).toBe(true);
     expect(threadModel({ tileAgent: "gemini", modelIdx: 0 }).id).toBe("");
+  });
+  it("openTileChat respektuje permDefault yolo", () => {
+    const done = vi.fn(async () => {});
+    const store = new ChatStore({ start: done, send: done, interrupt: done, answer: done, close: done });
+    openTileChat(store, { slug: "p-1", path: "/p", agent: "claude", view: "chat" } as any, { permDefault: "yolo", agentPerms: {} });
+    expect(store.get("tile:p-1")?.meta.perm).toBe("yolo");
   });
 });

@@ -337,7 +337,7 @@ export function TranscriptionPanel() {
           cwd: desk.home,
           projectPath: null,
           projectName: "",
-          perm: "ask",
+          perm: desk.layout?.permDefault === "yolo" ? "yolo" : "ask",
           title: task.title.slice(0, 60),
         });
         await chatStore.send(chatId, prompt);

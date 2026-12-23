@@ -13,6 +13,7 @@ import { mapAvatarState, type Account, type Artifact, type ChangeApplies, type C
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
+import { isQuestionTool } from "@/lib/attention";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
@@ -522,7 +523,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const pend = thread.chat.pending;
     const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text));
     const pid = pend?.id;
-    const ask = !this.props.tile && last && running && !!pend;
+    // A question has its own form: a yes here would close it without an answer.
+    const ask = !this.props.tile && last && running && !!pend && !isQuestionTool(pend.tool);
     // A step of the browser is told whole in words.
     const askDefaultOpen = !!pend?.summary && pend.tool !== BROWSER_TOOL && (pend.summary.length > 160 || pend.summary.includes("\n"));
     const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
@@ -836,11 +838,11 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),
       workflow: actions.workflow,
-      canConfigure: !meta.mirror && !acp,
+      canConfigure: !meta.mirror && (!acp || effectiveProgram === "agy"),
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
       routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
-      modelLabel: acp ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
+      modelLabel: acp && !meta.selectedModel?.effort ? this.tr("Model {n}", { n: modelName }) : this.tr("Model {n}, wysiłek {e}", { n: modelName, e: this.tr(effortName) }),
       mirrored: !!meta.mirror, mirrorNote: this.tr("Ta sama rozmowa co w terminalu"),
       perm: meta.perm === "yolo" ? "full" : meta.perm, permName: this.tr(perm.name), showPerm: s.menu === "perm", permMenu: menu("perm"),
       perms: CHAT_PERMS.filter((p) => !(model.agent === "codex" && p.id === "ask")).map((p) => ({ name: this.tr(p.name), note: this.tr(p.note), on: p.id === meta.perm, pick: () => set({ perm: p.id as ChatPermission }, this.tr("Uprawnienia: {n}", { n: this.tr(p.name) })) })),
@@ -928,8 +930,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
                   ...(nextModel ? { selectedModel: nextModel } : {}),
                 }, nextUltra ? "Tryb: Ultracode (Max)" : "Wyłączono tryb Ultracode", true);
               },
-              known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, efforts: [] })) : [],
-              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
+              known: acp ? chat.models.map((m) => ({ ...m, agent: model.agent, ...(effectiveProgram ? { program: effectiveProgram } : {}), efforts: m.efforts ?? [] })) : [],
+              onPick: (m) => set(m ? { selectedModel: m, autoModel: false, ...(!meta.tile && isAcp(m.agent) && m.program !== "agy" ? { perm: "ask" as ChatPermission } : {}) } : { autoModel: !meta.autoModel }),
               onEffortChange: (level, m) => {
                 if (m) {
                   void set({ selectedModel: { ...m, effort: level }, autoModel: false, fastMode: false, ultracode: false }, undefined, true);

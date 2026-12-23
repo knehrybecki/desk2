@@ -449,7 +449,7 @@ export type ChatEventBody =
   | { type: "turn_end"; sessionId: string | null; interrupted: boolean }
   /** The agent replaces the conversation so far with a summary of it. Tokens before and after, if it tells them. */
   | { type: "compaction"; state: "running" | "done" | "failed"; before?: number; after?: number }
-  | { type: "models"; models: { id: string; name: string }[]; current: string | null }
+  | { type: "models"; models: { id: string; name: string; efforts?: string[] }[]; current: string | null }
   | { type: "claude_quota"; status: ClaudeQuotaStatus; /** Unix seconds, from the CLI. */ resetsAt?: number }
   | { type: "error"; message: string }
   | { type: "persistent"; status: PersistentStatus };

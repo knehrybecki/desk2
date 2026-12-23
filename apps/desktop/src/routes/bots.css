@@ -461,6 +461,12 @@
   font-size: var(--text-caption);
 }
 
+.bots-main > .chat-none { position: relative; }
+.bots-main > .chat-none > .list-open {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+}
 .bots-empty {
   align-items: center;
   text-align: center;

@@ -1,5 +1,6 @@
 import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
+import { isQuestionTool } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { isDiskNote } from "./diskPauses";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -192,7 +193,9 @@ const withNotes = (notes: string[], text: string) =>
 /** `chat_start` arguments of a chat with these settings. */
 export function startArgs(id: string, meta: ThreadMeta, perm: ChatPermission, resume: string | null): Parameters<ChatBackend["start"]> {
   const m = threadModel(meta);
-  const effort = isAcp(m.agent) ? null : meta.selectedModel ? meta.selectedModel.effort : effortArg(m.agent, meta.effort);
+  const effort = isAcp(m.agent)
+    ? (meta.selectedModel?.effort ?? null)
+    : meta.selectedModel ? meta.selectedModel.effort : effortArg(m.agent, meta.effort);
   const provider = m.agent === "gemini" ? meta.selectedModel?.program : undefined;
   const args: Parameters<ChatBackend["start"]> = [id, m.agent, meta.cwd, m.id || null, effort, perm, resume];
   if (meta.disabledMcp?.length || meta.account || provider) {
@@ -690,7 +693,8 @@ export class ChatStore {
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
     const acp = isAcp(t.meta.tileAgent);
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    const agy = t.meta.selectedModel?.program === "agy" || p.selectedModel?.program === "agy";
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key === "perm" && agy) && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;
@@ -1069,6 +1073,31 @@ export class ChatStore {
         return;
       }
       let m = threadModel(cur.meta);
+      if (cur.meta.autoModel && cur.meta.autoDecision && !autoAttempt?.failoverRoute) {
+        const currentKey = this.exclusionKey(cur.meta);
+        if (currentKey && this.activeExcluded(id).includes(currentKey)) {
+          if (cur.meta.started) {
+            await this.closeProcess(id);
+            if (!this.isCurrent(id, g)) return;
+          }
+          const priorTurns = cur.chat.turns.filter((turn) => turn.id !== autoAttempt?.userTurnId);
+          if (priorTurns.length > 0 && !this.forkContext.has(id)) {
+            const context = priorTurns
+              .map((turn) =>
+                turn.role === "user"
+                  ? "User: " + turn.text
+                  : "Assistant: " + turn.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("\n"),
+              )
+              .join("\n\n");
+            if (context.trim()) this.forkContext.set(id, context);
+          }
+          this.memoryInjected.delete(id);
+          this.injectedBotContext.delete(id);
+          cur = { ...cur, meta: { ...cur.meta, started: false, autoDecision: undefined } };
+          this.threads.set(id, cur);
+          this.publish();
+        }
+      }
       if ((cur.meta.autoModel && !cur.meta.autoDecision) || (autoAttempt?.failoverRoute && !cur.meta.autoDecision)) {
         if (!this.backend.resolveAuto) throw new Error("Auto jest niedostępne. Wybierz model ręcznie.");
         const excluded = this.activeExcluded(id);
@@ -1091,7 +1120,7 @@ export class ChatStore {
         cur = this.threads.get(id)!;
         if (!changed || cur.meta.autoModel) {
           const selected = routedModel(d);
-          if (isAcp(selected.agent) && cur.meta.perm !== "ask") throw new Error("Wybrany przez Auto agent wymaga trybu Pytaj o zgodę. Zmień uprawnienia.");
+          if (isAcp(selected.agent) && selected.program !== "agy" && cur.meta.perm !== "ask") throw new Error("Wybrany przez Auto agent wymaga trybu Pytaj o zgodę. Zmień uprawnienia.");
           const account = d.accountId || undefined;
           const sameIdentity = selected.agent === m.agent && selected.program === cur.meta.selectedModel?.program && account === cur.meta.account;
           cur = {
@@ -1275,6 +1304,8 @@ export class ChatStore {
     const key = JSON.stringify([id, requestId]);
     const pending = this.threads.get(id)?.chat.pending;
     if (!pending || pending.id !== requestId || this.answering.has(key)) return false;
+    // A bare yes to a question closes it: the agent reads "The user did not answer the questions".
+    if (allow && !this.isMirror(id) && isQuestionTool(pending.tool)) return false;
     this.answering.add(key);
     try {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);

@@ -50,4 +50,20 @@ describe("ACP composer catalog", () => {
     expect(s.configure(id, { acpModel: "unlisted" })).toBe(false);
     expect(s.configure(id, { perm: "yolo" })).toBe(false);
   });
+
+  it("allows YOLO permission changes for Antigravity ACP threads", async () => {
+    const b: ChatBackend = {
+      start: vi.fn(async () => {}), send: vi.fn(async () => {}),
+      close: vi.fn(async () => {}), interrupt: vi.fn(async () => {}), answer: vi.fn(async () => {}),
+    };
+    const s = new ChatStore(b, () => 1000);
+    const id = s.create({
+      id: "tile:agy", tile: "agy", tileAgent: "gemini", cwd: "/project",
+      projectPath: "/project", projectName: "project", perm: "ask", modelIdx: -1,
+      selectedModel: { agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "high"], effort: "high" },
+    });
+    expect(s.configure(id, { perm: "yolo" })).toBe(true);
+    await s.send(id, "run");
+    expect(b.start).toHaveBeenLastCalledWith(id, "gemini", "/project", "gemini-4-neon", "high", "yolo", null, { disabledMcp: undefined, account: undefined, provider: "agy" });
+  });
 });

@@ -1,4 +1,5 @@
 import { FilePanelLayout } from "@/components/file-panel/FilePanel";
+import { useSideList } from "@/components/SideListToggle";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -36,6 +37,7 @@ export function ConversationsView() {
   const resume = useResumeSession();
   const { store, threads: all, kept } = useChats();
   const { accounts, layout, updateLayout, home, openProjectSession } = useDesk();
+  const list = useSideList();
   const [activeId, setActiveId] = useState("");
   const changesOpen = useChangesPane(activeId).open;
   const [host, setHost] = useState<HTMLElement | null>(null);
@@ -154,8 +156,8 @@ export function ConversationsView() {
 
   const pinned = !!sessionId && savedNames.has(sessionId);
   const actions = {
-    newChat,
-    newTempChat,
+    newChat: () => { list.picked(); newChat(); },
+    newTempChat: () => { list.picked(); newTempChat(); },
     keepTemp: () => {
       if (!active?.meta.temporary) return;
       void api.tempChatKeep(active.meta.id).then(() => {
@@ -176,7 +178,7 @@ export function ConversationsView() {
         if (temp) void api.tempChatClose(id).catch(() => {});
       });
     },
-    open,
+    open: (id: string) => { list.picked(); open(id); },
     remove: (id: string) => {
       const undo = kept.remove(id);
       toast(tr("Usunięto rozmowę"), tr("Cofnij"), undo);
@@ -185,7 +187,7 @@ export function ConversationsView() {
       const row = rows.find((r) => r.id === id);
       save(row?.sessionId, row?.title ?? "");
     },
-    openSaved: (id: string) => open(rows.find((r) => r.sessionId === id)?.id ?? TRANSCRIPT_ROW + id),
+    openSaved: (id: string) => actions.open(rows.find((r) => r.sessionId === id)?.id ?? TRANSCRIPT_ROW + id),
     renameSaved: (id: string, name: string) => {
       const path = savedNames.get(id)?.path;
       if (path) writeSaved(path, (names) => { names[id] = name; });
@@ -218,7 +220,7 @@ export function ConversationsView() {
       <DcView
         template={template}
         logic={Component}
-        props={{ threads, activeId, ...rz, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
+        props={{ threads, activeId, ...rz, list, keys: layout?.keys, actions, tr, toast: (t: string) => toast(t), handoff, changesOpen, toggleChanges: () => toggleChanges(activeId) }}
         tr={tr}
       />
       {host && active && createPortal(<ChatPane threadId={active.meta.id} go={(to) => go(to === "pliki" ? "pliki" : "workflow")} />, host)}

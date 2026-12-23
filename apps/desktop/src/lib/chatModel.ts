@@ -57,7 +57,7 @@ export interface ChatUsage { inputTokens: number; outputTokens: number; contextU
 export interface ChatState {
   turns: Turn[];
   /** Live ACP catalog from session/new or session/load, never a guessed model list. */
-  models: { id: string; name: string }[];
+  models: { id: string; name: string; efforts?: string[] }[];
   currentModel: string | null;
   busy: boolean;
   usage: ChatUsage | null;

@@ -19,11 +19,14 @@ it("forks only text context, not a running process, session, or permission grant
  expect(s.get(copy)!.chat.sessionId).toBeNull();expect(s.get(copy)!.chat.pending).toBeNull();
  await s.send(copy,"follow-up");expect(b.send).toHaveBeenLastCalledWith(copy,expect.stringContaining("Answer"),[]);
 });
-it("does not start any process when Auto is missing or resolves to unsafe ACP permissions",async()=>{
- const b=backend(),s=new ChatStore(b),id=s.create({cwd:"/project",projectPath:"/project",projectName:"project",autoModel:true});
+it("does not start any process when Auto is missing or resolves to unsafe ACP permissions, while allowing agy in yolo",async()=>{
+ const b=backend(),s=new ChatStore(b),id=s.create({cwd:"/project",projectPath:"/project",projectName:"project",perm:"yolo",autoModel:true});
  await s.send(id,"question");expect(b.start).not.toHaveBeenCalled();expect(s.get(id)!.chat.error).toContain("Auto");
- b.resolveAuto=vi.fn(async()=>({agent:"agy",accountId:"",model:"g-fast",effort:"",reason:"rule",skipped:[]}));
+ b.resolveAuto=vi.fn(async()=>({agent:"gemini",accountId:"",model:"g-fast",effort:"",reason:"rule",skipped:[]}));
  await s.send(id,"question");expect(b.start).not.toHaveBeenCalled();
+ b.resolveAuto=vi.fn(async()=>({agent:"agy",accountId:"agy-default",model:"gemini-4-neon",effort:"medium",reason:"rule",skipped:[]}));
+ await s.send(id,"question");
+ expect(b.start).toHaveBeenCalledWith(id,"gemini","/project","gemini-4-neon","medium","yolo",null,{disabledMcp:undefined,account:"agy-default",provider:"agy"});
 });
 
 it("routes Auto once, pins the selected account and keeps the conversation across an MCP change", async () => {
@@ -210,5 +213,27 @@ it("carries context on mid-conversation limit fallback and skips exhausted accou
  await s.send(id2, "nowy wątek");
  expect(b.resolveAuto).toHaveBeenLastCalledWith("nowy wątek", {
   permission: "ask", unscoped: false, hasImages: false, excluded: ["account:claude-default"],
+ });
+});
+
+it("switches Auto from exhausted Claude to Antigravity in yolo mode and passes Antigravity effort", async () => {
+ const b = backend();
+ b.resolveAuto = vi.fn(async (_prompt, opts) =>
+  opts.excluded?.includes("account:claude-default")
+   ? { agent: "agy", accountId: "agy-default", model: "gemini-4-neon", effort: "xhigh", reason: "kod: reguła agy", skipped: ["konto claude-default: limit podczas tej próby"] }
+   : { agent: "claude", accountId: "claude-default", model: "opus", effort: "high", reason: "kod: reguła claude/opus", skipped: [] },
+ );
+ const s = new ChatStore(b, () => 60_000);
+ const id = s.create({ cwd: "/project", projectPath: "/project", projectName: "project", perm: "yolo", autoModel: true });
+
+ await s.send(id, "napraw routing");
+ s.handleEvent({ chatId: id, type: "turn_start" });
+ s.handleEvent({ chatId: id, type: "error", message: "You've hit your 5-hour limit · resets 6pm (Europe/Warsaw)" });
+ s.handleEvent({ chatId: id, type: "turn_end", sessionId: "c1", interrupted: false });
+ s.flush();
+
+ await vi.waitFor(() => expect(b.start).toHaveBeenCalledTimes(2));
+ expect(b.start).toHaveBeenLastCalledWith(id, "gemini", "/project", "gemini-4-neon", "xhigh", "yolo", null, {
+  disabledMcp: undefined, account: "agy-default", provider: "agy",
  });
 });

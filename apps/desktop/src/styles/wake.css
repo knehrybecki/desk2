@@ -53,10 +53,10 @@
 .desk-wake-controls input:not([type="checkbox"]) {
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-lg);
-  padding: 7px 10px;
+  padding: 6px 10px;
   background: var(--canvas);
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: 12px;
 }
 @media (max-width: 600px) {
   .desk-wake-controls input:not([type="checkbox"]) {

@@ -83,7 +83,7 @@ export function tileChatOptions(
   };
 }
 
-export function openTileChat(store: ChatStore, session: SessionInfo) {
+export function openTileChat(store: ChatStore, session: SessionInfo, layout?: Pick<Layout, "permDefault" | "agentPerms"> | null) {
   const { agent, slug, path, sessionId } = session;
   if (!supportsTileChat(agent) || session.view === "term") return;
   const id = `tile:${slug}`;
@@ -91,8 +91,9 @@ export function openTileChat(store: ChatStore, session: SessionInfo) {
     store.resumeTile(id, sessionId);
     return;
   }
+  const perm = layout?.agentPerms?.[agent.trim().toLowerCase()] ?? layout?.permDefault;
   store.create({
     id, tile: slug, tileAgent: agent, account:session.account||undefined, cwd: path, projectPath: path, projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
-    modelIdx: CHAT_MODELS.findIndex((model) => model.agent === agent), perm: "ask", sessionId: sessionId ?? undefined,
+    modelIdx: CHAT_MODELS.findIndex((model) => model.agent === agent), perm: perm === "yolo" ? "yolo" : "ask", sessionId: sessionId ?? undefined,
   });
 }
