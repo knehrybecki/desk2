@@ -75,13 +75,14 @@ export function EffortSlider({ w, efforts, value, onPick }: { w: Words; efforts:
           {at >= 0 && width ? (
             <View style={[s.fill, { width: spot(at) + KNOB / 2, backgroundColor: FILL[tier] }]}>
               {tier === 'max' ? (
-                <Svg width="100%" height="100%">
+                // In points: with "100%" Android keeps the picture at the width that it had first.
+                <Svg width={spot(at) + KNOB / 2} height={HEIGHT}>
                   <Defs>
                     <LinearGradient id="effort" x1="0" y1="0" x2="1" y2="0">
                       <Stop offset="0" stopColor="#FF7A18" /><Stop offset="0.35" stopColor="#FF3D71" /><Stop offset="0.7" stopColor="#A855F7" /><Stop offset="1" stopColor="#38BDF8" />
                     </LinearGradient>
                   </Defs>
-                  <Rect width="100%" height="100%" fill="url(#effort)" />
+                  <Rect width={spot(at) + KNOB / 2} height={HEIGHT} fill="url(#effort)" />
                 </Svg>
               ) : null}
             </View>

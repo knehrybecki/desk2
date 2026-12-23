@@ -25,7 +25,7 @@ function slider(value = 'medium', efforts = ['low', 'medium', 'high']) {
   };
   const track = () => find(view(), (p) => p.accessibilityRole === 'adjustable');
   track().onLayout({ nativeEvent: { layout: { width: 240 } } });
-  return { onPick, track, name: () => track().accessibilityValue.text };
+  return { onPick, track, colours: () => find(view(), (p) => p.fill === 'url(#effort)'), name: () => track().accessibilityValue.text };
 }
 const at = (locationX: number) => ({ nativeEvent: { locationX } });
 
@@ -59,6 +59,14 @@ describe('the effort slider', () => {
     expect(s.onPick).not.toHaveBeenCalled();
     act('decrement');
     expect(s.onPick).toHaveBeenCalledWith('medium');
+  });
+
+  it('paints the highest levels up to the knob, also after a move from one to the other', () => {
+    const s = slider('xhigh', ['low', 'medium', 'high', 'xhigh', 'max']);
+    const before = s.colours().width;
+    s.track().onPanResponderGrant(at(235));
+    expect(before).toBeGreaterThan(0);
+    expect(s.colours().width).toBeGreaterThan(before);
   });
 
   it('does not pretend to know an effort that nobody told', () => {
