@@ -1,6 +1,6 @@
 //! The owner's decision about a mockup on its way to the session that saved it. It waits in `meta.json`
 //! until a session has taken it, so neither a closed session nor a restart of Desk loses it. Only
-//! `Store::decide` makes one, and only the owner's click in Desk's window leads there.
+//! `Store::decide` makes one, and only the owner's click in Desk's window or on a paired phone leads there.
 use super::host::Artifacts;
 use super::{Artifact, Author, News, Told, Verdict, Version, Via, Waits, host};
 use crate::{App, chat, lock, phone_host, tiles};
@@ -52,7 +52,7 @@ pub fn refuse_forged(args: &Value) -> Result<(), String> {
 }
 
 /// Who wrote the content of a version. The owner who went back to an older one did not.
-fn writer<'a>(a: &'a Artifact, mut v: &'a Version) -> &'a Version {
+pub(super) fn writer<'a>(a: &'a Artifact, mut v: &'a Version) -> &'a Version {
     while v.author.via == Via::Owner
         && let Some(older) = v.restored_from.filter(|from| *from < v.n).and_then(|from| a.version(from))
     {
@@ -84,6 +84,18 @@ fn target(author: &Author, at_ms: i64, open: &[String], born: impl Fn(&str) -> O
             (!nobody).then_some(Target { slug, lead: false })
         }
     }
+}
+
+/// The names of the tiles that are open.
+pub(super) fn open(app: &AppHandle) -> Vec<String> {
+    app.state::<App>().tiles(&app.state::<chat::Chats>()).into_iter().map(|t| t.info.slug).collect()
+}
+
+/// The conversation that saved the newest version, when it is still there.
+pub(super) fn maker(app: &AppHandle, a: &Artifact, open: &[String]) -> Option<String> {
+    let version = writer(a, a.latest());
+    let state = &app.state::<App>().hooks.state_dir;
+    target(&version.author, version.at_ms, open, |slug| tiles::born(state, slug)).filter(|to| !to.lead).map(|to| to.slug)
 }
 
 /// The words of the owner stand last, and all that comes from an agent is one quoted line.
@@ -136,8 +148,7 @@ fn deliver(app: &AppHandle, artifacts: &Artifacts, later: &mut HashMap<String, I
         let Some(version) = artifact.version(news.n) else { continue };
         let version = writer(&artifact, version);
         let state = &app.state::<App>().hooks.state_dir;
-        let open: Vec<String> = app.state::<App>().tiles(&app.state::<chat::Chats>()).into_iter().map(|t| t.info.slug).collect();
-        let changed = match target(&version.author, version.at_ms, &open, |slug| tiles::born(state, slug)) {
+        let changed = match target(&version.author, version.at_ms, &open(app),|slug| tiles::born(state, slug)) {
             None => artifacts.store.news_waits(&artifact.id, &news, Waits::Closed, false),
             Some(to) => match phone_host::tell_decision(app, &to.slug, &message(&artifact, &news, &version.author, to.lead), &news.key) {
                 Ok(()) => artifacts.store.news_told(&artifact.id, &news, Told { at_ms: chrono::Utc::now().timestamp_millis(), to: to.slug, lead: to.lead }),

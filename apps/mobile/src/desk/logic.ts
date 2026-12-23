@@ -1,4 +1,4 @@
-import type { BotTrigger, PhoneInput, PhoneModels, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
+import type { BotTrigger, PhoneInput, PhoneModels, PhonePlace, PhoneRights, PhoneSession, PhoneTalk, PhoneTurn, RemotePermissionRequest } from '@desk2/protocol';
 import { describePermission } from '../permissionView';
 import type { Words } from './words';
 
@@ -78,6 +78,64 @@ export function sessionRows(
   });
 }
 
+/** The second line of a row: the model (and the crown) or the agent, then how long ago it did something. */
+export function metaOf({ session }: SessionRow, now: number, w: Words, locale: string): [string, string] {
+  const what = [session.uses?.replace(/, /g, ' · ') || agentName(session.agent, w), session.manager ? w.manager : ''].filter(Boolean).join(' · ');
+  return [what, session.lastActiveTs ? ago(session.lastActiveTs * 1000, now, w, locale) : ''];
+}
+
+/** Good morning, by the hour, as on the computer (`lib/greeting.ts`). */
+export function greeting(now: Date, owner: string, w: Words): string {
+  const hour = now.getHours();
+  const text = hour >= 5 && hour < 11 ? w.greetings[0] : hour >= 11 && hour < 18 ? w.greetings[1] : w.greetings[2];
+  return owner ? `${text}, ${owner}` : text;
+}
+
+/** One thing on the first screen that waits for the user. */
+export interface Wait {
+  id: string; kind: 'approval' | 'question'; title: string; text: string; code: string;
+  /** `code` is all that a yes would allow, short enough to be shown whole. */
+  whole: boolean;
+  /** A session or a conversation to open; missing: the request opens by itself. */
+  slug?: string;
+  /** The request on the computer. `window`: its chat asks, not a hook. */
+  request?: string; window?: boolean;
+}
+
+const SHORT = { chars: 420, lines: 9 };
+const fits = (code: string) => !!code && code.length <= SHORT.chars && code.split('\n').length <= SHORT.lines;
+
+export function waits(rows: SessionRow[], requests: RemotePermissionRequest[], blocked: (r: RemotePermissionRequest) => boolean, w: Words): Wait[] {
+  const sessions = rows.map((r) => r.session);
+  const mine = rows.filter((r) => r.group === 'waiting').map((row): Wait => {
+    const { slug, ask, said } = row.session;
+    const request = requests.find((r) => r.slug === slug);
+    const base = { id: slug, slug, title: row.title, text: '', code: '' };
+    if (ask?.questions.length) return { ...base, kind: 'question', text: ask.questions[0].question, whole: false, request: ask.id, window: true };
+    if (ask) return { ...base, kind: 'approval', text: ask.title, code: ask.text, whole: !ask.cut && fits(ask.text), request: ask.id, window: true };
+    if (request) {
+      const { full } = describePermission(request);
+      return { ...base, kind: 'approval', code: full, whole: !blocked(request) && fits(full), request: request.id };
+    }
+    return { ...base, kind: 'question', text: said, whole: false };
+  });
+  const loose = requests.filter((r) => !inSession(sessions, requests, r)).map((r): Wait => {
+    const { full } = describePermission(r);
+    return { id: r.id, kind: 'approval', title: w.wants(agentName(r.agent || 'desk', w)), text: '', code: full, whole: !blocked(r) && fits(full), request: r.id };
+  });
+  return [...mine, ...loose];
+}
+
+/** One row for each project with sessions: the session that needs the user, else one that works, else the newest. */
+export function liveProjects(all: Place[]): { place: Place; branch: string; row: TreeRow }[] {
+  const weight = { waiting: 2, working: 1, ready: 0 };
+  return all.flatMap((place) => {
+    const rows = place.branches.flatMap((b) => b.rows.map((row) => ({ place, branch: row.session.branch ?? b.name, row })));
+    rows.sort((a, b) => weight[b.row.group] - weight[a.row.group] || (b.row.session.lastActiveTs ?? 0) - (a.row.session.lastActiveTs ?? 0));
+    return rows.slice(0, 1);
+  });
+}
+
 export interface AskRow { id: string; agent: string; title: string; line: string }
 
 /** The question that the screen of its session shows: only the first one of a listed session. */
@@ -94,7 +152,7 @@ export function askRows(sessions: PhoneSession[], asks: RemotePermissionRequest[
 
 export interface Place {
   path: string; name: string; color: string; waiting: number;
-  branches: { name: string; rows: TreeRow[] }[];
+  branches: { name: string; main?: boolean; rows: TreeRow[] }[];
 }
 
 // An older Desk does not say which project it is: then each folder is one.
@@ -102,9 +160,9 @@ const placeOf = ({ project, path }: PhoneSession) => project?.path ?? path;
 
 /**
  * Project, then branch, then its sessions, like the list on the computer: a session that another one opened stands
- * under it, whichever copy of the project it works in.
+ * under it, whichever copy of the project it works in. `known`: the list of the computer, with what has no session.
  */
-export function places(rows: SessionRow[]): Place[] {
+export function places(rows: SessionRow[], known: PhonePlace[] = []): Place[] {
   const bySlug = new Map(rows.map((r) => [r.session.slug, r]));
   const above = (r: SessionRow) => {
     const parent = r.session.parent ? bySlug.get(r.session.parent) : undefined;
@@ -122,7 +180,7 @@ export function places(rows: SessionRow[]): Place[] {
   const tree = (row: SessionRow, depth: number): TreeRow[] => [
     { ...row, depth }, ...rows.filter((r) => above(r) === row && nested(r)).flatMap((r) => tree(r, depth + 1)),
   ];
-  const out = new Map<string, Place>();
+  const out = new Map(known.map((p): [string, Place] => [p.path, { path: p.path, name: p.name, color: p.color, waiting: 0, branches: p.branches.map((b) => ({ ...b, rows: [] })) }]));
   for (const row of rows) {
     const { project, path, branch } = row.session;
     const at = placeOf(row.session);
@@ -130,8 +188,8 @@ export function places(rows: SessionRow[]): Place[] {
     out.set(at, place);
     if (row.group === 'waiting') place.waiting += 1;
     if (nested(row)) continue;
-    const known = place.branches.find((b) => b.name === (branch ?? ''));
-    if (known) known.rows.push(...tree(row, 0));
+    const at1 = place.branches.find((b) => b.name === (branch ?? ''));
+    if (at1) at1.rows.push(...tree(row, 0));
     else place.branches.push({ name: branch ?? '', rows: tree(row, 0) });
   }
   return [...out.values()];
@@ -234,28 +292,6 @@ export function terminalModels(agent: string, model: string, effort: string, unk
 
 /** The effort that goes with a model: the one of now, if that model has it. */
 export const effortFor = (efforts: string[], now: string) => (efforts.includes(now) ? now : efforts.includes('high') ? 'high' : efforts.at(-1) ?? '');
-
-/** Between the edge of the effort slider and the middle of its first dot. */
-export const SLIDER_EDGE = 20;
-
-/** Which of `count` levels is nearest to a finger at `x`. */
-export function effortAt(x: number, width: number, count: number): number {
-  const room = width - 2 * SLIDER_EDGE;
-  if (room <= 0 || count < 2) return 0;
-  return Math.round(Math.max(0, Math.min(1, (x - SLIDER_EDGE) / room)) * (count - 1));
-}
-
-export type EffortTier = 'low' | 'mid' | 'high' | 'max';
-
-/** How strong an effort looks, as on the computer: the highest level of a model that ends at "high" counts as the top. */
-export function effortTier(level: string, efforts: string[]): EffortTier {
-  if (level === 'max' || level === 'xhigh') return 'max';
-  if (level && efforts.length > 1) {
-    if (level === 'high' && efforts.at(-1) === level) return 'max';
-    if (efforts[0] === level) return 'low';
-  }
-  return level === 'high' ? 'high' : level === 'low' || level === 'minimal' || level === 'none' ? 'low' : 'mid';
-}
 
 const COMBO: Record<string, string> = { Escape: 'escape', Tab: 'tab', Command: 'cmd', Option: 'alt', Control: 'ctrl', Shift: 'shift' };
 

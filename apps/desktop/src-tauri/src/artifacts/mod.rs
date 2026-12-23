@@ -7,6 +7,7 @@ mod hints;
 pub mod host;
 pub mod news;
 pub mod page;
+pub mod phone;
 pub mod store;
 pub mod tools;
 

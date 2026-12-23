@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import type { BotTrigger, PhoneAction, PhoneBotChoices, PhoneBotForm } from '@desk2/protocol';
-import { FONTS } from '../theme';
 import { BotFace } from './BotFace';
 import { big, readCron, whenText, writeCron } from './logic';
-import { ListSheet, type Item } from './Sheets';
-import { Button, C, Card, Icon, IconButton, ICON, Page, Row, Sheet, T, Top } from './ui';
+import { Search, Value, type Item } from './Sheets';
+import { Button, C, Card, Choice, Empty, FIELD, Option, Row, Sheet, STRONG, T, themed } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
-type Field = 'agent' | 'model' | 'permission' | 'projectPath' | 'when' | 'time' | 'replies' | 'effort' | 'accountId' | 'fallback' | 'templates';
+type Field = 'agent' | 'model' | 'permission' | 'projectPath' | 'when' | 'time' | 'replies' | 'effort' | 'accountId' | 'fallback';
 
 export const NEW_BOT: PhoneBotForm = {
   name: '', prompt: '', avatar: 'bot-blob-yellow', agent: 'claude', model: '', effort: '', accountId: '', permission: 'yolo',
@@ -73,7 +72,7 @@ export function botFields(form: PhoneBotForm, choices: PhoneBotChoices | null, w
   };
 }
 
-function TimeSheet({ w, when, onDone, onClose }: { w: Words; when: BotTrigger; onDone: (when: BotTrigger) => void; onClose: () => void }) {
+function OwnTime({ w, when, onDone }: { w: Words; when: BotTrigger; onDone: (when: BotTrigger) => void }) {
   const before = when.kind === 'schedule' ? readCron(when.cron) : null;
   const [time, setTime] = useState(before?.time ?? '');
   const [days, setDays] = useState(before?.days ?? [1, 2, 3, 4, 5]);
@@ -84,37 +83,38 @@ function TimeSheet({ w, when, onDone, onClose }: { w: Words; when: BotTrigger; o
     else setWrong(true);
   };
   return (
-    <Sheet title={w.ownTime} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 16, gap: 12 }}>
-        <TextInput autoFocus value={time} onChangeText={(v) => { setTime(v); setWrong(false); }} keyboardType="numbers-and-punctuation" accessibilityLabel={w.time} placeholder={w.time} placeholderTextColor={C.muted} style={s.field} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {w.days.map((name, i) => {
-            const on = days.includes(i + 1);
-            return (
-              <Pressable
-                key={name} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={name} style={[s.day, on && { backgroundColor: C.text }]}
-                onPress={() => { setDays(on ? days.filter((d) => d !== i + 1) : [...days, i + 1]); setWrong(false); }}
-              >
-                <T look="sm" color={on ? C.bg : C.text}>{name}</T>
-              </Pressable>
-            );
-          })}
-        </View>
-        {wrong ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{w.wrongTime}</T> : null}
-        <Button kind="main" label={w.done} onPress={done} />
+    <View style={{ gap: 12 }}>
+      <TextInput autoFocus value={time} onChangeText={(v) => { setTime(v); setWrong(false); }} keyboardType="numbers-and-punctuation" accessibilityLabel={w.time} placeholder={w.time} placeholderTextColor={C.subtle} style={FIELD.one} />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {w.days.map((name, i) => {
+          const on = days.includes(i + 1);
+          return (
+            <Pressable
+              key={name} accessibilityRole="checkbox" accessibilityState={{ checked: on }} accessibilityLabel={name} style={[s.day, on && { backgroundColor: C.cta }]}
+              onPress={() => { setDays(on ? days.filter((d) => d !== i + 1) : [...days, i + 1]); setWrong(false); }}
+            >
+              <T look="sm" color={on ? C.ink : C.text}>{name}</T>
+            </Pressable>
+          );
+        })}
       </View>
-    </Sheet>
+      {wrong ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{w.wrongTime}</T> : null}
+      <Button kind="main" label={w.done} onPress={done} />
+    </View>
   );
 }
 
-export function BotFormScreen({ w, id, start, act, explain, onSaved, onBack }: {
+/** One sheet for the form and for each choice in it: a second one over it cannot be opened on an iPhone while the first one goes away. */
+export function BotFormSheet({ w, id, start, act, explain, onSaved, onClose }: {
   w: Words;
   /** Missing: a new bot. */
-  id?: string; start: PhoneBotForm; act: Act; explain: (e: unknown) => string; onSaved: (id: string, form: PhoneBotForm) => void; onBack: () => void;
+  id?: string; start: PhoneBotForm; act: Act; explain: (e: unknown) => string; onSaved: (id: string, form: PhoneBotForm) => void; onClose: () => void;
 }) {
   const [form, setForm] = useState(start);
   const [choices, setChoices] = useState<PhoneBotChoices | null>(null);
   const [picking, setPicking] = useState<Field | null>(null);
+  const [query, setQuery] = useState('');
+  const [template, setTemplate] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -149,88 +149,81 @@ export function BotFormScreen({ w, id, start, act, explain, onSaved, onBack }: {
     }
   };
   const looks = choices?.avatars ?? [];
-  const cards: [keyof typeof fields, string][][] = [
-    [['agent', w.agent], ['model', w.modelRow], ['permission', w.permissionRow], ['projectPath', w.folderRow]],
-    [['when', w.whenRow], ['replies', w.repliesRow]],
-    [['effort', w.effortRow], ['accountId', w.accountRow], ['fallback', w.fallbackRow]],
+  const rows: [keyof typeof fields, string][] = [
+    ['agent', w.agent], ['model', w.modelRow], ['effort', w.effortRow], ['permission', w.permissionRow], ['projectPath', w.folderRow],
+    ['when', w.whenRow], ['replies', w.repliesRow], ['accountId', w.accountRow], ['fallback', w.fallbackRow],
   ];
-  const close = () => setPicking(null);
-  const sheet = () => {
+  const pick = (field: Field | null) => { setPicking(field); setQuery(''); };
+
+  const choosing = () => {
     if (!picking) return null;
-    if (picking === 'time') return <TimeSheet w={w} when={form.when} onClose={close} onDone={(when) => { setForm({ ...form, when }); close(); }} />;
-    if (picking === 'templates') {
-      return (
-        <ListSheet
-          w={w} title={w.templates} onClose={close}
-          items={(choices?.templates ?? []).map((t) => ({ name: t.form.name, note: t.note, run: () => { setForm(t.form); close(); } }))}
-        />
-      );
-    }
-    const items: Item[] = fields[picking].options.map(({ next, ...o }) => ({ ...o, run: () => { setForm(next); close(); } }));
-    if (picking === 'when') items.push({ name: w.ownTime, run: () => setPicking('time') });
-    return <ListSheet w={w} title={cards.flat().find(([f]) => f === picking)?.[1] ?? ''} items={items} search onClose={close} />;
+    if (picking === 'time') return <OwnTime w={w} when={form.when} onDone={(when) => { setForm({ ...form, when }); pick(null); }} />;
+    const items: Item[] = fields[picking].options.map(({ next, ...o }) => ({ ...o, run: () => { setForm(next); pick(null); } }));
+    if (picking === 'when') items.push({ name: w.ownTime, run: () => pick('time') });
+    const wanted = query.trim().toLocaleLowerCase();
+    const shown = items.filter((i) => `${i.name} ${i.note ?? ''}`.toLocaleLowerCase().includes(wanted));
+    return (
+      <>
+        {items.length > 10 ? <Search w={w} value={query} onChange={setQuery} /> : null}
+        {shown.map((item, i) => <Option key={`${item.name}${i}`} title={item.name} note={item.note} on={item.on} onPress={item.run} />)}
+        {shown.length ? null : <Empty text={w.nothingFound} />}
+      </>
+    );
   };
+  const all = () => (
+    <View style={{ gap: 14 }}>
+      {!id && choices?.templates?.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel={w.templates} style={{ marginHorizontal: -16 }} contentContainerStyle={{ gap: 4, paddingHorizontal: 16 }}>
+          <Choice label={w.fromScratch} on={!template} onPress={() => { setTemplate(''); setForm(withAgent(start, form.agent)); }} />
+          {choices.templates.map((x) => <Choice key={x.form.name} label={x.form.name} say={`${x.form.name}, ${x.note}`} on={template === x.form.name} onPress={() => { setTemplate(x.form.name); setForm(x.form); }} />)}
+        </ScrollView>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Pressable
+          accessibilityRole="button" accessibilityLabel={w.otherLook} disabled={!looks.length}
+          onPress={() => setForm({ ...form, avatar: looks[(looks.indexOf(form.avatar) + 1) % looks.length] })}
+        >
+          <BotFace bot={form} big />
+        </Pressable>
+        <TextInput value={form.name} onChangeText={(name) => setForm({ ...form, name })} maxLength={60} accessibilityLabel={w.botName} placeholder={w.botName} placeholderTextColor={C.subtle} style={[FIELD.one, { flex: 1 }]} />
+      </View>
+      <View style={{ gap: 7 }}>
+        <T style={{ fontSize: 14, ...STRONG }}>{w.persona}</T>
+        <TextInput
+          autoCorrect multiline value={form.prompt} onChangeText={(prompt) => setForm({ ...form, prompt })} accessibilityLabel={w.botJob} placeholder={w.botJobHint} placeholderTextColor={C.subtle}
+          style={[FIELD.one, { minHeight: 88, maxHeight: 180, lineHeight: 22, textAlignVertical: 'top' }]}
+        />
+      </View>
+      <Card>
+        {rows.map(([field, name]) => {
+          const { value, off } = { off: false, ...fields[field] };
+          return <Row key={field} title={name} label={`${name}: ${value}`} onPress={off || !choices ? undefined : () => pick(field)} right={<Value text={value} open={!off} off={off} />} />;
+        })}
+      </Card>
+      {form.replies === 'email' ? (
+        <TextInput
+          value={form.emailTo} onChangeText={(emailTo) => setForm({ ...form, emailTo })} keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
+          accessibilityLabel={w.email} placeholder={w.email} placeholderTextColor={C.subtle} style={FIELD.one}
+        />
+      ) : null}
+    </View>
+  );
 
   return (
-    <Page bottom>
-      <Top onBack={onBack} backLabel={w.back} middle={<View accessibilityRole="header" style={{ flex: 1, alignItems: 'center' }}><T bold one>{id ? w.editTitle : w.newBot}</T></View>}>
-        {id ? <View style={{ width: 44 }} /> : <IconButton d={ICON.templates} label={w.templates} onPress={() => setPicking('templates')} />}
-      </Top>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 14, paddingTop: 8, paddingBottom: 16 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16 }}>
-            <Pressable
-              accessibilityRole="button" accessibilityLabel={w.otherLook} disabled={!looks.length}
-              onPress={() => setForm({ ...form, avatar: looks[(looks.indexOf(form.avatar) + 1) % looks.length] })}
-            >
-              <BotFace bot={form} big />
-            </Pressable>
-            <TextInput value={form.name} onChangeText={(name) => setForm({ ...form, name })} maxLength={60} accessibilityLabel={w.botName} placeholder={w.botName} placeholderTextColor={C.muted} style={[s.field, { flex: 1 }]} />
-          </View>
-          <TextInput
-            autoCorrect multiline value={form.prompt} onChangeText={(prompt) => setForm({ ...form, prompt })} accessibilityLabel={w.botJob} placeholder={w.botJobHint} placeholderTextColor={C.muted}
-            style={[s.field, s.job]}
-          />
-          {cards.map((rows, i) => (
-            <View key={rows[0][0]} style={{ gap: 10 }}>
-              <Card>
-                {rows.map(([field, name]) => {
-                  const { value, off } = { off: false, ...fields[field] };
-                  return (
-                    <Row
-                      key={field} min={54} left={<T muted>{name}</T>} title="" label={`${name}: ${value}`} onPress={off || !choices ? undefined : () => setPicking(field)}
-                      right={(
-                        <View style={s.value}>
-                          <T one muted={off} style={{ flexShrink: 1, textAlign: 'right' }}>{value}</T>
-                          <Icon d={ICON.right} size={16} width={2} color={off ? 'transparent' : C.muted} />
-                        </View>
-                      )}
-                    />
-                  );
-                })}
-              </Card>
-              {i === 1 && form.replies === 'email' ? (
-                <TextInput
-                  value={form.emailTo} onChangeText={(emailTo) => setForm({ ...form, emailTo })} keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
-                  accessibilityLabel={w.email} placeholder={w.email} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16 }]}
-                />
-              ) : null}
-            </View>
-          ))}
-        </ScrollView>
-        <View style={{ gap: 10, paddingTop: 12, paddingHorizontal: 16, paddingBottom: 12 }}>
+    <Sheet
+      title={picking === 'time' ? w.ownTime : picking ? rows.find(([f]) => f === picking)?.[1] ?? '' : id ? w.editTitle : w.newBot} closeLabel={w.close} onClose={picking ? () => pick(null) : onClose}
+      footer={picking ? undefined : (
+        <>
           {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
           <Button kind="main" label={busy ? w.saving : id ? w.save : w.createBot} disabled={busy || !form.name.trim() || (form.replies === 'email' && !form.emailTo.trim())} onPress={() => { void save(); }} />
-        </View>
-      </KeyboardAvoidingView>
-      {sheet()}
-    </Page>
+        </>
+      )}
+    >
+      {picking ? choosing() : all()}
+    </Sheet>
   );
 }
 
-const s = StyleSheet.create({
-  field: { minHeight: 48, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 16, paddingVertical: 12 },
-  job: { marginHorizontal: 16, minHeight: 116, maxHeight: 220, borderRadius: 20, lineHeight: 23, textAlignVertical: 'top' },
-  value: { flexShrink: 1, maxWidth: '68%', flexDirection: 'row', alignItems: 'center', gap: 12 },
-  day: { minWidth: 44, height: 44, borderRadius: 22, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: C.round },
-});
+const s = themed(() => StyleSheet.create({
+  day: { minWidth: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+}));

@@ -3,7 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { AgentInfo, Account, Bot, HistorySession, Layout, PhoneAction, PhoneBotChoices, PhoneBots, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 import { api } from "@/lib/api";
 import { botThreadId, botThreadSettings, manageByMessage, readyBotThread, saveBotMemory, type BotWorld } from "@/lib/botThread";
-import type { Catalog, SelectedModel } from "@/lib/chatChoices";
+import { effortLabel, type Catalog, type SelectedModel } from "@/lib/chatChoices";
 import { effortArg } from "@/lib/chatCatalog";
 import type { ChatStore, PickedAttachment, Thread } from "@/lib/chatStore";
 import { preparePicked } from "@/lib/attachments";
@@ -20,7 +20,7 @@ import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
 import { chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
-import type { SesModel } from "@/routes/sessionsModel";
+import { branchRows, type SesModel } from "@/routes/sessionsModel";
 import { formOf, phoneAgents, phoneBot, phoneTemplates, specFromForm } from "./bots";
 import { chatState, dotChat, lastSaid, phoneAsk, teamChat, threadAgent, threadChat } from "./phoneChat";
 
@@ -33,6 +33,8 @@ export interface PhoneDesk {
   accounts: Account[];
   projects: Project[];
   home: string;
+  /** How the owner wants to be called. */
+  owner: string;
   /** Sessions that a workflow opened: they work in their terminals. */
   flows: ReadonlyMap<string, unknown>;
   /** The list on the Sesje screen. */
@@ -76,6 +78,7 @@ const CLEARLY_BETTER = 1.1;
 const thousands = (tokens: number) => `${Math.round(tokens / 1000)} tys. tokenów`;
 const CATALOG_MS = 6_000;
 const NEW_SESSION_MS = 15_000;
+const SHORT_ASK = 2_000;
 
 const later = <T>(ms: number, value: T) => new Promise<T>((done) => setTimeout(() => done(value), ms));
 
@@ -101,6 +104,8 @@ export class PhoneBridge {
       case "say": return this.say(ask.slug, ask.text, ask.files);
       case "interrupt": return this.interrupt(ask.slug);
       case "answer": return this.decide(ask);
+      case "setPermission": return this.setPermission(ask);
+      case "queue": return this.requeue(ask);
       case "models": return this.models(ask.slug);
       case "setModel": return this.setModel(ask);
       case "setManager": return this.setManager(ask);
@@ -272,7 +277,32 @@ export class PhoneBridge {
     return {};
   }
 
-  private async decide({ slug, request, allow, answers }: Extract<PhoneAction, { kind: "answer" }>) {
+  /** Another moment for a message that waits, like the menu under it (QueueBar.tsx); `remove` takes it out and tells its text. */
+  private async requeue({ slug, id: item, mode }: Extract<PhoneAction, { kind: "queue" }>) {
+    const { queue, desk } = this.p;
+    const id = await this.thread(slug);
+    const waiting = id ? queue.list(id).find((m) => m.id === item) : undefined;
+    // What the agent was given can be changed only after it gives it back.
+    const free = id && waiting && (waiting.mode === mode && !waiting.held && waiting.state !== "failed" ? true : await queue.release(id, item));
+    if (!id || !waiting || !free) throw new Error(desk().tr("Agent dostał już tę wiadomość."));
+    if (mode === "remove") {
+      const taken = queue.take(id, item);
+      if (!taken) throw new Error(desk().tr("Agent dostał już tę wiadomość."));
+      return { text: taken.text };
+    }
+    await queue.setMode(id, item, mode);
+    // Held after a stop: choosing a moment again lets it go.
+    if (waiting.held && waiting.mode === mode && mode !== "later") queue.sendNow(id, item);
+    return {};
+  }
+
+  private async setPermission({ slug, permission }: Extract<PhoneAction, { kind: "setPermission" }>) {
+    const { meta } = await this.open(slug, "Ta rozmowa działa w terminalu. Uprawnienia zmienisz w nim.");
+    if (!await this.p.store.configure(meta.id, { perm: permission })) throw new Error(this.p.desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    return {};
+  }
+
+  private async decide({ slug, request, allow, always, answers }: Extract<PhoneAction, { kind: "answer" }>) {
     const { store, desk } = this.p;
     const { tr } = desk();
     const id = await this.thread(slug);
@@ -280,8 +310,10 @@ export class PhoneBridge {
     if (!id || ask?.id !== request) throw new Error(tr("To pytanie jest już nieaktualne."));
     // Checked here too: the phone could not show all that a yes would allow.
     if (allow && ask.cut) throw new Error(tr("Ta prośba jest za długa na telefon. Odpowiedz na komputerze."));
+    // "Always" only where the phone could show what it would cover.
+    if (always && !(allow && ask.always)) throw new Error(tr("Na to nie da się zezwolić na stałe."));
     const done = allow && ask.questions.length && answers
-      ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow);
+      ? await store.answerQuestion(id, request, answers) : await store.answerPending(id, request, allow, !!always);
     if (!done) throw new Error(tr("To pytanie jest już nieaktualne."));
     return {};
   }
@@ -338,10 +370,10 @@ export class PhoneBridge {
     return resolveBotThreadModel({ agent, model, effort }, catalog, detectGeminiProgram(agents, catalog));
   }
 
-  private async open(slug: string): Promise<Thread> {
+  private async open(slug: string, elsewhere = "Ta rozmowa działa w terminalu. Model zmienisz w nim."): Promise<Thread> {
     const id = await this.thread(slug);
     const thread = id ? this.p.store.get(id) : undefined;
-    if (!thread) throw new Error(this.p.desk().tr("Ta rozmowa działa w terminalu. Model zmienisz w nim."));
+    if (!thread) throw new Error(this.p.desk().tr(elsewhere));
     return thread;
   }
 
@@ -349,22 +381,28 @@ export class PhoneBridge {
 
   private overview() {
     const { desk, store } = this.p;
+    const { owner, tr } = desk();
     const model = desk().model();
     if (!model) return null;
     const { projects, sessions } = model;
     const place = new Map(projects.flatMap((p) => p.worktrees.map((w) => `${p.id}\n${w.id}`)).map((key, i) => [key, i]));
     const at = (s: (typeof sessions)[number]) => place.get(`${s.projId}\n${s.wtId}`) ?? projects.length * 1000;
-    return sessions.filter((s) => !s.slept).sort((a, b) => at(a) - at(b)).map((s) => {
+    const rows = sessions.filter((s) => !s.slept).sort((a, b) => at(a) - at(b)).map((s) => {
       const project = projects.find((p) => p.id === s.projId);
       const branch = project?.worktrees.find((w) => w.id === s.wtId)?.branch;
       const id = this.tile(s.slug);
       const thread = id ? store.get(id) : undefined;
+      const effort = thread && threadEffort(thread.meta);
+      const ask = phoneAsk(thread?.chat.pending ?? null, tr);
       return {
         slug: s.slug,
         title: s.title,
         ...(project && { project: { path: project.path, name: project.name, color: project.color, group: project.groupName } }),
         ...(branch && { branch }),
-        ...(s.parent && { parent: s.parent, uses: s.model }),
+        ...(s.parent && { parent: s.parent }),
+        uses: s.parent || !effort ? s.model : `${s.model} · ${tr(effortLabel(effort))}`,
+        // The list is read every few seconds: a long request is shown whole only in its conversation.
+        ...(ask && { ask: ask.text.length > SHORT_ASK ? { ...ask, text: ask.text.slice(0, SHORT_ASK), cut: true } : ask }),
         ...(s.manager && { manager: true }),
         ...(s.helpers?.length && { helpers: s.helpers.map((h) => ({ ...h, task: h.task.slice(0, 200) })) }),
         ...(thread?.chat.turns.length && {
@@ -374,6 +412,13 @@ export class PhoneBridge {
         }),
       };
     });
+    return {
+      sessions: rows, owner, permission: desk().layout?.permDefault === "yolo" ? "yolo" : "ask",
+      // The tree of the desktop also has projects that no session works in. Conversations without a project are in Rozmowy.
+      places: projects.filter((p) => !p.talks).map((p) => ({
+        path: p.path, name: p.name, color: p.color, group: p.groupName, branches: branchRows(p.worktrees).map(({ wt }) => ({ name: wt.branch, main: wt.main })),
+      })),
+    };
   }
 
   private async shown(slug: string) {
@@ -615,12 +660,12 @@ export class PhoneBridge {
     return made;
   }
 
-  private async newTalk({ text, files, agent, model, effort }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
+  private async newTalk({ text, files, agent, model, effort, permission }: Extract<PhoneAskAction, { kind: "newTalk" }>) {
     const { store, desk } = this.p;
     const { layout, home } = desk();
     const settings = agent ? await this.picked(agent, model ?? "", effort ?? "") : {};
     const cwd = (await this.cleanDir()) || home || "/";
-    const id = store.create({ cwd, projectPath: null, projectName: "", perm: layout?.permDefault === "yolo" ? "yolo" : "ask", ...settings });
+    const id = store.create({ cwd, projectPath: null, projectName: "", perm: permission ?? (layout?.permDefault === "yolo" ? "yolo" : "ask"), ...settings });
     await this.deliver(id, text, files);
     return { id: `talk:${id}` };
   }
