@@ -441,15 +441,13 @@ export function SessionContextDialogs({
   target,
   t,
   onCancel,
-  onConfirmRemove,
   onSaveEdit,
   onSaveGroup,
 }: {
-  kind: "remove" | "edit" | "group" | null;
+  kind: "edit" | "group" | null;
   target: ContextTarget | null;
   t: TFn;
   onCancel: () => void;
-  onConfirmRemove: () => void;
   onSaveEdit: (name: string, color: number) => void;
   onSaveGroup: (name: string) => void;
 }) {
@@ -487,14 +485,8 @@ export function SessionContextDialogs({
       }}
     >
       <div className="subheading" id="se-ctx-dialog-title">
-        {kind === "remove" ? t("ctx.removeAsk", { name: target.name }) : kind === "edit" ? t("ctx.edit") : t("ctx.groupNew")}
+        {kind === "edit" ? t("ctx.edit") : t("ctx.groupNew")}
       </div>
-      {kind === "remove" && (
-        <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-          <button type="button" className="btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
-          <button type="button" className="btn-primary" onClick={onConfirmRemove}>{t("ctx.removeConfirm")}</button>
-        </div>
-      )}
       {kind === "edit" && (
         <>
           <label className="stack" style={{ gap: 6 }}>

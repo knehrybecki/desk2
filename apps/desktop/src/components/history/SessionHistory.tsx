@@ -1,12 +1,15 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { ChevronRight, Crown, Loader2, RefreshCw, Search, X } from "lucide-react";
 import type { HistorySession } from "@desk2/protocol";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { Seg } from "@/components/ui/seg";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/lib/api";
 import { chatSettings, initialTileView, type TileView } from "@/lib/chatUi";
+import { useClosedRecords } from "@/lib/closedProjects";
+import { restoreClosed } from "@/lib/closing";
+import { knownChats, nestRows, withManagers } from "@/lib/historyManagers";
 import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { agentName } from "@/lib/projectView";
 import { closeHistory, findSessions, folderNames, groupSessions, modelName, useHistory, type HistoryRequest, type HistoryScope } from "@/lib/sessionHistory";
@@ -39,7 +42,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
   const toast = useToast();
   const client = useQueryClient();
   const { layout, projects } = useDesk();
-  const { threads } = useChats();
+  const { threads, kept } = useChats();
   const resume = useResumeSession();
   const windowId = useId();
   const field = useRef<HTMLInputElement>(null);
@@ -56,14 +59,23 @@ function HistoryWindow({ path, search }: HistoryRequest) {
   const listed = useQuery({ queryKey: ["session-history"], queryFn: () => api.sessionHistory(false) });
   // Counting messages reads whole conversations: the list does not wait for it.
   const counted = useQuery({ queryKey: ["session-history", "counted"], queryFn: () => api.sessionHistory(true), enabled: listed.isSuccess });
-  const counts = useMemo(() => new Map(counted.data?.map((s) => [keyOf(s), s.messages])), [counted.data]);
+  const closed = useClosedRecords();
+  const [onlyManagers, setOnlyManagers] = useState(false);
 
-  const sessions = listed.data ?? NONE;
+  const sessions = useMemo(
+    () => withManagers(listed.data ?? NONE, counted.data, knownChats(threads, kept.all(), closed, layout?.titles), keyOf),
+    [listed.data, counted.data, threads, kept, closed, layout?.titles],
+  );
+  const titles = useMemo(() => new Map(sessions.map((s) => [s.id, s.title])), [sessions]);
   const nearby = useMemo(() => !!path && findSessions(sessions, "project", path, search, projects).length > 0, [sessions, path, search, projects]);
   const near = scope ?? (nearby ? "project" : "all");
-  const groups = useMemo(() => groupSessions(findSessions(sessions, near, path, query, projects)), [sessions, near, path, query, projects]);
+  const groups = useMemo(
+    () => groupSessions(findSessions(sessions, near, path, query, projects).filter((s) => !onlyManagers || s.manager))
+      .map((g) => ({ ...g, rows: nestRows(g.sessions) })),
+    [sessions, near, path, query, projects, onlyManagers],
+  );
   const names = useMemo(() => folderNames(groups.map((g) => g.path), projects), [groups, projects]);
-  const rows = groups.flatMap((g) => (folded.includes(g.path) ? [] : g.sessions));
+  const rows = groups.flatMap((g) => (folded.includes(g.path) ? [] : g.rows.map((r) => r.session)));
   const current = rows.find((s) => keyOf(s) === picked) ?? rows[0];
   const total = groups.reduce((n, g) => n + g.sessions.length, 0);
   const rowId = (s: HistorySession) => `${windowId}-${keyOf(s)}`;
@@ -120,8 +132,9 @@ function HistoryWindow({ path, search }: HistoryRequest) {
   };
 
   const info = (s: HistorySession): ReactNode[] => {
-    const messages = s.messages ?? counts.get(keyOf(s));
+    const { messages } = s;
     return [
+      !!s.children && <span>{t("hist.children", { n: s.children })}</span>,
       <span>{agentName(s.agent)}</span>,
       !!messages && <span>{messages === 1 ? t("hist.message") : t("hist.messages", { n: messages })}</span>,
       <span>{formatRelativeDate(new Date(s.modifiedMs).toISOString(), lang, Date.now())}</span>,
@@ -153,27 +166,54 @@ function HistoryWindow({ path, search }: HistoryRequest) {
             <Seg className="sh-tabs" label={t("hist.scope")} value={near} onChange={(id) => { setScope(id); setPicked(""); }}
               options={[{ id: "folder", label: t("hist.folder") }, { id: "project", label: t("hist.project") }, { id: "all", label: t("hist.all") }]} />
           )}
+          <button type="button" className="sh-managers" aria-pressed={onlyManagers} title={t("hist.onlyManagers")}
+            onClick={() => { setOnlyManagers(!onlyManagers); setPicked(""); }}>
+            <Crown size={13} aria-hidden="true" />{t("hist.manager")}
+          </button>
         </div>
+        {closed.length > 0 && !query && (
+          <section className="sh-closed" aria-label={t("closed.list")}>
+            <h3>{t("closed.list")}</h3>
+            {closed.slice(0, 3).map((r) => (
+              <div key={r.id} className="sh-closed-row">
+                {r.sessions.some((s) => s.manager) && <Crown size={13} className="sh-crown" role="img" aria-label={t("hist.manager")} />}
+                <span className="sh-cut">{r.name}</span>
+                <span className="sh-closed-about">
+                  {[r.kind === "project" && t("closed.sessions", { n: r.sessions.length }), formatRelativeDate(new Date(r.at).toISOString(), lang, Date.now()), r.hidden && t("closed.hidden")].filter(Boolean).join(" · ")}
+                </span>
+                <button type="button" className="btn-ghost btn-sm" aria-label={`${t(r.kind === "project" ? "closed.restoreProject" : "closed.restoreSession")}: ${r.name}`}
+                  onClick={() => { moved.current = true; closeHistory(); restoreClosed(r.id); }}>
+                  {t(r.kind === "project" ? "closed.restoreProject" : "closed.restoreSession")}
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {/* The field keeps the cursor: the arrows and Enter work after a click too. */}
         <div ref={list} id={`${windowId}-list`} className="sh-list" role="listbox" aria-label={t("hist.list")} onMouseDown={(e) => e.preventDefault()}>
           {groups.map((g, i) => {
-            const closed = folded.includes(g.path);
+            const shut = folded.includes(g.path);
             return (
               <div key={g.path} role="group" aria-labelledby={`${windowId}-g${i}`}>
-                <button type="button" id={`${windowId}-g${i}`} className="sh-group" aria-expanded={!closed} title={g.path}
-                  onClick={() => setFolded(closed ? folded.filter((p) => p !== g.path) : [...folded, g.path])}>
+                <button type="button" id={`${windowId}-g${i}`} className="sh-group" aria-expanded={!shut} title={g.path}
+                  onClick={() => setFolded(shut ? folded.filter((p) => p !== g.path) : [...folded, g.path])}>
                   <ChevronRight size={13} className="cx-chev" />
                   <span className="sh-cut">{g.path === looseDir ? t("nav.rozmowa") : names.get(g.path)}</span>
                   <span className="sh-count">{g.sessions.length}</span>
                 </button>
-                {!closed && g.sessions.map((s) => (
-                  <div key={keyOf(s)} id={rowId(s)} className="sh-row" role="option" aria-selected={s === current} aria-busy={busy === keyOf(s) || undefined}
+                {!shut && g.rows.map(({ session: s, under }) => (
+                  <div key={keyOf(s)} id={rowId(s)} className="sh-row" data-under={under || undefined} role="option" aria-selected={s === current} aria-busy={busy === keyOf(s) || undefined}
                     onClick={(e) => void open(s, hasDeskModifier(e))}>
                     <span className="sh-title">
+                      {s.manager && <Crown size={14} className="sh-crown" aria-hidden="true" />}
                       <span className="sh-cut">{s.title}</span>
+                      {s.manager && <span className="cx-tag">{t("hist.manager")}</span>}
                       {isOpen(s) && <span className="cx-tag sh-live"><span className="dot dot--emerald" />{t("hist.open")}</span>}
                     </span>
-                    {s.last && <span className="sh-last"><b>{s.last.mine ? t("hist.you") : `${agentName(s.agent)}:`}</b> {s.last.text}</span>}
+                    {s.lead && (
+                      <span className="sh-lead sh-cut">{titles.has(s.lead) ? t("hist.childOf", { name: titles.get(s.lead)! }) : t("hist.childOfUnknown")}</span>
+                    )}
+                    {s.last &&<span className="sh-last"><b>{s.last.mine ? t("hist.you") : `${agentName(s.agent)}:`}</b> {s.last.text}</span>}
                     {busy === keyOf(s) ? (
                       <span className="sh-info" role="status"><Loader2 size={14} className="sh-spin" />{t("hist.resuming")}</span>
                     ) : (
@@ -189,7 +229,8 @@ function HistoryWindow({ path, search }: HistoryRequest) {
           })}
           {!total && (
             <div className="sh-none" role="status">
-              {listed.isPending ? t("hist.loading") : listed.isError ? t("hist.failed", { e: String(listed.error) }) : t(sessions.length ? "hist.none" : "hist.empty")}
+              {listed.isPending ? t("hist.loading") : listed.isError ? t("hist.failed", { e: String(listed.error) })
+                : onlyManagers && sessions.length ? t(counted.isPending ? "hist.lookingManagers" : "hist.noManagers") : t(sessions.length ? "hist.none" : "hist.empty")}
             </div>
           )}
         </div>

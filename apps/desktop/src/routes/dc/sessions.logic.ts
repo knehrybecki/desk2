@@ -134,7 +134,6 @@ export class Component extends DCLogic {
       focusedSess: null,
       activeTabByProj: {},
       branchList: {},
-      closedStack: [],
       renamingId: null,
       renamingAt: '',
       rename: '',
@@ -143,9 +142,6 @@ export class Component extends DCLogic {
       moreMenuPos: null,
       branchMenuPos: null,
       splitQuery: '',
-      killTargetId: null,
-      // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
-      killTargetSess: null,
       // Files only: web pages open in the browser beside the session (actions.openBrowser).
       previewKind: 'md',
       previewUrl: '',
@@ -191,7 +187,6 @@ export class Component extends DCLogic {
     this.rootEl = null;
     this.syncedModel = null;
     this.syncedActiveSlug = null;
-    this.restoring = false;
     this.previewReturn = { mode: startMode, split: false };
   }
 
@@ -276,7 +271,7 @@ export class Component extends DCLogic {
     this.tileViews.retain(model.sessions.map((x) => x.id));
     const sessions = model.sessions.map((x) => ({
       ...BLANK_SESSION, ...(prevS.get(x.id) || {}), ...x,
-      view: this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
+      view: x.orphan ? 'chat' : this.tileViews.get(x.id, x.agent, this.props.layout, window.location.hash, x.workflow),
     }));
     // A slug is used again: what was folded under an ended session does not fold a new one.
     const present = new Set(sessions.map((x) => x.id));
@@ -333,9 +328,25 @@ export class Component extends DCLogic {
     }));
   }
 
+  /** What an empty project offers: its hidden sessions, its closed ones, or a new one. */
+  reopenText(proj) {
+    if (proj.hidden?.length) return this.tr('Pokaż projekt');
+    return this.closedOf(proj) ? this.tr('Przywróć projekt') : this.tr('Otwórz sesję');
+  }
+
+  closedOf(proj) {
+    return (this.props.closed || []).find((r) => r.kind === 'project' && r.path === proj.path);
+  }
+
   reopenProject(projId) {
     const proj = this.state.projects.find((p) => p.id === projId);
     if (!proj) return;
+    if (proj.hidden?.length && !this.state.sessions.some((x) => x.projId === projId)) {
+      this.props.actions.showSessions(proj.hidden).catch((e) => this.notify(String(e)));
+      return;
+    }
+    const closed = this.closedOf(proj);
+    if (closed && !this.state.sessions.some((x) => x.projId === projId)) { this.props.actions.restoreClosed(closed.id); return; }
     const existing = this.state.sessions.find((x) => x.projId === projId);
     if (existing) { this.focusSession(existing.id); return; }
     this.props.actions.reopen(proj.path)
@@ -368,22 +379,14 @@ export class Component extends DCLogic {
     const s = this.state;
     const proj = s.projects.find((p) => p.id === projId);
     if (!proj) return;
-    const slugs = s.sessions.filter((x) => x.projId === projId).map((x) => x.slug);
-    slugs.forEach((slug) => this.props.actions.closeTile(slug));
-    this.setState({ closedStack: [...s.closedStack, { projId, name: proj.name, slugs }], branchMenuId: null, moreMenuId: null });
-    this.notify(this.tr('Zakończono sesję {name}.', { name: proj.name }));
+    this.setState({ branchMenuId: null, moreMenuId: null });
+    this.props.actions.closeProject(proj.path, proj.name);
   }
 
   /** Close and terminate one session, whether from the shortcut or the tab's ×. */
   closeSession(sess) {
-    const s = this.state;
-    const proj = s.projects.find((p) => p.id === sess.projId);
-    if (!proj) return;
-    if (s.sessions.filter((x) => x.projId === sess.projId).length === 1) { this.closeTile(proj.id); return; }
-    this.props.actions.closeTile(sess.slug);
-    const name = proj.name + ' · ' + sess.title;
-    this.setState({ closedStack: [...s.closedStack, { projId: proj.id, name, slugs: [sess.slug] }], branchMenuId: null, moreMenuId: null });
-    this.notify(this.tr('Zakończono sesję {name}.', { name: sess.title }));
+    this.setState({ branchMenuId: null, moreMenuId: null });
+    this.props.actions.closeSession(sess.slug);
   }
 
   closeFocused() {
@@ -392,37 +395,8 @@ export class Component extends DCLogic {
     if (sess) this.closeSession(sess);
   }
 
-  async restoreTile() {
-    if (this.restoring) return;
-    const last = this.state.closedStack.at(-1);
-    this.restoring = true;
-    try {
-      if (!last) {
-        await this.props.actions.restoreLatestTile?.();
-        return;
-      }
-      await this.props.actions.restoreTiles(last.slugs);
-      this.setState((s) => ({ closedStack: s.closedStack.filter((item) => item !== last) }));
-      this.notify(this.tr('Przywrócono kafelek {name}.', { name: last.name }));
-    } catch (e) {
-      this.notify(String(e));
-    } finally {
-      this.restoring = false;
-    }
-  }
-
-  confirmKill() {
-    const s = this.state;
-    const proj = s.projects.find((p) => p.id === s.killTargetId);
-    if (!proj) { this.setState({ killTargetId: null, killTargetSess: null }); return; }
-    const one = s.killTargetSess ? s.sessions.find((x) => x.id === s.killTargetSess && x.projId === proj.id) : null;
-    this.setState({ killTargetId: null, killTargetSess: null, branchMenuId: null, moreMenuId: null });
-    if (s.killTargetSess && !one) return; // the selected tab vanished; never fall back to killing the whole project
-    const targets = one ? [one] : s.sessions.filter((x) => x.projId === proj.id);
-    const name = one ? proj.name + ' · ' + one.title : proj.name;
-    Promise.all(targets.map((x) => this.props.actions.kill(x.slug)))
-      .then(() => this.notify(this.tr('Zabito sesję {name}.', { name })))
-      .catch((e) => this.notify(String(e)));
+  restoreTile() {
+    this.props.actions.restoreClosed();
   }
 
   submitDraft() {}
@@ -764,7 +738,7 @@ export class Component extends DCLogic {
       if (target && !target.empty) {
         // ⌘⇧Q ends the selected tab's session, as in the old Desk; a lone tab is the whole tile.
         const sess = s.sessions.find((x) => x.id === s.focusedSess && x.projId === target.id);
-        if (sess) this.setState({ killTargetId: target.id, killTargetSess: sess.id });
+        if (sess) this.props.actions.closeSession(sess.slug, true);
       }
       return true;
     }
@@ -874,7 +848,6 @@ export class Component extends DCLogic {
       const consume = () => { e.preventDefault(); e.stopPropagation?.(); };
       if (s.barMenu) { this.setState({ barMenu: false }); consume(); return; }
       if (s.branchMenuId || s.moreMenuId) { this.setState({ branchMenuId: null, moreMenuId: null }); consume(); return; }
-      if (s.killTargetId) { this.setState({ killTargetId: null, killTargetSess: null }); consume(); return; }
       if (s.wtModal) { this.setState({ wtModal: false }); consume(); return; }
       if (s.renamingId) { this.setState({ renamingId: null, rename: '' }); consume(); return; }
       if (s.pvEdit) { this.setState({ pvEdit: false }); consume(); return; }
@@ -915,7 +888,7 @@ export class Component extends DCLogic {
 
   setSessionView(id, view) {
     const session = this.state.sessions.find((x) => x.id === id);
-    if (!session || (view === 'chat' && !this.canChat(session))) return;
+    if (!session || (view === 'chat' ? !this.canChat(session) : session.orphan)) return;
     this.tileViews.set(id, view);
     this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => x.id === id ? { ...x, view } : x) }));
   }
@@ -1117,6 +1090,8 @@ export class Component extends DCLogic {
         name: proj.name,
         path: proj.path,
         reopen: () => this.reopenProject(proj.id),
+        closedText: this.tr(proj.hidden?.length ? 'Sesje schowane ·' : 'Sesja zamknięta ·'),
+        reopenText: this.reopenText(proj),
         classes: 'frame frame--collapsed se-closed',
         focused: false,
         status: 'idle',
@@ -1428,6 +1403,7 @@ export class Component extends DCLogic {
             holds: s.folds.has('project:' + p.id) && pSess.some((x) => x.id === s.focusedSess),
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
+            reopenText: this.reopenText(p),
             newSession: () => {
               if (this.props.actions && typeof this.props.actions.launch === 'function') {
                 this.props.actions.launch(p.path, 'claude');
@@ -1638,8 +1614,7 @@ export class Component extends DCLogic {
 
     const branchProj = s.branchMenuId ? s.projects.find((p) => p.id === s.branchMenuId) : null;
     const moreProj = s.moreMenuId ? s.projects.find((p) => p.id === s.moreMenuId) : null;
-    const killProj = s.killTargetId ? s.projects.find((p) => p.id === s.killTargetId) : null;
-    const killSess = killProj && s.killTargetSess ? s.sessions.find((x) => x.id === s.killTargetSess) : null;
+    const lastClosed = (this.props.closed || [])[0];
 
     const previewKinds = [
       { id: 'md', label: 'Markdown' },
@@ -1728,7 +1703,8 @@ export class Component extends DCLogic {
       second: () => this.addSecondSession(),
       shell: () => this.addShellTile(),
       restore: () => this.restoreTile(),
-      noClosed: s.closedStack.length === 0,
+      noClosed: !lastClosed,
+      restoreText: !lastClosed ? this.tr('Przywróć zamkniętą') : this.tr(lastClosed.kind === 'project' ? 'Przywróć projekt {name}' : 'Przywróć sesję {name}', { name: lastClosed.name }),
       openNew,
       openRun,
       openHistory: this.props.openHistory,
@@ -1937,12 +1913,8 @@ export class Component extends DCLogic {
       },
       moreAskKill: () => {
         if (!moreProj) return;
-        this.setState({ moreMenuId: null, killTargetId: moreProj.id, killTargetSess: null });
+        this.closeTile(moreProj.id);
       },
-      killOpen: !!killProj,
-      killName: killProj ? killProj.name + (killSess ? ' · ' + killSess.title : '') : '',
-      cancelKill: () => this.setState({ killTargetId: null, killTargetSess: null }),
-      confirmKill: () => this.confirmKill(),
       wtModalOpen: s.wtModal,
       closeWtModal: () => this.setState({ wtModal: false }),
       wtProj: s.wtProj,

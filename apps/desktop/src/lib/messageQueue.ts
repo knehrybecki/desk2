@@ -127,6 +127,27 @@ export class MessageQueue {
   };
   list = (threadId: string): QueuedMessage[] => this.items.get(threadId) ?? EMPTY;
 
+  /** What waits for the owner in a chat, open or not, as it is kept across a restart. */
+  waiting = (threadId: string, sessionId: string | null): QueuedMessage[] => {
+    const all = this.stored();
+    return (sessionId ? all[sessionId] : undefined) ?? all[threadId] ?? [];
+  };
+
+  /** The chat of a closed tile: a new session with its slug must not get these messages. */
+  forget(threadId: string) {
+    this.change({ [threadId]: undefined });
+  }
+
+  /** Gives `waiting` back to a conversation that opens again. Call it before the chat is on the screen. */
+  putBack(threadId: string, sessionId: string | null, items: QueuedMessage[]) {
+    if (items.length && !this.waiting(threadId, sessionId).length) this.change({ [sessionId || threadId]: items });
+  }
+
+  private change(kept: Record<string, QueuedMessage[] | undefined>) {
+    // `undefined` does not get into the JSON.
+    try { this.storage?.setItem(STORAGE_KEY, JSON.stringify({ ...this.stored(), ...kept })); } catch { /* full storage */ }
+  }
+
   /** `mode`: a task from another session, which starts a turn of its own and has no part in the talk beside the work. Returns its id. */
   add(threadId: string, text: string, attachments: PickedAttachment[], mode?: "after"): string {
     // Written under a side answer: it goes on with that conversation.

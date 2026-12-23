@@ -11,7 +11,7 @@ import { useResumeSession } from "./resume";
 
 const fake = vi.hoisted(() => ({
   navigate: vi.fn(),
-  api: { chatDir: vi.fn(), sessionTranscript: vi.fn() },
+  api: { chatDir: vi.fn(), sessionTranscript: vi.fn(), conversationTile: vi.fn() },
   chats: {} as { store: ChatStore; kept: KeptChats },
   desk: {} as Record<string, unknown>,
 }));
@@ -38,6 +38,7 @@ beforeEach(() => {
   const kept = new KeptChats(store, localStorage);
   kept.connect();
   fake.chats = { store, kept };
+  fake.api.conversationTile.mockResolvedValue(null);
   fake.api.chatDir.mockResolvedValue("/tmp/desk-chat");
   fake.api.sessionTranscript.mockImplementation(async (_agent: string, _account: string, id: string) => fixtureTranscript(id));
   fake.desk = {
@@ -94,6 +95,15 @@ describe("going back to a conversation from the history", () => {
     expect(takeLoose()).toBe("c1");
     expect(store.get("c1")!.chat.turns).toHaveLength(1);
     expect(fake.navigate).toHaveBeenLastCalledWith({ to: SCREEN_ROUTE.rozmowa });
+    expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
+  });
+
+  it("goes to the agent that holds it when only Desk knows of it, instead of being refused", async () => {
+    fake.api.conversationTile.mockResolvedValue("crm-1");
+    await resume(session("hist-3"));
+    expect(fake.api.conversationTile).toHaveBeenCalledWith("hist-3");
+    expect(fake.desk.setActiveSlug).toHaveBeenCalledWith("crm-1");
+    expect(view("crm-1")).toBe("chat");
     expect(fake.desk.openProjectSession).not.toHaveBeenCalled();
   });
 

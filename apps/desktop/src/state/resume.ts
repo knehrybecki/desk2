@@ -33,6 +33,9 @@ export function useResumeSession(): (session: HistorySession, view: TileView) =>
     if (chat && !chat.tile && kept.open(chat.id)) return showChat(chat.id);
     if (chat?.tile && [...sessions, ...hiddenSessions].some((s) => s.slug === chat.tile)) return showTile(chat.tile, "chat");
     if (session.tile) return showTile(session.tile, "term");
+    // An agent this window has no chat of may hold it: Desk would refuse to open it a second time.
+    const holder = await api.conversationTile(id);
+    if (holder) return showTile(holder, "chat");
 
     const loose = path === await api.chatDir();
     if (view === "term" && !loose) {

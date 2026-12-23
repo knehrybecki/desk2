@@ -14,11 +14,13 @@ export interface KeptRecord {
   /** Last message, Unix ms. */
   at: number;
   agent: string;
+  /** It was in Manager mode. */
+  manager?: boolean;
 }
 
 const META_KEYS = [
   "title", "modelIdx", "effort", "perm", "cwd", "projectPath", "projectName", "createdAt", "acpModel", "selectedModel",
-  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent",
+  "autoModel", "managerMode", "availableAgents", "fastMode", "ultracode", "account", "disabledMcp", "tile", "tileAgent", "routeReason",
 ] as const satisfies readonly (keyof ThreadMeta)[];
 
 interface Stored {
@@ -128,6 +130,9 @@ export class KeptChats {
   /** The conversations of Rozmowy, newest first. */
   loose = (): KeptRecord[] => this.snap;
 
+  /** Everything Desk keeps or kept since it started, also of tiles closed meanwhile. */
+  all = (): KeptRecord[] => [...this.records.values()];
+
   /** The conversation that continues this agent session, in Rozmowy or in a tile. */
   find(sessionId: string): KeptRecord | undefined {
     return [...this.records.values()].find((r) => r.sessionId === sessionId && this.read(r.id));
@@ -147,6 +152,29 @@ export class KeptChats {
     return (to) => {
       if (stored) this.seed(tileChatId(to), { ...stored, meta: { ...stored.meta, tile: to } });
     };
+  }
+
+  /** What is kept of a tile's chat, with the answer being written now and settings chosen before the first message. */
+  pack(slug: string): string | null {
+    const thread = this.store.get(tileChatId(slug));
+    return thread && isTileChat(thread) && !thread.meta.temporary
+      ? JSON.stringify(packed(thread))
+      : this.storage?.getItem(PREFIX + tileChatId(slug)) ?? null;
+  }
+
+  /** Keeps what `pack` gave for the session that has this slug now; `revive` shows it once its tile is there. */
+  unpack(slug: string, raw: string) {
+    try {
+      const stored = JSON.parse(raw) as Stored;
+      this.set(PREFIX + tileChatId(slug), JSON.stringify({ ...stored, meta: { ...stored.meta, tile: slug } }));
+    } catch { /* a damaged record: the session opens with an empty chat */ }
+  }
+
+  revive(slug: string) {
+    const id = tileChatId(slug);
+    const now = this.store.get(id)?.chat;
+    const stored = now?.turns.length || now?.sessionId ? null : this.read(id);
+    if (stored) this.seed(id, stored);
   }
 
   /** Takes a conversation off the list. Returns the way back. */
@@ -193,9 +221,9 @@ export class KeptChats {
     if (changed) this.publish();
   };
 
-  private write({ meta, chat }: Thread) {
-    const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
-    const stored: Stored = { meta: kept, sessionId: chat.sessionId, usage: chat.usage, turns: keptTurns(chat.turns) };
+  private write(thread: Thread) {
+    const { meta } = thread;
+    const stored = packed(thread);
     this.records.set(meta.id, record(meta.id, stored));
     this.set(PREFIX + meta.id, JSON.stringify(stored));
   }
@@ -253,9 +281,14 @@ export class KeptChats {
   }
 }
 
+function packed({ meta, chat }: Thread): Stored {
+  const kept = Object.fromEntries(META_KEYS.map((k) => [k, meta[k]])) as unknown as Stored["meta"];
+  return { meta: kept, sessionId: chat.sessionId, usage: chat.usage, turns: keptTurns(chat.turns) };
+}
+
 function record(id: string, { meta, turns, sessionId }: Stored): KeptRecord {
   const agent = meta.autoModel ? "auto" : meta.selectedModel?.program === "agy" ? "agy" : threadModel(meta).agent;
-  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt), agent };
+  return { id, title: meta.title, projectName: meta.projectName, tile: meta.tile ?? null, sessionId, at: lastAt(turns, meta.createdAt), agent, ...(meta.managerMode && { manager: true }) };
 }
 
 export interface LooseRow {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-place-session"
+description = "Enables the place_session command without any pre-configured scope."
+commands.allow = ["place_session"]
+
+[[permission]]
+identifier = "deny-place-session"
+description = "Denies the place_session command without any pre-configured scope."
+commands.deny = ["place_session"]

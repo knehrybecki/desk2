@@ -135,6 +135,12 @@ export function rememberTile(layout: Layout, session: SessionInfo, open: boolean
   };
 }
 
+/** The layout after a session ended for good: it does not open with Desk, and is not one that only left the screen. */
+export function closedTile(layout: Layout, session: SessionInfo): Partial<Layout> {
+  const patch = rememberTile(layout, session, false);
+  return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== session.slug) };
+}
+
 /** The layout without what it kept for an older session with this slug: a new one starts visible and without a name. */
 export function forgetOldSession(layout: Layout, slug: string): Partial<Layout> {
   const without = (list?: string[]) => list?.filter((item) => item !== slug);

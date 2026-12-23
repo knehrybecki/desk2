@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-conversation-tile"
+description = "Enables the conversation_tile command without any pre-configured scope."
+commands.allow = ["conversation_tile"]
+
+[[permission]]
+identifier = "deny-conversation-tile"
+description = "Denies the conversation_tile command without any pre-configured scope."
+commands.deny = ["conversation_tile"]

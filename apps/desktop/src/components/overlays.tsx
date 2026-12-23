@@ -210,33 +210,6 @@ export function QuitDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Confirmation dialog for killing a session via ⌘⇧Q outside Sessions (matches Sessions modal). */
-export function KillSessionDialog({
-  name,
-  onClose,
-  onConfirm,
-}: {
-  name: string;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const t = useT();
-  const title = t("kill.title", { name });
-  return (
-    <Dialog onClose={onClose} label={title} style={{ width: 420 }}>
-      <div className="between">
-        <div className="subheading">{title}</div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.cancel")}>✕</button>
-      </div>
-      <div className="muted" style={{ lineHeight: "20px" }}>{t("kill.sub")}</div>
-      <div className="row" style={{ justifyContent: "flex-end", gap: 8 }}>
-        <button type="button" className="btn-ghost" onClick={onClose}>{t("common.cancel")}</button>
-        <button type="button" className="btn-primary" onClick={onConfirm}>{t("pal.kill")}</button>
-      </div>
-    </Dialog>
-  );
-}
-
 import { describeCallFolder, formatCallDuration } from "@/lib/callModel";
 import { useCall } from "@/state/call";
 import { useDesk } from "@/state/deskContext";

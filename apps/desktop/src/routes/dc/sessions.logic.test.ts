@@ -23,9 +23,10 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
   const actions: Record<string, any> = {
     open: vi.fn(async () => {}),
     reopen: vi.fn(async () => {}),
-    closeTile: vi.fn(),
-    restoreTiles: vi.fn(),
-    kill: vi.fn(async () => {}),
+    closeProject: vi.fn(),
+    closeSession: vi.fn(),
+    showSessions: vi.fn(async () => {}),
+    restoreClosed: vi.fn(),
     focus: vi.fn(),
     chatAnswer: vi.fn(),
     rename: vi.fn(),
@@ -433,10 +434,57 @@ describe("sessions.logic controller regressions", () => {
   it("handles forwarded mac_keys shortcut actions for close and kill", () => {
     const { c, actions } = makeController();
     expect(c.runShortcutAction("kill")).toBe(true);
-    expect(c.state.killTargetId).toBe("/p/app");
-    c.setState({ killTargetId: null });
+    // ⌘⇧Q always asks, ⌘Q only when there is something to lose.
+    expect(actions.closeSession).toHaveBeenLastCalledWith("s1", true);
     expect(c.runShortcutAction("close")).toBe(true);
-    expect(actions.closeTile).toHaveBeenCalledWith("s1");
+    expect(actions.closeSession).toHaveBeenLastCalledWith("s1");
+  });
+
+  it("✕ of a tile and its menu ask about the project, ✕ of a tab about its session; none closes by itself", () => {
+    const { c, actions } = makeController();
+    const vals = c.renderVals();
+    vals.lanes[0].frames[0].close();
+    expect(actions.closeProject).toHaveBeenLastCalledWith("/p/app", "app");
+    vals.tabs[0].close();
+    expect(actions.closeSession).toHaveBeenLastCalledWith("s1");
+    c.setState({ moreMenuId: "/p/app" });
+    c.renderVals().moreAskKill();
+    expect(actions.closeProject).toHaveBeenCalledTimes(2);
+    expect(c.state.moreMenuId).toBeNull();
+    expect(actions.kill).toBeUndefined();
+  });
+
+  it("an empty project shows its hidden sessions or restores the closed ones before it offers a new one", async () => {
+    const { c, actions } = makeController();
+    const base = c.props.model;
+    const empty = (hidden: string[]) => ({ projects: [{ ...base.projects[0], empty: true, inGrid: false, hidden }], sessions: [] });
+    const tree = () => c.renderVals().hosts[0].projects[0];
+    c.props = { ...c.props, model: empty(["s1", "s2"]) };
+    expect(tree().reopenText).toBe("Pokaż projekt");
+    tree().reopen();
+    expect(actions.showSessions).toHaveBeenCalledWith(["s1", "s2"]);
+
+    c.props = { ...c.props, model: empty([]), closed: [{ id: "one", kind: "session", path: "/p/app", name: "Sesja" }, { id: "all", kind: "project", path: "/p/app", name: "app" }] };
+    expect(tree().reopenText).toBe("Przywróć projekt");
+    tree().reopen();
+    expect(actions.restoreClosed).toHaveBeenCalledWith("all");
+    expect(c.renderVals().restoreText).toBe("Przywróć sesję Sesja");
+
+    c.props = { ...c.props, model: empty([]), closed: [] };
+    expect(tree().reopenText).toBe("Otwórz sesję");
+    expect(c.renderVals().noClosed).toBe(true);
+    tree().reopen();
+    expect(actions.reopen).toHaveBeenCalledWith("/p/app");
+  });
+
+  it("an agent without its terminal shows its chat and cannot be switched to a terminal", () => {
+    const { c } = makeController({}, { persistent: true });
+    const base = c.props.model;
+    c.props = { ...c.props, model: { ...base, sessions: [{ ...base.sessions[0], orphan: true }] } };
+    c.renderVals();
+    expect(c.state.sessions[0].view).toBe("chat");
+    c.setSessionView("s1", "term");
+    expect(c.state.sessions[0].view).toBe("chat");
   });
 
   it("⌘Q and ⌘⇧Q act on the selected tab only, like the old Desk, when a tile has several", async () => {
@@ -448,24 +496,11 @@ describe("sessions.logic controller regressions", () => {
     c.setState({ focusedSess: "s2", focusedProj: "/p/app" });
 
     expect(c.runShortcutAction("close")).toBe(true);
-    expect(actions.closeTile).toHaveBeenCalledTimes(1);
-    expect(actions.closeTile).toHaveBeenCalledWith("s2");
-    c.restoreTile();
-    expect(actions.restoreTiles).toHaveBeenCalledWith(["s2"]);
-
     expect(c.runShortcutAction("kill")).toBe(true);
-    c.confirmKill();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(actions.kill).toHaveBeenCalledTimes(1);
-    expect(actions.kill).toHaveBeenCalledWith("s2");
-  });
-
-  it("does not kill another tab when the confirmation's selected session has ended", () => {
-    const { c, actions } = makeController();
-    expect(c.runShortcutAction("kill")).toBe(true);
-    c.setState({ sessions: [{ ...c.state.sessions[0], id: "replacement", slug: "replacement" }] });
-    c.confirmKill();
-    expect(actions.kill).not.toHaveBeenCalled();
+    expect(actions.closeSession.mock.calls).toEqual([["s2"], ["s2", true]]);
+    expect(actions.closeProject).not.toHaveBeenCalled();
+    expect(c.runShortcutAction("restore")).toBe(true);
+    expect(actions.restoreClosed).toHaveBeenCalledOnce();
   });
 
   it("routes shortcuts from xterm's hidden textarea without consuming plain Escape", () => {
@@ -512,23 +547,6 @@ describe("sessions.logic controller regressions", () => {
     c.runShortcutAction("preview");
     expect(c.state.mode).toBe("full");
     expect(c.state.split).toBe(true);
-  });
-
-  it("⌘⇧T doesn't announce a restoration before the session is available, and allows retry", async () => {
-    const pending = deferred<void>();
-    const restoreTiles = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
-    const { c, toast } = makeController({ restoreTiles });
-    c.runShortcutAction("close");
-    toast.mockClear();
-    const reopening = c.restoreTile();
-    expect(toast).not.toHaveBeenCalled();
-    pending.reject(new Error("not available"));
-    await reopening;
-    expect(toast).toHaveBeenLastCalledWith(expect.stringContaining("not available"), undefined, undefined);
-    expect(c.state.closedStack).toHaveLength(1);
-    await c.restoreTile();
-    expect(restoreTiles).toHaveBeenCalledTimes(2);
-    expect(c.state.closedStack).toHaveLength(0);
   });
 
   it("exposes Lead and Worker buttons on normal sessions, disabled with reason when no workflow exists", () => {

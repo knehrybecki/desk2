@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { forgetOldSession, legacySessionKey, parseStoredSession, rememberTile, renamedSession, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
+import { closedTile, forgetOldSession, legacySessionKey, parseStoredSession, rememberTile, renamedSession, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
 import type { Layout, SessionInfo } from "@desk2/protocol";
 
 const old: SessionInfo = { slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 };
@@ -31,6 +31,18 @@ describe("startup and the old layout", () => {
     expect(hidden.lanes).toEqual([[]]);
     expect(hidden.hiddenSessionSlugs).toEqual([old.slug]);
     expect(rememberTile(hidden, session, true).hiddenSessionSlugs).toEqual([]);
+  });
+});
+
+describe("a session closed for good", () => {
+  it("does not open again with the next start of Desk", () => {
+    const kid = { ...old, slug: "kid", instance: 4, account: "claude-default" };
+    const layout = { lanes: [[old.path]], autostart: [], hiddenSessionSlugs: ["kid", "other"] } as unknown as Layout;
+    const restored = { ...layout, ...rememberTile(layout, kid, true) };
+    expect(startupKeys(restored)).toEqual([old.path, storedSessionKey(kid)]);
+    const after = { ...restored, ...closedTile(restored, kid) };
+    expect(startupKeys(after)).toEqual([old.path]);
+    expect(after.hiddenSessionSlugs).toEqual(["other"]);
   });
 });
 

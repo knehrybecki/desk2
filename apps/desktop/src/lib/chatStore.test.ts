@@ -217,6 +217,8 @@ describe("ChatStore", () => {
     await s.configure(id, { managerMode: true, availableAgents: ["claude", "codex"] });
     await s.send(id, "popraw nagłówek");
     const sent = vi.mocked(b.send).mock.lastCall![1];
+    // The history of sessions knows a Manager by these words (`MANAGER` in conversations/history.rs).
+    expect(sent).toMatch(/^<desk-note>\n\[Tryb Kierownika/);
     expect(sent).toContain("(claude, codex)");
     expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
     expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);

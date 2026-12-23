@@ -1,0 +1,6 @@
+/* The question before closing a project or a session (ClosingHost.tsx). */
+.close-ask { width: 480px }
+.close-about { display: flex; flex-direction: column; gap: 12px; line-height: 20px; overflow-wrap: anywhere }
+.close-about ul { margin: 0; padding-left: 18px; list-style: disc }
+.close-about p { margin: 0 }
+.close-ways { justify-content: flex-end; flex-wrap: wrap; gap: 8px }

@@ -12,6 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const FOCUS_EVENT: &str = "desk://focus-session";
 /// A session that has nothing to do with one that had the same slug before.
 pub const OPENED_EVENT: &str = "desk://session-opened";
+/// A session that an agent or the phone closed, not the window.
+pub const CLOSED_EVENT: &str = "desk://session-closed";
 pub const HANDOFF_EVENT: &str = "desk://handoff";
 pub const PROJECTS_EVENT: &str = "desk://projects-changed";
 
@@ -137,10 +139,12 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
 }
 
 pub(crate) fn next_instance(app: &AppHandle, project_path: &str, agent: &str) -> u32 {
-    let live = app.state::<crate::App>().sessions.list();
+    // Also a session whose terminal is gone while its agent still works.
+    let live = app.state::<crate::App>().tiles(&app.state::<crate::chat::Chats>());
     let mut instance = 0u32;
     while live
         .iter()
+        .map(|tile| &tile.info)
         .any(|s| s.path == project_path && s.agent == agent && s.instance == instance)
     {
         instance = instance.saturating_add(1);

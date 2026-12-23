@@ -25,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - In the work tree of Sessions, an arrow at a session folds the sessions and sub-agents under it. Folded, it says how many they are and whether one waits for you, failed or works. The left and right arrow keys fold and unfold the chosen row.
 - A globe at the right edge of Sessions and Conversations shows and hides the browser beside them. It is there also when the browser is closed, and a page never covers it.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
+- Closing a project asks first, wherever you close it: how many sessions it has, which of them work, whether a Manager is among them and how many sessions it leads. You can hide the project while its sessions go on working, end the sessions, or cancel, which is the default.
+- "Undo" after closing, and "Restore project" in the work tree, the view menu, the command palette, the session history and under Cmd+Shift+T, also after Desk was restarted. All sessions of the project open at once in the same conversations and places, with the crown, the Manager's sessions under it, the model, effort, account and the messages that waited unsent.
+- The session history marks the conversations of a Manager with a crown and the word, says how many sessions it had, and has a filter for them. Its sessions stand under it or say whose they are. This also works for older conversations whose files say so.
 - Options → Heat and coffee: what Desk does when the processor is hot. It can slow the programs that agents start, run the fans along a curve of up to four steps (macOS), and freeze the work of every session and chat at a limit you choose, until you click Resume. The settings of the classic Desk are taken over once.
 - While the classic Desk is running, Desk 2 only shows the temperature and leaves the fans and the sessions to it.
 - The panel behind the temperature says what Desk is doing about the heat. Options choose which parts it shows, and from which temperatures the number turns yellow and red.
@@ -36,6 +39,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A new bot also answers with a notification on the Mac and on the phone. Bots you already have keep their settings.
 - iPhone: your own Apple key is only under "Advanced", also when it is already added, and can be removed from Desk there. Without the server of Desk nothing changes.
 - iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
+- Closing one session asks when it works, has unsent messages in its queue, or is a Manager with open sessions. An idle one closes at once, as before.
+- A conversation in the history has the name you gave its session, or what it is about, instead of the opening words of every task from a Manager.
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
 - The work tree of Sessions has no "•••" in its rows, so names have more room. The same menu opens with the right mouse button, or with Shift+F10 on the chosen row.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
@@ -44,6 +49,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
+- Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
+- A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
+- A session closed by a Manager or from the phone does not open again, empty, with the next start of Desk.
 - An agent in a terminal keeps Desk's tools after Desk restarts or updates. Before, it could no longer see or open other sessions until it was started again. Terminals opened before this version have to be reopened once.
 - A session in a terminal says as much as a chat, on the computer and on the phone: the title of its conversation instead of "Claude Code #2", whether Codex, Gemini or Antigravity works or waits, and the crown when it has given work to other sessions.
 - An agent in a terminal can use the local worker model too, each time with your approval.

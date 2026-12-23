@@ -7,7 +7,9 @@
 
 use super::{HEAD_LINES, folder, is_session_id, message_text, typed};
 use crate::accounts::Account;
+use crate::chat::TILE_CHAT;
 use crate::mirror::{Past, past};
+use crate::tiles;
 use memchr::memmem;
 use serde::Serialize;
 use serde_json::Value;
@@ -39,6 +41,12 @@ pub struct Session {
     pub modified_ms: u64,
     /// The terminal tile it runs in right now.
     pub tile: Option<String>,
+    /// Manager mode was on in it.
+    pub manager: bool,
+    /// The conversation whose agent gave this one its task.
+    pub lead: Option<String>,
+    /// How many sessions it gave work to, as far as Desk knows.
+    pub children: u32,
 }
 
 /// The last thing said, on one line.
@@ -79,10 +87,14 @@ struct Summary {
     last: Option<Said>,
     model: Option<String>,
     branch: Option<String>,
+    /// Manager mode was on at the beginning or at the end.
+    manager: bool,
 }
 
 #[derive(Clone, Default)]
 struct Known {
+    /// Manager mode was on somewhere in the counted lines.
+    manager: bool,
     modified_ms: u64,
     size: u64,
     summary: Option<Summary>,
@@ -101,15 +113,91 @@ pub fn own(support: &Path) -> HashMap<String, String> {
     text.lines().filter_map(|line| line.split_once(' ')).map(|(id, chat)| (id.into(), chat.into())).collect()
 }
 
-/// Keeps the session of a chat, once its agent has told the id.
+static WRITING: Mutex<()> = Mutex::new(());
+
+fn append(path: &Path, lines: &str) -> io::Result<()> {
+    fs::OpenOptions::new().create(true).append(true).open(path)?.write_all(lines.as_bytes())
+}
+
+/// Keeps the session of a chat, once its agent has told the id. The chat of a tile can go on with one from another tile.
 pub fn remember(support: &Path, id: &str, chat: &str) -> io::Result<()> {
-    static WRITING: Mutex<()> = Mutex::new(());
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    if !is_session_id(id) || own(support).contains_key(id) {
+    let known = || if chat.starts_with(TILE_CHAT) { latest(support).get(chat).is_some_and(|last| last == id) } else { own(support).contains_key(id) };
+    if !is_session_id(id) || known() {
         return Ok(());
     }
-    let mut file = fs::OpenOptions::new().create(true).append(true).open(support.join(OWN))?;
-    file.write_all(format!("{id} {}\n", chat.replace(['\n', '\r'], "")).as_bytes())
+    append(&support.join(OWN), &format!("{id} {}\n", chat.replace(['\n', '\r'], "")))
+}
+
+/// In place of a session: the slug of the tile was given to a new one, which has no conversation yet.
+const NO_SESSION: &str = "-";
+
+/// The chat of a tile → the session it held last.
+fn latest(support: &Path) -> HashMap<String, String> {
+    let mut last = HashMap::new();
+    for (id, chat) in fs::read_to_string(support.join(OWN)).unwrap_or_default().lines().filter_map(|line| line.split_once(' ')) {
+        if id == NO_SESSION { last.remove(chat); } else { last.insert(chat.to_string(), id.to_string()); }
+    }
+    last
+}
+
+/// A new session gets this slug: what the last one there said is not its conversation.
+pub fn slug_reused(support: &Path, slug: &str) {
+    let chat = format!("{TILE_CHAT}{slug}");
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if latest(support).contains_key(&chat) {
+        let _ = append(&support.join(OWN), &format!("{NO_SESSION} {chat}\n"));
+    }
+}
+
+/// Which session gave which its task, one line each: the session that got it and the one that gave it.
+const LEADS: &str = "session-leads.txt";
+
+/// Session id → the session that gave it its task. The tree of the tiles knows it by slugs, which are used again, so
+/// this is called before a tile closes or its slug gets a new session; what the tree tells now is added and kept.
+pub fn keep_leads(support: &Path, state: &Path) -> HashMap<String, String> {
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let text = fs::read_to_string(support.join(LEADS)).unwrap_or_default();
+    let mut leads: HashMap<String, String> = text.lines().filter_map(|line| line.split_once(' ')).map(|(id, lead)| (id.into(), lead.into())).collect();
+    let tree = tiles::parents(state);
+    if tree.is_empty() {
+        return leads;
+    }
+    let last = latest(support);
+    let session = |slug: &str| last.get(&format!("{TILE_CHAT}{slug}")).cloned().or_else(|| tiles::conversation(state, slug)).filter(|id| is_session_id(id));
+    let mut new = String::new();
+    for (child, lead) in tree {
+        let (Some(child), Some(lead)) = (session(&child), session(&lead)) else { continue };
+        if child != lead && !leads.contains_key(&child) {
+            new.push_str(&format!("{child} {lead}\n"));
+            leads.insert(child, lead);
+        }
+    }
+    if !new.is_empty() {
+        let _ = append(&support.join(LEADS), &new);
+    }
+    leads
+}
+
+/// Tells the list whose sessions are whose.
+pub fn add_leads(found: &mut [Session], leads: &HashMap<String, String>) {
+    let mut children: HashMap<&str, u32> = HashMap::new();
+    for lead in leads.values() {
+        *children.entry(lead).or_default() += 1;
+    }
+    for session in found {
+        session.lead = leads.get(&session.id).cloned();
+        session.children = children.get(session.id.as_str()).copied().unwrap_or_default();
+    }
+}
+
+/// Whether an agent can go on with this conversation. Of agents without transcripts that Desk reads it is not known: yes.
+pub fn exists(accounts: &[Account], agent: &str, id: &str) -> bool {
+    if !matches!(agent, "claude" | "codex") {
+        return true;
+    }
+    let own: Vec<Account> = accounts.iter().filter(|a| a.agent == agent).cloned().collect();
+    transcripts(&own).iter().any(|file| file.id == id)
 }
 
 /// Newest first. The CLIs mark Desk's own chats (`own`) as run by a program,
@@ -134,7 +222,12 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
         if !mine || !exists() {
             return None;
         }
+        let messages = messages_of(file, count);
+        let manager = summary.manager || KNOWN.lock().unwrap().get(&file.path).is_some_and(|k| k.manager);
         Some(Session {
+            manager,
+            lead: None,
+            children: 0,
             id: file.id.clone(),
             agent: file.agent.into(),
             account: file.account.clone(),
@@ -143,7 +236,7 @@ pub fn list(accounts: &[Account], own: &HashMap<String, String>, loose: &Path, c
             last: summary.last,
             model: summary.model,
             branch: summary.branch,
-            messages: messages_of(file, count),
+            messages,
             modified_ms: file.modified_ms,
             tile: None,
         })
@@ -267,7 +360,7 @@ fn summary_of(file: &Transcript) -> Option<Summary> {
     let known = all.entry(file.path.clone()).or_default();
     // A file that got shorter was written anew.
     if known.size > file.size {
-        known.counted = None;
+        (known.counted, known.manager) = (None, false);
     }
     (known.modified_ms, known.size, known.summary) = (file.modified_ms, file.size, summary.clone());
     summary
@@ -279,17 +372,18 @@ fn messages_of(file: &Transcript, count: bool) -> Option<u32> {
         return counted.map(|(_, messages)| messages);
     }
     let (from, before) = counted.unwrap_or_default();
-    let (to, more) = count_messages(&file.path, from, file.agent).ok()?;
+    let (to, more, manager) = count_messages(&file.path, from, file.agent).ok()?;
     let total = before + more;
     if let Some(known) = KNOWN.lock().unwrap().get_mut(&file.path) {
         known.counted = Some((to, total));
+        known.manager |= manager;
     }
     Some(total)
 }
 
-/// Messages of the person and answers of the agent in the whole lines after `from`, and where the last of them ends.
-/// Lines are only searched, not parsed: a long history has gigabytes.
-fn count_messages(path: &Path, from: u64, agent: &str) -> io::Result<(u64, u32)> {
+/// Messages of the person and answers of the agent in the whole lines after `from`, where the last of them ends, and
+/// whether Manager mode was on in one. Lines are only searched, not parsed: a long history has gigabytes.
+fn count_messages(path: &Path, from: u64, agent: &str) -> io::Result<(u64, u32, bool)> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(from))?;
     let mut lines = BufReader::with_capacity(1024 * 1024, file);
@@ -308,14 +402,18 @@ fn count_messages(path: &Path, from: u64, agent: &str) -> io::Result<(u64, u32)>
         has(br#""content":"<"#), has(br#""text":"<"#), has(br##""text":"# AGENTS.md"##), has(b"[Request interrupted by user"),
     ];
     let note = has(super::NOTE_START.as_bytes());
+    // Only what a message begins with is Desk's own note; elsewhere it is quoted.
+    let (own_note, in_note) = (has(br#"":"<desk-note>"#), has(MANAGER.as_bytes()));
+    let mut manager = false;
     let (mut at, mut messages, mut line) = (from, 0, Vec::new());
     loop {
         line.clear();
         let read = lines.read_until(b'\n', &mut line)?;
         if line.last() != Some(&b'\n') {
-            return Ok((at, messages)); // the end, or a line still being written
+            return Ok((at, messages, manager)); // the end, or a line still being written
         }
         at += read as u64;
+        manager = manager || (user(&line) && own_note(&line) && in_note(&line));
         let said = if user(&line) {
             (agent != "codex" || text(&line)) && (note(&line) || !aside.iter().any(|has| has(&line)))
         } else {
@@ -344,8 +442,32 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
+/// How the note of Manager mode begins (`deskNotes` in chatStore.ts).
+const MANAGER: &str = "[Tryb Kierownika";
+/// How a message begins that Desk wrote to a lead about its sessions (childReports.ts).
+const REPORT: &str = "[Desk: automatyczna wiadomość";
+
+/// Whether Desk added the note of Manager mode to this message.
+fn has_manager_note(text: &str) -> bool {
+    text.trim().strip_prefix(super::NOTE_START).and_then(|rest| rest.split_once(super::NOTE_END)).is_some_and(|(note, _)| note.contains(MANAGER))
+}
+
+/// A task without the line that tells where it came from: that line is the same in all of them.
+fn topic(text: &str) -> &str {
+    let text = text.trim();
+    ["Zadanie od sesji głównej:", "Task from the main session:"].iter().find_map(|head| text.strip_prefix(head)).map_or(text, str::trim_start)
+}
+
+/// Whether a message can name its conversation: "hej" and what Desk wrote do not tell what it is about.
+fn tells(text: &str) -> bool {
+    !text.starts_with(REPORT) && text.split_whitespace().nth(2).is_some()
+}
+
 fn said(mine: bool, text: &str) -> Option<Said> {
-    let text = clip(text, SAID_CHARS);
+    if mine && text.starts_with(REPORT) {
+        return None;
+    }
+    let text = clip(if mine { topic(text) } else { text }, SAID_CHARS);
     (!text.is_empty()).then_some(Said { mine, text })
 }
 
@@ -367,11 +489,19 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
         let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
         places.extend(entry["cwd"].as_str().map(str::to_string));
         if let Some(text) = claude_typed(&entry) {
-            found.first = text;
-            found.program = entry["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"));
-            found.branch = branch(&entry["gitBranch"]);
-            first_id = entry["uuid"].as_str().map(str::to_string);
-            break;
+            let text = topic(&text);
+            found.manager |= message_text(&entry).is_some_and(|raw| has_manager_note(&raw));
+            if found.first.is_empty() {
+                found.program = entry["entrypoint"].as_str().is_some_and(|e| e.starts_with("sdk"));
+                found.branch = branch(&entry["gitBranch"]);
+                first_id = entry["uuid"].as_str().map(str::to_string);
+            }
+            if found.first.is_empty() || tells(text) {
+                found.first = text.into();
+            }
+            if tells(text) {
+                break;
+            }
         }
     }
     for bytes in TAILS {
@@ -400,6 +530,7 @@ fn claude(file: &mut File, dir: &str) -> Option<Summary> {
                 }
                 Some("user") => {
                     if let Some(text) = claude_typed(&entry) {
+                        found.manager |= message_text(&entry).is_some_and(|raw| has_manager_note(&raw));
                         prompts.insert(entry["uuid"].as_str().map(str::to_string));
                         last = last.or_else(|| said(true, &text));
                         on = on.or_else(|| branch(&entry["gitBranch"]));
@@ -436,17 +567,22 @@ fn branch(value: &Value) -> Option<String> {
 
 /// A message of a Codex rollout: whose and what.
 fn codex_message(entry: &Value) -> Option<(bool, String)> {
+    let text = codex_text(entry)?;
+    match entry["payload"]["role"].as_str()? {
+        "assistant" => Some((false, text)),
+        "user" => typed(&text).filter(|t| !t.starts_with("# AGENTS.md")).map(|t| (true, t.to_string())),
+        _ => None,
+    }
+}
+
+/// The whole text of a message of a Codex rollout, with what Desk added.
+fn codex_text(entry: &Value) -> Option<String> {
     let item = &entry["payload"];
     if entry["type"] != "response_item" || item["type"] != "message" {
         return None;
     }
     let texts: Vec<&str> = item["content"].as_array()?.iter().filter_map(|part| part["text"].as_str()).collect();
-    let text = texts.join(" ");
-    match item["role"].as_str()? {
-        "assistant" => Some((false, text)),
-        "user" => typed(&text).filter(|t| !t.starts_with("# AGENTS.md")).map(|t| (true, t.to_string())),
-        _ => None,
-    }
+    Some(texts.join(" "))
 }
 
 fn codex(file: &mut File) -> Option<Summary> {
@@ -466,8 +602,14 @@ fn codex(file: &mut File) -> Option<Summary> {
     for line in lines.take(HEAD_LINES) {
         let Some(entry) = line.ok().and_then(|line| serde_json::from_str::<Value>(&line).ok()) else { continue };
         if let Some((true, text)) = codex_message(&entry) {
-            found.first = text;
-            break;
+            found.manager |= codex_text(&entry).is_some_and(|raw| has_manager_note(&raw));
+            let text = topic(&text);
+            if found.first.is_empty() || tells(text) {
+                found.first = text.into();
+            }
+            if tells(text) {
+                break;
+            }
         }
     }
     if found.first.is_empty() {
@@ -484,6 +626,7 @@ fn codex(file: &mut File) -> Option<Summary> {
             if entry["type"] == "turn_context" {
                 found.model = found.model.or_else(|| entry["payload"]["model"].as_str().map(str::to_string));
             } else if let Some((mine, text)) = codex_message(&entry) {
+                found.manager |= mine && codex_text(&entry).is_some_and(|raw| has_manager_note(&raw));
                 prompts += u32::from(mine);
                 found.last = found.last.or_else(|| said(mine, &text));
             }
@@ -580,12 +723,12 @@ mod tests {
             Session {
                 id: B.into(), agent: "claude".into(), account: "claude-home".into(), path: crm.display().to_string(), title: "napraw logowanie".into(),
                 last: Some(Said { mine: true, text: "napraw logowanie".into() }), model: None, branch: Some("main".into()), messages: None, modified_ms: 20_000,
-                tile: None,
+                tile: None, manager: false, lead: None, children: 0,
             },
             Session {
                 id: A.into(), agent: "claude".into(), account: "claude-work".into(), path: shop.display().to_string(), title: "Koszyk w sklepie".into(),
                 last: Some(Said { mine: false, text: "Koszyk **działa**.".into() }), model: Some("claude-opus-5-6".into()), branch: Some("feat/x".into()),
-                messages: None, modified_ms: 10_000, tile: None,
+                messages: None, modified_ms: 10_000, tile: None, manager: false, lead: None, children: 0,
             },
         ]);
     }
@@ -619,6 +762,80 @@ mod tests {
         assert_eq!((found[0].title.as_str(), found[0].messages), ("zrób przycisk", Some(1)));
         let shown = read(&[account], "claude", "claude-default", A).unwrap();
         assert!(matches!(&shown[0].event, crate::chat::ChatEvent::UserMessage { text } if text == "zrób przycisk"), "{shown:?}");
+    }
+
+    fn noted(note: &str, text: &str) -> String {
+        format!("{}\n{note}\n{}\n\n{text}", crate::conversations::NOTE_START, crate::conversations::NOTE_END)
+    }
+
+    #[test]
+    fn a_manager_is_known_by_the_note_desk_gave_it() {
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let app = desk.folder("app");
+        let mode = noted("[Tryb Kierownika: jesteś modelem prowadzącym.]", "rozdziel to na zadania");
+        write(&claude_file(&account, &app, A), 1, &[typed_line(1, &app, "sdk-cli", &mode), answer(2, &app, "ok")]);
+        // Only spoken about.
+        write(&claude_file(&account, &app, B), 2, &[typed_line(1, &app, "cli", "co znaczy <desk-note>[Tryb Kierownika: x]</desk-note>?")]);
+        // Turned on and off in the middle of a long conversation: known once the messages are counted.
+        let noise = json!({"type": "assistant", "uuid": "n", "message": {"content": [{"type": "text", "text": "x".repeat(10_000)}]}});
+        let mut long = vec![typed_line(1, &app, "cli", "to jest długa rozmowa")];
+        long.extend(std::iter::repeat_n(noise.clone(), 60));
+        long.push(typed_line(2, &app, "cli", &mode));
+        long.extend(std::iter::repeat_n(noise, 60));
+        write(&claude_file(&account, &app, C), 3, &long);
+        let managers = |count| desk.list(std::slice::from_ref(&account), &[(A, "seschat:a")], count).into_iter().map(|s| (s.id, s.manager)).collect::<Vec<_>>();
+        assert_eq!(managers(false), [(C.into(), false), (B.into(), false), (A.into(), true)]);
+        assert_eq!(managers(true), [(C.into(), true), (B.into(), false), (A.into(), true)]);
+        let codex = desk.account("codex", "codex-default");
+        rollout(&codex, D, 4, &app, json!("vscode"), &[("user", &mode), ("assistant", "ok")]);
+        assert!(desk.list(&[codex], &[], false)[0].manager);
+    }
+
+    #[test]
+    fn a_title_tells_what_the_conversation_is_about() {
+        let desk = Desk::new();
+        let account = desk.account("claude", "claude-default");
+        let app = desk.folder("app");
+        let report = "[Desk: automatyczna wiadomość o podsesjach, nie od właściciela]\n- app-1: skończyła.";
+        write(&claude_file(&account, &app, A), 2, &[typed_line(1, &app, "cli", "Zadanie od sesji głównej:\nDodaj filtr zamówień"), answer(2, &app, "Gotowe.")]);
+        write(&claude_file(&account, &app, B), 1, &[
+            typed_line(1, &app, "cli", "hej"), typed_line(2, &app, "cli", report), typed_line(3, &app, "cli", "popraw koszyk w sklepie"), typed_line(4, &app, "cli", report),
+        ]);
+        let found = desk.list(&[account], &[], false);
+        assert_eq!(found.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Dodaj filtr zamówień", "popraw koszyk w sklepie"]);
+        assert_eq!(found[1].last.as_ref().unwrap().text, "popraw koszyk w sklepie");
+    }
+
+    #[test]
+    fn whose_session_it_was_is_known_after_its_slug_is_used_again() {
+        let desk = Desk::new();
+        let (support, state) = (desk.folder("support"), desk.folder("state"));
+        for (id, chat) in [(A, "seschat:lead"), (B, "seschat:kid")] {
+            remember(&support, id, chat).unwrap();
+        }
+        tiles::remember_parent(&state, "kid", Some("lead")).unwrap();
+        assert_eq!(keep_leads(&support, &state), HashMap::from([(B.into(), A.into())]));
+        // The slug of the child gets a new session, given by another lead: until it says something, nothing is known of it.
+        slug_reused(&support, "kid");
+        remember(&support, D, "seschat:lead-2").unwrap();
+        tiles::remember_parent(&state, "kid", Some("lead-2")).unwrap();
+        assert_eq!(keep_leads(&support, &state).len(), 1);
+        remember(&support, C, "seschat:kid").unwrap();
+        let leads = keep_leads(&support, &state);
+        assert_eq!(leads, HashMap::from([(B.into(), A.into()), (C.into(), D.into())]));
+        tiles::remember_parent(&state, "kid", None).unwrap();
+        assert_eq!(keep_leads(&support, &state), leads);
+
+        let account = desk.account("claude", "claude-default");
+        let app = desk.folder("app");
+        for (id, seconds) in [(A, 1), (B, 2)] {
+            write(&claude_file(&account, &app, id), seconds, &[typed_line(1, &app, "cli", "napraw logowanie w aplikacji")]);
+        }
+        let mut found = desk.list(std::slice::from_ref(&account), &[], false);
+        add_leads(&mut found, &leads);
+        assert_eq!(found.iter().map(|s| (s.lead.as_deref(), s.children)).collect::<Vec<_>>(), [(Some(A), 0), (None, 1)]);
+        assert!(exists(std::slice::from_ref(&account), "claude", A) && !exists(&[account], "claude", D));
     }
 
     #[test]

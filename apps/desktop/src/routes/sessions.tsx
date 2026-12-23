@@ -24,7 +24,6 @@ import {
   applyHandToBot,
   applyMute,
   applyPin,
-  applyRemoveProject,
   applySleep,
   applyStatus,
   applyUnread,
@@ -43,6 +42,8 @@ import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
+import { askClose, restoreClosed, useClosing } from "@/lib/closing";
+import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
@@ -71,7 +72,7 @@ export function SessionsView() {
   const {
     home, layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, activeSlug, setActiveSlug,
     accounts, agents, accountSwitchSlug, setAccountSwitchSlug, accountAsk,
-    openProjectSession, closeSessionTile, restoreSessionTiles, restoreLatestSessionTile, killSession, updateLayout,
+    openProjectSession, restoreSessionTiles, killSession, updateLayout,
     paletteOpen, setPaletteOpen, runOpen, setRunOpen,
     newProjectOpen, setNewProjectOpen, setNewProjectName, setWorkflowFocus, locked,
     sessionPreviewRequested, setSessionPreviewRequested,
@@ -89,10 +90,12 @@ export function SessionsView() {
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
   const { store, threads, kept } = useChats();
   const historyOpen = !!useHistory();
-  const [now, setNow] = useState(() => Date.now());
+  const closing = !!useClosing();
+  const closed = useClosedRecords();
+  const [now,setNow] = useState(() => Date.now());
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
   const [helper, setHelper] = useState<{ slug: string; id: string } | null>(null);
-  const [dialog, setDialog] = useState<"remove" | "edit" | "group" | null>(null);
+  const [dialog, setDialog] = useState<"edit" | "group" | null>(null);
   const [dialogTarget, setDialogTarget] = useState<ContextTarget | null>(null);
   const botsQuery = useQuery({ queryKey: ["automations"], queryFn: () => api.automationsList(), retry: false });
   const bots: Bot[] = botsQuery.data ?? [];
@@ -387,17 +390,11 @@ export function SessionsView() {
     reopen: async (path: string) => {
       await openUnifiedSession(path);
     },
-    closeTile: (slug: string) => {
-      void store.close(tileChatId(slug));
-      closeSessionTile(slug);
-    },
-    restoreTiles: (slugs: string[]) => restoreSessionTiles(slugs),
-    restoreLatestTile: restoreLatestSessionTile,
-    kill: async (slug: string) => {
-      void store.close(tileChatId(slug));
-      await killSession(slug);
-      void qc.invalidateQueries({ queryKey: ["sessions"] });
-    },
+    // The question, the end of the agents and the way back: ClosingHost.
+    closeProject: (path: string, name: string) => askClose({ kind: "project", path, name }),
+    closeSession: (slug: string, ask?: boolean) => askClose({ kind: "session", slug, ask }),
+    showSessions: (slugs: string[]) => restoreSessionTiles(slugs),
+    restoreClosed: (id?: string) => restoreClosed(id),
     focus: (slug: string) => setActiveSlug(slug),
     switchAccount: (slug: string) => {
       const session = sessions.find((s) => s.slug === slug);
@@ -489,8 +486,8 @@ export function SessionsView() {
         return;
       }
       if (isDestructiveAction(id)) {
-        setDialogTarget(target);
-        setDialog("remove");
+        const name = model.projects.find((p) => p.path === target.projectPath)?.name ?? target.name;
+        askClose({ kind: "project", path: target.projectPath, name, remove: true });
         return;
       }
       if (id === "edit") {
@@ -576,7 +573,7 @@ export function SessionsView() {
   };
 
   const activeThread = threads.find(t => t.meta.tile === activeSlug);
-  const overlayOpen = paletteOpen || runOpen || newProjectOpen || locked || historyOpen || !!accountSwitchSlug || !!accountAsk;
+  const overlayOpen = paletteOpen || runOpen || newProjectOpen || locked || historyOpen || closing || !!accountSwitchSlug || !!accountAsk;
   const headless = activeSlug && chatHosts[activeSlug] && activeThread && !activeThread.meta.mirror;
   return (
     <FilePanelLayout sessionKey={activeSlug ?? ""} root={pathOf(activeSlug ?? "") ?? ""}
@@ -613,7 +610,7 @@ export function SessionsView() {
           keys: layout.keys,
           isTauri: tauri,
           overlayOpen: overlayOpen || !!launcher,
-          chatPending, unavailable, persistent: qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent,
+          closed, chatPending, unavailable, persistent: qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent,
           workflows,
           workflowStatus,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcutHandlerRef.current = fn; },
@@ -695,23 +692,6 @@ export function SessionsView() {
         target={dialogTarget}
         t={t}
         onCancel={() => { setDialog(null); setDialogTarget(null); }}
-        onConfirmRemove={() => {
-          const target = dialogTarget;
-          setDialog(null);
-          setDialogTarget(null);
-          if (!target) return;
-          void (async () => {
-            try {
-              const next = applyRemoveProject(layout, target.projectPath, [...sessions, ...hiddenSessions]);
-              await updateLayout(next.layout);
-              for (const slug of next.kill) await killSession(slug);
-              await qc.invalidateQueries({ queryKey: ["projects"] });
-              toast(t("ctx.removed"));
-            } catch (error) {
-              fail(error);
-            }
-          })();
-        }}
         onSaveEdit={(name, color) => {
           const target = dialogTarget;
           setDialog(null);

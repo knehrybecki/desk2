@@ -20,7 +20,9 @@ import { LiveProvider } from "@/state/live";
 import { SystemBar, useBarButton } from "@/state/bar";
 import { GestureProvider } from "@/state/gestures";
 import { WakeProvider } from "@/state/wake";
-import { CallOverlay, KillSessionDialog, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
+import { askClose, restoreClosed, useClosing } from "@/lib/closing";
+import { ClosingHost } from "./ClosingHost";
+import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { McpApprovalBanner } from "./McpApprovalBanner";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
@@ -51,7 +53,7 @@ import { useTitlebar } from "@/lib/titlebar";
 
 const LEVELS: CoffeeLevel[] = ["off", "awake", "lid"];
 
-type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | { kind: "kill"; slug: string; name: string } | null;
+type Dlg = { kind: "news" } | { kind: "upd" } | { kind: "quit" } | null;
 
 /** App shell of the mockup: flat rail + full-bleed panel, no top bar, overlays inside `.app2`. */
 export function AppShell() {
@@ -279,13 +281,11 @@ function ShellInner() {
   const killProject = useCallback(
     (p: Project) => {
       if (locked) return;
-      const targets = desk.sessions.filter((x) => x.path === p.path);
-      if (targets.length === 0) return;
-      void Promise.all(targets.map((s) => desk.killSession(s.slug)))
-        .then(() => toast(t("toast.killed", { p: p.name })))
-        .catch((e) => toast(t("toast.failed", { e: String(e) })));
+      setPaletteOpen(false);
+      const path = p.worktreeOf ?? p.path;
+      askClose({ kind: "project", path, name: desk.projects.find((x) => x.path === path)?.name ?? p.name });
     },
-    [desk, locked, t, toast],
+    [desk.projects, locked, setPaletteOpen],
   );
 
   const createProject = useCallback(
@@ -373,7 +373,7 @@ function ShellInner() {
     desk.setActiveSlug(card.slug);
     go("sesje");
   }, [attentionOpened, desk.setActiveSlug, go]);
-  const { activeSlug, home, sessions, openProjectSession, restoreLatestSessionTile, setSessionPreviewRequested } = desk;
+  const { activeSlug, home, sessions, openProjectSession, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
     const session = sessions.find((s) => s.slug === activeSlug);
     if (!session) { toast(t("account.selectTile")); return; }
@@ -398,15 +398,14 @@ function ShellInner() {
     setSessionPreviewRequested(true);
     go("sesje");
   }, [active, go, setNewProjectOpen, setPaletteOpen, setRunOpen, setSessionPreviewRequested]);
-  const reopenTerminal = useCallback(() => {
-    void restoreLatestSessionTile().then((restored) => { if (restored) go("sesje"); }).catch((e) => toast(String(e)));
-  }, [go, restoreLatestSessionTile, toast]);
+  const closing = !!useClosing();
+  const reopenTerminal = useCallback(() => restoreClosed(), []);
 
   // --- shortcuts that need the shell (read from layout.keys; palette/lock/1-9 live in DeskProvider) ---
   const keys = layout?.keys;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (locked || desk.accountSwitchSlug || desk.accountAsk || e.defaultPrevented || e.isComposing) return;
+      if (locked || closing || desk.accountSwitchSlug || desk.accountAsk || e.defaultPrevented || e.isComposing) return;
       if (matchesKeyEvent(e, "peekWaiting", keys)) {
         e.preventDefault();
         const card = attention.peek();
@@ -441,7 +440,7 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, attention, callOpen, historyOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, attention, callOpen, closing, historyOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
@@ -449,7 +448,7 @@ function ShellInner() {
     paletteOpen,
     historyOpen,
     active,
-    overlayOpen: paletteOpen || historyOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
+    overlayOpen: closing || paletteOpen || historyOpen ||runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -462,8 +461,6 @@ function ShellInner() {
     openRun,
     lock,
     toggleDrop,
-    closeSessionTile: desk.closeSessionTile,
-    killSession: desk.killSession,
     setPaletteOpen,
     setRunOpen,
     setNewProjectOpen,
@@ -475,7 +472,7 @@ function ShellInner() {
     paletteOpen,
     historyOpen,
     active,
-    overlayOpen: paletteOpen || historyOpen || runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
+    overlayOpen: closing || paletteOpen || historyOpen ||runOpen || newProjectOpen || Boolean(dlg) || callOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk),
     requestAccountSwitch,
     openTerminal,
     openPreview,
@@ -488,8 +485,6 @@ function ShellInner() {
     openRun,
     lock,
     toggleDrop,
-    closeSessionTile: desk.closeSessionTile,
-    killSession: desk.killSession,
     setPaletteOpen,
     setRunOpen,
     setNewProjectOpen,
@@ -541,15 +536,9 @@ function ShellInner() {
         ctx.setNewProjectOpen(false);
         setDlg({ kind: "quit" });
       } else if (id === "close" && ctx.activeSlug) {
-        ctx.closeSessionTile(ctx.activeSlug);
+        askClose({ kind: "session", slug: ctx.activeSlug });
       } else if (id === "kill" && ctx.activeSlug) {
-        const slug = ctx.activeSlug;
-        const sess = ctx.sessions.find((s) => s.slug === slug);
-        const name = sess?.path.split(/[\\/]/).filter(Boolean).pop() ?? slug;
-        ctx.setPaletteOpen(false);
-        ctx.setRunOpen(false);
-        ctx.setNewProjectOpen(false);
-        setDlg({ kind: "kill", slug, name });
+        askClose({ kind: "session", slug: ctx.activeSlug, ask: true });
       }
     }).then((fn) => {
       if (cancelled) fn();
@@ -568,6 +557,7 @@ function ShellInner() {
       ["conv", displayCombo("chat", keys), () => go("rozmowa")],
       ["recent", "", () => go("rozmowa")],
       ["history", "/resume", () => { closeAll(); openHistory(desk.sessions.find((s) => s.slug === desk.activeSlug)?.path ?? ""); }],
+      ["restore", displayCombo("restore", keys), () => { closeAll(); restoreClosed(); }],
       ["files", displayCombo("files", keys), () => go("pliki")],
       ["run", displayCombo("run", keys), openRun],
       ["prev", displayCombo("preview", keys), openPreview],
@@ -608,7 +598,7 @@ function ShellInner() {
 
   return (
     <>
-      <div className="body2" inert={locked || historyOpen || Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
+      <div className="body2" inert={locked || closing || historyOpen ||Boolean(desk.accountSwitchSlug || desk.accountAsk)} aria-hidden={locked || undefined}>
         <Rail
           active={active}
           onboarding={onboarding.data}
@@ -710,20 +700,6 @@ function ShellInner() {
       {dlg?.kind === "news" && !locked && <NewsDialog onClose={closeAll} onShow={go} />}
       {dlg?.kind === "upd" && update && !locked && <UpdateDialog update={update} sessions={[...desk.sessions, ...desk.hiddenSessions]} onClose={closeAll} toast={toast} />}
       {dlg?.kind === "quit" && !locked && <QuitDialog onClose={closeAll} />}
-      {dlg?.kind === "kill" && !locked && (
-        <KillSessionDialog
-          name={dlg.name}
-          onClose={closeAll}
-          onConfirm={() => {
-            const { slug, name } = dlg;
-            setDlg(null);
-            void desk
-              .killSession(slug)
-              .then(() => toast(t("toast.killed", { p: name })))
-              .catch((e) => toast(t("toast.failed", { e: String(e) })));
-          }}
-        />
-      )}
       {/* Always there: a native live conversation is no call, and only this shows it. */}
       {!locked && (
         <CallOverlay
@@ -746,6 +722,7 @@ function ShellInner() {
       <SessionHistory locked={locked} />
       <ArtifactViewer locked={locked} />
       <RestoredSessions locked={locked} />
+      <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") go("sesje"); }} />
       <ComputerControl locked={locked} />
       <TopRightStack behind={historyOpen || paletteOpen}>
         <McpApprovalBanner locked={locked} stacked />

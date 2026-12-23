@@ -1201,6 +1201,21 @@ export const api = {
   killSession: async (slug: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("kill_session", { slug });
   },
+  /** Opens a closed session as it was; `resume`: the conversation of its terminal. Returns its slug, a new one when the old is taken. */
+  reopenSession: async (s: Pick<SessionInfo, "slug" | "born" | "path" | "agent" | "instance" | "account">, depth: number, resume?: string, command?: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("reopen_session", { slug: s.slug, born: s.born ?? null, path: s.path, agent: s.agent, instance: s.instance, account: s.account ?? null, command: command ?? null, resume: resume ?? null, depth })
+      : s.slug,
+  /** Puts a session back under the one that gave it its work; not under a later session with the slug of that one. */
+  placeSession: async (slug: string, parent: Pick<SessionInfo, "slug" | "born"> | null, depth: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("place_session", { slug, parent: parent?.slug ?? null, parentBorn: parent?.born ?? null, depth });
+  },
+  /** The open session that holds this conversation. */
+  conversationTile: async (id: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("conversation_tile", { id }) : null,
+  /** The conversation of each session's chat, by slug, also of one still in its first answer. */
+  tileConversations: async (): Promise<Record<string, string>> =>
+    isTauriRuntime() ? invoke<Record<string, string>>("tile_conversations") : {},
   /** Sessions a restart took, saved and waiting paused (empty in the browser preview). */
   restorePending: async (): Promise<RestoredSession[]> =>
     isTauriRuntime() ? invoke<RestoredSession[]>("restore_pending") : [],
@@ -1763,6 +1778,9 @@ export const api = {
   /** A new session, opened anywhere: by hand, by an agent or from the phone. Its slug may have been used before. */
   onSessionOpened: async (cb: (ev: { slug: string; path: string }) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://session-opened", (ev) => cb(ev.payload as { slug: string; path: string })) : () => {},
+  /** A session closed by an agent or from the phone, not in this window. */
+  onSessionClosed: async (cb: (session: SessionInfo) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://session-closed", (ev) => cb(ev.payload as SessionInfo)) : () => {},
   /** An agent's tool open_screen: the name of a screen (lib/nav.ts). */
   onOpenScreen: async (cb: (screen: string) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://open-screen", (ev) => cb(String(ev.payload))) : () => {},

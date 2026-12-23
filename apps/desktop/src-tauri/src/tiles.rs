@@ -22,6 +22,14 @@ pub(crate) struct Tile {
     /// The tile whose agent handed this one its task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// How many sessions stood above it when it was given its work.
+    pub depth: u32,
+    /// When it began: tells it from an earlier or later session with its slug.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub born: Option<i64>,
+    /// Its terminal is gone, but the agent of its chat still runs: shown, so that it can be opened or ended.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub orphan: bool,
     /// What the conversation in the terminal is called (terminal_state.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -31,11 +39,16 @@ impl Tile {
     pub fn terminal(info: SessionInfo, state: &Path) -> Self {
         let session_id = terminal_id(state, &info);
         let parent = parent_of(state, &info.slug);
+        let depth = depth(state, &info.slug);
+        let born = born(state, &info.slug);
         Self {
             info,
             view: View::Term,
             session_id,
             parent,
+            depth,
+            born,
+            orphan: false,
             title: None,
         }
     }
@@ -157,6 +170,40 @@ pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) ->
     done.map_err(|e| e.to_string())
 }
 
+/// The session that had the slug `was` and began at `began` goes on under `slug`. What a later session left under this
+/// name is not its own.
+pub(crate) fn goes_on(state: &Path, slug: &str, was: &str, began: Option<i64>) -> Result<(), String> {
+    if slug == was && born(state, slug) == began {
+        return Ok(());
+    }
+    forget_children(state, slug)?;
+    remember_parent(state, slug, None)?;
+    let path = marker(state, slug).ok_or("Invalid tile id")?.with_extension("born");
+    std::fs::write(path, began.unwrap_or_else(|| chrono::Utc::now().timestamp_millis()).to_string()).map_err(|e| e.to_string())
+}
+
+/// Puts a session that opens again where it was in the tree, also when the ones above it are not there now. `parent`:
+/// its slug and when it began. A stranger that has the slug since gets no session of others, and no say over it.
+pub(crate) fn place(state: &Path, slug: &str, parent: Option<(&str, Option<i64>)>, depth: u32) -> Result<(), String> {
+    let parent = parent.filter(|(parent, began)| *parent != slug && born(state, parent) == *began).map(|(parent, _)| parent);
+    remember_parent(state, slug, parent)?;
+    if depth > 0 {
+        let level = marker(state, slug).ok_or("Invalid tile id")?.with_extension("depth");
+        std::fs::write(level, depth.to_string()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Every session that has a parent, with it.
+pub(crate) fn parents(state: &Path) -> Vec<(String, String)> {
+    std::fs::read_dir(state).into_iter().flatten().flatten().filter_map(|entry| {
+        let path = entry.path();
+        let child = path.extension().is_some_and(|e| e == "parent").then(|| path.file_stem()?.to_str())??.to_string();
+        let parent = parent_of(state, &child)?;
+        Some((child, parent))
+    }).collect()
+}
+
 /// Writes down that a new session begins under this slug, which others may have had before.
 pub(crate) fn begins(state: &Path, slug: &str, resumes: Option<&str>) -> Result<(), String> {
     let marker = marker(state, slug).ok_or("Invalid tile id")?;
@@ -219,15 +266,23 @@ pub(crate) fn terminal_id(state: &Path, info: &SessionInfo) -> Option<String> {
     std::fs::read_to_string(path).ok().filter(|id| resume_command(&info.agent, id).is_ok())
 }
 
+/// The conversation of a terminal known only by its slug.
+pub(crate) fn conversation(state: &Path, slug: &str) -> Option<String> {
+    hooks::last_conversation(state, slug)
+        .or_else(|| std::fs::read_to_string(marker(state, slug)?).ok().filter(|id| chat::valid_session(id)))
+}
+
 #[derive(Default)]
 pub(crate) struct Tiles {
     // Terminals are enumerated by the backend, including inherited panes.
     pub chats: BTreeMap<String, Tile>,
+    /// The tiles seen last: what an agent left without its terminal belongs to.
+    pub seen: BTreeMap<String, SessionInfo>,
 }
 
 impl Tiles {
     pub fn list(
-        &self,
+        &mut self,
         terminals: Vec<SessionInfo>,
         state: &Path,
         chats: &chat::Chats,
@@ -240,11 +295,23 @@ impl Tiles {
             let mut tile = tile.clone();
             // Also after a delegated tile was switched to its chat.
             tile.parent = parent_of(state, &tile.info.slug);
+            tile.depth = depth(state, &tile.info.slug);
+            tile.born = born(state, &tile.info.slug);
             if let Some(id) = chats.session_id(&format!("tile:{}", tile.info.slug)) {
                 tile.session_id = Some(id);
             }
             tiles.push(tile);
         }
+        let mut seen: BTreeMap<_, _> = tiles.iter().map(|t| (t.info.slug.clone(), t.info.clone())).collect();
+        for (slug, session_id) in chats.of_tiles() {
+            if seen.contains_key(&slug) {
+                continue;
+            }
+            let Some(info) = self.seen.get(&slug).cloned() else { continue };
+            seen.insert(slug.clone(), info.clone());
+            tiles.push(Tile { info, view: View::Chat, session_id, parent: parent_of(state, &slug), depth: depth(state, &slug), born: born(state, &slug), orphan: true, title: None });
+        }
+        self.seen = seen;
         tiles
     }
 
@@ -269,6 +336,9 @@ impl Tiles {
                 view,
                 session_id,
                 parent: None,
+                depth: 0,
+                born: None,
+                orphan: false,
                 title: None,
             },
         );
@@ -385,6 +455,67 @@ mod tests {
         assert_eq!(depths(), [0, 0, 2]);
         std::fs::write(marker(tmp.path(), "c").unwrap().with_extension("depth"), "?").unwrap();
         assert_eq!(depth(tmp.path(), "c"), u32::MAX);
+    }
+
+    #[test]
+    fn a_session_that_opens_again_is_back_in_its_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Its lead has another slug now, and the one above the lead is not open.
+        place(tmp.path(), "lead-2", None, 1).unwrap();
+        place(tmp.path(), "kid", Some(("lead-2", None)), 2).unwrap();
+        assert_eq!((depth(tmp.path(), "lead-2"), depth(tmp.path(), "kid")), (1, 2));
+        assert_eq!(parents(tmp.path()), [("kid".to_string(), "lead-2".to_string())]);
+    }
+
+    #[test]
+    fn a_session_that_took_the_name_since_gets_nothing_of_the_one_that_opens_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        begins(state, "lead", None).unwrap();
+        let first = born(state, "lead");
+        place(state, "kid", Some(("lead", first)), 1).unwrap();
+        // Closed and opened again: the same session with its own.
+        goes_on(state, "lead", "lead", first).unwrap();
+        assert_eq!(parent_of(state, "kid").as_deref(), Some("lead"));
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        begins(state, "lead", None).unwrap();
+        place(state, "kid", Some(("lead", first)), 1).unwrap();
+        assert_eq!((parent_of(state, "kid"), depth(state, "kid")), (None, 1), "the new lead is a stranger to it");
+        // The stranger opened one too. It belongs to nobody once the first lead is back under its name.
+        place(state, "other", Some(("lead", born(state, "lead"))), 1).unwrap();
+        goes_on(state, "lead", "lead", first).unwrap();
+        assert_eq!((parent_of(state, "other"), born(state, "lead")), (None, first));
+        // Under another name it is still the same session.
+        goes_on(state, "lead-2", "lead", first).unwrap();
+        place(state, "kid", Some(("lead-2", first)), 1).unwrap();
+        assert_eq!(parent_of(state, "kid").as_deref(), Some("lead-2"));
+        place(state, "kid", Some(("kid", None)), 1).unwrap();
+        assert_eq!(parent_of(state, "kid"), None);
+    }
+
+    #[test]
+    fn an_agent_without_its_terminal_stays_on_the_list_until_it_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let info = |slug: &str| SessionInfo { slug: slug.into(), path: "/p".into(), agent: "claude".into(), instance: 0, account: String::new() };
+        let chats = chat::Chats::default();
+        for id in ["seschat:a", "seschat:never-seen", "chat-1"] {
+            chats.open_for_test(id, "11111111-1111-4111-8111-111111111111");
+        }
+        let mut tiles = Tiles::default();
+        let mut shown = |terminals: Vec<SessionInfo>| tiles.list(terminals, tmp.path(), &chats).into_iter().map(|t| (t.info.slug, t.orphan)).collect::<Vec<_>>();
+        assert_eq!(shown(vec![info("a"), info("b")]), [("a".into(), false), ("b".into(), false)]);
+        // Both terminals are gone; only one of them had an agent of its own.
+        assert_eq!(shown(vec![]), [("a".into(), true)]);
+        assert_eq!(shown(vec![]), [("a".into(), true)]);
+        assert_eq!(chats.tile_of_session("11111111-1111-4111-8111-111111111111").is_some(), true);
+        // Tiles only, by slug: not the chats of Rozmowy.
+        let mut held: Vec<_> = chats.tile_conversations().into_keys().collect();
+        held.sort();
+        assert_eq!(held, ["a", "never-seen"]);
+        chats.close("seschat:a");
+        assert!(!chats.tile_conversations().contains_key("a"));
+        assert_eq!(shown(vec![]), []);
     }
 
     #[test]
