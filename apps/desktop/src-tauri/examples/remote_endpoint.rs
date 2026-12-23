@@ -336,6 +336,7 @@ impl Bridge for DemoBridge {
                 "path": path, "cut": false, "entries": [{ "name": "src", "folder": true, "size": 0 }, { "name": "README.md", "folder": false, "size": 2048 }],
             }),
             Action::ReadFile { path } => json!({ "path": path, "size": 2048, "text": "# Desk\n\nPlik z komputera.", "cut": false }),
+            Action::Inbox { .. } => json!({ "locked": false, "rows": [], "dots": [], "muted": [], "off": [] }),
             Action::Clipboard => json!({ "text": "tekst ze schowka komputera" }),
             Action::Upload { name, .. } => json!({ "path": format!("/tmp/{name}") }),
             other => {
@@ -480,6 +481,7 @@ async fn main() {
     let addrs: Vec<String> = endpoint.addr().ip_addrs().map(|a| format!("{host}:{}", a.port())).collect();
     let (token, _) = core.issue_token(now());
     let remote = Remote::serve(endpoint, core.clone());
+    let codes = core.clone();
     // Reading session output needs per-device terminal access (a desktop setting);
     // grant it to whoever pairs so the phone can show previews.
     tokio::spawn(async move {
@@ -492,14 +494,19 @@ async fn main() {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
     });
-    let mut payload = serde_json::to_value(remote.payload(token)).unwrap();
-    payload["addrs"] = serde_json::json!(addrs);
-    let code = format!(
-        "desk://pair/{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap())
-    );
-    println!("{code}");
+    let link = |token: String| {
+        let mut payload = serde_json::to_value(remote.payload(token)).unwrap();
+        payload["addrs"] = serde_json::json!(addrs);
+        format!("desk://pair/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap()))
+    };
+    println!("{}", link(token));
     eprintln!("remote endpoint ready on {addrs:?}");
-    std::future::pending::<()>().await;
-    remote.shutdown().await;
+    // DEMO_CODE=<file>: a new code is written there whenever the file is missing, to pair again with the same computer.
+    let Some(file) = std::env::var_os("DEMO_CODE") else { return std::future::pending().await };
+    loop {
+        if !std::path::Path::new(&file).exists() {
+            let _ = std::fs::write(&file, link(codes.issue_token(now()).0));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
 }
