@@ -1535,6 +1535,9 @@ fn drain_stderr(mut stderr: impl Read, tail: &Mutex<String>) {
     }
 }
 
+/// The chat of a tile, beside its terminal, is named after the tile (`tileChatId` in the window).
+pub(crate) const TILE_CHAT: &str = "seschat:";
+
 #[derive(Default)]
 pub struct Chats(Mutex<HashMap<String, Shared>>);
 
@@ -1729,6 +1732,42 @@ impl Chats {
         })
     }
 
+    /// The tiles whose chat has an agent of its own, with its conversation. A busy one tells no id rather than makes the list wait.
+    pub(crate) fn of_tiles(&self) -> Vec<(String, Option<String>)> {
+        let chats = self.0.lock().unwrap();
+        chats.iter().filter_map(|(id, chat)| {
+            Some((id.strip_prefix(TILE_CHAT)?.to_string(), chat.try_lock().ok().and_then(|chat| chat.session_id.clone())))
+        }).collect()
+    }
+
+    /// The tile whose chat holds this conversation now.
+    pub(crate) fn tile_of_session(&self, id: &str) -> Option<String> {
+        let chats: Vec<_> = self.0.lock().unwrap().iter()
+            .filter_map(|(chat, shared)| Some((chat.strip_prefix(TILE_CHAT)?.to_string(), shared.clone())))
+            .collect();
+        chats.into_iter().find_map(|(slug, chat)| {
+            let chat = chat.lock().unwrap();
+            (!chat.closed && chat.session_id.as_deref() == Some(id)).then_some(slug)
+        })
+    }
+
+    /// Ends the agent that works in the chat of a tile. False: it had none.
+    pub(crate) fn close_tile(&self, slug: &str) -> bool {
+        let id = format!("{TILE_CHAT}{slug}");
+        let open = self.0.lock().unwrap().contains_key(&id);
+        self.close(&id);
+        open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_for_test(&self, id: &str, session: &str) {
+        let config = Config {
+            computer: None, agent: Agent::Claude, permission: Permission::Ask, program: PathBuf::from("nonexistent-desk-chat-test-cli"),
+            cwd: std::env::current_dir().unwrap(), model: None, effort: None, env: vec![], disabled_mcp: vec![], mcp: Default::default(), acp: None,
+        };
+        self.start(id.into(), config, Some(session.into()), |_| {}).unwrap();
+    }
+
     pub(crate) fn close(&self, id: &str) {
         self.close_and_resume(id);
     }
@@ -1889,6 +1928,12 @@ pub fn chat_start(
     let app = handle.state::<crate::App>();
     let owners = app.owners();
     unlocked(&handle.state::<crate::lock::Lock>())?;
+    // The tile was closed while its chat was about to start: the agent would work on with nothing on the screen.
+    if let Some(slug) = chat_id.strip_prefix(TILE_CHAT)
+        && !owners.seen.contains_key(slug) && !owners.chats.contains_key(slug) && !app.sessions.has(slug)
+    {
+        return Err(tr!("Ta sesja jest już zamknięta.", "This session is already closed.").into());
+    }
     let mut account = account.filter(|a| !a.is_empty());
     let resume = if let Some(slug) = chat_id.strip_prefix("tile:") {
         if app.sessions.has(slug) {

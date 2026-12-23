@@ -863,6 +863,7 @@ fn session_history(app: State<App>, count: bool) -> Vec<conversations::history::
     // A temporary chat leaves no trace.
     let temporary = temp_chat::list(&support);
     found.retain(|s| !temporary.iter().any(|t| t.cwd == s.path));
+    conversations::history::add_leads(&mut found, &conversations::history::keep_leads(&support, &app.hooks.state_dir));
     for info in app.terminals() {
         if let Some(id) = tiles::terminal_id(&app.hooks.state_dir, &info)
             && let Some(session) = found.iter_mut().find(|s| s.id == id)
@@ -992,17 +993,33 @@ fn open_session_selected(
     let info = tmux::SessionInfo {
         slug: slug.clone(), path, agent, instance, account: account_tag.to_string(),
     };
+    let chats = handle.state::<chat::Chats>();
+    if chats.of_tiles().iter().any(|(tile, _)| *tile == slug) {
+        return Err(tr!(
+            format!("W sesji {slug} wciąż pracuje agent. Otwórz ją z listy sesji albo zakończ."),
+            format!("An agent is still working in session {slug}. Open it from the list of sessions or end it.")
+        ));
+    }
     if let Some(id) = &resume {
-        let chats = handle.state::<chat::Chats>();
-        if chats.owns_session(id) || owners.list(app.terminals(), &app.hooks.state_dir, &chats)
-            .iter().any(|tile| tile.session_id.as_ref() == Some(id))
-        {
+        let tile = chats.tile_of_session(id).or_else(|| {
+            let tiles = owners.list(app.terminals(), &app.hooks.state_dir, &chats);
+            tiles.into_iter().find(|tile| tile.session_id.as_ref() == Some(id)).map(|tile| tile.info.slug)
+        });
+        if let Some(slug) = tile {
+            return Err(tr!(
+                format!("Ta rozmowa jest już otwarta w sesji {slug}."),
+                format!("This conversation is already open in session {slug}.")
+            ));
+        }
+        if chats.owns_session(id) {
             return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
         }
     }
     permit.check(&lock)?;
     // A slug is used again: what ran under it before had a parent, this one does not.
     if !restore {
+        conversations::history::keep_leads(&env::support_dir(), &app.hooks.state_dir);
+        conversations::history::slug_reused(&env::support_dir(), &slug);
         tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
         tiles::forget_children(&app.hooks.state_dir, &slug)?;
     }
@@ -1171,6 +1188,62 @@ fn open_session(
     open_session_selected(&handle, path, agent, instance, command, resume, restore, account, 0, view.unwrap_or(tiles::View::Term), model, effort, &[], lock::Permit::Unlocked)
 }
 
+/// Opens a session the person closed, as it was: `resume` is the conversation of its terminal, `depth` its place in
+/// the tree. Its number in the project may be taken by a new session, and then it gets the next free one.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn reopen_session(
+    handle: AppHandle,
+    lock: State<lock::Lock>,
+    slug: String,
+    path: String,
+    agent: String,
+    instance: u32,
+    account: Option<String>,
+    command: Option<String>,
+    resume: Option<String>,
+    depth: u32,
+) -> Result<String, String> {
+    unlocked(&lock)?;
+    let app = handle.state::<App>();
+    let account = account.filter(|a| !a.is_empty());
+    let own = |a: Option<&str>| a.filter(|a| !a.is_empty() && *a != format!("{agent}-default")).map(str::to_string);
+    let tiles = app.tiles(&handle.state::<chat::Chats>());
+    let taken = |n: u32| tiles.iter().any(|t| {
+        t.info.path == path && t.info.agent == agent && t.info.instance == n && own(Some(&t.info.account)) == own(account.as_deref())
+    });
+    let free = (instance..=instance.saturating_add(64)).find(|n| !taken(*n))
+        .ok_or_else(|| tr!("W projekcie jest za dużo sesji.", "The project has too many sessions.").to_string())?;
+    // An agent that was opened and never written to has no conversation to go back to.
+    let accounts = accounts::list(&env::support_dir(), &env::home());
+    let resume = resume.filter(|id| conversations::history::exists(&accounts, &agent, id));
+    let opened = open_session_selected(
+        &handle, path, agent.clone(), free, command, resume, true, account.clone(), depth, tiles::View::Term, None, None, &[], lock::Permit::Unlocked,
+    )?;
+    if opened != slug {
+        let state = &app.hooks.state_dir;
+        tiles::remember_parent(state, &opened, None)?;
+        tiles::forget_children(state, &opened)?;
+    }
+    Ok(opened)
+}
+
+/// Puts a session that was opened again back under the one that gave it its work.
+#[tauri::command(async)]
+fn place_session(app: State<App>, lock: State<lock::Lock>, slug: String, parent: Option<String>, depth: u32) -> Result<(), String> {
+    unlocked(&lock)?;
+    let _owners = app.owners();
+    tiles::place(&app.hooks.state_dir, &slug, parent.as_deref().filter(|p| *p != slug), depth)
+}
+
+/// The open session that holds this conversation, in its chat or its terminal.
+#[tauri::command(async)]
+fn conversation_tile(app: State<App>, chats: State<chat::Chats>, id: String) -> Option<String> {
+    chats.tile_of_session(&id).or_else(|| {
+        app.tiles(&chats).into_iter().find(|tile| tile.session_id.as_ref() == Some(&id)).map(|tile| tile.info.slug)
+    })
+}
+
 /// The server of the VPN config saved for prompt rewriting (never the key).
 #[tauri::command]
 fn prompt_ai_vpn(app: State<App>) -> Option<String> {
@@ -1228,7 +1301,7 @@ async fn clone_project(parent: String, name: String, repo: String) -> Result<Str
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn kill_session(
     handle: AppHandle,
     app: State<App>,
@@ -1284,10 +1357,20 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
 }
 
 fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(), String> {
+    // Whose session it was is known now; its next one under this slug is another.
+    conversations::history::keep_leads(&env::support_dir(), &app.hooks.state_dir);
+    // Persistent mode first: the end of the closing turn must not start another round.
+    let chats = handle.state::<chat::Chats>();
+    for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
+        persistent_tools::chat_closed(handle, &id);
+    }
     let mut owners = app.owners();
+    // The chat has an agent of its own beside the terminal. The window closes it too, but only one it knows of.
+    let ended = chats.close_tile(&slug);
+    owners.seen.remove(&slug);
     if owners.chats.remove(&slug).is_some() {
-        handle.state::<chat::Chats>().close(&format!("tile:{slug}"));
-    } else {
+        chats.close(&format!("tile:{slug}"));
+    } else if !ended || app.sessions.has(&slug) {
         app.sessions.kill(&slug)?;
     }
     let _ = tiles::remember(&app.hooks.state_dir, &slug, None);
@@ -2805,8 +2888,8 @@ impl mcp::McpHost for DesktopMcpHost {
         }
         let mut instance = req.instance;
         if req.resume.is_none() {
-            let live = self.app.state::<App>().sessions.list();
-            while live.iter().any(|s| {
+            let live = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>());
+            while live.iter().map(|tile| &tile.info).any(|s| {
                 s.path == req.project_path && s.agent == req.agent && s.instance == instance
             }) && instance < 64
             {
@@ -3719,7 +3802,7 @@ pub fn run() {
             set_prompt_ai_vpn,
             open_session,
             set_tile_view,
-            kill_session,
+            kill_session, reopen_session, place_session, conversation_tile,
             restore_pending,
             restore_screen,
             restore_resume,

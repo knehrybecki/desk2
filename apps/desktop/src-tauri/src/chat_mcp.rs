@@ -137,10 +137,12 @@ pub fn handoff_conversation(app: &AppHandle, req: HandoffRequest) -> Result<Hand
 }
 
 pub(crate) fn next_instance(app: &AppHandle, project_path: &str, agent: &str) -> u32 {
-    let live = app.state::<crate::App>().sessions.list();
+    // Also a session whose terminal is gone while its agent still works.
+    let live = app.state::<crate::App>().tiles(&app.state::<crate::chat::Chats>());
     let mut instance = 0u32;
     while live
         .iter()
+        .map(|tile| &tile.info)
         .any(|s| s.path == project_path && s.agent == agent && s.instance == instance)
     {
         instance = instance.saturating_add(1);
