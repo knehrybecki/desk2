@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 import type { PhoneAction, PhoneBot, PhoneChoices, PhoneModels } from '@desk2/protocol';
 import { FONTS } from '../theme';
-import { big, branchName, effortFor, modelName } from './logic';
+import { branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
+import { EffortSlider } from './EffortSlider';
 import { botLine, botWorks } from './ListScreens';
 import { AskCard, type Ask } from './SessionScreens';
-import { Button, C, Card, Choice, Empty, Icon, ICON, Mark, Row, Section, Sheet, T } from './ui';
+import { Button, C, Card, Choice, Crown, Empty, Icon, ICON, Mark, Row, Section, Sheet, SwitchRow, T } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
@@ -48,10 +49,12 @@ export function AskSheet({ w, agent, ask, busy, onAnswer, onClose }: { w: Words;
 }
 
 /** The agent, its model and how hard it thinks, in one place. A tap works at once and the sheet stays open. */
-export function ModelSheet({ w, hint, permission, load, apply, explain, onClose }: {
+export function ModelSheet({ w, hint, permission, load, apply, setManager, explain, onClose }: {
   w: Words; hint: string; permission: string; load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
   /** `before`: what works now. Resolves to what to tell the user. */
-  apply: (next: PhoneModels, before: PhoneModels) => Promise<string>; onClose: () => void;
+  apply: (next: PhoneModels, before: PhoneModels) => Promise<string>;
+  /** Resolves to what to tell the user, too. */
+  setManager: (on: boolean) => Promise<string>; onClose: () => void;
 }) {
   const [data, setData] = useState<PhoneModels | null>(null);
   const [error, setError] = useState('');
@@ -96,30 +99,50 @@ export function ModelSheet({ w, hint, permission, load, apply, explain, onClose 
       }
     });
   };
-  const shown = data.agents.find((a) => a.id === (open ?? data.agent)) ?? data.agents[0];
+  /** In the same line as the models, but it never takes the place of one. */
+  const lead = (on: boolean) => {
+    const turn = (manager: boolean) => {
+      if (works.current) works.current = { ...works.current, manager };
+      setData((d) => d && { ...d, manager });
+    };
+    turn(on);
+    setNote({ text: w.changing, wrong: false });
+    line.current = line.current.then(async () => {
+      try {
+        const text = await setManager(on);
+        setNote({ text, wrong: false });
+      } catch (e) {
+        turn(!on);
+        setNote({ text: explain(e), wrong: true });
+      }
+    });
+  };
+  const auto = data.agents.find((a) => a.id === 'auto');
+  const agents = data.agents.filter((a) => a !== auto);
+  const byItself = !!auto && data.agent === auto.id;
+  const shown = agents.find((a) => a.id === (open ?? data.agent)) ?? (byItself ? undefined : agents[0]);
   const mine = !!shown && shown.id === data.agent;
   const model = mine ? shown.models.find((m) => m.id === data.model) : undefined;
   const wanted = query.trim().toLocaleLowerCase();
   const models = shown?.models.filter((m) => m.name.toLocaleLowerCase().includes(wanted)) ?? [];
-  const footer = model?.efforts.length ? (
-    <>
-      <View style={{ paddingHorizontal: 4 }}>
-        <T accessibilityRole="header" look="sm" bold>{w.effortRow}</T>
-        <T look="xs" muted>{w.effortNote}</T>
-      </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel={w.pickEffort} style={[s.choices, { gap: 6 }]}>
-        {model.efforts.map((e) => <Choice key={e} tight label={big(w.effortShort[e] ?? w.effort[e] ?? e)} say={w.effort[e]} on={e === data.effort} onPress={() => { if (e !== data.effort) pick(data.agent, data.model, e); }} style={s.effort} />)}
-      </View>
-    </>
-  ) : null;
+  const footer = model?.efforts.length ? <EffortSlider w={w} efforts={model.efforts} value={data.effort} onPick={(e) => pick(data.agent, data.model, e)} /> : null;
   return (
     <Sheet title={w.model} closeLabel={w.close} onClose={onClose} action={done} footer={footer}>
       <T look="sm" muted={!note.wrong} color={note.wrong ? C.minus : undefined} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
         {shown && !mine && data.agent ? w.modelMove(shown.name) : note.text || hint}
       </T>
-      {data.agents.length > 1 ? (
-        <View accessibilityRole="radiogroup" accessibilityLabel={w.agent} style={[s.choices, { paddingHorizontal: 16, paddingBottom: 8 }]}>
-          {data.agents.map((a) => (
+      {auto ? (
+        <Row
+          min={54} left={<View style={s.mode}><Icon d={ICON.spark} size={18} color={C.brand} /></View>} title={auto.name} note={w.autoNote} bold={byItself}
+          onPress={() => { if (byItself) setOpen(null); else pick(auto.id, '', ''); }} right={byItself ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
+        />
+      ) : null}
+      {data.manager === undefined ? null : (
+        <SwitchRow left={<View style={s.mode}><Crown size={18} /></View>} title={w.manager} note={w.managerNote} on={data.manager} onChange={() => lead(!data.manager)} />
+      )}
+      {agents.length > 1 ? (
+        <View accessibilityRole="radiogroup" accessibilityLabel={w.agent} style={[s.choices, { paddingHorizontal: 16, paddingVertical: 8 }]}>
+          {agents.map((a) => (
             <Choice
               key={a.id} label={a.name} on={a.id === shown?.id} left={<Mark agent={a.id} />} style={{ paddingLeft: 10 }}
               onPress={() => {
@@ -137,13 +160,12 @@ export function ModelSheet({ w, hint, permission, load, apply, explain, onClose 
       ) : null}
       {models.map((m) => (
         <Row
-          key={m.id} min={54} title={m.name} note={w.models[m.id]} bold={m === model} onPress={() => { if (m !== model) pick(shown.id, m.id, effortFor(m.efforts, data.effort)); }}
+          key={m.id} min={54} title={m.name} note={m.rates?.[effortFor(m.efforts, data.effort)] ?? w.models[m.id]} bold={m === model} onPress={() => { if (shown && m !== model) pick(shown.id, m.id, effortFor(m.efforts, data.effort)); }}
           right={m === model ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
         />
       ))}
       {wanted && !models.length ? <Empty text={w.nothingFound} /> : null}
-      {shown?.id === 'auto' && !models.length ? <Row min={54} title={w.byItself} /> : null}
-      {shown ? null : <Row min={54} title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
+      {shown || byItself ? null : <Row min={54} title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
       {permission ? <><Section name={w.permissionRow} /><Row min={54} title={w.permissionLong[permission] ?? permission} note={w.permissionNote} /></> : null}
     </Sheet>
   );
@@ -368,6 +390,6 @@ const s = StyleSheet.create({
   task: { minHeight: 76, maxHeight: 180, textAlignVertical: 'top' },
   done: { minHeight: 36, paddingHorizontal: 16, marginBottom: 6 },
   choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  effort: { flexGrow: 1, paddingHorizontal: 6 },
+  mode: { width: 24, alignItems: 'center' },
   clip: { gap: 4, borderRadius: 16, backgroundColor: C.raised, padding: 14 },
 });

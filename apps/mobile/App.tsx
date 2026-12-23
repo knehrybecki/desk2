@@ -472,6 +472,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
   };
 
+  const setManager = async (on: boolean): Promise<string> => {
+    if (slug) await act({ kind: 'setManager', slug, on });
+    askList();
+    return on ? w.managerOn : w.managerOff;
+  };
+
   // An older Desk has no chat with a bot for the phone.
   const openBot = (b: PhoneBot) => (b.form ? openSession(`bot:${b.id}`) : setSheet({ k: 'bot', bot: b }));
   const editBot = (b: PhoneBot) => { if (b.form) open({ k: 'botForm', id: b.id, form: b.form }); };
@@ -607,7 +613,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <ChatScreen
           {...shared} key={top.slug} now={now} terminalHint={state === 'waiting' && !card && plain && !chat?.window} onTerminal={() => setStack([{ ...top, terminal: true }])} onFiles={(f) => open({ k: 'changes', files: f })}
           chat={{
-            agent: kind === 'bot' || shared1 || fresh1 ? '' : agent, bots: bot ? [bot] : kind === 'team' ? bots?.bots ?? NONE : NONE, title, note: place, tabs: shared.tabs, turns: chat?.turns ?? NONE, busy: state === 'working', cut: chat?.cut ?? false, message,
+            agent: kind === 'bot' || shared1 || fresh1 ? '' : agent, bots: bot ? [bot] : kind === 'team' ? bots?.bots ?? NONE : NONE, title, note: place, manager: plain && !!current?.manager, tabs: shared.tabs, turns: chat?.turns ?? NONE, busy: state === 'working', cut: chat?.cut ?? false, message,
             hello: fresh1 ? { title: w.talkTitle, text: w.talkText } : undefined, error: chat?.error,
             waiting: [...queued, ...(written[top.slug] ?? NONE).map((m) => m.text)],
           }}
@@ -854,7 +860,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           ]}
         />
       );
-      case 'model': return <ModelSheet w={w} hint={slug === NEW_TALK ? w.modelNew : w.modelHint} permission={slug === NEW_TALK ? '' : chat?.permission ?? ''} load={loadModels} apply={applyModel} explain={explain} onClose={close} />;
+      case 'model': return <ModelSheet w={w} hint={slug === NEW_TALK ? w.modelNew : w.modelHint} permission={slug === NEW_TALK ? '' : chat?.permission ?? ''} load={loadModels} apply={applyModel} setManager={setManager} explain={explain} onClose={close} />;
       case 'attach': return <ListSheet w={w} title={w.attach} onClose={close} items={([['photo', w.photo], ['camera', w.camera], ['document', w.document]] as const).map(([kind, label]) => ({ name: label, run: () => { void attach(kind); } }))} />;
       case 'unlock': return <UnlockSheet w={w} name={name} onUnlock={unlock} onClose={close} />;
       case 'clipboard': return (

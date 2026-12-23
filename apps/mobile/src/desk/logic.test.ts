@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blocks, spans } from './blocks';
 import {
-  NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
+  NO_LAYERS, ago, allFiles, branchName, changes, combo, effortAt, effortFor, effortTier, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
   whenText, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
@@ -30,6 +30,33 @@ describe('lists', () => {
     expect(places(sessionRows(all, [], new Set(), w)).map((p) => [p.name, p.waiting, p.branches.map((b) => [b.name, b.rows.map((r) => r.session.slug)])])).toEqual([
       ['sklep', 1, [['main', ['a', 'c']], ['nowe', ['b']]]], ['stary', 0, [['', ['d']]]],
     ]);
+  });
+  it('puts the sessions that a lead opened under it, also those in another copy of the project', () => {
+    const project = { path: '/sklep', name: 'sklep', color: '#fff', group: null };
+    const all = [
+      session('kid', 'waiting', 0, { project, branch: 'nowe', parent: 'lead', uses: 'Opus 5.6 · Wysoki', said: 'Pytam' }), session('lead', 'idle', 0, { project, branch: 'main', manager: true }),
+      session('grandkid', 'idle', 0, { project, branch: 'main', parent: 'kid' }), session('other', 'idle', 0, { project, branch: 'main', parent: 'gone' }),
+      session('x', 'idle', 0, { project, branch: 'main', parent: 'y' }), session('y', 'idle', 0, { project, branch: 'main', parent: 'x' }),
+    ];
+    const tree = (rows: any[]) => places(rows).map((p) => [p.waiting, p.branches.map((b) => [b.name, b.rows.map((r) => [r.session.slug, r.depth])])]);
+    const rows = sessionRows(all, [], new Set(), w);
+    expect(tree(rows)).toEqual([[1, [['main', [['lead', 0], ['kid', 1], ['grandkid', 2], ['other', 0], ['x', 0], ['y', 0]]]]]]);
+    // What it asks matters more than the model, and both do not fit.
+    expect(rows[0].line).toBe('Claude, Pytam');
+    expect(sessionRows([{ ...all[0], state: 'working' }], [], new Set(), w)[0].line).toBe('Opus 5.6 · Wysoki, Pytam');
+    // The lead is not among what was found: its session stands by itself.
+    expect(tree(sessionRows(all, [], new Set(), w, 'pytam'))).toEqual([[1, [['nowe', [['kid', 0]]]]]]);
+  });
+  it('knows where on the effort slider a finger is', () => {
+    expect([-20, 0, 60, 140, 240, 900].map((x) => effortAt(x, 240, 3))).toEqual([0, 0, 0, 1, 2, 2]);
+    expect([effortAt(50, 0, 3), effortAt(50, 240, 1)]).toEqual([0, 0]);
+  });
+  it('colours the effort like the computer', () => {
+    const five = ['low', 'medium', 'high', 'xhigh', 'max'];
+    expect(five.map((e) => effortTier(e, five))).toEqual(['low', 'mid', 'high', 'max', 'max']);
+    expect(['low', 'medium', 'high'].map((e) => effortTier(e, ['low', 'medium', 'high']))).toEqual(['low', 'mid', 'max']);
+    expect(effortTier('high', ['high'])).toBe('high');
+    expect(effortTier('', five)).toBe('mid');
   });
   it('knows a session from a chat, a bot, the team and Dot', () => {
     expect(['desk-claude-1', 'talk:session:1', 'bot:b', 'team:', 'dot:d'].map(kindOf)).toEqual(['session', 'talk', 'bot', 'team', 'dot']);

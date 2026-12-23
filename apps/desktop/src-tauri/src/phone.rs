@@ -116,6 +116,8 @@ pub enum Action {
     /// The models that a conversation can change to.
     Models { slug: String },
     SetModel { slug: String, agent: String, model: String, effort: String },
+    /// Manager mode of a conversation: its agent gives the work to others.
+    SetManager { slug: String, on: bool },
     /// Conversations without a project (Rozmowy).
     Talks,
     NewTalk {
@@ -165,7 +167,7 @@ impl Action {
     pub fn in_window(&self) -> bool {
         match self {
             Self::Chat { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
-            Self::Answer { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
+            Self::Answer { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
             | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } => true,
             _ => false,
@@ -177,7 +179,7 @@ impl Action {
             Self::Computer => Right::Paired,
             Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
-            | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
+            | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
             | Self::SaveBotMemory { .. } => Right::Sessions,
             Self::Answer { .. } => Right::Approvals,
@@ -531,6 +533,8 @@ mod tests {
         let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
         assert!(read(json!({ "kind": "chat", "slug": "talk:chat-1" })).in_window());
         assert!(!read(json!({ "kind": "chat", "slug": "desk-claude-1" })).in_window());
+        let lead = read(json!({ "kind": "setManager", "slug": "desk-claude-1", "on": true }));
+        assert!(lead.in_window() && matches!(lead.right(), Right::Sessions));
         let talk = read(json!({ "kind": "newTalk", "text": "cześć" }));
         assert!(talk.in_window() && talk.check().is_ok());
         assert!(read(json!({ "kind": "newTalk", "text": " " })).check().is_err());

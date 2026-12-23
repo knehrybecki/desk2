@@ -50,6 +50,9 @@ export const ICON = {
   branch: 'M7 4v11M7 15a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM17 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5ZM17 9c0 4-4 4-10 6',
   dot: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9ZM12 8.5l3 1.75v3.5L12 15.5l-3-1.75v-3.5Z',
   team: 'M9 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.5M17 14a5 5 0 0 1 3.5 5',
+  flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5Z',
+  spark: 'M11 4c.8 4.2 2.8 6.2 7 7-4.2.8-6.2 2.8-7 7-.8-4.2-2.8-6.2-7-7 4.2-.8 6.2-2.8 7-7ZM19 3v4M17 5h4',
+  under: 'M7 5v7a3 3 0 0 0 3 3h8M14.5 11.5 18 15l-3.5 3.5',
   templates: 'M4 4h7v7H4ZM13 4h7v7h-7ZM4 13h7v7H4ZM13 13h7v7h-7Z',
 };
 
@@ -100,8 +103,24 @@ export function AgentIcon({ agent, size = 15 }: { agent: string; size?: number }
   return <Icon d={d} size={size} color={color} width={2.2} />;
 }
 
-export function Mark({ agent }: { agent: string }) {
-  return <View style={s.mark}><AgentIcon agent={agent} /></View>;
+const CROWN = 'M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294ZM5 21h14';
+
+/** Manager mode: this one gives work to others. */
+export function Crown({ size = 14 }: { size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d={CROWN} fill={C.waiting} stroke={C.waiting} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+export function Mark({ agent, crown }: { agent: string; crown?: boolean }) {
+  return (
+    <View style={s.mark}>
+      <AgentIcon agent={agent} />
+      {crown ? <View style={s.crown}><Crown /></View> : null}
+    </View>
+  );
 }
 
 /** Android's own font has no 600 and shows it as regular text; its 500 is a family of its own. */
@@ -202,14 +221,16 @@ export function Button({ label, onPress, kind, disabled, style }: {
 
 /** A row of a list: something on the left, one or two lines, something on the right. */
 export function Row({ left, title, note, noteColor, bold, right, onPress, onLongPress, min = 64, label, indent }: {
-  left?: ReactNode; title: string; note?: string; noteColor?: string; bold?: boolean; right?: ReactNode; indent?: boolean;
+  left?: ReactNode; title: string; note?: string; noteColor?: string; bold?: boolean; right?: ReactNode;
+  /** `true`: under the name of a branch. A number: that far from the edge. */
+  indent?: boolean | number;
   onPress?: () => void; onLongPress?: () => void; min?: number; label?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label ?? [title, note].filter(Boolean).join(', ')}
       disabled={!onPress} onPress={onPress} onLongPress={onLongPress}
-      style={({ pressed }) => [s.row, { minHeight: min }, indent && { paddingLeft: 36 }, pressed && s.pressed]}
+      style={({ pressed }) => [s.row, { minHeight: min }, !!indent && { paddingLeft: indent === true ? 36 : indent }, pressed && s.pressed]}
     >
       {left}
       <View style={s.rowText}>
@@ -221,14 +242,15 @@ export function Row({ left, title, note, noteColor, bold, right, onPress, onLong
   );
 }
 
-export function SwitchRow({ title, note, on, onChange, disabled }: {
-  title: string; note?: string; on: boolean; onChange: () => void; disabled?: boolean;
+export function SwitchRow({ left, title, note, on, onChange, disabled }: {
+  left?: ReactNode; title: string; note?: string; on: boolean; onChange: () => void; disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="switch" accessibilityLabel={title} accessibilityHint={note} accessibilityState={{ checked: on, disabled: !!disabled }}
       disabled={disabled} onPress={onChange} style={[s.row, disabled && { opacity: 0.5 }]}
     >
+      {left}
       <View style={s.rowText}>
         <T>{title}</T>
         {note ? <T look="xs" muted>{note}</T> : null}
@@ -326,6 +348,7 @@ export function Sheet({ title, onClose, closeLabel, action, footer, children }: 
 
 const s = StyleSheet.create({
   mark: { width: 24, height: 24, borderRadius: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
+  crown: { position: 'absolute', top: -10, left: 5 },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   round: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   pressed: { backgroundColor: 'rgba(150,175,255,0.08)' },

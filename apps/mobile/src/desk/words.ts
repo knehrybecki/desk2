@@ -54,7 +54,9 @@ const pl = {
   },
   permissionLong: { read: 'Tylko odczyt', ask: 'Pytaj o zgodę', edits: 'Sam zmienia pliki', auto: 'Automatycznie', yolo: 'Pełny dostęp' } as Record<string, string>,
   permissionNote: 'Zmienisz to w Desku na komputerze.',
-  effort: { low: 'niski', medium: 'średni', high: 'wysoki', xhigh: 'bardzo wysoki', max: 'maksymalny' } as Record<string, string>, effortShort: { xhigh: 'b. wysoki', max: 'maks.' } as Record<string, string>, effortNote: 'Wyższy myśli dłużej i zużywa więcej limitu.',
+  effort: { low: 'niski', medium: 'średni', high: 'wysoki', xhigh: 'bardzo wysoki', max: 'maksymalny' } as Record<string, string>, effortNote: 'Wyższy myśli dłużej i zużywa więcej limitu.',
+  manager: 'Kierownik', managerNote: 'Zleca innym modelom', managerOn: 'Tryb Kierownika włączony. Zadziała od następnej wiadomości.', managerOff: 'Tryb Kierownika wyłączony.', autoNote: 'Dobiera model do promptu',
+  subsession: 'podsesja', helper: 'Sub-agent', helperStates: { running: 'pracuje', done: 'zakończony', failed: 'błąd' } as Record<'running' | 'done' | 'failed', string>,
 
   command: 'Wpisz polecenie', commandLabel: 'Polecenie', run: 'Uruchom', terminal: 'Terminal', noOutput: 'Terminal jest pusty.',
   keys: { Escape: 'Escape', Tab: 'Tab', Ctrl: 'Control', Up: 'Strzałka w górę', Down: 'Strzałka w dół', Left: 'Strzałka w lewo', Right: 'Strzałka w prawo' } as Record<string, string>,
@@ -192,7 +194,9 @@ const en: Words = {
   },
   permissionLong: { read: 'Read only', ask: 'Ask for approval', edits: 'Edits files on its own', auto: 'Automatic', yolo: 'Full access' },
   permissionNote: 'Change it in Desk on the computer.',
-  effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'very high', max: 'maximum' }, effortShort: { max: 'max' }, effortNote: 'Higher thinks longer and uses more of the limit.',
+  effort: { low: 'low', medium: 'medium', high: 'high', xhigh: 'very high', max: 'maximum' }, effortNote: 'Higher thinks longer and uses more of the limit.',
+  manager: 'Manager', managerNote: 'Gives work to other models', managerOn: 'Manager mode is on. It works from the next message.', managerOff: 'Manager mode is off.', autoNote: 'Picks a model for the prompt',
+  subsession: 'subsession', helper: 'Sub-agent', helperStates: { running: 'working', done: 'done', failed: 'failed' },
 
   command: 'Type a command', commandLabel: 'Command', run: 'Run', terminal: 'Terminal', noOutput: 'The terminal is empty.',
   keys: { Escape: 'Escape', Tab: 'Tab', Ctrl: 'Control', Up: 'Up arrow', Down: 'Down arrow', Left: 'Left arrow', Right: 'Right arrow' },

@@ -539,6 +539,19 @@ describe('conversation', () => {
     expect(get('Toast').message).toBe('Changed.');
   });
 
+  it('turns the lead on from the model sheet and says when it works', async () => {
+    const { get, actions, settle } = await shell({ on: {
+      chat: () => ({ type: 'done', data: { ...chatOf(), window: true } }), setManager: () => ({ type: 'done', data: {} }),
+    } });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    expect(get('ChatScreen').chat.manager).toBe(false);
+    get('ChatScreen').composer.props.onModel();
+    await settle();
+    expect(await get('ModelSheet').setManager(true)).toBe('Manager mode is on. It works from the next message.');
+    expect(actions('setManager')).toEqual([{ kind: 'setManager', slug, on: true }]);
+  });
+
   it('changes Claude in a terminal by its own commands and shows the choice until Claude tells it', async () => {
     let told: any = { model: 'claude-opus-5-6', effort: 'high' };
     let n = 0;

@@ -1263,6 +1263,8 @@ export type PhoneAction =
   | { kind: "models"; slug: string }
   /** Answers `{ waits, applies }`. `waits`: it starts to work only after what the agent does now. */
   | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
+  /** Only where `PhoneModels.manager` is given. */
+  | { kind: "setManager"; slug: string; on: boolean }
   | { kind: "talks" }
   | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string }
   | { kind: "renameTalk"; id: string; title: string }
@@ -1318,9 +1320,19 @@ export interface PhoneSession extends RemoteSession {
   said: string;
   /** The project as the window of Desk shows it; absent from older desktops and while the window does not answer. */
   project?: PhoneProject;
+  /** The session that opened this one. */
+  parent?: string | null;
+  /** Manager mode is on: the crown. */
+  manager?: boolean;
+  /** Of a session that another one opened: its model and effort in words. */
+  uses?: string;
+  /** The sub-agents that work inside this session now. */
+  helpers?: PhoneHelper[];
 }
 
-export interface PhoneProject { path: string; name: string; color: string; group: string | null }
+export interface PhoneHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
+
+export interface PhoneProject{ path: string; name: string; color: string; group: string | null }
 
 /** What the agent in a chat waits for. */
 export interface PhoneAsk {
@@ -1333,9 +1345,17 @@ export interface PhoneAsk {
   questions: { question: string; header: string; options: string[]; multi: boolean }[];
 }
 
-export interface PhoneModel { id: string; name: string; efforts: string[] }
+export interface PhoneModel {
+  id: string; name: string; efforts: string[];
+  /** Score and cost by effort ("" for a model without one), as the desktop writes them: "IQ 57 · $0.42/task". */
+  rates?: Record<string, string>;
+}
 export interface PhoneAgent { id: string; name: string; models: PhoneModel[] }
-export interface PhoneModels { agent: string; model: string; effort: string; agents: PhoneAgent[] }
+export interface PhoneModels {
+  agent: string; model: string; effort: string; agents: PhoneAgent[];
+  /** Manager mode; missing where it cannot be changed. */
+  manager?: boolean;
+}
 
 /** A conversation without a project. `id` is its slug. */
 export interface PhoneTalk {

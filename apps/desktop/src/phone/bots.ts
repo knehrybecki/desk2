@@ -1,6 +1,7 @@
 import type { AgentInfo, Bot, BotReply, BotRun, BotSpec, BotTemplate, BotTrigger, PhoneAgent, PhoneBot, PhoneBotForm, RemoteSession } from "@desk2/protocol";
 import { BOT_AVATARS, OPENBOT_QUICK_PRESETS } from "@/lib/botPresets";
 import type { Catalog } from "@/lib/chatChoices";
+import { formatCostPerTask, formatIntelligence, matchModelBenchmark, type ModelBenchmark } from "@/lib/modelBenchmarks";
 import {
   AGENTS, botModelsForAgent, draftFromSpec, effortsForBotModel, findBotModelOption, installedBotAgentIds,
   primaryTrigger, resolveBotModelIdForEffort, scheduleLabel, specFromDraft, specOf, triggerLabel,
@@ -10,14 +11,24 @@ import {
 
 type Tr = (text: string) => string;
 
-/** Agents with their models, by the names that a bot has for them. */
-export function phoneAgents(agents: readonly AgentInfo[], catalog: Catalog | undefined, geminiProgram: string | undefined): PhoneAgent[] {
+/** Agents with their models, by the names that a bot has for them. `benchmarks`: as in the list of models on the desktop. */
+export function phoneAgents(
+  agents: readonly AgentInfo[], catalog: Catalog | undefined, geminiProgram: string | undefined, benchmarks: readonly ModelBenchmark[],
+): PhoneAgent[] {
   return installedBotAgentIds(agents).map((id) => {
     const models = botModelsForAgent(id, catalog, geminiProgram);
     return {
       id,
       name: AGENTS[id as keyof typeof AGENTS] ?? id,
-      models: models.map((m) => ({ id: m.id, name: m.name, efforts: effortsForBotModel(id, m.id, models) })),
+      models: models.map((m) => {
+        const efforts = effortsForBotModel(id, m.id, models);
+        const rates = Object.fromEntries((efforts.length ? efforts : [""]).flatMap((effort) => {
+          const bench = matchModelBenchmark(m, effort || null, benchmarks);
+          const text = [formatIntelligence(bench?.intelligenceIndex), formatCostPerTask(bench?.costPerTaskUsd)].filter(Boolean).join(" · ");
+          return text ? [[effort, text]] : [];
+        }));
+        return { id: m.id, name: m.name, efforts, ...(Object.keys(rates).length && { rates }) };
+      }),
     };
   });
 }

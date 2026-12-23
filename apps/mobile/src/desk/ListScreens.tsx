@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { PhoneBot, PhoneBots, PhoneUsage } from '@desk2/protocol';
+import type { PhoneBot, PhoneBots, PhoneHelper, PhoneUsage } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import { BotFace } from './BotFace';
 import { ago, agentName, type AskRow, type Place, type SessionRow, type TalkRow } from './logic';
@@ -40,6 +40,33 @@ export function Tabs({ w, tab, waiting, onOpen, onMore }: {
 
 export type Part = 'projects' | 'talks';
 
+const Under = () => <Icon d={ICON.under} size={16} width={2} color={C.muted} />;
+
+/** The agent of a session: with a crown when it leads others, with an arrow when another one opened it. */
+function Sign({ row }: { row: SessionRow & { depth?: number } }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      {row.depth ? <Under /> : null}
+      <Mark agent={row.session.agent} crown={row.session.manager} />
+    </View>
+  );
+}
+
+const spoken = (row: SessionRow & { depth?: number }, w: Words) =>
+  [row.title, row.session.manager ? w.manager : '', row.depth ? w.subsession : '', row.line].filter(Boolean).join(', ');
+
+/** A sub-agent inside a session: only to be seen, it has no conversation of its own. */
+function HelperRow({ w, helper, indent }: { w: Words; helper: PhoneHelper; indent: number }) {
+  const state = w.helperStates[helper.status];
+  return (
+    <View accessible accessibilityLabel={[w.helper, helper.name, helper.task, state].filter(Boolean).join(', ')} style={[s.helper, { paddingLeft: indent }]}>
+      <Under />
+      <T look="xs" one style={{ flex: 1 }}><T look="xs" style={MEDIUM}>{helper.name}</T>{helper.task ? <T look="xs" muted>{`  ${helper.task}`}</T> : null}</T>
+      <T look="xs" color={helper.status === 'failed' ? C.minus : helper.status === 'running' ? C.brand : C.muted}>{state}</T>
+    </View>
+  );
+}
+
 function PlaceBlock({ w, locale, now, place, onOpen, onNew }: {
   w: Words; locale: string; now: number; place: Place; onOpen: (slug: string) => void; onNew: () => void;
 }) {
@@ -62,13 +89,19 @@ function PlaceBlock({ w, locale, now, place, onOpen, onNew }: {
       {open ? place.branches.map((b) => (
         <View key={b.name}>
           {b.name ? <View style={s.branch}><Icon d={ICON.branch} size={14} width={2} color={C.muted} /><T look="xs" mono muted one style={{ flexShrink: 1 }}>{b.name}</T></View> : null}
-          {b.rows.map((row) => (
-            <Row
-              key={row.session.slug} min={60} indent left={<Mark agent={row.session.agent} />} title={row.title} note={row.line} bold={row.group === 'waiting' || row.fresh}
-              noteColor={row.group === 'waiting' ? C.waiting : row.fresh ? C.done : undefined} onPress={() => onOpen(row.session.slug)}
-              right={row.session.lastActiveTs ? <T look="xs" muted style={s.when}>{ago(row.session.lastActiveTs * 1000, now, w, locale)}</T> : null}
-            />
-          ))}
+          {b.rows.map((row) => {
+            const indent = 36 + Math.min(row.depth, 3) * 16;
+            return (
+              <View key={row.session.slug}>
+                <Row
+                  min={60} indent={indent} left={<Sign row={row} />} title={row.title} note={row.line} label={spoken(row, w)} bold={row.group === 'waiting' || row.fresh}
+                  noteColor={row.group === 'waiting' ? C.waiting : row.fresh ? C.done : undefined} onPress={() => onOpen(row.session.slug)}
+                  right={row.session.lastActiveTs ? <T look="xs" muted style={s.when}>{ago(row.session.lastActiveTs * 1000, now, w, locale)}</T> : null}
+                />
+                {row.session.helpers?.map((h) => <HelperRow key={h.id} w={w} helper={h} indent={indent + 16} />)}
+              </View>
+            );
+          })}
         </View>
       )) : null}
     </View>
@@ -160,7 +193,7 @@ export function HomeScreen({ w, locale, now, status, online, part, onPart, loadi
                     <Row key={row.id} left={<Mark agent={row.agent} />} title={row.title} note={row.line} noteColor={C.waiting} bold onPress={() => onAsk(row.id)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
                   ))}
                   {waiting.map((row) => (
-                    <Row key={row.session.slug} left={<Mark agent={row.session.agent} />} title={row.title} note={row.line} noteColor={C.waiting} bold onPress={() => onOpen(row.session.slug)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
+                    <Row key={row.session.slug} left={<Sign row={row} />} title={row.title} note={row.line} label={spoken(row, w)} noteColor={C.waiting} bold onPress={() => onOpen(row.session.slug)} right={<Icon d={ICON.right} size={16} width={2} color={C.muted} />} />
                   ))}
                 </Card>
               </>
@@ -295,6 +328,7 @@ const s = StyleSheet.create({
   place: { flexDirection: 'row', alignItems: 'center', paddingTop: 12, paddingLeft: 16, paddingRight: 8 },
   placeName: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   branch: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 4, paddingBottom: 2, paddingLeft: 36, paddingRight: 16 },
+  helper: { minHeight: 32, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 16 },
   when: { alignSelf: 'flex-start', paddingTop: 3 },
   fab: { position: 'absolute', right: 16, bottom: 16, width: 56, height: 56, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   face: { width: 44, height: 44, borderRadius: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },

@@ -57,6 +57,12 @@ export function threadEffort(meta: Pick<ThreadMeta, "tileAgent" | "modelIdx" | "
   return agent === "claude" || agent === "codex" ? effortArg(agent, meta.effort) : null;
 }
 
+/** The agents that a lead can give work to. */
+export function chatPeers(agents: readonly AgentInfo[]): string[] {
+  const installed = agents.filter((a) => a.installed && [...BUILTIN_CHAT, "antigravity"].includes(a.id));
+  return [...new Set(installed.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))];
+}
+
 /**
  * What a tile's own chat starts with. It is never locked to one agent: the person can switch between every installed
  * provider, Auto, Kierownik and Claude profile.
@@ -67,14 +73,13 @@ export function tileChatOptions(
   // The same choice as for the agent's terminal (`Layout::perm_for`).
   const perm = layout?.agentPerms?.[agent.trim().toLowerCase()] ?? layout?.permDefault;
   const program = agent === "antigravity" || agent === "agy" ? "gemini" : agent;
-  const installed = agents.filter((a) => a.installed && [...BUILTIN_CHAT, "antigravity"].includes(a.id));
   return {
     id: tileChatId(slug), tile: slug, mirror: false, cwd: path, projectPath: path,
     projectName: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
     modelIdx: Math.max(0, CHAT_MODELS.findIndex((m) => m.agent === program)),
     perm: perm === "yolo" ? "yolo" : "ask",
     account: account || undefined,
-    availableAgents: [...new Set(installed.map((a) => (a.id === "antigravity" || (a.id === "gemini" && a.command === "agy") ? "agy" : a.id)))],
+    availableAgents: chatPeers(agents),
   };
 }
 

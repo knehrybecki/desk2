@@ -6,7 +6,7 @@ import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { BotFace } from './BotFace';
 import { agentName, allFiles, changes, folderName, isShell, lasted } from './logic';
 import { Markdown } from './Markdown';
-import { Action, AgentIcon, Button, C, Dot, Empty, Icon, IconButton, ICON, MEDIUM, Page, Round, Row, STRONG, T, Top } from './ui';
+import { Action, AgentIcon, Button, C, Crown, Dot, Empty, Icon, IconButton, ICON, MEDIUM, Page, Round, Row, STRONG, T, Top } from './ui';
 import type { Words } from './words';
 
 export interface Ask {
@@ -20,14 +20,15 @@ export interface Ask {
 type OnAnswer = (allow: boolean, answers?: Record<string, string>) => void;
 
 /** Back, the title in the middle, the menu and the number of open sessions. */
-function SessionTop({ w, title, note, agent, tabs, onBack, onMenu, onTabs }: {
-  w: Words; title: string; note: string; agent?: string; tabs: number; onBack: () => void; onMenu?: () => void; onTabs?: () => void;
+function SessionTop({ w, title, note, agent, manager, tabs, onBack, onMenu, onTabs }: {
+  w: Words; title: string; note: string; agent?: string; manager?: boolean; tabs: number; onBack: () => void; onMenu?: () => void; onTabs?: () => void;
 }) {
   return (
     <Top onBack={onBack} backLabel={onTabs ? w.backToSessions : w.backToList} middle={(
-      <Pressable accessibilityRole={onMenu ? 'button' : 'header'} accessibilityLabel={onMenu ? `${title}, ${w.more}` : title} disabled={!onMenu} onPress={onMenu} style={s.title}>
+      <Pressable accessibilityRole={onMenu ? 'button' : 'header'} accessibilityLabel={[title, manager && w.manager, onMenu && w.more].filter(Boolean).join(', ')} disabled={!onMenu} onPress={onMenu} style={s.title}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' }}>
           {agent ? <AgentIcon agent={agent} /> : null}
+          {manager ? <Crown size={15} /> : null}
           <T bold one style={{ flexShrink: 1 }}>{title}</T>
         </View>
         <T look="xs" muted one>{note}</T>
@@ -195,6 +196,8 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
 
 export interface ChatView {
   agent: string; title: string; note: string; tabs: number;
+  /** It leads other sessions: the crown. */
+  manager?: boolean;
   /** The bots that answer here: one, or the whole team. */
   bots: PhoneBot[];
   turns: PhoneTurn[]; busy: boolean; cut: boolean;
@@ -219,7 +222,7 @@ export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswe
   const turns = all ? chat.turns : chat.turns.slice(-8);
   return (
     <Page bottom>
-      <SessionTop w={w} title={chat.title} note={chat.note} agent={chat.agent} tabs={chat.tabs} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      <SessionTop w={w} title={chat.title} note={chat.note} agent={chat.agent} manager={chat.manager} tabs={chat.tabs} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView
           ref={list} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}

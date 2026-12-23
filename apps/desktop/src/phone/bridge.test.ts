@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 
 const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
@@ -155,6 +155,51 @@ describe("sessions", () => {
     const rows = await bridge.answer({ kind: "overview" }) as { slug: string; branch: string; project: { name: string; color: string } }[];
     expect(rows.map((r) => [r.project.name, r.branch, r.slug])).toEqual([["a", "main", "t"], ["b", "main", "a"], ["b", "nowe", "w"]]);
     expect(rows[1].project.color).toMatch(/^#/);
+  });
+
+  it("lists the crown, the parent and the working helpers, like the tree on the desktop", async () => {
+    const { bridge, store, now, chat } = setup();
+    now.sessions = [...now.sessions, { ...session("kid", "/a"), parent: "a" } as SessionInfo];
+    now.model = () => {
+      const model = buildSesModel({ projects: now.projects, sessions: now.sessions, hidden: [], states: [], branches: new Map(), layout, now: 0 });
+      return { ...model, sessions: model.sessions.map((s) => ({
+        ...s, ...(s.slug === "a" && { manager: true, helpers: [{ id: "h1", name: "Explore", task: "Szuka plików", status: "running" as const }] }), ...(s.slug === "kid" && { model: "Opus 5.6 · Wysoki" }),
+      })) };
+    };
+    await chat("a");
+    const rows = await bridge.answer({ kind: "overview" }) as { slug: string }[];
+    expect(rows.find((r) => r.slug === "a")).toMatchObject({ manager: true, helpers: [{ id: "h1", name: "Explore", task: "Szuka plików", status: "running" }] });
+    expect(rows.find((r) => r.slug === "kid")).toMatchObject({ parent: "a", uses: "Opus 5.6 · Wysoki" });
+    expect(rows.find((r) => r.slug === "t")).not.toHaveProperty("manager");
+    expect(store.get("seschat:a")).toBeDefined();
+  });
+
+  it("makes a conversation the lead and back, without touching its model", async () => {
+    const { bridge, store } = setup();
+    expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ manager: false });
+    const { selectedModel, routeReason } = store.get("seschat:a")!.meta;
+    expect(await bridge.answer({ kind: "setManager", slug: "a", on: true })).toEqual({});
+    expect(store.get("seschat:a")!.meta).toMatchObject({ managerMode: true, availableAgents: ["claude", "codex"] });
+    expect(store.get("seschat:a")!.meta).toMatchObject({ ...(selectedModel && { selectedModel }), ...(routeReason && { routeReason }) });
+    expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ manager: true });
+    await bridge.answer({ kind: "setManager", slug: "a", on: false });
+    expect(store.get("seschat:a")!.meta.managerMode).toBe(false);
+    // A bot has its own settings; the phone does not offer it.
+    expect(await bridge.answer({ kind: "models", slug: "bot:b1" })).not.toHaveProperty("manager");
+    await expect(bridge.answer({ kind: "setManager", slug: "bot:b1", on: true })).rejects.toThrow();
+  });
+
+  it("tells what each model scores and costs at each effort", async () => {
+    const { bridge } = setup();
+    fetchCatalog.mockResolvedValue({ errors: [], models: [
+      { id: "opus", name: "Opus 5.6", agent: "claude", efforts: ["low", "high"] }, { id: "odd", name: "Zupełnie nieznany", agent: "claude", efforts: ["low"] },
+    ] });
+    const { agents } = await bridge.answer({ kind: "models", slug: "a" }) as PhoneModels;
+    const { models } = agents.find((a) => a.id === "claude")!;
+    const opus = models.find((m) => m.id === "opus")!;
+    expect(Object.keys(opus.rates!)).toEqual(["low", "high"]);
+    expect(opus.rates!.high).toMatch(/^IQ \d+ · \$\d+\.\d\d\/task$/);
+    expect(models.find((m) => m.id === "odd")).not.toHaveProperty("rates");
   });
 
   it("gives a new session its first message once the window has it", async () => {

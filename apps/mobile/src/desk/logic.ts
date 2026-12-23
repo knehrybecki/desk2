@@ -52,6 +52,8 @@ export interface SessionRow {
   /** Finished since the user last looked at it. */
   fresh: boolean;
 }
+/** `depth`: how many sessions above it in the tree gave work to one another. */
+export interface TreeRow extends SessionRow { depth: number }
 
 const found = (query: string, texts: string[]) => {
   const wanted = query.trim().toLocaleLowerCase();
@@ -69,7 +71,8 @@ export function sessionRows(
     const group: Group = ask || session.state === 'waiting' ? 'waiting' : session.state === 'working' ? 'working' : 'ready';
     const title = sessionTitle(session, w);
     const said = (ask && describePermission(ask).headline) || session.said || stateWord(ask ? 'waiting' : session.state, w);
-    const line = `${agentName(session.agent, w)}, ${said}`;
+    // Of a waiting one the question comes first: with the model it would be cut.
+    const line = `${(group !== 'waiting' && session.uses) || agentName(session.agent, w)}, ${said}`;
     if (!found(query, [title, line, session.path, session.project?.name ?? '', session.branch ?? ''])) return [];
     return [{ session, group, title, line, fresh: group === 'ready' && fresh.has(session.slug) }];
   });
@@ -91,22 +94,45 @@ export function askRows(sessions: PhoneSession[], asks: RemotePermissionRequest[
 
 export interface Place {
   path: string; name: string; color: string; waiting: number;
-  branches: { name: string; rows: SessionRow[] }[];
+  branches: { name: string; rows: TreeRow[] }[];
 }
 
-/** Project, then branch, then its sessions, like the list on the computer. */
+// An older Desk does not say which project it is: then each folder is one.
+const placeOf = ({ project, path }: PhoneSession) => project?.path ?? path;
+
+/**
+ * Project, then branch, then its sessions, like the list on the computer: a session that another one opened stands
+ * under it, whichever copy of the project it works in.
+ */
 export function places(rows: SessionRow[]): Place[] {
+  const bySlug = new Map(rows.map((r) => [r.session.slug, r]));
+  const above = (r: SessionRow) => {
+    const parent = r.session.parent ? bySlug.get(r.session.parent) : undefined;
+    return parent && placeOf(parent.session) === placeOf(r.session) ? parent : undefined;
+  };
+  // A slug can be used again, so two sessions may name each other: neither is then under the other.
+  const nested = (r: SessionRow) => {
+    const seen = new Set([r]);
+    for (let up = above(r); up; up = above(up)) {
+      if (seen.has(up)) return false;
+      seen.add(up);
+    }
+    return seen.size > 1;
+  };
+  const tree = (row: SessionRow, depth: number): TreeRow[] => [
+    { ...row, depth }, ...rows.filter((r) => above(r) === row && nested(r)).flatMap((r) => tree(r, depth + 1)),
+  ];
   const out = new Map<string, Place>();
   for (const row of rows) {
     const { project, path, branch } = row.session;
-    // An older Desk does not say which project it is: then each folder is one.
-    const at = project?.path ?? path;
+    const at = placeOf(row.session);
     const place = out.get(at) ?? { path: at, name: project?.name ?? folderName(path), color: project?.color ?? '#6A6A72', waiting: 0, branches: [] };
     out.set(at, place);
     if (row.group === 'waiting') place.waiting += 1;
+    if (nested(row)) continue;
     const known = place.branches.find((b) => b.name === (branch ?? ''));
-    if (known) known.rows.push(row);
-    else place.branches.push({ name: branch ?? '', rows: [row] });
+    if (known) known.rows.push(...tree(row, 0));
+    else place.branches.push({ name: branch ?? '', rows: tree(row, 0) });
   }
   return [...out.values()];
 }
@@ -208,6 +234,28 @@ export function terminalModels(agent: string, model: string, effort: string, unk
 
 /** The effort that goes with a model: the one of now, if that model has it. */
 export const effortFor = (efforts: string[], now: string) => (efforts.includes(now) ? now : efforts.includes('high') ? 'high' : efforts.at(-1) ?? '');
+
+/** Between the edge of the effort slider and the middle of its first dot. */
+export const SLIDER_EDGE = 20;
+
+/** Which of `count` levels is nearest to a finger at `x`. */
+export function effortAt(x: number, width: number, count: number): number {
+  const room = width - 2 * SLIDER_EDGE;
+  if (room <= 0 || count < 2) return 0;
+  return Math.round(Math.max(0, Math.min(1, (x - SLIDER_EDGE) / room)) * (count - 1));
+}
+
+export type EffortTier = 'low' | 'mid' | 'high' | 'max';
+
+/** How strong an effort looks, as on the computer: the highest level of a model that ends at "high" counts as the top. */
+export function effortTier(level: string, efforts: string[]): EffortTier {
+  if (level === 'max' || level === 'xhigh') return 'max';
+  if (level && efforts.length > 1) {
+    if (level === 'high' && efforts.at(-1) === level) return 'max';
+    if (efforts[0] === level) return 'low';
+  }
+  return level === 'high' ? 'high' : level === 'low' || level === 'minimal' || level === 'none' ? 'low' : 'mid';
+}
 
 const COMBO: Record<string, string> = { Escape: 'escape', Tab: 'tab', Command: 'cmd', Option: 'alt', Control: 'ctrl', Shift: 'shift' };
 

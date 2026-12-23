@@ -17,7 +17,7 @@ import { nearestEffort, pickModel, rateOf, type ModelRate } from "@/lib/modelFit
 import type { RoutingSize } from "@/lib/routing";
 import { pastChat, resumeModel } from "@/lib/sessionHistory";
 import { teamTargets, type TeamChannel } from "@/lib/teamChannel";
-import { supportsTileChat, threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
+import { chatPeers, supportsTileChat,threadEffort, threadModel, tileChatId, tileChatOptions } from "@/lib/tileChat";
 import { BOT_AVATARS } from "@/lib/botPresets";
 import { botModelsForAgent, detectGeminiProgram, effortsForBotModel, findBotModelOption, installedBotAgentIds, isPersonalBot, resolveBotModelIdForEffort, resolveBotThreadModel } from "@/routes/automationsModel";
 import type { SesModel } from "@/routes/sessionsModel";
@@ -75,6 +75,9 @@ const NEW_SESSION_MS = 15_000;
 
 const later = <T>(ms: number, value: T) => new Promise<T>((done) => setTimeout(() => done(value), ms));
 
+/** The conversations whose model list on the desktop has Kierownik: not a bot's, and not the mirror of a terminal. */
+const canLead = (slug: string, { meta }: Thread) => !slug.startsWith("bot:") && !meta.mirror;
+
 /** Answers what a paired phone asks this window for (`phone_window.rs`). `null`: the window has nothing to do with it. */
 export class PhoneBridge {
   private opening = new Map<string, Promise<string>>();
@@ -94,6 +97,7 @@ export class PhoneBridge {
       case "answer": return this.decide(ask);
       case "models": return this.models(ask.slug);
       case "setModel": return this.setModel(ask);
+      case "setManager": return this.setManager(ask);
       case "startsInChat": {
         const { layout } = this.p.desk();
         // From a phone the new session comes to the front with its chat asked for. One that another session gives work
@@ -288,7 +292,7 @@ export class PhoneBridge {
   private async models(slug: string): Promise<PhoneModels> {
     const thread = await this.open(slug);
     const { agents } = this.p.desk();
-    const catalog = await this.catalog();
+    const [catalog, data] = await Promise.all([this.catalog(), this.benchmarks()]);
     const program = detectGeminiProgram(agents, catalog);
     const agent = threadAgent(thread);
     const { meta } = thread;
@@ -298,8 +302,18 @@ export class PhoneBridge {
       agent,
       model: auto ? "" : findBotModelOption(botModelsForAgent(agent, catalog, program), current.id)?.id ?? current.id,
       effort: auto ? "" : meta.selectedModel ? meta.selectedModel.effort ?? "" : effortArg(current.agent, meta.effort),
-      agents: phoneAgents(agents, catalog, program),
+      agents: phoneAgents(agents, catalog, program, data.models),
+      ...(canLead(slug, thread) && { manager: !!meta.managerMode }),
     };
+  }
+
+  private async setManager({ slug, on }: Extract<PhoneAction, { kind: "setManager" }>) {
+    const { store, desk } = this.p;
+    const thread = await this.open(slug);
+    if (!canLead(slug, thread) || !await store.configure(thread.meta.id, { managerMode: on, availableAgents: chatPeers(desk().agents) })) {
+      throw new Error(desk().tr("Tej zmiany nie da się zrobić w tej rozmowie."));
+    }
+    return {};
   }
 
   private async setModel({ slug, agent, model, effort }: Extract<PhoneAction, { kind: "setModel" }>) {
@@ -342,6 +356,9 @@ export class PhoneBridge {
         title: s.title,
         ...(project && { project: { path: project.path, name: project.name, color: project.color, group: project.groupName } }),
         ...(branch && { branch }),
+        ...(s.parent && { parent: s.parent, uses: s.model }),
+        ...(s.manager && { manager: true }),
+        ...(s.helpers?.length && { helpers: s.helpers.map((h) => ({ ...h, task: h.task.slice(0, 200) })) }),
         ...(thread?.chat.turns.length && {
           state: chatState(thread.chat), said: lastSaid(thread.chat.turns), agent: threadAgent(thread),
           model: thread.meta.autoModel ? "auto" : threadModel(thread.meta).id, effort: threadEffort(thread.meta), error: thread.chat.error,
@@ -649,9 +666,9 @@ export class PhoneBridge {
 
   private async botChoices(): Promise<PhoneBotChoices> {
     const { agents, accounts, tr } = this.p.desk();
-    const [catalog, templates, { projects }] = await Promise.all([this.catalog(), api.automationsTemplates().catch(() => []), this.world()]);
+    const [catalog, data, templates, { projects }] = await Promise.all([this.catalog(), this.benchmarks(), api.automationsTemplates().catch(() => []), this.world()]);
     return {
-      agents: phoneAgents(agents, catalog, detectGeminiProgram(agents, catalog)),
+      agents: phoneAgents(agents, catalog, detectGeminiProgram(agents, catalog), data.models),
       accounts: accounts.map(({ id, agent, name }) => ({ id, agent, name })),
       projects: projects.map(({ path, name }) => ({ path, name })),
       avatars: BOT_AVATARS,
