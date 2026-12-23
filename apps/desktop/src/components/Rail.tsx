@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Pin, PinOff } from "lucide-react";
 import { isTauriRuntime } from "@/lib/api";
 import { fmtKey, isMac } from "@/lib/platform";
 import { WINDOW_THEMES, windowThemeById } from "@/lib/windowThemes";
 import type { Screen } from "@/lib/nav";
+import { RAIL_GROUPS, RAIL_OPTIONAL, RAIL_PINS, railScreens, togglePin } from "@/lib/rail";
 import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
 import { onboardingProgress, type OnboardingSnapshot } from "@/lib/onboarding";
@@ -63,24 +65,18 @@ const USAGE = [
   { id: "grok", pct: 9 },
 ];
 
-const NAV_MAIN: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[][] = [
-  [
-    { id: "start", icon: I.IconHome, pip: "var(--amber)" },
-    { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
-    { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
-    { id: "makiety", icon: I.IconMockup, tip: "⌘⌥M" },
-    { id: "pliki", icon: I.IconFolder, tip: "⌘F" },
-    { id: "przegladarka", icon: I.IconGlobe },
-  ],
-  [
-    { id: "przeglad", icon: I.IconGit },
-    { id: "workflow", icon: I.IconWorkflow, pip: "var(--accent)" },
-    { id: "automaty", icon: I.IconBolt },
-    { id: "boty", icon: I.IconBot, tip: "⌘⌥B" },
-  ],
-];
-
-const NAV_MORE: { id: Screen; icon: typeof I.IconHand }[] = [
+/** `pip` is the dot of the sample data in the browser preview. */
+const NAV: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[] = [
+  { id: "start", icon: I.IconHome, pip: "var(--amber)" },
+  { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
+  { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
+  { id: "makiety", icon: I.IconMockup, tip: "⌘⌥M" },
+  { id: "pliki", icon: I.IconFolder, tip: "⌘F" },
+  { id: "przegladarka", icon: I.IconGlobe },
+  { id: "przeglad", icon: I.IconGit },
+  { id: "workflow", icon: I.IconWorkflow, pip: "var(--accent)" },
+  { id: "automaty", icon: I.IconBolt },
+  { id: "boty", icon: I.IconBot, tip: "⌘⌥B" },
   { id: "glos", icon: I.IconHand },
   { id: "skille", icon: I.IconSkills },
   { id: "konta", icon: I.IconUser },
@@ -89,10 +85,17 @@ const NAV_MORE: { id: Screen; icon: typeof I.IconHand }[] = [
   { id: "docker", icon: I.IconBox },
 ];
 
+const onResize = (cb: () => void) => {
+  window.addEventListener("resize", cb);
+  return () => window.removeEventListener("resize", cb);
+};
+const windowHeight = () => window.innerHeight;
+
 /** Narrow flat icon rail (mockup `.dock`): traffic-light space, search, nav, voice orb, bell, Więcej, onboarding, Opcje. */
 export function Rail(p: RailProps) {
   const t = useT();
-  const { windowTheme } = usePrefs();
+  const { windowTheme, railPins = RAIL_PINS } = usePrefs();
+  const { shown, tight } = railScreens(useSyncExternalStore(onResize, windowHeight, () => 800), p.active, railPins);
   const [menu, setMenu] = useState<Menu>(null);
   const [read, setRead] = useState(false);
   const rootRef = useRef<HTMLElement>(null);
@@ -135,8 +138,17 @@ export function Rail(p: RailProps) {
   const kawaLabel = [t("more.kawa0"), t("more.kawa1"), t("more.kawa2")][p.kawaLevel];
   const talkLabel = t(p.bar ? "nav.bar" : "nav.talk");
 
-  const navBtn = (id: Screen, Icon: typeof I.IconHome, tip?: string, pip?: string) => {
-    const waits = id === "makiety" && p.mockupsWaiting ? ` · ${t("nav.makietyWait", { n: p.mockupsWaiting })}` : "";
+  const waitsOf = (id: Screen) => id === "makiety" && p.mockupsWaiting ? ` · ${t("nav.makietyWait", { n: p.mockupsWaiting })}` : "";
+  /** The colour of a screen's dot, if it has one now. */
+  const pipOf = (n: (typeof NAV)[number]) => waitsOf(n.id) ? "var(--amber)" : preview ? n.pip : undefined;
+  // A dot of a screen that is not on the rail shows on „Więcej”.
+  const hidden = NAV.filter((n) => !shown.includes(n.id) && pipOf(n));
+  const moreLabel = [t("nav.more"), ...hidden.map((n) => t(`nav.${n.id}` as MessageKey) + waitsOf(n.id))].join(" · ");
+
+  const navBtn = (n: (typeof NAV)[number]) => {
+    const { id, icon: Icon, tip } = n;
+    const waits = waitsOf(id);
+    const pip = pipOf(n);
     const name = t(`nav.${id}` as MessageKey);
     return <button
       key={id}
@@ -149,12 +161,12 @@ export function Rail(p: RailProps) {
     >
       <Icon />
       <span className="tip">{name}{tip ? ` · ${fmtKey(tip)}` : ""}{waits}</span>
-      {waits ? <span className="pip" style={{ background: "var(--amber)" }} /> : preview && pip ? <span className="pip" style={{ background: pip }} /> : null}
+      {pip && <span className="pip" style={{ background: pip }} />}
     </button>;
   };
 
   return (
-    <nav className="dock" aria-label={t("nav.label")} ref={rootRef}>
+    <nav className="dock" data-tight={tight} aria-label={t("nav.label")} ref={rootRef}>
       {needsSpace && (
         <div className="traffic rail-traffic" data-tauri-drag-region style={nativeLights ? { visibility: "hidden" } : undefined}>
           <span /><span /><span />
@@ -165,9 +177,9 @@ export function Rail(p: RailProps) {
         <span className="tip">{t("nav.searchShort")} {fmtKey("⌘P")}</span>
       </button>
       <span className="sep" />
-      {NAV_MAIN[0].map((n) => navBtn(n.id, n.icon, n.tip, n.pip))}
+      {NAV.filter((n) => RAIL_GROUPS[0].includes(n.id) && shown.includes(n.id)).map(navBtn)}
       <span className="sep" />
-      {NAV_MAIN[1].map((n) => navBtn(n.id, n.icon, n.tip, n.pip))}
+      {NAV.filter((n) => RAIL_GROUPS[1].includes(n.id) && shown.includes(n.id)).map(navBtn)}
       <span className="push" />
       <button
         type="button"
@@ -268,20 +280,32 @@ export function Rail(p: RailProps) {
           data-screen-more=""
           aria-haspopup="menu"
           aria-expanded={menu === "more"}
-          aria-label={t("nav.more")}
+          aria-label={moreLabel}
         >
-          {p.update && <span className="pip pip--rail" />}
+          {(p.update || hidden.length > 0) && <span className="pip pip--rail" />}
           <I.IconGrid />
-          <span className="tip">{t("nav.more")}</span>
+          <span className="tip">{moreLabel}</span>
         </button>
         {menu === "more" && (
           <div className="menu rail-more" role="menu" aria-label={t("nav.more")}>
-            {NAV_MORE.map((n) => (
-              <button key={n.id} type="button" className="more-item" role="menuitem" aria-current={p.active === n.id} onClick={() => go(n.id)}>
-                <n.icon />
-                <span className="grow">{t(`nav.${n.id}` as MessageKey)}</span>
-              </button>
-            ))}
+            {NAV.filter((n) => RAIL_OPTIONAL.includes(n.id)).map((n) => {
+              const name = t(`nav.${n.id}` as MessageKey);
+              const pinned = railPins.includes(n.id);
+              const pin = t(pinned ? "nav.unpin" : "nav.pin", { name });
+              const pip = pipOf(n);
+              return (
+                <div key={n.id} className="more-row" role="none">
+                  <button type="button" className="more-item" role="menuitem" aria-current={p.active === n.id} onClick={() => go(n.id)}>
+                    <n.icon />
+                    <span className="grow">{name}</span>
+                    {pip && <span className="pip" style={{ position: "static", background: pip }} />}
+                  </button>
+                  <button type="button" className="more-pin" role="menuitemcheckbox" aria-checked={pinned} aria-label={pin} title={pin} onClick={() => setPrefs({ railPins: togglePin(railPins, n.id) })}>
+                    {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+                  </button>
+                </div>
+              );
+            })}
             <button type="button" className="more-item" role="menuitem" onClick={() => { setMenu(null); p.onNews(); }}>
               <I.IconSparkles />
               <span className="grow">{t("nav.mapa")}</span>

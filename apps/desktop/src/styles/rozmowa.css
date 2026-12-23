@@ -4,7 +4,8 @@
 .dc-talk .threads { flex:0 0 clamp(232px,23%,272px); padding:var(--space-3); overflow:auto; display:flex; flex-direction:column; border-right:1px solid var(--hairline) }
 .dc-talk .new-chat-actions { display:flex; flex-direction:column; gap:6px }
 .dc-talk .new-chat,.dc-talk .send,.dc-talk .rz-empty-cta { background:var(--cta-bg); color:var(--cta-fg); font-weight:600 }
-.dc-talk .new-chat { width:100%; justify-content:flex-start; padding:var(--space-2); gap:8px; font-size:var(--text-body); border-radius:10px }
+.dc-talk .new-chat-row { display:flex; align-items:center; gap:4px }
+.dc-talk .new-chat { flex:1; min-width:0; justify-content:flex-start; padding:var(--space-2); gap:8px; font-size:var(--text-body); border-radius:10px }
 .dc-talk .new-chat .mono { margin-left:auto; opacity:.65; font-size:11px }
 .dc-talk .temp-chat { width:100%; justify-content:center; padding:6px 10px; font-size:12px; color:var(--fg-muted); border:1px solid var(--hairline-strong); border-radius:9px; background:transparent }
 .dc-talk .temp-chat:hover { color:var(--fg); background:var(--elevated-2) }
@@ -174,9 +175,13 @@
 @container conversations (max-width:1060px) {
   .dc-talk .artifact { position:absolute; inset:0 0 0 auto; width:316px; background:var(--rail); box-shadow:var(--shadow-window) }
 }
-@container conversations (max-width:730px) {
-  .dc-talk .threads { flex-basis:205px; padding:var(--space-3) var(--space-2) }
-  .dc-talk .thread-group { flex-wrap:wrap }
+/* The list hides as the work tree in Sesje does, at the same width (sessions.css, deskSessions). */
+.dc-talk .threads[data-show="false"] { display:none }
+.dc-talk .list-open[data-hidden="false"] { display:none }
+@container conversations (max-width:810px) {
+  .dc-talk .threads { position:absolute; inset:0 auto 0 0; width:min(290px,90%); z-index:20; background:var(--rail); box-shadow:var(--shadow-window) }
+  .dc-talk .threads[data-drawer="false"] { display:none }
+  .dc-talk .list-open[data-hidden] { display:grid }
 }
 .dc-talk { position:relative }
 .dc-talk .nb-scrim { position:absolute; inset:0; background:rgba(0,0,0,.5); display:grid; place-items:center; z-index:60 }

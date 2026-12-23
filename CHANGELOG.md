@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- The left bar shows the screens used most; the others are in "More", where you can pin any of them to the bar. The open screen is always on the bar, and "More" shows the dots of the screens inside it. ⌘P now finds every screen.
+- Conversations and Bots hide their list in a narrow window like Sessions does, with the same button and ⌘S. The list comes back when the window is wider, unless you hid it yourself.
 - Options, Projects: an external disk for worktrees. Choose it from the list of plugged-in disks, and the new worktrees of sessions, agents, workflows and Manager mode, with everything built in them, go to that disk. Those that exist stay where they are. Desk knows the disk by its id, so it finds it also under another name or path.
 - When the disk is not plugged in, nothing is made on the computer instead: the task shows "Waiting for the disk" and starts by itself once the disk is back, or you choose "Do it on this computer".
 - When the disk goes away during work, the sessions on it are paused with the reason and their conversations stay. Once it is back (and Desk is unlocked) they go on, and those that were working first check the state of their files. The lead of paused sessions gets one message about it.

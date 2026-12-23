@@ -426,6 +426,7 @@ function ShellInner() {
         else if (matchesKeyEvent(e, "terminal", keys)) { e.preventDefault(); openTerminal(); }
         else if (matchesKeyEvent(e, "preview", keys)) { e.preventDefault(); openPreview(); }
         else if (matchesKeyEvent(e, "restore", keys)) { e.preventDefault(); reopenTerminal(); }
+        else if ((active === "rozmowa" || active === "boty") && matchesKeyEvent(e, "sidebar", keys)) { e.preventDefault(); window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: "sidebar", cancelable: true })); }
         else if (matchesKeyEvent(e, "close", keys) && active === "opcje") { e.preventDefault(); go("sesje"); }
         if (e.defaultPrevented) return;
       }
@@ -580,6 +581,8 @@ function ShellInner() {
       ["map", "", () => { setPaletteOpen(false); setDlg({ kind: "news" }); }],
     ] as [string, string, () => void][]
   ).filter(([id]) => !isTauriRuntime() || id !== "call").map(([id, key, run]) => ({ id, key, run, label: t(`act.${id}` as MessageKey) }));
+  // The screens above have words of their own; these are found by the name they have in „Więcej”.
+  for (const s of ["start", "przegladarka", "automaty", "konta", "serwery", "docker"] as const) actions.push({ id: `nav-${s}`, key: "", run: () => go(s), label: t(`nav.${s}`) });
 
   const closeAll = () => {
     closeHistory();
