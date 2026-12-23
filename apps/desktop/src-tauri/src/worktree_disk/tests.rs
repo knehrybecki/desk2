@@ -251,6 +251,33 @@ fn work_that_cannot_be_handed_over_stays_on_the_list_with_the_reason() {
 }
 
 #[test]
+fn a_lock_in_the_middle_leaves_the_rest_waiting() {
+    let d = desk();
+    let locked = Arc::new(Mutex::new(false));
+    let asked = locked.clone();
+    d.disks.ask_lock(move || *lock(&asked));
+    for name in ["raz", "dwa"] {
+        d.disks.wait(d.task(Kind::Agent, &format!("mcp/{name}"), name)).unwrap();
+    }
+    let states = || d.disks.tasks().iter().map(|t| t.state).collect::<Vec<_>>();
+    let told = Mutex::new(0);
+    let hand = |_: &Task, _: &Path| {
+        *lock(&told) += 1;
+        Ok(())
+    };
+    // The owner locks Desk while the first worktree is being made.
+    let make = |t: &Task| {
+        *lock(&locked) = true;
+        Ok(d.root.join(&t.rel))
+    };
+    d.disks.serve(make, hand);
+    assert_eq!((states(), *lock(&told)), (vec![TaskState::Made, TaskState::Waiting], 0));
+    *lock(&locked) = false;
+    d.disks.serve(|t| Ok(d.root.join(&t.rel)), hand);
+    assert_eq!((states(), *lock(&told)), (vec![], 2));
+}
+
+#[test]
 fn the_owner_can_have_it_done_on_this_computer() {
     let d = desk();
     d.unplug("agents");

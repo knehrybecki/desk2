@@ -722,6 +722,21 @@ fn pause_lets_turns_finish_and_starts_nothing() {
 }
 
 #[test]
+fn a_session_whose_disk_is_away_opens_after_resume() {
+    let mut s = Sim::unstarted(bugs(), None);
+    s.now += 2000;
+    let opened = s.run.on(Event::Tick(s.turns.clone()), s.now).unwrap();
+    assert!(opened.iter().any(|e| matches!(e, Effect::Open { role } if role == "szuka")), "{opened:?}");
+    s.ev(Event::NoDisk { role: "szuka".into(), why: "Dysk „agents” jest odłączony".into() }).unwrap();
+    s.wait(10 * MIN);
+    assert_eq!((s.run.state, s.run.reason.as_str()), (RunState::Paused, "Dysk „agents” jest odłączony"));
+    assert_eq!((s.opened.len(), s.sent.len(), s.run.questions.len()), (0, 0, 0));
+    s.ev(Event::Resume).unwrap();
+    s.settle();
+    assert_eq!((s.run.state, s.opened.len(), s.order()), (RunState::Running, 1, vec!["szuka"]));
+}
+
+#[test]
 fn a_long_pause_is_not_mistaken_for_a_quiet_session() {
     let mut s = fixing(bugs());
     s.ev(Event::Pause).unwrap();

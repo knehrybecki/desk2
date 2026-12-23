@@ -1,6 +1,7 @@
 import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
+import { isDiskNote } from "./diskPauses";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
 import { parseCommand } from "./slashCommands";
@@ -180,9 +181,9 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
-/** The name of a conversation that starts with this message. "/init" alone says nothing about it: the next one names it. */
+/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk, says nothing about it: the next one names it. */
 const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" ? "" : text || attachments[0] || "").slice(0, 52);
+  (parseCommand(text)?.args === "" || isDiskNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>
@@ -399,7 +400,14 @@ export class ChatStore {
     // No process runs for a thread that is not started: the event is a late one of a closed process. The persistent
     // mode is Desk's own: it is paused exactly when the process is closed, and waits for the owner after a restart.
     const t = this.threads.get(e.chatId);
-    if (t?.meta.started === false && e.type !== "persistent") return;
+    if (t?.meta.started === false && e.type !== "persistent") {
+      // Stopped in its first answer, it is only now known which conversation goes on after `resume`.
+      if (e.type === "turn_end" && e.sessionId && !t.chat.sessionId && this.suspended.has(e.chatId)) {
+        this.threads.set(e.chatId, { ...t, chat: { ...t.chat, sessionId: e.sessionId } });
+        this.publish();
+      }
+      return;
+    }
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
     if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
       void this.activateFallback(e.chatId, e.resetsAt);

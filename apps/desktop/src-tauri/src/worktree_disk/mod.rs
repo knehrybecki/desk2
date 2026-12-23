@@ -618,7 +618,8 @@ impl Disks {
     }
 
     /// Makes what can be made now, and hands it to the one who waits. What cannot be handed
-    /// over stays on the list with its path and the reason, and is not tried again.
+    /// over stays on the list with its path and the reason, and is not tried again. When Desk
+    /// is locked in the middle of it, the rest waits as it is until the owner is back.
     pub fn serve(&self, make: impl Fn(&Task) -> Result<PathBuf, String>, hand: impl Fn(&Task, &Path) -> Result<(), String>) -> bool {
         let mut any = false;
         let waiting: Vec<Task> = lock(&self.saved).tasks.iter().filter(|t| t.state != TaskState::Failed).cloned().collect();
@@ -634,7 +635,7 @@ impl Disks {
             let path = match (&task.state, &task.path) {
                 (TaskState::Made, Some(path)) => PathBuf::from(path),
                 _ => {
-                    if !self.place_of(&task).is_ok_and(|p| self.away(&p).is_none()) {
+                    if self.locked() || !self.place_of(&task).is_ok_and(|p| self.away(&p).is_none()) {
                         continue;
                     }
                     match make(&task) {
@@ -650,11 +651,12 @@ impl Disks {
             };
             any = true;
             // Written down first: after a restart it is only handed over, not made again.
-            if !put(TaskState::Made, Some(&path), None) {
+            if !put(TaskState::Made, Some(&path), None) || self.locked() {
                 continue;
             }
             match hand(&task, &path) {
                 Ok(()) => drop(self.drop_task(&task.id)),
+                Err(_) if self.locked() => {}
                 Err(e) => drop(put(TaskState::Failed, Some(&path), Some(e))),
             }
         }

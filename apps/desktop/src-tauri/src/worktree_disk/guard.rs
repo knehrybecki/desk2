@@ -279,6 +279,10 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
         for p in list.into_iter().filter(|p| p.busy && live.contains(&p.slug) && (p.chat || !takes_words(p))) {
             let (app, text) = (app.clone(), continue_message(k, &p));
             std::thread::spawn(move || {
+                // Locked just now: it is told once the owner is back.
+                while current().is_some_and(|d| d.locked()) {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
                 if let Err(e) = phone_host::assign(&app, &p.slug, &text) {
                     eprintln!("worktree disk: {} was not told to go on: {e}", p.slug);
                 }

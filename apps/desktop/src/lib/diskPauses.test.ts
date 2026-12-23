@@ -71,6 +71,28 @@ describe("chats on the disk of the worktrees", () => {
     expect(cwds().at(-1)).toContain("s1");
   });
 
+  it("goes on with the conversation that was stopped in its first answer", async () => {
+    const { backend, store, pauses, emit, settle, cwds } = mk();
+    const id = tileChatId("a");
+    store.create({ id, tile: "a", cwd: COPY, projectPath: COPY, projectName: "x" });
+    await store.send(id, "zadanie");
+    emit(id, { type: "turn_start" });
+    // The core names the conversation only while it closes the process.
+    vi.mocked(backend.close).mockImplementation(async () => emit(id, { type: "turn_end", sessionId: "s1", interrupted: true }));
+    pauses.show(view(disk({ present: false }), { paused: [paused] }));
+    await settle();
+    pauses.show(view(disk()));
+    await store.send(id, "dalej");
+    expect(cwds().at(-1)).toContain("s1");
+  });
+
+  it("does not name a conversation after what Desk says about the disk", async () => {
+    const { store } = mk();
+    store.create({ id: "lead", cwd: "/p/crm", projectPath: null, projectName: "" });
+    await store.send("lead", "[Desk: automatyczna wiadomość o dysku, nie od właściciela]\nDysk „agents” jest odłączony");
+    expect(store.get("lead")!.meta.title).toBe("");
+  });
+
   it("tells a conversation without a tile to go on, and leaves the others alone", async () => {
     const { backend, store, pauses, emit, settle } = mk();
     store.create({ id: "loose", cwd: COPY, projectPath: COPY, projectName: "x" });
