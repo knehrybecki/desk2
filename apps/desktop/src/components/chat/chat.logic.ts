@@ -31,6 +31,7 @@ import type { MessageQueue } from "@/lib/messageQueue";
 import { draftsIn, type FlowDraft } from "@/routes/flow/drafts";
 import { flowKey } from "@/routes/flow/flowModel";
 import { artifactsOf } from "@/routes/artifacts/found";
+import { QuestionBar } from "./QuestionBar";
 import { QueueBar } from "./QueueBar";
 
 export interface ChatPaneProps {
@@ -72,6 +73,8 @@ export interface ChatPaneProps {
     enqueue?: (text: string, attachments: PickedAttachment[]) => void;
     interrupt: () => void;
     answer: (id: string, allow: boolean, always: boolean) => void;
+    /** Answers to the agent's questions, by the question. False when they did not get there. */
+    answerQuestion?: (id: string, answers: Record<string, string>) => Promise<boolean>;
     configure: (patch: Partial<Pick<ThreadMeta, "modelIdx" | "acpModel" | "effort" | "perm" | "selectedModel" | "autoModel" | "managerMode" | "availableAgents" | "account" | "fastMode" | "ultracode" | "disabledMcp">>) => boolean | Promise<boolean>;
     /** When what was changed since `before` starts to work. */
     changeApplies?: (before: ThreadMeta) => ChangeApplies;
@@ -1020,6 +1023,12 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       showSend: !chat.busy || queueing || (s.listening && !!actions.queue),
       disabled: !!meta.mcpChanging || (!displayDraft.trim() && !atts.length && !s.listening),
       sendLabel: chat.busy ? this.tr("Dodaj do kolejki (Enter)") : this.tr("Wyślij (Enter)"),
+      questionBar: actions.answerQuestion
+        ? createElement(QuestionBar, {
+            key: meta.id, threadId: meta.id, pending: chat.pending, mirror: !!meta.mirror,
+            onAnswer: actions.answerQuestion, onReject: (rid) => actions.answer(rid, false, false),
+          })
+        : null,
       queueBar: actions.queue
         ? createElement(QueueBar, {
             queue: actions.queue, threadId: meta.id, root: meta.cwd, busy: chat.busy,

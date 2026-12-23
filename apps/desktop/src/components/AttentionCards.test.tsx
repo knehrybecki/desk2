@@ -70,12 +70,14 @@ describe("a card of a conversation on screen", () => {
     expect(host.querySelector("article")!.textContent).toContain("Click „Kup teraz”?\nallegro.pl");
   });
 
-  it("keeps a question: only the card has its answer form", async () => {
+  it("leaves a question to the form above its message field, and asks from anywhere else with a way there", async () => {
     show(asks("AskUserQuestion", { questions: [{ question: "Który kolor?", options: ["Biały"] }] }));
     const leave = registerVisibleChat("bot:1");
     await mount();
+    expect(host.querySelector("article")).toBeNull();
+    await act(async () => leave());
     expect(host.textContent).toContain("Który kolor?");
-    leave();
+    expect([...host.querySelectorAll("article button")].at(-1)!.textContent).toMatch(/Otwórz|Open/);
   });
 });
 

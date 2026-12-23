@@ -13,7 +13,7 @@ import { useToast } from "./ui/toast";
 export function bannerStyle(stacked: boolean): CSSProperties {
   return {
     ...(stacked ? { pointerEvents: "auto" as const } : { position: "fixed" as const, top: 16, right: 16, zIndex: 80, width: "min(460px, calc(100vw - 32px))" }),
-    padding: "14px 16px",
+    padding: "12px 16px",
     borderRadius: 14,
     background: "var(--elevated)",
     border: "1px solid var(--amber)",

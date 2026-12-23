@@ -127,7 +127,7 @@ export function Palette(props: PaletteProps) {
   return (
     <div className="scrim" onClick={props.onClose}>
       <div className="glass-window palette" style={{ width: 620 }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ padding: "12px 14px", borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
+        <div style={{ padding: 12, borderBottom: "1px solid var(--hairline)", display: "flex", gap: 10, alignItems: "center" }}>
           <input
             ref={inputRef}
             value={query}
@@ -208,7 +208,7 @@ export function Palette(props: PaletteProps) {
             <div className="muted" style={{ padding: "16px 10px" }}>{t("pal.empty")}</div>
           )}
         </div>
-        <div className="mono subtle" style={{ padding: "8px 14px", borderTop: "1px solid var(--hairline)", fontSize: 10 }}>
+        <div className="mono subtle" style={{ padding: "8px 12px", borderTop: "1px solid var(--hairline)", fontSize: 10 }}>
           {fmtHint(t("pal.hint"))}
         </div>
       </div>

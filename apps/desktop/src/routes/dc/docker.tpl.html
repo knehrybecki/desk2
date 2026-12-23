@@ -296,7 +296,7 @@
 </sc-if>
 
 <sc-if value="{{isTabImages}}" hint-placeholder-val="{{false}}">
-<div class="stack" style="gap: 14px">
+<div class="stack" style="gap: 12px">
 <div class="dkr-toolbar">
 <div class="seg" role="group" aria-label="Filtr obrazów">
 <button type="button" aria-pressed="{{imgAllOn}}" onClick="{{showAllImages}}">{{imgAllLabel}}</button>
@@ -367,7 +367,7 @@
 <sc-for list="{{networks}}" as="net" hint-placeholder-count="4">
 <div class="dkr-net-row">
 <span class="mono" style="font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{net.name}}</span>
-<span class="muted" style="font-size: 12.5px">{{net.project}}</span>
+<span class="muted" style="font-size: 12px">{{net.project}}</span>
 <div class="dkr-net-chips">
 <sc-for list="{{net.containers}}" as="nc" hint-placeholder-count="2">
 <button type="button" class="dkr-net-chip mono" onClick="{{nc.open}}" title="{{nc.ariaLabel}}">
@@ -469,7 +469,7 @@
 <p class="muted">{{dlg.body}}</p>
 <div class="row" style="justify-content: flex-end; gap: 8px">
 <button type="button" class="btn-ghost" onClick="{{closeDlg}}">Anuluj</button>
-<button type="button" class="btn-danger-solid btn-sm" style="padding: 8px 14px; border-radius: 8px; font-size: 13px" onClick="{{confirmRemoveContainer}}" disabled="{{dlg.blocked}}">Usuń kontener</button>
+<button type="button" class="btn-danger-solid btn-sm" style="padding: 8px 12px; border-radius: 8px; font-size: 13px" onClick="{{confirmRemoveContainer}}" disabled="{{dlg.blocked}}">Usuń kontener</button>
 </div>
 </div>
 </div>

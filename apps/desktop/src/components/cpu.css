@@ -28,15 +28,15 @@
 .cpu-columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:0 16px}
 .cpu-columns section{padding:4px 0}
 .cpu-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:22px}
-.cpu-row i{display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:2px;background:var(--hairline-strong)}
+.cpu-row i{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:2px;background:var(--hairline-strong)}
 .cpu-row>b{margin-left:auto;min-width:38px;text-align:right}
-.cpu-row .cpu-owner{flex:0 1 auto;max-width:46%;margin-left:auto;padding:0 6px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg-muted);font-size:10.5px;line-height:17px}
+.cpu-row .cpu-owner{flex:0 1 auto;max-width:46%;margin-left:auto;padding:0 6px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg-muted);font-size:11px;line-height:17px}
 .cpu-row .cpu-owner+b{margin-left:0}
 .cpu-row .clip{min-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cpu-owner{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 button.cpu-owner:hover{color:var(--fg);background:var(--elevated-2)}
 button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
-.cpu-panel section>.cpu-most{margin-bottom:8px;padding:7px 10px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg);font-size:12px;overflow-wrap:anywhere}
+.cpu-panel section>.cpu-most{margin-bottom:8px;padding:6px 10px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg);font-size:12px;overflow-wrap:anywhere}
 .cpu-most .cpu-owner{display:inline;white-space:normal;font-weight:600;text-align:left}
 @media (prefers-reduced-motion:reduce){.cpu-ring circle{transition:none}}
 .cpu-panel header{gap:8px}

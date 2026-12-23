@@ -1,7 +1,7 @@
 <div class="scr stage-bg review" style="flex-direction:row;overflow:hidden;container-type:inline-size" onKeyDown="{{escape}}">
 <div class="grow" style="display:flex;flex-direction:column;min-height:0">
   <header class="between wrap rv-top">
-    <div class="stack" style="gap:7px">
+    <div class="stack" style="gap:6px">
       <div class="hero-title">Przegląd zmian i git</div>
       <div class="row wrap">
         <sc-if value="{{hasProjects}}" hint-placeholder-val="{{true}}">
@@ -33,10 +33,10 @@
       </div>
     </div>
     <div class="row wrap" style="gap:28px">
-      <div class="row" style="gap:14px">
+      <div class="row" style="gap:12px">
         <span class="muted">{{fileCount}}</span>
         <div class="stack pop-in" style="gap:4px">
-          <div class="mono" style="font-size:20px;line-height:26px;font-weight:600;letter-spacing:-.03em"><span class="t-emerald">+{{added}}</span> <span class="subtle" style="font-size:14px">/</span> <span class="t-rose">-{{deleted}}</span></div>
+          <div class="mono" style="font-size:18px;line-height:26px;font-weight:600;letter-spacing:-.03em"><span class="t-emerald">+{{added}}</span> <span class="subtle" style="font-size:14px">/</span> <span class="t-rose">-{{deleted}}</span></div>
           <div class="bar" style="height:4px;background:var(--rose)"><i style="background:var(--emerald);width:{{addRatio}}%"></i></div>
         </div>
       </div>
@@ -60,35 +60,35 @@
       <div class="rv-layout">
         <aside class="rv-left">
           <section class="stack" style="padding-left:10px;padding-right:10px">
-            <div class="between" style="padding:0 7px">
+            <div class="between" style="padding:0 6px">
               <span class="overline">Zmienione pliki</span>
               <span class="mono muted caption">{{count}}</span>
             </div>
             <sc-if value="{{hasPr}}" hint-placeholder-val="{{false}}">
-              <div class="rv-seg" role="group" aria-label="Które zmiany pokazać" style="margin:0 7px;align-self:flex-start">
+              <div class="rv-seg" role="group" aria-label="Które zmiany pokazać" style="margin:0 6px;align-self:flex-start">
                 <button type="button" aria-pressed="{{showsLocal}}" onClick="{{showLocal}}">{{localLabel}}</button>
                 <button type="button" aria-pressed="{{showsPr}}" onClick="{{showPr}}">{{prViewLabel}}</button>
               </div>
             </sc-if>
             <sc-if value="{{statusError}}" hint-placeholder-val="{{false}}">
-              <div class="rv-err-box" style="margin:0 7px">{{statusError}}</div>
+              <div class="rv-err-box" style="margin:0 6px">{{statusError}}</div>
             </sc-if>
             <sc-if value="{{noFiles}}" hint-placeholder-val="{{false}}">
               <div class="rv-empty-box">{{emptyFilesText}}</div>
             </sc-if>
-            <div class="stagger stack" style="gap:3px">
+            <div class="stagger stack" style="gap:2px">
               <sc-for list="{{files}}" as="f" hint-placeholder-count="4">
                 <div class="rv-file-wrap">
                   <button type="button" class="rv-file" aria-pressed="{{f.active}}" title="{{f.path}}" onClick="{{f.open}}">
                     <span class="mono ui-strong {{f.tone}}">{{f.flag}}</span>
                     <span style="min-width:0">
                       <span class="mono rv-cut" style="display:block">{{f.name}}</span>
-                      <span class="row wrap" style="gap:5px;margin-top:3px">
+                      <span class="row wrap" style="gap:4px;margin-top:4px">
                         <sc-if value="{{f.hasDir}}" hint-placeholder-val="{{true}}"><span class="muted caption rv-cut">{{f.dir}}</span></sc-if>
                         <sc-if value="{{f.staged}}" hint-placeholder-val="{{false}}"><span class="badge badge--emerald">staged</span></sc-if>
                         <sc-if value="{{f.untracked}}" hint-placeholder-val="{{false}}"><span class="badge">nowy</span></sc-if>
                         <sc-if value="{{f.conflicted}}" hint-placeholder-val="{{false}}"><span class="badge badge--amber">konflikt</span></sc-if>
-                        <sc-if value="{{f.pending}}" hint-placeholder-val="{{false}}"><span class="t-amber row" style="gap:3px;font-size:11px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>{{f.pending}}</span></sc-if>
+                        <sc-if value="{{f.pending}}" hint-placeholder-val="{{false}}"><span class="t-amber row" style="gap:2px;font-size:11px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>{{f.pending}}</span></sc-if>
                       </span>
                     </span>
                     <span class="mono" style="font-size:11px;white-space:nowrap"><span class="t-emerald">+{{f.add}}</span> <span class="t-rose">-{{f.del}}</span></span>
@@ -168,7 +168,7 @@
                     <button type="button" class="btn-ghost btn-sm" onClick="{{h.stage}}" disabled="{{busy}}">Stage hunk</button>
                   </sc-if>
                 </div>
-                <div style="padding:5px 0" data-sel-path="{{selPath}}">
+                <div style="padding:4px 0" data-sel-path="{{selPath}}">
                   <sc-for list="{{h.lines}}" as="line" hint-placeholder-count="12">
                     <pre><span class="rv-code {{line.kind}}" data-sel-line="{{line.sel}}" data-sel-sign="{{line.sign}}"><button type="button" class="ln" aria-label="{{line.label}}" title="{{line.label}}" aria-pressed="{{line.editing}}" onClick="{{line.edit}}"><span>{{line.old}}</span><span>{{line.new}}</span></button><span style="flex:none;width:2ch;user-select:none">{{line.sign}}</span><span class="rv-source">{{line.code}}</span><sc-if value="{{line.canStageLine}}"><button type="button" class="rv-stage-line" aria-label="Dodaj linię do stage" title="Dodaj linię do stage" onClick="{{line.stageLine}}" disabled="{{busy}}">+</button></sc-if></span></pre>
                     <sc-if value="{{line.noNewline}}" hint-placeholder-val="{{false}}">
@@ -248,7 +248,7 @@
                 <button type="button" class="rv-comment rv-pr-btn stack tile surface" aria-pressed="{{pr.active}}" onClick="{{pr.select}}">
                   <div class="between" style="width:100%">
                     <span class="row ui-strong mono">#{{pr.number}}</span>
-                    <span class="row" style="gap:5px">
+                    <span class="row" style="gap:4px">
                       <sc-if value="{{pr.isDraft}}" hint-placeholder-val="{{false}}"><span class="badge">szkic</span></sc-if>
                       <span class="badge {{pr.checksBadgeCls}} mono">{{pr.checksText}}</span>
                     </span>
@@ -274,7 +274,7 @@
 
     <sc-if value="{{history}}" hint-placeholder-val="{{false}}">
       <div class="grow" style="overflow:auto;min-height:0">
-        <section class="rv-history stack" style="gap:22px">
+        <section class="rv-history stack" style="gap:20px">
           <div class="between wrap">
             <div class="hero-title">Historia commitów</div>
             <span class="mono muted">{{branch}}</span>
@@ -308,7 +308,7 @@
       <div class="grow" style="overflow:auto;min-height:0">
         <section class="rv-history rv-actions stack" style="gap:20px">
           <div class="between wrap" style="gap:12px">
-            <div class="stack" style="gap:3px">
+            <div class="stack" style="gap:2px">
               <div class="hero-title">GitHub Actions</div>
               <span class="muted caption">Uruchamiaj workflowy i podglądaj bieżące buildy z poziomu Desk.</span>
             </div>

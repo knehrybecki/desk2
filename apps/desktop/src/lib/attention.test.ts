@@ -82,8 +82,8 @@ describe("question cards", () => {
   ] });
   it("lists the questions with their options from the tool input", () => {
     expect(parseQuestions(raw)).toEqual([
-      { question: "Which db?", header: "DB", options: ["pg", "sqlite"], multi: false },
-      { question: "Which flags?", header: "", options: ["a", "b"], multi: true },
+      { question: "Which db?", header: "DB", options: ["pg", "sqlite"], details: ["x", ""], multi: false },
+      { question: "Which flags?", header: "", options: ["a", "b"], details: ["", ""], multi: true },
     ]);
     expect(parseQuestions("not json")).toEqual([]);
     expect(parseQuestions('{"a":1}')).toEqual([]);
@@ -93,9 +93,10 @@ describe("question cards", () => {
     expect(c.kind).toBe("question");
     expect(c.questions).toHaveLength(2);
   });
-  it("builds answers from chosen options and typed text, null while one is unanswered", () => {
+  it("builds answers from chosen options and typed text, without the skipped ones, null while there is none", () => {
     const qs = parseQuestions(raw);
-    expect(buildAnswers(qs, { "Which db?": ["sqlite"] }, {})).toBeNull();
+    expect(buildAnswers(qs, { "Which db?": [] }, { "Which flags?": " " })).toBeNull();
+    expect(buildAnswers(qs, { "Which db?": ["sqlite"] }, {})).toEqual({ "Which db?": "sqlite" });
     expect(buildAnswers(qs, { "Which db?": ["sqlite"], "Which flags?": ["a", "b"] }, {})).toEqual({ "Which db?": "sqlite", "Which flags?": "a, b" });
     expect(buildAnswers(qs, {}, { "Which db?": " mysql ", "Which flags?": "none" })).toEqual({ "Which db?": "mysql", "Which flags?": "none" });
   });
