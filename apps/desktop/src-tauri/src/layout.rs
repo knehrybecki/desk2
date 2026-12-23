@@ -191,6 +191,22 @@ pub struct Layout {
     pub project_group_of: std::collections::BTreeMap<String, String>,
     /// Optional local 24/7 guardian model settings (off by default).
     pub guardian: GuardianSettings,
+    /// What desk does when the processor is hot: "off", "slow", "together" or "fans" (thermal::Mode).
+    pub thermal_mode: String,
+    /// The sessions are slowed from this average, °C.
+    pub thermal_limit: u32,
+    /// The fan steps of the modes with fans (thermal::Step).
+    pub fan_steps: Vec<crate::thermal::Step>,
+    /// How a fan step comes down (thermal::StepDown).
+    pub fan_margin: u32,
+    pub fan_wait: u32,
+    /// The emergency stop: the work in every session freezes from `emergency_at`, °C.
+    pub emergency_on: bool,
+    pub emergency_at: u32,
+    /// The colours of the temperature; None: they follow the limits (src/lib/thermal.ts).
+    pub thermal_colors: Option<ThermalColors>,
+    /// Hidden parts of the processor panel (src/lib/thermal.ts, CPU_PARTS).
+    pub cpu_hidden: Vec<String>,
 }
 
 pub const DEFAULT_GUARDIAN_MODEL_ID: &str = "qwen3.5-0.8b-q4_k_m";
@@ -360,8 +376,24 @@ impl Default for Layout {
             project_groups: Vec::new(),
             project_group_of: Default::default(),
             guardian: GuardianSettings::default(),
+            thermal_mode: "slow".into(),
+            thermal_limit: crate::thermal::DEFAULT_LIMIT,
+            fan_steps: crate::thermal::default_steps(),
+            fan_margin: crate::thermal::DEFAULT_FAN_MARGIN,
+            fan_wait: crate::thermal::DEFAULT_FAN_WAIT,
+            emergency_on: false,
+            emergency_at: crate::thermal::DEFAULT_EMERGENCY,
+            thermal_colors: None,
+            cpu_hidden: Vec::new(),
         }
     }
+}
+
+/// The temperature turns yellow and red from these, °C.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThermalColors {
+    pub warm: u32,
+    pub hot: u32,
 }
 
 impl Layout {
@@ -375,6 +407,13 @@ impl Layout {
 
     /// At least one lane, and no project in two places.
     pub fn normalized(mut self) -> Self {
+        use crate::thermal::{MAX_EMERGENCY, MAX_LIMIT, MIN_EMERGENCY, MIN_LIMIT, Mode, StepDown, normalize_steps};
+        self.thermal_mode = Mode::parse(&self.thermal_mode).name().into();
+        self.thermal_limit = self.thermal_limit.clamp(MIN_LIMIT, MAX_LIMIT);
+        self.fan_steps = normalize_steps(std::mem::take(&mut self.fan_steps));
+        let down = StepDown::new(self.fan_margin, self.fan_wait);
+        (self.fan_margin, self.fan_wait) = (down.margin, down.wait);
+        self.emergency_at = self.emergency_at.clamp(MIN_EMERGENCY, MAX_EMERGENCY);
         if self.lanes.is_empty() {
             self.lanes = vec![Vec::new(); DEFAULT_LANES];
         }
@@ -460,11 +499,15 @@ pub fn load_for_startup(support: &Path) -> std::io::Result<Layout> {
 
 fn load_startup_layout(support: &Path) -> std::io::Result<Layout> {
     let fresh = desk2_path(support);
-    if fresh.exists() {
-        return Ok(load(&fresh));
-    }
     let old = support.join("layout.json");
-    let Ok(data) = std::fs::read_to_string(old) else { return Ok(Layout::default()) };
+    if fresh.exists() {
+        let mut layout = load(&fresh);
+        if !has_heat(&fresh) {
+            import_heat(&old, &mut layout);
+        }
+        return Ok(layout);
+    }
+    let Ok(data) = std::fs::read_to_string(&old) else { return Ok(Layout::default()) };
     let Ok(mut layout) = serde_json::from_str::<Layout>(&data) else { return Ok(Layout::default()) };
     layout.keys = layout.keys.into_iter().map(|(id, combo)| {
         let id = match id.as_str() {
@@ -481,9 +524,53 @@ fn load_startup_layout(support: &Path) -> std::io::Result<Layout> {
     if layout.language.is_empty() {
         layout.language = "pl".into();
     }
-    let layout = layout.normalized();
+    let mut layout = layout.normalized();
+    import_heat(&old, &mut layout);
     save(&fresh, &layout)?;
     Ok(layout)
+}
+
+fn json(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// The file was saved by a version that knows the temperature settings.
+fn has_heat(path: &Path) -> bool {
+    json(path).is_none_or(|v| v.get("thermalMode").is_some())
+}
+
+/// The temperature settings of the classic desk, taken over once: Desk 2 had none
+/// before 2.0.7. Files from before its fan steps had one threshold for full speed.
+fn import_heat(classic: &Path, layout: &mut Layout) {
+    use crate::thermal::{DEFAULT_EMERGENCY, OLD_DEFAULT_EMERGENCY, Step};
+    let Some(raw) = json(classic) else { return };
+    let Ok(old) = serde_json::from_value::<Layout>(raw.clone()) else { return };
+    layout.thermal_mode = old.thermal_mode;
+    layout.thermal_limit = old.thermal_limit;
+    layout.fan_steps = old.fan_steps;
+    layout.fan_margin = old.fan_margin;
+    layout.fan_wait = old.fan_wait;
+    layout.emergency_on = old.emergency_on;
+    layout.emergency_at = old.emergency_at;
+    layout.thermal_colors = old.thermal_colors;
+    layout.cpu_hidden = old.cpu_hidden;
+    if raw.get("fanSteps").is_none() {
+        let from = match layout.thermal_mode.as_str() {
+            "fansFirst" => Some(raw["fanLimit"].as_u64().map_or(70, |c| c as u32).min(layout.thermal_limit)),
+            "together" | "fans" => Some(layout.thermal_limit),
+            _ => None,
+        };
+        layout.fan_steps = from.map(|celsius| Step { celsius, percent: 100 }).into_iter().collect();
+    }
+    if layout.thermal_limit == 0 {
+        // Before the modes, 0 meant "never slow".
+        layout.thermal_mode = "off".into();
+        layout.thermal_limit = crate::thermal::DEFAULT_LIMIT;
+    }
+    if raw.get("emergencyForCores").is_none() && layout.emergency_at == OLD_DEFAULT_EMERGENCY {
+        layout.emergency_at = DEFAULT_EMERGENCY;
+    }
+    *layout = std::mem::take(layout).normalized();
 }
 
 /// Desk 1 stored physical accelerators (e.g. Super+Shift+KeyQ).
@@ -536,6 +623,7 @@ const MAC_DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("chat", "⌘R"),
     ("sidebar", "⌘S"),
     ("bots", "⌘⌥B"),
+    ("mockups", "⌘⌥M"),
     ("account", "⌘⇧A"),
     ("preview", "⌘W"),
     ("coffee", "⌘K"),
@@ -902,5 +990,43 @@ mod tests {
         save(&p, &updated).unwrap();
         let back = load(&p);
         assert_eq!(back.guardian, updated.guardian);
+    }
+
+    #[test]
+    fn takes_the_temperature_settings_of_the_classic_desk_once() {
+        use crate::thermal::Step;
+        let tmp = tempfile::tempdir().unwrap();
+        let classic = tmp.path().join("layout.json");
+        std::fs::write(&classic, r#"{"thermalMode":"together","thermalLimit":80,"fanSteps":[{"celsius":60,"percent":60},{"celsius":85,"percent":100}],"fanMargin":5,"fanWait":120,"emergencyOn":true,"emergencyAt":95,"emergencyForCores":true,"thermalColors":{"warm":55,"hot":75},"cpuHidden":["load"]}"#).unwrap();
+        // Desk 2 has been in use, but from before these settings.
+        std::fs::write(desk2_path(tmp.path()), r#"{"language":"en","columns":2}"#).unwrap();
+        let l = load_startup_layout(tmp.path()).unwrap();
+        assert_eq!((l.language.as_str(), l.columns), ("en", 2));
+        assert_eq!((l.thermal_mode.as_str(), l.thermal_limit, l.fan_margin, l.fan_wait), ("together", 80, 5, 120));
+        assert_eq!(l.fan_steps, [Step { celsius: 60, percent: 60 }, Step { celsius: 85, percent: 100 }]);
+        assert_eq!((l.emergency_on, l.emergency_at), (true, 95));
+        assert_eq!(l.thermal_colors, Some(ThermalColors { warm: 55, hot: 75 }));
+        assert_eq!(l.cpu_hidden, ["load"]);
+
+        // Changed here since: the classic desk's no longer count.
+        save(&desk2_path(tmp.path()), &Layout { thermal_mode: "off".into(), ..l }).unwrap();
+        assert_eq!(load_startup_layout(tmp.path()).unwrap().thermal_mode, "off");
+    }
+
+    #[test]
+    fn older_classic_temperature_settings_keep_their_meaning() {
+        use crate::thermal::Step;
+        let tmp = tempfile::tempdir().unwrap();
+        let classic = tmp.path().join("layout.json");
+        let import = |text: &str| {
+            std::fs::write(&classic, text).unwrap();
+            let mut l = Layout::default();
+            import_heat(&classic, &mut l);
+            l
+        };
+        let l = import(r#"{"thermalMode":"fansFirst","thermalLimit":80,"fanLimit":65,"emergencyAt":90}"#);
+        assert_eq!((l.thermal_mode.as_str(), l.fan_steps, l.emergency_at), ("together", vec![Step { celsius: 65, percent: 100 }], 105));
+        let l = import(r#"{"thermalLimit":0}"#);
+        assert_eq!((l.thermal_mode.as_str(), l.thermal_limit), ("off", 75));
     }
 }

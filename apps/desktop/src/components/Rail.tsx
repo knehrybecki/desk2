@@ -32,6 +32,8 @@ interface RailProps {
   onQuit?: () => void;
   onboarding?: OnboardingSnapshot;
   onOnboarding?: () => void;
+  /** Mockups that wait for the owner's review: a dot on Makiety. */
+  mockupsWaiting?: number;
 }
 
 const INBOX: { id: string; go: Screen }[] = [
@@ -66,6 +68,7 @@ const NAV_MAIN: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: strin
     { id: "start", icon: I.IconHome, pip: "var(--amber)" },
     { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
     { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
+    { id: "makiety", icon: I.IconMockup, tip: "⌘⌥M" },
     { id: "pliki", icon: I.IconFolder, tip: "⌘F" },
     { id: "przegladarka", icon: I.IconGlobe },
   ],
@@ -132,21 +135,23 @@ export function Rail(p: RailProps) {
   const kawaLabel = [t("more.kawa0"), t("more.kawa1"), t("more.kawa2")][p.kawaLevel];
   const talkLabel = t(p.bar ? "nav.bar" : "nav.talk");
 
-  const navBtn = (id: Screen, Icon: typeof I.IconHome, tip?: string, pip?: string) => (
-    <button
+  const navBtn = (id: Screen, Icon: typeof I.IconHome, tip?: string, pip?: string) => {
+    const waits = id === "makiety" && p.mockupsWaiting ? ` · ${t("nav.makietyWait", { n: p.mockupsWaiting })}` : "";
+    const name = t(`nav.${id}` as MessageKey);
+    return <button
       key={id}
       type="button"
       className="dk"
       data-screen={id}
       data-active={p.active === id}
       onClick={() => go(id)}
-      aria-label={t(`nav.${id}` as MessageKey)}
+      aria-label={name + waits}
     >
       <Icon />
-      <span className="tip">{t(`nav.${id}` as MessageKey)}{tip ? ` · ${fmtKey(tip)}` : ""}</span>
-      {preview && pip ? <span className="pip" style={{ background: pip }} /> : null}
-    </button>
-  );
+      <span className="tip">{name}{tip ? ` · ${fmtKey(tip)}` : ""}{waits}</span>
+      {waits ? <span className="pip" style={{ background: "var(--amber)" }} /> : preview && pip ? <span className="pip" style={{ background: pip }} /> : null}
+    </button>;
+  };
 
   return (
     <nav className="dock" aria-label={t("nav.label")} ref={rootRef}>

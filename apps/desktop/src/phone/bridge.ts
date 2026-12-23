@@ -63,6 +63,8 @@ export type PhoneAskAction = Picked<PhoneAction>
   /** Answered once the session is on the list; an error when it does not get there. */
   | { kind: "shown"; slug: string }
   | { kind: "assign"; slug: string; text: string }
+  /** The owner's decision about a mockup; `key` names this one message. */
+  | { kind: "decision"; slug: string; text: string; key: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
   | { kind: "botCallSay"; call: string; id: string; text: string; greeting: string | null };
@@ -85,6 +87,8 @@ export class PhoneBridge {
   private opening = new Map<string, Promise<string>>();
   /** Conversations known only from a transcript, by its session id: which chat goes on with it. */
   private resumed = new Map<string, string>();
+  /** The decisions about mockups that are in a conversation already. */
+  private decisions = new Set<string>();
 
   constructor(private p: PhoneParts) {}
 
@@ -116,6 +120,7 @@ export class PhoneBridge {
       case "rate": return this.rate(ask);
       case "fit": return this.fit(ask);
       case "assign": return this.assign(ask.slug, ask.text);
+      case "decision": return this.decision(ask);
       case "tune": return this.tune(ask);
       case "botCallSay": return { text: await this.botCallSay(ask) };
       case "talks": return { talks: await this.talks() };
@@ -417,6 +422,17 @@ export class PhoneBridge {
     await Promise.resolve();
     const waits = queue.list(id).filter((m) => m.mode === "after" || m.mode === "during");
     return { waiting: waits.findIndex((m) => m.id === task) + 1 };
+  }
+
+  /** Goes the way of `assign`, also to Rozmowy and bots. Asked again when the first answer came too late: it is one message. */
+  private async decision({ slug, text, key }: Extract<PhoneAskAction, { kind: "decision" }>) {
+    if (this.decisions.has(key)) return {};
+    const id = await this.thread(slug);
+    if (!id) return null;
+    // Another try may have got here while the conversation was being opened.
+    if (!this.decisions.has(key)) this.p.queue.add(id, text, [], "after");
+    this.decisions.add(key);
+    return {};
   }
 
   /** Antigravity goes by the name of its command in the models, and Gemini too when that command runs it. */

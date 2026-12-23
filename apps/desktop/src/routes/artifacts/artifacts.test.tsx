@@ -194,6 +194,23 @@ describe("on the screen", () => {
     expect(host.querySelector(".art-said")).toBeNull();
   });
 
+  it("says how far the decision got", async () => {
+    await show(<ArtifactViewer locked={false} />);
+    await step(() => openArtifact(ID));
+    const says = async (a: Artifact) => {
+      await say(a, false);
+      return host.querySelector('.art-verdict [role="status"]')!.textContent;
+    };
+    const sent = (lead: boolean) => artifactOf([artifactVersion(1), artifactVersion(2, { decision: { verdict: "accepted", note: "", atMs: 1, told: { atMs: 2, to: "x", lead } } })]);
+    expect(await says({ ...decided("accepted"), telling: "now" })).toContain("Wysyłam");
+    expect(await says({ ...decided("accepted"), telling: "closed" })).toContain("czeka zapisana");
+    expect(await says({ ...decided("accepted"), telling: "busy" })).toContain("spróbuje znowu");
+    expect(await says(sent(false))).toBe("Agent dostał Twoją decyzję.");
+    expect(await says(sent(true))).toContain("jej Kierownik");
+    // Decided before Desk sent anything.
+    expect(await says(decided("accepted"))).toBe("Agent może budować według tej wersji.");
+  });
+
   it("a saved note is put away also when the news comes before the answer, a refused one stays", async () => {
     const saved = decided("changes", "Większy tekst");
     vi.mocked(api.artifactDecide)

@@ -2,47 +2,63 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { HISTORY, average, busy, cpuApi, heat, ownerOf, type CpuDetails } from "@/lib/cpu";
+import { Settings2 } from "lucide-react";
+import { HISTORY, average, busy, cpuApi, ownerOf, type CpuDetails } from "@/lib/cpu";
+import { CPU_PARTS, LEVEL_COLOR, actionText, colorsOf, heatOf, levelOf, stateLines, type ThermalStatus } from "@/lib/thermal";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { useChats } from "@/state/chats";
 import { useDesk } from "@/state/deskContext";
 import { usePrefs } from "@/state/prefs";
+import { ResumeButton, useHeatSettings } from "./thermalStatus";
 import "./cpu.css";
+import "./heat.css";
 
 const EDGE = 8;
+/** As in cpu.css. */
+const WIDTH = 380;
 /** Below this nobody needs to be named. */
 const NOTABLE = 10;
 const percent = (n: number) => `${Math.round(n)}%`;
 
-/** The temperature of the processor in the status bar. A click opens the panel above it. */
-export function CpuChip({ celsius }: { celsius: number }) {
+const degrees = (celsius: number | null) => (celsius === null ? "—" : `${celsius}°`);
+
+/** The temperature of the processor in the status bar and what Desk does about it. A click opens the panel above it. */
+export function CpuChip({ status }: { status: ThermalStatus }) {
   const tr = useTr();
+  const { layout } = useDesk();
   const chip = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const text = `${tr("Temperatura procesora")}: ${Math.round(celsius)}°C`;
+  const doing = actionText(status, tr);
+  const color = LEVEL_COLOR[status.halted ? "hot" : levelOf(status.celsius, colorsOf(heatOf(layout)))];
+  const text = [`${tr("Temperatura procesora")}: ${degrees(status.celsius)}C`, doing].filter(Boolean).join(" · ");
   return (
     <>
-      <button ref={chip} type="button" className="sbar-btn cpu-chip" title={text} aria-label={text} aria-haspopup="dialog" aria-expanded={open}
-        style={{ color: heat(celsius) }} onClick={() => setOpen((on) => !on)}>
-        {Math.round(celsius)}°
+      <button ref={chip} type="button" className="sbar-btn cpu-chip" title={[text, ...stateLines(status, tr)].join("\n")} aria-label={text} aria-haspopup="dialog" aria-expanded={open}
+        style={{ color }} onClick={() => setOpen((on) => !on)}>
+        {degrees(status.celsius)}{doing && ` ${doing}`}
       </button>
-      {open && chip.current && createPortal(<CpuPanel anchor={chip.current} celsius={celsius} onClose={close} />, document.body)}
+      {status.halted && <ResumeButton />}
+      {open && chip.current && createPortal(<CpuPanel anchor={chip.current} status={status} onClose={close} />, document.body)}
     </>
   );
 }
 
-function CpuPanel({ anchor, celsius, onClose }: { anchor: HTMLElement; celsius: number; onClose: () => void }) {
+function CpuPanel({ anchor, status, onClose }: { anchor: HTMLElement; status: ThermalStatus; onClose: () => void }) {
   const tr = useTr();
+  const { layout } = useDesk();
+  const openSettings = useHeatSettings();
+  const { hidden } = heatOf(layout);
+  const processes = !hidden.includes("top");
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<CSSProperties>();
-  const { data, error } = useQuery({ queryKey: ["cpu-details"], queryFn: cpuApi.details, refetchInterval: 2_000, retry: false });
+  const { data, error } = useQuery({ queryKey: ["cpu-details", processes], queryFn: () => cpuApi.details(processes), refetchInterval: 2_000, retry: false });
 
   useLayoutEffect(() => {
     const place = () => {
       const box = anchor.getBoundingClientRect();
-      setAt({ right: Math.max(EDGE, window.innerWidth - box.right), bottom: window.innerHeight - box.top + EDGE, maxHeight: box.top - 2 * EDGE });
+      setAt({ left: Math.max(EDGE, Math.min(box.left, window.innerWidth - WIDTH - EDGE)), bottom: window.innerHeight - box.top + EDGE, maxHeight: box.top - 2 * EDGE });
     };
     place();
     window.addEventListener("resize", place);
@@ -75,16 +91,25 @@ function CpuPanel({ anchor, celsius, onClose }: { anchor: HTMLElement; celsius: 
     <div ref={ref} role="dialog" aria-label={tr("Procesor")} tabIndex={-1} className="cpu-panel" style={at}>
       <header>
         <h2>{tr("Procesor")}</h2>
-        {data && <span>{tr(few ? "{n} rdzenie" : "{n} rdzeni").replace("{n}", String(data.cores))}</span>}
+        {data && <span className="cpu-cores">{tr(few ? "{n} rdzenie" : "{n} rdzeni").replace("{n}", String(data.cores))}</span>}
+        <button type="button" className="icon-btn" aria-label={tr("Ustawienia temperatury")} title={tr("Ustawienia temperatury")} onClick={() => { onClose(); openSettings(); }}>
+          <Settings2 size={14} aria-hidden="true" />
+        </button>
       </header>
-      {data ? <Reading data={data} celsius={data.celsius ?? celsius} onClose={onClose} />
+      {(status.halted || !hidden.includes("state")) && (
+        <section className="cpu-state" data-halted={status.halted || undefined}>
+          {stateLines(status, tr).map((line) => <p key={line}>{line}</p>)}
+          {status.halted && <ResumeButton />}
+        </section>
+      )}
+      {data ? <Reading data={data} celsius={status.celsius} hidden={hidden} onClose={onClose} />
         : <p className="cpu-wait" role={error ? "alert" : "status"}>{error ? String(error) : tr("Odczytuję…")}</p>}
       <footer>{tr("Odczyt co 2 s")}</footer>
     </div>
   );
 }
 
-function Reading({ data, celsius, onClose }: { data: CpuDetails; celsius: number; onClose: () => void }) {
+function Reading({ data, celsius, hidden, onClose }: { data: CpuDetails; celsius: number | null; hidden: string[]; onClose: () => void }) {
   const tr = useTr();
   const { lang } = usePrefs();
   const navigate = useNavigate();
@@ -115,15 +140,20 @@ function Reading({ data, celsius, onClose }: { data: CpuDetails; celsius: number
     ? tr("Najbardziej obciąża {owner}: {n}%, głównie {program}").replace("{n}", String(Math.round(most.percent))).split("{owner}")
     : [];
 
+  // Where Desk cannot tell how busy the processor is (Windows, Linux), the temperature is all there is.
+  const measured = data.history.length > 0 || data.load[0] > 0;
+  const shows = (part: string) => !hidden.includes(part) && (measured || part === "gauges");
+  const color = LEVEL_COLOR[levelOf(celsius, colorsOf(heatOf(layout)))] ?? "var(--accent)";
+
   return (
     <>
-      <div className="cpu-rings">
-        <Ring label={tr("Temperatura")} value={`${Math.round(celsius)}°C`} arcs={[[celsius, heat(celsius) ?? "var(--accent)"]]} />
-        <Ring label={tr("Użycie")} value={percent(busy(now))} arcs={[[now.user, "var(--accent)"], [now.system, "var(--cpu-system)"]]} />
-        <Ring label={tr("Obciążenie")} value={load(data.load[0])} arcs={[[(data.load[0] / data.cores) * 100, "var(--accent)"]]} />
-      </div>
+      {shows("gauges") && <div className="cpu-rings">
+        <Ring label={tr("Temperatura")} value={celsius === null ? "—" : `${celsius}°C`} arcs={[[celsius ?? 0, color]]} />
+        {measured && <><Ring label={tr("Użycie")} value={percent(busy(now))} arcs={[[now.user, "var(--accent)"], [now.system, "var(--cpu-system)"]]} />
+        <Ring label={tr("Obciążenie")} value={load(data.load[0])} arcs={[[(data.load[0] / data.cores) * 100, "var(--accent)"]]} /></>}
+      </div>}
 
-      <section>
+      {shows("history") && <section>
         <h3>{tr("Historia użycia")}</h3>
         <p>{tr("Ostatnie 10 minut, średnio {n}%").replace("{n}", String(Math.round(average(data.history))))}</p>
         <svg className="cpu-chart" viewBox={`0 0 ${HISTORY} 100`} preserveAspectRatio="none" aria-hidden="true">
@@ -134,24 +164,24 @@ function Reading({ data, celsius, onClose }: { data: CpuDetails; celsius: number
           })}
         </svg>
         <div className="cpu-row cpu-quiet"><span>{tr("10 min temu")}</span><span>{tr("teraz")}</span></div>
-      </section>
+      </section>}
 
-      <div className="cpu-columns">
-        <section>
+      {(shows("details") || shows("load")) && <div className="cpu-columns">
+        {shows("details") && <section>
           <h3>{tr("Szczegóły")}</h3>
           <div className="cpu-row"><span><i style={{ background: "var(--accent)" }} />{tr("Użytkownik")}</span><b>{percent(now.user)}</b></div>
           <div className="cpu-row"><span><i style={{ background: "var(--cpu-system)" }} />{tr("System")}</span><b>{percent(now.system)}</b></div>
           <div className="cpu-row"><span><i />{tr("Bezczynny")}</span><b>{percent(100 - busy(now))}</b></div>
-        </section>
-        <section>
+        </section>}
+        {shows("load") && <section>
           <h3>{tr("Średnie obciążenie")}</h3>
           {["1 minuta", "5 minut", "15 minut"].map((time, i) => (
             <div key={time} className="cpu-row"><span>{tr(time)}</span><b>{load(data.load[i])}</b></div>
           ))}
-        </section>
-      </div>
+        </section>}
+      </div>}
 
-      <section>
+      {shows("top") && <section>
         <h3>{tr("Top procesy")}</h3>
         {mostOwner && <p className="cpu-most">{before}{mostOwner}{after.replace("{program}", () => most!.program)}</p>}
         <div className="cpu-row cpu-quiet"><span>{tr("Proces")}</span><span>{tr("% rdzenia")}</span></div>
@@ -160,7 +190,8 @@ function Reading({ data, celsius, onClose }: { data: CpuDetails; celsius: number
             <li key={i} className="cpu-row"><span className="clip" title={p.name}>{p.name}</span>{owner(p.owner)}<b>{percent(p.percent)}</b></li>
           ))}
         </ol>
-      </section>
+      </section>}
+      {CPU_PARTS.every(({ id }) => hidden.includes(id)) && <p className="cpu-wait">{tr("Wszystkie części panelu są ukryte. Włączysz je w Opcjach.")}</p>}
     </>
   );
 }

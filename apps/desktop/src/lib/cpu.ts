@@ -3,7 +3,6 @@ import type { Layout, Project, SessionInfo } from "@desk2/protocol";
 import { rootPathOf } from "@/routes/sessionsModel";
 import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 import { agentName } from "./projectView";
-import { isTauriRuntime } from "./runtime";
 
 /** What src-tauri/src/cpu.rs reads. */
 export interface CpuSample { at: number; user: number; system: number }
@@ -26,17 +25,12 @@ export interface CpuDetails {
 }
 
 export const cpuApi = {
-  /** Null where Desk has no sensor to read: Windows, Linux, Macs with Intel. */
-  temperature: (): Promise<number | null> => (isTauriRuntime() ? invoke("cpu_temperature") : Promise.resolve(null)),
-  details: (): Promise<CpuDetails> => invoke("cpu_details"),
+  /** `processes`: also what uses the processor most. */
+  details: (processes: boolean): Promise<CpuDetails> => invoke("cpu_details", { processes }),
 };
 
 /** Ten minutes of the chart. */
 export const HISTORY = 120;
-
-/** The colour of a temperature; none while it is an ordinary one. */
-export const heat = (celsius: number): string | undefined =>
-  celsius >= 90 ? "var(--rose)" : celsius >= 75 ? "var(--amber)" : undefined;
 
 export const busy = (s: CpuSample) => Math.min(100, s.user + s.system);
 

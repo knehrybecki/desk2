@@ -6,15 +6,20 @@ import { isTauriRuntime } from "@/lib/api";
 import { artifactFixture } from "@/lib/artifactFixture";
 import { frameOf, screenOf, toldSize, type Look, type Size, type Told } from "./pageSize";
 
-/** Where Desk serves a version (artifacts/page.rs). `still`: without its scripts. */
-export const artifactUrl = (id: string, version: number, how: "live" | "still") => `${convertFileSrc("", "deskartifact")}${id}/${version}/${how}`;
+/**
+ * `still`: without its scripts. `thumb`: a small picture; Desk lets scripts run in it only when the
+ * page would be empty without them (artifacts/page.rs decides, by the rules of the page).
+ */
+type How = "live" | "still" | "thumb";
+/** Where Desk serves a version (artifacts/page.rs). */
+export const artifactUrl = (id: string, version: number, how: How) => `${convertFileSrc("", "deskartifact")}${id}/${version}/${how}`;
 
 /**
  * A page of an agent, shut in: the frame has no origin of its own, so it reaches neither Desk nor
  * its storage. Never give it `allow-same-origin`. What it may load is up to the rules of page.rs.
- * `onTold`: once, how big the page says it is.
+ * `onTold`: once, how big the page says it is. `onShown`: it has loaded.
  */
-function Frame({ id, version, how, title, style, onTold }: { id: string; version: number; how: "live" | "still"; title: string; style?: CSSProperties; onTold?: (size: Told) => void }) {
+export function Frame({ id, version, how, title, style, onTold, onShown }: { id: string; version: number; how: How; title: string; style?: CSSProperties; onTold?: (size: Told) => void; onShown?: () => void }) {
   const where = isTauriRuntime() ? { src: artifactUrl(id, version, how) } : { srcDoc: artifactFixture.page };
   const ref = useRef<HTMLIFrameElement>(null);
   const tell = useRef(onTold);
@@ -42,10 +47,13 @@ function Frame({ id, version, how, title, style, onTold }: { id: string; version
       {...where}
       title={title}
       style={style}
-      sandbox={how === "live" ? "allow-scripts" : ""}
+      sandbox={how === "still" ? "" : "allow-scripts"}
       loading={how === "still" && !onTold ? "lazy" : undefined}
-      // Its message comes right after it has loaded, or never.
-      onLoad={onTold && (() => void (timer.current = window.setTimeout(() => say(null), 200)))}
+      onLoad={() => {
+        onShown?.();
+        // Its message comes right after it has loaded, or never.
+        if (onTold) timer.current = window.setTimeout(() => say(null), 200);
+      }}
     />
   );
 }
@@ -60,26 +68,122 @@ export function ArtifactThumb({ id, version }: { id: string; version: number }) 
 }
 
 const RUNNING = "desk2.artifact.running";
-/** Set by this run of Desk: the page only moves between the panel and the window. */
-let ours: string | null = null;
-const running = {
-  tookDown: (key: string) => {
-    try {
-      return ours !== key && localStorage.getItem(RUNNING) === key;
-    } catch {
-      return false;
-    }
-  },
-  set: (key: string | null) => {
-    ours = key;
-    try {
-      if (key) localStorage.setItem(RUNNING, key);
-      else localStorage.removeItem(RUNNING);
-    } catch {
-      /* Without storage the page simply opens with its scripts. */
-    }
+/** Started by this run of Desk, and how many times: a page may be on the canvas and in the window. */
+const ours = new Map<string, number>();
+const noted = (): string[] => {
+  try {
+    return (localStorage.getItem(RUNNING) ?? "").split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+const note = (keys: string[]) => {
+  try {
+    if (keys.length) localStorage.setItem(RUNNING, keys.join("\n"));
+    else localStorage.removeItem(RUNNING);
+  } catch {
+    /* Without storage the page simply opens with its scripts. */
+  }
+};
+/** The pages whose scripts run now, by "id/version"; the ones left over were running when Desk went down. */
+export const running = {
+  tookDown: (key: string) => !ours.has(key) && noted().includes(key),
+  /** Whether any page of these artifacts is shown without its scripts for that reason. */
+  holds: (ids: string[]) => noted().some((key) => !ours.has(key) && ids.includes(key.slice(0, key.lastIndexOf("/")))),
+  /** The owner lets all of them run again. */
+  forgive: () => note(noted().filter((key) => ours.has(key))),
+  /** Returns how to end it. */
+  start: (key: string): (() => void) => {
+    ours.set(key, (ours.get(key) ?? 0) + 1);
+    if (!noted().includes(key)) note([...noted(), key]);
+    let on = true;
+    return () => {
+      if (!on) return;
+      on = false;
+      const left = ours.get(key)! - 1;
+      if (left) ours.set(key, left);
+      else {
+        ours.delete(key);
+        note(noted().filter((k) => k !== key));
+      }
+    };
   },
 };
+
+// Desk ends or starts anew by the owner's will (host.rs): what runs now did not hang it.
+if (typeof window !== "undefined") for (const end of ["desk-goodbye", "pagehide"]) window.addEventListener(end, () => note(noted().filter((key) => !ours.has(key))));
+
+/** Pictures that may run scripts start two at a time: a wall of mockups does not hold up the window. */
+const AT_ONCE = 2;
+const waiting: (() => void)[] = [];
+let drawing = 0;
+const next = () => {
+  while (drawing < AT_ONCE && waiting.length) {
+    drawing += 1;
+    waiting.shift()!();
+  }
+};
+
+/**
+ * A picture of a mockup for the screen Makiety and its canvas. Unlike the one in a conversation it
+ * also shows a page that draws itself with a script. It fills the box it is put in, 16:10.
+ */
+export function ArtifactPicture({ id, version }: { id: string; version: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [how, setHow] = useState<"still" | "thumb" | null>(null);
+  const done = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => el.style.setProperty("--art-w", String(el.clientWidth));
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    const key = `${id}/${version}`;
+    let timer = 0;
+    // Its scripts run on after it is drawn, so it stays noted for as long as it is there.
+    let stop = () => {};
+    let finish = () => {};
+    const start = () => {
+      stop = running.start(key);
+      finish = () => {
+        window.clearTimeout(timer);
+        finish = () => {};
+        drawing -= 1;
+        next();
+      };
+      done.current = () => void (timer = window.setTimeout(() => finish(), 300));
+      timer = window.setTimeout(() => finish(), 8_000);
+      setHow("thumb");
+    };
+    const seen = () => {
+      if (running.tookDown(key)) return setHow("still");
+      waiting.push(start);
+      next();
+    };
+    const watch = new IntersectionObserver((all) => {
+      if (!all.some((e) => e.isIntersecting)) return;
+      watch.disconnect();
+      seen();
+    }, { rootMargin: "300px" });
+    if (ref.current) watch.observe(ref.current);
+    return () => {
+      watch.disconnect();
+      const at = waiting.indexOf(start);
+      if (at >= 0) waiting.splice(at, 1);
+      finish();
+      stop();
+    };
+  }, [id, version]);
+  return (
+    <span className="art-thumb" ref={ref} aria-hidden="true" inert>
+      {how && <Frame key={`${id}/${version}/${how}`} id={id} version={version} how={how} title="" onShown={() => done.current()} />}
+    </span>
+  );
+}
 
 /**
  * A version with its scripts. A page that never stops counting holds up the whole window, so the one
@@ -93,8 +197,7 @@ export function ArtifactPage({ artifact, version, look }: { artifact: Artifact; 
   // Before the frame loads: later the page may leave no time for it.
   useLayoutEffect(() => {
     if (!scripts || held) return;
-    running.set(key);
-    return () => running.set(null);
+    return running.start(key);
   }, [scripts, held, key]);
   return (
     <>

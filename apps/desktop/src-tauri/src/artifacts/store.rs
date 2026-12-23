@@ -1,6 +1,6 @@
 //! Files of the artifacts, in Desk's own folder: `artifacts/<id>/meta.json` and
 //! one file for each version. Nobody but Desk names a file here.
-use super::{Artifact, Author, Decision, Format, Kind, Verdict, Version};
+use super::{Artifact, Author, Decision, Format, Kind, News, Told, Verdict, Version, Waits};
 use crate::accounts::write_atomic;
 use crate::automations::{redact, redact_markup};
 use crate::flow::def::slug;
@@ -204,6 +204,7 @@ impl Store {
                 project: project.into(),
                 created_ms: now,
                 versions: vec![version(1, now, &draft, &checked, None)],
+                news: None,
             };
             self.write(&artifact, Some(&checked.bytes))?;
             all.insert(id, artifact.clone());
@@ -292,10 +293,58 @@ impl Store {
                 .into());
             }
             let latest = artifact.versions.last_mut().expect("an artifact has a version");
-            latest.decision = verdict.map(|verdict| Decision { verdict, note, at_ms: now_ms() });
+            let known = latest.decision.as_ref().is_some_and(|d| d.told.is_some()) || artifact.news.as_ref().is_some_and(|w| w.n == n && w.known);
+            latest.decision = verdict.map(|verdict| Decision { verdict, note: note.clone(), at_ms: now_ms(), told: None });
+            // Taken back before any session knew it: then there is nothing to say.
+            artifact.news = (verdict.is_some() || known).then(|| news(n, verdict, note, known));
             self.write(&artifact, None)?;
             all.insert(id.into(), artifact.clone());
             Ok(artifact)
+        })
+    }
+
+    /// The decisions no session knows yet.
+    pub fn with_news(&self) -> Vec<(Artifact, News)> {
+        self.with(|all| all.values().filter_map(|a| Some((a.clone(), a.news.clone()?))).collect())
+    }
+
+    /// A session has got `sent`. `None`: there is nothing new for the window.
+    pub fn news_told(&self, id: &str, sent: &News, told: Told) -> Result<Option<Artifact>, String> {
+        self.change(id, |a| {
+            if a.news.as_ref().is_some_and(|now| now.key == sent.key) {
+                a.news = None;
+                if let Some(d) = a.versions.iter_mut().find(|v| v.n == sent.n).and_then(|v| v.decision.as_mut()) {
+                    d.told = Some(told);
+                }
+            } else {
+                overtaken(a, sent);
+            }
+        })
+    }
+
+    /// The message `sent` could not go out. `unsure`: it may have, and nobody confirmed it.
+    pub fn news_waits(&self, id: &str, sent: &News, why: Waits, unsure: bool) -> Result<Option<Artifact>, String> {
+        self.change(id, |a| {
+            if let Some(news) = a.news.as_mut().filter(|now| now.key == sent.key) {
+                news.waits = Some(why);
+                news.known |= unsure;
+            } else if unsure {
+                overtaken(a, sent);
+            }
+        })
+    }
+
+    fn change(&self, id: &str, work: impl FnOnce(&mut Artifact)) -> Result<Option<Artifact>, String> {
+        self.with(|all| {
+            let old = all.get(id).ok_or_else(|| missing(&line(id, 80)))?;
+            let mut artifact = old.clone();
+            work(&mut artifact);
+            if artifact == *old {
+                return Ok(None);
+            }
+            self.write(&artifact, None)?;
+            all.insert(id.into(), artifact.clone());
+            Ok(Some(artifact))
         })
     }
 
@@ -319,6 +368,22 @@ impl Store {
         }
         let bytes = read_plain(&self.file(id, n, artifact.format)?, artifact.format)?;
         Ok((artifact, bytes))
+    }
+}
+
+fn news(n: u32, verdict: Option<Verdict>, note: String, known: bool) -> News {
+    News { key: format!("{:032x}", rand::random::<u128>()), n, verdict, note, at_ms: now_ms(), waits: None, known }
+}
+
+/// The owner decided anew while `sent` was on its way, and a session may know it now.
+fn overtaken(a: &mut Artifact, sent: &News) {
+    if sent.verdict.is_none() {
+        return;
+    }
+    if let Some(now) = a.news.as_mut().filter(|now| now.n == sent.n) {
+        now.known = true;
+    } else if a.news.is_none() && a.version(sent.n).is_some_and(|v| v.decision.is_none()) {
+        a.news = Some(news(sent.n, None, String::new(), true));
     }
 }
 
@@ -356,7 +421,7 @@ pub(super) mod tests {
     }
 
     pub fn by(agent: &str) -> Author {
-        Author { agent: agent.into(), session: format!("{agent}-1"), tile: Some(format!("{agent}-1")), via: super::super::Via::Tool }
+        Author { agent: agent.into(), session: format!("{agent}-1"), tile: Some(format!("{agent}-1")), lead: None, via: super::super::Via::Tool }
     }
 
     pub fn png(w: u32, h: u32) -> Vec<u8> {

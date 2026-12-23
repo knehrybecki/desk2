@@ -20,11 +20,12 @@ function merged(all: Artifact[] | undefined, next: Artifact): Artifact[] {
   return [old && old.version > next.version ? old : next, ...rest].sort((a, b) => b.updatedMs - a.updatedMs);
 }
 
-/** Every artifact, from the one saved last. */
-export function useArtifacts(): { artifacts: Artifact[]; ready: boolean; error: string; put: (a: Artifact) => void } {
+/** Every artifact, from the one saved last. `lockedHere`: for the Shell, which stands above the lock context. */
+export function useArtifacts(lockedHere?: boolean): { artifacts: Artifact[]; ready: boolean; error: string; put: (a: Artifact) => void } {
   const qc = useQueryClient();
   // A locked Desk answers nothing; what changed meanwhile is read once it is open.
-  const locked = useDeskLocked();
+  const lockedAbove = useDeskLocked();
+  const locked = lockedHere ?? lockedAbove;
   const put = (a: Artifact) => void qc.setQueryData<Artifact[]>(ARTIFACTS, (all) => merged(all, a));
   const { data, isSuccess, error } = useQuery({ queryKey: ARTIFACTS, enabled: !locked, queryFn: () => api.artifactList(), retry: false });
   useAppEvent(api.onArtifact, ({ saved: _, ...artifact }: ArtifactEvent) => {
@@ -116,11 +117,25 @@ const onScreen = (id: string) =>
   (showing.shown?.id === id && (showing.shown.place === "window" || showing.beside)) ||
   [...document.querySelectorAll<HTMLElement>("[data-artifact]")].some((el) => el.dataset.artifact === id && (el.checkVisibility?.() ?? true));
 
+/** The panel is only beside a conversation: go to the one that saved it, or to Rozmowy. */
+export function useGoBeside(): (artifact: Artifact) => void {
+  const navigate = useNavigate();
+  return ({ versions }) => {
+    const { tile } = versions[versions.length - 1].author;
+    try {
+      if (tile) sessionStorage.setItem("desk.focusSlug", tile);
+    } catch {
+      /* The screen opens on the session that was active. */
+    }
+    void navigate({ to: SCREEN_ROUTE[tile ? "sesje" : "rozmowa"] });
+  };
+}
+
 /** Tells the owner about a new version, unless it is on the screen already. `wait`: a conversation shows its card with a delay. */
 export function useArtifactNotice(quiet: boolean, wait = 4_000): void {
   const toast = useToast();
   const tr = useTr();
-  const navigate = useNavigate();
+  const goBeside = useGoBeside();
   const timers = useRef(new Map<string, number>());
   const say = useRef<(e: ArtifactEvent) => void>(() => {});
   say.current = (e) => {
@@ -133,16 +148,6 @@ export function useArtifactNotice(quiet: boolean, wait = 4_000): void {
         if (place === "panel" && !showing.beside) goBeside(e);
       },
     });
-  };
-  // The panel is only beside a conversation: go to the one that saved it, or to Rozmowy.
-  const goBeside = ({ versions }: ArtifactEvent) => {
-    const { tile } = versions[versions.length - 1].author;
-    try {
-      if (tile) sessionStorage.setItem("desk.focusSlug", tile);
-    } catch {
-      /* The screen opens on the session that was active. */
-    }
-    void navigate({ to: SCREEN_ROUTE[tile ? "sesje" : "rozmowa"] });
   };
   useAppEvent(api.onArtifact, (e: ArtifactEvent) => {
     // Corrections come one after another: one notice is enough. A decision made in the meantime needs none.

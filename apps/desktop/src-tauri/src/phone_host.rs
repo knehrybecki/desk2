@@ -389,6 +389,19 @@ pub(crate) fn assign(app: &AppHandle, slug: &str, text: &str) -> Result<usize, S
     }
 }
 
+/// The owner's decision about a mockup, for the queue of a conversation or for its terminal. `key`: the window
+/// takes one message only once. The error says whether it may have got there without a confirmation.
+pub(crate) fn tell_decision(app: &AppHandle, slug: &str, text: &str, key: &str) -> Result<(), bool> {
+    use phone_window::Miss;
+    match phone_window::ask(app, &json!({ "kind": "decision", "slug": slug, "text": text, "key": key }), WRITE) {
+        Ok(Value::Null) if slug.contains(':') => Err(false),
+        Ok(Value::Null) => crate::flow::host::send(app, None, slug, text).map_err(|_| false),
+        Ok(_) => Ok(()),
+        Err(Miss::Silent) => Err(true),
+        Err(Miss::Failed(_)) => Err(false),
+    }
+}
+
 /// The hooks know only what happens in the terminal; a tile that shows a chat works there.
 pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Vec<crate::remote::RemoteSession> {
     chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
