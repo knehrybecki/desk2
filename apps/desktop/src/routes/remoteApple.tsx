@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "@/lib/api";
+import { AskFirst } from "@/components/AskFirst";
 import { useTr } from "@/dc/useTr";
 import { remoteNative } from "./remoteNativeApi";
 
@@ -61,7 +62,6 @@ function ApplePush({ phones, run }: Props) {
       setKeyId("");
       await qc.invalidateQueries({ queryKey: ["apple-key"] });
     });
-  // Asked on the page: in Tauri `window.confirm` gives a promise, so a check of it always passes.
   const [asking, setAsking] = useState(false);
   const remove = () => {
     setAsking(false);
@@ -128,19 +128,13 @@ function ApplePush({ phones, run }: Props) {
         )}
       </div>
       {asking && ready && key.data?.server && (
-        <div role="alertdialog" aria-label={tr("Usuń klucz")} className="stack" style={{ gap: 8 }}>
-          <p className="caption">
-            {tr("Usunąć klucz Apple z Deska? Powiadomienia na iPhone’a pójdą dalej przez serwer Deska. Klucz na koncie Apple zostaje.")}
-          </p>
-          <div className="row wrap" style={{ gap: 8 }}>
-            <button type="button" className="btn-primary btn-sm" onClick={remove}>
-              {tr("Tak, usuń")}
-            </button>
-            <button type="button" className="btn-ghost btn-sm" autoFocus onClick={() => setAsking(false)}>
-              {tr("Anuluj")}
-            </button>
-          </div>
-        </div>
+        <AskFirst
+          label={tr("Usuń klucz")}
+          question={tr("Usunąć klucz Apple z Deska? Powiadomienia na iPhone’a pójdą dalej przez serwer Deska. Klucz na koncie Apple zostaje.")}
+          yes={tr("Tak, usuń")}
+          onYes={remove}
+          onNo={() => setAsking(false)}
+        />
       )}
     </div>
   );

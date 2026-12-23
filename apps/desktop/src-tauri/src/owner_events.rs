@@ -166,6 +166,10 @@ pub fn tell(app: &AppHandle, news: News) {
     if seen(|s| lead_tells(what, parent.as_deref(), &s.leads)) {
         return;
     }
+    // The owner hears that the disk is away (`worktree_disk/guard.rs`), and the work goes on when it is back.
+    if what.is_end() && crate::worktree_disk::holds(&chat, tile.as_ref().map(|t| Path::new(&t.info.path))) {
+        return;
+    }
     let at = remote::now();
     // The queue of the phones also remembers what was told, across a restart of Desk.
     if app.try_state::<remote::RemoteState>().is_some_and(|r| r.push().tell(&id, what, &chat, at) == Ok(false)) {
@@ -218,10 +222,12 @@ pub fn open(app: &AppHandle, chat: &str) {
 }
 
 /// A chat of the page asks something, has finished or failed: no hook tells that, unlike for a terminal.
+/// `path`: its folder, which this side does not know for a conversation without a tile.
 #[tauri::command(async)]
-pub fn owner_event(app: AppHandle, id: String, what: What, chat: String) {
+pub fn owner_event(app: AppHandle, id: String, what: What, chat: String, path: Option<String>) {
+    let held = what.is_end() && crate::worktree_disk::holds(&chat, path.as_deref().map(Path::new));
     // The rest is told by this side itself.
-    if matches!(what, What::Approval | What::Question | What::Finished | What::Failed) {
+    if !held && matches!(what, What::Approval | What::Question | What::Finished | What::Failed) {
         tell(&app, News { id, what, chat, title: None });
     }
 }

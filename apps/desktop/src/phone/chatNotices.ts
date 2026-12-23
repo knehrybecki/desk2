@@ -5,7 +5,7 @@ import { chatNow } from "@/lib/childReports";
 import type { ProgramStatus } from "@/lib/programStatus";
 
 /** What Rust passes on to the phones and to the system notifications (`owner_events.rs`): never a word of the conversation. */
-export interface OwnerEvent { id: string; what: "approval" | "question" | "finished" | "failed"; /** The conversation as the phone knows it. */ chat: string }
+export interface OwnerEvent { id: string; what: "approval" | "question" | "finished" | "failed"; /** The conversation as the phone knows it. */ chat: string; /** For Rust alone: work on a disk that is away has not ended. */ path?: string }
 
 /** An answer older than this was not given just now: it came with a conversation read from the disk. */
 const FRESH_MS = 60_000;
@@ -40,7 +40,7 @@ export function chatNotices(taskWaits: (threadId: string) => boolean = () => fal
       if (state.kind === "done" || state.kind === "failed") {
         const end = `${state.kind}:${stamp}:${chat.turns.at(-1)?.id}`;
         // Without `before` it is a conversation from the disk. It counts when it was seen at work, or has just ended between two looks.
-        if (before && end !== ended && (before.worked || now() - stamp < FRESH_MS)) out.push({ id: `chat-end:${meta.id}:${end}`, what: state.kind === "done" ? "finished" : "failed", chat: name });
+        if (before && end !== ended && (before.worked || now() - stamp < FRESH_MS)) out.push({ id: `chat-end:${meta.id}:${end}`, what: state.kind === "done" ? "finished" : "failed", chat: name, path: meta.cwd });
         ended = end;
       } else if (state.kind === "none") ended = "";
       next.set(meta.id, { ended, asked, worked: state.kind === "work" || state.kind === "asks" });
