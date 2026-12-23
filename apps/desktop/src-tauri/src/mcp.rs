@@ -5863,7 +5863,10 @@ mod tests {
 
     /// One start of Desk over the same data folder.
     fn start_desk(rt: &tokio::runtime::Runtime, tmp: &Path) -> (Arc<McpEngine>, PathBuf, tokio::task::JoinHandle<()>) {
-        let (engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
+        let (mut engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
+        // Without tmux no terminal outlives Desk, so there the real check refuses everybody (its own test is below).
+        // What Desk remembers of its terminals is the same everywhere, and these tests are about that.
+        if cfg!(not(unix)) { Arc::get_mut(&mut engine).unwrap().own_connection = |_, _| true; }
         engine.cleanup_stale_files();
         let (listener, _) = engine.bind_loopback().unwrap();
         let srv = engine.clone();
@@ -5981,6 +5984,26 @@ mod tests {
         assert!(own_connection(from, to));
         assert!(!own_connection(from, SocketAddr::from(([127, 0, 0, 1], 1))));
         drop(client);
+    }
+
+    /// Terminals end with Desk on Windows, so nobody can rightly come with a token from before a restart.
+    #[cfg(not(unix))]
+    #[test]
+    fn a_token_from_before_a_restart_is_refused_where_terminals_end_with_desk() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let old = desk.register_tile_session("old", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        // With the check that the app uses.
+        let (desk, ..) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, _) = desk.bind_loopback().unwrap();
+        let srv = desk.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let new = desk.register_tile_session("new", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        assert_eq!([&old, &new].map(asks), [401, 200]);
     }
 
     /// Another program has the address now: the old tokens would only go to it.
