@@ -15,6 +15,8 @@ export interface Question {
   question: string;
   header: string;
   options: string[];
+  /** What the agent says about each option, in the same order; empty where it says nothing. */
+  details: string[];
   multi: boolean;
 }
 
@@ -27,25 +29,27 @@ export function parseQuestions(raw: string): Question[] {
       if (!q || typeof q !== "object" || typeof (q as { question?: unknown }).question !== "string") return [];
       const o = q as { question: string; header?: unknown; options?: unknown; multiSelect?: unknown };
       const options = Array.isArray(o.options)
-        ? o.options.flatMap((x) => (typeof x === "string" ? [x] : x && typeof (x as { label?: unknown }).label === "string" ? [(x as { label: string }).label] : []))
+        ? o.options.flatMap((x: unknown) => {
+            const { label, description } = (typeof x === "string" ? { label: x } : x ?? {}) as { label?: unknown; description?: unknown };
+            return typeof label === "string" ? [{ label, detail: typeof description === "string" ? description : "" }] : [];
+          })
         : [];
-      return [{ question: o.question, header: typeof o.header === "string" ? o.header : "", options, multi: o.multiSelect === true }];
+      return [{ question: o.question, header: typeof o.header === "string" ? o.header : "", options: options.map((x) => x.label), details: options.map((x) => x.detail), multi: o.multiSelect === true }];
     });
   } catch {
     return [];
   }
 }
 
-/** Answers by question text from chosen options and typed text; null while a question has none. */
+/** Answers by question text from chosen options and typed text; null while there is none. Claude takes a part of them too. */
 export function buildAnswers(questions: Question[], picks: Record<string, string[]>, typed: Record<string, string>): Record<string, string> | null {
   const out: Record<string, string> = {};
   for (const q of questions) {
     const text = (typed[q.question] ?? "").trim();
     const parts = [...(picks[q.question] ?? []), ...(text ? [text] : [])];
-    if (parts.length === 0) return null;
-    out[q.question] = parts.join(", ");
+    if (parts.length) out[q.question] = parts.join(", ");
   }
-  return questions.length ? out : null;
+  return Object.keys(out).length ? out : null;
 }
 
 export interface AttentionCard {

@@ -119,7 +119,7 @@ export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | 
   const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr);
   const title = short ? short.title : questions[0].question;
   const text = short ? wholeRequest(short.text, pending.summary) : "";
-  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut: text.length > MAX_ASK, questions };
+  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut: text.length > MAX_ASK, questions: questions.map(({ details: _, ...q }) => q) };
 }
 
 /** Short and the same for the same content: tells the phone whether anything changed. */
