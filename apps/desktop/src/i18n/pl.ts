@@ -588,6 +588,8 @@ export const pl = {
   "upd.title": "Nowa wersja: Desk {v}",
   "upd.note": "Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.",
   "upd.later": "Później",
+  "upd.notice": "Zobacz, co się zmieniło, i zainstaluj, kiedy chcesz. Później znajdziesz ją w menu „Więcej”.",
+  "upd.show": "Zobacz",
   "upd.go": "Pobierz i uruchom ponownie",
   "upd.busy": "Pobieram…",
   "upd.manual": "Ta wersja wymaga ręcznej instalacji.",

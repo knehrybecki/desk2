@@ -2,7 +2,7 @@
 
 ## Zasada wydań
 
-Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właściciela. Desk nigdy nie sprawdza aktualizacji automatycznie przy starcie i nigdy nie podmienia się sam w trakcie pracy.
+Nowa wersja trafia do stabilnego Deska dopiero po zielonym CI i zgodzie właściciela. Desk sam sprawdza, czy jest nowa wersja, i pokazuje dymek (decyzja właściciela z 23.12.2026), ale nigdy nie podmienia się sam w trakcie pracy.
 
 ## Jak wydać wersję
 
@@ -114,7 +114,7 @@ To samo dzieje się, gdy w `tauri.conf.json` nadal jest placeholder `REPLACE_WIT
 ## Jak działają aktualizacje (bez CLI `gh`)
 
 1. Aplikacja używa wtyczki `tauri-plugin-updater`, a w runtime przypina endpoint wyłącznie do `https://github.com/knehrybecki/desk2/` (inne hosty lub ścieżki są odrzucane nawet przy nadpisaniu konfiguracji przez `--config`).
-2. Sprawdzanie jest wyłącznie ręczne: użytkownik klika **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
+2. Desk sprawdza sam 15 s po starcie i co 6 godzin. Nową wersję pokazuje dymek w prawym górnym rogu; po „Później” zostaje w menu „Więcej”, a dymek wraca dopiero przy następnej wersji. Ręcznie: **„Sprawdź teraz”** w **Opcje → Aktualizacje**.
 3. Wynik pokazuje prawdziwą nową wersję i prawdziwy opis zmian (`notes` z `latest.json`).
 4. Instalacja następuje dopiero po kliknięciu użytkownika. Jeśli działają sesje agentów (również z zamkniętym/ukrytym kafelkiem — lista jest łączona z `hiddenSessions` i odświeżana z backendu przez `list_sessions`), Desk najpierw wyświetla pełną listę tych sesji i wymaga jawnego potwierdzenia.
 5. Na Linuxie poza AppImage (instalacja `.deb` / pakiet systemowy) oraz w buildzie deweloperskim `Desk Dev` aktualizacja w miejscu nie jest wspierana — aplikacja pokazuje link do ręcznego pobrania z GitHub Releases.

@@ -588,6 +588,8 @@ export const en: Record<MessageKey, string> = {
   "upd.title": "New version: Desk {v}",
   "upd.note": "Sessions keep running in tmux and come back after the restart.",
   "upd.later": "Later",
+  "upd.notice": "See what changed and install it when you like. Later you find it in the “More” menu.",
+  "upd.show": "See it",
   "upd.go": "Download and restart",
   "upd.busy": "Downloading…",
   "upd.manual": "This version needs a manual install.",

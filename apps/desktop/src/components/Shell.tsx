@@ -13,7 +13,7 @@ import { useCall } from "@/state/call";
 import { newSimulatedCall } from "@/lib/callModel";
 import { getPrefs, setPrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
-import type { CoffeeLevel, Project, RunTarget, SessionInfo, Update } from "@desk2/protocol";
+import type { CoffeeLevel, Project, RunTarget, SessionInfo } from "@desk2/protocol";
 import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
@@ -23,6 +23,7 @@ import { WakeProvider } from "@/state/wake";
 import { CallOverlay, KillSessionDialog, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
 import { McpApprovalBanner } from "./McpApprovalBanner";
+import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
@@ -95,7 +96,7 @@ function ShellInner() {
   const [listen, setListen] = useState<0 | 1 | 2>(0);
   const [heard, setHeard] = useState("");
   const { engine: callEngine, state: callState } = useCall();
-  const [update, setUpdate] = useState<Update | null>(null);
+  const { update, notice: updateNotice, dismiss: dismissUpdate } = useUpdateNotice();
   const timers = useRef<number[]>([]);
   const callOpen = callState.phase === "ringing" || callState.phase === "active";
   const historyOpen = !!useHistory();
@@ -732,6 +733,7 @@ function ShellInner() {
       <TopRightStack behind={historyOpen || paletteOpen}>
         <McpApprovalBanner locked={locked} stacked />
         <AttentionCards cards={attention.cards} dismiss={attention.dismiss} open={openAttention} locked={locked} />
+        <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
       </TopRightStack>
     </>
   );

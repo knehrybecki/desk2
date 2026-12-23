@@ -158,7 +158,7 @@ export function UpdateDialog({
     runInstall();
   };
   const displayedSessions = confirmSessions ?? dedupeSessions(sessions);
-  const noteLines = update.notes?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) ?? [];
+  const noteLines = update.notes?.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => ({ head: /^#+ /.test(line), text: line.replace(/^(#+|[-*]) /, "") })) ?? [];
   return (
     <Dialog onClose={onClose} label={t("upd.title", { v: update.version })}>
       <div className="subheading">{t("upd.title", { v: update.version })}</div>
@@ -166,8 +166,10 @@ export function UpdateDialog({
         {update.installable ? t("upd.note") : (update.manualReason || t("upd.manual"))}
       </div>
       {noteLines.length > 0 ? (
-        <ul className="muted" style={{ margin: 0, paddingLeft: 16, lineHeight: "20px" }}>
-          {noteLines.map((line, i) => <li key={i}>{line}</li>)}
+        <ul className="muted" tabIndex={0} style={{ margin: 0, paddingLeft: 16, lineHeight: "20px", maxHeight: "44vh", overflow: "hidden auto" }}>
+          {noteLines.map((line, i) => line.head
+            ? <li key={i} className="ui-strong" style={{ listStyle: "none", marginLeft: -16, marginTop: i ? 8 : 0 }}>{line.text}</li>
+            : <li key={i} style={{ listStyle: "disc" }}>{line.text}</li>)}
         </ul>
       ) : (
         <div className="muted" style={{ fontSize: 11 }}>{t("upd.noNotes")}</div>

@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: approvals of Desk itself (for example a new task in the plan) are on the first screen under "Waiting for you", in full, also when a chat, a bot or the voice asks. An answer on the phone closes the card on the computer, and the other way round.
 
 ### Changed
+- Desk looks for a new version by itself, after the start and every six hours, and shows a notice. Nothing is downloaded before you ask; after "Later" the version waits in the "More" menu.
 - An approval of Desk waits up to 30 minutes instead of 55 seconds. It goes away sooner when the agent stops waiting, and then nothing is done. Agents that are already running keep their old limit until they start again.
 - Cmd+S folds and unfolds the sidebar of the sessions screen. It no longer opens Conversations, which stay under Cmd+R.
 - Manager mode: the lead closes a session as soon as its work is done and merged, so the list shows only the ones that still have something to do.
