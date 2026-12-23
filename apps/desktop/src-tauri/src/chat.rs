@@ -92,6 +92,11 @@ pub enum ChatEvent {
     },
     /// The tile's terminal moved to another conversation: start the chat over (mirror.rs).
     Reset,
+    /// The agent told which conversation this is, long before its first answer ends: whatever ends Desk meanwhile,
+    /// the conversation goes on with it.
+    Session {
+        session_id: String,
+    },
     /// Terminal model/effort observed by the tile mirror; absent fields are unchanged.
     Configuration {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -985,6 +990,8 @@ struct Chat {
     config: Config,
     desk_mcp: Option<DeskMcpLaunch>,
     emit: Box<dyn Fn(ChatEvent) + Send>,
+    /// Hears the id of the conversation as soon as the agent tells it.
+    named: Option<Box<dyn Fn(&str) + Send>>,
     process: Option<Process>,
     generation: u64,
     turn: Option<Turn>,
@@ -1160,7 +1167,12 @@ impl Chat {
             }
         };
         events.splice(0..0, taken);
-        self.session_id = turn.session_id.clone();
+        if turn.session_id != self.session_id {
+            self.session_id = turn.session_id.clone();
+            if let (Some(named), Some(id)) = (&self.named, &self.session_id) {
+                named(id);
+            }
+        }
         if resting && !events.iter().any(ChatEvent::speaks) {
             let turn = self.turn.take().unwrap();
             self.rest = if turn.done { turn.rest() } else { turn };
@@ -1602,6 +1614,7 @@ impl Chats {
                 config,
                 desk_mcp,
                 emit: Box::new(emit),
+                named: None,
                 process: None,
                 generation: 0,
                 turn: None,
@@ -1629,6 +1642,16 @@ impl Chats {
         chats.iter().filter_map(|(id, chat)| Some((id.clone(), chat.try_lock().ok()?.process.as_ref()?.child.id()))).collect()
     }
 
+    /// The chats of the page that write an answer now, and their conversations. Not those of other modules.
+    pub(crate) fn running(&self) -> Vec<(String, Option<String>)> {
+        let chats: Vec<_> = self.0.lock().unwrap().iter().map(|(id, chat)| (id.clone(), chat.clone())).collect();
+        chats.into_iter().filter_map(|(id, chat)| {
+            let chat = chat.lock().unwrap();
+            let turn = chat.turn.as_ref().filter(|_| chat.named.is_some() && !chat.interrupting)?;
+            Some((id, turn.session_id.clone().or_else(|| chat.session_id.clone())))
+        }).collect()
+    }
+
     /// Start a chat for another module (workflow nodes) with its own event sink.
     pub(crate) fn open(
         &self,
@@ -1638,6 +1661,12 @@ impl Chats {
     ) -> Result<(), String> {
         self.start(id.clone(), config, None, emit)?;
         self.get(&id)?.lock().unwrap().headless = true;
+        Ok(())
+    }
+
+    /// `named` hears the id of the conversation as soon as the agent tells it.
+    fn on_session(&self, id: &str, named: impl Fn(&str) + Send + 'static) -> Result<(), String> {
+        self.get(id)?.lock().unwrap().named = Some(Box::new(named));
         Ok(())
     }
 
@@ -1838,8 +1867,18 @@ fn open_chat<R: tauri::Runtime>(
     let limits = limits.map(Mutex::new);
     // An Error event of a turn comes before its TurnEnd: persistent mode counts it as a failed round.
     let failed = std::sync::atomic::AtomicBool::new(false);
-    handle
-        .state::<Chats>()
+    let named = {
+        let (app, chat_id, support) = (app.clone(), chat_id.clone(), support.clone());
+        move |id: &str| {
+            if let Some(support) = support.as_ref().filter(|s| !crate::temp_chat::is_temp(s, &chat_id)) {
+                let _ = crate::conversations::history::remember(support, id, &chat_id);
+            }
+            emit_event(&app, &chat_id, ChatEvent::Session { session_id: id.into() });
+        }
+    };
+    let chats = handle.state::<Chats>();
+    let key = chat_id.clone();
+    chats
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
             if let Some(limits) = &limits {
                 limits.lock().unwrap_or_else(|e| e.into_inner()).see(&crate::env::support_dir(), &chat_id, &event);
@@ -1862,7 +1901,18 @@ fn open_chat<R: tauri::Runtime>(
                 let errored = failed.swap(false, std::sync::atomic::Ordering::SeqCst);
                 crate::persistent_tools::turn_ended(&app, &chat_id, interrupted, errored);
             }
-        })
+        })?;
+    chats.on_session(&key, named)
+}
+
+/// The conversation that this chat held last, when the page has lost its id. Only one that this account can continue.
+#[tauri::command(async)]
+pub fn chat_known_session(lock: State<crate::lock::Lock>, chat_id: String, agent: String, account: Option<String>) -> Result<Option<String>, String> {
+    unlocked(&lock)?;
+    let (support, home) = (crate::env::support_dir(), crate::env::home());
+    let account = account.filter(|a| !a.is_empty())
+        .or_else(|| crate::accounts::resolve_env(&support, &home, &agent, None).ok().and_then(|(id, _)| id));
+    Ok(crate::conversations::history::held(&support, &crate::accounts::list(&support, &home), &agent, account.as_deref(), &chat_id))
 }
 
 pub(crate) fn emit_event<R: tauri::Runtime>(app: &AppHandle<R>, chat_id: &str, event: ChatEvent) {

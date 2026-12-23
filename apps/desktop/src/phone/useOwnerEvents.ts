@@ -100,4 +100,6 @@ export function openChat(chat: string, showSession: (slug: string) => void) {
     if (!([SCREEN_ROUTE.sesje, SCREEN_ROUTE.rozmowa] as string[]).includes(window.location.hash.slice(1).split("?")[0])) go("sesje");
     openArtifact(id);
   } else if (kind === "flow") go("workflow");
+  // What an update did to many conversations: the list of them.
+  else if (kind === "update") go("sesje");
 }

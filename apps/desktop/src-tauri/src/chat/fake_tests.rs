@@ -106,6 +106,29 @@ fn persistent_claude() {
 }
 
 #[test]
+fn the_conversation_is_known_before_its_first_answer_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = Chats::default();
+    let rx = start(&chats, dir.path(), "claude", false);
+    let heard = Arc::new(Mutex::new(vec![]));
+    let to = heard.clone();
+    chats.on_session("tile:x", move |id| to.lock().unwrap().push(id.to_string())).unwrap();
+    chats.send_text("tile:x", "allow".into()).unwrap();
+    let id = loop {
+        if let PermissionRequest { id, .. } = next(&rx) { break id; }
+    };
+    assert_eq!(heard.lock().unwrap().len(), 1, "the answer still runs");
+    chats.answer("tile:x", &id, true).unwrap();
+    let end = loop {
+        if let TurnEnd { session_id, .. } = next(&rx) { break session_id; }
+    };
+    assert_eq!(heard.lock().unwrap().iter().collect::<Vec<_>>(), end.iter().collect::<Vec<_>>());
+    turn(&chats, &rx, "allow");
+    assert_eq!(heard.lock().unwrap().len(), 1, "the same conversation is told once");
+    chats.shutdown();
+}
+
+#[test]
 fn claude_tells_its_context_between_answers_and_in_the_middle_of_one() {
     let dir = tempfile::tempdir().unwrap();
     let chats = Chats::default();

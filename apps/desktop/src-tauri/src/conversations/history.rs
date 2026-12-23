@@ -141,6 +141,13 @@ fn latest(support: &Path) -> HashMap<String, String> {
     last
 }
 
+/// The session that `chat` held last, when `account` still has its transcript. None: any account of the agent.
+pub fn held(support: &Path, accounts: &[Account], agent: &str, account: Option<&str>, chat: &str) -> Option<String> {
+    let id = latest(support).remove(chat)?;
+    let own: Vec<Account> = accounts.iter().filter(|a| a.agent == agent && account.is_none_or(|x| a.id == x)).cloned().collect();
+    transcripts(&own).iter().any(|t| t.id == id).then_some(id)
+}
+
 /// A new session gets this slug: what the last one there said is not its conversation.
 pub fn slug_reused(support: &Path, slug: &str) {
     let chat = format!("{TILE_CHAT}{slug}");
@@ -953,5 +960,30 @@ mod tests {
             let counted: u32 = found.iter().filter_map(|s| s.messages).sum();
             println!("{} sessions, {counted} messages, {:?}", found.len(), started.elapsed());
         }
+    }
+
+    #[test]
+    fn a_chat_that_lost_its_session_gets_back_the_last_one_that_its_account_can_continue() {
+        let desk = Desk::new();
+        let support = desk.folder("support");
+        let (home, firm) = (desk.account("claude", "claude-default"), desk.account("claude", "firma2"));
+        for (account, id) in [(&firm, A), (&home, B)] {
+            let dir = Path::new(&account.dir).join("projects/-x");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(format!("{id}.jsonl")), "{}\n").unwrap();
+        }
+        let accounts = [home, firm];
+        let held = |account: Option<&str>, chat: &str| held(&support, &accounts, "claude", account, chat);
+        assert_eq!(held(None, "seschat:lead"), None);
+        remember(&support, A, "seschat:lead").unwrap();
+        remember(&support, B, "seschat:lead").unwrap();
+        assert_eq!(held(Some("claude-default"), "seschat:lead").as_deref(), Some(B));
+        assert_eq!(held(None, "seschat:lead").as_deref(), Some(B));
+        // The owner moved the chat to another account, which does not have this conversation.
+        assert_eq!(held(Some("firma2"), "seschat:lead"), None);
+        remember(&support, C, "chat-1").unwrap();
+        assert_eq!(held(None, "chat-1"), None, "its transcript is gone");
+        slug_reused(&support, "lead");
+        assert_eq!(held(None, "seschat:lead"), None);
     }
 }

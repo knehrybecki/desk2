@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-resume-save"
+description = "Enables the update_resume_save command without any pre-configured scope."
+commands.allow = ["update_resume_save"]
+
+[[permission]]
+identifier = "deny-update-resume-save"
+description = "Denies the update_resume_save command without any pre-configured scope."
+commands.deny = ["update_resume_save"]

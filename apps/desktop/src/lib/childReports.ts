@@ -4,6 +4,7 @@ import type { ChatStore, Thread } from "./chatStore";
 import { isDiskNote } from "./diskPauses";
 import type { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
+import { isUpdateNote } from "./updateNote";
 
 /** Events this close to each other make one message, and a session that goes on by itself (a queued task) makes none. */
 export const SETTLE_MS = 4_000;
@@ -25,7 +26,7 @@ const quote = (text: string) => {
 };
 
 /** The plan of the account is used up, in the words of the agent (as `is_notice` in spent.rs). An answer that speaks of limits is longer. */
-const isSpent = (text: string) =>
+export const isSpent = (text: string) =>
   text.length <= 500 && !/not your usage limit/i.test(text)
   && /hit your .*limit|usage[ _]limit|weekly limit|5-hour limit|session limit|limit reached|credits_required/i.test(text);
 
@@ -176,8 +177,8 @@ export class ChildReports {
   private rounds(lead: Thread): number {
     let n = 0;
     for (const t of lead.chat.turns.toReversed()) {
-      // A note about the disk is neither a report nor a word of the owner.
-      if (t.role !== "user" || isDiskNote(t.text)) continue;
+      // A note about the disk or an update is neither a report nor a word of the owner.
+      if (t.role !== "user" || isDiskNote(t.text) || isUpdateNote(t.text)) continue;
       if (!isReport(t.text)) break;
       n++;
     }

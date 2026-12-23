@@ -515,7 +515,7 @@ export const pl = {
   "lock.unlocked": "Desk odblokowany.",
   "lock.failed": "Nie udało się odblokować: {e}",
   "upd.title": "Nowa wersja: Desk {v}",
-  "upd.note": "Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.",
+  "upd.note": "Sesje w terminalach działają dalej, a rozmowy, które teraz pracują, po ponownym uruchomieniu same dokończą odpowiedź.",
   "upd.later": "Później",
   "upd.notice": "Zobacz, co się zmieniło, i zainstaluj, kiedy chcesz. Później znajdziesz ją w menu „Więcej”.",
   "upd.show": "Zobacz",

@@ -1,6 +1,7 @@
 import type { FileChange, HistorySession } from "@desk2/protocol";
 import { chatReducer, emptyChat, ended, type Block, type ChatState, type ChatUsage, type Turn } from "./chatModel";
 import type { ChatStore, Thread, ThreadMeta } from "./chatStore";
+import { keepRoom } from "./keepRoom";
 import { threadModel, tileChatId } from "./tileChat";
 
 /** A conversation Desk keeps, on the screen or not. */
@@ -228,7 +229,10 @@ export class KeptChats {
     this.set(PREFIX + meta.id, JSON.stringify(stored));
   }
 
-  /** A full storage gives up the shown history of the oldest conversations; they still continue by their session. */
+  /**
+   * A full storage gives up the shown history of the oldest conversations, then a part of the longest ones, open or
+   * not. They all still continue by their session.
+   */
   private set(key: string, value: string) {
     if (!this.storage) return;
     const oldest = [...this.records.values()].sort((a, b) => a.at - b.at);
@@ -237,7 +241,7 @@ export class KeptChats {
         return this.storage.setItem(key, value);
       } catch {
         const id = oldest.shift()?.id;
-        if (!id) return;
+        if (!id) return void keepRoom(this.storage, key, value);
         const old = PREFIX + id === key || this.store.get(id) ? null : this.read(id);
         if (!old?.turns.length || !old.sessionId) continue;
         const at = lastAt(old.turns, old.meta.createdAt);

@@ -496,6 +496,8 @@ export type ChatEventBody =
   | { type: "message_taken"; id: string; text: string; attachments: string[] }
   /** Tile chat (mirror): the terminal moved to another conversation; start over. */
   | { type: "reset" }
+  /** Which conversation of the agent this is, told in its first answer long before the end of it. */
+  | { type: "session"; sessionId: string }
   /** Settings observed in the terminal, never inferred from chat defaults. */
   | { type: "configuration"; model?: string; effort?: string }
   | { type: "text_delta"; text: string }

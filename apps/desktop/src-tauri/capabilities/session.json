@@ -201,6 +201,7 @@
     "allow-chat-interrupt",
     "allow-chat-steer",
     "allow-chat-unsteer",
+    "allow-chat-known-session",
     "allow-chat-adjust",
     "allow-chat-title",
     "allow-chat-answer-permission",
