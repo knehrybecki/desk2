@@ -283,4 +283,63 @@ describe("ModelPicker (Auto, Kierownik, installed brand rail, Claude profiles, T
     // A full model id that the list does not show.
     expect(await slide("claude-opus-5-6")).toEqual([["low", undefined]]);
   });
+
+  it("shows the effort slider for Antigravity models with discovered efforts and hides it for orchestrators without efforts", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const known = [
+      { agent: "gemini" as const, program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: ["low", "medium", "high", "xhigh"] },
+      { agent: "gemini" as const, program: "agy", id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [] },
+    ];
+    const onEffortChange = vi.fn();
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ModelPicker
+            cwd="/project"
+            agent="gemini"
+            known={known}
+            selected={{ agent: "gemini", program: "agy", id: "gemini-4-neon", name: "Gemini Neon", efforts: [], effort: null }}
+            onPick={vi.fn()}
+            onEffortChange={onEffortChange}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]');
+    expect(slider).not.toBeNull();
+    expect(slider!.max).toBe("3");
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider!, "1");
+      slider!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(onEffortChange).toHaveBeenCalledWith(
+      "medium",
+      expect.objectContaining({ agent: "gemini", id: "gemini-4-neon", program: "agy", efforts: ["low", "medium", "high", "xhigh"] }),
+    );
+
+    // Orchestrator model with no efforts hides the slider.
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={qc}>
+          <ModelPicker
+            cwd="/project"
+            agent="gemini"
+            known={known}
+            selected={{ agent: "gemini", program: "agy", id: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)", efforts: [], effort: null }}
+            onPick={vi.fn()}
+            onEffortChange={onEffortChange}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.querySelector('input[type="range"]')).toBeNull();
+
+    await act(async () => root.unmount());
+  });
 });

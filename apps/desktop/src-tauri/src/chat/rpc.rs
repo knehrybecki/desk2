@@ -84,11 +84,45 @@ struct Message {
 /// `models` of an ACP session/new result: the list and the current model id.
 pub(super) fn models(result: &Value) -> Option<(Vec<ModelInfo>, Option<String>)> {
     if let Some(model) = model_option(result) {
-        let list = model["options"].as_array()?.iter().filter_map(|row| {
-            let id = row["value"].as_str().filter(|id| super::valid_model(id))?;
-            Some(ModelInfo { id: id.into(), name: row["name"].as_str().unwrap_or(id).into() })
-        }).collect::<Vec<_>>();
-        return (!list.is_empty()).then(|| (list, model["currentValue"].as_str().map(str::to_owned)));
+        let available: std::collections::HashSet<&str> = result["models"]["availableModels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["modelId"].as_str())
+            .collect();
+        let raw: Vec<(String, String)> = model["options"]
+            .as_array()?
+            .iter()
+            .filter_map(|row| {
+                let id = row["value"].as_str().filter(|id| super::valid_model(id))?;
+                Some((id.into(), row["name"].as_str().unwrap_or(id).into()))
+            })
+            .collect();
+        if raw.is_empty() {
+            return None;
+        }
+        let any_suffixed = raw.iter().any(|(id, _)| {
+            super::EFFORTS
+                .iter()
+                .any(|e| available.contains(format!("{id}-{e}").as_str()))
+        });
+        let fallback_thoughts = thought_config(result).map(|(_, values, _)| values).unwrap_or_default();
+        let list = raw
+            .into_iter()
+            .map(|(id, name)| {
+                let efforts = if any_suffixed {
+                    super::EFFORTS
+                        .iter()
+                        .filter(|e| available.contains(format!("{id}-{e}").as_str()))
+                        .map(|e| (*e).to_owned())
+                        .collect()
+                } else {
+                    fallback_thoughts.clone()
+                };
+                ModelInfo { id, name, efforts }
+            })
+            .collect();
+        return Some((list, model["currentValue"].as_str().map(str::to_owned)));
     }
     let state = &result["models"];
     let list: Vec<_> = state["availableModels"]
@@ -100,6 +134,7 @@ pub(super) fn models(result: &Value) -> Option<(Vec<ModelInfo>, Option<String>)>
             Some(ModelInfo {
                 id: id.into(),
                 name: m["name"].as_str().unwrap_or(id).into(),
+                efforts: vec![],
             })
         })
         .collect();
@@ -108,6 +143,30 @@ pub(super) fn models(result: &Value) -> Option<(Vec<ModelInfo>, Option<String>)>
 
 fn model_option(result: &Value) -> Option<&Value> {
     result["configOptions"].as_array()?.iter().find(|row| row["id"] == "model" && row["type"] == "select")
+}
+
+fn thought_option(result: &Value) -> Option<&Value> {
+    result["configOptions"].as_array()?.iter().find(|row| {
+        row["type"] == "select"
+            && (row["id"] == "thought_level" || row["category"] == "thought_level")
+    })
+}
+
+fn thought_config(result: &Value) -> Option<(String, Vec<String>, Option<String>)> {
+    let option = thought_option(result)?;
+    let id = option["id"].as_str().filter(|s| !s.is_empty())?.to_owned();
+    let values: Vec<String> = option["options"]
+        .as_array()?
+        .iter()
+        .filter_map(|o| o["value"].as_str())
+        .filter(|v| super::EFFORTS.contains(v))
+        .map(str::to_owned)
+        .collect();
+    if values.is_empty() {
+        return None;
+    }
+    let current = option["currentValue"].as_str().map(str::to_owned);
+    Some((id, values, current))
 }
 
 enum Approval {
@@ -148,6 +207,7 @@ enum Stage {
     Auth,
     Open,
     SetModel,
+    SetEffort,
     SetPolicy,
     Prompt,
     /// Codex was asked to condense the conversation. It answers at once and then works as in a turn.
@@ -166,6 +226,7 @@ pub(super) struct Client {
     models: Vec<ModelInfo>,
     current_model: Option<String>,
     model_config: bool,
+    thought_config: Option<(String, Vec<String>, Option<String>)>,
     ask: Option<AskPolicy>,
     turn_id: Option<String>,
     pending: HashMap<String, (RequestId, Approval)>,
@@ -187,6 +248,7 @@ impl Client {
             models: vec![],
             current_model: None,
             model_config: false,
+            thought_config: None,
             ask: None,
             turn_id: None,
             pending: HashMap::new(),
@@ -197,7 +259,7 @@ impl Client {
     }
 
     pub fn starting(&self) -> bool {
-        matches!(self.stage, Stage::Init | Stage::Auth | Stage::Open | Stage::SetModel | Stage::SetPolicy)
+        matches!(self.stage, Stage::Init | Stage::Auth | Stage::Open | Stage::SetModel | Stage::SetEffort | Stage::SetPolicy)
             || (!self.acp && matches!(self.stage, Stage::Prompt | Stage::Compact))
     }
 
@@ -350,6 +412,29 @@ impl Client {
             json!({"method":"initialized"}),
             self.request(Stage::Open, method, params)
         ))
+    }
+
+    fn prepare_effort_or_prompt(
+        &mut self,
+        cfg: &Config,
+        session: Option<&str>,
+        images: &[NamedTempFile],
+    ) -> Result<String, String> {
+        if self.acp
+            && let Some(effort) = cfg.effort.as_deref()
+            && let Some((config_id, values, current)) = &self.thought_config
+            && values.iter().any(|v| v == effort)
+            && current.as_deref() != Some(effort)
+        {
+            let id = session.ok_or("Missing session id")?;
+            let config_id = config_id.clone();
+            return Ok(self.request(
+                Stage::SetEffort,
+                "session/set_config_option",
+                json!({"sessionId": id, "configId": config_id, "value": effort}),
+            ));
+        }
+        self.prepare_prompt(cfg, session, images)
     }
 
     fn prepare_prompt(
@@ -541,8 +626,22 @@ impl Client {
                 if self.model_config && model_option(&result).and_then(|o| o["currentValue"].as_str()) != cfg.model.as_deref() {
                     return Err("The agent did not confirm the requested model".into());
                 }
+                if let Some(tc) = thought_config(&result) {
+                    self.thought_config = Some(tc);
+                }
                 self.current_model = cfg.model.clone();
                 self.emit_models(out);
+                self.prepare_effort_or_prompt(cfg, turn.session_id.as_deref(), images).map(Some)
+            }
+            Stage::SetEffort => {
+                if let Some(option) = thought_option(&result) {
+                    if option["currentValue"].as_str() != cfg.effort.as_deref() {
+                        return Err("The agent did not confirm the requested effort".into());
+                    }
+                    if let Some(tc) = thought_config(&result) {
+                        self.thought_config = Some(tc);
+                    }
+                }
                 self.prepare_prompt(cfg, turn.session_id.as_deref(), images).map(Some)
             }
             Stage::SetPolicy => {
@@ -553,6 +652,7 @@ impl Client {
                 if self.acp {
                     self.ask = Some(AskPolicy::from_open(cfg, &result)?);
                     self.model_config = model_option(&result).is_some();
+                    self.thought_config = thought_config(&result);
                     if let Some((list, current)) = models(&result) {
                         self.models = list;
                         self.current_model = current;
@@ -596,7 +696,7 @@ impl Client {
                         return Ok(Some(self.request(Stage::SetModel, method, params)));
                     }
                 }
-                self.prepare_prompt(cfg, turn.session_id.as_deref(), images)
+                self.prepare_effort_or_prompt(cfg, turn.session_id.as_deref(), images)
                     .map(Some)
             }
             Stage::Prompt if self.acp => {
@@ -1073,5 +1173,100 @@ mod tests {
         let (reply, events) = ask(&mut client, 1, &form, Permission::Yolo);
         assert!(events.is_empty());
         assert_eq!(reply.unwrap()["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn acp_sets_model_then_thought_level_then_policy_before_prompt() {
+        let mut client = Client::new(Agent::Gemini);
+        let mut turn = Turn::default();
+        let mut out = Vec::new();
+        let cfg = Config {
+            computer: None,
+            agent: Agent::Gemini,
+            program: std::path::PathBuf::from("agy"),
+            cwd: std::path::PathBuf::from("/tmp"),
+            model: Some("gemini-4-carbon".into()),
+            effort: Some("medium".into()),
+            permission: Permission::Yolo,
+            env: vec![],
+            disabled_mcp: vec![],
+            mcp: Default::default(),
+            acp: None,
+        };
+        let init_req: Value = serde_json::from_str(&client.begin(&cfg, None, "hello".into(), &[]).unwrap()).unwrap();
+        assert_eq!(init_req["method"], "initialize");
+
+        let open_req: Value = serde_json::from_str(
+            &client
+                .receive(&json!({"id": init_req["id"], "result": {"protocolVersion": 1}}).to_string(), &cfg, &[], &mut turn, &mut out)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(open_req["method"], "session/new");
+
+        let open_res = json!({
+            "id": open_req["id"],
+            "result": {
+                "sessionId": "s1",
+                "configOptions": [
+                    {"id": "model", "type": "select", "currentValue": "gemini-4-neon", "options": [{"value": "gemini-4-neon", "name": "Gemini Neon"}, {"value": "gemini-4-carbon", "name": "Gemini Carbon"}]},
+                    {"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}]},
+                    {"id": "mode", "type": "select", "currentValue": "default", "options": [{"value": "default"}, {"value": "auto"}]}
+                ]
+            }
+        });
+        let model_req: Value = serde_json::from_str(
+            &client.receive(&open_res.to_string(), &cfg, &[], &mut turn, &mut out).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(model_req["method"], "session/set_config_option");
+        assert_eq!((&model_req["params"]["configId"], &model_req["params"]["value"]), (&json!("model"), &json!("gemini-4-carbon")));
+
+        let model_res = json!({
+            "id": model_req["id"],
+            "result": {
+                "configOptions": [
+                    {"id": "model", "type": "select", "currentValue": "gemini-4-carbon", "options": [{"value": "gemini-4-neon"}, {"value": "gemini-4-carbon"}]},
+                    {"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]},
+                    {"id": "mode", "type": "select", "currentValue": "default", "options": [{"value": "default"}, {"value": "auto"}]}
+                ]
+            }
+        });
+        let effort_req: Value = serde_json::from_str(
+            &client.receive(&model_res.to_string(), &cfg, &[], &mut turn, &mut out).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(effort_req["method"], "session/set_config_option");
+        assert_eq!((&effort_req["params"]["configId"], &effort_req["params"]["value"]), (&json!("thought_level"), &json!("medium")));
+
+        let effort_res = json!({
+            "id": effort_req["id"],
+            "result": {
+                "configOptions": [
+                    {"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "medium", "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}]}
+                ]
+            }
+        });
+        let policy_req: Value = serde_json::from_str(
+            &client.receive(&effort_res.to_string(), &cfg, &[], &mut turn, &mut out).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(policy_req["method"], "session/set_config_option");
+        assert_eq!((&policy_req["params"]["configId"], &policy_req["params"]["value"]), (&json!("mode"), &json!("auto")));
+
+        let policy_res = json!({
+            "id": policy_req["id"],
+            "result": {
+                "configOptions": [
+                    {"id": "mode", "type": "select", "currentValue": "auto", "options": [{"value": "default"}, {"value": "auto"}]}
+                ]
+            }
+        });
+        let prompt_req: Value = serde_json::from_str(
+            &client.receive(&policy_res.to_string(), &cfg, &[], &mut turn, &mut out).unwrap().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(prompt_req["method"], "session/prompt");
     }
 }

@@ -281,7 +281,7 @@ export function buildBotSystemContext(params: {
   }
 
   sections.push(
-    "Zasady: odpowiadaj bezpośrednio w swojej roli po polsku (chyba że właściciel pisze w innym języku). Korzystaj z własnej przeglądarki bota i pamięci MEMORY.md gdy to potrzebne.",
+    "Zasady: odpowiadaj bezpośrednio w swojej roli po polsku (chyba że właściciel pisze w innym języku). Korzystaj z własnej przeglądarki bota i pamięci MEMORY.md gdy to potrzebne. Gdy właściciel prosi, żebyś do niego zadzwonił albo chcesz z nim porozmawiać głosowo, wywołaj narzędzie MCP `call_owner` — Desk sam zadzwoni na telefon lub Maca właściciela (nie szukaj zewnętrznej bramki telefonicznej ani numeru telefonu).",
   );
 
   return sections.join("\n\n");
