@@ -56,6 +56,16 @@ export interface Layout {
 
   version: number;
   lanes: string[][];
+  /** Projects (paths) in the order given by dragging; the others follow. */
+  projectOrder?: string[];
+  /** Column of a project in the grid, by path, once it was dragged there. */
+  projectLanes?: Record<string, number>;
+  /** Layout of the sessions in the tiles of the grid: "stack" | "row" | "tabs". */
+  tileLayout?: string;
+  /** The same for single projects, by path; it goes before `tileLayout`. */
+  tileLayouts?: Record<string, string>;
+  /** Sessions (slugs) in the order given by dragging. */
+  sessionOrder?: string[];
   hiddenSessionSlugs?: string[];
   autostart: string[];
   extraFolders: string[];

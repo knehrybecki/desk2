@@ -18,6 +18,12 @@
 .se .seg button[aria-pressed=true]{color:var(--fg);background:var(--elevated-2);box-shadow:var(--specular),0 1px 3px var(--stage)}
 .se .se-views button[aria-pressed=true]{background:var(--se-tint);color:var(--accent);box-shadow:inset 0 0 0 1px var(--se-line)}
 .se .se-key{font:11px var(--font-mono);opacity:.76}
+.se .se-key:empty{display:none}
+.se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-muted)}
+.se .se-key[data-on=false]{opacity:.35}
+/* Under the state, so the key takes no width from the title. */
+.se .se-end{display:flex;flex-direction:column;align-items:center;gap:3px;flex:none}
+.se .se-end .se-key{margin:0;font-size:10px;line-height:11px}
 .se .se-small{font-size:11px;line-height:16px}
 .se .chev{width:12px;height:12px;color:var(--fg-muted);transition:transform .16s}
 .se .chev[data-open=false]{transform:rotate(-90deg)}
@@ -81,19 +87,30 @@
 .se .se-board{flex:1;min-height:0;display:flex;padding:12px 13px 10px;gap:11px;overflow:auto;container:deskBoard / inline-size}
 .se .lanes{padding:0;gap:11px;min-width:0}
 .se .lane{gap:11px}
+/* Many columns in a small window scroll sideways instead of getting unreadable. */
+.se .lanes:not(.se-lone) .lane{min-width:min(240px,100%)}
+.se .se-cols{align-items:center}
+.se .se-cols span{padding:0 4px;font-size:11px;white-space:nowrap;color:var(--fg-muted);font-variant-numeric:tabular-nums}
 .se .frame{container:deskTile / inline-size;position:relative;border-radius:15px;flex:var(--se-weight,1) 0 238px;min-width:0;box-shadow:var(--specular)}
 .se .frame[data-focus=true]{border-color:var(--se-line)}
 .se .frame[data-state=waiting]{border-color:color-mix(in srgb,var(--amber) 55%,transparent);min-height:350px;box-shadow:var(--glow-amber)}
 .se .frame.live-border::before{inset:0}
-.se .frame.frame--collapsed{flex:0 0 auto;min-height:0}
+.se .lanes .frame.frame--collapsed{flex:0 0 auto;min-height:0}
 .se .frame--collapsed .frame-head{border:0}
 .se .se-lone .frame{flex:1 0 0;min-height:360px}
 .se .se-lone .frame[data-state=waiting]{min-height:425px}
+/* Dragging of projects and sessions (lib/arrange.ts). */
+html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
+.arrange-line{position:fixed;display:none;z-index:90;border-radius:2px;background:var(--accent,var(--amber));pointer-events:none}
+.arrange-label{position:fixed;left:0;top:0;z-index:91;max-width:240px;padding:5px 9px;border-radius:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--fg);background:var(--elevated-2);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-2xl);pointer-events:none}
 .se .frame[data-stack=true]{min-height:var(--se-stack)}
 .se .frame-head{flex:none;padding:7px 8px 7px 12px;gap:5px;min-height:42px}
 .se .se-name{gap:7px;min-width:0;max-width:42%;font-size:13px;font-weight:600;letter-spacing:-.02em}
 .se .se-name:hover{color:var(--accent)}
 .se .se-rename{min-width:60px;width:33%;padding:4px 6px}
+.se .se-rename-session{flex:1;width:auto;height:26px;font-size:12px}
+.se .se-item-row .se-rename-session{margin:7px 4px 7px 15px}
+.se .se-agent-name{max-width:220px}
 .se button.branch{min-width:36px;max-width:42%;padding:3px 4px;gap:4px;font:11px var(--font-mono);color:var(--fg-muted)}
 .se button.branch:hover{background:var(--elevated-2);color:var(--fg)}
 .se .branch svg{width:12px;height:12px}
@@ -101,6 +118,7 @@
 .se .se-controls{gap:0;flex:none}
 .se .se-controls button.icon-btn{width:24px;height:24px}
 .se .se-controls svg{width:14px;height:14px}
+.se .se-tile-layout[aria-pressed=true]{background:var(--elevated-2);color:var(--fg)}
 .se .se-closed{padding:8px 11px 8px 14px;min-height:44px}
 .se .se-closed button{color:var(--accent);font-weight:600}
 .se .se-closed button:hover{text-decoration:underline}
@@ -318,12 +336,21 @@
   .se .se-preview{flex-basis:460px;min-width:0}
   .se .se-lone{flex:1 0 430px}
 }
+/* The time gives way to the name first where the layout icons are; the sessions below show it too. */
+@container deskTile (max-width:560px){
+  .se .frame-head:has(.se-tile-layout) .se-tick{display:none}
+}
 @container deskTile (max-width:435px){
   .se .frame-head{padding-inline:8px;gap:3px}
   .se .se-controls button.icon-btn{width:22px}
   .se .se-name{flex-shrink:.5}
   .se .se-status .dot{display:none}
   .se .se-status{padding-inline:5px}
+}
+/* In a narrow column the name and the buttons matter most; the branch is in the work tree as well. */
+@container deskTile (max-width:400px){
+  .se .frame-head .se-tick,.se .frame-head button.branch,.se .frame-head .se-tile-layout{display:none}
+  .se .frame-head .se-name{flex:0 1 auto;max-width:none;min-width:48px}
 }
 @container deskTile (max-width:345px){
   .se .se-name{max-width:46%}

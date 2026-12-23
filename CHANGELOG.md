@@ -9,17 +9,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Artifacts open in a panel beside the conversation, on the screens Sessions and Conversations. The big window stays: the card and the notice offer both, and Desk remembers where you opened the last one. Versions, your review and going back to an older version work the same in both.
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
+- A double click on a session in the work tree, on its tab or in its tile changes its name; an empty name gives back the automatic one. A tile shows the given name instead of the model.
+- The grid of Sessions has from 1 to 8 columns, set in its bar. A window too narrow for them scrolls sideways.
+- Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
+- Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
+- The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
 
 ### Changed
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
+- Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
 
 ### Fixed
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.
 - Auto no longer takes a programming task for writing because it mentions the changelog or the documentation, nor for a task with pictures because it mentions a screen.
+- The branch menu of a tile opens at its button in every column, and the menus of a tile low in the window open upwards.
+- Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
+- A tile with several sessions folds to its header in the grid.
+- In the work tree of Sessions, sessions in different folders on the same branch are together under one branch row.
+- The "Waiting for you" card goes away after Open and does not cover the session it is about. It comes back when the session waits again.
+- Going back to a terminal no longer changes the clipboard. Without tmux it replayed all the output of the session, and with it every earlier copy, so a fresh screenshot was replaced by old text. Now it only adds what came meanwhile, which is also quicker.
+- Text that a program in a terminal copies reaches the system clipboard, only right after a click or a key in that terminal.
+- A project in Sessions has the name of its folder, not the title of its first session. Conversations without a project are together under "Conversations", with an icon of their own.
 
 ## [2.0.7] - 2026-12-23
 

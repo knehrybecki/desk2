@@ -1,3 +1,4 @@
+import { isNaming } from "@/lib/naming";
 import { rememberChoice } from "@/lib/lastChoice";
 import { invoke } from "@tauri-apps/api/core";
 import type { PickedAttachment } from "@/lib/chatStore";
@@ -444,7 +445,7 @@ export function ChatPane({
     const frame = requestAnimationFrame(() => {
       const pane = paneRef.current;
       // The person already clicked another field of this chat.
-      if (pane?.contains(document.activeElement)) return;
+      if (pane?.contains(document.activeElement) || isNaming()) return;
       pane?.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
     });
     return () => cancelAnimationFrame(frame);

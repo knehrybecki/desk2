@@ -86,11 +86,11 @@ describe("confirmed account switching", () => {
     expect(h.kill).not.toHaveBeenCalled();
     expect(h.open).not.toHaveBeenCalled();
   });
-  it("preserves the project title when switching the primary tile", () => {
+  it("moves the title of the primary tile and leaves the name of the project", () => {
     const primary = { ...session, instance: 0 };
-    const layout = { lanes: [[primary.path]], autostart: [], titles: { [primary.path]: "Projekt testowy" } } as unknown as Layout;
+    const layout = { lanes: [[primary.path]], autostart: [], titles: { [primary.path]: "Pierwsza sesja", [`project:${primary.path}`]: "Projekt testowy" } } as unknown as Layout;
     const patch = switchedTileLayout(layout, primary, { ...primary, slug: "new", account: "studio" });
-    expect(patch.titles?.[primary.path]).toBe("Projekt testowy");
+    expect(patch.titles).toEqual({ [patch.lanes![0][0]]: "Pierwsza sesja", [`project:${primary.path}`]: "Projekt testowy" });
   });
   it("restores the original account if the selected account cannot start and saves no mapping", async () => {
     const h = host();

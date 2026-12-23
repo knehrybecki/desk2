@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Bootstrap, PreviewBounds } from "@desk2/protocol";
+import type { Bootstrap, PreviewBounds, Layout } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { closeBeside, openBeside, useLinks } from "@/lib/links";
@@ -43,7 +43,9 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
+import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
 import { approvalLine } from "@/lib/chatModel";
+import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
 import { tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
@@ -177,10 +179,11 @@ export function SessionsView() {
   const threadOverrides = useMemo(() => sessionOverrides(threads, agents), [threads, agents]);
 
   const { data: flowRuns } = useFlowRuns();
+  const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows, tr }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, tr],
+    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows, chatDir, tr }) : null),
+    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -206,7 +209,10 @@ export function SessionsView() {
       });
     };
     find();
-    const mo = new MutationObserver(find);
+    // Terminals change their own rows all the time; no place for a tile appears inside one.
+    const mo = new MutationObserver((records) => {
+      if (records.some((r) => !(r.target as Element).closest(".xterm"))) find();
+    });
     mo.observe(root, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, [model]);
@@ -336,6 +342,13 @@ export function SessionsView() {
     };
   }, [layout, sessions, hiddenSessions, branches, states]);
 
+  const dropRef = useRef<(drop: ArrangeDrop) => void>(() => {});
+  dropRef.current = (drop) => {
+    const patch = layout && model && arrange(layout, model, drop);
+    if (patch) void updateLayout(patch).catch((e) => toast(String(e)));
+  };
+  useEffect(() => watchArrange((drop) => dropRef.current(drop)), []);
+
   if (!layout || !model) return null;
 
   const chatPending: Record<string, ChatPendingEntry> = {};
@@ -403,8 +416,11 @@ export function SessionsView() {
     },
     // Answers exactly the request the bar displayed, and only while it is still pending.
     chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void store.answerPending(tileChatId(slug), requestId, allow, always),
-    // Display names of tiles and sessions live in layout.titles (keyed by project path or session slug).
-    rename: (key: string, name: string) => updateLayout({ titles: { ...layout.titles, [key]: name } }),
+    rename: (path: string, name: string) => updateLayout({ titles: renamedProject(layout.titles, path, name) }),
+    renameSession: async (slug: string, name: string) => {
+      const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
+      if (session) await updateLayout({ titles: renamedSession(layout.titles, session, name) });
+    },
     setAutostart: (path: string, on: boolean) =>
       updateLayout({ autostart: on ? [...new Set([...layout.autostart, path])] : layout.autostart.filter((p) => p !== path) }),
     loadBranches: (path: string) => api.gitBranches(path),
@@ -412,6 +428,7 @@ export function SessionsView() {
       await api.gitSwitch(path, branch);
       await qc.invalidateQueries({ queryKey: ["branches"] });
     },
+    saveLayout: (patch: Partial<Layout>) => updateLayout(patch),
     setFont: (n: number) => void updateLayout({ fontSize: n }),
     listFiles: (path: string) => api.projectFiles(path),
     readProjectFile: async (projectPath: string, rel: string): Promise<{ absPath: string; text: string }> => {
@@ -653,6 +670,7 @@ export function SessionsView() {
               dropPathEnabled={isDropPathSupported() && (layout.dropPath ?? true)}
               lensesEnabled={(layout.lenses ?? true) && !(layout.lensesOff ?? []).includes(s.slug)}
               onFocus={() => setActiveSlug(s.slug)}
+              tmux={qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent}
             />,
             host,
             s.slug,
@@ -703,7 +721,7 @@ export function SessionsView() {
           setDialog(null);
           setDialogTarget(null);
           if (!target) return;
-          void updateLayout(applyEditDetails(layout, target.id, name, color)).then(() => toast(t("ctx.saved"))).catch(fail);
+          void updateLayout(applyEditDetails(layout, target, name, color)).then(() => toast(t("ctx.saved"))).catch(fail);
         }}
         onSaveGroup={(name) => {
           const target = dialogTarget;

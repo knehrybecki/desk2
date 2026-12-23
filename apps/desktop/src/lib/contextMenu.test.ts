@@ -223,7 +223,7 @@ describe("context menu actions", () => {
         muted: ["/p/crm"],
         statuses: { "/p/crm": "doing" },
         projectGroupOf: { "/p/crm": "g1" },
-        titles: { "/p/crm": "CRM" },
+        titles: { "/p/crm": "Pierwsza sesja", "project:/p/crm": "CRM" },
       }),
       "/p/crm",
       [session("crm-claude-0"), session("shop", "/p/shop")],
@@ -233,12 +233,15 @@ describe("context menu actions", () => {
     expect(next.layout.extraFolders).toEqual(["/p/shop"]);
     expect(next.layout.autostart).toEqual(["/p/shop"]);
     expect(next.layout.pinned).toEqual([]);
-    expect(next.layout.titles["/p/crm"]).toBeUndefined();
+    expect(next.layout.titles).toEqual({});
   });
 
   it("edits the stored title and color", () => {
-    const next = applyEditDetails(layout(), "/p/crm", "Kasa", 3);
-    expect(next.titles["/p/crm"]).toBe("Kasa");
+    const before = layout({ titles: { "/p/crm": "Pierwsza sesja" } });
+    const next = applyEditDetails(before, { kind: "project", id: "/p/crm" }, "Kasa", 3);
+    expect(next.titles).toEqual({ "/p/crm": "Pierwsza sesja", "project:/p/crm": "Kasa" });
+    expect(applyEditDetails(next, { kind: "project", id: "/p/crm" }, "crm", 3).titles).toEqual(before.titles);
+    expect(applyEditDetails(before, { kind: "session", id: "crm-claude-0" }, "Kasa", 3).titles["crm-claude-0"]).toBe("Kasa");
     expect(next.colors["/p/crm"]).toBe(3);
   });
 

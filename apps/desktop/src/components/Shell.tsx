@@ -25,6 +25,7 @@ import { ComputerControl } from "./ComputerControl";
 import { McpApprovalBanner } from "./McpApprovalBanner";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { RestoredSessions } from "./RestoredSessions";
+import type { AttentionCard } from "@/lib/attention";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
 import { LinkMenu } from "./links/LinkMenu";
@@ -356,12 +357,14 @@ function ShellInner() {
   );
 
   const bar = useBarButton();
-  const attention = useAttention();
-  const openAttention = useCallback((card: { slug: string | null }) => {
+  const attention = useAttention(active === "sesje" ? desk.activeSlug : null);
+  const { opened: attentionOpened } = attention;
+  const openAttention = useCallback((card: AttentionCard) => {
     if (!card.slug) return;
+    attentionOpened(card);
     desk.setActiveSlug(card.slug);
     go("sesje");
-  }, [desk.setActiveSlug, go]);
+  }, [attentionOpened, desk.setActiveSlug, go]);
   const { activeSlug, home, sessions, openProjectSession, restoreLatestSessionTile, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
     const session = sessions.find((s) => s.slug === activeSlug);
@@ -420,7 +423,9 @@ function ShellInner() {
       }
       else if (active === "sesje" && !paletteOpen && !historyOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
         // The focus is outside the screen, e.g. on nothing after the sidebar with the focus was folded.
-        const id = (["sidebar", "second", "terminal"] as const).find((x) => matchesKeyEvent(e, x, keys));
+        const text = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
+        const id = (["sidebar", "second", "terminal"] as const).find((x) => matchesKeyEvent(e, x, keys))
+          ?? (text ? undefined : (["prevProject", "nextProject"] as const).find((x) => matchesKeyEvent(e, x, keys)));
         if (id) { e.preventDefault(); window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: id, cancelable: true })); return; }
       }
       if (!e.defaultPrevented && matchesKeyEvent(e, "quit", keys)) { e.preventDefault(); setPaletteOpen(false); setRunOpen(false); setNewProjectOpen(false); setDlg({ kind: "quit" }); }

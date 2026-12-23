@@ -52,6 +52,20 @@ describe("attention tracker", () => {
     expect(t.update([], 600)).toEqual([]);
     expect(t.longest()).toBeNull();
   });
+  it("an opened session asks again only after it has stopped waiting", () => {
+    const t = new AttentionTracker();
+    const waits = attentionCards({ threads: [], states: [hook("a", "waiting")], programs: {}, titleOf: titles });
+    t.open(t.update(waits, 1)[0]);
+    expect(t.longest()).toBeNull();
+    expect(t.update(waits, 2)).toEqual([]);
+    expect(t.update([], 3)).toEqual([]);
+    expect(t.update(waits, 4)).toHaveLength(1);
+  });
+  it("opening a chat does not lose its request", () => {
+    const t = new AttentionTracker();
+    t.open(t.update(attentionCards(base), 1)[0]);
+    expect(t.update(attentionCards(base), 2)).toHaveLength(2);
+  });
   it("a dismissed failure stays gone", () => {
     const t = new AttentionTracker();
     const failed = attentionCards({ threads: [thread({ failed: { id: "t", command: "x", output: "" } })], states: [], programs: {}, titleOf: titles });

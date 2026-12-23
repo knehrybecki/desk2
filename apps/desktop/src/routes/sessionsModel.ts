@@ -2,7 +2,7 @@ import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
-import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
+import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
 export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
@@ -11,12 +11,16 @@ export interface SesProject {
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
   approvalPending: boolean; weight: number; worktrees: SesWorktree[];
   pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
+  /** Not a repository but the folder of conversations without a project. */
+  talks: boolean;
 }
 export interface SesSession {
   view?: SessionInfo["view"];
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
   status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
+  /** The title is a name given to this session, not an automatic one. */
+  named?: boolean;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
   /** Its chat is in Manager mode. */
@@ -30,6 +34,17 @@ export interface SesSession {
 }
 export interface SesHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
 export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
+
+/** The branch rows of a project in the tree. Folders on the same branch share one row, the first folder's; an unknown branch joins none. */
+export function branchRows<T extends { id: string; branch: string }>(worktrees: T[]): { wt: T; ids: Set<string> }[] {
+  const rows: { wt: T; ids: Set<string> }[] = [];
+  for (const wt of worktrees) {
+    const same = wt.branch ? rows.find((row) => row.wt.branch === wt.branch) : undefined;
+    if (same) same.ids.add(wt.id);
+    else rows.push({ wt, ids: new Set([wt.id]) });
+  }
+  return rows;
+}
 
 /**
  * The rows of one worktree as a tree: each session followed by the ones it gave
@@ -75,6 +90,19 @@ export interface SessionThreadOverride {
   helpers?: SesHelper[];
 }
 
+/** Columns of the grid: as many as the person chose, else two. */
+export function gridColumns(layout: Partial<Pick<Layout, "autoLayout" | "columns">> | null | undefined): number {
+  return layout?.autoLayout === false ? Math.max(1, Math.min(MAX_COLUMNS, layout.columns ?? 2)) : 2;
+}
+export const MAX_COLUMNS = 8;
+
+/** Sessions of a project in the order of the work tree. */
+export function orderedSessions<T extends { id: string; projId: string; wtId: string; parent?: string }>(project: { id: string; worktrees: SesWorktree[] }, all: T[]): T[] {
+  const own = all.filter((x) => x.projId === project.id);
+  const rows = branchRows(project.worktrees).flatMap(({ ids }) => nestSessions(own.filter((x) => ids.has(x.wtId)), own).map((row) => row.entry));
+  return [...new Set([...rows, ...own])];
+}
+
 export interface SesInput {
   projects: Project[];
   /** Sessions whose tile is open. */
@@ -93,6 +121,8 @@ export interface SesInput {
   threadOverrides?: Map<string, SessionThreadOverride>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
   flows?: Map<string, { title: string; project: string }>;
+  /** The folder where conversations without a project run. */
+  chatDir?: string;
   tr?: Tr;
 }
 type Tr = (text: string) => string;
@@ -191,6 +221,14 @@ export function buildSesModel(input: SesInput): SesModel {
     return { id: id ?? null, name: i.layout.projectGroups?.find((g) => g.id === id)?.name ?? null };
   };
 
+  // What the person arranged by hand goes before pins and names; the rest follows it.
+  const placed = (order: string[] | undefined) => {
+    const at = new Map((order ?? []).map((id, index) => [id, index]));
+    return (id: string) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
+  };
+  const projectPlace = placed(i.layout.projectOrder);
+  const sessionPlace = placed(i.layout.sessionOrder);
+
   const projects: SesProject[] = [];
   [...wanted].forEach((path, idx) => {
     const root = roots.get(path) ?? ({ path, name: baseName(path), lastActiveMs: 0, isGit: false, worktreeOf: null, claudeSessions: 0 } as Project);
@@ -199,18 +237,23 @@ export function buildSesModel(input: SesInput): SesModel {
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
       .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path, open: true }));
+    const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
+    worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
-    const laneCount = i.layout.autoLayout === false ? Math.max(1, Math.min(8, i.layout.columns ?? 2)) : 2;
-    const lane = i.layout.lanes.findIndex((l) => l.some((key) => {
+    const laneCount = gridColumns(i.layout);
+    // `lanes` keep every new session in the first column; once columns are chosen, a new project takes the next one in turn.
+    const lane = Object.keys(i.layout.projectLanes ?? {}).length ? -1 : i.layout.lanes.findIndex((l) => l.some((key) => {
       const session = parseStoredSession(key);
       return Boolean(session && rootPathOf(session.path, i.projects) === path);
     }));
     const rawDirty = i.dirtyCounts?.get(path);
     const dirtyCount = typeof rawDirty === "number" ? rawDirty : null;
     const group = groupName(path);
+    const talks = !!i.chatDir && normalizeProjectPath(path) === normalizeProjectPath(i.chatDir);
     projects.push({
       id: path,
-      name: i.layout.titles[path] ?? root.name,
+      name: i.layout.titles[projectTitleKey(path)] ?? (talks ? tr("Rozmowy") : root.name),
+      talks,
       hostId: "local",
       color: projectColor(root, i.layout.colors),
       path,
@@ -219,7 +262,7 @@ export function buildSesModel(input: SesInput): SesModel {
       dirty: dirtyCount !== null && dirtyCount > 0,
       dirtyCount,
       auto: i.layout.autostart.includes(path),
-      lane: lane >= 0 ? Math.min(lane, laneCount - 1) : idx % laneCount,
+      lane: Math.min(laneCount - 1, i.layout.projectLanes?.[path] ?? (lane >= 0 ? lane : idx % laneCount)),
       inGrid: live.length > 0,
       empty: live.length === 0,
       collapsed: false,
@@ -234,11 +277,11 @@ export function buildSesModel(input: SesInput): SesModel {
       groupName: group.name,
     });
   });
-  projects.sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
+  projects.sort((a, b) => projectPlace(a.id) - projectPlace(b.id) || Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
 
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
-  const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
+  const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => sessionPlace(a.slug) - sessionPlace(b.slug) || Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
     const hook = i.states.find((x) => x.slug === s.slug);
     // The hook writes seconds, `now` is in milliseconds.
     const st = hook && { ...hook, ts: hook.ts * 1000 };
@@ -257,7 +300,7 @@ export function buildSesModel(input: SesInput): SesModel {
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
+      title, named: !!customTitle, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),

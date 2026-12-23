@@ -17,13 +17,14 @@
 </button>
 <sc-if value="{{host.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{host.projects}}" as="proj" hint-placeholder-count="3">
-<div class="row se-proj" data-ctx-kind="project" data-ctx-id="{{proj.id}}" data-ctx-path="{{proj.path}}" data-ctx-project="{{proj.path}}" data-ctx-name="{{proj.name}}" data-unread="{{proj.unread}}" data-pinned="{{proj.pinned}}">
+<div class="row se-proj" data-drag="project" data-drag-id="{{proj.id}}" data-drag-name="{{proj.name}}" data-drop="project" data-drop-id="{{proj.id}}" data-ctx-kind="project" data-ctx-id="{{proj.id}}" data-ctx-path="{{proj.path}}" data-ctx-project="{{proj.path}}" data-ctx-name="{{proj.name}}" data-unread="{{proj.unread}}" data-pinned="{{proj.pinned}}">
 <button class="se-project grow" onClick="{{proj.toggle}}" aria-expanded="{{proj.open}}">
 <svg class="chev" data-open="{{proj.open}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-<span class="row" style="color: {{proj.color}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18"/></svg></span><span class="cut">{{proj.name}}</span>
+<span class="row" style="color: {{proj.color}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{proj.icon}}"/></svg></span><span class="cut">{{proj.name}}</span>
 <sc-if value="{{proj.pinned}}" hint-placeholder-val="{{false}}"><span class="se-flag" aria-hidden="true">📌</span></sc-if>
 <sc-if value="{{proj.muted}}" hint-placeholder-val="{{false}}"><span class="se-flag" aria-hidden="true">⌀</span></sc-if>
 <sc-if value="{{proj.groupName}}" hint-placeholder-val="{{false}}"><span class="se-flag cut">{{proj.groupName}}</span></sc-if>
+<span class="se-key" aria-hidden="true">{{proj.key}}</span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{proj.name}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 <button class="icon-btn" title="Nowa sesja w {{proj.name}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -31,6 +32,7 @@
 <sc-if value="{{proj.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{proj.nodes}}" as="wt" hint-placeholder-count="2">
 <div class="se-node" data-on="{{wt.on}}">
+<sc-if value="{{proj.repo}}" hint-placeholder-val="{{true}}">
 <div class="se-work-row" data-ctx-kind="worktree" data-ctx-id="{{wt.path}}" data-ctx-path="{{wt.path}}" data-ctx-project="{{wt.projPath}}" data-ctx-name="{{wt.branch}}">
 <button class="se-work" onClick="{{wt.toggle}}" aria-expanded="{{wt.open}}" title="{{wt.path}}">
 <span class="dot" style="background: {{wt.color}}"></span><span class="cut">{{wt.branch}}</span>
@@ -40,16 +42,22 @@
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{wt.branch}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 </div>
+</sc-if>
 <sc-if value="{{wt.open}}" hint-placeholder-val="{{true}}">
 <sc-for list="{{wt.sessions}}" as="entry" hint-placeholder-count="1">
-<div class="se-item-row" data-depth="{{entry.depth}}" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
+<div class="se-item-row" data-drag="session" data-drag-id="{{entry.id}}" data-drag-name="{{entry.title}}" data-drag-scope="{{entry.projPath}}" data-drop="session" data-drop-id="{{entry.id}}" data-drop-scope="{{entry.projPath}}" data-depth="{{entry.depth}}" data-ctx-kind="session" data-ctx-id="{{entry.id}}" data-ctx-path="{{entry.path}}" data-ctx-project="{{entry.projPath}}" data-ctx-name="{{entry.title}}" data-ctx-slug="{{entry.slug}}">
 <sc-if value="{{entry.child}}" hint-placeholder-val="{{false}}"><span class="se-branch" aria-hidden="true">↳</span></sc-if>
-<button class="se-item" onClick="{{entry.pick}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
+<sc-if value="{{entry.naming}}" hint-placeholder-val="{{false}}">
+<input class="field se-rename se-rename-session" autoFocus="{{true}}" aria-label="Nazwa sesji" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">
+</sc-if>
+<sc-if value="{{entry.still}}" hint-placeholder-val="{{true}}">
+<button class="se-item" onClick="{{entry.pick}}" onDoubleClick="{{entry.rename}}" aria-current="{{entry.active}}" title="{{entry.tooltip}}" data-unread="{{entry.unread}}" data-slept="{{entry.slept}}">
 <span class="se-face"><desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar><sc-if value="{{entry.manager}}" hint-placeholder-val="{{false}}"><span class="se-crown" role="img" aria-label="Kierownik" title="Kierownik"><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14"/></svg></span></sc-if></span>
 <span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
 <sc-if value="{{entry.lead}}" hint-placeholder-val="{{false}}"><span class="badge">główna</span></sc-if>
-<span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span>
+<span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
 </button>
+</sc-if>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 </div>
 <sc-for list="{{entry.helpers}}" as="helper" hint-placeholder-count="0">
@@ -77,11 +85,16 @@
 <sc-if value="{{full}}" hint-placeholder-val="{{true}}">
 <div class="ftabs grow row">
 <sc-for list="{{tabs}}" as="tab" hint-placeholder-count="5">
-<div class="ftab" data-on="{{tab.active}}" data-tab="{{tab.id}}" data-ctx-kind="session" data-ctx-id="{{tab.id}}" data-ctx-path="{{tab.path}}" data-ctx-project="{{tab.projPath}}" data-ctx-name="{{tab.title}}" data-ctx-slug="{{tab.slug}}">
-<button class="row grow" aria-pressed="{{tab.active}}" onClick="{{tab.pick}}" title="{{tab.tooltip}}">
+<div class="ftab" data-drag="session" data-drag-id="{{tab.id}}" data-drag-name="{{tab.title}}" data-drag-scope="{{tab.projPath}}" data-drop="session" data-drop-id="{{tab.id}}" data-drop-scope="{{tab.projPath}}" data-drop-axis="x" data-on="{{tab.active}}" data-tab="{{tab.id}}" data-ctx-kind="session" data-ctx-id="{{tab.id}}" data-ctx-path="{{tab.path}}" data-ctx-project="{{tab.projPath}}" data-ctx-name="{{tab.title}}" data-ctx-slug="{{tab.slug}}">
+<sc-if value="{{tab.naming}}" hint-placeholder-val="{{false}}">
+<input class="field se-rename se-rename-session" autoFocus="{{true}}" aria-label="Nazwa sesji" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">
+</sc-if>
+<sc-if value="{{tab.still}}" hint-placeholder-val="{{true}}">
+<button class="row grow" aria-pressed="{{tab.active}}" onClick="{{tab.pick}}" onDoubleClick="{{tab.rename}}" title="{{tab.tooltip}}">
 <span class="se-state" data-status="{{tab.status}}" aria-label="{{tab.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{tab.icon}}"/></svg></span>
-<desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut">{{tab.title}}</span>
+<desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut grow">{{tab.title}}</span><span class="se-key" aria-hidden="true">{{tab.key}}</span>
 </button>
+</sc-if>
 <button class="icon-btn" onClick="{{tab.close}}" aria-label="Zamknij i zakończ {{tab.title}}" title="Zamknij i zakończ sesję"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </sc-for>
@@ -93,6 +106,11 @@
 <sc-for list="{{layouts}}" as="layout" hint-placeholder-count="3">
 <button onClick="{{layout.pick}}" aria-pressed="{{layout.on}}" title="{{layout.tip}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{layout.icon}}"/></svg>{{layout.label}}</button>
 </sc-for>
+</div>
+<div class="seg se-layout se-cols" role="group" aria-label="Liczba kolumn siatki" title="Liczba kolumn siatki">
+<button onClick="{{fewerColumns}}" disabled="{{columnsMin}}" aria-label="Mniej kolumn">−</button>
+<span aria-live="polite">Kolumny: {{columns}}</span>
+<button onClick="{{moreColumns}}" disabled="{{columnsMax}}" aria-label="Więcej kolumn">+</button>
 </div>
 <button class="se-tool" onClick="{{arrange}}" title="Ułóż ⌘L"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h7v10H3zM14 4h7v5h-7zM14 13h7v7h-7zM3 18h7"/></svg>Ułóż<span class="se-key">⌘L</span></button>
 <span class="grow"></span>
@@ -149,7 +167,7 @@
 </sc-if>
 <div class="{{boardClass}}">
 <sc-for list="{{lanes}}" as="lane" hint-placeholder-count="2">
-<div class="lane stagger">
+<div class="lane stagger" data-drop-lane="{{lane.lane}}">
 <sc-for list="{{lane.frames}}" as="frame" hint-placeholder-count="2">
 <sc-if value="{{frame.empty}}" hint-placeholder-val="{{false}}">
 <section class="frame frame--collapsed se-closed between" style="flex-direction: row" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
@@ -158,8 +176,8 @@
 </section>
 </sc-if>
 <sc-if value="{{frame.live}}" hint-placeholder-val="{{true}}">
-<section class="{{frame.classes}}" data-focus="{{frame.focused}}" data-state="{{frame.status}}" data-stack="{{frame.stack}}" aria-label="{{frame.name}}" style="--se-weight: {{frame.weight}}; --se-stack: {{frame.minHeight}}px" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
-<header class="frame-head">
+<section class="{{frame.classes}}" data-drop="{{frame.drag}}" data-drop-id="{{frame.path}}" data-focus="{{frame.focused}}" data-state="{{frame.status}}" data-stack="{{frame.stack}}" aria-label="{{frame.name}}" style="--se-weight: {{frame.weight}}; --se-stack: {{frame.minHeight}}px" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
+<header class="frame-head" data-drag="{{frame.drag}}" data-drag-id="{{frame.path}}" data-drag-name="{{frame.name}}">
 <sc-if value="{{frame.naming}}" hint-placeholder-val="{{false}}">
 <input class="field se-rename" autoFocus="{{true}}" aria-label="Nazwa kafelka" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">
 </sc-if>
@@ -175,6 +193,9 @@
 <sc-if value="{{frame.paneWorking}}" hint-placeholder-val="{{false}}"><span class="se-tick thinking">{{frame.paneTimer}}</span></sc-if>
 <div class="row se-controls">
 <sc-if value="{{grid}}" hint-placeholder-val="{{true}}">
+<sc-for list="{{frame.layouts}}" as="fl" hint-placeholder-count="3">
+<button class="icon-btn se-tile-layout" onClick="{{fl.pick}}" aria-pressed="{{fl.on}}" title="{{fl.label}}" aria-label="{{fl.label}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{fl.icon}}"/></svg></button>
+</sc-for>
 <button class="icon-btn" onClick="{{frame.collapse}}" aria-expanded="{{frame.expanded}}" title="{{frame.foldText}}" aria-label="{{frame.foldText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.foldIcon}}"/></svg></button>
 </sc-if>
 <button class="icon-btn" onClick="{{frame.maximize}}" aria-label="{{frame.maxText}}" title="{{frame.maxText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.maxIcon}}"/></svg></button>
@@ -207,14 +228,19 @@
 </section>
 </sc-if>
 <sc-if value="{{pane.isLive}}" hint-placeholder-val="{{true}}">
-<section class="sess" data-focus="{{pane.active}}" data-sess="{{pane.id}}" aria-label="{{pane.tooltip}}" onFocus="{{pane.focus}}" onMouseDown="{{pane.press}}" data-ctx-kind="session" data-ctx-id="{{pane.id}}" data-ctx-path="{{pane.path}}" data-ctx-project="{{pane.projPath}}" data-ctx-name="{{pane.tooltip}}" data-ctx-slug="{{pane.slug}}">
+<section class="sess" data-drop="{{pane.drop}}" data-drop-id="{{pane.id}}" data-drop-scope="{{pane.projPath}}" data-drop-axis="{{pane.dropAxis}}" data-focus="{{pane.active}}" data-sess="{{pane.id}}" aria-label="{{pane.tooltip}}" onFocus="{{pane.focus}}" onMouseDown="{{pane.press}}" data-ctx-kind="session" data-ctx-id="{{pane.id}}" data-ctx-path="{{pane.path}}" data-ctx-project="{{pane.projPath}}" data-ctx-name="{{pane.tooltip}}" data-ctx-slug="{{pane.slug}}">
 <div class="sess-head" data-account="{{pane.showAccount}}">
 <div class="row grow se-agents" data-many="{{pane.many}}">
 <sc-for list="{{pane.choices}}" as="choice" hint-placeholder-count="1">
-<button class="row se-agent" aria-pressed="{{choice.selected}}" onClick="{{choice.pick}}" title="{{choice.tooltip}}" data-choice="{{choice.id}}">
-<desk-avatar id="{{choice.agent}}" size="xs" status="{{choice.status}}" waiting="{{choice.wait}}" working="{{choice.working}}"></desk-avatar>{{choice.name}}
+<sc-if value="{{choice.naming}}" hint-placeholder-val="{{false}}">
+<input class="field se-rename se-rename-session" autoFocus="{{true}}" aria-label="Nazwa sesji" value="{{rename}}" onChange="{{renameInput}}" onKeyDown="{{renameKey}}" onBlur="{{commitName}}">
+</sc-if>
+<sc-if value="{{choice.still}}" hint-placeholder-val="{{true}}">
+<button class="row se-agent" data-drag="session" data-drag-id="{{choice.id}}" data-drag-name="{{choice.title}}" data-drag-scope="{{choice.projId}}" data-drop="{{choice.drop}}" data-drop-id="{{choice.id}}" data-drop-scope="{{choice.projId}}" data-drop-axis="x" aria-pressed="{{choice.selected}}" onClick="{{choice.pick}}" onDoubleClick="{{choice.rename}}" title="{{choice.tooltip}}" data-choice="{{choice.id}}">
+<desk-avatar id="{{choice.agent}}" size="xs" status="{{choice.status}}" waiting="{{choice.wait}}" working="{{choice.working}}"></desk-avatar><span class="cut se-agent-name">{{choice.name}}</span><span class="se-key" aria-hidden="true">{{choice.key}}</span>
 <sc-if value="{{choice.wait}}" hint-placeholder-val="{{false}}"><span class="dot dot--amber"></span></sc-if>
 </button>
+</sc-if>
 </sc-for>
 </div>
 <sc-if value="{{pane.showAccount}}" hint-placeholder-val="{{false}}"><button type="button" class="se-tool cut" onClick="{{pane.switchAccount}}" title="{{pane.accountTitle}}" aria-label="{{pane.accountTitle}} · {{pane.accountName}}">{{pane.accountName}}</button></sc-if>
@@ -368,6 +394,11 @@
 <sc-if value="{{moreMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu kafelka"></button>
 <div class="menu" role="menu" aria-label="Opcje kafelka" style="{{moreMenuStyle}}">
+<div class="gp-head">Sesje w tym kafelku</div>
+<sc-for list="{{moreLayouts}}" as="l" hint-placeholder-count="4">
+<button role="menuitemradio" aria-checked="{{l.on}}" onClick="{{l.pick}}"><span>{{l.label}}</span><span>{{l.mark}}</span></button>
+</sc-for>
+<div class="sep"></div>
 <button role="menuitem" onClick="{{moreRename}}"><span>Zmień nazwę</span><span class="se-small muted">2×klik</span></button>
 <button role="menuitemcheckbox" aria-checked="{{moreAuto}}" onClick="{{moreToggleAuto}}"><span>Start z aplikacją</span><span>{{moreAutoMark}}</span></button>
 <button role="menuitem" onClick="{{moreFinder}}"><span>Otwórz w Finderze</span><span>↗</span></button>

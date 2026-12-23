@@ -42,6 +42,8 @@ interface TerminalTileProps {
   dropPathEnabled?: boolean;
   /** Native command views. Off leaves the terminal unchanged. */
   lensesEnabled?: boolean;
+  /** The session runs in tmux (see LiveTerminalOptions). */
+  tmux?: boolean;
 }
 
 export function TerminalTile({
@@ -60,6 +62,7 @@ export function TerminalTile({
   bare,
   dropPathEnabled = true,
   lensesEnabled = true,
+  tmux,
 }: TerminalTileProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [lens, setLens] = useState<LensView | null>(null);
@@ -76,6 +79,7 @@ export function TerminalTile({
       path: session.path,
       themeId,
       fontSize,
+      tmux,
     });
     setLiveTerminalKeys(session.slug, keys);
     mountLiveTerminal(session.slug, el);

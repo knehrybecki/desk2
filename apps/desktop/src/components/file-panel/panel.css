@@ -88,3 +88,20 @@ div.main .file-panel-layout{display:flex;flex-direction:row;flex:1;min-width:0;m
 .fp-outline ul{list-style:none;padding-inline-start:14px;margin:0 0 0 4px;border-inline-start:1px solid var(--hairline)}
 .fp-outline summary{cursor:pointer}
 .fp-outline-count,.fp-outline em{color:var(--fg-muted)}
+/* A narrow panel shows the modes as icons only. */
+.file-panel-open[data-narrow="true"] .fp-mode-seg button>span:not(.fp-mem-count){display:none}
+.fp-git{display:flex;flex-direction:column;flex:1;min-height:0}
+.fp-git-head{display:flex;align-items:center;gap:7px;padding:7px 12px;border-bottom:1px solid var(--hairline);flex:none}
+.fp-git-head .btn-ghost{display:inline-flex;align-items:center;gap:5px;flex:none}
+.fp-git-list{flex:1;min-height:0;overflow-y:auto;padding-bottom:10px}
+.fp-git-title{margin:0;padding:12px 12px 5px;font-size:11px;font-weight:600;color:var(--fg-muted)}
+.fp-git-row{display:flex;align-items:center;padding-right:8px}
+.fp-git-row:hover,.fp-git-row[data-open="true"]{background:var(--elevated-2)}
+.fp-git-row .icon-btn{width:24px;height:24px;flex:none}
+.fp-git-file{display:flex;align-items:center;gap:6px;flex:1;min-width:0;min-height:29px;padding:4px 8px 4px 10px;border:0;text-align:left;color:inherit;background:transparent;cursor:pointer}
+.fp-git-diff{min-height:0;max-height:45vh;overflow:auto;font-size:11px;background:var(--surface);border-block:1px solid var(--hairline)}
+.fp-git-hunk{color:var(--fg-subtle)}
+.fp-git-commit{display:flex;gap:8px;padding:4px 12px}
+.fp-git-form{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border-top:1px solid var(--hairline);flex:none}
+.fp-git-form textarea{width:100%;resize:vertical;padding:7px 9px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--elevated);color:var(--fg);font:inherit}
+.fp-git button:disabled{opacity:.45;cursor:default;transform:none}

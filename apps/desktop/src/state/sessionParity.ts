@@ -9,6 +9,25 @@ export function legacySessionKey(session: SessionSpec): string {
     : `${session.agent}#${session.instance}:${session.path}`;
 }
 
+/**
+ * The key in `layout.titles` of a name the person gave to a project. The bare folder is not it:
+ * under that key is the title of the project's first Claude session (`legacySessionKey`).
+ */
+export const projectTitleKey = (path: string): string => `project:${path}`;
+
+/** Titles after a project got a new name; the name of its folder is the default and is not stored. */
+export function renamedProject(titles: Record<string, string> | undefined, path: string, name: string): Record<string, string> {
+  const { [projectTitleKey(path)]: _, ...rest } = titles ?? {};
+  return name && name !== path.split(/[\\/]/).filter(Boolean).pop() ? { ...rest, [projectTitleKey(path)]: name } : rest;
+}
+
+/** Titles after a session got a new name; an empty one gives back the automatic title. */
+export function renamedSession(titles: Record<string, string> | undefined, session: StoredSession & { slug: string }, name: string): Record<string, string> {
+  const rest = { ...titles };
+  for (const key of [session.slug, storedSessionKey(session), legacySessionKey(session)]) delete rest[key];
+  return name ? { ...rest, [session.slug]: name } : rest;
+}
+
 type StoredSession = SessionSpec & { account?: string };
 type KnownSession = Pick<SessionInfo, "path"> & Partial<Pick<SessionInfo, "agent" | "instance" | "account">>;
 
@@ -122,7 +141,7 @@ export function forgetOldSession(layout: Layout, slug: string): Partial<Layout> 
   const cut = <T,>(map?: Record<string, T>) => map && Object.fromEntries(Object.entries(map).filter(([key]) => key !== slug));
   return {
     hiddenSessionSlugs: without(layout.hiddenSessionSlugs), pinned: without(layout.pinned), unread: without(layout.unread),
-    muted: without(layout.muted), lensesOff: without(layout.lensesOff), statuses: cut(layout.statuses), titles: cut(layout.titles) ?? {},
+    muted: without(layout.muted), sessionOrder: without(layout.sessionOrder), lensesOff: without(layout.lensesOff), statuses: cut(layout.statuses), titles: cut(layout.titles) ?? {},
   };
 }
 

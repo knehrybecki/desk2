@@ -1,11 +1,12 @@
 // @ts-nocheck -- logic ported from Sesje.dc.html (mockup runtime contract); real sessions come in through props.model (routes/sessionsModel.ts) and actions (routes/sessions.tsx).
+import { withColumns } from "@/lib/arrange";
 import { DCLogic } from "@/dc/logic";
 import { alwaysText } from "@/lib/chatModel";
 import { TileViewChoices } from "@/lib/chatUi";
-import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
-import { hasDeskModifier } from "@/lib/platform";
+import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
+import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { answerFrameApproval, frameApproval, nestSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { answerFrameApproval, branchRows, frameApproval, gridColumns, MAX_COLUMNS, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
@@ -21,6 +22,8 @@ const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2
 const IC_LAY_STACK = 'M3 4h18v7H3zM3 13h18v7H3z';
 const IC_LAY_ROW = 'M3 4h8v16H3zM13 4h8v16h-8z';
 const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 5v4';
+const IC_FOLDER = 'M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18';
+const IC_TALK = 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z';
 const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
 
 const HOSTS = [
@@ -101,6 +104,10 @@ function treeStatusMeta(st) {
   return { icon: IC_CHECK, stateText: 'gotowe', working: false };
 }
 
+/** Size of a menu of a tile at most (`.se .menu`). */
+const MENU_WIDTH = 238;
+const MENU_HEIGHT = 320;
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -109,7 +116,7 @@ export class Component extends DCLogic {
     this.state = {
       mode: startMode,
       barMenu: false,
-      layout: 'stack',
+      layout: (props && props.layout && props.layout.tileLayout) || 'stack',
       font: Math.max(10, Math.min(18, (props && props.fontSize) || 12)),
       showTree: true,
       drawer: false,
@@ -128,10 +135,12 @@ export class Component extends DCLogic {
       branchList: {},
       closedStack: [],
       renamingId: null,
+      renamingAt: '',
       rename: '',
       branchMenuId: null,
       moreMenuId: null,
       moreMenuPos: null,
+      branchMenuPos: null,
       splitQuery: '',
       killTargetId: null,
       // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
@@ -760,11 +769,48 @@ export class Component extends DCLogic {
     }
     if (id === 'close') { this.closeFocused(); return true; }
     if (id === 'sidebar') { this.toggleTree(); return true; }
-    // `session3` is ⌘3: the numbers follow the order shown here.
+    if (id === 'prevProject' || id === 'nextProject') { this.stepProject(id === 'nextProject' ? 1 : -1); return true; }
+    // `session3` is ⌘3: the third session of the shown project. A number that it has not is nobody else's.
     const nth = /^session([1-9])$/.exec(id);
-    const target = nth && s.sessions[Number(nth[1]) - 1];
-    if (target) { this.focusSession(target.id); return true; }
+    if (nth && s.sessions.length) {
+      const target = this.projectSessions(this.shownProject())[Number(nth[1]) - 1];
+      if (target) this.focusSession(target.id);
+      return true;
+    }
     return false;
+  }
+
+  /** The project whose sessions ⌘1–9 reach. */
+  shownProject() {
+    const s = this.state;
+    return (s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0])?.projId ?? s.focusedProj;
+  }
+
+  /** Sessions of a project in the order of the work tree; the tabs and ⌘1–9 follow it. */
+  projectSessions(projId) {
+    const project = this.state.projects.find((p) => p.id === projId) || { id: projId, worktrees: [] };
+    return orderedSessions(project, this.state.sessions);
+  }
+
+  /** "⌘2" of a session: every project counts from 1. */
+  sessionKey(sess) {
+    const n = this.projectSessions(sess.projId).findIndex((x) => x.id === sess.id) + 1;
+    return n > 0 && n <= 9 ? fmtKey('⌘' + n) : '';
+  }
+
+  /** The open project before or after the shown one, in the order of the work tree, without wrapping round. */
+  neighbourProject(step) {
+    const open = this.state.projects.filter((p) => this.state.sessions.some((x) => x.projId === p.id));
+    const at = open.findIndex((p) => p.id === this.shownProject());
+    return at < 0 ? undefined : open[at + step];
+  }
+
+  /** ⌘← / ⌘→: to the session last used in that project. */
+  stepProject(step) {
+    const proj = this.neighbourProject(step);
+    if (!proj) return;
+    const own = this.projectSessions(proj.id);
+    this.focusSession((own.find((x) => x.id === this.state.activeTabByProj[proj.id]) || own[0]).id);
   }
 
   /** In a narrow window the tree is a drawer, so what is on the screen decides, not `showTree` alone. */
@@ -803,12 +849,14 @@ export class Component extends DCLogic {
       // Session shortcuts with ⌘ do not edit text, so they work from the chat composer too.
       const idx = focusShortcutIndex(e);
       const id = idx !== null ? `session${idx + 1}`
-        : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys));
+        : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys))
+        // With a text in the field these keys go to the start and the end of the line.
+        || (tag !== 'select' && !e.target.value && ['prevProject', 'nextProject'].find((x) => matchesKeyEvent(e, x, keys)));
       if (id && this.runShortcutAction(id)) { e.preventDefault(); e.stopPropagation?.(); }
       return;
     }
 
-    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account', 'sidebar']
+    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account', 'sidebar', 'prevProject', 'nextProject']
       .find((id) => matchesKeyEvent(e, id, keys));
     if (handled) { e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(handled); }
     else if (mod && (k === '-' || k === '_')) { e.preventDefault(); this.setFont(Math.max(10, s.font - 1)); }
@@ -832,6 +880,60 @@ export class Component extends DCLogic {
     this.setState((prev) => ({ barMenu: false, sessions: prev.sessions.map((x) => x.id === id ? { ...x, view } : x) }));
   }
 
+  /** How the sessions of a tile are laid out: the project's own choice, else the one of the whole grid. */
+  tileLayout(proj) {
+    return this.props.layout?.tileLayouts?.[proj.path] || this.state.layout;
+  }
+
+  /** Where a menu goes: at the button that opened it, above it when there is more room there. Null when that is not known. */
+  menuPos(e, side) {
+    const btn = e?.currentTarget?.getBoundingClientRect?.();
+    const root = this.rootEl?.getBoundingClientRect?.();
+    if (!btn || !root || !btn.width) return null;
+    const below = root.bottom - btn.bottom;
+    const above = btn.top - root.top;
+    const y = below < MENU_HEIGHT && above > below ? `bottom: ${Math.round(root.bottom - btn.top + 6)}px` : `top: ${Math.max(40, Math.round(btn.bottom - root.top + 6))}px`;
+    const from = side === 'right' ? root.right - btn.right : btn.left - root.left;
+    const x = Math.max(12, Math.min(Math.round(from), Math.round(root.width - MENU_WIDTH - 12)));
+    return `position: absolute; ${y}; ${side}: ${x}px; z-index: 40`;
+  }
+
+  /** Opens the name field of a session: in the tree, on its tab or in its tile. */
+  renameSession(sess, place) {
+    this.setState({ renamingId: sess.id, renamingAt: place, rename: sess.title, moreMenuId: null });
+  }
+
+  naming(sess, place) {
+    return this.state.renamingId === sess.id && this.state.renamingAt === place;
+  }
+
+  /** Saves the name of a project or a session. An empty name of a session gives back its automatic title. */
+  commitName(tell) {
+    const id = this.state.renamingId;
+    if (!id) return;
+    const name = this.state.rename.trim();
+    const sess = this.state.sessions.find((x) => x.id === id);
+    this.setState({ renamingId: null, rename: '' });
+    if (sess ? name === sess.title || (!name && !sess.named) : !name) return;
+    Promise.resolve(sess ? this.props.actions.renameSession(sess.slug, name) : this.props.actions.rename(id, name))
+      .then(() => {
+        if (this.alive && tell && name) this.notify(this.tr('Zmieniono nazwę na {name}.', { name }));
+      })
+      .catch((err) => {
+        if (this.alive) this.notify(String(err));
+      });
+  }
+
+  /** Gives a project its own layout; an empty one goes back to that of the whole grid. */
+  setTileLayout(path, id) {
+    const { [path]: _, ...others } = this.props.layout?.tileLayouts || {};
+    this.saveLayout({ tileLayouts: id ? { ...others, [path]: id } : others });
+  }
+
+  saveLayout(patch) {
+    Promise.resolve(this.props.actions.saveLayout(patch)).catch((e) => this.notify(String(e)));
+  }
+
   buildPane(sess, proj, activeFlag, choices, forceMode) {
     const s = this.state;
     const canChat = this.canChat(sess);
@@ -849,6 +951,8 @@ export class Component extends DCLogic {
       focus: () => { if (s.focusedSess !== sess.id) { this.props.actions.focus(sess.slug); this.setState({ focusedSess: sess.id, focusedProj: proj.id }); } },
       press: () => { if (s.focusedSess !== sess.id) { this.props.actions.focus(sess.slug); this.setState({ focusedSess: sess.id, focusedProj: proj.id }); } },
       many: choices.length > 1,
+      drop: s.mode === 'grid' && choices.length === 1 ? 'session' : '',
+      dropAxis: this.tileLayout(proj) === 'row' ? 'x' : 'y',
       choices,
       working: st.working,
       timer: fmtElapsed(sess.elapsed + s.tick),
@@ -945,7 +1049,13 @@ export class Component extends DCLogic {
     return {
       id: sess.id,
       agent: sess.agent,
-      name: sess.name,
+      name: sess.named ? sess.title : sess.name,
+      title: sess.title,
+      naming: this.naming(sess, 'tile'),
+      still: !this.naming(sess, 'tile'),
+      rename: () => this.renameSession(sess, 'tile'),
+      projId: sess.projId,
+      key: this.sessionKey(sess),
       status: sess.status,
       tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
       selected,
@@ -957,7 +1067,7 @@ export class Component extends DCLogic {
 
   buildFrame(proj, panesOverride, forceBodyClass) {
     const s = this.state;
-    const pSessions = s.sessions.filter((x) => x.projId === proj.id);
+    const pSessions = this.projectSessions(proj.id);
     if (proj.empty || !pSessions.length) {
       return {
         empty: true,
@@ -1024,25 +1134,26 @@ export class Component extends DCLogic {
     const expanded = s.mode !== 'grid' || !proj.collapsed;
     let panes = panesOverride;
     let bodyClass = forceBodyClass;
+    const tileLayout = this.tileLayout(proj);
 
     if (!panes) {
-      if (s.layout === 'tabs' && pSessions.length > 1) {
+      if (tileLayout === 'tabs' && pSessions.length > 1) {
         const chosenId = s.activeTabByProj[proj.id];
         const activeSess = pSessions.find((x) => x.id === chosenId) || pSessions[0];
-        const choices = pSessions.map((x) => this.buildChoice(x, proj, x.id === activeSess.id, () => {
+        const choices = pSessions.map((x) => ({ drop: 'session', ...this.buildChoice(x, proj, x.id === activeSess.id, () => {
           this.setState((prev) => ({
             focusedProj: proj.id,
             focusedSess: x.id,
             activeTabByProj: { ...prev.activeTabByProj, [proj.id]: x.id }
           }));
-        }));
+        }) }));
         panes = [this.buildPane(activeSess, proj, s.focusedSess === activeSess.id, choices)];
         bodyClass = 'frame-body grow se-multi';
       } else {
         panes = pSessions.map((x) => this.buildPane(x, proj, s.focusedSess === x.id, [
           this.buildChoice(x, proj, s.focusedSess === x.id, () => this.focusSession(x.id))
         ]));
-        if (s.layout === 'stack') bodyClass = 'frame-body frame-body--stack grow' + (panes.length > 1 ? ' se-multi' : '');
+        if (tileLayout === 'stack') bodyClass = 'frame-body frame-body--stack grow' + (panes.length > 1 ? ' se-multi' : '');
         else bodyClass = 'frame-body grow se-row' + (panes.length > 1 ? ' se-multi' : '');
       }
     }
@@ -1071,9 +1182,10 @@ export class Component extends DCLogic {
       classes,
       focused: s.focusedProj === proj.id,
       status: stName,
-      stack: s.mode === 'grid' && s.layout === 'stack' && panes.length > 1,
+      stack: expanded && s.mode === 'grid' && tileLayout === 'stack' && panes.length > 1,
+      drag: s.mode === 'grid' ? 'project' : '',
       weight: proj.weight || 1,
-      minHeight: s.layout === 'stack' && panes.length > 1 ? 430 : 280,
+      minHeight: tileLayout === 'stack' && panes.length > 1 ? 430 : 280,
       naming: s.renamingId === proj.id,
       named: s.renamingId !== proj.id,
       pick: () => {
@@ -1085,14 +1197,22 @@ export class Component extends DCLogic {
       hasBranch: !!proj.branch,
       // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
       showHeadBranch: !!proj.branch && !(panes.length === 1 && !!panes[0].chat),
-      branches: () => {
-        this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, moreMenuId: null }));
+      branches: (e) => {
+        const pos = this.menuPos(e, 'left');
+        this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, branchMenuPos: pos, moreMenuId: null }));
         this.props.actions.loadBranches(proj.path).then((list) => this.setState((prev) => ({ branchList: { ...prev.branchList, [proj.id]: list } }))).catch(() => {});
       },
       switching: s.branchMenuId === proj.id,
       badge: st.badge,
       dot: st.dot,
       stateText: st.stateText,
+      // One session looks the same in every layout.
+      layouts: s.mode === 'grid' && expanded && pSessions.length > 1 ? [['stack', 'Stos', IC_LAY_STACK], ['row', 'Rząd', IC_LAY_ROW], ['tabs', 'Karty', IC_LAY_TABS]].map(([id, label, icon]) => ({
+        label: this.tr(label),
+        icon,
+        on: tileLayout === id,
+        pick: () => this.setTileLayout(proj.path, id)
+      })) : [],
       collapse: () => this.setState((prev) => ({ projects: prev.projects.map((p) => (p.id === proj.id ? { ...p, collapsed: !p.collapsed } : p)) })),
       expanded,
       foldText: proj.collapsed ? 'Rozwiń ⌘J' : 'Zwiń ⌘J',
@@ -1107,14 +1227,7 @@ export class Component extends DCLogic {
       maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
       more: (e) => {
-        let pos = null;
-        try {
-          const btn = e && e.currentTarget && typeof e.currentTarget.getBoundingClientRect === 'function' ? e.currentTarget.getBoundingClientRect() : null;
-          const root = this.rootEl && typeof this.rootEl.getBoundingClientRect === 'function' ? this.rootEl.getBoundingClientRect() : null;
-          if (btn && root && btn.width > 0) {
-            pos = { top: Math.max(40, Math.round(btn.bottom - root.top + 6)), right: Math.max(12, Math.round(root.right - btn.right)) };
-          }
-        } catch { /* fallback */ }
+        const pos = this.menuPos(e, 'right');
         this.setState((prev) => ({
           moreMenuId: prev.moreMenuId === proj.id ? null : proj.id,
           moreMenuPos: prev.moreMenuId === proj.id ? null : pos,
@@ -1175,6 +1288,10 @@ export class Component extends DCLogic {
     const curSess = s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0] || null;
     const curProj = curSess ? (s.projects.find((p) => p.id === curSess.projId) || s.projects[0]) : s.projects[0];
 
+    const shownProj = this.shownProject();
+    const prevProj = this.neighbourProject(-1);
+    const nextProj = this.neighbourProject(1);
+
     const hosts = HOSTS.filter((h) => h.id === 'local' || s.projects.some((p) => p.hostId === h.id)).map((h) => {
       const hProjs = s.projects.filter((p) => p.hostId === h.id);
       const hCount = s.sessions.filter((x) => hProjs.some((p) => p.id === x.projId)).length;
@@ -1187,8 +1304,8 @@ export class Component extends DCLogic {
         toggle: () => this.setState((prev) => ({ hostOpen: { ...prev.hostOpen, [h.id]: prev.hostOpen[h.id] === false } })),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
-          const pWts = p.worktrees.map((wt) => {
-            const rows = nestSessions(pSess.filter((x) => x.wtId === wt.id), pSess);
+          const pWts = branchRows(p.worktrees).map(({ wt, ids }) => {
+            const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
             const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
@@ -1231,6 +1348,9 @@ export class Component extends DCLogic {
                   agent: en.agent,
                   working: tm.working,
                   title: en.title,
+                  naming: this.naming(en, 'tree'),
+                  still: !this.naming(en, 'tree'),
+                  rename: () => this.renameSession(en, 'tree'),
                   model: en.model,
                   age: en.age,
                   hasAge: !!en.age,
@@ -1240,6 +1360,9 @@ export class Component extends DCLogic {
                   stateText: tm.stateText,
                   icon: tm.icon,
                   active: en.id === s.focusedSess,
+                  key: this.sessionKey(en),
+                  // Numbers of the other projects work after ⌘← / ⌘→.
+                  keyOn: p.id === shownProj,
                   tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
                   pick: () => this.focusSession(en.id)
                 };
@@ -1251,10 +1374,14 @@ export class Component extends DCLogic {
             path: p.path,
             name: p.name,
             color: p.color,
+            icon: p.talks ? IC_TALK : IC_FOLDER,
+            // Conversations have no branches to show.
+            repo: !p.talks,
             pinned: !!p.pinned,
             unread: !!p.unread,
             muted: !!p.muted,
             groupName: p.groupName || '',
+            key: p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : '',
             open: s.projOpen[p.id] !== false,
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
@@ -1279,14 +1406,14 @@ export class Component extends DCLogic {
     ];
 
     const layouts = [
-      { label: 'Stos', icon: IC_LAY_STACK, tip: 'Sesje jedna pod drugą', on: s.layout === 'stack', pick: () => { this.setState({ layout: 'stack' }); this.notify('Układ: stos'); } },
-      { label: 'Rząd', icon: IC_LAY_ROW, tip: 'Sesje obok siebie', on: s.layout === 'row', pick: () => { this.setState({ layout: 'row' }); this.notify('Układ: rząd'); } },
-      { label: 'Karty', icon: IC_LAY_TABS, tip: 'Sesje jako karty w kafelku', on: s.layout === 'tabs', pick: () => { this.setState({ layout: 'tabs' }); this.notify('Układ: karty'); } }
+      { label: 'Stos', icon: IC_LAY_STACK, tip: 'Sesje jedna pod drugą', on: s.layout === 'stack', pick: () => { this.setState({ layout: 'stack' }); this.saveLayout({ tileLayout: 'stack' }); this.notify('Układ: stos'); } },
+      { label: 'Rząd', icon: IC_LAY_ROW, tip: 'Sesje obok siebie', on: s.layout === 'row', pick: () => { this.setState({ layout: 'row' }); this.saveLayout({ tileLayout: 'row' }); this.notify('Układ: rząd'); } },
+      { label: 'Karty', icon: IC_LAY_TABS, tip: 'Sesje jako karty w kafelku', on: s.layout === 'tabs', pick: () => { this.setState({ layout: 'tabs' }); this.saveLayout({ tileLayout: 'tabs' }); this.notify('Układ: karty'); } }
     ];
 
     // Scope top-bar tabs strictly to the active project/session so switching projects switches tabs cleanly.
     const activeProjId = (curSess && curSess.projId) || s.focusedProj || (s.projects[0] && s.projects[0].id) || null;
-    const scopedTabs = activeProjId ? s.sessions.filter((en) => en.projId === activeProjId) : s.sessions;
+    const scopedTabs = activeProjId ? this.projectSessions(activeProjId) : s.sessions;
     const tabs = scopedTabs.map((en) => {
       const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
       const tm = treeStatusMeta(en.status);
@@ -1302,6 +1429,10 @@ export class Component extends DCLogic {
         stateText: tm.stateText,
         icon: tm.icon,
         title: en.title,
+        naming: this.naming(en, 'tab'),
+        still: !this.naming(en, 'tab'),
+        rename: () => this.renameSession(en, 'tab'),
+        key: this.sessionKey(en),
         tooltip: (p ? p.name + ' · ' : '') + en.name + ' · ' + en.title,
         pick: () => this.focusSession(en.id),
         close: () => this.closeSession(en)
@@ -1312,8 +1443,7 @@ export class Component extends DCLogic {
       .filter((x) => x.id !== (curSess && curSess.id))
       .slice(0, 9)
       .map((en) => {
-        const i = s.sessions.indexOf(en) + 1;
-        const key = i <= 9 ? '⌘' + i : '';
+        const key = en.projId === shownProj ? this.sessionKey(en) : '';
         const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
         const tm = treeStatusMeta(en.status);
         const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
@@ -1341,9 +1471,9 @@ export class Component extends DCLogic {
     let lanes = [];
     if (s.mode === 'grid') {
       const visible = s.projects.filter((p) => p.inGrid);
-      const layoutCfg = this.props.layout || {};
-      const laneCount = layoutCfg.autoLayout === false ? Math.max(1, Math.min(8, layoutCfg.columns || 2)) : 2;
+      const laneCount = gridColumns(this.props.layout);
       lanes = Array.from({ length: laneCount }, (_, idx) => ({
+        lane: String(idx),
         frames: visible.filter((p) => (laneCount === 1 ? true : Math.min(laneCount - 1, Math.max(0, p.lane)) === idx)).map((p) => this.buildFrame(p)),
       }));
     } else if (s.mode === 'full' && s.split) {
@@ -1531,6 +1661,11 @@ export class Component extends DCLogic {
       bigger: () => this.setFont(Math.min(18, s.font + 1)),
       views,
       layouts,
+      columns: gridColumns(this.props.layout),
+      columnsMin: gridColumns(this.props.layout) <= 1,
+      columnsMax: gridColumns(this.props.layout) >= MAX_COLUMNS,
+      fewerColumns: () => this.saveLayout(withColumns(this.props.model, Math.max(1, gridColumns(this.props.layout) - 1))),
+      moreColumns: () => this.saveLayout(withColumns(this.props.model, Math.min(MAX_COLUMNS, gridColumns(this.props.layout) + 1))),
       grid: s.mode === 'grid',
       detail: s.mode !== 'grid',
       full: s.mode === 'full',
@@ -1582,46 +1717,13 @@ export class Component extends DCLogic {
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),
       renameKey: (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation?.();
-          const val = s.rename.trim();
-          const id = s.renamingId;
-          if (id && val) {
-            this.setState({ renamingId: null, rename: '' });
-            Promise.resolve(this.props.actions.rename(id, val))
-              .then(() => {
-                if (!this.alive) return;
-                this.notify(this.tr('Zmieniono nazwę na {name}.', { name: val }));
-              })
-              .catch((err) => {
-                if (!this.alive) return;
-                this.notify(String(err));
-              });
-          } else {
-            this.setState({ renamingId: null, rename: '' });
-          }
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation?.();
-          this.setState({ renamingId: null, rename: '' });
-        }
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation?.();
+        if (e.key === 'Enter') this.commitName(true);
+        else this.setState({ renamingId: null, rename: '' });
       },
-      commitName: () => {
-        const val = s.rename.trim();
-        const id = s.renamingId;
-        if (!id) return;
-        if (val) {
-          this.setState({ renamingId: null, rename: '' });
-          Promise.resolve(this.props.actions.rename(id, val))
-            .catch((err) => {
-              if (!this.alive) return;
-              this.notify(String(err));
-            });
-        } else {
-          this.setState({ renamingId: null, rename: '' });
-        }
-      },
+      commitName: () => this.commitName(false),
       review: () => this.goTo('przeglad', 'Przegląd diffu dostępny w zakładce Przegląd i git.'),
       files: () => this.goTo('pliki', 'Drzewo plików dostępne w zakładce Pliki i podgląd.'),
       openLead: () => this.openRole('lead', curProj),
@@ -1727,7 +1829,7 @@ export class Component extends DCLogic {
           ? this.tr('Niezapisane zmiany: {n}', { n: branchProj.dirtyCount })
           : this.tr('Niezapisane zmiany w repozytorium'))
         : '',
-      branchMenuStyle: branchProj && branchProj.lane === 1 ? 'position: absolute; top: 146px; right: 24px; z-index: 40' : 'position: absolute; top: 146px; left: 320px; z-index: 40',
+      branchMenuStyle: s.branchMenuPos || 'position: absolute; top: 146px; left: 320px; z-index: 40',
       branchItems: branchProj ? (s.branchList[branchProj.id] || (branchProj.branch ? [branchProj.branch] : [])).map((br) => ({
         name: br,
         current: br === branchProj.branch,
@@ -1746,11 +1848,21 @@ export class Component extends DCLogic {
       })) : [],
       moreMenuOpen: !!moreProj,
       moreMenuFrame: moreProj ? moreProj.name : '',
-      moreMenuStyle: s.moreMenuPos
-        ? `position: absolute; top: ${s.moreMenuPos.top}px; right: ${s.moreMenuPos.right}px; z-index: 40`
-        : 'position: absolute; top: 86px; right: 16px; z-index: 40',
+      moreMenuStyle: s.moreMenuPos || 'position: absolute; top: 86px; right: 16px; z-index: 40',
       moreAuto: !!(moreProj && moreProj.auto),
       moreAutoMark: moreProj && moreProj.auto ? '✓' : '',
+      moreLayouts: moreProj ? [['', 'Jak w całej siatce'], ['stack', 'Stos'], ['row', 'Rząd'], ['tabs', 'Karty']].map(([id, label]) => {
+        const own = this.props.layout?.tileLayouts?.[moreProj.path] || '';
+        return {
+          label: this.tr(label),
+          on: own === id,
+          mark: own === id ? '✓' : '',
+          pick: () => {
+            this.setState({ moreMenuId: null });
+            this.setTileLayout(moreProj.path, id);
+          }
+        };
+      }) : [],
       moreRename: () => {
         if (!moreProj) return;
         this.setState({ renamingId: moreProj.id, rename: moreProj.name, moreMenuId: null });
