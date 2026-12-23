@@ -326,7 +326,9 @@ export function SessionsView() {
     };
     const onKey = (event: KeyboardEvent) => {
       if (!(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
-      const host = hostOf(document.activeElement);
+      const focus = document.activeElement;
+      // With the focus on the screen itself, the chosen row is that of the open session.
+      const host = hostOf(focus) ?? (focus?.matches(".scr.se") ? hostOf(focus.querySelector(".se-item[aria-current=true]")) : null);
       if (!host) return;
       event.preventDefault();
       const rect = host.getBoundingClientRect();

@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
 - "Correct typos while writing" also puts in missing punctuation, in Polish and with fewer rules in English. A comma appears where the rule is certain (before "że", "który", "żeby", "bo", "ale", "gdy" and similar), and a full stop or a question mark when you send. A doubtful place stays as it is, and so do code, paths, commands, lists and short answers. Cmd+Z takes a mark back, and Desk does not put it in again. It works on your computer, without a model or a server.
+- In the work tree of Sessions, an arrow at a session folds the sessions and sub-agents under it. Folded, it says how many they are and whether one waits for you, failed or works. The left and right arrow keys fold and unfold the chosen row.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
 - Options → Heat and coffee: what Desk does when the processor is hot. It can slow the programs that agents start, run the fans along a curve of up to four steps (macOS), and freeze the work of every session and chat at a limit you choose, until you click Resume. The settings of the classic Desk are taken over once.
 - While the classic Desk is running, Desk 2 only shows the temperature and leaves the fans and the sessions to it.
@@ -26,6 +27,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
+- The work tree of Sessions has no "•••" in its rows, so names have more room. The same menu opens with the right mouse button, or with Shift+F10 on the chosen row.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
@@ -36,6 +38,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.
 - Auto no longer takes a programming task for writing because it mentions the changelog or the documentation, nor for a task with pictures because it mentions a screen.
+- A folded branch in the work tree of Sessions stays folded. Every event of a working agent used to unfold it, often within a fraction of a second. Folded projects, branches and sessions are kept after a restart, and a folded row with the open session inside is marked.
+- A click on a project or a session in the work tree works also when the hand slips a little; it used to count as dragging.
+- A session whose chat waits for your permission shows so in the work tree, not as working, and one whose last work failed shows an error, not as done.
 - The branch menu of a tile opens at its button in every column, and the menus of a tile low in the window open upwards.
 - Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
 - A tile with several sessions folds to its header in the grid.

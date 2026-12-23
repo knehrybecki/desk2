@@ -5,7 +5,7 @@ import { agentName, projectColor } from "@/lib/projectView";
 import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
-export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
+export interface SesWorktree { id: string; branch: string; path: string; main: boolean }
 export interface SesProject {
   id: string; name: string; hostId: "local"; color: string; path: string; branch: string; branches: string[];
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
@@ -70,6 +70,31 @@ export function nestSessions<T extends { id: string; parent?: string }>(own: T[]
   return rows;
 }
 
+/** What hangs under a session in the tree: the sessions it gave work to and the agents inside them all. */
+export interface Under { count: number; waiting: number; error: number; working: number }
+
+/**
+ * The rows that show when some sessions are folded, each with what hangs under it.
+ * `holds`: the row is folded and the open session is under it.
+ */
+export function foldedUnder<T extends { id: string; status: TabStatus; helpers?: SesHelper[] }>(
+  rows: { entry: T; depth: number }[], folded: (entry: T) => boolean, open: string | null,
+): { entry: T; depth: number; under: Under; shut: boolean; holds: boolean }[] {
+  let hidden = Infinity;
+  return rows.flatMap(({ entry, depth }, at) => {
+    if (depth > hidden) return [];
+    const end = rows.findIndex((row, i) => i > at && row.depth <= depth);
+    const below = rows.slice(at + 1, end < 0 ? undefined : end).map((row) => row.entry);
+    const helpers = [entry, ...below].flatMap((x) => x.helpers ?? []);
+    const count = (status: TabStatus, helper?: SesHelper["status"]) =>
+      below.filter((x) => x.status === status).length + helpers.filter((h) => h.status === helper).length;
+    const under = { count: below.length + helpers.length, waiting: count("waiting"), error: count("error", "failed"), working: count("working", "running") };
+    const shut = under.count > 0 && folded(entry);
+    hidden = shut ? depth : Infinity;
+    return [{ entry, depth, under, shut, holds: shut && below.some((x) => x.id === open) }];
+  });
+}
+
 export interface SessionThreadOverride {
   /** Effective vendor brand logo id (e.g. "claude", "codex", "antigravity", "auto"). */
   brandAvatar: string;
@@ -85,6 +110,10 @@ export interface SessionThreadOverride {
   accountId?: string;
   /** Whether the chat thread is currently running a turn. */
   busy?: boolean;
+  /** Its chat waits for the person's permission; it is busy meanwhile. */
+  waiting?: boolean;
+  /** The last work of its chat ended with an error. */
+  failed?: boolean;
   /** Whether Manager mode is on in the chat. */
   manager?: boolean;
   helpers?: SesHelper[];
@@ -236,7 +265,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const wtPaths = [path, ...i.projects.filter((p) => p.worktreeOf === path).map((p) => p.path), ...mine.map((s) => s.path)];
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
-      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path, open: true }));
+      .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path }));
     const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
     worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
@@ -288,7 +317,10 @@ export function buildSesModel(input: SesInput): SesModel {
     const asleep = sleptSessions.some((item) => item.slug === s.slug);
     const override = i.threadOverrides?.get(s.slug);
     const baseStatus = asleep ? "idle" : tabStatus(st, i.programs?.[s.slug]);
-    const status: TabStatus = !asleep && override?.busy ? "working" : baseStatus;
+    const status: TabStatus = asleep ? baseStatus
+      : override?.waiting ? "waiting"
+        : override?.busy ? "working"
+          : override?.failed && baseStatus === "idle" ? "error" : baseStatus;
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];

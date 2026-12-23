@@ -37,6 +37,8 @@ export function sessionOverrides(threads: readonly Thread[], agents: readonly Ag
       title: t.meta.title || undefined,
       accountId: t.meta.account,
       busy: t.chat.busy,
+      waiting: !!t.chat.pending,
+      failed: !t.chat.busy && !!t.chat.error,
       manager: !!t.meta.managerMode,
       helpers: helpersOf(t),
     });

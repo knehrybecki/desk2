@@ -63,6 +63,11 @@
 .se .se-helper[data-status=working] .se-meta{color:var(--amber)}
 .se .se-helper[data-status=error] .se-meta{color:var(--rose)}
 .se .se-item[aria-current=true]{background:var(--se-tint)}
+/* A folded row with the open session inside. */
+.se :is(.se-project,.se-work)[aria-current=true],.se .se-under[data-holds=true]{background:var(--se-tint);color:var(--fg)}
+/* In place of what is folded under a session: how many they are and what they do. */
+.se .se-under .se-state svg{width:11px;height:11px}
+.se .se-under .se-state + .se-meta{margin:0 0 0 -4px}
 .se .se-host:hover,.se .se-project:hover,.se .se-work:hover,.se .se-item:hover{background:var(--hairline)}
 .se .se-task{font-size:12px;line-height:17px;font-weight:500;display:block}
 .se .se-meta{font-size:11px;line-height:16px;display:flex;align-items:center;gap:5px;margin-top:1px;color:var(--fg-muted)}
@@ -313,6 +318,8 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
   .se .se-side[data-compact=true]{display:none}
   .se .se-heading{padding:0 10px}
   .se .se-tree{padding:0 6px 6px}
+  /* The arrow and the rows below already say it; the name needs the room. */
+  .se .se-item > .badge{display:none}
   .se .se-actions{padding:8px}
   .se .se-tool .se-less,.se .se-layout svg{display:none}
   .se .se-tools .vsep{display:none}
