@@ -15,6 +15,7 @@ import { flowSessions } from "@/routes/flow/flowModel";
 import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsModel";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { useDesk } from "@/state/deskContext";
+import { chatNotices } from "./chatNotices";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "./bridge";
 
 /** The main window answers the paired phones: they show and continue the same conversations. */
@@ -57,5 +58,15 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
       off?.();
     };
   }, [bridge]);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
+    const notices = chatNotices();
+    const look = () => {
+      for (const notice of notices(store.getSnapshot())) void invoke("phone_chat_notice", { ...notice }).catch(() => {});
+    };
+    look();
+    return store.subscribe(look);
+  }, [store]);
   return bridge;
 }

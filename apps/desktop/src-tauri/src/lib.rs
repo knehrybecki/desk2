@@ -3499,6 +3499,7 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
+            phone_window::phone_chat_notice,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,

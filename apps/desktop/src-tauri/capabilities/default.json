@@ -22,6 +22,7 @@
     "allow-onboarding-import-legacy",
     "allow-full-disk-access",
     "allow-phone-answer",
+    "allow-phone-chat-notice",
     "allow-bot-call-live",
     "allow-onboarding-open-permission",
     "allow-api-bots-snapshot",

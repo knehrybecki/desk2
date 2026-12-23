@@ -38,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A bot that answers in its own conversation is shown as working in the list of bots.
 - The address of a file on your disk is no longer sent to Google as a search by Desk's browser; the browser says that it does not open files.
 - Android: notifications now arrive while the app is in the background, with the screen off, and after a restart of the phone. Before, the phone went silent as soon as the app left the screen.
+- Phone: notifications also come from a session or a chat that is open as a conversation: when the agent waits for your approval and when it is done. Before, only sessions in a terminal sent them, so the usual Claude session stayed silent.
 - Android: the app could close by itself right after the start or after pairing.
 - Phone: notifications blocked or allowed again in the settings of the phone change the switch in the app and in Desk too.
 - Phone: approval requests are announced only to a phone that may answer them.

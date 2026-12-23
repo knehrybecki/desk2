@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Mutex, mpsc};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 
 const EVENT: &str = "phone://ask";
 
@@ -68,6 +68,20 @@ fn answered(id: u64, answer: Answer) {
 #[tauri::command]
 pub fn phone_answer(id: u64, ok: Option<Value>, error: Option<String>) {
     answered(id, error.map_or(Ok(ok.unwrap_or_default()), Err));
+}
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatNotice {
+    Waiting,
+    Finished,
+}
+
+/// A chat of the page asks something or has finished: no hook tells that, unlike for a terminal (`state_watch.rs`).
+/// `id` names this one event. A second notice of the same event is dropped.
+#[tauri::command]
+pub fn phone_chat_notice(remote: State<crate::remote::RemoteState>, kind: ChatNotice, id: String) -> Result<(), String> {
+    remote.push().chat(kind, &id, crate::remote::now())
 }
 
 #[cfg(test)]

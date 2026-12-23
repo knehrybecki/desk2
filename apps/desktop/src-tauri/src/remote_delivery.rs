@@ -787,6 +787,14 @@ impl PushStore {
             Ok(())
         })
     }
+    /// A chat of the window, which no state file describes.
+    pub fn chat(&self, notice: crate::phone_window::ChatNotice, id: &str, now: u64) -> Result<(), String> {
+        use crate::phone_window::ChatNotice;
+        match notice {
+            ChatNotice::Waiting => self.send(&format!("chat-waiting:{id}"), EventKind::Approval, now),
+            ChatNotice::Finished => self.send(&format!("chat-finished:{id}"), EventKind::Finished, now),
+        }
+    }
     /// The file watcher feeds transitions immediately; polling is the fallback.
     /// Calling both is harmless because the state and event id are deduplicated.
     pub fn observe_session(&self, slug: &str, state: &str, ts: u64, now: u64) {
@@ -1435,6 +1443,21 @@ mod tests {
         s.observe(&[("s".into(), "idle".into(), 3)], &[], &[], 3);
         s.observe(&[("s".into(), "idle".into(), 3)], &[], &[], 3);
         assert_eq!(s.dispatch(&paired, 3, 600, &sender).unwrap().accepted, 1);
+    }
+    #[test]
+    fn a_chat_tells_the_phone_once_that_it_asks_or_has_finished() {
+        use crate::phone_window::ChatNotice::{Finished, Waiting};
+        let s = store();
+        s.device("a", 1, true).unwrap();
+        s.device("reads", 1, true).unwrap();
+        let paired = vec![("a".into(), 1, ALL), ("reads".into(), 1, May { approvals: false, calls: false })];
+        let sent = |notice, id: &str| {
+            s.chat(notice, id, 2).unwrap();
+            s.chat(notice, id, 2).unwrap();
+            s.dispatch(&paired, 2, 600, &Fake::default()).unwrap().accepted
+        };
+        assert_eq!(sent(Waiting, "seschat:a:1:p1"), 1, "only the phone that may answer");
+        assert_eq!(sent(Finished, "seschat:a:9"), 2);
     }
     #[test]
     fn channels_are_opt_in_redacted_and_respect_event_filter() {
