@@ -3,9 +3,10 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.8] - 2026-12-23
 
 ### Added
+- Bots can call you on request (`call_owner`) so you can switch straight to a voice call when you ask a bot to ring you.
 - The left bar shows the screens used most; the others are in "More", where you can pin any of them to the bar. The open screen is always on the bar, and "More" shows the dots of the screens inside it. ⌘P now finds every screen.
 - Conversations and Bots hide their list in a narrow window like Sessions does, with the same button and ⌘S. The list comes back when the window is wider, unless you hid it yourself.
 - Options, Projects: an external disk for worktrees. Choose it from the list of plugged-in disks, and the new worktrees of sessions, agents, workflows and Manager mode, with everything built in them, go to that disk. Those that exist stay where they are. Desk knows the disk by its id, so it finds it also under another name or path.
@@ -53,6 +54,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
+- Auto mode now switches to Antigravity in YOLO mode when Claude or Codex accounts hit their usage limit, and Antigravity models expose their effort selector in the model picker.
+- YOLO mode no longer keeps prompting for tool approvals in Antigravity (`agy acp --dangerously-skip-permissions`) or Claude (except interactive questions), and Antigravity chats show the permission switch.
 - A question from an agent no longer shows Approve in the conversation. That button closed the question without an answer, and the agent read that you did not answer. The question now waits until you answer or reject it.
 - Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
 - A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
