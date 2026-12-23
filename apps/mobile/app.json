@@ -6,7 +6,7 @@
     "version": "2.0.8",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "locales": {
       "en": {
         "ios": {
@@ -74,6 +74,43 @@
       ],
       "expo-secure-store",
       [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Inter",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/Inter-Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/Inter-Medium.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/Inter-SemiBold.ttf", "weight": 600 },
+                  { "path": "./assets/fonts/Inter-Bold.ttf", "weight": 700 }
+                ]
+              },
+              {
+                "fontFamily": "JetBrains Mono",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/JetBrainsMono-Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/JetBrainsMono-Medium.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/JetBrainsMono-SemiBold.ttf", "weight": 600 }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/Inter-Regular.ttf",
+              "./assets/fonts/Inter-Medium.ttf",
+              "./assets/fonts/Inter-SemiBold.ttf",
+              "./assets/fonts/Inter-Bold.ttf",
+              "./assets/fonts/JetBrainsMono-Regular.ttf",
+              "./assets/fonts/JetBrainsMono-Medium.ttf",
+              "./assets/fonts/JetBrainsMono-SemiBold.ttf"
+            ]
+          }
+        }
+      ],
+      [
         "expo-speech-recognition",
         {
           "microphonePermission": "Desk uses the microphone for voice calls with the agent.",
@@ -85,7 +122,7 @@
         {
           "image": "./assets/splash-icon.png",
           "imageWidth": 180,
-          "backgroundColor": "#0B0D14"
+          "backgroundColor": "#121214"
         }
       ],
       [

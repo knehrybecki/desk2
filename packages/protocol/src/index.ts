@@ -1306,15 +1306,22 @@ export type PhoneAction =
   | { kind: "chat"; slug: string; after?: string | null }
   | { kind: "say"; slug: string; text: string; files?: string[] }
   | { kind: "interrupt"; slug: string }
-  /** Yes or no to `PhoneChat.pending`, or the answers by the text of each question. */
-  | { kind: "answer"; slug: string; request: string; allow: boolean; answers?: Record<string, string> }
+  /**
+   * Yes or no to `PhoneChat.pending`, or the answers by the text of each question. `always`: also the next requests of
+   * this kind, where `PhoneAsk.always` says that the agent can.
+   */
+  | { kind: "answer"; slug: string; request: string; allow: boolean; always?: boolean; answers?: Record<string, string> }
+  /** Only in a conversation of the window. */
+  | { kind: "setPermission"; slug: string; permission: PhonePermission }
+  /** Another time for a waiting message, or `remove`, which answers its text. */
+  | { kind: "queue"; slug: string; id: string; mode: PhoneQueueMode | "remove" }
   | { kind: "models"; slug: string }
   /** Answers `{ waits, applies }`. `waits`: it starts to work only after what the agent does now. */
   | { kind: "setModel"; slug: string; agent: string; model: string; effort: string }
   /** Only where `PhoneModels.manager` is given. */
   | { kind: "setManager"; slug: string; on: boolean }
   | { kind: "talks" }
-  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string }
+  | { kind: "newTalk"; text: string; files?: string[]; agent?: string; model?: string; effort?: string; permission?: PhonePermission }
   | { kind: "renameTalk"; id: string; title: string }
   | { kind: "moveTalk"; id: string; project: string }
   | { kind: "deleteTalk"; id: string }
@@ -1331,6 +1338,11 @@ export type PhoneAction =
   | { kind: "bots" }
   | { kind: "runBot"; id: string }
   | { kind: "usage" }
+  | { kind: "mockups" }
+  /** One piece of what a version shows: an HTML page ready to be drawn. `offset` is the `next` of the piece before. */
+  | { kind: "mockup"; id: string; version: number; offset: number }
+  /** Null takes the decision back. `changes` needs a note. */
+  | { kind: "decideMockup"; id: string; version: number; verdict: "accepted" | "changes" | null; note?: string }
   | { kind: "power"; act: "screenOn" | "lock" | "sleep" }
   /** Only on the lock screen of macOS; the password is not kept anywhere. */
   | { kind: "unlock"; password: string }
@@ -1362,6 +1374,42 @@ export interface PhoneComputer {
   rights: PhoneRights;
 }
 
+/** What `overview` answers. All but the sessions is missing from older desktops and while the window does not answer. */
+export interface PhoneOverview {
+  sessions: PhoneSession[];
+  /** How the owner wants to be called. */
+  owner?: string;
+  /** The projects and branches of the list on the computer. It also has projects that no session works in now. */
+  places?: PhonePlace[];
+  /** What a new conversation starts with. Missing: this Desk takes no other choice from a phone. */
+  permission?: PhonePermission;
+}
+
+export interface PhonePlace extends PhoneProject { branches: { name: string; main: boolean }[] }
+
+export type PhonePermission = "read" | "ask" | "yolo";
+/** `now`: a separate answer beside the work. */
+export type PhoneQueueMode = "now" | "during" | "after" | "later";
+export interface PhoneQueued {
+  id: string; text: string; mode: PhoneQueueMode;
+  /** Of `now`: what became of it. */
+  state?: "running" | "done" | "failed" | "sent"; answer?: string;
+}
+
+export interface PhoneMockup {
+  id: string; title: string; project: string; agent: string;
+  /** The conversation that made it, when it is still there. */
+  slug?: string | null;
+  /** Unix ms. */
+  at: number;
+  versions: { n: number; at: number }[];
+  /** Of the newest version; null: waits for the owner. */
+  verdict: "accepted" | "changes" | null;
+  note: string;
+}
+/** `next`: where the following piece begins; null: this was the last one. `size`: bytes of the whole page. */
+export interface PhoneMockupPart { data: string; next: number | null; size: number }
+
 export interface PhoneSession extends RemoteSession {
   title: string;
   /** The last thing that the agent wrote. */
@@ -1372,15 +1420,17 @@ export interface PhoneSession extends RemoteSession {
   parent?: string | null;
   /** Manager mode is on: the crown. */
   manager?: boolean;
-  /** Of a session that another one opened: its model and effort in words. */
+  /** Its model and effort in words. */
   uses?: string;
+  /** What its chat in the window asks for. */
+  ask?: PhoneAsk;
   /** The sub-agents that work inside this session now. */
   helpers?: PhoneHelper[];
 }
 
 export interface PhoneHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
 
-export interface PhoneProject{ path: string; name: string; color: string; group: string | null }
+export interface PhoneProject { path: string; name: string; color: string; group: string | null }
 
 /** What the agent in a chat waits for. */
 export interface PhoneAsk {
@@ -1389,6 +1439,8 @@ export interface PhoneAsk {
   text: string;
   /** `text` was shortened: the phone must not approve what it cannot show. */
   cut: boolean;
+  /** The agent can be allowed the same thing from now on: what exactly, in words to show before that is chosen. */
+  always?: string;
   /** Questions with ready answers; empty for a yes or no. */
   questions: { question: string; header: string; options: string[]; multi: boolean }[];
 }
@@ -1421,7 +1473,8 @@ export interface PhoneTalk {
 
 export type PhoneBlock =
   | { kind: "text"; text: string }
-  | { kind: "step"; name: string; detail: string }
+  /** `ms`: how long a command took. */
+  | { kind: "step"; name: string; detail: string; command?: boolean; state?: "running" | "done" | "failed"; ms?: number }
   /** A message between two sessions. `who`: the other one; empty when its name is not known. */
   | { kind: "peer"; sent: boolean; who: string; text: string };
 
@@ -1458,6 +1511,8 @@ export type PhoneChat =
       pending?: PhoneAsk | null;
       /** Messages that wait until the agent is free. */
       queued?: string[];
+      /** The same messages and the ones answered beside the work, to change when each is sent. */
+      queue?: PhoneQueued[];
       /** How much of the agent's context is used, in percent; null: not known yet. */
       context?: number | null;
       error?: string | null;

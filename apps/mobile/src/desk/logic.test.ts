@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { blocks, spans } from './blocks';
 import {
-  NO_LAYERS, ago, allFiles, branchName, changes, combo, effortAt, effortFor, effortTier, finished, frameReady, kindOf, lasted, look, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
-  whenText, writeCron, type Layers,
+  NO_LAYERS, ago, allFiles, branchName, changes, combo, effortFor, finished, frameReady, greeting, kindOf, lasted, liveProjects, look, metaOf, modelName, nextFrame, places, pointerStep, readCron, sessionRows, squeeze, terminalModels, toBase64, twoFingers, typed,
+  waits, whenText, writeCron, type Layers,
 } from './logic';
 import { upload } from './upload';
 import { words } from './words';
@@ -47,16 +47,47 @@ describe('lists', () => {
     // The lead is not among what was found: its session stands by itself.
     expect(tree(sessionRows(all, [], new Set(), w, 'pytam'))).toEqual([[1, [['nowe', [['kid', 0]]]]]]);
   });
-  it('knows where on the effort slider a finger is', () => {
-    expect([-20, 0, 60, 140, 240, 900].map((x) => effortAt(x, 240, 3))).toEqual([0, 0, 0, 1, 2, 2]);
-    expect([effortAt(50, 0, 3), effortAt(50, 240, 1)]).toEqual([0, 0]);
+  it('keeps the projects and branches of the computer that have no session', () => {
+    const project = { path: '/sklep', name: 'sklep', color: '#fff', group: null };
+    const known = [{ ...project, branches: [{ name: 'main', main: true }, { name: 'nowe', main: false }] }, { path: '/crm', name: 'crm', color: '#000', group: null, branches: [{ name: 'main', main: true }] }];
+    const all = [session('a', 'idle', 0, { project, branch: 'nowe' }), session('b', 'idle', 0, { path: '/obcy' })];
+    const tree = places(sessionRows(all, [], new Set(), w), known);
+    expect(tree.map((p) => [p.name, p.branches.map((b) => [b.name, !!b.main, b.rows.length])])).toEqual([
+      ['sklep', [['main', true, 0], ['nowe', false, 1]]], ['crm', [['main', true, 0]]], ['obcy', [['', false, 1]]],
+    ]);
+    expect(known[0].branches[1], 'the list of the computer is not changed').toEqual({ name: 'nowe', main: false });
   });
-  it('colours the effort like the computer', () => {
-    const five = ['low', 'medium', 'high', 'xhigh', 'max'];
-    expect(five.map((e) => effortTier(e, five))).toEqual(['low', 'mid', 'high', 'max', 'max']);
-    expect(['low', 'medium', 'high'].map((e) => effortTier(e, ['low', 'medium', 'high']))).toEqual(['low', 'mid', 'max']);
-    expect(effortTier('high', ['high'])).toBe('high');
-    expect(effortTier('', five)).toBe('mid');
+  it('shows one session of each project on the first screen: the one that needs the user', () => {
+    const project = { path: '/sklep', name: 'sklep', color: '#fff', group: null };
+    const other = { ...project, path: '/crm', name: 'crm' };
+    const all = [
+      session('works', 'working', 9, { project, branch: 'main' }), session('asks', 'waiting', 1, { project, branch: 'nowe' }), session('old', 'idle', 1, { project: other, branch: 'main' }), session('new', 'idle', 5, { project: other, branch: 'main' }),
+    ];
+    expect(liveProjects(places(sessionRows(all, [], new Set(), w))).map((x) => [x.place.name, x.branch, x.row.session.slug])).toEqual([['sklep', 'nowe', 'asks'], ['crm', 'main', 'new']]);
+  });
+  it('allows from the first screen only what is shown there whole', () => {
+    const chat = (id: string, more = {}) => ({ id, title: 'Zgoda', text: 'rm x', cut: false, questions: [], ...more });
+    const all = [
+      session('chat', 'waiting', 0, { ask: chat('p1') }), session('cut', 'waiting', 0, { ask: chat('p2', { cut: true }) }), session('long', 'waiting', 0, { ask: chat('p3', { text: 'x'.repeat(421) }) }),
+      session('question', 'waiting', 0, { ask: chat('p4', { questions: [{ question: 'Który kolor?', header: '', options: ['a'], multi: false }] }) }), session('hook', 'waiting'), session('terminal', 'waiting', 0, { said: 'Wybierz' }), session('ready', 'idle'),
+    ];
+    const hook = (id: string, slug: string) => ({ id, slug, tool: 'Bash', input: 'command: ls', message: null, ts: 0, agent: 'codex' }) as any;
+    const requests = [hook('r1', 'hook'), hook('r2', 'talk:9'), hook('r3', 'talk:8')];
+    const got = waits(sessionRows(all, requests, new Set(), w), requests, (r) => r.id === 'r3', w);
+    expect(got.map((x) => [x.id, x.kind, x.whole, x.request, !!x.window, x.slug])).toEqual([
+      ['chat', 'approval', true, 'p1', true, 'chat'], ['cut', 'approval', false, 'p2', true, 'cut'], ['long', 'approval', false, 'p3', true, 'long'], ['question', 'question', false, 'p4', true, 'question'],
+      ['hook', 'approval', true, 'r1', false, 'hook'], ['terminal', 'question', false, undefined, false, 'terminal'], ['r2', 'approval', true, 'r2', false, undefined], ['r3', 'approval', false, 'r3', false, undefined],
+    ]);
+    expect([got[0].code, got[3].text, got[5].text, got[6].title]).toEqual(['rm x', 'Który kolor?', 'Wybierz', 'Codex prosi o zgodę']);
+  });
+  it('greets by the hour, with the name when it is known', () => {
+    const at = (hour: number, owner = 'Ala') => greeting(new Date(2026, 11, 23, hour), owner, w);
+    expect([at(5), at(10), at(11), at(17), at(18), at(4), at(12, '')]).toEqual(['Dzień dobry, Ala', 'Dzień dobry, Ala', 'Cześć, Ala', 'Cześć, Ala', 'Dobry wieczór, Ala', 'Dobry wieczór, Ala', 'Cześć']);
+  });
+  it('says under a session what works in it and since when', () => {
+    const now = 1_000_000_000;
+    const [a, b] = sessionRows([session('a', 'idle', now / 1000 - 300, { uses: 'Opus 5.6, Wysoki', manager: true }), session('b', 'idle')], [], new Set(), w);
+    expect([metaOf(a, now, w, 'pl'), metaOf(b, now, w, 'pl')]).toEqual([['Opus 5.6 · Wysoki · Kierownik', '5 min'], ['Claude', '']]);
   });
   it('knows a session from a chat, a bot, the team and Dot', () => {
     expect(['desk-claude-1', 'talk:session:1', 'bot:b', 'team:', 'dot:d'].map(kindOf)).toEqual(['session', 'talk', 'bot', 'team', 'dot']);

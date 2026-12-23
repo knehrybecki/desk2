@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, PanResponder, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
+import { Image, PanResponder, Pressable, StyleSheet, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { PhoneComputer, PhoneInput } from '@desk2/protocol';
-import { FONTS } from '../theme';
 import { MAX_ZOOM, NO_LAYERS, ago, combo, frameReady, look, nextFrame, pointerStep, twoFingers, typed, type Layers } from './logic';
 import { KeyButton } from './SessionScreens';
-import { Button, C, Card, Icon, IconButton, ICON, MEDIUM, Page, Round, SwitchRow, T, Top } from './ui';
+import { Button, C, Empty, FIELD, Group, Icon, IconButton, ICON, Keyboard, MEDIUM, Page, Row, Scroll, Send, STRONG, SwitchRow, T, themed, Top } from './ui';
 import type { Frame } from './useRemote';
 import type { Words } from './words';
 
@@ -30,70 +29,64 @@ function Picture({ frame, cover }: { frame: Frame | null; cover?: boolean }) {
   ));
 }
 
-export function ComputerScreen({ w, computer, frame, screenNote, onControl, onAct, onAwake }: {
+/** "Połączony · 82% baterii · 52°C" */
+export function computerState(computer: PhoneComputer, w: Words): string {
+  const battery = computer.battery && (computer.battery.charging ? w.charging : w.battery)(Math.round(computer.battery.percent));
+  return [w.connectedState, battery, computer.celsius === null ? null : `${Math.round(computer.celsius)}°C`].filter(Boolean).join(' · ');
+}
+
+export function ComputerScreen({ w, computer, frame, screenNote, onControl, onAct, onAwake, onAccess, onBack }: {
   w: Words; computer: PhoneComputer; frame: Frame | null;
   /** Why there is no picture. */
   screenNote: string | null;
-  onControl: () => void; onAct: (act: Act) => void; onAwake: () => void;
+  onControl: () => void; onAct: (act: Act) => void; onAwake: () => void; onAccess: () => void; onBack: () => void;
 }) {
   const shut = computer.screenLocked;
-  const power: [Act, string, string][] = [['screenOn', w.screenOn, ICON.sun], shut ? ['unlock', w.unlock, ICON.unlock] : ['lock', w.lock, ICON.lock], ['sleep', w.sleep, ICON.moon]];
-  const more: [Act, string, string][] = [['files', w.filesTile, ICON.folder], ['terminal', w.terminal, ICON.terminal], ['clipboard', w.clipboard, ICON.clipboard]];
-  const battery = computer.battery && (computer.battery.charging ? w.charging : w.battery)(Math.round(computer.battery.percent));
-  const facts = [w.on, battery, computer.celsius === null ? null : `${Math.round(computer.celsius)}°C`].filter(Boolean).join(', ');
-  const tiles = (row: typeof power) => (
-    <View style={{ flexDirection: 'row', gap: 10, paddingHorizontal: 16 }}>
-      {row.map(([act, name, icon]) => (
-        <Pressable key={act} accessibilityRole="button" accessibilityLabel={name} onPress={() => onAct(act)} style={({ pressed }) => [s.tile, pressed && { backgroundColor: C.raised }]}>
-          <Icon d={icon} /><T look="sm" one style={MEDIUM}>{name}</T>
-        </Pressable>
-      ))}
-    </View>
-  );
+  const tiles: [Act, string, string][] = [
+    ['files', w.filesTile, ICON.folder], ['terminal', w.terminal, ICON.terminal], ['clipboard', w.clipboard, ICON.clipboard],
+    shut ? ['unlock', w.unlock, ICON.unlock] : ['lock', w.lock, ICON.lock], ['screenOn', w.screenOn, ICON.monitor], ['sleep', w.sleep, ICON.moon],
+  ];
+  const off = !!screenNote && !shut;
   return (
     <Page>
-      <Top title={w.tabComputer} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }}>
-        <Pressable
-          accessibilityRole="button" accessibilityLabel={shut ? w.unlock : w.openScreen} disabled={!!screenNote && !shut}
-          onPress={shut ? () => onAct('unlock') : onControl} style={s.preview}
-        >
-          {screenNote ? <T look="sm" muted style={{ padding: 24, paddingBottom: shut ? 72 : 24, textAlign: 'center' }}>{screenNote}</T> : <Picture frame={frame} cover />}
-          {shut || !screenNote ? <View style={s.control}><T bold color={C.bg}>{shut ? w.unlock : w.control}</T></View> : null}
+      <Scroll>
+        <Top title={computer.name} note={computerState(computer, w)} onBack={onBack} backLabel={w.back} />
+        <Pressable accessibilityRole="button" accessibilityLabel={shut ? w.unlock : w.openScreen} disabled={off} onPress={shut ? () => onAct('unlock') : onControl} style={({ pressed }) => [s.preview, pressed && { opacity: 0.8 }]}>
+          <View style={s.picture}>{screenNote ? <T look="sm" muted style={{ padding: 24, textAlign: 'center' }}>{screenNote}</T> : <Picture frame={frame} cover />}</View>
+          {off ? null : <View style={s.control}><Icon d={shut ? ICON.unlock : ICON.monitor} /><T style={STRONG}>{shut ? w.unlock : w.control}</T></View>}
         </Pressable>
-        <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 4, gap: 2 }}>
-          <T look="h2" one>{computer.name}</T>
-          <T look="sm" muted>{`${facts}.`}</T>
+        <View style={s.tiles}>
+          {tiles.map(([act, name, icon]) => (
+            <Pressable key={act} accessibilityRole="button" accessibilityLabel={name} onPress={() => onAct(act)} style={({ pressed }) => [s.tile, pressed && { backgroundColor: C.raised }]}>
+              <Icon d={icon} color={C.muted} /><T look="sm" one style={MEDIUM}>{name}</T>
+            </Pressable>
+          ))}
         </View>
-        <View style={{ gap: 10, paddingTop: 12 }}>{tiles(power)}{tiles(more)}</View>
-        <Card style={{ marginTop: 14 }}><SwitchRow title={w.always} note={w.alwaysNote} on={computer.awake} onChange={onAwake} /></Card>
-      </ScrollView>
+        <Group>
+          <SwitchRow d={ICON.coffee} title={w.always} note={w.alwaysNote} on={computer.awake} onChange={onAwake} />
+          <Row d={ICON.phone} title={w.remote} note={w.thisPhone} onPress={onAccess} />
+        </Group>
+      </Scroll>
     </Page>
   );
 }
 
-export function AsleepScreen({ w, locale, now, name, slept, seen, waking, failed, canWake, onWake, onSessions }: {
+export function AsleepScreen({ w, locale, now, name, slept, seen, waking, failed, canWake, onWake, onSessions, onAccess, onBack }: {
   w: Words; locale: string; now: number; name: string;
   /** This phone put it to sleep. Otherwise it only does not answer. */
-  slept: boolean; seen: number | null; waking: boolean; failed: boolean; canWake: boolean; onWake: () => void; onSessions?: () => void;
+  slept: boolean; seen: number | null; waking: boolean; failed: boolean; canWake: boolean; onWake: () => void; onSessions?: () => void; onAccess: () => void; onBack: () => void;
 }) {
-  const last = seen ? w.seen(ago(seen, now, w, locale)) : '';
-  const text = waking ? w.wakingText : failed ? w.wakeFailed : [slept ? '' : w.silentText, last].filter(Boolean).join(' ');
+  const why = waking ? w.wakingText : failed ? w.wakeFailed : slept ? '' : w.silentText;
   return (
     <Page>
-      <Top title={w.tabComputer} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', gap: 26, paddingHorizontal: 24, paddingBottom: 40 }}>
-        <Icon d={ICON.moon} size={72} width={1.2} color={C.muted} />
-        <View style={{ gap: 8 }}>
-          <T accessibilityRole="header" look="big">{slept ? w.sleeps(name) : w.silent(name)}</T>
-          <T muted accessibilityLiveRegion="polite">{text}</T>
-        </View>
-        <View style={{ gap: 10 }}>
-          <Button kind="main" label={waking ? w.waking : w.wake} disabled={waking || !canWake} onPress={onWake} />
-          {onSessions ? <Button kind="line" label={w.lastSessions} onPress={onSessions} /> : null}
-        </View>
-        <T look="sm" muted>{canWake ? w.wakeNote : w.noAddress}</T>
-      </ScrollView>
+      <Scroll middle>
+        <Top title={name} note={seen ? w.seen(ago(seen, now, w, locale)) : undefined} onBack={onBack} backLabel={w.back} />
+        <Empty d={ICON.moon} title={slept ? w.sleeps(name) : w.silent(name)} text={[why, waking ? '' : canWake ? w.wakeNote : w.noAddress].filter(Boolean).join(' ')}>
+          <Button kind="main" d={ICON.power} label={waking ? w.wakingShort : w.wake} disabled={waking || !canWake} onPress={onWake} />
+          {onSessions ? <Button label={w.lastSessions} onPress={onSessions} /> : null}
+          <Button kind="quiet" label={w.remote} onPress={onAccess} />
+        </Empty>
+      </Scroll>
     </Page>
   );
 }
@@ -193,9 +186,9 @@ export function usePad({ turned, onMove, onSend, onPinch }: {
   }, []);
 }
 
-export function RemoteScreen({ w, name, frame, pointer, error, onMove, onSend, onSharp, onClose, dictating, onDictate, dictated }: {
-  w: Words; name: string; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
-  onMove: (dx: number, dy: number) => void; onSend: (...events: PhoneInput[]) => void; onClose: () => void;
+export function RemoteScreen({ w, frame, pointer, error, onMove, onSend, onSharp, onClipboard, onClose, dictating, onDictate, dictated }: {
+  w: Words; frame: Frame | null; pointer: { x: number; y: number } | null; error: string;
+  onMove: (dx: number, dy: number) => void; onSend: (...events: PhoneInput[]) => void; onClipboard: () => void; onClose: () => void;
   /** Zoomed in, the picture needs more detail. */
   onSharp: (on: boolean) => void;
   dictating: boolean; onDictate: () => void;
@@ -206,6 +199,7 @@ export function RemoteScreen({ w, name, frame, pointer, error, onMove, onSend, o
   const [held, setHeld] = useState<string[]>([]);
   const [text, setText] = useState('');
   const [full, setFull] = useState(false);
+  const [typing, setTyping] = useState(false);
   const [zoom, setZoom] = useState(1);
   const view = useRef({ zoom: 1, x: 0, y: 0 });
   view.current = look(view.current, zoom, frame && pointer && { x: pointer.x / frame.screen.w, y: pointer.y / frame.screen.h });
@@ -234,16 +228,16 @@ export function RemoteScreen({ w, name, frame, pointer, error, onMove, onSend, o
   const all = { w: area.w * zoom, h: area.h * zoom };
   const reset = zoom > 1 ? (
     <Pressable accessibilityRole="button" accessibilityLabel={w.wholeScreen} hitSlop={8} onPress={() => setZoom(1)} style={s.zoom}>
-      <T look="xs" bold>{`${zoom.toFixed(1)}×`}</T>
+      <T look="xs" bold color="#FFFFFF">{`${zoom.toFixed(1)}×`}</T>
     </Pressable>
   ) : null;
   const picture = (
-    <View style={{ width: area.w, height: area.h, backgroundColor: '#26303B', overflow: 'hidden' }}>
+    <View style={{ width: area.w, height: area.h, backgroundColor: C.stage, overflow: 'hidden' }}>
       <View style={{ position: 'absolute', left: -view.current.x * all.w, top: -view.current.y * all.h, width: all.w, height: all.h }}>
         <Picture frame={frame} />
         {frame && pointer ? <Pointer x={(pointer.x / frame.screen.w) * all.w} y={(pointer.y / frame.screen.h) * all.h} /> : null}
       </View>
-      {error ? <View style={s.error}><T look="sm" style={{ textAlign: 'center' }}>{error}</T></View> : null}
+      {error ? <View style={s.error}><T look="sm" color="#FFFFFF" style={{ textAlign: 'center' }}>{error}</T></View> : null}
     </View>
   );
 
@@ -255,7 +249,7 @@ export function RemoteScreen({ w, name, frame, pointer, error, onMove, onSend, o
         </View>
         {reset ? <View style={{ position: 'absolute', right: 12, bottom: 84 }}>{reset}</View> : null}
         <View style={{ position: 'absolute', right: 12, bottom: 28, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.6)' }}>
-          <IconButton d={ICON.close} width={2} label={w.leaveFull} onPress={() => setFull(false)} />
+          <IconButton d={ICON.close} color="#FFFFFF" label={w.leaveFull} onPress={() => setFull(false)} />
         </View>
       </View>
     );
@@ -268,59 +262,70 @@ export function RemoteScreen({ w, name, frame, pointer, error, onMove, onSend, o
     if (held.some((k) => k !== 'Shift')) { setHeld([]); setText(text); } else { setHeld([]); setText(next); }
   };
   return (
-    <Page bottom color="#060607">
-      <Top middle={(
-        <>
-          <IconButton d={ICON.close} width={2} label={w.endControl} onPress={onClose} />
-          <View style={{ flex: 1, alignItems: 'center' }}><T bold one>{name}</T><T look="xs" muted>{w.controlling}</T></View>
-        </>
-      )}>
+    <Page bottom color={C.canvas}>
+      <View style={s.top}>
+        <IconButton d={ICON.back} label={w.endControl} onPress={onClose} />
+        <View style={{ flex: 1, minWidth: 0 }}><T accessibilityRole="header" one style={{ lineHeight: 19, ...STRONG }}>{w.computerScreen}</T><T look="xs" muted one>{w.dragHint}</T></View>
         <IconButton d={ICON.full} label={w.fullScreen} onPress={() => setFull(true)} />
-      </Top>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <View>
+      </View>
+      <Keyboard>
+        <View style={{ borderBottomWidth: 1, borderBottomColor: C.line }}>
           {/* Fingers on the picture do the same as on the pad: people pinch what they want to see. */}
           <View {...pad.panHandlers}>{picture}</View>
           {reset ? <View style={{ position: 'absolute', right: 10, bottom: 10 }}>{reset}</View> : null}
         </View>
         <View accessible accessibilityLabel={w.pad} {...pad.panHandlers} style={s.pad}>
-          <T look="sm" muted style={{ textAlign: 'center', width: 250 }}>{w.padText}</T>
+          <T muted style={{ textAlign: 'center', ...MEDIUM }}>{w.touchpad}</T>
+          <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{w.touchpadHint}</T>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingBottom: 8 }}>
-          <KeyButton min={52} name={w.leftButton} label={w.leftButton} onPressIn={() => onSend({ kind: 'hold', down: true })} onPressOut={() => onSend({ kind: 'hold', down: false })} />
-          <KeyButton min={52} name={w.rightButton} label={w.rightButton} onPress={() => onSend({ kind: 'click', right: true })} />
-        </View>
-        <View style={{ flexDirection: 'row', gap: 6, paddingHorizontal: 12, paddingBottom: 8 }}>
-          <KeyButton name="Esc" label="Escape" onPress={() => key('Escape')} />
-          <KeyButton name="Tab" label="Tab" onPress={() => key('Tab')} />
-          {MODS.map(([id, sign]) => (
-            <KeyButton key={id} name={sign} label={id} on={held.includes(id)} onPress={() => setHeld((h) => (h.includes(id) ? h.filter((k) => k !== id) : [...h, id]))} />
-          ))}
-        </View>
-        <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-          <View style={s.pill}>
-            <TextInput
-              value={text} onChangeText={change} autoCapitalize="none" autoCorrect={false} submitBehavior="submit"
-              onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !text) key('backspace'); }}
-              onSubmitEditing={() => { key('return'); setText(''); }}
-              accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.muted} style={s.input}
-            />
-            <Round plain d={dictating ? ICON.stop : ICON.mic} width={1.8} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
-            <Round light d={ICON.enter} label="Enter" onPress={() => { key('return'); setText(''); }} />
+        <View style={s.foot}>
+          <View style={{ flexDirection: 'row', gap: 5 }}>
+            <KeyButton name={w.leftButton} label={w.leftButton} onPressIn={() => onSend({ kind: 'hold', down: true })} onPressOut={() => onSend({ kind: 'hold', down: false })} />
+            <KeyButton name={w.rightButton} label={w.rightButton} onPress={() => onSend({ kind: 'click', right: true })} />
           </View>
+          <View style={{ flexDirection: 'row', gap: 5 }}>
+            <KeyButton name="Esc" label="Escape" onPress={() => key('Escape')} />
+            <KeyButton name="Tab" label="Tab" onPress={() => key('Tab')} />
+            {MODS.map(([id, sign]) => (
+              <KeyButton key={id} name={sign} label={id} on={held.includes(id)} onPress={() => setHeld((h) => (h.includes(id) ? h.filter((k) => k !== id) : [...h, id]))} />
+            ))}
+            <KeyButton name="←" label={w.keys.Left} onPress={() => key('left')} />
+            <KeyButton name="→" label={w.keys.Right} onPress={() => key('right')} />
+          </View>
+          {typing ? (
+            <View style={s.box}>
+              <TextInput
+                autoFocus value={text} onChangeText={change} autoCapitalize="none" autoCorrect={false} submitBehavior="submit"
+                onKeyPress={({ nativeEvent }) => { if (nativeEvent.key === 'Backspace' && !text) key('backspace'); }}
+                onSubmitEditing={() => { key('return'); setText(''); }}
+                accessibilityLabel={w.typeLabel} placeholder={w.typeThere} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10 }]}
+              />
+              <IconButton d={dictating ? ICON.stop : ICON.mic} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
+              <IconButton d={ICON.close} label={w.close} onPress={() => setTyping(false)} />
+              <Send d={ICON.enter} label="Enter" onPress={() => { key('return'); setText(''); }} />
+            </View>
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button d={ICON.keyboard} label={w.keyboard} onPress={() => setTyping(true)} style={{ flex: 1 }} />
+              <Button d={ICON.clipboard} label={w.clipboard} onPress={onClipboard} style={{ flex: 1 }} />
+            </View>
+          )}
         </View>
-      </KeyboardAvoidingView>
+      </Keyboard>
     </Page>
   );
 }
 
-const s = StyleSheet.create({
-  preview: { height: 236, marginTop: 4, marginHorizontal: 16, borderRadius: 20, overflow: 'hidden', backgroundColor: '#26303B', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
-  control: { position: 'absolute', left: 14, bottom: 14, minHeight: 44, borderRadius: 24, paddingHorizontal: 20, justifyContent: 'center', backgroundColor: C.text },
-  tile: { flex: 1, minWidth: 0, minHeight: 88, borderRadius: 20, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, padding: 14, justifyContent: 'space-between' },
-  pad: { flex: 1, minHeight: 90, marginTop: 12, marginHorizontal: 12, marginBottom: 8, borderRadius: 24, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, borderRadius: 27, padding: 7 },
-  input: { flex: 1, height: 38, paddingVertical: 0, paddingHorizontal: 12, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
+const s = themed(() => StyleSheet.create({
+  preview: { marginTop: 4, marginHorizontal: 16, borderRadius: 14, overflow: 'hidden', backgroundColor: C.card, borderWidth: 1, borderColor: C.edge },
+  picture: { aspectRatio: 1.6, overflow: 'hidden', backgroundColor: C.stage, alignItems: 'center', justifyContent: 'center' },
+  control: { height: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderTopWidth: 1, borderTopColor: C.line },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingTop: 12, paddingHorizontal: 16 },
+  tile: { flexGrow: 1, flexBasis: '30%', height: 74, borderRadius: 12, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, gap: 7, alignItems: 'center', justifyContent: 'center' },
+  top: { minHeight: 52, flexDirection: 'row', alignItems: 'center', padding: 4, borderBottomWidth: 1, borderBottomColor: C.line, backgroundColor: C.bg },
+  pad: { flex: 1, minHeight: 60, margin: 10, padding: 8, borderRadius: 16, borderWidth: 1, borderStyle: 'dashed', borderColor: C.edge, alignItems: 'center', justifyContent: 'center' },
+  foot: { gap: 8, paddingHorizontal: 10, paddingBottom: 6 },
+  box: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.edge, backgroundColor: C.field, borderRadius: 16 },
   zoom: { minWidth: 44, height: 32, borderRadius: 16, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.6)' },
   error: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(6,6,7,0.7)' },
-});
+}));

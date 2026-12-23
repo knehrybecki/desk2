@@ -150,7 +150,7 @@ pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     }
 }
 
-fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
+pub(super) fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
     let state = app.try_state::<AppArtifacts>();
     state.map(|s| s.0.clone()).ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into())
 }

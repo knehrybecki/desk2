@@ -5,7 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Phone: change what an agent may do in a conversation, and answer a request with "Always" where the agent offers it. Both, like a new conversation or a bot that never asks, need the phone's right to approve.
+- Phone: the messages that wait for an agent can be sent at another moment or taken back.
+- Phone: Mockups has its own place in the bar. Look at every version, accept it or write what to change. A mockup cannot reach the network there.
+- Phone: Start shows what waits for you and what each project is doing.
+
 ### Changed
+- The phone app looks and works like the desktop: the same colours, fonts, icons and layout of Start, Sessions, Conversations and More, in light and dark. Bots are in More. It needs Desk of the same version on the computer; with an older one it says what is missing.
+- Phone: after 20 seconds without an answer the app says that the computer does not respond. Before, it took one to two minutes.
 - The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.
 - The questions of an agent slide out right above the message field, all of them in one list: answers to click with their descriptions, and a field for your own. You can answer only some and send. The list folds to a bar with a counter, keeps what you wrote when you look at another conversation, and goes away once the answers are sent. The card on the right comes only for a conversation that is not on the screen, and now has Open also for bots and conversations.
 
