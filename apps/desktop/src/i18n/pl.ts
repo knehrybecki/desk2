@@ -73,6 +73,8 @@ export const pl = {
   // --- rail / shell ---
   "nav.label": "Nawigacja",
   "nav.more": "Więcej",
+  "nav.pin": "Przypnij do paska: {name}",
+  "nav.unpin": "Odepnij od paska: {name}",
   "nav.searchShort": "Szukaj",
   "nav.search": "Szukaj projektów, sesji, plików i akcji",
   "nav.start": "Start",

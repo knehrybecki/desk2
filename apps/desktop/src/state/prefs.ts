@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { detectLang, translate, type Lang, type MessageKey } from "@/i18n";
+import type { Screen } from "@/lib/nav";
+import { RAIL_PINS, readPins } from "@/lib/rail";
 import { applyTerminalTheme, DEFAULT_THEME, themeById } from "@/lib/themes";
 import { applyWindowTheme, DEFAULT_WINDOW_THEME, windowThemeById } from "@/lib/windowThemes";
 
@@ -13,6 +15,8 @@ export interface Prefs {
   gesturesEnabled: boolean;
   /** Typos are corrected while writing (`lib/autocorrect.ts`). On by default. */
   autocorrect: boolean;
+  /** Screens the owner keeps on the left rail besides the fixed ones (`lib/rail.ts`). */
+  railPins: Screen[];
 }
 
 const KEY = "desk2.prefs";
@@ -35,6 +39,7 @@ export function readPrefs(): Prefs {
     faceUnlock: false,
     gesturesEnabled: false,
     autocorrect: true,
+    railPins: RAIL_PINS,
   };
   try {
     const raw = JSON.parse(storage()?.getItem(KEY) ?? "null") as Partial<Prefs> | null;
@@ -46,6 +51,7 @@ export function readPrefs(): Prefs {
       faceUnlock: raw.faceUnlock === true,
       gesturesEnabled: raw.gesturesEnabled === true,
       autocorrect: raw.autocorrect !== false,
+      railPins: readPins(raw.railPins),
     };
   } catch {
     return fresh;

@@ -1585,6 +1585,19 @@ fn routing_get(lock: State<lock::Lock>) -> Result<router::Store, String> {
 fn routing_save(lock: State<lock::Lock>, rules: Vec<router::Rule>) -> Result<(), String> {
     unlocked(&lock)?; router::set_rules(&env::support_dir(), rules)
 }
+/// Agents permitted for Auto routing under the chat's permission/scope policy.
+/// Antigravity (`agy`) enforces Ask/Read/Edit/Yolo via ACP mode config (`chat::policy`),
+/// whereas legacy Gemini CLI and OpenCode remain ask-only.
+fn routing_allowed_agents(permission: Option<chat::Permission>, unscoped: Option<bool>) -> Vec<&'static str> {
+    if unscoped == Some(true) {
+        vec!["claude"]
+    } else if permission.is_some_and(|p| p != chat::Permission::Ask) {
+        vec!["claude", "codex", "agy"]
+    } else {
+        vec!["claude", "codex", "gemini", "agy", "opencode"]
+    }
+}
+
 /// Resolve only: the launcher/chat still owns human launch and permission gates.
 #[tauri::command(async)]
 async fn routing_resolve(
@@ -1608,13 +1621,7 @@ async fn routing_resolve(
         } else if permission.is_none() && unscoped.is_none() && candidates.is_none() {
             routing_runtime::current_availability(&[])
         } else {
-            let mut allowed = if unscoped == Some(true) {
-                vec!["claude"]
-            } else if permission.is_some_and(|p| p != chat::Permission::Ask) {
-                vec!["claude", "codex"]
-            } else {
-                vec!["claude", "codex", "gemini", "agy", "opencode"]
-            };
+            let mut allowed = routing_allowed_agents(permission, unscoped);
             if let Some(candidates) = &candidates {
                 allowed.retain(|id| candidates.iter().any(|candidate| candidate == id));
             }
@@ -3184,6 +3191,57 @@ impl mcp::McpHost for DesktopMcpHost {
             },
         );
         Ok(())
+    }
+
+    fn call_owner(
+        &self,
+        _agent: &str,
+        _session: &str,
+        chat_id: Option<&str>,
+        project_path: &str,
+        reason: &str,
+        message: &str,
+        target: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let bots = self.app.state::<automations::AppAutomations>().0.list();
+        let bot_id_from_chat = chat_id.and_then(|id| id.strip_prefix("bot:").or_else(|| id.strip_prefix("bot-team:")));
+        let bot = bot_id_from_chat
+            .and_then(|id| bots.iter().find(|b| b.id == id))
+            .or_else(|| {
+                let norm = std::path::Path::new(project_path);
+                bots.iter().find(|b| {
+                    let ws = env::support_dir().join("automations").join(&b.id).join("workspace");
+                    norm == ws
+                })
+            })
+            .ok_or("call_owner jest dostępne z rozmowy lub uruchomienia bota Desk.")?;
+        let dest_override = match target {
+            None => None,
+            Some("mac") => Some(agent_calls::Destination::Mac),
+            Some("phone") => Some(agent_calls::Destination::Phone),
+            Some("both") => Some(agent_calls::Destination::Both),
+            Some(_) => return Err("Nieprawidłowy cel połączenia.".into()),
+        };
+        let greeting = bot_calls::on_request(&bot.spec.name, reason, message);
+        let caller = bot_calls::Caller {
+            id: bot.id.clone(),
+            name: bot.spec.name.chars().take(80).collect(),
+            agent: bot.spec.agent.clone(),
+            project: bot.spec.project_path.clone(),
+        };
+        let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
+        let dest_name = match dest {
+            agent_calls::Destination::Mac => "mac",
+            agent_calls::Destination::Phone => "phone",
+            agent_calls::Destination::Both => "both",
+        };
+        Ok(serde_json::json!({
+            "ringing": true,
+            "callId": call_id,
+            "destination": dest_name,
+            "botId": bot.id,
+            "botName": bot.spec.name,
+        }))
     }
 
     fn chat_tool(&self, chat_id: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
@@ -5082,5 +5140,29 @@ mod automations_lock_tests {
         assert_eq!(engine.list().len(), 1);
         assert!(!engine.list()[0].spec.paused);
         assert_eq!(engine.memory(&bot.id).unwrap(), "orig");
+    }
+
+    #[test]
+    fn routing_allows_agy_in_non_ask_modes_and_keeps_legacy_acp_ask_only() {
+        assert_eq!(
+            super::routing_allowed_agents(Some(super::chat::Permission::Yolo), Some(false)),
+            vec!["claude", "codex", "agy"]
+        );
+        assert_eq!(
+            super::routing_allowed_agents(Some(super::chat::Permission::Edit), Some(false)),
+            vec!["claude", "codex", "agy"]
+        );
+        assert_eq!(
+            super::routing_allowed_agents(Some(super::chat::Permission::Read), Some(false)),
+            vec!["claude", "codex", "agy"]
+        );
+        assert_eq!(
+            super::routing_allowed_agents(Some(super::chat::Permission::Ask), Some(false)),
+            vec!["claude", "codex", "gemini", "agy", "opencode"]
+        );
+        assert_eq!(
+            super::routing_allowed_agents(Some(super::chat::Permission::Read), Some(true)),
+            vec!["claude"]
+        );
     }
 }

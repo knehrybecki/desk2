@@ -158,6 +158,8 @@ function matchesSelectedModel(row: GroupedModel, sel?: SelectedModel): boolean {
   if (!sel || row.agent !== sel.agent) return false;
   if (modelChoiceKey(row) === modelChoiceKey(sel)) return true;
   if (row.variantIds && Object.values(row.variantIds).includes(sel.id)) return true;
+  const selBase = sel.id.replace(ID_EFFORT_RE, "");
+  if (selBase !== sel.id && row.id === selBase && row.efforts.length > 0) return true;
   return false;
 }
 

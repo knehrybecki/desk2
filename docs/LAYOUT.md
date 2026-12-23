@@ -53,7 +53,9 @@ Najmniej 20 × 20 px, zwykły przycisk 28. Gdy rysunek ma być mniejszy (przeł�
 - **Lista i szczegóły** (Sesje, Rozmowy, Boty, Opcje): dwie kolumny obok siebie, lista węższa. Skąd: [Material](https://m3.material.io/foundations/layout/canonical-examples/overview).
 - **Panel pomocniczy** (pliki, artefakt, szczegóły bota): najwyżej około jednej trzeciej szerokości, główna treść dostaje resztę. Skąd: [Material](https://m3.material.io/foundations/layout/canonical-examples/overview).
 - **Gdy brakuje miejsca**, panel pomocniczy kładzie się na treści, a treść główna się nie zgniata. Dotyczy to prawego panelu i szczegółów bota w oknie do 1000 px. Szczegóły bota są wtedy na początku zamknięte i wracają, gdy okno urośnie. Skąd: [Apple, paski boczne](https://developer.apple.com/design/human-interface-guidelines/sidebars), [Fluent](https://fluent2.microsoft.design/layout) (pokaż i ukryj).
-- **Niskie okno**: lewy pasek najpierw oddaje puste miejsce, a dopiero potem zmniejsza przyciski, do 24 px.
+- **Rozmowy i Boty** chowają listę tak jak Sesje: przy 810 px szerokości ekranu lista znika i wysuwa się na treść przyciskiem albo ⌘S. Po poszerzeniu wraca, chyba że właściciel sam ją schował.
+- **Lewy pasek**: na wierzchu są Sesje, Rozmowy, Makiety, Boty i Opcje oraz Start, bo do nich wraca się przez cały dzień. Reszta jest w „Więcej”: pliki i git są też w prawym panelu, a konta, serwery czy skille ustawia się rzadko. Każdą pozycję z „Więcej” można przypiąć. Otwarty ekran jest zawsze widać na pasku, a kropki schowanych pozycji przechodzą na „Więcej”.
+- **Niskie okno**: lewy pasek najpierw oddaje puste miejsce, potem zmniejsza przyciski. Przypięte, które się nie mieszczą, zostają w „Więcej”.
 - Najmniejsze okno to 800 × 500. Nic nie może być w nim ucięte ani nachodzić na siebie.
 
 ## Gdzie źródła się różnią
@@ -69,7 +71,7 @@ Najmniej 20 × 20 px, zwykły przycisk 28. Gdy rysunek ma być mniejszy (przeł�
 
 Tylko rysunki, w których liczba jest częścią obrazka: miniatury okien i czatu w Opcjach, słupki fali głosu, wcięcie pominiętych wierszy za numerami w podglądzie zmian. Nowy wyjątek dopisz w teście razem z powodem.
 
-Reszta ekranów (Pliki, Docker, Serwery, Workflow, Głos i inne) nie jest jeszcze przebudowana i ma stare wartości.
+Style Plików, Dockera, Zdalnie, Głosu, Makiet i Przeglądu zmian są już na skali, ale test ich jeszcze nie pilnuje. Serwery, Workflow, Automatyzacje, Skille, Konta, Przeglądarka, Start, okna dialogowe i część znaczników mają stare wartości.
 
 ## Co przeczytano
 

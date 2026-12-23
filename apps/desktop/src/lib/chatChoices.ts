@@ -116,6 +116,6 @@ export function agentLabel(id:string,program?:string,name?:string){
 export function routedModel(d:RouteDecision):SelectedModel {
  if(d.agent==="agy"&&d.accountId&&!["agy-default"].includes(d.accountId))throw new Error("Auto wybrało nieobsługiwane konto Antigravity.");
  const agent=(d.agent==="agy"?"gemini":d.agent) as ChatAgent;
- const effort = agent==="gemini" || agent==="opencode" || d.effort==="none" ? null : d.effort || null;
+ const effort = (agent==="gemini" && d.agent!=="agy") || agent==="opencode" || d.effort==="none" ? null : d.effort || null;
  return {agent,id:d.model,name:d.model||"Model domyślny",efforts:effort?[effort]:[],effort,program:d.agent==="agy"?"agy":d.agent==="gemini"?"gemini":undefined};
 }

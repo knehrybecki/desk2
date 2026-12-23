@@ -132,6 +132,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "close_session",
     "add_plan_item",
     "notify_owner",
+    "call_owner",
     "create_project",
     "handoff_conversation",
 ];
@@ -552,6 +553,18 @@ pub trait McpHost: Send + Sync + 'static {
         Err("send_task is not available".into())
     }
     fn notify_owner(&self, agent: &str, session: &str, title: &str, body: &str) -> Result<(), String>;
+    fn call_owner(
+        &self,
+        _agent: &str,
+        _session: &str,
+        _chat_id: Option<&str>,
+        _project_path: &str,
+        _reason: &str,
+        _message: &str,
+        _target: Option<&str>,
+    ) -> Result<Value, String> {
+        Err("call_owner is not available".into())
+    }
     fn projects_parent(&self) -> PathBuf {
         crate::new_project::default_parent(&crate::env::home())
     }
@@ -1409,6 +1422,19 @@ pub fn tool_definitions(include_chat: bool) -> Value {
                 "properties": {
                     "title": { "type": "string", "minLength": 1, "maxLength": 120 },
                     "body": { "type": "string", "minLength": 1, "maxLength": 1000 }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "call_owner",
+            "description": "Ring the owner on their paired phone and/or Mac to start a live voice call with this bot (answering the call is the owner's consent; no separate approval popup needed). Works from a bot chat or bot automation run.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reason": { "type": "string", "maxLength": 200, "description": "Short reason why you are calling (spoken in the greeting)." },
+                    "message": { "type": "string", "maxLength": 600, "description": "Optional brief spoken opening message or summary." },
+                    "target": { "type": "string", "enum": ["default", "phone", "mac", "both"], "description": "Where to ring; defaults to the owner's configured destination." }
                 },
                 "additionalProperties": false
             }
@@ -2765,6 +2791,12 @@ impl McpEngine {
                 allow: true,
                 decided_by: "own-session".into(),
             }
+        } else if tool == "call_owner" {
+            // Ringing never runs tools or changes state; answering or declining the call is the owner's consent.
+            ApprovalDecision {
+                allow: true,
+                decided_by: "call-ring".into(),
+            }
         } else {
             match self.wait_for_approval(
                 session,
@@ -3560,6 +3592,26 @@ impl McpEngine {
                     action: WriteAction::NotifyOwner { title, body },
                 })
             }
+            "call_owner" => {
+                reject_unknown_keys(obj, &["reason", "message", "target"])?;
+                let reason = optional_str(obj, "reason", 200)?.unwrap_or_default();
+                let message = optional_str(obj, "message", 600)?.unwrap_or_default();
+                let target = match optional_str(obj, "target", 16)?.as_deref() {
+                    None | Some("default") => None,
+                    Some(v @ ("phone" | "mac" | "both")) => Some(v.to_string()),
+                    Some(_) => return Err("target must be one of: default, phone, mac, both".into()),
+                };
+                let details = format!(
+                    "Ring owner for a voice call\nreason: {}\ntarget: {}",
+                    line(&reason),
+                    target.as_deref().unwrap_or("default"),
+                );
+                Ok(PreparedWrite {
+                    title: format!("{} ({}) → call_owner", session.agent, session.slug),
+                    details,
+                    action: WriteAction::CallOwner { reason, message, target },
+                })
+            }
             "create_project" => {
                 reject_unknown_keys(obj, &["name"])?;
                 let name = required_str(obj, "name", 80)?;
@@ -3765,6 +3817,20 @@ impl McpEngine {
                 let summary = format!("notified owner: {title}");
                 Ok((json!({ "sent": true, "title": title }), summary))
             }
+            WriteAction::CallOwner { reason, message, target } => {
+                let chat_id = session.chat.as_ref().map(|c| c.id.as_str());
+                let res = self.host.call_owner(
+                    &session.agent,
+                    &session.slug,
+                    chat_id,
+                    &session.project_path,
+                    &reason,
+                    &message,
+                    target.as_deref(),
+                )?;
+                let summary = format!("called owner ({})", res["destination"].as_str().unwrap_or("default"));
+                Ok((res, summary))
+            }
             WriteAction::CreateProject { name } => {
                 let project = self.host.create_project(&name)?;
                 let summary = format!("created project {} ({})", project.name, project.path);
@@ -3871,6 +3937,7 @@ enum WriteAction {
         notes: String,
     },
     NotifyOwner { title: String, body: String },
+    CallOwner { reason: String, message: String, target: Option<String> },
     CreateProject { name: String },
     HandoffConversation(HandoffRequest),
 }
@@ -4766,6 +4833,25 @@ mod tests {
                 .unwrap()
                 .push((title.into(), body.into()));
             Ok(())
+        }
+        fn call_owner(
+            &self,
+            _agent: &str,
+            _session: &str,
+            chat_id: Option<&str>,
+            _project_path: &str,
+            reason: &str,
+            message: &str,
+            target: Option<&str>,
+        ) -> Result<Value, String> {
+            let bot_id = chat_id
+                .and_then(|id| id.strip_prefix("bot:"))
+                .ok_or("call_owner jest dostępne z rozmowy lub uruchomienia bota Desk.")?;
+            self.notifications
+                .lock()
+                .unwrap()
+                .push((format!("call:{bot_id}:{}", target.unwrap_or("default")), format!("{reason}|{message}")));
+            Ok(json!({ "ringing": true, "callId": "bot-call-1", "destination": target.unwrap_or("phone"), "botId": bot_id }))
         }
         fn projects_parent(&self) -> PathBuf {
             self.root.join("projects")
@@ -6926,6 +7012,35 @@ mod tests {
         let transcript = result["transcriptPath"].as_str().unwrap();
         assert_eq!(std::fs::read_to_string(transcript).unwrap(), "pełny zapis rozmowy");
         assert_eq!(host.focused.lock().unwrap().as_slice(), &[result["slug"].as_str().unwrap().to_string()]);
+    }
+
+    #[test]
+    fn call_owner_rings_directly_from_a_bot_chat_and_respects_lock_and_target_validation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let _ = engine.bind_loopback().unwrap();
+        let (bot_chat, _lease) = chat_session(&engine, &home, "bot:bot-test", crate::chat::Permission::Ask);
+
+        // Rings immediately without blocking on a separate approval popup.
+        let res = engine
+            .call_tool_blocking(
+                &bot_chat,
+                "call_owner",
+                &json!({ "reason": "Chciałeś pogadać", "message": "Cześć", "target": "phone" }),
+            )
+            .unwrap();
+        assert_eq!(res["ringing"], true);
+        assert_eq!(res["botId"], "bot-test");
+        assert_eq!(res["destination"], "phone");
+        assert!(host.approvals.lock().unwrap().is_empty());
+
+        // Invalid target is rejected before calling the host.
+        assert!(engine.call_tool_blocking(&bot_chat, "call_owner", &json!({ "target": "sms" })).is_err());
+
+        // Locked Desk blocks ringing.
+        host.locked.store(true, Ordering::SeqCst);
+        let err = engine.call_tool_blocking(&bot_chat, "call_owner", &json!({})).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
     }
 }
 

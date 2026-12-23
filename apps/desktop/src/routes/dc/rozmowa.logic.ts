@@ -42,6 +42,8 @@ export interface RozmowaProps {
   /** The files the agent changed are open beside the active conversation. */
   changesOpen?: boolean;
   toggleChanges?: () => void;
+  /** The list of conversations: shown, hidden, or open over a narrow screen. */
+  list?: { show: boolean; drawer: boolean; hide: () => void; open: () => void };
   tr: (text: string) => string;
   toast: (text: string) => void;
   handoff?: { projectName: string; slug: string } | null;
@@ -117,6 +119,8 @@ export class Component extends DCLogic<RozmowaProps, RzState> {
         else if (mod && key === "0") { e.preventDefault(); setFs(15); }
         else if (matchesKeyEvent(e, "chat", this.props.keys)) { e.preventDefault(); actions.newChat(); }
       },
+      listShow: this.props.list?.show ?? true, listHidden: !(this.props.list?.show ?? true), listDrawer: !!this.props.list?.drawer,
+      hideList: this.props.list?.hide, openList: this.props.list?.open,
       chatKey: displayCombo("chat", this.props.keys),
       outside: (e: MouseEvent) => { if (s.menu && !(e.target as HTMLElement).closest("[data-popup]")) this.setState({ menu: "" }); },
       newChat: () => actions.newChat(),

@@ -3,7 +3,7 @@ import { isTauriRuntime } from "./runtime";
 import type { Catalog } from "./chatChoices";
 import { fetchModelBenchmarks } from "./modelBenchmarks";
 
-const STORAGE_KEY = "desk2.chatCatalog.cache.v1";
+const STORAGE_KEY = "desk2.chatCatalog.cache.v2";
 export const MODEL_CATALOG_STALE_MS = 10 * 60 * 1000;
 export const MODEL_CATALOG_GC_MS = 24 * 60 * 60 * 1000;
 const MAX_STORED_AGE_MS = 7 * 24 * 60 * 60 * 1000;

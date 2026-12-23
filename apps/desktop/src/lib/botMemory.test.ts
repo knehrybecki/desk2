@@ -127,5 +127,6 @@ describe("botMemory helpers", () => {
     expect(ctx).toContain("Dni robocze 8:30");
     expect(ctx).toContain("@Badacz");
     expect(ctx).not.toContain("- @Szef Sztabu");
+    expect(ctx).toContain("call_owner");
   });
 });

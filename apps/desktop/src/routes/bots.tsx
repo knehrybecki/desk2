@@ -50,6 +50,7 @@ import { BOT_AVATARS, OPENBOT_QUICK_PRESETS, type QuickBotPreset } from "@/lib/b
 import { botThreadId, botThreadSettings, manageByMessage, openBotThread, saveBotMemory, saveRoutines } from "@/lib/botThread";
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { botSession } from "@/lib/nativeBrowser";
+import { SideListToggle, useSideList } from "@/components/SideListToggle";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import {
   AGENTS,
@@ -103,7 +104,10 @@ function ChatGptDotPane({
   onRefreshStatus,
   onOpenBrowser,
   browser,
+  lead,
 }: {
+  /** First in the header: the button that brings back the list of bots. */
+  lead: ReactNode;
   /** Dot's own browser beside the chat, when it is open. */
   browser: ReactNode;
   status: ChatGptDotStatus;
@@ -205,6 +209,7 @@ function ChatGptDotPane({
     <>
       <header className="pane-bar row between bots-main-head">
         <div className="row" style={{ gap: 10, minWidth: 0 }}>
+          {lead}
           <span className="bots-dot-av-wrap">
             <AgentAvatar id="codex" size="sm" busy={sending || awaitingReply} />
             <span className="bots-dot-live-dot" data-on={status.connected} aria-hidden="true" />
@@ -569,6 +574,7 @@ export function BotsView() {
 
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf), [projects]);
   const [selectedId, setSelectedId] = useState<string>("");
+  const list = useSideList();
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > INSPECTOR_BESIDE);
   const inspectorNow = useRef(inspectorOpen);
   inspectorNow.current = inspectorOpen;
@@ -1072,23 +1078,29 @@ export function BotsView() {
   const activeModelBadge = activeBot ? formatBotModelBadge(activeBot, catalog, geminiProgram) : "";
   const activeAgentLabel = activeBot ? (AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent) : "";
 
+  const pick = (id: string) => { setSelectedId(id); list.picked(); };
+  const openList = <SideListToggle list={list} opens />;
+
   return (
     <div className="scr stage-bg dc-talk bots-workspace" style={{ flexDirection: "row", overflow: "hidden" }}>
-      <aside className="threads rail-bg bots-side" aria-label={tr("Boty")}>
+      <aside className="threads rail-bg bots-side" aria-label={tr("Boty")} data-side-list="" data-show={list.show} data-drawer={list.drawer}>
         <header className="bots-side-head between">
           <div className="row" style={{ gap: 8 }}>
             <span className="bots-side-title">{tr("Boty")}</span>
             <span className="badge mono">{totalCount}</span>
           </div>
-          <button
-            type="button"
-            className="icon-btn bots-add-btn"
-            onClick={() => openCreate()}
-            aria-label={tr("Nowy bot")}
-            title={tr("Nowy bot")}
-          >
-            <Plus size={16} />
-          </button>
+          <div className="row" style={{ gap: 2 }}>
+            <button
+              type="button"
+              className="icon-btn bots-add-btn"
+              onClick={() => openCreate()}
+              aria-label={tr("Nowy bot")}
+              title={tr("Nowy bot")}
+            >
+              <Plus size={16} />
+            </button>
+            <SideListToggle list={list} />
+          </div>
         </header>
 
         {bots.length >= 4 && (
@@ -1116,7 +1128,7 @@ export function BotsView() {
                 type="button"
                 className="bot-item grow"
                 aria-current={isDotSelected ? "true" : undefined}
-                onClick={() => setSelectedId(CHATGPT_DOT_ID)}
+                onClick={() => pick(CHATGPT_DOT_ID)}
               >
                 <span className="bots-dot-av-wrap">
                   <AgentAvatar id="codex" size="sm" />
@@ -1144,7 +1156,7 @@ export function BotsView() {
                 type="button"
                 className="bot-item grow"
                 aria-current={isTeamSelected ? "true" : undefined}
-                onClick={() => setSelectedId(TEAM_CHANNEL_ID)}
+                onClick={() => pick(TEAM_CHANNEL_ID)}
               >
                 <span className="bots-team-side-ic">
                   <Users size={15} aria-hidden="true" />
@@ -1174,7 +1186,7 @@ export function BotsView() {
                   type="button"
                   className="bot-item grow"
                   aria-current={active ? "true" : undefined}
-                  onClick={() => setSelectedId(bot.id)}
+                  onClick={() => pick(bot.id)}
                 >
                   <span className="bots-dot-av-wrap">
                     <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="sm" busy={isRunning} />
@@ -1240,17 +1252,20 @@ export function BotsView() {
             }}
             onOpenBrowser={() => void openBeside()}
             browser={botBrowser}
+            lead={openList}
           />
         ) : isTeamSelected ? (
           <TeamChannelPane
             world={world}
             onSelectBot={(id) => setSelectedId(id)}
             onHandoffToBot={handoffToBot}
+            lead={openList}
           />
         ) : activeBot ? (
           <>
             <header className="pane-bar row between bots-main-head">
               <div className="row" style={{ gap: 10, minWidth: 0 }}>
+                {openList}
                 <AgentAvatar id={activeBot.avatar || "bot-blob-yellow"} size="sm" busy={activeBotRunning || chatWorking.has(activeBot.id)} />
                 <div className="stack" style={{ gap: 1, minWidth: 0 }}>
                   <div className="row" style={{ gap: 6, minWidth: 0 }}>
@@ -1386,6 +1401,7 @@ export function BotsView() {
           </>
         ) : (
           <div className="chat-host chat-none">
+            {openList}
             <div className="stack pop-in bots-empty bots-empty--wide">
               <AgentAvatar id="bot-pet-owl" size="xl" />
               <div className="hero-title">{tr("Twój zespół stałych botów")}</div>

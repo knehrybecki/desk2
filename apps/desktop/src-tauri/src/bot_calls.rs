@@ -77,6 +77,63 @@ pub fn about_run(name: &str, trigger: &str, failed: bool, answer: &str) -> Strin
     introduce(name, why, answer)
 }
 
+/// What the bot says when it calls the owner on demand (`call_owner` MCP tool).
+pub fn on_request(name: &str, reason: &str, message: &str) -> String {
+    let why = plain(reason);
+    let why = if why.is_empty() {
+        "Dzwonię, tak jak prosiłeś.".to_string()
+    } else if why.ends_with(['.', '!', '?', '…']) {
+        why
+    } else {
+        format!("{why}.")
+    };
+    introduce(name, &why, message)
+}
+
+/// Rings immediately on demand (e.g. when the owner asks the bot to call them).
+/// Unlike scheduled `call`, this does not silently drop during quiet hours and reports immediately
+/// if Desk is locked, another call is active, or an explicit phone target is not paired.
+pub fn call_now<R: Runtime>(
+    app: &AppHandle<R>,
+    caller: Caller,
+    greeting: String,
+    target: Option<Destination>,
+) -> Result<(String, Destination), String> {
+    if app.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked()) {
+        return Err("Desk jest zablokowany.".into());
+    }
+    let (busy, configured) = app
+        .try_state::<Calls>()
+        .map(|calls| {
+            let e = calls.store.engine.lock().unwrap();
+            let busy = e.history.iter().any(|r| r.status == "ringing" || r.status == "answered");
+            (busy, e.rules.destination)
+        })
+        .unwrap_or((false, Destination::Both));
+    if busy {
+        return Err("Trwa już inne połączenie.".into());
+    }
+    let phone_ready = app
+        .try_state::<remote::RemoteState>()
+        .is_some_and(|r| r.devices().iter().any(|d| d.device.terminal_access));
+    let destination = match target {
+        Some(Destination::Phone) if !phone_ready => {
+            return Err("Sparuj telefon i włącz przy nim „Terminal na telefonie” w „Zdalnie i telefon”.".into());
+        }
+        Some(dest) => dest,
+        None if configured == Destination::Phone && !phone_ready => Destination::Mac,
+        None => configured,
+    };
+    let ring = Ring { caller: caller.clone(), greeting: greeting.clone() };
+    let id = take_line(ring).ok_or("Trwa już inne połączenie bota.")?;
+    let app_owned = app.clone();
+    let id_owned = id.clone();
+    std::thread::spawn(move || {
+        ring_out(&app_owned, &id_owned, &caller, &greeting, destination);
+    });
+    Ok((id, destination))
+}
+
 /// Rings as soon as the line is free. In the quiet hours there is no call; the result stays in the bot's history.
 pub fn call<R: Runtime>(app: AppHandle<R>, caller: Caller, greeting: String) {
     std::thread::spawn(move || {
@@ -128,6 +185,9 @@ fn ring_out<R: Runtime>(app: &AppHandle<R>, id: &str, caller: &Caller, greeting:
                 initial_prompt: None,
                 ts: remote::now(),
             });
+        }
+        if let Some(remote) = app.try_state::<remote::RemoteState>() {
+            let _ = remote.poll_push(&crate::remote_delivery::HttpSender);
         }
     }
     if matches!(destination, Destination::Mac | Destination::Both) {
@@ -230,6 +290,7 @@ pub fn end(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    static TEST_LINE_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn a_bot_says_its_name_why_it_calls_and_the_result() {
@@ -247,6 +308,7 @@ mod tests {
 
     #[test]
     fn one_bot_calls_at_a_time_and_one_person_answers() {
+        let _guard = TEST_LINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let app = tauri::test::mock_app();
         app.manage(PendingCalls::default());
         let ring = || Ring {
@@ -264,5 +326,31 @@ mod tests {
         assert!(is_live(&next));
         end(&next);
         assert!(!is_live(&next), "words that still wait are not given to the bot");
+    }
+
+    #[test]
+    fn on_request_formats_direct_call_greeting_and_call_now_respects_lock_and_busy() {
+        let _guard = TEST_LINE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(
+            on_request("Test", "", ""),
+            "Siema, tu Test. Dzwonię, tak jak prosiłeś."
+        );
+        assert_eq!(
+            on_request("Test", "Chciałeś pogadać", "## Temat\n- `plan`"),
+            "Siema, tu Test. Chciałeś pogadać. Temat\nplan"
+        );
+        let app = tauri::test::mock_app();
+        app.manage(PendingCalls::default());
+        let lock = crate::lock::Lock::default();
+        lock.set_locked_for_test(true);
+        app.manage(lock);
+        let caller = Caller { id: "b2".into(), name: "Test".into(), agent: "claude".into(), project: String::new() };
+        assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).is_err());
+        app.state::<crate::lock::Lock>().set_locked_for_test(false);
+        assert!(call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Phone)).is_err(), "unpaired phone refused");
+        let (id, dest) = call_now(app.handle(), caller.clone(), "Siema".into(), Some(Destination::Mac)).unwrap();
+        assert_eq!(dest, Destination::Mac);
+        assert!(call_now(app.handle(), caller, "Siema".into(), Some(Destination::Mac)).is_err(), "line busy");
+        assert!(claim(app.handle(), &id));
     }
 }

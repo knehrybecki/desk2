@@ -47,6 +47,7 @@ import { useClosedRecords } from "@/lib/closedProjects";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
+import { isQuestionTool } from "@/lib/attention";
 import { approvalLine } from "@/lib/chatModel";
 import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
@@ -348,7 +349,8 @@ export function SessionsView() {
   const chatPending: Record<string, ChatPendingEntry> = {};
   for (const slug of Object.keys(chatHosts)) {
     const p = tileQuestion(threads, slug);
-    if (p) {
+    // A question has its own form: a yes here would close it without an answer.
+    if (p && !isQuestionTool(p.tool)) {
       chatPending[slug] = {
         id: p.id,
         text: approvalLine(p.tool, p.summary, tr),

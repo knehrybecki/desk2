@@ -931,6 +931,15 @@ describe("ChatStore answerQuestion", () => {
     s.flush();
     expect(s.getSnapshot()[0].chat.pending).toBeNull();
   });
+  it("a bare yes does not close a question, a no does", async () => {
+    const { s, id } = mk();
+    await s.send(id, "go");
+    s.handleEvent(ev(id, { type: "permission_request", id: "q1", tool: "AskUserQuestion", summary: "{}" }));
+    s.flush();
+    expect(await s.answerPending(id, "q1", true)).toBe(false);
+    expect(s.get(id)!.chat.pending?.id).toBe("q1");
+    expect(await s.answerPending(id, "q1", false)).toBe(true);
+  });
   it("refuses a request that is no longer pending", async () => {
     const { s, id, b } = mk();
     (b as { answerQuestion?: unknown }).answerQuestion = vi.fn(async () => {});

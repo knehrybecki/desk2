@@ -73,6 +73,8 @@ export const en: Record<MessageKey, string> = {
   // --- rail / shell ---
   "nav.label": "Navigation",
   "nav.more": "More",
+  "nav.pin": "Pin to the bar: {name}",
+  "nav.unpin": "Unpin from the bar: {name}",
   "nav.searchShort": "Search",
   "nav.search": "Search projects, sessions, files and actions",
   "nav.start": "Home",
