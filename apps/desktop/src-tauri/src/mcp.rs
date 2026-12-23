@@ -510,7 +510,7 @@ pub trait McpHost: Send + Sync + 'static {
     /// The account of a session that gets a task and for which none was named: the lead's, else the project's.
     fn account_for_task(&self, _lead: Option<&str>, _project_path: &str, _agent: &str) -> Option<String> { None }
     /// Agent, account, model and effort for a task without a model. What was named stays as it is.
-    fn suggest(&self, _lead: Option<&str>, _project_path: &str, _agent: Option<&str>, _account: Option<&str>, _task: &str) -> Result<Option<Suggestion>, String> { Ok(None) }
+    fn suggest(&self, _lead: Option<&str>, _project_path: &str, _agent: Option<&str>, _account: Option<&str>, _effort: Option<&str>, _task: &str) -> Result<Option<Suggestion>, String> { Ok(None) }
     /// Whether an open session still suits a further task.
     fn fit_child_task(&self, _slug: &str, _task: &str) -> Fit { Fit::fits("") }
     /// Whether `slug` is an open session that the tile `parent` gave work to.
@@ -3116,9 +3116,18 @@ impl McpEngine {
                 let account = optional_str(obj, "account", 80)?;
                 let named_agent = optional_str(obj, "agent", 40)?;
                 let parent = task.as_ref().and_then(|_| tile_of(session));
+                let effort = optional_str(obj, "effort", 20)?;
+                if let Some(effort) = &effort {
+                    if task.is_none() {
+                        return Err("effort goes with a task; without one the person picks it in the session".into());
+                    }
+                    if !EFFORTS.contains(&effort.as_str()) {
+                        return Err(format!("effort must be one of: {}", EFFORTS.join(", ")));
+                    }
+                }
                 // Settled before the person is asked, so that they see where the work will really go.
                 let suggestion = match &task {
-                    Some(task) if model.is_none() => self.host.suggest(parent.as_deref(), &project_path, named_agent.as_deref(), account.as_deref(), task)?,
+                    Some(task) if model.is_none() => self.host.suggest(parent.as_deref(), &project_path, named_agent.as_deref(), account.as_deref(), effort.as_deref(), task)?,
                     _ => None,
                 };
                 let requested_agent = named_agent.or_else(|| suggestion.as_ref().map(|s| s.agent.clone())).unwrap_or_else(|| {
@@ -3164,15 +3173,6 @@ impl McpEngine {
                 }
                 if let Some(task) = &task {
                     crate::agents::task_args(&agent, task)?;
-                }
-                let effort = optional_str(obj, "effort", 20)?;
-                if let Some(effort) = &effort {
-                    if task.is_none() {
-                        return Err("effort goes with a task; without one the person picks it in the session".into());
-                    }
-                    if !EFFORTS.contains(&effort.as_str()) {
-                        return Err(format!("effort must be one of: {}", EFFORTS.join(", ")));
-                    }
                 }
                 let account = match (&task, &suggestion) {
                     (Some(_), Some(s)) => account.or_else(|| s.account.clone()),
@@ -4459,10 +4459,11 @@ mod tests {
         fn account_for_task(&self, lead: Option<&str>, _project_path: &str, agent: &str) -> Option<String> {
             Some(format!("{agent}-of-{}", lead.unwrap_or("project")))
         }
-        fn suggest(&self, _lead: Option<&str>, _project_path: &str, agent: Option<&str>, account: Option<&str>, task: &str) -> Result<Option<Suggestion>, String> {
+        fn suggest(&self, _lead: Option<&str>, _project_path: &str, agent: Option<&str>, account: Option<&str>, effort: Option<&str>, task: &str) -> Result<Option<Suggestion>, String> {
             if task.contains("bez miejsca") { return Err("Brak dostępnego agenta: claude: wykorzystany limit (7d)".into()); }
             Ok(task.contains("dobierz").then(|| Suggestion {
-                agent: agent.unwrap_or("codex").into(), account: Some(account.unwrap_or("of-lead").into()), model: Some("gpt-x".into()), effort: Some("high".into()), reason: "duże zadanie".into(),
+                agent: agent.unwrap_or("codex").into(), account: Some(account.unwrap_or("of-lead").into()), model: Some("gpt-x".into()), effort: Some(effort.unwrap_or("high").into()),
+                reason: effort.map_or("duże zadanie".into(), |e| format!("duże zadanie, wysiłek {e}")),
             }))
         }
         fn fit_child_task(&self, _slug: &str, task: &str) -> Fit {
@@ -6055,7 +6056,7 @@ mod tests {
         assert!(details.contains("model: gpt-x\neffort: high\nwhy: duże zadanie"), "{details}");
         let (what, effort, _, details) = open(json!({"agent": "claude", "account": "mine", "effort": "low"})).unwrap();
         assert_eq!((&*what, effort.as_deref()), ("claude mine gpt-x", Some("low")));
-        assert!(details.contains("effort: low"), "{details}");
+        assert!(details.contains("effort: low\nwhy: duże zadanie, wysiłek low"), "the reason speaks of the effort that was named: {details}");
         let (what, _, suggestion, _) = open(json!({"agent": "claude", "model": "opus"})).unwrap();
         assert_eq!((&*what, suggestion), ("claude claude-of-root opus", None), "a named model is not questioned");
         assert!(open(json!({"task": "bez miejsca"})).unwrap_err().contains("limit"));

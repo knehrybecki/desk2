@@ -2852,9 +2852,9 @@ impl mcp::McpHost for DesktopMcpHost {
         accounts_for_task(&self.app, lead, project_path)(agent)
     }
 
-    fn suggest(&self, lead: Option<&str>, project_path: &str, agent: Option<&str>, account: Option<&str>, task: &str) -> Result<Option<delegation::Suggestion>, String> {
+    fn suggest(&self, lead: Option<&str>, project_path: &str, agent: Option<&str>, account: Option<&str>, effort: Option<&str>, task: &str) -> Result<Option<delegation::Suggestion>, String> {
         let layout = layout::load(&self.app.state::<App>().layout_path);
-        delegation::suggest(&self.app, &layout, agent, account, &accounts_for_task(&self.app, lead, project_path), task)
+        delegation::suggest(&self.app, &layout, agent, account, effort, &accounts_for_task(&self.app, lead, project_path), task)
     }
 
     fn fit_child_task(&self, slug: &str, task: &str) -> delegation::Fit {

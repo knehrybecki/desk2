@@ -129,9 +129,17 @@ fn limits(windows: Option<&[Window]>) -> String {
     }
 }
 
+/// What the lead chose by itself: it is called so, and an effort is said as it is, not as the nearest that the model has.
+#[derive(Clone, Copy, Default)]
+struct Named {
+    agent: bool,
+    effort: bool,
+}
+
 /// Why this agent, model and effort, with what they cost. What is not known is called so.
-fn explain(d: &Decision, picked: bool, effort: &str, rate: Option<&Rate>, api: bool, windows: Option<&[Window]>) -> String {
+fn explain(d: &Decision, picked: bool, effort: &str, named: Named, rate: Option<&Rate>, api: bool, windows: Option<&[Window]>) -> String {
     let mut parts = vec![d.reason.clone()];
+    if named.agent { parts.push(format!("agent {} (wskazany)", d.agent)); }
     let source = |r: &Rate| {
         let day = r.at.and_then(chrono::DateTime::from_timestamp_millis).map_or("dane wbudowane w Deska".into(), |t| t.format("%Y-%m-%d").to_string());
         format!("{}, {day}", r.source)
@@ -142,7 +150,7 @@ fn explain(d: &Decision, picked: bool, effort: &str, rate: Option<&Rate>, api: b
         _ => {}
     }
     let level = rate.map_or(Some(effort), |r| r.effort.as_deref()).filter(|e| !e.is_empty());
-    parts.push(level.map_or("wysiłek: bez wyboru".into(), |e| format!("wysiłek {e}")));
+    parts.push(if named.effort { format!("wysiłek {effort} (wskazany)") } else { level.map_or("wysiłek: bez wyboru".into(), |e| format!("wysiłek {e}")) });
     parts.push(if !api { format!("koszt: abonament, {}", limits(windows)) } else {
         match rate.and_then(|r| Some((r, r.price_in?, r.price_out?))) {
             Some((r, input, output)) => format!("koszt: ${input} / ${output} za 1 mln tokenów wejścia / wyjścia ({})", source(r)),
@@ -193,9 +201,10 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
     accounts::list(support, &crate::env::home()).iter().any(|a| Some(a.id.as_str()) == account && a.api_provider.is_some())
 }
 
-/// Agent, account, model and effort for a task without a model. `Ok(None)`: the rules say nothing about this agent.
+/// Agent, account, model and effort for a task without a model; an effort that was named stays. `Ok(None)`: the rules say
+/// nothing about this agent.
 pub(crate) fn suggest(
-    app: &AppHandle, layout: &Layout, agent: Option<&str>, account: Option<&str>, own: &dyn Fn(&str) -> Option<String>, task: &str,
+    app: &AppHandle, layout: &Layout, agent: Option<&str>, account: Option<&str>, named_effort: Option<&str>, own: &dyn Fn(&str) -> Option<String>, task: &str,
 ) -> Result<Option<Suggestion>, String> {
     let support = crate::env::support_dir();
     // Without the older command "gemini" is Antigravity.
@@ -216,7 +225,7 @@ pub(crate) fn suggest(
     let d = router::route(&p, &rules, &av, &[])?;
     let account = Some(d.account_id.clone()).filter(|id| !id.is_empty());
     let api = is_api(&support, account.as_deref());
-    let effort = effort_for(&layout.delegated_effort, p.size, &d.effort);
+    let effort = named_effort.map_or_else(|| effort_for(&layout.delegated_effort, p.size, &d.effort), String::from);
     // An API account has its own model, which the rules for subscriptions do not know.
     let rate = if api { None } else { phone_host::rate(app, &d.agent, &d.model, &effort, p.size) };
     let picked = d.model.is_empty();
@@ -228,7 +237,7 @@ pub(crate) fn suggest(
     let windows = windows_of(&support, &d.agent, account.as_deref());
     Ok(Some(Suggestion {
         agent: agent.map(String::from).unwrap_or_else(|| if d.agent == "agy" { "antigravity".into() } else { d.agent.clone() }),
-        reason: explain(&d, picked && !api, &effort, rate.as_ref(), api, windows.as_deref()),
+        reason: explain(&d, picked && !api, &effort, Named { agent: agent.is_some(), effort: named_effort.is_some() }, rate.as_ref(), api, windows.as_deref()),
         // Antigravity signs in by itself and takes no account.
         account: account.filter(|_| d.agent != "agy"),
         model,
@@ -322,13 +331,17 @@ mod tests {
         let d = choose(SMALL, None, "claude-default", false, &[]).unwrap();
         let rate = Rate { model: "sonnet".into(), name: "Sonnet 5.6".into(), effort: Some("low".into()), window: Some(1_000_000), price_in: Some(3.0), price_out: Some(15.0), source: "Artificial Analysis".into(), at: Some(1_797_979_741_274) };
         let week = [Window { label: "7d".into(), used_percent: 61.4, resets_at: 0 }];
-        let text = explain(&d, false, "low", Some(&rate), false, Some(&week));
+        let text = explain(&d, false, "low", Named::default(), Some(&rate), false, Some(&week));
         assert!(text.contains("kod, małe zadanie") && text.contains("wysiłek low") && text.contains("7d 61%") && text.contains("okno 1000 tys. tokenów") && !text.contains('$'), "{text}");
-        let text = explain(&d, false, "low", Some(&rate), true, None);
+        let text = explain(&d, false, "low", Named::default(), Some(&rate), true, None);
         assert!(text.contains("$3 / $15 za 1 mln") && text.contains("Artificial Analysis, 2026-12-22"), "{text}");
-        let text = explain(&d, false, "low", None, false, None);
+        let text = explain(&d, false, "low", Named::default(), None, false, None);
         assert!(text.contains("limitu konta nieznane") && text.contains("okno modelu nieznane"), "{text}");
-        assert!(explain(&d, false, "low", None, true, None).contains("cena nieznana"));
+        assert!(explain(&d, false, "low", Named::default(), None, true, None).contains("cena nieznana"));
+        // The lead named another effort than the one a model was looked for with.
+        assert!(!text.contains("wskazany"), "{text}");
+        let text = explain(&d, false, "high", Named { agent: true, effort: true }, Some(&rate), false, None);
+        assert!(text.contains("agent claude (wskazany)") && text.contains("wysiłek high (wskazany)") && !text.contains("wysiłek low"), "{text}");
     }
 
     #[test]
