@@ -262,6 +262,7 @@ describe('what waits for the user', () => {
     const mockup = entry({ kind: 'mockup', chat: 'mockup:m1', request: null });
     const { get, world, pass } = await shell({ on: listed({ rows: [mockup, entry({ id: 'd', kind: 'finished', part: 'finished' })] }) });
     expect(get('HomeScreen')).toMatchObject({ waits: [], listed: 1 });
+    expect(get('HomeScreen').note).not.toContain('nothing waits');
     get('HomeScreen').onList();
     await pass(0);
     expect(get('InboxScreen').inbox.rows).toHaveLength(2);

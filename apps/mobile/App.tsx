@@ -734,7 +734,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     ...approvals.replies.map((r) => ({ id: r.id, title: r.name, text: r.summary || (r.failed ? t.botRunFailed : t.botRunDone), ts: r.ts, failed: r.failed })),
   ].sort((a, b) => b.ts - a.ts).map(({ ts, ...n }) => ({ ...n, when: when(ts * 1000), read: readIds.has(n.id) }));
   const unread = noInbox ? notices.filter((n) => !n.read).length : inbox ? bellOf(inbox).all : 0;
-  const marks = useMemo(() => (inbox ? newsIn(inbox, i) : undefined), [i, inbox]);
+  /** Everything that waits for the owner: the list also has what no conversation here asks for, such as a mockup. */
+  const asking = Math.max(waiting.length, inbox ? partsOf(inbox).waiting.length : 0);
+  const marks = useMemo(() => (inbox ?newsIn(inbox, i) : undefined), [i, inbox]);
   const openNotice = (n: InboxNotice) => {
     const r = n.request ? approvals.requests.find((x) => x.id === n.request) : undefined;
     if (n.chat.startsWith('mockup:')) open({ k: 'mockup', id: n.chat.slice('mockup:'.length) });
@@ -973,9 +975,9 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       default: return (
         <HomeScreen
           bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
-          listed={on && inbox && !waiting.length ? partsOf(inbox).waiting.length : 0} onList={() => go('notifications')}
+          listed={on && !waiting.length ? asking : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
-          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length) : ''}
+          note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, asking) : ''}
           waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
         />
