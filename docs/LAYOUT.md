@@ -69,9 +69,9 @@ Najmniej 20 × 20 px, zwykły przycisk 28. Gdy rysunek ma być mniejszy (przeł�
 
 ## Wyjątki
 
-Tylko rysunki, w których liczba jest częścią obrazka: miniatury okien i czatu w Opcjach, słupki fali głosu, wcięcie pominiętych wierszy za numerami w podglądzie zmian. Nowy wyjątek dopisz w teście razem z powodem.
+Tylko rysunki, w których liczba jest częścią obrazka: miniatury okien, czatu i telefonu, słupki fali głosu, wskaźnik agenta rysowany na ekranie, wcięcie pominiętych wierszy za numerami w podglądzie zmian. Nowy wyjątek dopisz w teście razem z powodem.
 
-Style Plików, Dockera, Zdalnie, Głosu, Makiet i Przeglądu zmian są już na skali, ale test ich jeszcze nie pilnuje. Serwery, Workflow, Automatyzacje, Skille, Konta, Przeglądarka, Start, okna dialogowe i część znaczników mają stare wartości.
+Test `layoutSpacing.test.ts` sprawdza wszystkie style i znaczniki aplikacji, więc nowy ekran jest nim objęty od razu. Poza nim jest tylko pasek nad systemem (`bar.css`, `routes/bar.tsx`), który ma własną makietę.
 
 ## Co przeczytano
 

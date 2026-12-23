@@ -3,7 +3,7 @@
 <div class="page">
 
 <header class="page-head">
-  <div class="row wrap" style="gap: 14px">
+  <div class="row wrap" style="gap: 12px">
     <h1 class="hero-title">Serwery i połączenia</h1>
     <span class="row muted dn-small"><i class="{{headDotCls}}"></i>{{headStatus}}</span>
   </div>
@@ -214,7 +214,7 @@
                 <sc-for list="{{feedItems}}" as="ev" hint-placeholder-count="5">
                   <div class="{{ev.rowCls}}" data-active="{{ev.active}}" data-pending="{{ev.pending}}">
                     <div class="between wrap" style="gap: 8px">
-                      <div class="row wrap" style="gap: 7px">
+                      <div class="row wrap" style="gap: 6px">
                         <desk-avatar id="{{ev.agent}}" size="xs" waiting="{{ev.pending}}"></desk-avatar>
                         <b class="dn-small">{{ev.agentName}}</b>
                         <span class="muted">·</span>
@@ -299,7 +299,7 @@
 
     <aside class="surface stack dn-details" aria-label="Szczegóły serwera">
       <div class="stack dn-det-top">
-        <div class="row" style="align-items: flex-start; gap: 11px">
+        <div class="row" style="align-items: flex-start; gap: 10px">
           <span class="dn-kind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{det.icon}}"/></svg></span>
           <div class="grow stack" style="gap: 4px; min-width: 0">
             <div class="between" style="gap: 8px; flex-wrap: wrap">

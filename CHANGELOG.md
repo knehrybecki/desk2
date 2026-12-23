@@ -3,6 +3,11 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.
+
 ## [2.0.8] - 2026-12-23
 
 ### Added

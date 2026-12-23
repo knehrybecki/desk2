@@ -22,7 +22,7 @@
     </sc-for>
     <div class="sk-metric">
       <div class="sk-icon" style="color:var(--emerald);background:var(--diff-add-bg)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg></div>
-      <div><b class="sk-lock">Bez wartości sekretów</b><span class="row" style="gap:5px"><i class="dot dot--emerald"></i>Konfiguracja na tym urządzeniu</span></div>
+      <div><b class="sk-lock">Bez wartości sekretów</b><span class="row" style="gap:4px"><i class="dot dot--emerald"></i>Konfiguracja na tym urządzeniu</span></div>
     </div>
   </div>
   <div class="between wrap sk-bar">
@@ -70,7 +70,7 @@
           </sc-for>
         </tbody>
       </table>
-      <sc-if value="{{none}}" hint-placeholder-val="{{false}}"><div class="stack" style="align-items:center;padding:46px"><div class="section">Brak pasujących skilli</div><button class="btn-ghost btn-sm" onClick="{{clear}}">Wyczyść wyszukiwanie</button></div></sc-if>
+      <sc-if value="{{none}}" hint-placeholder-val="{{false}}"><div class="stack" style="align-items:center;padding:48px"><div class="section">Brak pasujących skilli</div><button class="btn-ghost btn-sm" onClick="{{clear}}">Wyczyść wyszukiwanie</button></div></sc-if>
     </div>
   </sc-if>
 
@@ -79,9 +79,9 @@
       <sc-for list="{{servers}}" as="server" hint-placeholder-count="6">
         <article class="surface card stack sk-box {{server.effect}}">
           <div class="between" style="gap:8px">
-            <div class="row grow" style="gap:11px">
+            <div class="row grow" style="gap:10px">
               <div class="sk-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{server.icon}}"/></svg></div>
-              <div class="grow"><div class="section">{{server.name}}</div><div class="caption muted" style="margin-top:3px;overflow-wrap:anywhere">{{server.detail}}</div></div>
+              <div class="grow"><div class="section">{{server.name}}</div><div class="caption muted" style="margin-top:4px;overflow-wrap:anywhere">{{server.detail}}</div></div>
             </div>
             <span class="badge {{server.badge}}"><span class="dot {{server.dot}}"></span>{{server.status}}</span>
           </div>
@@ -113,7 +113,7 @@
     <div class="sk-grid stagger">
       <sc-for list="{{plugins}}" as="p" hint-placeholder-count="5">
         <article class="surface card stack sk-plugin">
-          <div class="row" style="gap:13px">
+          <div class="row" style="gap:12px">
             <div class="sk-icon" style="width:42px;height:42px;color:{{p.color}}"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{p.icon}}"/></svg></div>
             <div><div class="section">{{p.name}}</div><span class="caption muted">{{p.kind}}</span></div>
           </div>
@@ -136,7 +136,7 @@
       </header>
       <div class="grow" style="min-height:0;overflow:auto">
         <article class="doc">
-          <div class="mono caption muted" style="overflow-wrap:anywhere;margin-bottom:18px">{{active.path}}</div>
+          <div class="mono caption muted" style="overflow-wrap:anywhere;margin-bottom:16px">{{active.path}}</div>
           <h1>{{active.name}}</h1>
           <p>{{active.summary}}</p>
           <h2>Jak pracować</h2>

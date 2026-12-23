@@ -144,7 +144,7 @@ function HistoryWindow({ path, search }: HistoryRequest) {
   };
 
   return (
-    <div className="scrim" style={{ paddingTop: 72 }} onClick={closeHistory}>
+    <div className="scrim" style={{ paddingTop: 64 }} onClick={closeHistory}>
       <div className="sh" role="dialog" aria-modal="true" aria-label={t("hist.title")} tabIndex={-1} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
         <header className="sh-head">
           <h2>{t("hist.title")}</h2>

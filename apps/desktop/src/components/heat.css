@@ -1,14 +1,14 @@
 .heat p{margin:0}
-.heat .card{gap:14px}
+.heat .card{gap:12px}
 .heat .heat-line{gap:12px}
 .heat .heat-now{display:flex;align-items:center;gap:20px;font-size:12px;line-height:19px;color:var(--fg-muted)}
 .heat .heat-now[data-halted]{border-color:var(--rose)}
 .heat .heat-now>div{flex:1;min-width:0}
-.heat .heat-big{flex:none;font-size:26px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;color:var(--fg)}
+.heat .heat-big{flex:none;font-size:24px;line-height:1.2;font-weight:600;font-variant-numeric:tabular-nums;color:var(--fg)}
 .heat .heat-modes{flex-wrap:wrap;align-self:flex-start}
-.heat .heat-modes button{padding:7px 13px}
+.heat .heat-modes button{padding:6px 12px}
 .heat .heat-modes button:disabled{opacity:.45;cursor:not-allowed}
-.heat-degrees{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.heat-degrees{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .heat .input{padding:4px 8px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--elevated-2);color:var(--fg)}
 .heat .input:disabled{opacity:.45}
 .heat-degrees input{width:66px;text-align:right;font-variant-numeric:tabular-nums}
@@ -23,7 +23,7 @@
 .heat-fans li .icon-btn{margin-left:auto}
 .heat-fans .opt-hint{margin:0}
 
-.heat-resume{flex:none;padding:2px 9px;border:1px solid var(--rose);border-radius:var(--radius-md);color:var(--rose);font-weight:600;white-space:nowrap}
+.heat-resume{flex:none;padding:2px 8px;border:1px solid var(--rose);border-radius:var(--radius-md);color:var(--rose);font-weight:600;white-space:nowrap}
 .heat-resume:hover:not(:disabled){background:color-mix(in oklab,var(--rose) 16%,transparent)}
 .heat-resume:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
 
