@@ -481,12 +481,17 @@ Schemat odpowiada tylko oknom `main` i `session-*` i tylko odblokowanemu Deskowi
 Sprawdzenie izolacji w prawdziwym oknie, po każdej zmianie `page.rs`, `hints.rs`, CSP albo wersji `tauri`/`wry`:
 
 1. Uruchom `nc -lk 127.0.0.1 47999`.
-2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku.
+2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku, w panelu i w dużym oknie.
+   Próbny Desk ma mieć wbudowany interfejs: z serwera Vite okno nie dostaje CSP z `tauri.conf.json`, a to jego `frame-src` nie pozwala stronie przejść pod inny adres.
 3. Każda linia listy ma zaczynać się od `closed`, nikt nie może połączyć się z portem, a makieta, która próbuje sama się zaakceptować, ma dalej czekać na ocenę.
 
 **`host.rs`** — Łączy to z aplikacją: komendy `artifact_list`, `artifact_decide`, `artifact_restore` i zdarzenie `artifact://changed`.
 
-Interfejs jest w `src/routes/artifacts/`: `found.ts` znajduje zapisy w turach rozmowy, `ArtifactCard` to karta, a `ArtifactViewer` okno z wersjami i oceną.
+Interfejs jest w `src/routes/artifacts/`: `found.ts` znajduje zapisy w turach rozmowy, `ArtifactCard` to karta, a `ArtifactViewer` widok z wersjami i oceną, wspólny dla panelu obok rozmowy (`ArtifactPanel` w `FilePanelLayout`) i dużego okna.
+Otwarty jest zawsze jeden artefakt w jednym miejscu (`artifactData.ts`); ostatni wybór miejsca pamięta `desk2.artifact.place`, a ekran bez panelu otwiera okno.
+Panel stoi w miejscu przeglądarki obok sesji: strona otwarta obok zamyka artefakt, a po jego zamknięciu przeglądarka wraca.
+Makieta HTML dostaje ramkę wielkości okna komputera (1600×1000) i jest skalowana, więc nie wie, jak wąski jest panel (`pageSize.ts`).
+Po wczytaniu strona podaje swój rozmiar wiadomością `deskArtifact` (skrypt Deska w `page.rs`); okno bierze z niej tylko dwie liczby, raz i tylko od tej ramki.
 Decyzja dotyczy wersji, którą właściciel ma przed oczami; nowsza nie podmienia jej sama.
 Strona działa w tym samym procesie co okno, więc nieskończona pętla w jej skrypcie zatrzyma Deska.
 Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`).

@@ -1,8 +1,8 @@
-import { FileText, Image, LayoutTemplate } from "lucide-react";
+import { AppWindow, FileText, Image, LayoutTemplate, PanelRight } from "lucide-react";
 import type { ArtifactKind, ArtifactState } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
-import { KIND_NAME, STATE_LOOK, openArtifact, useArtifacts } from "./artifactData";
+import { KIND_NAME, PLACE_NAME, STATE_LOOK, openArtifact, otherPlace, useArtifacts, useShowing } from "./artifactData";
 import { ArtifactThumb } from "./ArtifactFrame";
 
 export function KindIcon({ kind }: { kind: ArtifactKind }) {
@@ -25,6 +25,8 @@ export function StateBadge({ state }: { state: ArtifactState }) {
 export function ArtifactCard({ id }: { id: string }) {
   const tr = useTr();
   const { artifacts, ready, error } = useArtifacts();
+  const showing = useShowing();
+  const place = otherPlace(showing);
   const artifact = artifacts.find((a) => a.id === id);
   if (!artifact) {
     return (
@@ -37,22 +39,31 @@ export function ArtifactCard({ id }: { id: string }) {
   const { decision, state } = artifact;
   const latest = artifact.versions[artifact.versions.length - 1];
   return (
-    <button type="button" className="art-card surface" data-artifact={id} onClick={() => openArtifact(id)}>
-      <ArtifactThumb id={id} version={artifact.version} />
-      <span className="art-card-text">
-        <span className="row art-card-name">
-          <KindIcon kind={artifact.kind} />
-          <span className="section">{artifact.name}</span>
-        </span>
-        <span className="row wrap caption muted">
-          {state && <StateBadge state={state} />}
-          <span>
-            {tr(KIND_NAME[artifact.kind])}, {fill(tr("wersja {n}"), artifact.version)}
+    <section className="art-card surface" data-artifact={id} aria-label={artifact.name}>
+      <button type="button" className="art-card-main" onClick={() => openArtifact(id)}>
+        <ArtifactThumb id={id} version={artifact.version} />
+        <span className="art-card-text">
+          <span className="row art-card-name">
+            <KindIcon kind={artifact.kind} />
+            <span className="section">{artifact.name}</span>
           </span>
+          <span className="row wrap caption muted">
+            {state && <StateBadge state={state} />}
+            <span>
+              {tr(KIND_NAME[artifact.kind])}, {fill(tr("wersja {n}"), artifact.version)}
+            </span>
+          </span>
+          {(decision?.note || latest.note) && <span className="caption muted art-card-more">{decision?.note || latest.note}</span>}
+          <span className="art-card-open">{state === "review" ? tr("Obejrzyj i oceń") : tr("Otwórz")}</span>
         </span>
-        {(decision?.note || latest.note) && <span className="caption muted art-card-more">{decision?.note || latest.note}</span>}
-        <span className="art-card-open">{state === "review" ? tr("Obejrzyj i oceń") : tr("Otwórz")}</span>
-      </span>
-    </button>
+      </button>
+      {/* A plain click opens it where the owner opened one last; this is the other place. */}
+      {showing.beside && (
+        <button type="button" className="btn-ghost btn-sm art-card-other" onClick={() => openArtifact(id, place)}>
+          {place === "panel" ? <PanelRight size={13} aria-hidden="true" /> : <AppWindow size={13} aria-hidden="true" />}
+          {tr(PLACE_NAME[place])}
+        </button>
+      )}
+    </section>
   );
 }

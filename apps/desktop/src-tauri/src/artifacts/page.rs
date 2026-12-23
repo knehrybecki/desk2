@@ -38,8 +38,20 @@ macro_rules! take_away {
     };
 }
 
-/// Before the page's first script.
-const GUARD: &str = concat!("<!doctype html><script>(() => {\n  ", take_away!(), "\n  document.currentScript.remove();\n})();</script>");
+/// Before the page's first script. Once loaded, the page tells Desk its size, so that a mockup of
+/// a whole window is shown on a screen of that size and not squeezed into the panel. The window
+/// takes two numbers from it and nothing else (pageSize.ts); a page could always send messages there.
+const GUARD: &str = concat!(
+    "<!doctype html><script>(() => {\n  ",
+    take_away!(),
+    r#"
+  addEventListener("load", () => {
+    const page = document.documentElement;
+    parent.postMessage({ deskArtifact: [page.scrollWidth, page.scrollHeight] }, "*");
+  }, { once: true });
+  document.currentScript.remove();
+})();</script>"#
+);
 
 /// A page can make frames of its own, with new objects in them. The webview runs this in every
 /// frame before anything else. It lets go only the frames of a site in the browser; a frame can
@@ -186,6 +198,8 @@ mod tests {
         }
         // The guard comes before anything of the page.
         assert!(live.body.starts_with(GUARD) && live.body.ends_with(hostile));
+        // The size of the page is all that Desk's own script tells the window.
+        assert_eq!((GUARD.matches("postMessage(").count(), GUARD.contains("deskArtifact: [page.scrollWidth, page.scrollHeight]")), (1, true));
         for guard in [GUARD, FRAME_GUARD] {
             assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("messageHandlers.ipc"));
         }

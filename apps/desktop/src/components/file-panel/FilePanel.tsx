@@ -27,6 +27,8 @@ import { registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import { DESK_SESSION } from "@/lib/nativeBrowser";
 import type { Turn } from "@/lib/chatModel";
+import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
+import { closeArtifactPanel, registerArtifactPanel, useShownArtifact } from "@/routes/artifacts/artifactData";
 import {
   addProjectMemoryItem,
   clearProjectMemory,
@@ -92,8 +94,17 @@ export function FilePanelLayout({
   const [modalOpen, setModalOpen] = useState(false);
   const [openTabs, setOpenTabs] = useState<OpenFileTab[]>([]);
   const [activeFileTab, setActiveFileTab] = useState<string | null>(null);
-  const beside = useLinks().open.has(DESK_SESSION);
+  const { open, request } = useLinks();
+  const beside = open.has(DESK_SESSION);
+  const artifact = useShownArtifact("panel");
   useEffect(() => registerBesideHost(), []);
+  useEffect(() => registerArtifactPanel(), []);
+  // One pane at a time: a page asked for takes the place of the artifact, and comes back when the artifact is closed.
+  const asked = useRef(request);
+  useEffect(() => {
+    if (asked.current !== request) closeArtifactPanel();
+    asked.current = request;
+  }, [request]);
 
   useEffect(() => {
     // Reset open file tabs when switching project root
@@ -249,7 +260,7 @@ export function FilePanelLayout({
         )}
       </div>
 
-      {beside && <SessionBrowser blocked={blocked} />}
+      {artifact && !desk.locked ? <ArtifactPanel id={artifact.id} version={artifact.version} /> : beside && <SessionBrowser blocked={blocked} />}
 
       <FilePanel
         key={sessionKey + "\0" + root}

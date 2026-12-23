@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import type { Artifact, ArtifactEvent } from "@desk2/protocol";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, useEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,7 @@ import { renderTemplate } from "@/dc/render";
 import { ARTIFACT_NOW, artifactOf, artifactVersion } from "@/lib/artifactFixture";
 import { emptyChat, type Block, type Turn } from "@/lib/chatModel";
 
-const mocks = vi.hoisted(() => ({ all: [] as unknown[], changed: new Set<(e: unknown) => void>(), toast: vi.fn(), tauri: true }));
+const mocks = vi.hoisted(() => ({ all: [] as unknown[], changed: new Set<(e: unknown) => void>(), toast: vi.fn(), go: vi.fn(), tauri: true }));
 vi.mock("@/lib/api", () => ({
   isTauriRuntime: () => mocks.tauri,
   api: {
@@ -25,14 +25,14 @@ vi.mock("@/lib/api", () => ({
 vi.mock("@tauri-apps/api/core", () => ({ convertFileSrc: (path: string, scheme: string) => `${scheme}://localhost/${path}`, invoke: vi.fn() }));
 vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ hiddenSessions: [] }) }));
 vi.mock("@/state/prefs", () => ({ usePrefs: () => ({ lang: "pl" }) }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.go }));
 vi.mock("@/components/ui/toast", () => ({ useToast: () => mocks.toast }));
 vi.mock("@/dc/useTr", () => ({ useTr: () => (text: string) => text }));
 
 import { api } from "@/lib/api";
 import { ArtifactCard } from "./ArtifactCard";
-import { ArtifactViewer } from "./ArtifactViewer";
-import { closeArtifact, openArtifact, useArtifactNotice } from "./artifactData";
+import { ArtifactPanel, ArtifactViewer } from "./ArtifactViewer";
+import { closeArtifact, openArtifact, registerArtifactPanel, useArtifactNotice, useShownArtifact } from "./artifactData";
 import { artifactsIn, artifactsOf } from "./found";
 
 const ID = "koszyk-na-telefonie-1a2b3c";
@@ -194,6 +194,30 @@ describe("on the screen", () => {
     expect(host.querySelector(".art-said")).toBeNull();
   });
 
+  it("a saved note is put away also when the news comes before the answer, a refused one stays", async () => {
+    const saved = decided("changes", "Większy tekst");
+    vi.mocked(api.artifactDecide)
+      .mockRejectedValueOnce("Nie udało się zapisać.")
+      .mockImplementationOnce(async () => {
+        mocks.changed.forEach((fn) => fn({ ...saved, saved: false }));
+        await new Promise((r) => setTimeout(r, 5));
+        return saved;
+      });
+    await show(<ArtifactViewer locked={false} />);
+    await step(() => openArtifact(ID));
+    await click("Do poprawy");
+    await type("Większy tekst");
+    await click("Zapisz uwagę");
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    await step(() => closeArtifact());
+    await step(() => openArtifact(ID));
+    expect(host.querySelector("textarea")!.value).toBe("Większy tekst");
+    await click("Zapisz uwagę");
+    await step(() => {});
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(host.querySelector(".art-said")!.textContent).toBe("Większy tekst");
+  });
+
   it("goes back to an older version, which becomes the newest", async () => {
     vi.mocked(api.artifactRestore).mockResolvedValueOnce(artifactOf([...two.versions, artifactVersion(3, { restoredFrom: 1 })]));
     await show(<ArtifactViewer locked={false} />);
@@ -236,6 +260,135 @@ describe("on the screen", () => {
     expect(host.querySelector("iframe")).toBeNull();
   });
 
+  describe("beside the conversation", () => {
+    /** A screen with the panel, the way FilePanelLayout has it. */
+    const Screen = () => {
+      const shown = useShownArtifact("panel");
+      useEffect(() => registerArtifactPanel(), []);
+      return shown && <ArtifactPanel id={shown.id} version={shown.version} />;
+    };
+    const Desk = ({ screen = true }: { screen?: boolean }) => <><ArtifactCard id={ID} />{screen && <Screen />}<ArtifactViewer locked={false} /></>;
+    const panel = () => host.querySelector<HTMLElement>("aside.art-panel");
+    const dialog = () => host.querySelector('[role="dialog"]');
+    const named = (name: string) => step(() => host.querySelector<HTMLElement>(`[aria-label="${name}"]`)!.click());
+    const press = (key: string) => step(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+    it("opens in the panel, moves to the window and remembers the last choice", async () => {
+      await show(<Desk />);
+      await click("Obejrzyj i oceń");
+      expect([!!panel(), !!dialog()]).toEqual([true, false]);
+      await named("Otwórz w dużym oknie");
+      expect([!!panel(), !!dialog()]).toEqual([false, true]);
+      expect(localStorage.getItem("desk2.artifact.place")).toBe("window");
+      await named("Zamknij");
+      await click("Obejrzyj i oceń");
+      expect([!!panel(), !!dialog()]).toEqual([false, true]);
+      await named("Zamknij");
+      // The card has the other place next to the usual one.
+      await click("W panelu");
+      expect([!!panel(), !!dialog(), localStorage.getItem("desk2.artifact.place")]).toEqual([true, false, "panel"]);
+      expect(button("W dużym oknie")).toBeTruthy();
+    });
+
+    it("a screen without the panel opens the window, and that is no choice of the owner", async () => {
+      await show(<Desk screen={false} />);
+      expect(button("W dużym oknie")).toBeUndefined();
+      await click("Obejrzyj i oceń");
+      expect(dialog()).toBeTruthy();
+      expect(host.querySelector('[aria-label="Otwórz w panelu obok rozmowy"]')).toBeNull();
+      expect(localStorage.getItem("desk2.artifact.place")).toBeNull();
+    });
+
+    it("is as shut in as the window: the hostile page too", async () => {
+      await show(<Desk />);
+      await step(() => openArtifact(ID, "panel"));
+      const shut = () => [frame().getAttribute("src"), frame().getAttribute("sandbox"), frame().getAttributeNames().sort()];
+      const inPanel = shut();
+      expect(inPanel.slice(0, 2)).toEqual([`deskartifact://localhost/${ID}/2/live`, "allow-scripts"]);
+      await named("Otwórz w dużym oknie");
+      expect(shut()).toEqual(inPanel);
+    });
+
+    it("the version, the decision and the note work the same, and a note half written moves along", async () => {
+      vi.mocked(api.artifactDecide).mockResolvedValueOnce(decided("changes", "Większy tekst"));
+      vi.mocked(api.artifactRestore).mockResolvedValueOnce(artifactOf([...two.versions, artifactVersion(3, { restoredFrom: 1 })]));
+      await show(<Desk />);
+      await step(() => openArtifact(ID, "panel"));
+      await click("Do poprawy");
+      await type("Większy tekst");
+      await named("Otwórz w dużym oknie");
+      expect(host.querySelector("textarea")!.value).toBe("Większy tekst");
+      await named("Otwórz w panelu obok rozmowy");
+      await click("Zapisz uwagę");
+      expect(api.artifactDecide).toHaveBeenCalledWith(ID, 2, "changes", "Większy tekst");
+      expect(panel()!.querySelector(".art-said")!.textContent).toBe("Większy tekst");
+      await step(() => {
+        const select = host.querySelector("select")!;
+        select.value = "1";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      // The version on the screen stays the same in the other place.
+      await named("Otwórz w dużym oknie");
+      expect(frame().getAttribute("src")).toContain("/1/live");
+      await named("Otwórz w panelu obok rozmowy");
+      await click("Przywróć tę wersję");
+      expect(api.artifactRestore).toHaveBeenCalledWith(ID, 1);
+      expect(frame().getAttribute("src")).toContain("/3/live");
+    });
+
+    it("lists the artifacts of the project only, and goes to another one in the same place", async () => {
+      const plan = artifactOf([artifactVersion(1)], { id: "plan", name: "Plan wdrożenia", kind: "document", format: "markdown" });
+      const foreign = artifactOf([artifactVersion(1)], { id: "obcy", name: "Obcy", project: "/gdzie/indziej" });
+      mocks.all = [two, plan, foreign];
+      await show(<Desk />);
+      await step(() => openArtifact(ID, "panel"));
+      const open = () => step(() => panel()!.querySelector<HTMLElement>('[aria-haspopup="menu"]')!.click());
+      const items = () => [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+      await open();
+      expect(items().map((i) => i.querySelector(".art-name")!.textContent)).toEqual(["Koszyk na telefonie", "Plan wdrożenia"]);
+      await press("Escape");
+      expect(items()).toEqual([]);
+      await open();
+      await step(() => items()[1].click());
+      expect(frame().getAttribute("src")).toContain("/plan/1/live");
+      expect(panel()).toBeTruthy();
+      // Text takes the width there is.
+      expect([frame().style.width, host.querySelector(".seg")]).toEqual(["", null]);
+    });
+
+    it("a mockup keeps the layout of a computer: fitted, 1:1, on a phone only when asked", async () => {
+      await show(<Desk />);
+      await step(() => openArtifact(ID, "panel"));
+      const size = () => [frame().style.width, frame().style.height];
+      expect(size()).toEqual(["1600px", "1000px"]);
+      const zoom = () => host.querySelector<HTMLElement>(".art-scroll")!.dataset.zoom;
+      expect(zoom()).toBe("fit");
+      await click("1:1");
+      expect([zoom(), ...size()]).toEqual(["full", "1600px", "1000px"]);
+      await named("Pokaż jak na telefonie");
+      expect(size()).toEqual(["390px", "844px"]);
+      await named("Pokaż jak na telefonie");
+      // Its size counts only when it comes from the page itself.
+      const say = (source: Window | null) => step(() => window.dispatchEvent(new MessageEvent("message", { source, data: { deskArtifact: [2000, 1000] } })));
+      await say(window);
+      expect(size()[0]).toBe("1600px");
+    });
+
+    it("full screen does not start the page anew, and Escape leaves it before anything else", async () => {
+      await show(<Desk />);
+      await step(() => openArtifact(ID, "window"));
+      const before = frame();
+      await named("Pełny ekran");
+      expect(host.querySelector(".art-full")).toBeTruthy();
+      expect(frame()).toBe(before);
+      await press("Escape");
+      expect(host.querySelector(".art-full")).toBeNull();
+      expect(dialog()).toBeTruthy();
+      await press("Escape");
+      expect(dialog()).toBeNull();
+    });
+  });
+
   describe("the notice", () => {
     const Notice = ({ quiet = false }: { quiet?: boolean }) => (useArtifactNotice(quiet, 10), null);
     const later = () => act(async () => void (await new Promise((r) => setTimeout(r, 40))));
@@ -249,6 +402,26 @@ describe("on the screen", () => {
       await show(<ArtifactViewer locked={false} />);
       await step(() => mocks.toast.mock.calls[0][2]());
       expect(frame()).toBeTruthy();
+    });
+
+    it("has both places: the panel leads to the session that saved it", async () => {
+      await show(<Notice />);
+      await say(two);
+      await later();
+      const more = mocks.toast.mock.calls[0][3];
+      expect(more.label).toBe("W panelu");
+      await step(() => more.run());
+      expect(mocks.go).toHaveBeenCalledWith({ to: "/sessions" });
+      expect(sessionStorage.getItem("desk.focusSlug")).toBe("sklep-claude-1");
+      expect(localStorage.getItem("desk2.artifact.place")).toBe("panel");
+    });
+
+    it("comes when the panel holds the artifact on a screen that is not on", async () => {
+      await show(<Notice />);
+      await step(() => openArtifact(ID, "panel"));
+      await say(two);
+      await later();
+      expect(mocks.toast).toHaveBeenCalledTimes(1);
     });
 
     it("does not come for a decision, next to the card, or when Desk is locked", async () => {

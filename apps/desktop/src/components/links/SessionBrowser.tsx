@@ -9,23 +9,16 @@ import { useT } from "@/state/prefs";
 import { BrowserStart } from "./BrowserStart";
 import { LoginBar, LoginButton } from "./LoginBar";
 import { PageFailed } from "./PageFailed";
+import { PaneResizer, usePaneWidth } from "./PaneResizer";
 import "./links.css";
 
 const WIDTH_KEY = "desk.session-browser.width";
-const MIN = 320;
 const LAYERS = "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [role='menu'], .menu, .cx-cmds, .cmdk, .scrim, .lock, .lock-screen, .listen-pop";
 const NOTICES = "[data-top-right-stack] > *, .toast-stack > *";
 
 const boxes = (selector: string) =>
   [...document.querySelectorAll(selector)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
-const clampWidth = (w: number) => Math.round(Math.max(MIN, Math.min(w, window.innerWidth * 0.65)));
-const storedWidth = () => {
-  try {
-    return clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || 520);
-  } catch {
-    return 520;
-  }
-};
+const widest = () => window.innerWidth * 0.65;
 
 /**
  * The browser beside a session: the tabs and logins of the Przeglądarka screen. Beside a bot's chat it is that bot's
@@ -36,7 +29,6 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const t = useT();
   const navigate = useNavigate();
   const { request } = useLinks();
-  const paneRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
@@ -44,7 +36,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
   const [editing, setEditing] = useState(false);
-  const [width, setWidth] = useState(storedWidth);
+  const [width, resizeTo] = usePaneWidth(WIDTH_KEY, 520, widest);
   const native = isTauriRuntime();
 
   const own = isBotSession(session);
@@ -134,13 +126,6 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
     if (!editing && active) setAddress(active.url);
   }, [active?.url, active, editing]);
 
-  const resizeTo = (w: number) => {
-    const next = clampWidth(w);
-    setWidth(next);
-    try {
-      localStorage.setItem(WIDTH_KEY, String(next));
-    } catch { /* the width lasts until restart */ }
-  };
   const submit = (e: SyntheticEvent) => {
     e.preventDefault();
     const target = address.trim();
@@ -157,21 +142,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const act = (action: "back" | "forward" | "reload" | "stop") => active && void show(nativeBrowser.action(active.id, action));
 
   return (
-    <aside ref={paneRef} className="session-browser" aria-label={t(own ? "link.paneBot" : "link.pane")} style={{ width }}>
-      <div className="session-browser-resize" role="separator" tabIndex={0} aria-label={t("link.resize")} aria-orientation="vertical"
-        aria-valuenow={width} aria-valuemin={MIN} aria-valuemax={Math.round(window.innerWidth * 0.65)}
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={(e) => {
-          if (e.currentTarget.hasPointerCapture(e.pointerId) && paneRef.current) resizeTo(paneRef.current.getBoundingClientRect().right - e.clientX);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          resizeTo(width + (e.key === "ArrowLeft" ? 20 : -20));
-        }} />
+    <aside className="session-browser" aria-label={t(own ? "link.paneBot" : "link.pane")} style={{ width }}>
+      <PaneResizer label={t("link.resize")} width={width} max={widest()} onResize={resizeTo} />
       <header className="session-browser-bar">
         <button type="button" className="icon-btn" title={t("dkr.previewBack")} aria-label={t("dkr.previewBack")} disabled={!active} onClick={() => act("back")}><ArrowLeft size={15} /></button>
         <button type="button" className="icon-btn" title={t("dkr.previewForward")} aria-label={t("dkr.previewForward")} disabled={!active} onClick={() => act("forward")}><ArrowRight size={15} /></button>

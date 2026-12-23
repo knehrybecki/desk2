@@ -1,4 +1,4 @@
-/** Texts of the artifacts: the card in a conversation, the window that shows one, the notice. */
+/** Texts of the artifacts: the card in a conversation, the panel and the window that show one, the notice. */
 export const artifactsPl = {
   "art.mockup": "Makieta",
   "art.document": "Dokument",
@@ -32,6 +32,19 @@ export const artifactsPl = {
   "art.failed": "Nie udało się wczytać artefaktu:",
   "art.n.mockup": "Makieta „{n}” czeka na Twoją ocenę.",
   "art.n.other": "„{n}” jest gotowe do obejrzenia.",
+  "art.inPanel": "W panelu",
+  "art.inWindow": "W dużym oknie",
+  "art.toPanel": "Otwórz w panelu obok rozmowy",
+  "art.toWindow": "Otwórz w dużym oknie",
+  "art.full": "Pełny ekran",
+  "art.fullEnd": "Zakończ pełny ekran",
+  "art.list": "Artefakty projektu",
+  "art.resize": "Szerokość panelu artefaktu",
+  "art.size": "Rozmiar podglądu",
+  "art.fit": "Dopasuj",
+  "art.fitHint": "Dopasuj do szerokości",
+  "art.realHint": "Prawdziwy rozmiar, z przewijaniem",
+  "art.phone": "Pokaż jak na telefonie",
 };
 
 export const artifactsEn: Record<keyof typeof artifactsPl, string> = {
@@ -67,4 +80,17 @@ export const artifactsEn: Record<keyof typeof artifactsPl, string> = {
   "art.failed": "The artifact could not be loaded:",
   "art.n.mockup": "The mockup \"{n}\" is waiting for your review.",
   "art.n.other": "\"{n}\" is ready to look at.",
+  "art.inPanel": "In the panel",
+  "art.inWindow": "In a big window",
+  "art.toPanel": "Open in the panel beside the conversation",
+  "art.toWindow": "Open in a big window",
+  "art.full": "Full screen",
+  "art.fullEnd": "Leave full screen",
+  "art.list": "Artifacts of the project",
+  "art.resize": "Width of the artifact panel",
+  "art.size": "Size of the preview",
+  "art.fit": "Fit",
+  "art.fitHint": "Fit to the width",
+  "art.realHint": "Real size, with scrolling",
+  "art.phone": "Show as on a phone",
 };

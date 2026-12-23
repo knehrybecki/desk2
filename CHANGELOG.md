@@ -3,6 +3,13 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Artifacts open in a panel beside the conversation, on the screens Sessions and Conversations. The big window stays: the card and the notice offer both, and Desk remembers where you opened the last one. Versions, your review and going back to an older version work the same in both.
+- The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
+- A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
+
 ## [2.0.7] - 2026-12-23
 
 ### Added

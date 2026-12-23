@@ -1,10 +1,12 @@
 import type { Artifact, ArtifactEvent, ArtifactKind, ArtifactState } from "@desk2/protocol";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useDeskLocked } from "@/components/lockContext";
 import { useToast } from "@/components/ui/toast";
 import { useTr } from "@/dc/useTr";
 import { api } from "@/lib/api";
+import { SCREEN_ROUTE } from "@/lib/nav";
 import { useAppEvent } from "@/routes/flow/flowData";
 import { fill } from "@/routes/flow/flowModel";
 
@@ -32,34 +34,115 @@ export function useArtifacts(): { artifacts: Artifact[]; ready: boolean; error: 
   return { artifacts: data ?? NONE, ready: isSuccess, error: error ? String(error) : "", put };
 }
 
-// ── The window over any screen ──
+// ── Where an artifact is shown: in the panel beside the conversation, or in the window over any screen ──
 
-let shown: string | null = null;
+export type Place = "panel" | "window";
+interface Shown {
+  id: string;
+  place: Place;
+  /** The version to begin with; without it the newest. */
+  version?: number;
+}
+interface Showing {
+  shown: Shown | null;
+  /** A screen with the panel is on now. */
+  beside: boolean;
+  /** Where the owner opened one last. */
+  chosen: Place;
+}
+
+const PLACE = "desk2.artifact.place";
+const remembered = (): Place => {
+  try {
+    return localStorage.getItem(PLACE) === "window" ? "window" : "panel";
+  } catch {
+    return "panel";
+  }
+};
+
+let showing: Showing = { shown: null, beside: false, chosen: remembered() };
+let hosts = 0;
 const listeners = new Set<() => void>();
-const show = (id: string | null) => {
-  shown = id;
+const set = (patch: Partial<Showing>) => {
+  showing = { ...showing, ...patch };
   listeners.forEach((fn) => fn());
 };
-export const openArtifact = (id: string) => show(id);
-export const closeArtifact = () => show(null);
-export const useShownArtifact = () =>
+/** Where one opens without being told: a screen without the panel has only the window. */
+const usual = ({ beside, chosen }: Showing): Place => (beside ? chosen : "window");
+const other = (place: Place): Place => (place === "panel" ? "window" : "panel");
+
+/** With `place` the owner chose it, and Desk remembers that. */
+export function openArtifact(id: string, place?: Place, version?: number): void {
+  if (place) {
+    try {
+      localStorage.setItem(PLACE, place);
+    } catch {
+      /* The choice lasts until the restart. */
+    }
+  }
+  set({ shown: { id, place: place ?? usual(showing), version }, chosen: place ?? showing.chosen });
+}
+/** Another one in the same place. */
+export const switchArtifact = (id: string) => showing.shown && set({ shown: { id, place: showing.shown.place } });
+export const closeArtifact = () => showing.shown && set({ shown: null });
+/** The browser beside the conversation takes the place of the panel. */
+export const closeArtifactPanel = () => showing.shown?.place === "panel" && closeArtifact();
+
+/** Called by a screen that shows the panel. */
+export function registerArtifactPanel(): () => void {
+  hosts += 1;
+  set({ beside: true });
+  return () => {
+    hosts -= 1;
+    set({ beside: hosts > 0 });
+  };
+}
+
+export const useShowing = () =>
   useSyncExternalStore((fn) => {
     listeners.add(fn);
     return () => void listeners.delete(fn);
-  }, () => shown);
+  }, () => showing);
+export const useShownArtifact = (place: Place): Shown | null => {
+  const { shown } = useShowing();
+  return shown?.place === place ? shown : null;
+};
+/** The place that a plain click does not use, for the second button. */
+export const otherPlace = (state: Showing): Place => other(usual(state));
+
+export const PLACE_NAME: Record<Place, string> = { panel: "W panelu", window: "W dużym oknie" };
 
 const onScreen = (id: string) =>
-  shown === id || [...document.querySelectorAll<HTMLElement>("[data-artifact]")].some((el) => el.dataset.artifact === id && (el.checkVisibility?.() ?? true));
+  (showing.shown?.id === id && (showing.shown.place === "window" || showing.beside)) ||
+  [...document.querySelectorAll<HTMLElement>("[data-artifact]")].some((el) => el.dataset.artifact === id && (el.checkVisibility?.() ?? true));
 
 /** Tells the owner about a new version, unless it is on the screen already. `wait`: a conversation shows its card with a delay. */
 export function useArtifactNotice(quiet: boolean, wait = 4_000): void {
   const toast = useToast();
   const tr = useTr();
+  const navigate = useNavigate();
   const timers = useRef(new Map<string, number>());
   const say = useRef<(e: ArtifactEvent) => void>(() => {});
   say.current = (e) => {
     if (quiet || onScreen(e.id)) return;
-    toast(fill(tr(e.kind === "mockup" ? "Makieta „{n}” czeka na Twoją ocenę." : "„{n}” jest gotowe do obejrzenia."), e.name), tr("Zobacz"), () => openArtifact(e.id));
+    const place = otherPlace(showing);
+    toast(fill(tr(e.kind === "mockup" ? "Makieta „{n}” czeka na Twoją ocenę." : "„{n}” jest gotowe do obejrzenia."), e.name), tr("Zobacz"), () => openArtifact(e.id), {
+      label: tr(PLACE_NAME[place]),
+      run: () => {
+        openArtifact(e.id, place);
+        if (place === "panel" && !showing.beside) goBeside(e);
+      },
+    });
+  };
+  // The panel is only beside a conversation: go to the one that saved it, or to Rozmowy.
+  const goBeside = ({ versions }: ArtifactEvent) => {
+    const { tile } = versions[versions.length - 1].author;
+    try {
+      if (tile) sessionStorage.setItem("desk.focusSlug", tile);
+    } catch {
+      /* The screen opens on the session that was active. */
+    }
+    void navigate({ to: SCREEN_ROUTE[tile ? "sesje" : "rozmowa"] });
   };
   useAppEvent(api.onArtifact, (e: ArtifactEvent) => {
     // Corrections come one after another: one notice is enough. A decision made in the meantime needs none.

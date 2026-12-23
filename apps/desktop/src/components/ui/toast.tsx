@@ -5,9 +5,16 @@ interface ToastItem {
   text: string;
   actLabel?: string;
   run?: () => void;
+  more?: ToastAction;
 }
 
-type ToastFn = (text: string, actLabel?: string, run?: () => void) => void;
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
+/** `more`: a second thing to do, after the first one. */
+type ToastFn = (text: string, actLabel?: string, run?: () => void, more?: ToastAction) => void;
 
 const ToastContext = React.createContext<ToastFn>(() => {});
 
@@ -25,16 +32,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const dismiss = React.useCallback((id: number) => setItems((s) => s.filter((x) => x.id !== id)), []);
 
-  const toast = React.useCallback<ToastFn>((text, actLabel, run) => {
+  const toast = React.useCallback<ToastFn>((text, actLabel, run, more) => {
     const id = ++nextId.current;
-    setItems((s) => [...s, { id, text, actLabel, run }].slice(-3));
+    setItems((s) => [...s, { id, text, actLabel, run, more }].slice(-3));
     timers.current.push(window.setTimeout(() => dismiss(id), 5000));
   }, [dismiss]);
 
   return (
     <ToastContext.Provider value={toast}>
       {children}
-      <ToastStack items={items} onDismiss={dismiss} onAction={(n) => { dismiss(n.id); n.run?.(); }} />
+      <ToastStack items={items} onDismiss={dismiss} onAction={(id, run) => { dismiss(id); run?.(); }} />
     </ToastContext.Provider>
   );
 }
@@ -45,7 +52,7 @@ function ToastStack({
   onDismiss,
 }: {
   items: ToastItem[];
-  onAction: (n: ToastItem) => void;
+  onAction: (id: number, run?: () => void) => void;
   onDismiss: (id: number) => void;
 }) {
   return (
@@ -54,8 +61,13 @@ function ToastStack({
         <div key={n.id} className="toast surface" role="status">
           <span>{n.text}</span>
           {n.actLabel ? (
-            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n)}>
+            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.run)}>
               {n.actLabel}
+            </button>
+          ) : null}
+          {n.more ? (
+            <button type="button" className="btn-ghost btn-sm" onClick={() => onAction(n.id, n.more?.run)}>
+              {n.more.label}
             </button>
           ) : null}
           <button

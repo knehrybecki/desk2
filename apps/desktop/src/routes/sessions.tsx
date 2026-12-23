@@ -47,6 +47,7 @@ import { approvalLine } from "@/lib/chatModel";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
 import { tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
+import { useShownArtifact } from "./artifacts/artifactData";
 import { joinProjectPath } from "./filesModel";
 import { useFlowRuns } from "./flow/flowData";
 import { flowSessions } from "./flow/flowModel";
@@ -86,7 +87,9 @@ export function SessionsView() {
     sessionPreviewRequested, setSessionPreviewRequested,
   } = useDesk();
   const tauri = isTauriRuntime();
-  const browserOpen = useLinks().open.has(DESK_SESSION);
+  // An artifact in the panel covers the browser: ⌘W then shows the browser, not closes it.
+  const covered = !!useShownArtifact("panel");
+  const browserOpen = useLinks().open.has(DESK_SESSION) && !covered;
   const activeChat = tileChatId(activeSlug ?? "");
   const changesOpen = useChangesPane(activeChat).open;
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
