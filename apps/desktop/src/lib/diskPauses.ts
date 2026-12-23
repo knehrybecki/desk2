@@ -27,6 +27,9 @@ export class DiskPauses {
 
   constructor(private store: ChatStore, private queue: MessageQueue) {}
 
+  /** It worked when its disk went away, and goes on when the disk is back. */
+  worked = (id: string): boolean => !!this.stopped.get(id)?.busy;
+
   connect = () => this.store.subscribe(this.look);
 
   show(view: DiskView) {

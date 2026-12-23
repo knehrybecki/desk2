@@ -15,6 +15,7 @@ export const D = {
   browser: GLOBE,
   shell: "m4 5 7 7-7 7M12 19h8",
   task: "M12 5v14M5 12h14",
+  session: "M12 5v14M5 12h14",
   denied: "M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z",
   other: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6",
   plan: "M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01",

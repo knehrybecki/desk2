@@ -39,6 +39,15 @@ describe("native Options controls", () => {
     // Set by hand in the file: shown as it is, not as something else.
     expect(options({ delegatedEffort: "max" }).inst.renderVals().delegatedEfforts.map((e: any) => e.id)).toContain("max");
   });
+  it("lets a Manager with YOLO look after its sessions until the owner turns it off", async () => {
+    const { inst, patchLayout } = options();
+    expect(inst.renderVals().managerYolo).toBe(true);
+    await inst.renderVals().toggleManagerYolo();
+    expect(patchLayout).toHaveBeenCalledWith({ managerYolo: false });
+    expect(inst.renderVals().managerYolo).toBe(false);
+    await inst.renderVals().toggleManagerYolo();
+    expect(patchLayout).toHaveBeenLastCalledWith({ managerYolo: true });
+  });
   it("does not offer an agent a way to replace owner consent", async () => {
     const { inst, patchLayout, toast } = options({ coordApprove: true });
     expect(inst.renderVals().coordApproveDisabled).toBe(true);

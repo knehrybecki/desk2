@@ -6,7 +6,8 @@ import {agentLabel} from "./chatChoices";
 export type TileView = "chat" | "term";
 
 /** Chat of a Sesje tile. Not `tile:`: Rust `chat_start` takes that for the tile's terminal. */
-export const tileChatId = (slug: string) => `seschat:${slug}`;
+export const TILE_CHAT = "seschat:";
+export const tileChatId = (slug: string) => TILE_CHAT + slug;
 
 /** What the chat in a tile asks. The conversation in the tile's terminal is another one: its question has its own card. */
 export const tileQuestion = (threads: readonly Thread[], slug: string) => threads.find((t) => t.meta.id === tileChatId(slug))?.chat.pending ?? null;

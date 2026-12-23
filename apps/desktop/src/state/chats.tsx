@@ -1,14 +1,17 @@
 import {invoke} from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {chooseAuto} from "@/lib/chatChoices";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { DiskPauses } from "@/lib/diskPauses";
+import { planOf, UpdateResume } from "@/lib/updateResume";
 import { DISK_KEY, useWorktreeDisk, worktreeDisk } from "@/lib/worktreeDisk";
 import { KeptChats } from "@/lib/keptChats";
+import { watchManagers } from "@/lib/managerYolo";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
@@ -39,6 +42,7 @@ const agentChats: ChatBackend = {
   start: api.chatStart,
   resolveAuto: (prompt, options) => chooseAuto(invoke, prompt, options),
   send: api.chatSend,
+  known: api.chatKnownSession,
   interrupt: api.chatInterrupt,
   steer: api.chatSteer,
   unsteer: api.chatUnsteer,
@@ -80,7 +84,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
   const pauses = useMemo(() => new DiskPauses(store, queue), [store, queue]);
-  const { sessions, hiddenSessions, states } = useDesk();
+  const { sessions, hiddenSessions, states, locked } = useDesk();
   const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
     const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
     if (limit) return { limit };
@@ -94,7 +98,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect()];
+    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect(), watchManagers(store, api.managerChats)];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -103,6 +107,29 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       stop.forEach((fn) => fn());
     };
   }, [store, queue, kept, team, reports, pauses]);
+  // An update ends the agents of all chats: those that work now go on in the new version.
+  const desk = useRef({ locked, sessions: [...sessions, ...hiddenSessions] });
+  desk.current = { locked, sessions: [...sessions, ...hiddenSessions] };
+  useEffect(() => {
+    if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
+    let off: (() => void) | undefined;
+    let dead = false;
+    void api.onUpdateLeaving(() => void api.updateResumeSave(planOf({ store, queue, team, waitsForDisk: pauses.worked })).catch(() => {}))
+      .then((fn) => (dead ? fn() : (off = fn)));
+    return () => { dead = true; off?.(); };
+  }, [store, queue, team, pauses]);
+  const resume = useMemo(() => new UpdateResume({
+    store, queue, kept, team,
+    backend: {
+      plan: api.updateResumePlan, claim: api.updateResumeClaim, done: api.updateResumeDone, persist: api.persistentResume,
+      sessions: async () => (await api.listSessions()).map((s) => s.slug),
+    },
+    locked: () => desk.current.locked,
+    parent: (slug) => desk.current.sessions.find((s) => s.slug === slug)?.parent,
+  }), [store, queue, kept, team]);
+  useEffect(() => {
+    if (isTauriRuntime() && getCurrentWebview().label === "main") void resume.run().catch((e) => console.error("resume after update", e));
+  }, [resume]);
   const phone = usePhone({ store, queue, kept, team });
   const tileStates = useMemo(() => new Map<string, "open" | "orphan">(), []);
   useEffect(() => {

@@ -7,6 +7,7 @@ import { applyRoutineRequest, routineNote, routineRequest, type RoutineResult } 
 import type { Catalog } from "./chatChoices";
 import type { Turn } from "./chatModel";
 import type { ChatStore } from "./chatStore";
+import { keepRoom } from "./keepRoom";
 import { keptTurns, reopened } from "./keptChats";
 
 // The one conversation of each bot (`bot:<id>`), the same on the Boty screen and on the phone.
@@ -76,8 +77,8 @@ export function keepBotThreads(store: ChatStore): () => void {
       if (written.get(meta.id) === mark) continue;
       written.set(meta.id, mark);
       try {
-        localStorage.setItem(storageKey(meta.id.slice(4)), JSON.stringify({ sessionId: chat.sessionId, turns: keptTurns(chat.turns) }));
-      } catch { /* full storage: the agent still has its own transcript */ }
+        keepRoom(localStorage, storageKey(meta.id.slice(4)), JSON.stringify({ sessionId: chat.sessionId, turns: keptTurns(chat.turns) }));
+      } catch { /* no storage: the agent still has its own transcript */ }
     }
   };
   save();

@@ -52,6 +52,22 @@ describe("the steps of an answer", () => {
     expect(parts([{ kind: "thinking", text: "", from: 0, to: 2_000 }], { view: "thinking", running: true })).toMatchObject([{ running: true }]);
   });
 
+  it("says what a Manager did with its sessions and that nobody was asked", () => {
+    const desk = (name: string, input: object, output: object | string, more = {}) =>
+      tool(`mcp__desk__${name}`, input, { output: typeof output === "string" ? output : JSON.stringify(output), ...more });
+    const [line] = of(parts([
+      desk("open_session", { task: "Zrób A" }, { agent: "codex", slug: "p-codex-1", withoutAsking: true }),
+      desk("open_session", { task: "Zrób B" }, { agent: "claude", slug: "p-2", withoutAsking: true }),
+      desk("create_worktree", { projectPath: "/p", name: "a" }, { path: "/w/a", withoutAsking: true }),
+      desk("close_session", { slug: "p-3" }, { closed: "p-3" }),
+    ]), "quiet");
+    expect(line.line).toBe("Otworzył podsesję bez pytania: p-codex-1, p-2, utworzył worktree bez pytania: a, zamknął podsesję: p-3");
+    // Codex gives the answer of a tool as text in text. A step that failed did nothing without asking.
+    const text = JSON.stringify([{ type: "text", text: JSON.stringify({ slug: "p-3", status: "queued", withoutAsking: true }) }]);
+    expect(parts([desk("send_task", { slug: "p-3", task: "x" }, text)])).toMatchObject([{ line: "Dał zadanie podsesji bez pytania: p-3" }]);
+    expect(parts([desk("send_task", { slug: "p-3", task: "x" }, "only a session you opened", { status: "error" })])).toMatchObject([{ line: "Użył desk · send_task", failed: 1 }]);
+  });
+
   it("tells what was not allowed", () => {
     const asked = (state: "allowed" | "denied" | "pending"): Block => ({ kind: "permission", id: state, tool: "Bash", summary: '{"command":"rm a"}', state });
     expect(parts([asked("allowed"), asked("pending")])).toEqual([]);

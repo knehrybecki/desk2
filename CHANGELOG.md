@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Manager mode: a Manager with YOLO looks after its own sessions without asking you each time. It opens them with a task, makes their worktrees, gives them further tasks, changes their model and closes them, only in its own project and on accounts that are not paid by use. Desk still asks about everything else, and says on the card why. The conversation and the action log show what was done without asking. You can turn it off in Options, Orchestration.
+- Manager mode: these actions have a daily limit of their own (300 per agent). Above it, with 12 sessions open at once or 30 opened within an hour, Desk asks again instead of refusing. A Manager can always close its own session.
 - Notices as cards in the top right corner. What waits for you (an approval, a question, work that has stopped, a mockup to review) stays until you answer or open it, with the buttons to do it right there. What has finished stays until you open or close it; a short answer leaves after 8 seconds. At most two cards are whole, the rest is one row. Sub-sessions are silent except for approvals and questions, and their Manager sends one summary. When you come back to the computer, one card sums up what came while you were away.
 - A list under the bell: Waiting for you, Finished, Earlier. The same list is on Start, and it outlives a restart. Sessions and bots with something new have a dot and a bold name until you open them.
 - Mute a session or a bot from its card or with a right click on the list. A muted one is silent about the end of its work and still asks for approvals and answers, unless you turn that off.
@@ -16,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: the messages that wait for an agent can be sent at another moment or taken back.
 - Phone: Mockups has its own place in the bar. Look at every version, accept it or write what to change. A mockup cannot reach the network there.
 - Phone: Start shows what waits for you and what each project is doing.
+- After an update, conversations go on by themselves. Whatever worked when Desk was updated (chats of sessions and sub-sessions, the Manager, Conversations, bots) finishes its answer in the same conversation, with the same model, level, account, permissions and queue. The agent hears that an update interrupted it, that it has to check the state first, and that sessions have new addresses. What asked for an approval or an answer asks again. What stood, what you stopped and what is out of its limit stays as it was. They start one after another, each at most once per update, and wait until Desk is unlocked. A notice says what went on, what did not and why. An ordinary quit and start works as before.
+
+### Fixed
+- A conversation no longer starts anew without a word after a restart. With a full storage Desk lost the id of the agent's session, so the Manager forgot everything after the update to 2.0.8. Desk now keeps the id from the first words of an answer, in two places, and when a conversation cannot be continued it says so there and gives the new agent what was said so far.
 
 ### Changed
 - The phone app looks and works like the desktop: the same colours, fonts, icons and layout of Start, Sessions, Conversations and More, in light and dark. Bots are in More. It needs Desk of the same version on the computer; with an older one it says what is missing.

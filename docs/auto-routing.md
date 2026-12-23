@@ -94,6 +94,36 @@ samych reguł (`delegation.rs`). Wskazany agent, konto, model i effort wygrywaj�
 konta, obrazy i model. Gdy sesja nie pasuje, nic nie wysyła i mówi, co zrobić;
 `anyway` wysyła mimo to. Model wybrany ręcznie nie jest podważany.
 
+### Kierownik w YOLO nie pyta o swoje podsesje
+
+Reguła jest w `mcp/manager.rs`. Bez karty zgody działają `open_session` z
+zadaniem, `create_worktree`, `send_task`, `set_session_model` i `close_session`,
+gdy naraz:
+
+- przełącznik w Opcjach (Orkiestracja, `managerYolo`) jest włączony; domyślnie jest;
+- właściciel ma tę rozmowę w trybie Kierownika i w YOLO. Główne okno mówi to
+  rdzeniowi przy każdej zmianie (`managerYolo.ts` → `manager_chats`), więc
+  wyłączenie działa od następnego wywołania, także w trakcie pracy. Okno
+  odłączone może to tylko odebrać;
+- jej agent został uruchomiony z YOLO. Argumenty narzędzia, treść rozmowy i inne
+  sesje niczego nie włączają;
+- projekt jest ten sam: ten sam folder albo worktree tego samego repozytorium,
+  sprawdzone w obie strony (`orchestrator::same_project`);
+- podsesję otworzył ten Kierownik;
+- konto nie jest płatnym kluczem API, a wskazane przez Kierownika należy do niego
+  albo do projektu. Agent, o którym nie wiadomo, kto płaci (OpenCode, własny,
+  `api:…`), wymaga zgody.
+
+W innym przypadku jest zwykła karta z wierszem „dlaczego Desk pyta”. Zmiana
+modelu własnej podsesji nie pytała też wcześniej i to się nie zmienia. Kierownik w
+terminalu pyta zawsze: Desk nie zna na pewno trybu zgód terminala.
+
+Limity: 300 działań dziennie na agenta, osobno od limitu pozostałych zapisów,
+12 podsesji otwartych naraz i 30 otwartych w ciągu godziny na Kierownika. Po
+limicie wraca karta z powodem, a nie odmowa. Zamknięcie własnej podsesji nie
+liczy się do limitów. Dziennik ma przy tych działaniach decyzję „Bez pytania
+(manager-yolo)”, a krok w rozmowie dopisek „bez pytania”.
+
 ## Integracja launchera
 
 `routing_resolve` przyjmuje `agent`, `model`, `effort`, `accountId`, `prompt`,

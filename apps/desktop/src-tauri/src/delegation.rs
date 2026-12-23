@@ -282,6 +282,34 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
     accounts::list(support, &crate::env::home()).iter().any(|a| Some(a.id.as_str()) == account && a.api_provider.is_some())
 }
 
+/// Why the owner has to agree before a Manager gives work to this account. `named`: the Manager chose it by itself;
+/// otherwise Desk took it by the owner's own settings. `allowed`: the accounts of the Manager and of the project.
+pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str]) -> Option<String> {
+    // Any other agent works by a key or a provider of its own, and Desk does not know what that costs.
+    if !matches!(routed(agent), "claude" | "codex" | "gemini" | "agy") {
+        return Some(tr!(format!("nie wiadomo, kto płaci za pracę agenta {agent}"), format!("it is not known who pays for the work of {agent}")));
+    }
+    let known = all.iter().filter(|a| routed(&a.agent) == routed(agent)).find(|a| account.map_or(a.is_default, |id| a.id == id));
+    match (known, account) {
+        (Some(a), _) if a.api_provider.is_some() => Some(tr!(format!("konto {} to płatny klucz API", a.id), format!("account {} is a paid API key", a.id))),
+        (None, Some(id)) => Some(tr!(format!("konto {id} jest nieznane"), format!("account {id} is not known"))),
+        (_, Some(id)) if named && !allowed.contains(&id) => {
+            Some(tr!(format!("konto {id} nie jest ani Kierownika, ani projektu"), format!("account {id} is neither the Manager's nor the project's")))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_accounts() -> Vec<accounts::Account> {
+    use accounts::api_keys::Provider;
+    [("claude-default", "claude", true, None), ("obce", "claude", false, None), ("klucz", "claude", false, Some(Provider::Anthropic)), ("codex-default", "codex", true, None)]
+        .map(|(id, agent, is_default, api_provider)| accounts::Account {
+            id: id.into(), agent: agent.into(), name: id.into(), dir: String::new(), builtin: is_default, is_default, api_provider, api_model: None,
+        })
+        .into()
+}
+
 fn readings(support: &Path) -> Vec<AccountUsage> {
     accounts::usage(support, &crate::env::home(), &support.join("state"), &["claude".to_string(), "codex".to_string()])
 }
@@ -538,6 +566,26 @@ mod tests {
             av.accounts.insert("opencode".into(), vec!["klucz".into(), "darmowe".into()]);
             assert_eq!(choose(&av, None).as_deref(), Some("darmowe"));
         }
+    }
+
+    #[test]
+    fn a_manager_takes_only_accounts_that_cost_nothing_by_use_and_are_its_own_or_the_projects() {
+        let all = fixture_accounts();
+        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"]);
+        for (agent, account, named) in [
+            ("claude", Some("claude-default"), true), ("claude", None, false), ("codex", None, false), ("antigravity", None, false),
+            // Desk took another subscription by the owner's rules of Auto.
+            ("claude", Some("obce"), false),
+        ] { assert_eq!(ask(agent, account, named), None, "{agent} {account:?}"); }
+        for (agent, account, named) in [
+            ("claude", Some("obce"), true), ("claude", Some("klucz"), false), ("claude", Some("nie-ma"), false), ("codex", Some("claude-default"), true),
+            ("api:fixture", None, false), ("opencode", None, false), ("own-agent", None, false),
+        ] { assert!(ask(agent, account, named).is_some(), "{agent} {account:?}"); }
+        // The paid one stays a question even when it is the Manager's own, or the agent's default.
+        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"]).is_some());
+        let mut all = all.clone();
+        (all[0].is_default, all[2].is_default) = (false, true);
+        assert!(why_ask(&all, "claude", None, false, &[]).is_some());
     }
 
     #[test]

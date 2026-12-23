@@ -233,6 +233,8 @@ export interface Layout {
   /** Effort of a session that another one gives work to; "" leaves it to its agent. */
   delegatedEffort?: string;
   autoCloseWorkers?: boolean;
+  /** A Manager with YOLO looks after its own sessions without a question. On when it is not set. */
+  managerYolo?: boolean;
   coordApprove?: boolean;
   lastSeenVersion?: string;
   guardian?: GuardianSettings;
@@ -494,6 +496,8 @@ export type ChatEventBody =
   | { type: "message_taken"; id: string; text: string; attachments: string[] }
   /** Tile chat (mirror): the terminal moved to another conversation; start over. */
   | { type: "reset" }
+  /** Which conversation of the agent this is, told in its first answer long before the end of it. */
+  | { type: "session"; sessionId: string }
   /** Settings observed in the terminal, never inferred from chat defaults. */
   | { type: "configuration"; model?: string; effort?: string }
   | { type: "text_delta"; text: string }
@@ -2195,6 +2199,9 @@ export interface McpStatus {
   port: number | null;
   activeSessions: number;
   todayCounts: Record<string, number>;
+  /** What Managers did today without a question, by agent, and how much of it a day allows. */
+  managerCounts: Record<string, number>;
+  managerLimit: number;
   readCounts: Record<string, number>;
   error: string | null;
 }
