@@ -1484,7 +1484,7 @@ impl Core {
                         error("unauthorized", "device is not paired"),
                     // Its rights have changed: it asks again at once. After an error it would rest first.
                     Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
-                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer) }) },
+                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts() }) },
                     Err(e) => error("internal", e),
                 }
             }
@@ -2534,16 +2534,17 @@ mod tests {
         let (core, _) = core_in(dir.path());
         let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
             r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
+        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 } }) };
         assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
         let (token, _) = core.issue_token(100);
         assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
-        assert_eq!(come("", 102), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        assert_eq!(come("", 102), nothing());
         core.push.send("finished:app-1234:7", crate::remote_delivery::EventKind::Finished, 103).unwrap();
         let Response::Done { data } = come("", 104) else { panic!("no answer") };
         assert_eq!(data["notices"][0]["kind"], "desk-finished");
         assert!(!data.to_string().contains("app-1234"));
         let id = data["notices"][0]["id"].to_string();
-        assert_eq!(come(&id, 105), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        assert_eq!(come(&id, 105), nothing());
         // A right taken away while it waits: it hears no error, so it asks again at once.
         let wait: Request = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":20,"language":"pl"}"#).unwrap();
         std::thread::scope(|t| {
@@ -2551,7 +2552,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             core.set_rights("a", crate::phone::Rights { approvals: true, ..Default::default() }).unwrap();
             core.set_rights("a", crate::phone::Rights::default()).unwrap();
-            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) }, "nor any counts");
         });
         core.revoke("a").unwrap();
         assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));

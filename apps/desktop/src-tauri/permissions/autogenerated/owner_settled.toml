@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-owner-settled"
+description = "Enables the owner_settled command without any pre-configured scope."
+commands.allow = ["owner_settled"]
+
+[[permission]]
+identifier = "deny-owner-settled"
+description = "Denies the owner_settled command without any pre-configured scope."
+commands.deny = ["owner_settled"]

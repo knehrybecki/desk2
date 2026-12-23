@@ -1,19 +1,19 @@
 //! The one place where "it has finished / it waits / it asks / it failed" is born. Terminals (hooks), chats of the
-//! page, bots, approvals of Desk's tools and mockups all come here, and from here one event goes once to each
-//! phone (`remote_delivery.rs`), to the system notifications of this computer (`mac_notices.rs`) and to Desk's
-//! window (`EVENT`), whatever that shows of it.
+//! page, bots, approvals of Desk's tools and mockups all come here, and from here one event goes once to the list
+//! of the owner (`inbox.rs`: the cards, the bell and the phones show it), to each phone (`remote_delivery.rs`) and
+//! to the system notifications of this computer (`mac_notices.rs`).
 
 use crate::hooks::{Asks, SessionState, State as Hook};
 use crate::remote_delivery::EventKind;
-use crate::{App, layout, lock, mac_notices, remote, tiles};
+use crate::inbox::{self, Entry, Via};
+use crate::layout::Place;
+use crate::{App, lock, mac_notices, remote, tiles};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-/// Every event the owner is told about, for the window of Desk.
-pub const EVENT: &str = "owner://event";
 /// The owner clicked a system notification: the window shows that conversation.
 pub const OPEN: &str = "owner://open";
 /// An older record of a hook is no news: Desk was off, or the file was only touched.
@@ -28,6 +28,10 @@ pub enum What {
     Finished,
     Failed,
     BotReply,
+    /// A lead tells how the work of its sessions has ended.
+    Summary,
+    /// The end of a piece of work that took a moment: the owner still sits and waits for it.
+    Short,
     Call,
 }
 
@@ -47,38 +51,63 @@ impl What {
     pub fn category(self) -> EventKind {
         match self {
             Self::Approval | Self::Question | Self::Mockup => EventKind::Approval,
-            Self::Finished | Self::Failed => EventKind::Finished,
+            Self::Finished | Self::Failed | Self::Summary | Self::Short => EventKind::Finished,
             Self::BotReply => EventKind::BotReply,
             Self::Call => EventKind::Call,
         }
     }
+    /// As in the settings (`layout::Notices`) and in the window.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Approval => "approval",
+            Self::Question => "question",
+            Self::Mockup => "mockup",
+            Self::Finished => "finished",
+            Self::Failed => "failed",
+            Self::BotReply => "botReply",
+            Self::Summary => "summary",
+            Self::Short => "short",
+            Self::Call => "call",
+        }
+    }
+    /// Nobody goes on without the owner.
+    pub fn waits(self) -> bool {
+        matches!(self, Self::Approval | Self::Question | Self::Failed | Self::Mockup)
+    }
+    /// Only an answer of the owner lets the agent go on.
+    pub fn asks(self) -> bool {
+        matches!(self, Self::Approval | Self::Question)
+    }
     /// For the lock screen of a phone: nothing about the session, its words or its tools.
     pub fn message(self) -> &'static str {
         match self {
-            Self::Question => "Agent ma do Ciebie pytanie. Otwórz Desk i odpowiedz.",
+            Self::Question => "Agent ma do Ciebie pytanie. Otwórz Desk.",
             Self::Mockup => "Makieta czeka na Twoją ocenę. Otwórz Desk.",
-            Self::Failed => "Praca agenta została przerwana. Szczegóły są w Desku.",
+            Self::Failed => "Praca agenta stanęła. Szczegóły są w Desku.",
+            Self::Summary => "Kierownik ma dla Ciebie podsumowanie. Szczegóły są w Desku.",
+            Self::Short => "Agent odpowiedział. Szczegóły są w Desku.",
             _ => self.category().message(),
         }
     }
     pub fn english(self) -> &'static str {
         match self {
-            Self::Question => "An agent has a question for you. Open Desk and answer.",
+            Self::Question => "An agent has a question for you. Open Desk.",
             Self::Mockup => "A mockup waits for your review. Open Desk.",
-            Self::Failed => "The work of an agent was cut short. The details are in Desk.",
+            Self::Failed => "The work of an agent has stopped. The details are in Desk.",
+            Self::Summary => "The Manager has a summary for you. The details are in Desk.",
+            Self::Short => "An agent has answered. The details are in Desk.",
             _ => self.category().english(),
         }
     }
     /// A newer notice of the same group replaces the older one on the phone.
     pub fn group(self) -> &'static str {
         match self {
-            Self::Question => "desk-question",
-            Self::Mockup => "desk-mockup",
-            Self::Failed => "desk-failed",
-            _ => self.category().group(),
+            Self::Call => self.category().group(),
+            _ if self.waits() => EventKind::Approval.group(),
+            _ => EventKind::Finished.group(),
         }
     }
-    /// Under the name of the agent and its folder, on this computer.
+    /// When nothing is known of what the agent said.
     fn on_mac(self) -> &'static str {
         match self {
             Self::Approval => tr!("Czeka na Twoją zgodę.", "Waits for your approval."),
@@ -86,6 +115,8 @@ impl What {
             Self::Mockup => tr!("Ta makieta czeka na Twoją ocenę.", "This mockup is waiting for your review."),
             Self::Finished => tr!("Praca skończona.", "Finished."),
             Self::Failed => tr!("Praca przerwana: błąd albo limit konta.", "Cut short: an error or the limit of the account."),
+            Self::Summary => tr!("Podsumowanie jest gotowe.", "The summary is ready."),
+            Self::Short => tr!("Odpowiedź jest gotowa.", "The answer is ready."),
             Self::BotReply => tr!("Nowa odpowiedź bota.", "A new reply from a bot."),
             Self::Call => tr!("Prosi o rozmowę.", "Asks for a call."),
         }
@@ -96,29 +127,26 @@ impl What {
 }
 
 pub struct News {
-    /// Names this one event: a second one with the same id is dropped.
-    pub id: String,
-    pub what: What,
-    /// The conversation as the phone knows it: a tile by its slug, `talk:<id>`, `bot:<id>`, or `mockup:<id>`.
-    pub chat: String,
-    /// Said instead of the agent and its folder.
-    pub title: Option<String>,
+    /// Its `id` names this one event: a second one with the same id is dropped. Its `chat` is the conversation as the
+    /// phone knows it: a tile by its slug, `talk:<id>`, `bot:<id>`, or `mockup:<id>`.
+    pub entry: Entry,
+    /// How long the work took, in seconds, when that is known.
+    pub took: Option<u64>,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Told<'a> {
-    id: &'a str,
-    what: What,
-    chat: &'a str,
-    at: u64,
+impl News {
+    pub fn new(id: String, what: What, chat: String) -> Self {
+        Self { entry: Entry::new(id, chat, what, remote::now()), took: None }
+    }
 }
 
-/// What the main window has on screen, and the leads that will themselves speak of their sessions.
+/// What the main window has on screen, the leads that will themselves speak of their sessions, and those of them
+/// whose sessions still work.
 #[derive(Default)]
 struct Seen {
     chats: HashSet<String>,
     leads: HashSet<String>,
+    busy: HashSet<String>,
 }
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
@@ -133,8 +161,8 @@ fn lead_tells(what: What, parent: Option<&str>, leads: &HashSet<String>) -> bool
 
 /// The page tells what it shows after every change.
 #[tauri::command(async)]
-pub fn owner_looks(app: AppHandle, chats: HashSet<String>, leads: HashSet<String>) {
-    seen(|s| *s = Seen { chats, leads });
+pub fn owner_looks(app: AppHandle, chats: HashSet<String>, leads: HashSet<String>, busy: HashSet<String>) {
+    seen(|s| *s = Seen { chats, leads, busy });
     looked(&app);
 }
 
@@ -143,10 +171,12 @@ pub fn page_gone() {
     seen(|s| *s = Seen::default());
 }
 
-/// Takes the notifications of the conversations that the owner now has before their eyes off the screen.
+/// What the owner now has before their eyes is read: here, on the phones and in the system notifications.
 pub fn looked(app: &AppHandle) {
     if at_window(app) {
-        mac_notices::clear(seen(|s| s.chats.iter().cloned().collect()));
+        let chats: Vec<String> = seen(|s| s.chats.iter().cloned().collect());
+        mac_notices::clear(chats.clone());
+        inbox::seen(app, &chats);
     }
 }
 
@@ -157,37 +187,112 @@ fn at_window<R: Runtime>(app: &AppHandle<R>) -> bool {
 }
 
 pub fn tell(app: &AppHandle, news: News) {
-    let News { id, what, chat, title } = news;
+    let News { mut entry, took } = news;
+    let chat = entry.chat.clone();
     let tile = match (app.try_state::<App>(), app.try_state::<crate::chat::Chats>()) {
         (Some(state), Some(chats)) if !chat.contains(':') => state.tiles(&chats).into_iter().find(|t| t.info.slug == chat),
         _ => None,
     };
     let parent = app.try_state::<App>().filter(|_| !chat.contains(':')).and_then(|s| tiles::parent_of(&s.hooks.state_dir, &chat));
-    if seen(|s| lead_tells(what, parent.as_deref(), &s.leads)) {
+    inbox::about(&mut entry, tile.as_ref());
+    entry.child |= parent.is_some();
+    let what = entry.kind;
+    let here = at_window(app);
+    let looks = here && seen(|s| s.chats.contains(&chat));
+    if let Some(lead) = parent.as_deref().filter(|_| seen(|s| lead_tells(what, parent.as_deref(), &s.leads))) {
+        inbox::works(app, &chat);
+        if !looks {
+            inbox::dot(app, &chat, lead);
+        }
         return;
     }
     // The owner hears that the disk is away (`worktree_disk/guard.rs`), and the work goes on when it is back.
     if what.is_end() && crate::worktree_disk::holds(&chat, tile.as_ref().map(|t| Path::new(&t.info.path))) {
         return;
     }
-    let at = remote::now();
-    // The queue of the phones also remembers what was told, across a restart of Desk.
-    if app.try_state::<remote::RemoteState>().is_some_and(|r| r.push().tell(&id, what, &chat, at) == Ok(false)) {
-        return;
+    if what == What::Finished {
+        let long_after = inbox::layout_now(app).notices.long_after;
+        entry.kind = seen(|s| inbox::end_of(&chat, s.leads.contains(&chat), s.busy.contains(&chat), took, long_after));
     }
-    let _ = app.emit_to("main", EVENT, Told { id: &id, what, chat: &chat, at });
-    let info = tile.as_ref().map(|t| &t.info);
-    let allowed = app.try_state::<App>().is_some_and(|s| layout::notifications_allowed(&layout::load(&s.layout_path), &chat, info.map(|i| i.path.as_str())));
-    if allowed {
-        let title = title.or_else(|| info.map(|i| place(&i.agent, &i.path)));
-        show(app, &chat, title.as_deref().unwrap_or(tr!("Rozmowa", "Conversation")), what.on_mac());
+    // The queue of the phones also remembers what was told, across a restart of Desk.
+    let first = app.try_state::<remote::RemoteState>().is_none_or(|r| r.push().told(&entry.id) != Ok(false));
+    // An agent that still waits after a restart of Desk asks once more, only for the list.
+    if first || entry.kind.asks() {
+        spread(app, entry, Everywhere { here, looks, first, desk: true, mac: true, phone: true });
     }
 }
 
-/// The end of a bot's run, for the window alone: the bot itself says where else its owner wants to hear of it.
-pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, run: &str, bot: &str, failed: bool) {
-    let what = if failed { What::Failed } else { What::BotReply };
-    let _ = app.emit_to("main", EVENT, Told { id: &format!("bot:{run}"), what, chat: &format!("bot:{bot}"), at: remote::now() });
+/// Where an event goes, before the settings of the owner are asked.
+struct Everywhere {
+    /// The owner works in Desk's window, and has this conversation on it.
+    here: bool,
+    looks: bool,
+    first: bool,
+    desk: bool,
+    mac: bool,
+    phone: bool,
+}
+
+/// The phones ring for everything that is not on the screen of the owner, unless they want peace while they work here.
+fn phone_rings(here: bool, looks: bool, while_here: bool) -> bool {
+    !looks && (while_here || !here)
+}
+
+/// True when the phones may hear of it.
+fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> bool {
+    let layout = inbox::layout_now(app);
+    let (what, chat, project) = (entry.kind, entry.chat.clone(), entry.project.clone());
+    if entry.text.trim().is_empty() {
+        entry.text = what.on_mac().into();
+    }
+    let mac = to.first && to.mac && !to.here && layout.tells(Place::Mac, what, &chat, &project);
+    let phone = to.first && to.phone && layout.tells(Place::Phone, what, &chat, &project) && phone_rings(to.here, to.looks, layout.notices.phone_while_here);
+    let (id, at) = (entry.id.clone(), entry.at);
+    // Before the phones: they say how many things wait.
+    inbox::add(app, entry.clone(), to.looks);
+    if !to.desk {
+        inbox::card_down(app, &id);
+    }
+    if phone && let Some(r) = app.try_state::<remote::RemoteState>() {
+        let _ = r.push().ring(&id, what, &chat, at);
+    }
+    if mac {
+        let title = if !entry.name.is_empty() { entry.name.clone() } else if !entry.agent.is_empty() { place(&entry.agent, &project) } else { tr!("Rozmowa", "Conversation").into() };
+        show(app, &chat, &title, &entry.text);
+    }
+    phone
+}
+
+/// The end of a run of a bot.
+pub struct BotEnd<'a> {
+    pub run: &'a str,
+    pub bot: &'a str,
+    pub name: &'a str,
+    pub agent: &'a str,
+    pub project: &'a str,
+    pub text: &'a str,
+    pub failed: bool,
+    /// Where the bot itself was told to speak.
+    pub desk: bool,
+    pub mac: bool,
+    pub phone: bool,
+}
+
+/// True when the phones may hear of it.
+pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, end: BotEnd) -> bool {
+    let what = if end.failed { What::Failed } else { What::BotReply };
+    let chat = format!("bot:{}", end.bot);
+    let entry = Entry {
+        name: end.name.into(),
+        agent: end.agent.into(),
+        project: end.project.into(),
+        text: end.text.into(),
+        ..Entry::new(format!("bot:{}", end.run), chat.clone(), what, remote::now())
+    };
+    let first = app.try_state::<remote::RemoteState>().is_none_or(|r| r.push().told(&entry.id) != Ok(false));
+    let here = at_window(app);
+    let looks = here && seen(|s| s.chats.contains(&chat));
+    first && spread(app, entry, Everywhere { here, looks, first, desk: end.desk, mac: end.mac, phone: end.phone })
 }
 
 /// A system notification on this computer, unless the owner has that conversation before their eyes.
@@ -224,24 +329,89 @@ pub fn open(app: &AppHandle, chat: &str) {
 /// A chat of the page asks something, has finished or failed: no hook tells that, unlike for a terminal.
 /// `path`: its folder, which this side does not know for a conversation without a tile.
 #[tauri::command(async)]
-pub fn owner_event(app: AppHandle, id: String, what: What, chat: String, path: Option<String>) {
+pub fn owner_event(app: AppHandle, id: String, what: What, chat: String, path: Option<String>, said: Option<Said>) {
     let held = what.is_end() && crate::worktree_disk::holds(&chat, path.as_deref().map(Path::new));
     // The rest is told by this side itself.
     if !held && matches!(what, What::Approval | What::Question | What::Finished | What::Failed) {
-        tell(&app, News { id, what, chat, title: None });
+        let mut news = News::new(id, what, chat);
+        if let Some(s) = said {
+            news.took = s.took;
+            news.entry = Entry {
+                name: s.name, project: s.project, agent: s.agent, text: s.text, command: s.command, answers: s.answers, request: s.request, cut: s.cut,
+                via: Via::Chat, ..news.entry
+            };
+        }
+        tell(&app, news);
     }
+}
+
+/// What the page knows of an event in one of its chats.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Said {
+    name: String,
+    project: String,
+    agent: String,
+    text: String,
+    command: String,
+    answers: Vec<String>,
+    request: String,
+    cut: bool,
+    took: Option<u64>,
+}
+
+/// A chat of the page asks no more: `allow` or `answer` say how it ended, neither: the request is only gone.
+/// Without `request` the chat works again.
+#[tauri::command(async)]
+pub fn owner_settled(app: AppHandle, chat: String, request: Option<String>, allow: Option<bool>, answer: Option<String>) {
+    let Some(request) = request else { return inbox::works(&app, &chat) };
+    let how = match (answer.filter(|a| !a.trim().is_empty()), allow) {
+        (Some(a), _) => tr!(format!("Odpowiedź: {}", a.trim()), format!("Answer: {}", a.trim())),
+        (None, Some(allow)) => inbox::verdict(allow).to_string(),
+        (None, None) => String::new(),
+    };
+    inbox::settled(&app, &chat, &request, &how);
 }
 
 /// Approvals that Desk's own tools wait for, as soon as they do.
 pub fn approvals(app: &AppHandle, pending: &[crate::mcp::PendingApproval]) {
     for p in pending {
         let chat = if p.conversation.is_empty() { p.session_slug.clone() } else { p.conversation.clone() };
-        tell(app, News { id: approval_id(&p.id, p.ts), what: What::Approval, chat, title: None });
+        let mut news = News::new(approval_id(&p.id, p.ts), What::Approval, chat);
+        news.entry = Entry {
+            agent: p.agent.clone(),
+            text: if p.summary.trim().is_empty() { p.title.clone() } else { p.summary.clone() },
+            command: p.details.clone(),
+            request: p.id.clone(),
+            via: Via::Tool,
+            cut: p.input_truncated,
+            ..news.entry
+        };
+        tell(app, news);
     }
+    inbox::tools_wait(app, &pending.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
 }
 
 pub fn approval_id(id: &str, ts: u64) -> String {
     format!("permission:{id}:{ts}")
+}
+
+/// When the work of a terminal began, by slug.
+static STARTED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+
+/// Remembers when a piece of work began; its length once it has ended.
+fn took(slug: &str, event: &str, ts: u64) -> Option<u64> {
+    let mut started = STARTED.lock().unwrap_or_else(|e| e.into_inner());
+    let started = started.get_or_insert_default();
+    match event {
+        // Written while the agent works, it belongs to the same piece of work.
+        "UserPromptSubmit" => {
+            started.entry(slug.into()).or_insert(ts);
+            None
+        }
+        "Stop" | "StopFailure" => started.remove(slug).map(|from| ts.saturating_sub(from)),
+        _ => None,
+    }
 }
 
 /// What the terminals said last, by slug.
@@ -270,7 +440,7 @@ fn news_of(before: Option<&SessionState>, now: &SessionState, clock: u64) -> Opt
 
 /// A record of a hook, from the watcher or read again by the slow loop: the same one tells once.
 pub fn terminal(app: &AppHandle, state: SessionState) {
-    let (what, again, id) = {
+    let (what, again, id, new) = {
         let mut known = TERMINALS.lock().unwrap_or_else(|e| e.into_inner());
         let known = known.get_or_insert_default();
         let before = known.get(&state.slug);
@@ -281,22 +451,41 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
         let what = news_of(before, &state, remote::now());
         let again = repeats(before, &state) && !same(before, &state);
         let id = format!("{}:{}:{}", state.event, state.slug, state.ts);
+        let new = !same(before, &state);
         known.insert(state.slug.clone(), state.clone());
-        (what, again, id)
+        (what, again, id, new)
     };
+    if !new {
+        return;
+    }
+    let took = took(&state.slug, &state.event, state.ts);
+    match state.state {
+        Hook::Exited => inbox::closed(app, &state.slug),
+        Hook::Waiting => {}
+        // An older end says nothing of the failure that is on the list.
+        _ if what.is_none() && state.event == "StopFailure" => {}
+        _ => inbox::works(app, &state.slug),
+    }
     // After a restart of Desk the repeat is all that is left of the request: it must not look like a new one.
     if again && let Some(r) = app.try_state::<remote::RemoteState>() {
         let _ = r.push().told(&id);
     }
     if let Some(what) = what {
-        tell(app, News { id, what, chat: state.slug, title: None });
+        let mut news = News::new(id, what, state.slug.clone());
+        news.took = took;
+        let file = app.try_state::<App>().map(|s| s.hooks.state_dir.join(format!("{}.json", state.slug)));
+        // The file may hold a newer record already: those words belong to another event.
+        if let Some((ts, words)) = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| crate::hooks::words_of(&t)) && ts == state.ts {
+            news.entry = Entry { text: words.text, command: words.command, answers: words.answers, cut: words.cut, ..news.entry };
+        }
+        tell(app, news);
     }
 }
 
 /// Codex has no hooks, only a word at the end of its turn (`hooks::record_thread`).
 pub fn turn(app: &AppHandle, slug: &str, ts: u64) {
     if remote::now().saturating_sub(ts) <= FRESH_SECS {
-        tell(app, News { id: format!("turn:{slug}:{ts}"), what: What::Finished, chat: slug.into(), title: None });
+        tell(app, News::new(format!("turn:{slug}:{ts}"), What::Finished, slug.into()));
     }
 }
 
@@ -355,6 +544,33 @@ mod tests {
     }
 
     #[test]
+    fn the_phones_are_silent_only_for_what_is_on_the_screen() {
+        assert!(phone_rings(false, false, true) && phone_rings(true, false, true));
+        assert!(!phone_rings(true, true, true));
+        assert!(!phone_rings(true, false, false) && phone_rings(false, false, false), "peace while the owner works in Desk");
+    }
+
+    #[test]
+    fn the_work_of_a_terminal_is_measured_from_its_first_message() {
+        assert_eq!(took("t-measure", "Stop", 5), None);
+        assert_eq!(took("t-measure", "UserPromptSubmit", 10), None);
+        took("t-measure", "UserPromptSubmit", 60);
+        took("t-measure", "PostToolUse", 70);
+        assert_eq!(took("t-measure", "Stop", 200), Some(190));
+        assert_eq!(took("t-measure", "Stop", 210), None);
+    }
+
+    #[test]
+    fn the_words_of_a_hook_say_what_the_agent_wants() {
+        let words = |payload: serde_json::Value| crate::hooks::words_of(&serde_json::json!({ "event": "x", "ts": 7, "payload": payload }).to_string()).unwrap().1;
+        let run = words(serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "ls\npwd", "description": "Lists files" } }));
+        assert_eq!((run.text.as_str(), run.command.as_str(), run.cut), ("Lists files", "ls\npwd", false));
+        let asks = words(serde_json::json!({ "tool_name": "AskUserQuestion", "tool_input": { "questions": [{ "question": "Which?", "options": [{ "label": "A" }, { "label": "B" }] }] } }));
+        assert_eq!((asks.text.as_str(), asks.answers), ("Which?", vec!["A".to_string(), "B".to_string()]));
+        assert_eq!(words(serde_json::json!({ "last_assistant_message": " Done. " })).text, "Done.");
+    }
+
+    #[test]
     fn a_lead_speaks_of_the_end_of_its_sessions_and_never_for_their_questions() {
         let leads = HashSet::from(["lead".to_string()]);
         for what in [What::Finished, What::Failed] {
@@ -371,9 +587,15 @@ mod tests {
     fn a_failure_follows_the_switch_of_finished_work_and_a_question_that_of_approvals() {
         assert_eq!(What::Failed.category(), EventKind::Finished);
         assert_eq!((What::Question.category(), What::Mockup.category()), (EventKind::Approval, EventKind::Approval));
-        let all = [What::Approval, What::Question, What::Mockup, What::Finished, What::Failed, What::BotReply, What::Call];
-        for text in [What::message, What::english, What::group] {
+        let all = [
+            What::Approval, What::Question, What::Mockup, What::Finished, What::Failed, What::BotReply, What::Summary, What::Short, What::Call,
+        ];
+        for text in [What::message, What::english, What::name] {
             assert_eq!(all.map(text).iter().collect::<HashSet<_>>().len(), all.len(), "each says something else");
+        }
+        assert_eq!(all.map(What::group).iter().collect::<HashSet<_>>().len(), 3, "what waits, what has finished, and calls");
+        for what in all {
+            assert_eq!(serde_json::to_value(what).unwrap(), what.name());
         }
         assert_eq!(place("claude", "/Users/x/projekty/sklep"), "Claude · sklep");
     }
