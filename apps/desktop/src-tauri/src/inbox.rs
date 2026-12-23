@@ -16,6 +16,13 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 pub const EVENT: &str = "inbox://changed";
 /// The page keeps the layout in memory, so it writes what a phone or a notification changes in it.
 pub const LAYOUT: &str = "inbox://layout";
+/// An answer from a notification or a phone, for the chats of the page.
+pub const ANSWER: &str = "inbox://answer";
+/// The request was answered elsewhere, or a newer one took its place.
+pub const STALE: &str = "stale";
+/// A longer request is allowed only where all of it can be read (`detailTooLong` in attention.ts).
+const SHOWN: usize = 400;
+const SHOWN_LINES: usize = 6;
 /// So many of the read and answered ones stay under "Earlier".
 const KEEP_OLD: usize = 40;
 const KEEP_ALL: usize = 200;
@@ -104,6 +111,22 @@ impl Entry {
     fn end(&mut self, how: &str) {
         self.done = Some(how.into());
         (self.up, self.fresh) = (false, false);
+        // Nobody answers it any more, so its start is enough.
+        if self.command.chars().count() > COMMAND + 1 {
+            (self.command, self.cut) = (clip(&self.command, COMMAND), true);
+        }
+    }
+    /// Whether a yes may be given where only this entry is seen, in a system notification or on a phone: all of the
+    /// request is there and short enough to be read at a glance.
+    pub fn may_allow(&self) -> bool {
+        self.may_deny() && !self.cut && self.command.chars().count() <= SHOWN && self.command.lines().count() <= SHOWN_LINES
+    }
+    pub fn may_deny(&self) -> bool {
+        self.kind == What::Approval && self.waits() && self.via != Via::Terminal && !self.request.is_empty()
+    }
+    /// One of the ready answers of a question.
+    pub fn may_say(&self, text: &str) -> bool {
+        self.kind == What::Question && self.waits() && self.via == Via::Chat && !self.request.is_empty() && self.answers.iter().any(|a| a == text)
     }
     /// Requests of Desk's tools stand on their own: an agent may wait for two at once and work meanwhile.
     fn stands_alone(&self) -> bool {
@@ -130,8 +153,10 @@ impl Data {
             }
             return false;
         }
-        new.text = clip(&new.text, TEXT);
-        if new.command.chars().count() > COMMAND {
+        // A question stays as it was asked: its answer names it.
+        new.text = if new.kind.asks() { clip(&new.text, TEXT) } else { clip(&plain(&new.text), TEXT) };
+        // A request of a tool is answered on its card and nowhere else, so all of it has to be there.
+        if new.via != Via::Tool && new.command.chars().count() > COMMAND {
             new.command = clip(&new.command, COMMAND);
             new.cut = true;
         }
@@ -200,6 +225,30 @@ impl Data {
     fn finished(&self) -> usize {
         self.entries.iter().filter(|e| e.finished()).count()
     }
+}
+
+/// The words of an answer without the marks of Markdown: a card shows two lines of plain text.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let lines = text.lines().map(|l| l.trim().trim_start_matches(['#', '>']).trim_start()).filter(|l| !l.is_empty() && !l.starts_with("```"));
+    let joined = lines.collect::<Vec<_>>().join(" ").replace("**", "").replace('`', "");
+    let mut rest = joined.as_str();
+    // `[words](address)` is its words.
+    while let Some(open) = rest.find('[') {
+        let link = rest[open..].find("](").and_then(|mid| rest[open + mid..].find(')').map(|end| (open + mid, open + mid + end)));
+        match link {
+            Some((mid, end)) if !rest[open + 1..mid].contains('[') => {
+                out.push_str(&rest[..open]);
+                out.push_str(&rest[open + 1..mid]);
+                rest = &rest[end + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out + rest
 }
 
 /// One paragraph, cut at a word when it is too long.
@@ -471,6 +520,8 @@ pub enum Act {
     Mute { chat: String, on: bool },
     /// A switch of the settings: this kind on the phones.
     Phone { what: String, on: bool },
+    /// Answers exactly the entry with this id: `allow` for an approval, `text` for one of the ready answers.
+    Answer { id: String, #[serde(default)] allow: Option<bool>, #[serde(default)] text: Option<String> },
 }
 
 impl Act {
@@ -487,21 +538,78 @@ impl Act {
     }
 }
 
-pub fn act<R: Runtime>(app: &AppHandle<R>, act: Act) -> Result<(), String> {
+/// Looks for up to `tenths` of a second until the page has done it.
+fn page_did(tenths: u32, done: impl Fn() -> bool) -> Result<(), String> {
+    for _ in 0..tenths * 2 {
+        if done() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(tr!("Okno Deska na komputerze nie odpowiada.", "The Desk window on the computer does not answer.").into())
+}
+
+/// The page writes the layout.
+fn write_layout(app: &AppHandle, act: &Act) -> Result<(), String> {
+    app.emit_to("main", LAYOUT, act).map_err(|e| e.to_string())?;
+    page_did(15, || act.done_in(&layout_now(app)))
+}
+
+/// The switches from before there were eight kinds: one of them off keeps its kinds from the phones.
+fn shut(events: &[crate::remote_delivery::EventKind]) -> impl Iterator<Item = What> {
+    What::LISTED.into_iter().filter(|w| !events.contains(&w.category()))
+}
+
+/// Turns on a kind behind an old switch that is off: the other kinds behind it stay off.
+fn open_category(app: &AppHandle, what: &str) -> Result<(), String> {
+    let Some(r) = app.try_state::<remote::RemoteState>() else { return Ok(()) };
+    let now = r.push().view();
+    let Some(kind) = shut(&now.preferences.events).find(|w| w.name() == what) else { return Ok(()) };
+    for other in What::LISTED.into_iter().filter(|w| *w != kind && w.category() == kind.category()) {
+        write_layout(app, &Act::Phone { what: other.name().into(), on: false })?;
+    }
+    let mut preferences = now.preferences;
+    preferences.events.push(kind.category());
+    r.push().settings(crate::remote_delivery::SettingsInput { server: now.server, token: None, preferences })
+}
+
+/// `from`: "desktop" or "phone", for the log of Desk's tools.
+fn answer(app: &AppHandle, id: &str, allow: Option<bool>, text: Option<&str>, from: &str) -> Result<(), String> {
+    let find = || inbox(app).and_then(|i| i.read(|d| d.entries.iter().find(|e| e.id == id && e.waits()).cloned()));
+    let entry = find().ok_or(STALE)?;
+    let may = match (allow, text) {
+        (Some(true), None) => entry.may_allow(),
+        (Some(false), None) => entry.may_deny(),
+        (None, Some(text)) => entry.may_say(text),
+        _ => false,
+    };
+    if !may {
+        return Err(tr!("Na to odpowiesz tylko w rozmowie.", "Answer this one in the conversation.").into());
+    }
+    if let (Via::Tool, Some(allow)) = (entry.via, allow) {
+        let mcp = app.try_state::<crate::mcp::AppMcp>().ok_or(STALE)?;
+        return crate::answer_tool(app, &mcp.0, &entry.request, allow, from).map_err(|e| if e == crate::mcp::NO_SUCH_APPROVAL { STALE.into() } else { e });
+    }
+    // The page holds the chat. It looks once more whether the chat still waits with this very request.
+    app.emit_to("main", ANSWER, serde_json::json!({ "id": id, "request": entry.request, "allow": allow, "text": text })).map_err(|e| e.to_string())?;
+    page_did(50, || find().is_none())
+}
+
+pub fn act(app: &AppHandle, act: Act, from: &str) -> Result<(), String> {
     if locked(app) {
         return Err(tr!("Desk jest zablokowany.", "Desk is locked.").into());
     }
     if act.in_layout() {
-        app.emit_to("main", LAYOUT, &act).map_err(|e| e.to_string())?;
-        for _ in 0..30 {
-            if act.done_in(&layout_now(app)) {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        if let Act::Phone { what, on: true } = &act {
+            open_category(app, what)?;
         }
-        return Err(tr!("Okno Deska na komputerze nie odpowiada.", "The Desk window on the computer does not answer.").into());
+        write_layout(app, &act)?;
+        // A phone shows what is muted and what is off.
+        changed(app);
+        return Ok(());
     }
     match act {
+        Act::Answer { id, allow, text } => answer(app, &id, allow, text.as_deref(), from)?,
         Act::Seen { chat } => seen(app, &[chat]),
         Act::Close { ids } => edit(app, |d| d.close(&ids)),
         Act::Lower { ids } => edit(app, |d| d.lower(&ids)),
@@ -523,8 +631,12 @@ pub fn act<R: Runtime>(app: &AppHandle<R>, act: Act) -> Result<(), String> {
 pub fn for_phone<R: Runtime>(app: &AppHandle<R>) -> serde_json::Value {
     let layout = layout_now(app);
     let mut out = serde_json::to_value(view(app)).unwrap_or_default();
+    let mut off: std::collections::BTreeSet<String> = layout.notices.phone_off.iter().cloned().collect();
+    if let Some(r) = app.try_state::<remote::RemoteState>() {
+        off.extend(shut(&r.push().view().preferences.events).map(|w| w.name().into()));
+    }
     out["muted"] = serde_json::json!(layout.muted);
-    out["off"] = serde_json::json!(layout.notices.phone_off);
+    out["off"] = serde_json::json!(off);
     out
 }
 
@@ -535,7 +647,18 @@ pub fn inbox_view(app: AppHandle) -> View {
 
 #[tauri::command(async)]
 pub fn inbox_act(app: AppHandle, what: Act) -> Result<(), String> {
-    act(&app, what)
+    act(&app, what, "desktop")
+}
+
+/// The name that the owner gave to a session, under the keys of `sessionParity.ts`.
+fn given_name(layout: &Layout, s: &crate::tmux::SessionInfo) -> Option<String> {
+    let old = if s.agent == "claude" && s.instance == 0 { s.path.clone() } else { format!("{}#{}:{}", s.agent, s.instance, s.path) };
+    let stored = if s.account.is_empty() || s.account == format!("{}-default", s.agent) {
+        old.clone()
+    } else {
+        format!("account:{}", serde_json::to_string(&(&s.path, &s.agent, s.instance, &s.account)).unwrap_or_default())
+    };
+    [&s.slug, &stored, &old].into_iter().find_map(|key| layout.titles.get(key)).cloned()
 }
 
 /// The kind of the end of a piece of work. `took`: its seconds, when they are known.
@@ -556,8 +679,11 @@ pub fn folder(path: &str) -> String {
 }
 
 /// What is known of the session behind a slug.
-pub(crate) fn about(entry: &mut Entry, tile: Option<&tiles::Tile>) {
+pub(crate) fn about(entry: &mut Entry, tile: Option<&tiles::Tile>, layout: &Layout) {
     let Some(tile) = tile else { return };
+    if let Some(name) = given_name(layout, &tile.info) {
+        entry.name = name;
+    }
     if entry.agent.is_empty() {
         entry.agent = tile.info.agent.clone();
     }
@@ -706,6 +832,45 @@ mod tests {
     }
 
     #[test]
+    fn a_yes_from_afar_needs_the_whole_request_and_one_that_still_waits() {
+        let asks = |command: &str| Entry { command: command.into(), ..entry("1", "a", What::Approval) };
+        assert!(asks("ls").may_allow() && asks("ls").may_deny());
+        for e in [asks(&"x".repeat(SHOWN + 1)), asks("a\nb\nc\nd\ne\nf\ng"), Entry { cut: true, ..asks("ls") }] {
+            assert!(!e.may_allow() && e.may_deny(), "a no harms nobody");
+        }
+        for e in [Entry { via: Via::Terminal, ..asks("ls") }, Entry { request: String::new(), ..asks("ls") }, Entry { done: Some(String::new()), ..asks("ls") }, entry("1", "a", What::Question)] {
+            assert!(!e.may_allow() && !e.may_deny());
+        }
+        let question = Entry { answers: vec!["Tak".into()], ..entry("2", "a", What::Question) };
+        assert!(question.may_say("Tak") && !question.may_say("Nie") && !asks("ls").may_say("Tak"));
+    }
+
+    #[test]
+    fn a_card_shows_words_without_the_marks_of_markdown() {
+        assert_eq!(plain("## Gotowe\n\n- **Filtr** w `list.ts`, zob. [opis](https://x.pl/a) i tab[0]\n```ts"), "Gotowe - Filtr w list.ts, zob. opis i tab[0]");
+        let mut d = Data::default();
+        d.add(Entry { text: "Użyć **pg**?".into(), ..entry("1", "a", What::Question) }, false);
+        assert_eq!(d.entries[0].text, "Użyć **pg**?", "the answer names the question as it was asked");
+    }
+
+    #[test]
+    fn a_session_goes_by_the_name_that_the_owner_gave_it() {
+        let s = |instance, account: &str| crate::tmux::SessionInfo { slug: "crm".into(), path: "/p".into(), agent: "claude".into(), instance, account: account.into() };
+        let layout = |key: &str| Layout { titles: BTreeMap::from([(key.to_string(), "Faktury".to_string())]), ..Layout::default() };
+        for (key, session) in [("crm", s(0, "")), ("/p", s(0, "claude-default")), ("claude#2:/p", s(2, "")), (r#"account:["/p","claude",0,"claude-work"]"#, s(0, "claude-work"))] {
+            assert_eq!(given_name(&layout(key), &session).as_deref(), Some("Faktury"), "{key}");
+        }
+        assert_eq!(given_name(&layout("/other"), &s(0, "")), None);
+    }
+
+    #[test]
+    fn an_old_switch_that_is_off_keeps_all_its_kinds_from_the_phones() {
+        use crate::remote_delivery::EventKind::{Approval, BotReply, Finished};
+        assert_eq!(shut(&[Approval, Finished, BotReply]).count(), 0);
+        assert_eq!(shut(&[Finished, BotReply]).map(What::name).collect::<Vec<_>>(), ["approval", "question", "mockup"]);
+    }
+
+    #[test]
     fn a_summary_waits_for_an_owner_who_was_away() {
         let mut away = Away::default();
         assert!(!away.look(1000, 10));
@@ -734,5 +899,9 @@ mod tests {
         long.command = "a".repeat(COMMAND + 1);
         d.add(long, false);
         assert!(d.entries[0].cut, "nobody may agree to what they cannot read");
+        d.add(Entry { id: "t".into(), via: Via::Tool, command: "b".repeat(COMMAND * 3), cut: false, ..d.entries[0].clone() }, false);
+        assert_eq!((d.entries[0].command.len(), d.entries[0].cut), (COMMAND * 3, false), "the card of a tool shows all that a yes covers");
+        d.settle("", |e| e.id == "t");
+        assert!(d.entries[0].command.len() < COMMAND * 2);
     }
 }

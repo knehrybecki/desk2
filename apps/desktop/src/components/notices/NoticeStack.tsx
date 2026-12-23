@@ -1,14 +1,11 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { Bell, Check, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { awayText, moreText, nameOf, NARROW, placeOf, stackOf, waitsForYou } from "@/lib/notices";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
-import { Age, Body, Face, NoticeMenu } from "./parts";
+import { Age, Body, Face, NoticeMenu, useSettled } from "./parts";
 import "./notices.css";
-
-/** A click meant for a card that has just gone cannot answer the one that took its place. */
-const SETTLE_MS = 700;
 
 const onResize = (cb: () => void) => {
   window.addEventListener("resize", cb);
@@ -30,13 +27,7 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
   const narrow = useSyncExternalStore(onResize, () => window.innerWidth < NARROW, () => false);
   const hidden = locked || view.locked || quiet || boxOpen;
   const s = stackOf(view, folded, narrow);
-  const whole = hidden ? "" : s.waiting.map((n) => n.id).join("\n");
-  const [ready, setReady] = useState("");
-  useEffect(() => {
-    if (!whole) return;
-    const id = window.setTimeout(() => setReady(whole), SETTLE_MS);
-    return () => window.clearTimeout(id);
-  }, [whole]);
+  const ready = useSettled(s.waiting, !hidden);
   if (hidden) return null;
 
   const showBox = () => setBoxOpen(true);
@@ -67,7 +58,7 @@ export function NoticeCards({ locked, quiet, onSettings }: { locked: boolean; qu
   const { finished } = s;
   return (
     <section className="nz-cards" aria-label={tr("Powiadomienia")}>
-      {s.waiting.map((n) => <Card key={n.id} n={n} ready={ready === whole} onSettings={onSettings} />)}
+      {s.waiting.map((n) => <Card key={n.id} n={n} ready={ready}onSettings={onSettings} />)}
       {s.more.length > 0 && row(true, moreText(s.more.length, tr), names(s.more))}
       {s.finishedRow ? row(false, doneText(finished.length), names(finished))
         : finished.length === 1 ? <Card key={finished[0].id} n={finished[0]} ready onSettings={onSettings} />

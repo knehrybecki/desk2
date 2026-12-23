@@ -126,6 +126,16 @@ export function NoticesProvider({ children }: { children: ReactNode }) {
     if (!question || !(await store.answerQuestion(thread, n.request, { [question.question]: how.text }))) old();
   }, [act, store, toast, tr]);
 
+  // An answer from a notification of the computer or from a phone. It names one request, and only that one is answered.
+  useEffect(() => {
+    if (!isMain()) return;
+    const off = listen<{ id: string; request: string; allow: boolean | null; text: string | null }>("inbox://answer", ({ payload: { id, request, allow, text } }) => {
+      const n = latest.current.rows.find((r) => r.id === id && r.request === request && r.part === "waiting");
+      if (n) void answer(n, text !== null ? { text } : { allow: allow === true }).catch(() => {});
+    }, { target: "main" });
+    return () => void off.then((fn) => fn()).catch(() => {});
+  }, [answer]);
+
   // A short answer leaves by itself, whether or not its card could be seen.
   const short = view.rows.filter((r) => r.card && r.kind === "short").map((r) => r.id).join("\n");
   const timers = useRef(new Map<string, number>());

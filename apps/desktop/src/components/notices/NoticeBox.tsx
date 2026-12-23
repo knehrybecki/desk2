@@ -3,15 +3,16 @@ import { Bell, SlidersHorizontal, X } from "lucide-react";
 import type { Notice } from "@desk2/protocol";
 import { useTr } from "@/dc/useTr";
 import { useNotices } from "@/state/notices";
-import { NoticeRow } from "./parts";
+import { NoticeRow, useSettled } from "./parts";
 import "./notices.css";
 
 function Part({ title, list, onSettings, children }: { title: string; list: Notice[]; onSettings: () => void; children?: ReactNode }) {
+  const ready = useSettled(list);
   if (!list.length) return null;
   return (
     <section aria-label={title}>
       <div className="ns-title"><h3>{title}</h3><span className="mono muted">{list.length}</span><span className="grow" />{children}</div>
-      {list.map((n) => <NoticeRow key={n.id} n={n} onSettings={onSettings} />)}
+      {list.map((n) => <NoticeRow key={n.id} n={n} ready={ready} onSettings={onSettings} />)}
     </section>
   );
 }
@@ -74,14 +75,15 @@ export function NoticeBox({ locked, onSettings }: { locked: boolean; onSettings:
 export function StartNotices({ onSettings }: { onSettings: () => void }) {
   const tr = useTr();
   const { parts } = useNotices();
+  const ready = useSettled(parts.waiting);
   return (
     <section className="landing-card ns-start" aria-label={tr("Czeka na Ciebie")}>
       <div className="ns-title"><h3>{tr("Czeka na Ciebie")}</h3>{parts.waiting.length > 0 && <span className="mono muted">{parts.waiting.length}</span>}</div>
-      {parts.waiting.length ? parts.waiting.map((n) => <NoticeRow key={n.id} n={n} onSettings={onSettings} />) : <p className="muted">{tr("Nic na Ciebie nie czeka.")}</p>}
+      {parts.waiting.length ? parts.waiting.map((n) => <NoticeRow key={n.id} n={n} ready={ready} onSettings={onSettings} />) : <p className="muted">{tr("Nic na Ciebie nie czeka.")}</p>}
       {parts.finished.length > 0 && (
         <>
           <div className="ns-title"><h3>{tr("Skończone")}</h3><span className="mono muted">{parts.finished.length}</span></div>
-          {parts.finished.map((n) => <NoticeRow key={n.id} n={n} onSettings={onSettings} />)}
+          {parts.finished.map((n) => <NoticeRow key={n.id} n={n} ready onSettings={onSettings} />)}
         </>
       )}
     </section>

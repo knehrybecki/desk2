@@ -46,6 +46,19 @@ describe("chatNotices", () => {
     expect(look()).toEqual([]);
   });
 
+  it("shows on a card all that a yes covers, without the remark of the agent", async () => {
+    const command = async (tool: string, input: object) => {
+      const { store, look, event } = setup();
+      look();
+      await store.send(CHAT, "Zrób");
+      event({ type: "permission_request", id: "p1", tool, summary: JSON.stringify(input), cwd: "/b" });
+      return look()[0].said?.command;
+    };
+    expect(await command("Bash", { command: "ls", description: "Lists files" })).toBe("ls");
+    expect(await command("Bash", { command: "ls", run_in_background: true })).toBe("ls\nrun_in_background: true");
+    expect(await command("Edit", { file_path: "/b/a.ts", old_string: "a", new_string: "rm()" })).toBe("/b/a.ts\nold_string: a\nnew_string: rm()");
+  });
+
   it("tells a question from a request for approval", async () => {
     const { store, whats, event } = setup();
     whats();

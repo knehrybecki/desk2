@@ -42,8 +42,23 @@ export function KindLine({ n }: { n: Notice }) {
   );
 }
 
-/** What it is about, its command, and the buttons. `actions`: false where the row itself opens. */
-export function Body({ n, actions = true, ready = true }: { n: Notice; actions?: boolean; ready?: boolean }) {
+/** A click meant for a request that has just gone cannot answer the one that took its place. */
+const SETTLE_MS = 700;
+
+/** Whether these requests, in this order, have stood still long enough to be answered. */
+export function useSettled(list: readonly Notice[], shown = true): boolean {
+  const now = shown ? list.map((n) => n.id).join("\n") : "";
+  const [still, setStill] = useState("");
+  useEffect(() => {
+    if (!now) return setStill("");
+    const id = window.setTimeout(() => setStill(now), SETTLE_MS);
+    return () => window.clearTimeout(id);
+  }, [now]);
+  return now !== "" && still === now;
+}
+
+/** What it is about, its command, and the buttons. `actions`: false where the row itself opens. `ready`: from `useSettled`. */
+export function Body({ n, actions = true, ready }: { n: Notice; actions?: boolean; ready: boolean }) {
   const tr = useTr();
   const { open, answer } = useNotices();
   const [busy, setBusy] = useState(false);
@@ -131,7 +146,7 @@ export function MutedMark() {
 }
 
 /** A row of the list: under the bell and on Start. */
-export function NoticeRow({ n, onSettings }: { n: Notice; onSettings: () => void }) {
+export function NoticeRow({ n, ready, onSettings }: { n: Notice; ready: boolean; onSettings: () => void }) {
   const tr = useTr();
   const { open } = useNotices();
   const old = n.part === "earlier";
@@ -147,7 +162,7 @@ export function NoticeRow({ n, onSettings }: { n: Notice; onSettings: () => void
           {n.muted && <MutedMark />}
           <Age at={n.at} />
         </div>
-        {old ? <p className="muted">{n.done || n.text}</p> : <Body n={n} actions={n.part === "waiting"} />}
+        {old ? <p className="muted">{n.done || n.text}</p> : <Body n={n} ready={ready} actions={n.part === "waiting"} />}
       </div>
       {n.part === "finished" && <button type="button" className="btn-ghost btn-sm" onClick={() => open(n.chat)} aria-label={`${tr("Otwórz")}: ${nameOf(n, tr)}`}>{tr("Otwórz")}</button>}
       <NoticeMenu n={n} onSettings={onSettings} />

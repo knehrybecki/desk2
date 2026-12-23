@@ -5,6 +5,7 @@ import type { Thread } from "@/lib/chatStore";
 import { chatNow } from "@/lib/childReports";
 import type { ProgramStatus } from "@/lib/programStatus";
 import { threadModel } from "@/lib/tileChat";
+import { wholeRequest } from "./phoneChat";
 
 /** `owner_events::Said`: what the cards, the bell and the unlocked phones show. The push servers get none of it. */
 export interface Said {
@@ -44,7 +45,19 @@ function asked(pending: PermissionDetails, tr: Tr): Pick<Said, "text" | "command
     return { text: questions.map((q) => q.question).join(" "), answers: ready ? one.options : [], request: pending.id };
   }
   const { title, text } = approvalText(pending.tool, pending.summary, tr);
-  return { text: title, command: text, request: pending.id, cut: title.length > TEXT || !(title && (text || !pending.summary.trim())) };
+  // A yes covers the whole input, so the card shows the fields that the short text leaves out, such as the change in a file.
+  const command = wholeRequest(text, withoutRemark(pending.summary));
+  return { text: title, command, request: pending.id, cut: title.length > TEXT || !(title && (command || !pending.summary.trim())) };
+}
+
+/** The remark of the agent beside a command does nothing by itself. */
+function withoutRemark(input: string): string {
+  try {
+    const { description, ...rest } = JSON.parse(input);
+    return typeof rest.command === "string" && typeof description === "string" ? JSON.stringify(rest) : input;
+  } catch {
+    return input;
+  }
 }
 
 /** The id of a conversation in the lists of the phone, as `conversation_of` in mcp.rs. */

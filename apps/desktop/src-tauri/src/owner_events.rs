@@ -7,6 +7,7 @@ use crate::hooks::{Asks, SessionState, State as Hook};
 use crate::remote_delivery::EventKind;
 use crate::inbox::{self, Entry, Via};
 use crate::layout::Place;
+use crate::mac_notices::{Banner, Press};
 use crate::{App, lock, mac_notices, remote, tiles};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -47,6 +48,22 @@ impl From<EventKind> for What {
 }
 
 impl What {
+    /// The eight kinds of the list and of its settings; a call rings in its own way.
+    pub const LISTED: [Self; 8] = [Self::Approval, Self::Question, Self::Failed, Self::Mockup, Self::Finished, Self::BotReply, Self::Summary, Self::Short];
+    /// As the cards call it (`KINDS` in notices.ts).
+    fn label(self) -> &'static str {
+        match self {
+            Self::Approval => tr!("Prosi o zgodę", "Asks for approval"),
+            Self::Question => tr!("Zadaje pytanie", "Asks a question"),
+            Self::Failed => tr!("Praca stanęła", "Work has stopped"),
+            Self::Mockup => tr!("Makieta do oceny", "A mockup to review"),
+            Self::Finished => tr!("Skończone", "Finished"),
+            Self::BotReply => tr!("Bot skończył", "A bot has finished"),
+            Self::Summary => tr!("Podsumowanie Kierownika", "The Manager's summary"),
+            Self::Short => tr!("Krótka odpowiedź", "A short answer"),
+            Self::Call => tr!("Prosi o rozmowę", "Asks for a call"),
+        }
+    }
     /// The switch in the notification settings that it belongs to.
     pub fn category(self) -> EventKind {
         match self {
@@ -194,7 +211,7 @@ pub fn tell(app: &AppHandle, news: News) {
         _ => None,
     };
     let parent = app.try_state::<App>().filter(|_| !chat.contains(':')).and_then(|s| tiles::parent_of(&s.hooks.state_dir, &chat));
-    inbox::about(&mut entry, tile.as_ref());
+    inbox::about(&mut entry, tile.as_ref(), &inbox::layout_now(app));
     entry.child |= parent.is_some();
     let what = entry.kind;
     let here = at_window(app);
@@ -258,9 +275,61 @@ fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> b
     }
     if mac {
         let title = if !entry.name.is_empty() { entry.name.clone() } else if !entry.agent.is_empty() { place(&entry.agent, &project) } else { tr!("Rozmowa", "Conversation").into() };
-        show(app, &chat, &title, &entry.text);
+        let project = inbox::folder(&project);
+        let subtitle = [what.label(), &project].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let allow = seen_in_banner(&entry);
+        let body = if entry.command.is_empty() { entry.text.clone() } else { format!("{}\n{}", entry.text, entry.command) };
+        banner(app, Banner {
+            title, subtitle, body,
+            chat,
+            hidden: tr!(what.message(), what.english()).into(),
+            waits: what.waits(),
+            buttons: buttons(&entry, allow),
+            entry: id,
+        });
     }
     phone
+}
+
+/// A banner of macOS shows a few lines, so a yes there is only for what fits into them.
+fn seen_in_banner(entry: &Entry) -> bool {
+    entry.may_allow() && entry.text.chars().count() + entry.command.chars().count() <= 160 && entry.command.lines().count() <= 2
+}
+
+fn buttons(entry: &Entry, allow: bool) -> Vec<(Press, String)> {
+    let mut out = vec![];
+    if allow {
+        out.push((Press::Allow, tr!("Zezwól", "Allow").into()));
+    }
+    if entry.may_deny() {
+        out.push((Press::Deny, tr!("Odrzuć", "Deny").into()));
+    }
+    out.extend(entry.answers.iter().filter(|a| entry.may_say(a)).take(4).map(|a| (Press::Say(a.clone()), a.clone())));
+    if entry.kind != What::Mockup || !out.is_empty() {
+        out.push((Press::Open, tr!("Otwórz", "Open").into()));
+    } else {
+        out.push((Press::Open, tr!("Oceń", "Review").into()));
+    }
+    out
+}
+
+/// The owner pressed a button of a notification. An old or an answered request does nothing.
+pub fn pressed(app: &AppHandle, chat: String, entry: String, press: Press) {
+    let (allow, text) = match press {
+        Press::Open => return open(app, &chat),
+        Press::Allow => (Some(true), None),
+        Press::Deny => (Some(false), None),
+        Press::Say(text) => (None, Some(text)),
+    };
+    let app = app.clone();
+    // It waits for the page, and macOS calls on the main thread.
+    std::thread::spawn(move || match inbox::act(&app, inbox::Act::Answer { id: entry, allow, text }, "desktop") {
+        Err(e) if e != inbox::STALE => {
+            eprintln!("notifications: {e}");
+            open(&app, &chat);
+        }
+        _ => {}
+    });
 }
 
 /// The end of a run of a bot.
@@ -298,14 +367,23 @@ pub fn bot_ended<R: Runtime>(app: &AppHandle<R>, end: BotEnd) -> bool {
 /// A system notification on this computer, unless the owner has that conversation before their eyes.
 /// While Desk is locked it names nothing.
 pub fn show<R: Runtime>(app: &AppHandle<R>, chat: &str, title: &str, body: &str) {
+    banner(app, Banner { chat: chat.into(), title: title.into(), body: body.into(), hidden: "Desk".into(), ..Banner::default() });
+}
+
+fn banner<R: Runtime>(app: &AppHandle<R>, new: Banner) {
     // The owner may be at the window and still not see this conversation.
-    if at_window(app) && seen(|s| s.chats.contains(chat)) {
+    if at_window(app) && seen(|s| s.chats.contains(&new.chat)) {
         return;
     }
-    if app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked()) {
-        mac_notices::show(app, chat, "Desk", tr!("Coś czeka na Ciebie. Odblokuj Desk.", "Something waits for you. Unlock Desk."));
-    } else {
-        mac_notices::show(app, chat, title, body);
+    let locked = || app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked());
+    if locked() {
+        let body = tr!("Coś czeka na Ciebie. Odblokuj Desk.", "Something waits for you. Unlock Desk.");
+        return mac_notices::show(app, Banner { chat: new.chat, title: "Desk".into(), body: body.into(), ..Banner::default() });
+    }
+    mac_notices::show(app, new);
+    // Desk was locked in that very moment.
+    if locked() {
+        mac_notices::clear_all();
     }
 }
 
@@ -548,6 +626,19 @@ mod tests {
         assert!(phone_rings(false, false, true) && phone_rings(true, false, true));
         assert!(!phone_rings(true, true, true));
         assert!(!phone_rings(true, false, false) && phone_rings(false, false, false), "peace while the owner works in Desk");
+    }
+
+    #[test]
+    fn a_notification_allows_only_what_fits_into_it() {
+        let asks = |command: &str| Entry { text: "Chce uruchomić polecenie.".into(), command: command.into(), request: "r".into(), via: Via::Chat, ..Entry::new("1".into(), "a".into(), What::Approval, 1) };
+        let pressed = |e: &Entry| buttons(e, seen_in_banner(e)).into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        assert_eq!(pressed(&asks("pnpm test")), [Press::Allow, Press::Deny, Press::Open]);
+        for long in ["x".repeat(160), "a\nb\nc".into()] {
+            assert_eq!(pressed(&asks(&long)), [Press::Deny, Press::Open]);
+        }
+        assert_eq!(pressed(&Entry { via: Via::Terminal, ..asks("ls") }), [Press::Open]);
+        let question = Entry { kind: What::Question, answers: vec!["Tak".into(), "Nie".into()], ..asks("") };
+        assert_eq!(pressed(&question), [Press::Say("Tak".into()), Press::Say("Nie".into()), Press::Open]);
     }
 
     #[test]
