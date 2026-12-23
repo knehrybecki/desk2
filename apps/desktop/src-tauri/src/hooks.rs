@@ -38,7 +38,10 @@ if [ "$1" = PermissionRequest ]; then
     mv -f "$req.tmp" "$req" || exit 0
   emit() {
     [ -f "$dec" ] || return 1
-    case $(cat "$dec") in
+    word=$(cat "$dec")
+    # Tells Desk that this answer was taken, before the request goes away.
+    (umask 077; printf '%s' "$word" > "$pend/$id.taken")
+    case $word in
       allow) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}' ;;
       deny) printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the Desk phone app"}}}' ;;
     esac
@@ -194,6 +197,8 @@ pub fn finish_request(dir: &Path, id: &str) {
 pub fn take_decision(dir: &Path, id: &str) -> Option<String> {
     let word = std::fs::read_to_string(pending_dir(dir).join(format!("{id}.decision"))).ok()?;
     let out = decision_output(&word)?;
+    // Tells Desk that this answer was taken, before the request goes away. `sweep_pending` removes it.
+    let _ = write_private(&pending_dir(dir).join(format!("{id}.taken")), &word, false);
     finish_request(dir, id);
     Some(out)
 }
@@ -305,16 +310,21 @@ pub fn answer_request(dir: &Path, id: &str, allow: bool, now: u64) -> Result<(),
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = pend.join(format!(".{id}.{}.{seq}.answer", std::process::id()));
     let dec = pend.join(format!("{id}.decision"));
-    write_private(&tmp, if allow { "allow" } else { "deny" }, true).map_err(|e| e.to_string())?;
+    let word = if allow { "allow" } else { "deny" };
+    write_private(&tmp, word, true).map_err(|e| e.to_string())?;
     let linked = std::fs::hard_link(&tmp, &dec);
     let _ = std::fs::remove_file(&tmp);
     linked.map_err(|_| "already answered".to_string())?;
-    // The hook closes its request before its last look for an answer: if it is
-    // already closed, this answer may not have reached Claude.
-    if !pend.join(format!("{id}.req")).exists() {
-        return Err("the request ended before the answer arrived; check the computer".into());
+    delivered(&pend, id, word)
+}
+
+/// The hook closes its request before its last look for an answer: if it is already closed, `word` may not have
+/// reached Claude. It did when the hook left a note that it took this very answer, not another one given at once.
+fn delivered(pend: &Path, id: &str, word: &str) -> Result<(), String> {
+    if pend.join(format!("{id}.req")).exists() || std::fs::read_to_string(pend.join(format!("{id}.taken"))).is_ok_and(|taken| taken == word) {
+        return Ok(());
     }
-    Ok(())
+    Err("the request ended before the answer arrived; check the computer".into())
 }
 
 /// Events desk listens to.
@@ -1297,6 +1307,9 @@ mod tests {
         let (oa, ob) = (out(a), out(b));
         assert!(oa.contains(r#""hookEventName":"PermissionRequest""#) && oa.contains(r#""behavior":"allow""#), "{oa}");
         assert!(ob.contains(r#""behavior":"deny""#), "{ob}");
+        // The script leaves the same note as the hook of Windows.
+        let pend = pending_dir(&files.state_dir);
+        assert!(delivered(&pend, &ra.id, "allow").is_ok() && delivered(&pend, &rb.id, "deny").is_ok() && delivered(&pend, &rb.id, "allow").is_err());
         assert!(answer_request(&files.state_dir, &ra.id, true, now).is_err(), "consumed");
         // Timeout: prints nothing and cleans up.
         assert_eq!(out(spawn("s-t", "1")), "");
@@ -1367,6 +1380,21 @@ mod tests {
         let pend = pending_dir(dir);
         std::fs::rename(pend.join(format!("{id}.req")), pend.join(format!("{id}.req.closed"))).unwrap();
         assert!(answer_request(dir, &id, true, 100).is_err());
+    }
+
+    /// The hook may take the answer and leave before Desk looks whether the request is still open.
+    #[test]
+    fn an_answer_the_hook_took_at_once_is_not_reported_as_late() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let id = begin_request(dir, "s-quick", r#"{"tool_name":"Bash","tool_input":{"command":"ls"}}"#, 100).unwrap();
+        answer_request(dir, &id, true, 100).unwrap();
+        assert!(take_decision(dir, &id).unwrap().contains("allow"));
+        let pend = pending_dir(dir);
+        assert!(!pend.join(format!("{id}.req")).exists());
+        assert_eq!(delivered(&pend, &id, "allow"), Ok(()));
+        // The other answer, given at the same moment, did not reach Claude.
+        assert!(delivered(&pend, &id, "deny").is_err());
     }
 
     #[test]
