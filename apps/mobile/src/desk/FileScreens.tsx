@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
-import type { PhoneAction, PhoneChoices, PhoneFile, PhoneFolder } from '@desk2/protocol';
-import { folderName } from './logic';
-import { Button, C, Empty, Icon, ICON, Page, Row, T, Top } from './ui';
+import type { PhoneAction, PhoneChoices, PhoneFile, PhoneFolder, PhoneTurn } from '@desk2/protocol';
+import { FileChange } from './Changes';
+import { changes, folderName, isShell, type SessionRow } from './logic';
+import { Button, C, Empty, Group, ICON, Mark, Page, Row, Scroll, T, TERMINAL, Top } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
@@ -35,38 +36,78 @@ export function FilesScreen({ w, act, explain, trail, onTrail, onCopy, onClose }
   }, [act, explain, key]); // eslint-disable-line react-hooks/exhaustive-deps -- `key` says what `here` is
   const now = shown?.key === key ? shown : null;
   const file = now?.file;
+  const rows = now?.projects ?? now?.folder?.entries;
   return (
-    <Page bottom>
-      <Top title={here ? folderName(here.path) : w.filesTile} backLabel={w.back} onBack={() => (here ? onTrail(trail.slice(0, -1)) : onClose())} />
+    <Page>
+      <Top title={here ? folderName(here.path) : w.filesLong} note={here?.path} mono backLabel={w.back} onBack={() => (here ? onTrail(trail.slice(0, -1)) : onClose())} />
       {!now ? <Empty text={w.loading} /> : null}
       {now?.error ? <Empty text={now.error} /> : null}
-      {now?.projects || now?.folder ? (
-        <ScrollView style={{ flex: 1 }}>
-          {now.projects?.map((p) => (
-            <Row key={p.path} min={56} left={<Icon d={ICON.folder} color={C.muted} />} title={p.name} note={p.path} onPress={() => onTrail([{ path: p.path }])} />
-          ))}
-          {now.folder && !now.folder.entries.length ? <Empty text={w.noFiles} /> : null}
-          {now.folder?.entries.map((e) => (
-            <Row
-              key={e.name} min={52} left={<Icon d={e.folder ? ICON.folder : ICON.file} color={C.muted} />} title={e.name}
-              right={e.folder ? <Icon d={ICON.right} size={16} width={2} color={C.muted} /> : <T look="xs" muted>{size(e.size)}</T>}
-              onPress={() => onTrail([...trail, { path: `${now.folder!.path.replace(/\/$/, '')}/${e.name}`, file: !e.folder }])}
-            />
-          ))}
-          {now.folder?.cut ? <T look="sm" muted style={{ padding: 16 }}>{w.cutFiles}</T> : null}
-        </ScrollView>
+      {rows ? (
+        <Scroll middle={!rows.length}>
+          {rows.length ? (
+            <Group>
+              {now?.projects?.map((p) => <Row key={p.path} d={ICON.folder} title={p.name} note={p.path} onPress={() => onTrail([{ path: p.path }])} />)}
+              {now?.folder?.entries.map((e) => (
+                <Row
+                  key={e.name} d={e.folder ? ICON.folder : ICON.file} title={e.name} note={e.folder ? undefined : size(e.size)}
+                  onPress={() => onTrail([...trail, { path: `${now.folder!.path.replace(/\/$/, '')}/${e.name}`, file: !e.folder }])}
+                />
+              ))}
+            </Group>
+          ) : <Empty d={ICON.folder} text={w.noFiles} />}
+          {now?.folder?.cut ? <T look="sm" muted style={{ padding: 16 }}>{w.cutFiles}</T> : null}
+        </Scroll>
       ) : null}
       {file ? (
         file.binary ? <Empty text={w.binary} /> : (
           <>
-            {file.cut ? <T look="sm" muted style={{ paddingHorizontal: 16, paddingBottom: 8 }}>{w.cutFile}</T> : null}
-            <ScrollView style={{ flex: 1, backgroundColor: C.terminal }}>
-              <ScrollView horizontal contentContainerStyle={{ padding: 16 }}><T selectable mono look="xs" color="#D4D4D8">{file.text}</T></ScrollView>
+            {file.cut ? <T look="sm" muted style={{ paddingHorizontal: 18, paddingBottom: 8 }}>{w.cutFile}</T> : null}
+            <ScrollView style={{ flex: 1, backgroundColor: TERMINAL.bg }}>
+              <ScrollView horizontal contentContainerStyle={{ padding: 14 }}><T selectable mono look="sm" color={TERMINAL.text} style={{ lineHeight: 20 }}>{file.text}</T></ScrollView>
             </ScrollView>
-            <View style={{ paddingHorizontal: 16, paddingVertical: 12 }}><Button label={w.copy} onPress={() => onCopy(file.text)} /></View>
+            <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderTopWidth: 1, borderTopColor: C.line }}><Button label={w.copy} onPress={() => onCopy(file.text)} /></View>
           </>
         )
       ) : null}
+    </Page>
+  );
+}
+
+/** What the agent of one conversation changed. */
+export function ChangesScreen({ w, files, title, onBack }: { w: Words; files: PhoneTurn['files']; title: string; onBack: () => void }) {
+  const sum = changes(files);
+  return (
+    <Page>
+      <Scroll middle={!sum}>
+        <Top title={w.reviewLong} note={title} onBack={onBack} backLabel={w.back} />
+        {sum ? (
+          <>
+            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 18, paddingBottom: 10 }}>
+              <T mono look="sm" muted>{w.files(sum.count)}</T><T mono look="sm" color={C.done}>{`+${sum.added}`}</T><T mono look="sm" color={C.minus}>{`−${sum.removed}`}</T>
+            </View>
+            {files.map((f) => <FileChange key={f.path} file={f} start={files.length === 1} />)}
+          </>
+        ) : <Empty d={ICON.git} title={w.noGitTitle} text={w.noChanges} />}
+      </Scroll>
+    </Page>
+  );
+}
+
+/** Whose changes to read: every session with an agent. */
+export function ReviewScreen({ w, rows, onOpen, onBack }: { w: Words; rows: SessionRow[]; onOpen: (slug: string) => void; onBack: () => void }) {
+  const agents = rows.filter((r) => !isShell(r.session.agent));
+  return (
+    <Page>
+      <Scroll middle={!agents.length}>
+        <Top title={w.reviewLong} onBack={onBack} backLabel={w.back} />
+        {agents.length ? (
+          <Group>
+            {agents.map((r) => (
+              <Row key={r.session.slug} left={<Mark agent={r.session.agent} crown={r.session.manager} />} title={r.title} note={[r.session.project?.name ?? folderName(r.session.path), r.session.branch].filter(Boolean).join(' · ')} onPress={() => onOpen(r.session.slug)} />
+            ))}
+          </Group>
+        ) : <Empty d={ICON.git} title={w.noGitTitle} text={w.noGit} />}
+      </Scroll>
     </Page>
   );
 }

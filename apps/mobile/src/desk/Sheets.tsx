@@ -1,21 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
-import type { PhoneAction, PhoneBot, PhoneChoices, PhoneModels } from '@desk2/protocol';
-import { FONTS } from '../theme';
-import { branchName, effortFor, modelName } from './logic';
+import type { PhoneAction, PhoneAgent, PhoneBot, PhoneChoices, PhoneModel, PhoneModels, PhonePermission, PhoneQueued, PhoneQueueMode } from '@desk2/protocol';
+import { big, branchName, effortFor, modelName } from './logic';
 import { BotFace } from './BotFace';
-import { EffortSlider } from './EffortSlider';
 import { botLine, botWorks } from './ListScreens';
-import { AskCard, type Ask } from './SessionScreens';
-import { Button, C, Card, Choice, Crown, Empty, Icon, ICON, Mark, Row, Section, Sheet, SwitchRow, T } from './ui';
+import { AskCard, permissionIcon, type Ask } from './SessionScreens';
+import { Button, C, Card, Crown, Empty, FIELD, Icon, ICON, Mark, Option, Row, Segment, Sheet, SwitchRow, T, themed } from './ui';
 import type { Words } from './words';
 
 type Act = <R>(action: PhoneAction) => Promise<R>;
 
-export interface Item { name: string; note?: string; on?: boolean; run?: () => void }
+export interface Item { name: string; note?: string; d?: string; left?: ReactNode; on?: boolean; bad?: boolean; run?: () => void }
 
-export function ListSheet({ w, title, items, note, search, onClose }: {
+export function ListSheet({ w, title, items, note, search, top, onClose }: {
   w: Words; title: string; items: Item[]; note?: string;
+  /** Stands above the list, for example a choice of views. */
+  top?: ReactNode;
   /** Lets a long list be searched. */
   search?: boolean; onClose: () => void;
 }) {
@@ -24,17 +24,28 @@ export function ListSheet({ w, title, items, note, search, onClose }: {
   const shown = wanted ? items.filter((i) => `${i.name} ${i.note ?? ''}`.toLocaleLowerCase().includes(wanted)) : items;
   return (
     <Sheet title={title} closeLabel={w.close} onClose={onClose}>
-      {search && items.length > 10 ? (
-        <TextInput value={query} onChangeText={setQuery} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16, marginBottom: 8 }]} />
-      ) : null}
-      {note ? <T look="sm" muted style={{ paddingHorizontal: 20, paddingBottom: 8 }}>{note}</T> : null}
+      {search && items.length > 10 ? <Search w={w} value={query} onChange={setQuery} /> : null}
+      {top}
       {shown.length ? null : wanted ? <Empty text={w.nothingFound} /> : null}
-      {shown.map((item, i) => (
-        <Row
-          key={`${item.name}${i}`} min={54} title={item.name} note={item.note} onPress={item.run}
-          right={item.on ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
-        />
-      ))}
+      {shown.map((item, i) => <Option key={`${item.name}${i}`} d={item.d} left={item.left} title={item.name} note={item.note} on={item.on} bad={item.bad} onPress={item.run} />)}
+      {note ? <T look="sm" muted style={s.note}>{note}</T> : null}
+    </Sheet>
+  );
+}
+
+const Search = ({ w, value, onChange }: { w: Words; value: string; onChange: (text: string) => void }) => (
+  <TextInput value={value} onChangeText={onChange} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.subtle} style={[FIELD.one, { marginBottom: 8 }]} />
+);
+
+/** One thing that cannot be taken back at once. */
+export function ConfirmSheet({ w, title, text, yes, bad, onYes, onClose }: { w: Words; title: string; text: string; yes: string; bad?: boolean; onYes: () => void; onClose: () => void }) {
+  return (
+    <Sheet title={title} closeLabel={w.close} onClose={onClose}>
+      <T muted style={{ lineHeight: 22 }}>{text}</T>
+      <View style={s.two}>
+        <Button label={w.cancel} onPress={onClose} style={{ flex: 1 }} />
+        <Button kind={bad ? 'bad' : 'main'} label={yes} onPress={onYes} style={{ flex: 1 }} />
+      </View>
     </Sheet>
   );
 }
@@ -48,9 +59,50 @@ export function AskSheet({ w, agent, ask, busy, onAnswer, onClose }: { w: Words;
   );
 }
 
-/** The agent, its model and how hard it thinks, in one place. A tap works at once and the sheet stays open. */
-export function ModelSheet({ w, hint, permission, load, apply, setManager, explain, onClose }: {
-  w: Words; hint: string; permission: string; load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
+const PERMISSIONS: PhonePermission[] = ['ask', 'read', 'yolo'];
+
+export function PermissionSheet({ w, value, onPick, onClose }: {
+  w: Words; value: string;
+  /** Missing: this agent was started with it, and only the computer can start it anew. */
+  onPick?: (permission: PhonePermission) => void; onClose: () => void;
+}) {
+  const other = !PERMISSIONS.includes(value as PhonePermission);
+  return (
+    <Sheet title={w.permissions} closeLabel={w.close} onClose={onClose}>
+      {other && value ? <Option role="radio" d={permissionIcon(value)} title={w.permissionLong[value] ?? value} on /> : null}
+      {PERMISSIONS.map((p) => <Option key={p} role="radio" d={permissionIcon(p)} title={w.permissionLong[p]} note={w.permissionNotes[p]} on={p === value} onPress={onPick && (() => onPick(p))} />)}
+      {onPick ? null : <T look="sm" muted style={s.note}>{w.permissionNote}</T>}
+    </Sheet>
+  );
+}
+
+const QUEUE: [PhoneQueueMode, string][] = [['now', ICON.chat], ['during', ICON.bolt], ['after', ICON.clock], ['later', ICON.bookmark]];
+
+/** When the agent gets a message that was written while it works. */
+export function QueueSheet({ w, item, busy, onPick, onFix, onRemove, onClose }: {
+  w: Words; item: PhoneQueued; busy: boolean; onPick: (mode: PhoneQueueMode) => void; onFix: () => void; onRemove: () => void; onClose: () => void;
+}) {
+  return (
+    <Sheet title={w.queueTitle} closeLabel={w.close} onClose={onClose}>
+      <View style={s.quote}><T numberOfLines={6} style={{ fontSize: 14.5 }}>{item.text}</T></View>
+      {QUEUE.map(([mode, d]) => <Option key={mode} role="radio" d={d} title={w.queue[mode]} note={w.queueNotes[mode]} on={item.mode === mode} onPress={busy ? undefined : () => onPick(mode)} />)}
+      <View style={[s.two, { flexWrap: 'wrap' }]}>
+        <Button d={ICON.pencil} label={w.fixMessage} disabled={busy} onPress={onFix} style={{ flexGrow: 1 }} />
+        <Button d={ICON.trash} label={w.unqueue} disabled={busy} onPress={onRemove} style={{ flexGrow: 1 }} />
+      </View>
+    </Sheet>
+  );
+}
+
+/** A list of models this long gets a page of its own. */
+const LONG = 8;
+
+/** The model and how hard it thinks, in one place. A tap works at once and the sheet stays open. */
+export function ModelSheet({ w, hint, context, load, apply, setManager, explain, onClose }: {
+  w: Words; hint: string;
+  /** How full the memory of the conversation is, in percent. */
+  context?: number | null;
+  load: () => Promise<PhoneModels>; explain: (e: unknown) => string;
   /** `before`: what works now. Resolves to what to tell the user. */
   apply: (next: PhoneModels, before: PhoneModels) => Promise<string>;
   /** Resolves to what to tell the user, too. */
@@ -58,7 +110,7 @@ export function ModelSheet({ w, hint, permission, load, apply, setManager, expla
 }) {
   const [data, setData] = useState<PhoneModels | null>(null);
   const [error, setError] = useState('');
-  /** The agent whose models are shown, when it is not the one of the conversation. */
+  /** The agent whose long list is open. */
   const [open, setOpen] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [note, setNote] = useState({ text: '', wrong: false });
@@ -73,8 +125,7 @@ export function ModelSheet({ w, hint, permission, load, apply, setManager, expla
     return () => { alive = false; };
   }, [explain]);
 
-  const done = <Button kind="soft" label={w.done} onPress={onClose} style={s.done} />;
-  if (!data) return <Sheet title={w.model} closeLabel={w.close} onClose={onClose} action={done}><Empty text={error || w.loading} /></Sheet>;
+  if (!data) return <Sheet title={w.model} closeLabel={w.close} onClose={onClose}><Empty text={error || w.loading} /></Sheet>;
 
   const pick = (agent: string, model: string, effort: string) => {
     const next = { ...data, agent, model, effort };
@@ -119,54 +170,58 @@ export function ModelSheet({ w, hint, permission, load, apply, setManager, expla
   };
   const auto = data.agents.find((a) => a.id === 'auto');
   const agents = data.agents.filter((a) => a !== auto);
-  const byItself = !!auto && data.agent === auto.id;
-  const shown = agents.find((a) => a.id === (open ?? data.agent)) ?? (byItself ? undefined : agents[0]);
-  const mine = !!shown && shown.id === data.agent;
-  const model = mine ? shown.models.find((m) => m.id === data.model) : undefined;
+  const model = agents.find((a) => a.id === data.agent)?.models.find((m) => m.id === data.model);
+  const efforts = model?.efforts ?? [];
+  const short = efforts.length > 3;
   const wanted = query.trim().toLocaleLowerCase();
-  const models = shown?.models.filter((m) => m.name.toLocaleLowerCase().includes(wanted)) ?? [];
-  const footer = model?.efforts.length ? <EffortSlider w={w} efforts={model.efforts} value={data.effort} onPick={(e) => pick(data.agent, data.model, e)} /> : null;
+  const row = (a: PhoneAgent, m: PhoneModel) => {
+    const on = a.id === data.agent && m.id === data.model;
+    return (
+      <Option
+        key={`${a.id}:${m.id}`} role="radio" left={<Mark agent={a.id} />} title={m.name} note={m.rates?.[effortFor(m.efforts, data.effort)] ?? w.models[m.id]} on={on}
+        onPress={() => { if (!on) pick(a.id, m.id, effortFor(m.efforts, data.effort)); }}
+      />
+    );
+  };
+  const status = note.text || hint;
+  const long = agents.find((a) => a.id === open);
+  if (long) {
+    const found = long.models.filter((m) => m.name.toLocaleLowerCase().includes(wanted));
+    return (
+      <Sheet title={long.name} closeLabel={w.close} onClose={onClose}>
+        <Option d={ICON.back} title={w.allModels} onPress={() => { setOpen(null); setQuery(''); }} />
+        <Search w={w} value={query} onChange={setQuery} />
+        {found.map((m) => row(long, m))}
+        {found.length ? null : <Empty text={w.nothingFound} />}
+      </Sheet>
+    );
+  }
   return (
-    <Sheet title={w.model} closeLabel={w.close} onClose={onClose} action={done} footer={footer}>
-      <T look="sm" muted={!note.wrong} color={note.wrong ? C.minus : undefined} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
-        {shown && !mine && data.agent ? w.modelMove(shown.name) : note.text || hint}
-      </T>
-      {auto ? (
-        <Row
-          min={54} left={<View style={s.mode}><Icon d={ICON.spark} size={18} color={C.brand} /></View>} title={auto.name} note={w.autoNote} bold={byItself}
-          onPress={() => { if (byItself) setOpen(null); else pick(auto.id, '', ''); }} right={byItself ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
+    <Sheet title={w.model} closeLabel={w.close} onClose={onClose}>
+      {efforts.length ? (
+        <Segment
+          name={w.effortRow} value={data.effort} onPick={(e) => pick(data.agent, data.model, e)}
+          items={efforts.map((e) => ({ id: e, label: (short && w.effortShort[e]) || big(w.effort[e] ?? e), say: big(w.effort[e] ?? e) }))}
         />
       ) : null}
+      {status ? <T look="sm" muted={!note.wrong} color={note.wrong ? C.minus : undefined} accessibilityLiveRegion="polite" style={{ paddingHorizontal: 10, paddingBottom: 8 }}>{status}</T> : null}
+      {auto ? <Option role="radio" d={ICON.spark} title={auto.name} note={w.autoNote} on={data.agent === auto.id} onPress={() => { if (data.agent !== auto.id) pick(auto.id, '', ''); }} /> : null}
+      {agents.map((a) => {
+        if (!a.models.length) return <Option key={a.id} role="radio" left={<Mark agent={a.id} />} title={a.name} on={a.id === data.agent} onPress={() => { if (a.id !== data.agent) pick(a.id, '', ''); }} />;
+        if (a.models.length <= LONG) return a.models.map((m) => row(a, m));
+        const mine = a.id === data.agent;
+        return (
+          <Option
+            key={a.id} left={<Mark agent={a.id} />} title={a.name} note={mine ? model?.name ?? modelName(data.model) : undefined} on={mine} onPress={() => setOpen(a.id)}
+            right={<Icon d={ICON.right} size={16} color={C.subtle} />}
+          />
+        );
+      })}
+      {data.agents.length ? null : <Option title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
       {data.manager === undefined ? null : (
-        <SwitchRow left={<View style={s.mode}><Crown size={18} /></View>} title={w.manager} note={w.managerNote} on={data.manager} onChange={() => lead(!data.manager)} />
+        <SwitchRow left={<View style={{ width: 28, alignItems: 'center' }}><Crown size={18} /></View>} title={w.manager} note={w.managerNote} on={data.manager} onChange={() => lead(!data.manager)} />
       )}
-      {agents.length > 1 ? (
-        <View accessibilityRole="radiogroup" accessibilityLabel={w.agent} style={[s.choices, { paddingHorizontal: 16, paddingVertical: 8 }]}>
-          {agents.map((a) => (
-            <Choice
-              key={a.id} label={a.name} on={a.id === shown?.id} left={<Mark agent={a.id} />} style={{ paddingLeft: 10 }}
-              onPress={() => {
-                setQuery('');
-                // An agent without a choice of models starts at once; the others when the model is chosen.
-                if (a.models.length > 1 || a.id === data.agent) setOpen(a.id);
-                else pick(a.id, a.models[0]?.id ?? '', effortFor(a.models[0]?.efforts ?? [], data.effort));
-              }}
-            />
-          ))}
-        </View>
-      ) : null}
-      {(shown?.models.length ?? 0) > 10 ? (
-        <TextInput value={query} onChangeText={setQuery} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16, marginVertical: 8 }]} />
-      ) : null}
-      {models.map((m) => (
-        <Row
-          key={m.id} min={54} title={m.name} note={m.rates?.[effortFor(m.efforts, data.effort)] ?? w.models[m.id]} bold={m === model} onPress={() => { if (shown && m !== model) pick(shown.id, m.id, effortFor(m.efforts, data.effort)); }}
-          right={m === model ? <Icon d={ICON.check} size={20} width={2.2} /> : null}
-        />
-      ))}
-      {wanted && !models.length ? <Empty text={w.nothingFound} /> : null}
-      {shown || byItself ? null : <Row min={54} title={modelName(data.model) || w.modelUnknown} note={w.modelOther} />}
-      {permission ? <><Section name={w.permissionRow} /><Row min={54} title={w.permissionLong[permission] ?? permission} note={w.permissionNote} /></> : null}
+      {typeof context === 'number' ? <T look="sm" muted style={s.note}>{w.contextUsed(Math.round(context))}</T> : null}
     </Sheet>
   );
 }
@@ -195,10 +250,10 @@ export function TextSheet({ w, title, hint, long, load, save, onClose }: {
   };
   return (
     <Sheet title={title} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 16, gap: 12 }}>
+      <View style={{ gap: 12 }}>
         <TextInput
           autoCorrect={long} multiline={long} autoFocus={!long} value={text ?? ''} editable={text !== null && !busy} onChangeText={setText} onSubmitEditing={long ? undefined : () => { void send(); }}
-          accessibilityLabel={hint} placeholder={text === null && !error ? w.loading : hint} placeholderTextColor={C.muted} style={[s.field, long && { minHeight: 200, maxHeight: 360, textAlignVertical: 'top', lineHeight: 23 }]}
+          accessibilityLabel={hint} placeholder={text === null && !error ? w.loading : hint} placeholderTextColor={C.subtle} style={[FIELD.one, long && { minHeight: 200, maxHeight: 360, textAlignVertical: 'top', lineHeight: 22 }]}
         />
         {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
         <Button kind="main" label={busy ? w.saving : w.save} disabled={busy || text === null || (!long && !text.trim())} onPress={() => { void send(); }} />
@@ -267,62 +322,64 @@ export function NewSessionSheet({ w, computer, preset, place, act, explain, onDo
     const items: Item[] = picking === 'project'
       ? (choices?.projects ?? [])
         .filter((p) => `${p.name} ${p.path}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-        .map((p) => ({ name: p.name, note: p.path, on: p.path === project, run: () => { setProject(p.path); back(); } }))
+        .map((p) => ({ name: p.name, d: ICON.folder, note: p.path, on: p.path === project, run: () => { setProject(p.path); back(); } }))
       : picking === 'agent'
-        ? (choices?.agents ?? []).map((a) => ({ name: a.name, on: a.id === agent, run: () => { setAgent(a.id); back(); } }))
+        ? (choices?.agents ?? []).map((a) => ({ name: a.name, left: <Mark agent={a.id} />, on: a.id === agent, run: () => { setAgent(a.id); back(); } }))
         : [
-          { name: w.projectFolder, note: w.projectFolderNote, on: !own, run: () => { setCopy(false); back(); } },
-          { name: w.newCopy, note: w.newCopyNote, on: own, run: () => { setCopy(true); back(); } },
+          { name: w.projectFolder, d: ICON.folder, note: w.projectFolderNote, on: !own, run: () => { setCopy(false); back(); } },
+          { name: w.newCopy, d: ICON.worktree, note: w.newCopyNote, on: own, run: () => { setCopy(true); back(); } },
         ];
     return (
       <Sheet title={picking === 'project' ? w.project : picking === 'agent' ? w.agent : w.branch} closeLabel={w.close} onClose={back}>
-        {picking === 'project' && (choices?.projects.length ?? 0) > 8 ? (
-          <TextInput value={query} onChangeText={setQuery} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.muted} style={[s.field, { marginHorizontal: 16, marginBottom: 8 }]} />
-        ) : null}
-        {items.map((item) => <Row key={item.note ?? item.name} min={54} title={item.name} note={item.note} onPress={item.run} right={item.on ? <Icon d={ICON.check} size={20} width={2.2} /> : null} />)}
+        {picking === 'project' && (choices?.projects.length ?? 0) > 8 ? <Search w={w} value={query} onChange={setQuery} /> : null}
+        {items.map((item) => <Option key={item.note ?? item.name} d={item.d} left={item.left} title={item.name} note={item.note} onPress={item.run} on={item.on} />)}
         {items.length ? null : <Empty text={w.nothingFound} />}
       </Sheet>
     );
   }
-  const rows: ['project' | 'agent' | 'branch' | null, string, string][] = [
-    ['project', w.project, here?.name ?? (choices ? w.choose : w.loading)],
-    ['agent', w.agent, choices?.agents.find((a) => a.id === agent)?.name ?? (choices ? w.choose : w.loading)],
-    [null, w.computer, computer],
-    [here?.git ? 'branch' : null, w.branch, own ? w.newCopy : w.projectFolder],
+  const rows: ['project' | 'agent' | 'branch' | null, string, string, ReactNode][] = [
+    ['project', w.project, here?.name ?? (choices ? w.choose : w.loading), <Icon d={ICON.folder} color={C.muted} />],
+    ['agent', w.agent, choices?.agents.find((a) => a.id === agent)?.name ?? (choices ? w.choose : w.loading), <Mark agent={agent} />],
+    [null, w.computer, computer, <Icon d={ICON.laptop} color={C.muted} />],
+    [here?.git ? 'branch' : null, w.branch, own ? w.newCopy : w.projectFolder, <Icon d={ICON.worktree} color={C.muted} />],
   ];
   return (
     <Sheet title={w.newSession} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 16, gap: 12 }}>
-        <Card style={{ marginHorizontal: 0, backgroundColor: C.raised }}>
-          {rows.map(([id, name, value]) => (
-            <Row
-              key={name} min={54} left={<T muted style={{ width: 92 }}>{name}</T>} title="" label={`${name}: ${value}`} onPress={id && choices ? () => setPicking(id) : undefined}
-              right={(
-                <View style={s.value}>
-                  <T one style={{ flexShrink: 1, textAlign: 'right' }}>{value}</T>
-                  {id ? <Icon d={ICON.right} size={16} width={2} color={C.muted} /> : null}
-                </View>
-              )}
-            />
-          ))}
-        </Card>
-        <TextInput autoCorrect multiline value={task} onChangeText={setTask} accessibilityLabel={w.task} placeholder={w.task} placeholderTextColor={C.muted} style={[s.field, s.task]} />
-        {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite">{error}</T> : null}
-        <Button kind="main" label={busy ? w.starting : w.start} disabled={busy || !project || !agent} onPress={() => { void start(); }} />
-      </View>
+      <Card>
+        {rows.map(([id, name, value, sign]) => (
+          <Row
+            key={name} left={<View style={{ width: 28, alignItems: 'center' }}>{sign}</View>} title={name} label={`${name}: ${value}`} onPress={id && choices ? () => setPicking(id) : undefined} style={{ paddingHorizontal: 10 }}
+            right={<Value text={value} open={!!id} />}
+          />
+        ))}
+      </Card>
+      <T style={s.label}>{w.task}</T>
+      <TextInput autoCorrect multiline value={task} onChangeText={setTask} accessibilityLabel={w.task} placeholder={w.ask} placeholderTextColor={C.subtle} style={[FIELD.one, { minHeight: 88, maxHeight: 180, textAlignVertical: 'top' }]} />
+      {error ? <T look="sm" color={C.minus} accessibilityLiveRegion="polite" style={{ marginTop: 10 }}>{error}</T> : null}
+      <Button kind="main" label={busy ? w.starting : w.start} disabled={busy || !project || !agent} onPress={() => { void start(); }} style={{ marginTop: 14 }} />
     </Sheet>
+  );
+}
+
+/** What is chosen now, at the end of a row. */
+export function Value({ text, open, off }: { text: string; open: boolean; off?: boolean }) {
+  return (
+    <View style={{ flexShrink: 1, maxWidth: '64%', flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+      <T one muted color={off ? C.subtle : undefined} style={{ flexShrink: 1, fontSize: 14, textAlign: 'right' }}>{text}</T>
+      {open ? <Icon d={ICON.down} size={15} color={C.muted} /> : null}
+    </View>
   );
 }
 
 export function BotSheet({ w, bot, busy, onRun, onClose }: { w: Words; bot: PhoneBot; busy: boolean; onRun: () => void; onClose: () => void }) {
   return (
     <Sheet title={bot.name} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 20, gap: 16 }}>
+      <View style={{ gap: 16 }}>
         <View style={{ flexDirection: 'row', gap: 12 }}>
           <BotFace bot={bot} busy={botWorks(bot)} />
           <T selectable muted style={{ flex: 1 }}>{botLine(bot, w)}</T>
         </View>
-        <Button kind="main" label={w.runNow} disabled={busy || bot.last?.status === 'running'} onPress={onRun} />
+        <Button kind="main" d={ICON.play} label={w.runNow} disabled={busy || bot.last?.status === 'running'} onPress={onRun} />
       </View>
     </Sheet>
   );
@@ -340,14 +397,12 @@ export function ClipboardSheet({ w, act, explain, onCopy, onSend, onClose }: {
   }, [act, explain]);
   return (
     <Sheet title={w.clipboard} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 16, gap: 12 }}>
-        <View style={s.clip}>
-          <T look="xs" muted>{w.onComputer}</T>
-          <T selectable numberOfLines={8} muted={!text}>{error || (text === null ? w.loading : text || w.emptyClipboard)}</T>
-        </View>
-        <Button kind="main" label={w.copyToPhone} disabled={!text} onPress={() => onCopy(text ?? '')} />
-        <Button label={w.sendClipboard} onPress={onSend} />
+      <View style={s.quote}>
+        <T look="xs" color={C.subtle}>{w.onComputer}</T>
+        <T selectable numberOfLines={6} muted={!text} style={{ fontSize: 14.5 }}>{error || (text === null ? w.loading : text || w.emptyClipboard)}</T>
       </View>
+      <Option d={ICON.download} title={w.copyToPhone} note={w.copyToPhoneNote} onPress={text ? () => onCopy(text) : undefined} />
+      <Option d={ICON.up} title={w.sendClipboard} note={w.sendClipboardNote} onPress={onSend} />
     </Sheet>
   );
 }
@@ -372,24 +427,21 @@ export function UnlockSheet({ w, name, onUnlock, onClose }: {
   };
   return (
     <Sheet title={w.unlockTitle(name)} closeLabel={w.close} onClose={onClose}>
-      <View style={{ paddingHorizontal: 16, gap: 12 }}>
+      <View style={{ gap: 12 }}>
         <TextInput
           autoFocus secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" importantForAutofill="no" editable={!busy}
-          value={password} onChangeText={setPassword} onSubmitEditing={() => { void send(); }} accessibilityLabel={w.password} placeholder={w.password} placeholderTextColor={C.muted} style={s.field}
+          value={password} onChangeText={setPassword} onSubmitEditing={() => { void send(); }} accessibilityLabel={w.password} placeholder={w.password} placeholderTextColor={C.subtle} style={FIELD.one}
         />
         <T look="sm" muted={!error} color={error ? C.minus : undefined} accessibilityLiveRegion="polite">{error || w.unlockNote}</T>
-        <Button kind="main" label={busy ? w.unlocking : w.unlock} disabled={busy || !password} onPress={() => { void send(); }} />
+        <Button kind="main" d={ICON.unlock} label={busy ? w.unlocking : w.unlock} disabled={busy || !password} onPress={() => { void send(); }} />
       </View>
     </Sheet>
   );
 }
 
-const s = StyleSheet.create({
-  value: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  field: { minHeight: 48, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', backgroundColor: C.field, color: C.text, fontFamily: FONTS.sans, fontSize: 16, paddingHorizontal: 16, paddingVertical: 12 },
-  task: { minHeight: 76, maxHeight: 180, textAlignVertical: 'top' },
-  done: { minHeight: 36, paddingHorizontal: 16, marginBottom: 6 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  mode: { width: 24, alignItems: 'center' },
-  clip: { gap: 4, borderRadius: 16, backgroundColor: C.raised, padding: 14 },
-});
+const s = themed(() => StyleSheet.create({
+  note: { paddingVertical: 11, paddingHorizontal: 10 },
+  two: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  label: { marginTop: 14, marginBottom: 7, fontSize: 14, fontWeight: '600' },
+  quote: { gap: 2, marginBottom: 6, paddingVertical: 10, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 11, backgroundColor: C.card },
+}));

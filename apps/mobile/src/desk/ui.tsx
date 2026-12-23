@@ -1,6 +1,6 @@
 import { Children, useEffect, useState, type ReactNode } from 'react';
 import {
-  Animated, Easing, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, View,
+  Animated, Easing, KeyboardAvoidingView, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -347,15 +347,16 @@ export function Choice({ label, say, on, onPress, left, count, tight, style }: {
   );
 }
 
-/** Two or more views of the same thing. */
-export function Segment({ name, items, value, onPick }: { name: string; items: [string, string][]; value: string; onPick: (id: string) => void }) {
+/** A few values of one setting. More than four take a line of their own, so that they fit on a small phone. `say`: the whole name of a short one. */
+export function Segment({ name, items, value, onPick }: { name: string; items: { id: string; label: string; say?: string }[]; value: string; onPick: (id: string) => void }) {
+  const wide = items.length > 4;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingTop: 4, paddingHorizontal: 10, paddingBottom: 10 }}>
+    <View style={[{ gap: wide ? 6 : 12, paddingTop: 4, paddingHorizontal: 10, paddingBottom: 10 }, !wide && { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
       <T muted style={{ fontSize: 14 }}>{name}</T>
       <View accessibilityRole="radiogroup" accessibilityLabel={name} style={styles.segment}>
-        {items.map(([id, label]) => (
-          <Pressable key={id} accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: id === value }} onPress={() => onPick(id)} style={[styles.part, id === value && { backgroundColor: C.cta }]}>
-            <T look="sm" color={id === value ? C.ink : C.muted} style={MEDIUM}>{label}</T>
+        {items.map(({ id, label, say }) => (
+          <Pressable key={id} accessibilityRole="radio" accessibilityLabel={say ?? label} accessibilityState={{ checked: id === value }} onPress={() => onPick(id)} style={[styles.part, wide && { flexGrow: 1, alignItems: 'center', paddingHorizontal: 4 }, id === value && { backgroundColor: C.cta }]}>
+            <T look="sm" one color={id === value ? C.ink : C.muted} style={MEDIUM}>{label}</T>
           </Pressable>
         ))}
       </View>
@@ -412,7 +413,17 @@ export const FIELD = themed(() => StyleSheet.create({
   bare: { flex: 1, paddingVertical: 0, color: C.text, fontFamily: FONTS.sans, fontSize: 16 },
 }));
 
+export function SearchField({ label, value, onChange, autoFocus }: { label: string; value: string; onChange: (text: string) => void; autoFocus?: boolean }) {
+  return (
+    <View style={styles.search}>
+      <Icon d={ICON.search} size={17} color={C.subtle} />
+      <TextInput autoFocus={autoFocus} value={value} onChangeText={onChange} accessibilityLabel={label} placeholder={label} placeholderTextColor={C.subtle} returnKeyType="search" style={FIELD.bare} />
+    </View>
+  );
+}
+
 const styles = themed(() => StyleSheet.create({
+  search: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 2, marginHorizontal: 16, paddingHorizontal: 13, borderWidth: 1, borderColor: C.edge, borderRadius: 11, backgroundColor: C.card },
   mark: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: C.edge, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
   crown: { position: 'absolute', top: -15, left: 5 },
   ring: { position: 'absolute', top: -5, left: -5, right: -5, bottom: -5, borderRadius: 12, borderWidth: 1.5, borderColor: C.accent },

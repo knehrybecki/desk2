@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
-import type { PhoneAsk, PhoneBot, PhoneTurn } from '@desk2/protocol';
+import { Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import type { PhoneAsk, PhoneBlock, PhoneBot, PhoneQueued, PhoneTurn } from '@desk2/protocol';
 import { FONTS } from '../theme';
 import type { ApprovalBlock, PermissionView } from '../permissionView';
 import { BotFace } from './BotFace';
-import { agentName, allFiles, changes, folderName, isShell, lasted } from './logic';
+import { agentName, changes, folderName, lasted } from './logic';
 import { Markdown } from './Markdown';
-import { Action, AgentIcon, Button, C, Crown, Dot, Empty, Icon, IconButton, ICON, MEDIUM, Page, Round, Row, STRONG, T, Top } from './ui';
+import { AgentIcon, Badge, Button, C, Empty, FIELD, Icon, IconButton, ICON, Keyboard, Mark, MEDIUM, Page, Send, Spinner, STRONG, T, TERMINAL, themed, type Tone } from './ui';
 import type { Words } from './words';
 
 export interface Ask {
@@ -15,111 +15,163 @@ export interface Ask {
   title?: string; questions?: PhoneAsk['questions'];
   /** The bot that asks; missing: the agent. */
   who?: string;
+  /** The agent can be allowed the same thing from now on. */
+  always?: boolean;
 }
 /** `answers`: by the text of each question. */
-type OnAnswer = (allow: boolean, answers?: Record<string, string>) => void;
+type OnAnswer = (allow: boolean, answers?: Record<string, string>, always?: boolean) => void;
 
-/** Back, the title in the middle, the menu and the number of open sessions. */
-function SessionTop({ w, title, note, agent, manager, tabs, onBack, onMenu, onTabs }: {
-  w: Words; title: string; note: string; agent?: string; manager?: boolean; tabs: number; onBack: () => void; onMenu?: () => void; onTabs?: () => void;
+/** Back, whose conversation it is and what it does now. A tap on the name opens the tree of sessions. */
+function SessionTop({ w, title, note, mark, state, onBack, onMenu, onTabs }: {
+  w: Words; title: string; note: string; mark?: ReactNode; state?: [string, Tone]; onBack: () => void; onMenu?: () => void; onTabs?: () => void;
 }) {
   return (
-    <Top onBack={onBack} backLabel={onTabs ? w.backToSessions : w.backToList} middle={(
-      <Pressable accessibilityRole={onMenu ? 'button' : 'header'} accessibilityLabel={[title, manager && w.manager, onMenu && w.more].filter(Boolean).join(', ')} disabled={!onMenu} onPress={onMenu} style={s.title}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7, maxWidth: '100%' }}>
-          {agent ? <AgentIcon agent={agent} /> : null}
-          {manager ? <Crown size={15} /> : null}
-          <T bold one style={{ flexShrink: 1 }}>{title}</T>
+    <View style={s.top}>
+      <IconButton d={ICON.back} label={onTabs ? w.backToSessions : w.backToList} onPress={onBack} />
+      <Pressable accessibilityRole={onTabs ? 'button' : 'header'} accessibilityLabel={title} accessibilityHint={onTabs ? w.showTree : undefined} disabled={!onTabs} onPress={onTabs} style={s.title}>
+        {mark}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <T one style={{ lineHeight: 19, ...STRONG }}>{title}</T>
+          {note ? <T mono look="xs" muted one>{note}</T> : null}
         </View>
-        <T look="xs" muted one>{note}</T>
       </Pressable>
-    )}>
-      {onMenu ? <IconButton d={ICON.more} width={2.6} label={w.more} onPress={onMenu} /> : <View style={{ width: 44 }} />}
-      {onTabs ? (
-        <IconButton label={`${w.openTabs}: ${tabs}`} onPress={onTabs}>
-          <View style={s.tabs}><T style={{ fontSize: 13, lineHeight: 20, ...STRONG }}>{String(tabs)}</T></View>
-        </IconButton>
-      ) : null}
-    </Top>
+      {state ? <Badge text={state[0]} tone={state[1]} /> : null}
+      {onMenu ? <IconButton d={ICON.more} label={w.more} onPress={onMenu} /> : <View style={{ width: 8 }} />}
+    </View>
   );
 }
 
-function Steps({ w, turn, busy, now }: { w: Words; turn: PhoneTurn; busy: boolean; now: number }) {
+type Step = Extract<PhoneBlock, { kind: 'step' }>;
+const stepText = (b: Step) => [b.name, b.detail].filter(Boolean).join(': ');
+
+/** Several steps in a row, folded into one line. */
+function Steps({ w, steps }: { w: Words; steps: Step[] }) {
   const [open, setOpen] = useState(false);
-  const steps = turn.blocks.filter((b) => b.kind === 'step');
-  if (!steps.length && !busy) return null;
-  const time = lasted((busy ? now : turn.ended) - turn.started, w);
+  const one = steps.length === 1;
+  const text = one ? stepText(steps[0]) : `${[...new Set(steps.map((b) => b.name))].join(', ')} · ${w.stepCount(steps.length)}`;
   return (
     <View>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} disabled={!steps.length} onPress={() => setOpen(!open)} style={s.fold}>
-        <Dot size={16} off={!busy} />
-        <T look="sm" color={busy ? C.brand : C.muted}>{busy ? `${w.working1} ${time}` : w.worked(time)}</T>
-        {steps.length ? <Icon d={open ? ICON.down : ICON.right} size={16} width={2} color={C.muted} /> : null}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={text} onPress={() => setOpen(!open)} style={s.step}>
+        <Icon d={ICON.tool} size={16} color={C.muted} />
+        <T muted one style={{ flexShrink: 1, fontSize: 14 }}>{text}</T>
+        <Icon d={open ? ICON.down : ICON.right} size={16} color={C.muted} />
       </Pressable>
       {open ? (
-        <View style={s.steps}>
-          <View style={s.axis} />
-          {steps.map((b, i) => (b.kind === 'step' ? (
-            <View key={i} style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={s.step} />
-              <T look="sm" muted numberOfLines={2} style={{ flex: 1 }}>{[b.name, b.detail].filter(Boolean).join(': ')}</T>
-            </View>
-          ) : null))}
-        </View>
+        <View style={s.steps}>{steps.map((b, i) => <T key={i} selectable mono look="xs" muted numberOfLines={one ? undefined : 3}>{stepText(b)}</T>)}</View>
       ) : null}
     </View>
   );
 }
 
-/** Who answers: a bot by its face, an agent by its sign. */
-function Speaker({ name, agent, bot, busy }: { name: string; agent: string; bot?: PhoneBot; busy: boolean }) {
+function CommandRow({ w, step }: { w: Words; step: Step }) {
+  const [open, setOpen] = useState(false);
+  const how = step.state === 'done' && step.ms !== undefined ? lasted(step.ms, w) : step.state ? w.commandStates[step.state] : '';
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-      {bot ? <BotFace bot={bot} small busy={busy} /> : <View style={s.speaker}>{agent ? <AgentIcon agent={agent} size={16} /> : <Dot size={18} />}</View>}
-      <T look="sm" bold one style={{ flexShrink: 1 }}>{name}</T>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={[step.detail, how].filter(Boolean).join(', ')} onPress={() => setOpen(!open)} style={s.command}>
+      <Icon d={ICON.terminal} size={16} color={C.subtle} />
+      <T mono numberOfLines={open ? undefined : 1} style={{ flex: 1, fontSize: 13, lineHeight: 18 }}>{step.detail || step.name}</T>
+      {how ? <T look="sm" color={step.state === 'failed' ? C.minus : C.muted}>{how}</T> : null}
+    </Pressable>
+  );
+}
+
+/** Text and steps in the order in which they came: neighbouring steps make one line, a command has its own. */
+export function parts(blocks: PhoneBlock[]): (Exclude<PhoneBlock, Step> | { kind: 'steps'; steps: Step[] } | { kind: 'command'; step: Step })[] {
+  const out: ReturnType<typeof parts> = [];
+  for (const b of blocks) {
+    const last = out[out.length - 1];
+    if (b.kind !== 'step') out.push(b);
+    else if (b.command) out.push({ kind: 'command', step: b });
+    else if (last?.kind === 'steps') last.steps.push(b);
+    else out.push({ kind: 'steps', steps: [b] });
+  }
+  return out;
+}
+
+function Files({ w, files, onOpen }: { w: Words; files: PhoneTurn['files']; onOpen: () => void }) {
+  const sum = changes(files);
+  if (!sum) return null;
+  const row = (key: string, name: string, added: number, removed: number, mono: boolean) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${name}, +${added} −${removed}`} onPress={onOpen} style={({ pressed }) => [s.command, pressed && { backgroundColor: C.raised }]}>
+      <Icon d={ICON.file} size={16} color={C.subtle} />
+      <T mono={mono} one style={{ flex: 1, fontSize: 13, lineHeight: 18 }}>{name}</T>
+      <T mono look="sm" color={C.done} style={MEDIUM}>{`+${added}`}</T>
+      <T mono look="sm" color={C.minus} style={MEDIUM}>{`−${removed}`}</T>
+      <Icon d={ICON.right} size={16} color={C.subtle} />
+    </Pressable>
+  );
+  if (sum.count > 3) return row('all', w.changedFiles(sum.count), sum.added, sum.removed, false);
+  return <View style={{ gap: 8 }}>{[...new Set(files.map((f) => f.path))].map((path) => { const one = changes(files.filter((f) => f.path === path))!; return row(path, folderName(path), one.added, one.removed, true); })}</View>;
+}
+
+const clock = (ms: number) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function Mine({ text, time, faded }: { text: string; time?: string; faded?: boolean }) {
+  return (
+    <View style={[s.mine, faded && { opacity: 0.6 }]}>
+      <View style={s.bubble}><T selectable style={{ fontSize: 16, lineHeight: 23 }}>{text}</T></View>
+      {time ? <T mono look="xs" color={C.subtle}>{time}</T> : null}
     </View>
   );
 }
 
-function Turn({ w, turn, agent, bots, busy, now, onFiles }: {
-  w: Words; turn: PhoneTurn; agent: string; bots: PhoneBot[]; busy: boolean; now: number; onFiles: (files: PhoneTurn['files']) => void;
+function Turn({ w, turn, model, busy, now, onFiles }: {
+  w: Words; turn: PhoneTurn;
+  /** What answered, when that is known: only of the last one. */
+  model: string; busy: boolean; now: number; onFiles: (files: PhoneTurn['files']) => void;
 }) {
-  const sum = changes(turn.files);
-  // In the channel of the team each answer says whose it is.
-  const bot = turn.by ? bots.find((b) => b.name === turn.by) : bots.length === 1 ? bots[0] : undefined;
-  const name = turn.by || bot?.name || (agent && !isShell(agent) ? agentName(agent, w) : '');
-  const answers = busy || turn.blocks.length > 0 || !!sum;
+  const answers = busy || turn.blocks.length > 0 || turn.files.length > 0;
   return (
     <>
-      {turn.user ? <View style={s.mine}><T selectable style={{ lineHeight: 23 }}>{turn.user}</T></View> : null}
-      <View style={{ gap: 12 }}>
-        {name && answers ? <Speaker name={name} agent={agent} bot={bot} busy={busy} /> : null}
-        <Steps w={w} turn={turn} busy={busy} now={now} />
-        {turn.blocks.map((b, i) => (b.kind === 'text' ? <Markdown key={i} text={b.text} /> : b.kind === 'peer' ? (
+      {turn.user ? <Mine text={turn.user} time={turn.started ? clock(turn.started) : undefined} /> : null}
+      {turn.by && answers ? <T look="sm" color={C.subtle} style={{ marginBottom: -10 }}>{turn.by}</T> : null}
+      {parts(turn.blocks).map((b, i) => (b.kind === 'text' ? <Markdown key={i} text={b.text} /> : b.kind === 'steps' ? <Steps key={i} w={w} steps={b.steps} />
+        : b.kind === 'command' ? <CommandRow key={i} w={w} step={b.step} /> : (
           <View key={i} style={s.peer}>
             <T look="xs" muted style={STRONG}>{b.sent ? w.sentTo(b.who) : w.gotFrom(b.who)}</T>
             <Markdown text={b.text} />
           </View>
-        ) : null))}
-        {sum ? (
-          <Pressable
-            accessibilityRole="button" accessibilityLabel={`${w.changedFiles(sum.count)}, +${sum.added} −${sum.removed}`}
-            onPress={() => onFiles(turn.files)} style={({ pressed }) => [s.files, pressed && { opacity: 0.7 }]}
-          >
-            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <T style={{ fontSize: 15, ...MEDIUM }}>{w.changedFiles(sum.count)}</T>
-              <T look="xs" muted one>{w.andOthers(sum.first, sum.count - 1)}</T>
-            </View>
-            <T mono look="sm" color={C.done}>{`+${sum.added}`}</T>
-            <T mono look="sm" color={C.minus}>{`−${sum.removed}`}</T>
-          </Pressable>
-        ) : null}
-      </View>
+        )))}
+      <Files w={w} files={turn.files} onOpen={() => onFiles(turn.files)} />
+      {busy ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Spinner size={16} /><T muted style={{ fontSize: 14 }}>{`${w.working1} ${lasted(now - turn.started, w)}`}</T></View>
+      ) : answers && turn.ended > turn.started ? <T color={C.subtle} style={{ marginTop: -4, fontSize: 12.5, lineHeight: 17 }}>{[w.worked(lasted(turn.ended - turn.started, w)), model].filter(Boolean).join(' · ')}</T> : null}
     </>
   );
 }
 
-/** Questions with ready answers and a place for one's own. */
+/** The frame of what waits for the user: amber, like the cards on the computer. */
+function Waits({ what, title, children }: { what: string; title: string; children: ReactNode }) {
+  return (
+    <View style={s.ask}>
+      <T look="sm" color={C.waiting} style={MEDIUM}>{what}</T>
+      <T accessibilityRole="header" style={{ marginTop: 3, fontSize: 16, letterSpacing: -0.24, ...STRONG }}>{title}</T>
+      {children}
+    </View>
+  );
+}
+
+/** One question with ready answers: a tap answers. One's own answer goes where every message is written. */
+function QuickQuestion({ w, question: q, busy, onAnswer }: { w: Words; question: PhoneAsk['questions'][number]; busy: boolean; onAnswer: OnAnswer }) {
+  return (
+    <Waits what={w.asksQuestion} title={q.question}>
+      <ScrollView nestedScrollEnabled style={{ maxHeight: 300, flexGrow: 0, marginTop: 10, marginBottom: 8 }} contentContainerStyle={{ gap: 6 }}>
+        {q.options.map((option) => (
+          <Pressable key={option} accessibilityRole="button" accessibilityLabel={option} disabled={busy} onPress={() => onAnswer(true, { [q.question]: option })} style={({ pressed }) => [s.option, pressed && { backgroundColor: C.raised }]}>
+            <T style={{ flex: 1, fontSize: 14, ...MEDIUM }}>{option}</T>
+            <Icon d={ICON.right} size={16} color={C.subtle} />
+          </Pressable>
+        ))}
+      </ScrollView>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <T look="sm" color={C.subtle} style={{ flex: 1 }}>{w.orOwn}</T>
+        <Button kind="quiet" label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
+      </View>
+    </Waits>
+  );
+}
+
+/** Several questions, or several answers to one: chosen first, then sent together. */
 function QuestionCard({ w, who, questions, busy, onAnswer }: { w: Words; who: string; questions: PhoneAsk['questions']; busy: boolean; onAnswer: OnAnswer }) {
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [own, setOwn] = useState<Record<string, string>>({});
@@ -133,36 +185,35 @@ function QuestionCard({ w, who, questions, busy, onAnswer }: { w: Words; who: st
     if (!q.multi) setOwn((all) => ({ ...all, [q.question]: '' }));
   };
   return (
-    <View style={s.ask}>
-      <T bold>{w.asksYou(who)}</T>
-      <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 340, flexGrow: 0 }} contentContainerStyle={{ gap: 14 }}>
+    <Waits what={w.asksQuestion} title={w.asksYou(who)}>
+      <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 300, flexGrow: 0, marginTop: 8 }} contentContainerStyle={{ gap: 14 }}>
         {questions.map((q) => (
-          <View key={q.question} style={{ gap: 8 }}>
-            <T>{q.question}</T>
+          <View key={q.question} style={{ gap: 6 }}>
+            <T style={MEDIUM}>{q.question}</T>
             {q.options.map((option) => {
               const on = !!picked[q.question]?.includes(option);
               return (
                 <Pressable
                   key={option} accessibilityRole={q.multi ? 'checkbox' : 'radio'} accessibilityState={{ checked: on }} accessibilityLabel={option} disabled={busy} onPress={() => pick(q, option)}
-                  style={[s.option, on && { borderColor: C.brand, backgroundColor: C.tint }]}
+                  style={[s.option, on && { borderColor: C.accent, backgroundColor: C.tint }]}
                 >
-                  <T style={{ flex: 1, fontSize: 15 }}>{option}</T>
-                  {on ? <Icon d={ICON.check} size={18} width={2.2} /> : null}
+                  <T style={{ flex: 1, fontSize: 14, ...MEDIUM }}>{option}</T>
+                  {on ? <Icon d={ICON.check} size={18} /> : null}
                 </Pressable>
               );
             })}
             <TextInput
-              autoCorrect value={own[q.question] ?? ''} editable={!busy} accessibilityLabel={`${w.ownAnswer}: ${q.question}`} placeholder={w.ownAnswer} placeholderTextColor={C.muted} style={s.own}
+              autoCorrect value={own[q.question] ?? ''} editable={!busy} accessibilityLabel={`${w.ownAnswer}: ${q.question}`} placeholder={w.ownAnswer} placeholderTextColor={C.subtle} style={[FIELD.one, { minHeight: 44 }]}
               onChangeText={(text) => { setOwn((all) => ({ ...all, [q.question]: text })); if (!q.multi && text) setPicked((all) => ({ ...all, [q.question]: [] })); }}
             />
           </View>
         ))}
       </ScrollView>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button kind="soft" label={w.reject} disabled={busy} onPress={() => onAnswer(false)} style={{ flex: 1 }} />
-        <Button kind="main" label={w.reply} disabled={busy || Object.values(answers).some((a) => !a)} onPress={() => onAnswer(true, answers)} style={{ flex: 1 }} />
+      <View style={s.buttons}>
+        <Button kind="main" label={w.reply} disabled={busy || Object.values(answers).some((a) => !a)} onPress={() => onAnswer(true, answers)} />
+        <Button label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
       </View>
-    </View>
+    </Waits>
   );
 }
 
@@ -174,33 +225,61 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
     const timer = setTimeout(() => setReady(true), 700);
     return () => clearTimeout(timer);
   }, []);
-  if (ask.questions?.length) return <QuestionCard w={w} who={ask.who ?? agentName(agent, w)} questions={ask.questions} busy={busy} onAnswer={onAnswer} />;
+  const questions = ask.questions ?? [];
+  if (questions.length === 1 && !questions[0].multi && questions[0].options.length) return <QuickQuestion w={w} question={questions[0]} busy={busy || !ready} onAnswer={onAnswer} />;
+  if (questions.length) return <QuestionCard w={w} who={ask.who ?? agentName(agent, w)} questions={questions} busy={busy} onAnswer={onAnswer} />;
+  const wait = busy || !ready;
   return (
-    <View style={s.ask}>
-      <View style={{ gap: 6 }}>
-        <T bold>{ask.title || w.wants(agentName(agent, w))}</T>
-        {ask.view.full ? (
-          <ScrollView nestedScrollEnabled style={s.command} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}>
-            <T selectable mono style={{ fontSize: 13, lineHeight: 19 }}>{ask.view.full}</T>
-          </ScrollView>
-        ) : null}
-        {ask.reason ? <T look="sm" color={C.waiting}>{ask.reason}</T> : null}
+    <Waits what={w.asksApproval} title={ask.title || w.wants(agentName(agent, w))}>
+      {ask.view.full ? (
+        <ScrollView nestedScrollEnabled style={s.asked} contentContainerStyle={{ paddingVertical: 8, paddingHorizontal: 10 }}>
+          <T selectable mono style={{ fontSize: 13, lineHeight: 18 }}>{ask.view.full}</T>
+        </ScrollView>
+      ) : null}
+      {ask.reason ? <T look="sm" color={C.waiting} style={{ marginTop: 6 }}>{ask.reason}</T> : null}
+      <View style={s.buttons}>
+        <Button kind="main" label={w.allow} disabled={wait || !!ask.block} onPress={() => onAnswer(true)} />
+        {ask.always ? <Button label={w.alwaysAllow} disabled={wait || !!ask.block} onPress={() => onAnswer(true, undefined, true)} /> : null}
+        <Button label={w.reject} disabled={busy} onPress={() => onAnswer(false)} />
       </View>
-      <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button kind="soft" label={w.reject} disabled={busy} onPress={() => onAnswer(false)} style={{ flex: 1 }} />
-        <Button kind="main" label={w.allow} disabled={busy || !ready || !!ask.block} onPress={() => onAnswer(true)} style={{ flex: 1 }} />
+    </Waits>
+  );
+}
+
+/** A message that waits for its moment, or an answer given beside the work. */
+export function QueueRow({ w, item, busy, onOpen, onRemove }: { w: Words; item: PhoneQueued; busy: boolean; onOpen: () => void; onRemove: () => void }) {
+  const beside = item.state === 'running' ? w.besideAnswering : item.state === 'failed' ? w.besideFailed : '';
+  return (
+    <View style={s.queued}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${item.text}, ${beside || w.queue[item.mode]}`} disabled={busy || !!item.state} onPress={onOpen} style={s.queuedText}>
+          <Icon d={ICON.clock} size={16} color={C.subtle} />
+          <T one style={{ flex: 1, fontSize: 14 }}>{item.text}</T>
+          <T look="sm" color={item.state === 'failed' ? C.minus : C.text} style={STRONG}>{beside || w.queue[item.mode]}</T>
+          {item.state ? null : <Icon d={ICON.down} size={16} color={C.subtle} />}
+        </Pressable>
+        <IconButton d={ICON.close} size={17} label={w.unqueue} disabled={busy} onPress={onRemove} />
       </View>
+      {item.answer ? (
+        <ScrollView nestedScrollEnabled style={{ maxHeight: 180, flexGrow: 0 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12 }}><Markdown text={item.answer} /></ScrollView>
+      ) : null}
     </View>
   );
 }
 
 export interface ChatView {
-  agent: string; title: string; note: string; tabs: number;
+  agent: string; title: string; note: string;
+  /** Its state in words; missing where it has none. */
+  state?: [string, Tone];
   /** It leads other sessions: the crown. */
   manager?: boolean;
-  /** The bots that answer here: one, or the whole team. */
-  bots: PhoneBot[];
+  /** The bot that answers here. */
+  bot?: PhoneBot;
+  /** A sign other than the one of the agent. */
+  d?: string;
   turns: PhoneTurn[]; busy: boolean; cut: boolean;
+  /** Where it began: the project and its branch. */
+  from?: string; model: string;
   /** Shown instead of an empty conversation. */
   message: string | null;
   /** The same, for a conversation that has not begun. */
@@ -211,111 +290,134 @@ export interface ChatView {
   waiting: string[];
 }
 
-export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswer, onTerminal, composer, onBack, onMenu, onTabs, onFiles }: {
+export function ChatScreen({ w, now, chat, ask, answering, terminalHint, onAnswer, onTerminal, onStarter, composer, onBack, onMenu, onTabs, onFiles }: {
   w: Words; now: number; chat: ChatView; ask: Ask | null; answering: boolean; terminalHint: boolean;
   onAnswer: OnAnswer; onTerminal: () => void; composer: ReactNode;
+  /** One of the ready beginnings. */
+  onStarter: (text: string) => void;
   onBack: () => void; onMenu?: () => void; onTabs?: () => void; onFiles: (files: PhoneTurn['files']) => void;
 }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const atEnd = useRef(true);
   const [all, setAll] = useState(false);
   const turns = all ? chat.turns : chat.turns.slice(-8);
+  const toEnd = () => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); };
+  const mark = chat.bot ? <BotFace bot={chat.bot} row busy={chat.busy} /> : chat.d || chat.agent ? <Mark agent={chat.agent} d={chat.d} crown={chat.manager} /> : null;
+  const none = !chat.turns.length && !chat.waiting.length;
   return (
-    <Page bottom>
-      <SessionTop w={w} title={chat.title} note={chat.note} agent={chat.agent} manager={chat.manager} tabs={chat.tabs} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <Page bottom color={C.canvas}>
+      <SessionTop w={w} title={chat.title} note={chat.note} mark={mark} state={chat.state} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      <Keyboard>
         <ScrollView
           ref={list} style={{ flex: 1 }} keyboardShouldPersistTaps="handled" scrollEventThrottle={100}
           onScroll={({ nativeEvent: e }) => { atEnd.current = e.contentOffset.y + e.layoutMeasurement.height > e.contentSize.height - 80; }}
-          onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
-          onLayout={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
-          contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', paddingTop: 8, paddingHorizontal: 16, paddingBottom: 20, gap: 18 }}
+          onContentSizeChange={toEnd} onLayout={toEnd}
+          contentContainerStyle={{ flexGrow: 1, justifyContent: 'flex-end', gap: 14, paddingTop: 18, paddingHorizontal: 16, paddingBottom: 16 }}
         >
-          {turns.length < chat.turns.length
-            ? <Button kind="line" label={w.earlier} onPress={() => { atEnd.current = false; setAll(true); }} />
-            : chat.cut ? <T look="sm" muted style={{ textAlign: 'center' }}>{w.cut}</T> : null}
-          {chat.hello ? (
-            <View style={{ flex: 1, justifyContent: 'center', gap: 8, paddingHorizontal: 8, paddingBottom: 40 }}>
-              <T accessibilityRole="header" look="big">{chat.hello.title}</T><T muted>{chat.hello.text}</T>
-            </View>
+          {turns.length < chat.turns.length ? <Button kind="quiet" label={w.earlier} onPress={() => { atEnd.current = false; setAll(true); }} />
+            : chat.cut ? <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{w.cut}</T>
+              : chat.from && chat.turns.length ? <T look="sm" color={C.subtle} style={{ textAlign: 'center' }}>{w.startedIn(chat.from)}</T> : null}
+          {none && chat.bot ? <View style={{ alignItems: 'center', paddingTop: 36 }}><BotFace bot={chat.bot} big busy={chat.busy} /></View> : null}
+          {none && chat.hello ? (
+            <Empty title={chat.hello.title} text={chat.hello.text}>{w.starters.map((text) => <Button key={text} label={text} onPress={() => onStarter(text)} />)}</Empty>
           ) : null}
-          {chat.message && !chat.hello && !chat.turns.length && !chat.waiting.length ? <View style={{ flex: 1, justifyContent: 'center' }}><Empty text={chat.message} /></View> : null}
-          {turns.map((turn, i) => (
-            <Turn key={`${turn.started}:${chat.turns.length - turns.length + i}`} w={w} turn={turn} agent={chat.agent} bots={chat.bots} busy={chat.busy && i === turns.length - 1 && !chat.waiting.length} now={now} onFiles={onFiles} />
-          ))}
-          {chat.waiting.map((text, i) => <View key={`w${i}`} style={[s.mine, { opacity: 0.6 }]}><T style={{ lineHeight: 23 }}>{text}</T></View>)}
+          {none && chat.message && !chat.hello ? <View style={{ flex: 1, justifyContent: 'center' }}><Empty text={chat.message} /></View> : null}
+          {turns.map((turn, i) => {
+            const last = i === turns.length - 1;
+            return <Turn key={`${turn.started}:${chat.turns.length - turns.length + i}`} w={w} turn={turn} model={last ? chat.model : ''} busy={chat.busy && last && !chat.waiting.length} now={now} onFiles={onFiles} />;
+          })}
+          {chat.waiting.map((text, i) => <Mine key={`w${i}`} faded text={text} />)}
           {chat.error ? <T selectable look="sm" color={C.minus}>{chat.error}</T> : null}
         </ScrollView>
-        {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
-        {!ask && terminalHint ? (
-          <View style={s.ask}>
-            <T look="sm">{w.waitsInTerminal}</T>
-            <Button kind="soft" label={w.showTerminal} onPress={onTerminal} />
-          </View>
-        ) : null}
-        {composer}
-      </KeyboardAvoidingView>
+        <View style={s.foot}>
+          {ask ? <AskCard key={ask.id} w={w} agent={chat.agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
+          {!ask && terminalHint ? <Waits what={w.isWaiting} title={w.waitsInTerminal}><View style={s.buttons}><Button kind="main" label={w.showTerminal} onPress={onTerminal} /></View></Waits> : null}
+          {composer}
+        </View>
+      </Keyboard>
     </Page>
   );
 }
 
-export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, agent, model, effort, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend }: {
-  w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: string[]; onRemoveFile: (index: number) => void;
-  /** Missing where a conversation takes no files or has no model to choose. */
-  onAdd?: () => void; onModel?: () => void;
-  agent: string; model: string; effort: string; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
-  sending: boolean;
-  /** The agent works: with nothing written the button stops it. */
-  busy: boolean; onStop: () => void; onSend: () => void;
-}) {
-  const full = !!draft || files.length > 0;
+/** Under the field: the way to the tree of sessions, and where this conversation works. */
+function Under({ d, label, note, onPress }: { d: string; label: string; note: string; onPress?: () => void }) {
   return (
-    <View style={[s.composer, { gap: 8 }]}>
-      {files.length || onModel ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
-          {files.map((name, i) => (
-            <Pressable key={`${name}${i}`} accessibilityRole="button" accessibilityLabel={w.removeFile(name)} onPress={() => onRemoveFile(i)} style={s.chip}>
-              <T look="sm" one style={{ maxWidth: 180 }}>{name}</T><Icon d={ICON.close} size={14} width={2} color={C.muted} />
-            </Pressable>
-          ))}
-          {onModel ? (
-            <Pressable accessibilityRole="button" accessibilityLabel={[w.model, model, effort].filter(Boolean).join(', ')} hitSlop={4} onPress={onModel} style={({ pressed }) => [s.chip, { flexShrink: 1, opacity: pressed ? 0.7 : 1 }]}>
-              {agent ? <AgentIcon agent={agent} /> : null}
-              <T look="sm" one style={{ flexShrink: 1 }}>{model || w.modelUnknown}</T>
-              {effort ? <T look="sm" one muted>{effort}</T> : null}
-              <Icon d={ICON.down} size={14} width={2} color={C.muted} />
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      <View style={s.write}>
-        <View style={[s.pill, s.write, { flex: 1, gap: 4 }]}>
-          {onAdd ? <Round plain d={ICON.plus} label={w.addFile} onPress={onAdd} /> : null}
-          <TextInput
-            autoCorrect multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
-            accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.muted} style={s.input}
-          />
-          <Round plain d={dictating ? ICON.stop : ICON.mic} width={1.8} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
-        </View>
-        {full || dictating
-          ? <Action d={ICON.up} label={sending ? w.sending : w.send} disabled={sending || dictating || !full} onPress={onSend} />
-          : busy ? <Action quiet d={ICON.stop} label={w.stopAgent} onPress={onStop} />
-            : <Action d={ICON.phone} label={w.talk} onPress={onCall} />}
-      </View>
+    <View style={s.under}>
+      {onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={s.underButton}><Icon d={d} size={17} color={C.muted} /><T look="sm" muted style={MEDIUM}>{label}</T></Pressable> : null}
+      <T one color={C.subtle} style={{ flex: 1, fontSize: 12.5, lineHeight: 18 }}>{note}</T>
     </View>
   );
 }
 
-const TERM_KEYS: [string, string][] = [['Escape', 'Esc'], ['Tab', 'Tab'], ['Ctrl', 'Ctrl'], ['Up', '↑'], ['Down', '↓'], ['Left', '←'], ['Right', '→']];
+const PERMISSION_ICON: Record<string, string> = { yolo: ICON.shield, read: ICON.eye };
+export const permissionIcon = (permission: string) => PERMISSION_ICON[permission] ?? ICON.shieldCheck;
 
-export function TerminalScreen({ w, title, note, tabs, text, error, loading, onKey, onRun, onBack, onMenu, onTabs, ask, agent, answering, onAnswer }: {
-  w: Words; title: string; note: string; tabs: number; text: string; error: string; loading: boolean;
+export function Composer({ w, hint, draft, onDraft, files, onRemoveFile, onAdd, permission, onPermission, agent, model, effort, onModel, dictating, interim, onDictate, onCall, sending, busy, onStop, onSend, queue, where, onSessions }: {
+  w: Words; hint: string; draft: string; onDraft: (text: string) => void; files: string[]; onRemoveFile: (index: number) => void;
+  /** Missing where a conversation takes no files or has no model to choose. */
+  onAdd?: () => void; onModel?: () => void; permission: string; onPermission?: () => void;
+  agent: string; model: string; effort: string; dictating: boolean; interim: string; onDictate: () => void; onCall: () => void;
+  sending: boolean;
+  /** The agent works: with nothing written the button stops it. */
+  busy: boolean; onStop: () => void; onSend: () => void;
+  /** What waits to be sent, above the field. */
+  queue?: ReactNode; where: string; onSessions?: () => void;
+}) {
+  const { width } = useWindowDimensions();
+  const full = !!draft.trim() || files.length > 0;
+  const stop = busy && !full && !dictating;
+  return (
+    <>
+      {queue}
+      <View style={s.box}>
+        {files.length ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 6 }}>
+            {files.map((name, i) => (
+              <Pressable key={`${name}${i}`} accessibilityRole="button" accessibilityLabel={w.removeFile(name)} hitSlop={4} onPress={() => onRemoveFile(i)} style={s.chip}>
+                <T look="sm" one style={{ maxWidth: 180 }}>{name}</T><Icon d={ICON.close} size={14} color={C.muted} />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        <TextInput
+          autoCorrect multiline value={dictating && interim ? `${draft} ${interim}`.trim() : draft} editable={!dictating} onChangeText={onDraft}
+          accessibilityLabel={w.message} placeholder={hint} placeholderTextColor={C.subtle} style={s.input}
+        />
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          {onAdd ? <IconButton d={ICON.plus} label={w.addFile} onPress={onAdd} /> : null}
+          {onPermission ? <IconButton d={permissionIcon(permission)} color={permission === 'yolo' ? C.waiting : undefined} label={w.permissionOf(w.permissionLong[permission] ?? permission)} onPress={onPermission} /> : null}
+          {onModel ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={[w.model, model, effort].filter(Boolean).join(', ')} onPress={onModel} style={({ pressed }) => [s.model, pressed && { opacity: 0.7 }]}>
+              {agent ? <AgentIcon agent={agent} size={16} /> : null}
+              <T look="sm" one style={{ flexShrink: 1, ...MEDIUM }}>{model || w.modelUnknown}</T>
+              {effort && width >= 370 ? <T look="sm" one color={C.accent} style={MEDIUM}>{effort}</T> : null}
+            </Pressable>
+          ) : null}
+          <View style={{ flexGrow: 1 }} />
+          <IconButton d={dictating ? ICON.stop : ICON.mic} label={dictating ? w.stopDictation : w.dictate} onPress={onDictate} />
+          {full ? null : <IconButton d={ICON.wave} label={w.talk} onPress={onCall} />}
+          <Send d={stop ? ICON.stop : ICON.up} label={stop ? w.stopAgent : sending ? w.sending : w.send} disabled={!stop && (sending || dictating || !full)} onPress={stop ? onStop : onSend} />
+        </View>
+      </View>
+      <Under d={ICON.panel} label={w.tabSessions} note={where} onPress={onSessions} />
+    </>
+  );
+}
+
+const TERM_KEYS: [string, string][] = [['Escape', 'Esc'], ['Tab', 'Tab'], ['Ctrl', 'Ctrl'], ['Up', '↑'], ['Down', '↓'], ['Left', '←'], ['Right', '→'], ['C-c', '^C']];
+
+export function TerminalScreen({ w, title, note, state, text, error, loading, offline, onKey, onRun, onChat, onBack, onMenu, onTabs, ask, agent, manager, answering, onAnswer }: {
+  w: Words; title: string; note: string; state?: [string, Tone]; text: string; error: string; loading: boolean;
+  /** Stands in place of the field while the computer does not answer. */
+  offline?: ReactNode;
   /** A tmux key name: `Escape`, `Up`, `C-c`. */
   onKey: (key: string) => void;
   /** Resolves to false when it was not sent: the text stays. */
   onRun: (text: string) => Promise<boolean>;
+  /** Missing for a plain terminal, which has no conversation. */
+  onChat?: () => void;
   onBack: () => void; onMenu?: () => void; onTabs?: () => void;
-  ask: Ask | null; agent: string; answering: boolean; onAnswer: OnAnswer;
+  ask: Ask | null; agent: string; manager?: boolean; answering: boolean; onAnswer: OnAnswer;
 }) {
   const [line, setLine] = useState('');
   const [ctrl, setCtrl] = useState(false);
@@ -336,105 +438,78 @@ export function TerminalScreen({ w, title, note, tabs, text, error, loading, onK
     setBusy(false);
     if (sent) setLine('');
   };
+  const toEnd = () => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); };
   return (
-    <Page bottom>
-      <SessionTop w={w} title={title} note={note} tabs={tabs} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+    <Page bottom color={C.canvas}>
+      <SessionTop w={w} title={title} note={note} mark={<Mark agent={agent} crown={manager} />} state={state} onBack={onBack} onMenu={onMenu} onTabs={onTabs} />
+      <Keyboard>
         <ScrollView
-          ref={list} style={{ flex: 1, backgroundColor: C.terminal }} contentContainerStyle={{ paddingVertical: 14, paddingHorizontal: 16 }} scrollEventThrottle={100}
+          ref={list} style={{ flex: 1, backgroundColor: TERMINAL.bg }} contentContainerStyle={{ padding: 14 }} scrollEventThrottle={100}
           onScroll={({ nativeEvent: e }) => { atEnd.current = e.contentOffset.y + e.layoutMeasurement.height > e.contentSize.height - 60; }}
-          onContentSizeChange={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
-          onLayout={() => { if (atEnd.current) list.current?.scrollToEnd({ animated: false }); }}
+          onContentSizeChange={toEnd} onLayout={toEnd}
         >
-          <T selectable mono look="xs" color="#D4D4D8" style={{ lineHeight: 20 }}>{text.trimEnd() || error || (loading ? w.loading : w.noOutput)}</T>
+          <T selectable mono look="sm" color={TERMINAL.text} style={{ lineHeight: 20 }}>{text.trimEnd() || error || (loading ? w.loading : w.noOutput)}</T>
         </ScrollView>
-        {ask ? <View style={{ paddingTop: 10 }}><AskCard key={ask.id} w={w} agent={agent} ask={ask} busy={answering} onAnswer={onAnswer} /></View> : null}
-        <View style={{ flexDirection: 'row', gap: 6, paddingTop: 10, paddingHorizontal: 12, paddingBottom: 2 }}>
-          {TERM_KEYS.map(([key, name]) => (
-            <KeyButton key={key} name={name} label={w.keys[key]} on={key === 'Ctrl' ? ctrl : undefined} onPress={() => (key === 'Ctrl' ? setCtrl(!ctrl) : onKey(key))} />
-          ))}
+        <View style={s.foot}>
+          {ask ? <AskCard key={ask.id} w={w} agent={agent} ask={ask} busy={answering} onAnswer={onAnswer} /> : null}
+          {offline ?? (
+            <>
+              <View style={{ flexDirection: 'row', gap: 5 }}>
+                {TERM_KEYS.map(([key, name]) => (
+                  <KeyButton key={key} name={name} label={w.keys[key] ?? 'Control C'} on={key === 'Ctrl' ? ctrl : undefined} onPress={() => (key === 'Ctrl' ? setCtrl(!ctrl) : onKey(key))} />
+                ))}
+              </View>
+              <View style={[s.box, { flexDirection: 'row', alignItems: 'center' }]}>
+                <TextInput
+                  value={line} onChangeText={change} onSubmitEditing={() => { void run(); }} submitBehavior="submit" autoCapitalize="none" autoCorrect={false}
+                  accessibilityLabel={w.commandLabel} placeholder={w.command} placeholderTextColor={C.subtle} style={[FIELD.bare, { height: 44, paddingHorizontal: 10, fontFamily: FONTS.mono, fontSize: 15 }]}
+                />
+                <Send label={w.run} disabled={busy} onPress={() => { void run(); }} />
+              </View>
+            </>
+          )}
+          <Under d={ICON.chat} label={w.chat} note={w.sameTerminal} onPress={onChat} />
         </View>
-        <View style={s.composer}>
-          <View style={[s.pill, { flexDirection: 'row', alignItems: 'center', gap: 7 }]}>
-            <TextInput
-              value={line} onChangeText={change} onSubmitEditing={() => { void run(); }} submitBehavior="submit" autoCapitalize="none" autoCorrect={false}
-              accessibilityLabel={w.commandLabel} placeholder={w.command} placeholderTextColor={C.muted} style={s.command1}
-            />
-            <Round light d={ICON.up} label={w.run} disabled={busy} onPress={() => { void run(); }} />
-          </View>
-        </View>
-      </KeyboardAvoidingView>
+      </Keyboard>
     </Page>
   );
 }
 
-export function KeyButton({ name, label, on, onPress, onPressIn, onPressOut, min = 44 }: {
-  name: string; label: string; on?: boolean; onPress?: () => void; onPressIn?: () => void; onPressOut?: () => void; min?: number;
+export function KeyButton({ name, label, on, onPress, onPressIn, onPressOut }: {
+  name: string; label: string; on?: boolean; onPress?: () => void; onPressIn?: () => void; onPressOut?: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button" accessibilityLabel={label} accessibilityState={on === undefined ? undefined : { selected: on }}
       onPress={onPress} onPressIn={onPressIn} onPressOut={onPressOut}
-      style={({ pressed }) => [s.key, { minHeight: min }, on ? { backgroundColor: C.brand } : pressed ? { backgroundColor: C.off } : null]}
+      style={({ pressed }) => [s.key, on ? { backgroundColor: C.cta } : pressed ? { backgroundColor: C.raised } : null]}
     >
-      <T look="sm" color={on ? C.ink : C.text} style={MEDIUM}>{name}</T>
+      <T mono look="sm" one color={on ? C.ink : C.text}>{name}</T>
     </Pressable>
   );
 }
 
-export function ChangesScreen({ w, files, onBack }: { w: Words; files: PhoneTurn['files']; onBack: () => void }) {
-  const [open, setOpen] = useState<string | null>(files.length === 1 ? files[0].path : null);
-  const list = allFiles([{ user: '', started: 0, ended: 0, blocks: [], files }]);
-  return (
-    <Page bottom>
-      <Top title={w.fileChanges} onBack={onBack} backLabel={w.back} />
-      <ScrollView style={{ flex: 1 }}>
-        {list.length ? null : <Empty text={w.noChanges} />}
-        {list.map((f) => (
-          <View key={f.path}>
-            <Row
-              title={folderName(f.path)} note={f.path} label={`${f.path}, +${f.added} −${f.removed}`} onPress={() => setOpen(open === f.path ? null : f.path)}
-              right={<View style={{ flexDirection: 'row', gap: 8 }}><T mono look="sm" color={C.done}>{`+${f.added}`}</T><T mono look="sm" color={C.minus}>{`−${f.removed}`}</T></View>}
-            />
-            {open === f.path ? (
-              <ScrollView horizontal style={{ backgroundColor: C.terminal }} contentContainerStyle={{ paddingVertical: 10 }}>
-                <View>
-                  {f.lines.map((l, i) => (
-                    <T
-                      key={i} mono style={{ fontSize: 13, lineHeight: 20, paddingHorizontal: 16, backgroundColor: l.startsWith('+') ? 'rgba(140,203,168,0.10)' : l.startsWith('-') ? 'rgba(229,154,146,0.10)' : undefined }}
-                      color={l.startsWith('+') ? C.done : l.startsWith('-') ? C.minus : C.muted}
-                    >{l || ' '}</T>
-                  ))}
-                </View>
-              </ScrollView>
-            ) : null}
-          </View>
-        ))}
-      </ScrollView>
-    </Page>
-  );
-}
-
-const s = StyleSheet.create({
-  title: { flex: 1, minWidth: 0, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  tabs: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: C.text, alignItems: 'center' },
-  mine: { alignSelf: 'flex-end', maxWidth: '82%', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 20, borderBottomRightRadius: 6, backgroundColor: C.mine },
-  speaker: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: C.raised },
-  fold: { flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 44, marginVertical: -10, paddingLeft: 6 },
-  steps: { gap: 10, paddingTop: 10, paddingBottom: 4, paddingLeft: 10 },
-  axis: { position: 'absolute', left: 13, top: 0, bottom: 14, width: 2, borderRadius: 1, backgroundColor: C.edge },
-  step: { width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: C.brand },
-  peer: { gap: 6, backgroundColor: C.card, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
-  files: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 18, paddingVertical: 10, paddingHorizontal: 14 },
-  ask: { marginHorizontal: 16, marginBottom: 4, borderRadius: 22, backgroundColor: C.raised, borderWidth: 1, borderColor: 'rgba(240,180,91,0.5)', padding: 14, gap: 12 },
-  option: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, borderWidth: 1, borderColor: C.edge, paddingVertical: 10, paddingHorizontal: 14 },
-  own: { minHeight: 44, borderRadius: 14, backgroundColor: C.card, color: C.text, fontFamily: FONTS.sans, fontSize: 15, paddingHorizontal: 14, paddingVertical: 10 },
-  command: { maxHeight: 190, backgroundColor: C.card, borderRadius: 10, flexGrow: 0 },
-  composer: { paddingTop: 6, paddingHorizontal: 16, paddingBottom: 12 },
-  pill: { borderWidth: 1, borderColor: C.edge, backgroundColor: C.field, borderRadius: 27, padding: 7 },
-  write: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
-  input: { flex: 1, minHeight: 38, maxHeight: 150, paddingHorizontal: 8, paddingTop: 8, paddingBottom: 8, color: C.text, fontFamily: FONTS.sans, fontSize: 16, textAlignVertical: 'top' },
-  command1: { flex: 1, height: 38, paddingVertical: 0, paddingHorizontal: 12, color: C.text, fontFamily: FONTS.mono, fontSize: 15 },
-  chip: { height: 36, borderRadius: 18, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.round },
-  key: { flex: 1, borderRadius: 12, backgroundColor: C.raised, alignItems: 'center', justifyContent: 'center' },
-});
+const s = themed(() => StyleSheet.create({
+  top: { minHeight: 52, flexDirection: 'row', alignItems: 'center', padding: 4, borderBottomWidth: 1, borderBottomColor: C.line, backgroundColor: C.bg },
+  title: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 11, paddingRight: 8 },
+  mine: { alignSelf: 'flex-end', maxWidth: '86%', alignItems: 'flex-end', gap: 4 },
+  bubble: { paddingVertical: 10, paddingHorizontal: 14, borderWidth: 1, borderColor: C.edge, borderRadius: 14, backgroundColor: C.mine },
+  step: { minHeight: 44, marginVertical: -10, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  steps: { gap: 6, marginTop: 8, marginLeft: 7, paddingLeft: 17, borderLeftWidth: 1, borderLeftColor: C.edge },
+  command: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, paddingHorizontal: 12, borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.card },
+  peer: { gap: 6, borderWidth: 1, borderColor: C.line, borderRadius: 12, backgroundColor: C.card, paddingVertical: 10, paddingHorizontal: 12 },
+  ask: { borderWidth: 1, borderColor: C.waitingLine, borderRadius: 14, backgroundColor: C.card, paddingTop: 12, paddingHorizontal: 14, paddingBottom: 14 },
+  asked: { maxHeight: 190, flexGrow: 0, marginTop: 8, borderRadius: 8, backgroundColor: C.canvas },
+  buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  option: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 10, borderWidth: 1, borderColor: C.edge, paddingVertical: 8, paddingHorizontal: 12 },
+  queued: { borderWidth: 1, borderColor: C.edge, borderRadius: 12, backgroundColor: C.card },
+  queuedText: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingLeft: 12 },
+  foot: { gap: 8, paddingTop: 8, paddingHorizontal: 10 },
+  box: { borderWidth: 1, borderColor: C.edge, borderRadius: 16, backgroundColor: C.field, padding: 4 },
+  input: { minHeight: 38, maxHeight: 150, paddingTop: 9, paddingBottom: 5, paddingHorizontal: 10, color: C.text, fontFamily: FONTS.sans, fontSize: 16, textAlignVertical: 'top' },
+  model: { flexShrink: 1, minWidth: 0, height: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 6 },
+  chip: { height: 36, borderRadius: 9, borderWidth: 1, borderColor: C.edge, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.card },
+  under: { minHeight: 44, marginTop: -8, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 6 },
+  underButton: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  key: { flex: 1, height: 44, borderRadius: 8, borderWidth: 1, borderColor: C.line, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+}));
