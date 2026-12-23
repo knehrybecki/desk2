@@ -77,8 +77,7 @@ export class Component extends DCLogic {
     super(props);
     this.state = {
       permDefault: 'ask', agentPerms: {}, agentCliUpdates: 'remind', promptCacheTimer: false, perAgentOpen: false,
-      browserUse: isBrowserPreview(), browserSkill: false, cookies: false, computerUse: false, fnTalk: isBrowserPreview(), fnError: '',
-      computerAsk: true, computerPause: true, orchSkill: false, nestLimit: 4, autoClose: false, coordApprove: false,
+      orchSkill: false, nestLimit: 4, autoClose: false, coordApprove: false,
       speedRaw: undefined, mcpLimitRaw: undefined, editing: -1, invalid: -1, keyError: '', leader: 'claude', addingFolder: false,
       query: '', preview: true, update: 'idle', found: null, confirmSessionList: null, unavailableReason: '', releasesUrl: RELEASES_URL
     };
@@ -140,22 +139,6 @@ export class Component extends DCLogic {
     const delegatedEffort = (preview ? s.delegatedEffort : layout.delegatedEffort) ?? 'low';
     const autoClose = preview ? s.autoClose : !!layout.autoCloseWorkers;
     const coordApprove = false;
-    const computerUse = preview ? s.computerUse : !!layout.computerUse;
-    const computerAsk = preview ? s.computerAsk : (layout.computerAsk !== false);
-    const computerPause = preview ? s.computerPause : (layout.computerPause !== false);
-    const screenPerms = p.screenPerms || null;
-    const computerUnsupported = !preview && !!(screenPerms && !screenPerms.supported);
-    const computerReason = computerUnsupported
-      ? (screenPerms.reason || this.tr(nativePl["native.unavailable"]))
-      : (!preview && screenPerms && screenPerms.reason)
-        ? screenPerms.reason
-        : (!preview && p.screenPermsError ? p.screenPermsError : '');
-    const computerHint = computerUnsupported
-      ? computerReason
-      : this.tr('Agent działa w zatwierdzonej aplikacji przez Dostępność. Gdy aplikacja nie obsługuje czynności, Desk zgłasza błąd zamiast przejmować kursor. Zrzut okna wymaga Nagrywania ekranu.');
-    const fnTalk = preview ? s.fnTalk : !!(p.voiceShortcut && p.voiceShortcut.active === 'Fn');
-    const fnTalkDisabled = !preview && (computerUnsupported || !!p.voiceShortcutError);
-    const fnTalkHint = (computerUnsupported ? computerReason : '') || s.fnError || (!preview && p.voiceShortcutError ? p.voiceShortcutError : (!preview && p.voiceShortcut && p.voiceShortcut.active && p.voiceShortcut.active !== 'Fn' ? this.tr('Aktywny skrót: {shortcut}', { shortcut: p.voiceShortcut.active }) : ''));
     const input = (key, extra) => e => this.setState({ [key]: e.target.value, ...extra });
     const numberField = (key, min, max, disabled, current, commit) => {
       const bound = n => Math.max(min, Math.min(max, Math.round(Number(n) || 0)));
@@ -170,7 +153,7 @@ export class Component extends DCLogic {
     };
     const tab = this.props.tab;
     const is = {};
-    ['general','dropdown','shortcuts','agents','chat','browser','orchestration','projects','coffee','updates','privacy'].forEach(id => { is[id] = tab === id; });
+    ['general','dropdown','shortcuts','agents','chat','orchestration','projects','coffee','updates','privacy'].forEach(id => { is[id] = tab === id; });
     const read = combo => fmtKey(combo).replace('Spacja', this.tr('Spacja'));
     const bindings = OPTION_KEYS.map(([id, name], i) => {
       const initial = defaultCombo(id);
@@ -328,7 +311,7 @@ export class Component extends DCLogic {
         },
       },
       // --- Dropdown ---
-      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, computerUse, computerAsk, computerPause, fnTalk, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query, permission: !!coffee.helperInstalled },
+      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query, permission: !!coffee.helperInstalled },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },
       toggleHide: () => actions.patchLayout({ dropdownAutohide: layout.dropdownAutohide === false }),
       previewDrop: toggle('preview'), previewAction: s.preview ? this.tr('Schowaj podgląd') : this.tr('Pokaż podgląd'),
@@ -383,53 +366,7 @@ export class Component extends DCLogic {
           toast(this.tr(next ? 'Licznik cache promptów włączony.' : 'Licznik cache promptów wyłączony.'));
         } catch (e) { toast(String(e)); }
       },
-      // --- Przeglądarka i komputer ---
-      browser: p.agentBrowser,
-      fnTalkDisabled,
-      fnTalkHint,
-      computerUnsupported,
-      computerHint,
-      computerPermWarn: computerReason,
-      toggleComputerUse: () => {
-        if (computerUnsupported) { toast(computerReason); return; }
-        const next = !computerUse;
-        if (preview) this.setState({ computerUse: next });
-        else return Promise.resolve(actions.patchLayout({ computerUse: next })).catch(e => toast(String(e)));
-      },
-      toggleComputerAsk: () => {
-        if (computerUnsupported) { toast(computerReason); return; }
-        const next = !computerAsk;
-        if (preview) this.setState({ computerAsk: next });
-        else return Promise.resolve(actions.patchLayout({ computerAsk: next })).catch(e => toast(String(e)));
-      },
-      toggleFnTalk: () => {
-        if (preview) { this.setState({ fnTalk: !fnTalk, fnError: '' }); return; }
-        if (fnTalkDisabled) { toast(fnTalkHint); return; }
-        this.setState({ fnError: '' });
-        return Promise.resolve(actions.setFnTalk(!fnTalk)).catch(e => {
-          const msg = String(e);
-          this.setState({ fnError: msg });
-          toast(msg);
-        });
-      },
-      toggleComputerPause: () => {
-        if (computerUnsupported) { toast(computerReason); return; }
-        const next = !computerPause;
-        if (preview) this.setState({ computerPause: next });
-        else return Promise.resolve(actions.patchLayout({ computerPause: next })).catch(e => toast(String(e)));
-      },
-      openLive: () => go('glos'),
-      browserPrompts: (p.agentBrowser?.examples || []).map(text => ({ text, copy: () => actions.copyBrowserPrompt(text) })),
-      // Mock browser controls from the MCP branch stay wired, but Options uses the real agentBrowser backend.
-      installBrowserSkill: () => { if (!isBrowserPreview()) { this.unavailable(); return; } this.setState({ browserSkill: true }); toast(this.tr('Zainstalowano skill przeglądarki dla wszystkich agentów.')); },
-      importCookies: () => { if (!isBrowserPreview()) { this.unavailable(); return; } this.setState({ cookies: true }); toast(this.tr('Zaimportowano logowania z Chrome do profilu Domyślny.')); },
-      cookiesBtn: s.cookies ? this.tr('Importuj ponownie') : this.tr('Importuj'),
-      cookiesHint: s.cookies ? this.tr('Zaimportowano logowania z Chrome do profilu Domyślny. Nowe karty agentów już ich używają.') : this.tr('Przenieś logowania do profilu Domyślny, żeby agenci używali ich w nowych kartach.'),
       // --- Orkiestracja (serwer MCP „desk”) ---
-      recheck: () => toast(this.tr('Sprawdzono: skill przeglądarki {b}, MCP desk {m}.', {
-        b: p.agentBrowser?.installed ? this.tr('zainstalowany') : this.tr('brak'),
-        m: layout.mcpEnabled !== false ? this.tr('włączony') : this.tr('wyłączony')
-      })),
       orchSkillBadge: s.orchSkill ? 'badge t-emerald' : 'badge t-amber', orchSkillText: s.orchSkill ? this.tr('Zainstalowany') : this.tr('Nie zainstalowany'),
       mcpEnabled: layout.mcpEnabled !== false,
       mcpDisabled: layout.mcpEnabled === false,

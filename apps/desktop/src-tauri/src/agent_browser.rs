@@ -910,8 +910,8 @@ impl Session {
                 let p = state == Profile::Pending;
                 if p != (action == Action::Share) {
                     return Err(tr!(
-                        "Sprawdź profil Desk i potwierdź udostępnienie w kroku 2.",
-                        "Check the Desk profile and confirm sharing in step 2."
+                        "Najpierw udostępnij profil agentom w Opcje → Przeglądarka i komputer.",
+                        "Share the profile with agents first in Options → Browser and computer."
                     )
                     .into());
                 }

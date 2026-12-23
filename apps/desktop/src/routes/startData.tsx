@@ -99,7 +99,11 @@ export function NativeStartView() {
           label: "Sterowanie komputerem",
           hint: "Klikanie i ekran (wymaga zgód macOS)",
           on: Boolean(layout.computerUse),
-          toggle: () => patch({ computerUse: !layout.computerUse }),
+          toggle: () => {
+            patch({ computerUse: !layout.computerUse });
+            // Without the macOS permission every action fails: say so now, not at the first one.
+            if (!layout.computerUse) void api.screenPermissions().then(p => { if (!p.accessibility && p.reason) toast(p.reason); }).catch(() => {});
+          },
         },
         {
           id: "gestures",

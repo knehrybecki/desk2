@@ -1,11 +1,8 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { X } from "lucide-react";
 import { useTr } from "@/dc/useTr";
-import { computer, computerGesture, idleComputer, type ComputerPermissions } from "@/lib/computer";
-import type { PermissionStatus } from "@/lib/onboarding";
-import { onboardingApi } from "@/lib/onboardingApi";
+import { computer, computerGesture, idleComputer } from "@/lib/computer";
 import { useDesk } from "@/state/deskContext";
-import { useT } from "@/state/prefs";
 import { useToast } from "./ui/toast";
 
 const GUARD_DISMISS_KEY = "desk2.cc.dismissedGuard";
@@ -101,48 +98,4 @@ export function ComputerControl({ locked }: { locked: boolean }) {
       )}
     </div>
   </section>;
-}
-
-/** Optional, so it stands apart from what controlling the computer needs. */
-export function FullDiskPanel() {
-  const t = useT(), toast = useToast();
-  const [status, setStatus] = useState<PermissionStatus | null>(null);
-  const refresh = () => void onboardingApi.fullDisk().then(setStatus).catch(e => toast(String(e)));
-  useEffect(() => { refresh(); window.addEventListener("focus", refresh); return () => window.removeEventListener("focus", refresh); }, []);
-  if (!status || status === "unsupported") return null;
-  const on = status === "granted";
-  return <div className="surface card stack" style={{ gap: 12 }}>
-    <h2 className="section">{t("onboard.fullDisk")}</h2>
-    <p className="muted">{t("onboard.fullDiskHint")}</p>
-    <div className="between wrap" style={{ gap: 8 }}>
-      <span className="row" style={{ gap: 8 }}>
-        <span className={`dot ${on ? "dot--emerald" : ""}`} aria-hidden="true" />
-        <span className={on ? "t-emerald" : "muted"}>{t(`onboard.${status}`)}</span>
-      </span>
-      <button className="btn-ghost btn-sm" onClick={() => void onboardingApi.openPermission("fullDisk").catch(e => toast(String(e)))}>{t("onboard.openPermission")}</button>
-    </div>
-  </div>;
-}
-
-export function ComputerPermissionsPanel() {
-  const tr = useTr(), toast = useToast();
-  const [p, setP] = useState<ComputerPermissions | null>(null);
-  const refresh = () => void computer.permissions().then(setP).catch(e => toast(String(e)));
-  useEffect(() => { refresh(); window.addEventListener("focus", refresh); return () => window.removeEventListener("focus", refresh); }, []);
-  return <div className="surface card stack" style={{ gap: 12 }}>
-    <h2 className="section">{tr("Uprawnienia sterowania komputerem")}</h2>
-    <p className="muted">{tr("Kliknięcie, wpisanie tekstu, uruchomienie aplikacji i zrzut zawsze wymagają osobnej zgody. W trybie aplikacji można zapamiętać zgodę na odczyt i przewijanie do pauzy lub zamknięcia Desk.")}</p>
-    <p className="caption muted">{tr("Esc Esc zatrzymuje wszystkie czynności. Nakładka wskazuje element przed zmianą. Zawartość pól haseł nie jest odczytywana.")}</p>
-    {p && !p.supported ? <p className="muted">{tr("Sterowanie jest dostępne w aplikacji Desk na macOS.")}</p> : ([['accessibility', 'Dostępność'], ['screenRecording', 'Nagrywanie ekranu']] as const).map(([key, name]) => <div className="between wrap" key={key} style={{ gap: 8 }}>
-      <span className="row" style={{ gap: 8 }}>
-        <span className={`dot ${p?.[key] ? "dot--emerald" : ""}`} aria-hidden="true" />
-        <span>{tr(name)}: <span className={p?.[key] ? "t-emerald" : "muted"}>{tr(!p ? "Sprawdzanie…" : p[key] ? "Włączone" : "Wyłączone")}</span></span>
-      </span>
-      <button className="btn-ghost btn-sm" disabled={!p?.supported} onClick={() => void computer.settings(key).catch(e => toast(String(e)))}>{tr("Otwórz ustawienia macOS")}</button>
-    </div>)}
-    <div className="row wrap" style={{ gap: 8 }}>
-      <button className="btn-ghost btn-sm" disabled={!p?.supported} onClick={() => void computer.settings("inputMonitoring").catch(e => toast(String(e)))}>{tr("Monitorowanie wprowadzania (Esc Esc i lokalna zgoda)")}</button>
-      <button className="btn-ghost btn-sm" onClick={refresh}>{tr("Sprawdź ponownie")}</button>
-    </div>
-  </div>;
 }

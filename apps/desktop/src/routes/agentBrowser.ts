@@ -1,182 +1,112 @@
+import type { ScreenPermissions } from "@desk2/protocol";
 import type { AgentBrowserAction, AgentBrowserStatus } from "@/lib/api";
+import { plural } from "@/lib/answerParts";
 import type { TFn } from "@/state/prefs";
 
 export type BrowserRequest =
   | AgentBrowserAction
   | "recheck"
+  | "restart"
   | "openFda"
-  | { kind: "importCookies"; sourceId?: string }
+  | { kind: "importCookies"; sourceIds: string[] }
   | { kind: "importProfiles"; sourceIds: string[] }
   | { kind: "importFolder"; browser: string }
   | { kind: "refreshProfile"; profileId: string }
   | { kind: "setDefaultProfile"; profileId: string | null }
   | { kind: "removeProfile"; profileId: string };
 
-export interface BrowserSelection {
-  selectedIds: string[];
-  toggle: (sourceId: string) => void;
-}
+export const BROWSER_CLIENTS = [["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"]] as const;
 
-const clients = [["claude", "Claude Code"], ["codex", "Codex"], ["gemini", "Gemini"]] as const;
+export type Tone = "emerald" | "amber" | "rose" | "";
+/** One line of "To do": what is missing and the button that settles it. */
+export interface Todo<A> { text: string; tone: "amber" | "rose"; label?: string; main?: boolean; action?: A }
+export interface CardState<A> { tone: Tone; badge: string; todo: Todo<A>[]; access: string }
+
+export type BrowserTodo = BrowserRequest | "addProfile";
+export type ComputerTodo = "accessibility" | "screenRecording" | "inputMonitoring" | "recheck";
+export interface ComputerCard extends CardState<ComputerTodo> { on: boolean; supported: boolean; lacking: number; permissions: string }
 
 export function browserReport(status: AgentBrowserStatus, t: TFn) {
-  return clients.map(([id, name]) =>
-    `${name} ${t(status.agents[id] ? "opt.browser.yes" : "opt.browser.no")}`
-  ).join(" · ");
+  return BROWSER_CLIENTS.map(([id, name]) => `${name}: ${t(status.agents[id] ? "opt.browser.connected" : "opt.browser.disconnected")}`).join(" · ");
 }
 
-function formatRefresh(ms: number, t: TFn): string {
-  if (!ms || ms <= 0) return t("opt.browser.never");
-  return new Date(ms).toISOString().slice(0, 16).replace("T", " ");
-}
+/** What the browser card says, from one answer of the backend. */
+export function browserCard(status: AgentBrowserStatus | undefined, error: unknown, t: TFn) {
+  const recheck = { label: t("opt.browser.check"), action: "recheck" as const };
+  if (!status) {
+    const card: CardState<BrowserTodo> = error
+      ? { tone: "rose", badge: t("opt.browser.failed"), access: "–", todo: [{ tone: "rose", text: String(error), main: true, ...recheck }] }
+      : { tone: "", badge: t("opt.browser.loading"), access: "–", todo: [] };
+    return { ...card, program: "–", profile: "–", on: false, canToggle: false };
+  }
+  const on = status.browserUse;
+  const pending = status.profile === "pending", signingIn = status.profile === "signingIn";
+  const chosen = status.profiles.find((p) => p.isDefault);
+  // The browser of the default profile is gone: no other one can open that profile.
+  const orphan = chosen && !chosen.available ? chosen : undefined;
+  const noBrowser = !status.browser;
+  const logins = status.cookiesReady && !orphan;
+  const connected = BROWSER_CLIENTS.filter(([id]) => status.agents[id]);
+  const missing = BROWSER_CLIENTS.filter(([id]) => !status.agents[id]);
+  const issue = error ? String(error) : orphan ? null : status.issue;
 
-function platformKey(platform: AgentBrowserStatus["platform"] | undefined) {
-  if (platform === "windows") return "opt.browser.platform.windows";
-  if (platform === "linux") return "opt.browser.platform.linux";
-  return "opt.browser.platform.macos";
-}
+  const todo: Todo<BrowserTodo>[] = [];
+  if (noBrowser || orphan) todo.push({ tone: "rose", text: orphan?.unavailableReason ?? t("opt.browser.todoInstall"), main: true, ...recheck });
+  else if (pending) todo.push({ tone: "amber", text: t("opt.browser.todoShare"), main: true, label: t("opt.browser.share"), action: "share" });
+  else if (signingIn) todo.push({ tone: "amber", text: t("opt.browser.todoSignIn") });
+  else if (!logins) todo.push({ tone: "amber", text: t("opt.browser.todoProfile"), main: true, label: t("opt.browser.addProfile"), action: "addProfile" });
+  if (issue) todo.push({ tone: "rose", text: issue, ...(on ? { label: t("opt.browser.restart"), action: "restart" as const } : recheck) });
+  if (!status.npxAvailable) todo.push({ tone: "amber", text: t("opt.browser.todoNpx"), ...recheck });
+  if (missing.length) todo.push({ tone: "amber", text: t("opt.browser.todoAgents", { names: missing.map(([, name]) => name).join(", ") }), label: t("opt.browser.connect"), action: "install" });
 
-type DiscoveredSource = AgentBrowserStatus["sourceProfiles"][number] & {
-  accessBlocked?: boolean;
-};
-
-/** Derive the whole card from a single backend snapshot, including after a partial install. */
-export function browserSection(
-  status: AgentBrowserStatus | undefined,
-  busy: boolean,
-  error: unknown,
-  request: (action: BrowserRequest) => void,
-  t: TFn,
-  selection?: BrowserSelection,
-) {
-  const count = clients.filter(([id]) => status?.agents[id]).length;
-  const installed = count === clients.length;
-  const on = !!status?.browserUse;
-  const pending = status?.profile === "pending";
-  const signingIn = status?.profile === "signingIn";
-  const shared = status?.profile === "shared";
-  const profiles = status?.profiles ?? [];
-  const defaultProfile = profiles.find((p) => p.isDefault);
-  const defaultUnavailable = !!defaultProfile && !defaultProfile.available;
-  const cookiesReady = !!status && !defaultUnavailable && (status.cookiesReady ?? shared);
-  const rawSources = (status?.sourceProfiles ?? []) as DiscoveredSource[];
-  const selectedSet = new Set(selection?.selectedIds ?? []);
-  const disabled = busy || !status?.browser;
-  const hint = !status ? t("opt.browser.loading")
-    : status.preview ? t("opt.browser.preview")
-    : status.browser ? t("opt.browser.hint", { name: status.browser })
-    : t("opt.browser.unavailable");
-  const signInHint = signingIn ? t("opt.browser.signingIn")
-    : pending ? t("opt.browser.pending")
-    : defaultUnavailable ? (defaultProfile?.unavailableReason ?? t("opt.browser.signInHint"))
-    : cookiesReady && defaultProfile?.available ? t("opt.browser.cookiesReady")
-    : shared && cookiesReady ? t("opt.browser.shared")
-    : t("opt.browser.signInHint");
-  const sourceProfiles = rawSources
-    .filter((src) => src.browserInstalled)
-    .map((src) => {
-      const accessBlocked = Boolean(src.accessBlocked);
-      const rowDisabled = busy || !src.browserInstalled || src.locked || accessBlocked;
-      return {
-        sourceId: src.sourceId,
-        name: src.name,
-        browser: src.browser,
-        browserName: src.browserName,
-        folder: src.folder,
-        email: src.email ?? "",
-        extText: accessBlocked ? "macOS TCC" : t("opt.browser.extCount", { n: src.extensionCount }),
-        locked: src.locked,
-        lockedLabel: t("opt.browser.locked"),
-        accessBlocked,
-        accessBlockedLabel: "Wymaga dostępu macOS",
-        pickFolderLabel: "Wybierz folder…",
-        pickFolder: () => request({ kind: "importFolder", browser: src.browser }),
-        alreadyImported: src.alreadyImported,
-        alreadyImportedLabel: t("opt.browser.alreadyImported"),
-        missingBrowser: !src.browserInstalled,
-        missingBrowserLabel: t("opt.browser.missingBrowser"),
-        checked: selectedSet.has(src.sourceId) && !rowDisabled,
-        disabled: rowDisabled,
-        toggle: () => selection?.toggle(src.sourceId),
-      };
-    });
-  const hasAccessBlocked = sourceProfiles.some((s) => s.accessBlocked);
-  const validSelected = sourceProfiles.filter((s) => s.checked).map((s) => s.sourceId);
-  const profileRows = profiles.map((p) => ({
-    id: p.id,
-    name: p.name,
-    browserName: p.browserName,
-    folder: p.folder,
-    email: p.email ?? "",
-    extText: t("opt.browser.extCount", { n: p.extensionCount }),
-    refreshText: t("opt.browser.lastRefresh", { when: formatRefresh(p.lastRefreshMs, t) }),
-    isDefault: p.isDefault,
-    active: p.active,
-    available: p.available,
-    unavailable: !p.available,
-    unavailableReason: p.unavailableReason ?? "",
-    cookiesOnly: p.cookiesOnly,
-    cookiesOnlyLabel: t("opt.browser.cookiesOnly"),
-    defaultBadge: t("opt.browser.defaultBadge"),
-    activeBadge: t("opt.browser.activeBadge"),
-    setDefaultLabel: t("opt.browser.setDefault"),
-    setDefaultDisabled: busy || p.isDefault || !p.available,
-    setDefault: () => request({ kind: "setDefaultProfile", profileId: p.id }),
-    refreshLabel: t("opt.browser.refresh"),
-    refreshDisabled: busy || p.active,
-    refresh: () => request({ kind: "refreshProfile", profileId: p.id }),
-    removeLabel: t("opt.browser.remove"),
-    removeDisabled: busy || p.active,
-    remove: () => request({ kind: "removeProfile", profileId: p.id }),
-  }));
+  const [tone, badge]: [Tone, string] = noBrowser || orphan ? ["rose", t("opt.browser.none")]
+    : pending ? ["amber", t("opt.browser.waiting")]
+    : signingIn ? ["amber", t("opt.browser.signingIn")]
+    : !on ? ["", t("opt.browser.off")]
+    : issue || !status.npxAvailable || !connected.length ? ["amber", t("opt.browser.attention")]
+    : !logins ? ["amber", t("opt.browser.noLogins")]
+    : ["emerald", t("opt.browser.works")];
   return {
-    title: t("opt.t.browser"), intro: t("opt.browser.intro"), use: t("opt.browser.use"), on, hint,
-    issue: error ? String(error) : status?.issue,
-    steps: status ? Number(installed) + Number(cookiesReady) : "–",
-    toggleDisabled: busy || (!on && (disabled || signingIn || pending || status?.profile === "incomplete")),
-    toggle: () => request(on ? "disable" : "enable"),
-    skill: t("opt.browser.skill"), installed,
-    badge: installed ? "badge t-emerald" : "badge t-amber",
-    badgeText: !status ? t("opt.browser.loading") : installed ? t("opt.browser.installed")
-      : count ? t("opt.browser.partial") : t("opt.browser.missing"),
-    skillHint: status?.npxAvailable === false ? t("opt.browser.npx") : t("opt.browser.skillHint"),
-    mcpHint: t("opt.browser.mcpHint"),
-    report: status ? browserReport(status, t) : "",
-    installDisabled: busy || !status || installed, install: () => request("install"),
-    installLabel: t("opt.browser.install"), checkLabel: t("opt.browser.check"),
-    check: () => request("recheck"), busy,
-    cookies: t("opt.browser.cookies"),
-    cookiesReady,
-    importCookiesLabel: t("opt.browser.import"),
-    importCookiesDisabled: busy || !status || on || signingIn,
-    importCookies: () => request({ kind: "importCookies" }),
-    platformNote: t(platformKey(status?.platform)),
-    signInDisabled: disabled || on || signingIn,
-    signIn: () => request(pending ? "share" : "signIn"),
-    signInLabel: pending ? t("opt.browser.share") : shared ? t("opt.browser.signInAgain") : t("opt.browser.signIn"),
-    signInHint: on ? [signInHint, t("opt.browser.disableFirst")].filter(Boolean).join(" ") : signInHint,
-    profilesTitle: t("opt.browser.profilesTitle"),
-    profilesEmpty: t("opt.browser.profilesEmpty"),
-    noProfiles: profileRows.length === 0,
-    profiles: profileRows,
-    sourceTitle: t("opt.browser.sourceTitle"),
-    sourceHint: t("opt.browser.sourceHint"),
-    sourceEmpty: t("opt.browser.sourceEmpty"),
-    noSourceProfiles: sourceProfiles.length === 0,
-    sourceProfiles,
-    hasAccessBlocked,
-    openFdaLabel: "Otwórz Pełny dostęp do dysku",
-    openFda: () => request("openFda"),
-    importSelectedLabel: t("opt.browser.importSelected", { n: validSelected.length }),
-    importSelectedDisabled: busy || !status || validSelected.length === 0,
-    importSelected: () => request({ kind: "importProfiles", sourceIds: validSelected }),
-    limitsTitle: t("opt.browser.limitsTitle"),
-    limits: [
-      { text: t("opt.browser.limit1") },
-      { text: t("opt.browser.limit2") },
-      { text: t("opt.browser.limit3") },
-    ],
-    tryTitle: t("opt.browser.try"), tryHint: t("opt.browser.tryHint"), copyLabel: t("opt.browser.copy"),
-    examples: [t("opt.browser.example1"), t("opt.browser.example2"), t("opt.browser.example3")],
+    tone, badge, todo, on,
+    program: orphan ? t("opt.browser.notFoundName", { name: orphan.browserName }) : status.browser ?? t("opt.browser.notFound"),
+    profile: chosen?.name ?? t(pending ? "opt.browser.profileNew" : logins ? "opt.browser.profileManual" : "opt.browser.profileNone"),
+    access: on ? `${t(logins ? "opt.browser.accessLogins" : "opt.browser.accessGuest")} ${t("opt.browser.accessLocal")}`
+      : t(noBrowser || orphan || pending || signingIn ? "opt.browser.noAccess" : "opt.browser.noAccessOff"),
+    // The off switch always works.
+    canToggle: on || !(noBrowser || orphan || pending || signingIn || status.profile === "incomplete"),
+  };
+}
+
+export function profilesSummary(status: AgentBrowserStatus | undefined, t: TFn): string {
+  if (!status) return "";
+  if (status.profile === "pending") return t("opt.browser.sumWaiting");
+  const n = status.profiles.length;
+  if (!n) return t(status.cookiesReady ? "opt.browser.profileManual" : "opt.browser.sumNone");
+  const name = status.profiles.find((p) => p.isDefault)?.name ?? "–";
+  return t(plural(n, "opt.browser.sumOne", "opt.browser.sumFew", "opt.browser.sumMany") as "opt.browser.sumOne", { n, name });
+}
+
+/** What the computer card says. `guardError`: Desk cannot watch for Esc Esc, so it refuses every action. */
+export function computerCard(perms: ScreenPermissions | undefined, error: unknown, guardError: string | undefined, enabled: boolean, t: TFn): ComputerCard {
+  const supported = perms?.supported !== false;
+  const on = enabled && supported;
+  const base = { on, supported, lacking: 0, permissions: "–", access: "–", tone: "" as Tone, todo: [] };
+  if (!perms) {
+    if (!error) return { ...base, badge: t("opt.browser.loading") };
+    return { ...base, tone: "rose", badge: t("opt.browser.failed"), todo: [{ tone: "rose", text: String(error), main: true, label: t("opt.browser.check"), action: "recheck" }] };
+  }
+  if (!supported) return { ...base, badge: t("opt.computer.unavailable"), access: t("opt.computer.macOnly") };
+  const todo: Todo<ComputerTodo>[] = [];
+  const settings = t("opt.computer.settings");
+  if (!perms.accessibility) todo.push({ tone: "amber", text: t("opt.computer.todoAccessibility"), main: true, label: settings, action: "accessibility" });
+  if (!perms.screenRecording) todo.push({ tone: "amber", text: t("opt.computer.todoScreen"), label: settings, action: "screenRecording" });
+  if (on && guardError) todo.push({ tone: "amber", text: t("opt.computer.todoInput"), main: perms.accessibility, label: settings, action: "inputMonitoring" });
+  const broken = !perms.accessibility || !!guardError;
+  const [tone, badge]: [Tone, string] = !on ? ["", t("opt.browser.off")] : broken ? ["amber", t("opt.computer.noConsent")] : ["emerald", t("opt.browser.works")];
+  const lacking = todo.length;
+  return {
+    ...base, tone, badge, todo, lacking,
+    permissions: t((["opt.computer.permsOk", "opt.computer.permsOne", "opt.computer.permsTwo", "opt.computer.permsThree"] as const)[lacking]),
+    access: t(on ? "opt.computer.accessOn" : "opt.browser.noAccessOff"),
   };
 }

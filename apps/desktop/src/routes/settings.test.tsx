@@ -15,7 +15,6 @@ vi.mock("@/state/deskContext", () => ({
   useDesk: () => ({ ...desk, projects: [], sessions: [], hiddenSessions: [], agents: [], version: "2.0.0", isDev: true, supportDir: "/tmp", tmuxSocket: "" }),
 }));
 vi.mock("@/state/gestures", () => ({ useGestures: () => ({ enabled: false, setEnabled: () => {} }) }));
-vi.mock("@/components/ComputerControl", () => ({ ComputerPermissionsPanel: () => null, FullDiskPanel: () => null }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("@/components/ui/toast", () => ({ useToast: () => toast }));
 
@@ -90,6 +89,16 @@ describe("Options", () => {
     // ⌘O leaves the person where they are.
     await go({});
     expect(section()).toBe("Skróty");
+  });
+
+  it("find the browser and computer section by what is in it, in both languages", async () => {
+    await open("/settings");
+    const box = host.querySelector<HTMLInputElement>(".opt-search")!;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    for (const words of ["komputer", "logowania", "dostępność", "nagrywanie ekranu", "ekran na żywo", "screen recording"]) {
+      await act(async () => { set.call(box, words); box.dispatchEvent(new Event("input", { bubbles: true })); });
+      expect([...host.querySelectorAll(".opt-rail .nav-btn")].map((b) => b.textContent), words).toContain("Przeglądarka i komputer");
+    }
   });
 
   it("new keys call the bar first and are saved then; keys that cannot do it change nothing", async () => {

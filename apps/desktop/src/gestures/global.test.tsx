@@ -43,7 +43,7 @@ vi.mock("@/state/deskContext", () => ({ useDesk: () => ({
 vi.mock("@/state/live", () => ({ LiveProvider: ({ children }: any) => <section data-live>{children}</section>, useScreenLive: () => ({ state: { phase: "idle" }, fnHold: false }) }));
 vi.mock("@/state/bar", () => ({ SystemBar: () => <i data-bar />, useBarButton: () => undefined }));
 vi.mock("@/state/wake", () => ({ WakeProvider: ({ children }: any) => children, useWake: () => null }));
-vi.mock("@/components/ComputerControl", () => ({ ComputerControl: () => null, ComputerPermissionsPanel: () => null, FullDiskPanel: () => null }));
+vi.mock("@/components/ComputerControl", () => ({ ComputerControl: () => null }));
 vi.mock("@/components/RestoredSessions", () => ({ RestoredSessions: () => null }));
 vi.mock("@/components/AccountPickDialog", () => ({ AccountPickDialog: () => null }));
 vi.mock("@/components/VoiceEnginePanel", () => ({ VoiceEngineNotice: () => null, VoiceEnginePanel: () => null }));

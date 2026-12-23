@@ -16,7 +16,7 @@ Drzewo jest ograniczone czasem, głębokością i liczbą węzłów. Nie odczytu
 
 ## Zgody i zatrzymanie
 
-Opcje > Przeglądarka zawierają przełączniki `computerUse`, `computerAsk`, `computerPause`, zgodne z zadaniem Opcje, oraz rzeczywisty stan Dostępności i Nagrywania ekranu. Przyciski otwierają odpowiednią stronę ustawień macOS, ale nigdy nie udzielają systemowych uprawnień samodzielnie.
+Opcje > Przeglądarka i komputer zawierają kartę „Komputer” z przełącznikami `computerUse`, `computerAsk`, `computerPause` oraz rzeczywistym stanem Dostępności i Nagrywania ekranu. Włączone sterowanie bez Dostępności albo bez straży Esc Esc ma stan „Nie działa: brak zgody macOS”, a brakujące zgody są w ramce „Do zrobienia”. Przyciski otwierają odpowiednią stronę ustawień macOS, ale nigdy nie udzielają systemowych uprawnień samodzielnie.
 
 Domyślnie sterowanie jest wyłączone. Zgoda jest przypisana do aplikacji, wykonawcy i konkretnej czynności. Użytkownik zatwierdza ją w aktywnym głównym oknie Desk. Rust wymaga jednorazowego, świeżego dowodu gestu z lokalnego monitora macOS dla identyfikatora tej prośby. Zdarzenie samego interfejsu nie wystarcza. Nie uznajemy zdarzeń Live za gest człowieka. MCP nie udostępnia zatwierdzania ani wznowienia. Nakładka wskazuje element przed zapisem i nie ma uprawnień IPC ani skryptów.
 

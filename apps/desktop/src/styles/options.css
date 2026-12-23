@@ -56,7 +56,6 @@
 .opt-term-name { display: block; padding: 6px 3px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted) }
 .opt-choice[aria-pressed="true"] .opt-term-name { color: var(--accent); font-weight: 600 }
 .opt-step { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; border: 1px solid var(--hairline); background: var(--canvas) }
-.opt-num { width: 22px; height: 22px; border-radius: 9999px; display: inline-grid; place-items: center; font: 600 11px var(--font-mono); border: 1px solid var(--hairline-strong); color: var(--fg-muted) }
 .opt-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px 5px 6px; border-radius: 9999px; border: 1px solid var(--hairline); background: var(--canvas) }
 .opt-prompt { gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--hairline) }
 .opt-stepper { flex: none; display: flex; align-items: center; gap: 3px; padding: 2px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--hairline-strong) }
@@ -153,4 +152,42 @@
 .opt-select-chev { position: absolute; right: 10px; top: 50%; transform: translateY(-58%); pointer-events: none; color: var(--fg-muted); font-size: 13px }
 
 .opt-orca-row { border-radius: 14px; padding: 16px 20px; gap: 14px }
-.opt-cache-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: color-mix(in oklab, var(--elevated-2) 80%, var(--canvas)); border: 1px solid var(--hairline); color: var(--fg-muted); flex: none }
+/* Browser and computer: two cards with the state, the details folded below */
+.opt-browser .can { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0 }
+.opt-browser .can-head { display: flex; align-items: flex-start; gap: var(--space-3) }
+.opt-browser .can-head > .grow { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1\.5) }
+.opt-browser .can-head > svg { flex: none; color: var(--fg-muted); margin-top: var(--space-0\.5) }
+.opt-browser .can-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2\.5) var(--space-4); margin: 0; font-size: 12px; line-height: 18px }
+.opt-browser .can-fact { display: contents }
+.opt-browser .can-facts dt { color: var(--fg-muted) }
+.opt-browser .can-facts dd { margin: 0; overflow-wrap: anywhere }
+.opt-browser .can-todo .btn-sm { white-space: nowrap; flex: none }
+.opt-browser .can-todo .between { flex-wrap: wrap; align-items: center; font-size: 12px; line-height: 18px }
+.opt-browser .can-todo .between > span:first-child { flex: 1 1 150px; display: flex; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere }
+.opt-browser .can-todo .dot { flex: none; margin-top: var(--space-1\.5) }
+.opt-browser .can-opts { display: flex; flex-direction: column; gap: var(--space-2\.5); padding-top: var(--space-4); border-top: 1px solid var(--hairline) }
+.opt-browser .more > .overline { margin: 0 0 var(--space-2) }
+.opt-browser .fold { scroll-margin-top: 16px }
+.opt-browser .fold > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3\.5) 0; cursor: pointer; list-style: none }
+.opt-browser .fold > summary::-webkit-details-marker { display: none }
+.opt-browser .fold > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-md) }
+.opt-browser .fold > summary .chev { flex: none; width: 12px; height: 12px; color: var(--fg-muted); transition: transform .16s; transform: rotate(-90deg) }
+.opt-browser .fold[open] > summary .chev { transform: none }
+.opt-browser .fold > summary .sum { margin-left: auto; color: var(--fg-muted); text-align: right }
+.opt-browser .fold-body { padding: 0 0 var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-4) }
+.opt-browser .fold-body h3 { margin: 0; font-size: 12px; line-height: 18px; font-weight: 600 }
+.opt-browser .fold-body .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3) }
+.opt-browser .fold-body .line + .line { padding-top: var(--space-3); border-top: 1px solid var(--hairline) }
+.opt-browser .fold-body .group { display: flex; flex-direction: column; gap: var(--space-3) }
+.opt-browser .fold-body .group + .group { padding-top: var(--space-4); border-top: 1px solid var(--hairline) }
+.opt-browser .fold-body ul { margin: 0; padding-left: var(--space-4); color: var(--fg-muted); line-height: 20px }
+.opt-browser .who { display: flex; flex-direction: column; gap: var(--space-0\.5); min-width: 0 }
+@container options (max-width: 720px) {
+  .opt-browser .fold-body { padding-left: 0 }
+  .opt-browser .fold > summary { flex-wrap: wrap; gap: var(--space-1) var(--space-3) }
+  .opt-browser .fold > summary .sum { width: 100%; margin-left: var(--space-6); text-align: left }
+  .opt-browser .can-head { flex-wrap: nowrap }
+}
+@media (prefers-reduced-motion: reduce) { .opt-browser .fold > summary .chev { transition: none } }
+
+.opt-cache-icon {display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: color-mix(in oklab, var(--elevated-2) 80%, var(--canvas)); border: 1px solid var(--hairline); color: var(--fg-muted); flex: none }
