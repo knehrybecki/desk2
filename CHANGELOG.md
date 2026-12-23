@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
 
+### Fixed
+- Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
+- Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
+- Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.
+- Auto no longer takes a programming task for writing because it mentions the changelog or the documentation, nor for a task with pictures because it mentions a screen.
+
 ## [2.0.7] - 2026-12-23
 
 ### Added

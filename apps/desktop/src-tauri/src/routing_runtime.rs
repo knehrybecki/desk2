@@ -113,6 +113,8 @@ pub fn current_availability(allowed: &[&str]) -> Availability {
         }
     }
     apply_runtime_spent(&mut av);
+    // What the agents said themselves, with the time: also for the accounts that nothing measures.
+    av.spent.extend(crate::spent::current(&support).into_iter().map(|s| (s.key(), s.why())));
     av
 }
 

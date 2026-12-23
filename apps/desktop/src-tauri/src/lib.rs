@@ -81,6 +81,7 @@ mod screen;
 pub mod servers;
 pub mod server_activity;
 mod skills_probe;
+mod spent;
 pub mod state_watch;
 mod tiles;
 pub mod temp_chat;
@@ -1252,8 +1253,8 @@ fn own_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<PathBuf, St
     tile_path(handle, slug).ok_or_else(|| "there is no such session, it was closed".into())
 }
 
-/// The account of work that the tile `lead` gives away in this folder, by agent.
-fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str) -> impl Fn(&str) -> Option<String> {
+/// The account of work that the tile `lead` gives away in this folder, by agent, and whose choice it is.
+fn accounts_for_task(handle: &AppHandle, lead: Option<&str>, project_path: &str) -> impl Fn(&str) -> Option<(String, accounts::Whose)> {
     let app = handle.state::<App>();
     // The person may have moved the chat of the lead to another account or agent than its tile was opened with.
     let lead = lead.and_then(|slug| {
@@ -2579,6 +2580,44 @@ impl DesktopMcpHost {
     fn new(app: AppHandle) -> Self {
         Self { app }
     }
+
+    /// The words of Claude, when the limit of the account stopped a session in its terminal before it did anything.
+    fn stopped_in_terminal(&self, slug: &str, account: Option<&str>, since_ms: i64) -> Option<String> {
+        let until = std::time::Instant::now() + FIRST_MOMENTS;
+        while std::time::Instant::now() < until {
+            match mirror::first_words(&self.app.state::<App>().hooks.state_dir, slug, since_ms) {
+                mirror::FirstWords::Limit { said, at_ms } => {
+                    note_limit("claude", account, &said, at_ms);
+                    return Some(said);
+                }
+                mirror::FirstWords::Works => return None,
+                mirror::FirstWords::None => std::thread::sleep(std::time::Duration::from_millis(300)),
+            }
+        }
+        None
+    }
+}
+
+/// How long a delegated session is looked at before its lead gets the answer. It ends as soon as the agent works.
+const FIRST_MOMENTS: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Keeps the limit that stopped a session in a terminal. No account: the agent's default one.
+fn note_limit(agent: &str, account: Option<&str>, said: &str, at_ms: i64) {
+    use chrono::TimeZone;
+    let support = env::support_dir();
+    let id = accounts::resolve_env(&support, &env::home(), agent, account.filter(|a| !a.is_empty())).ok().and_then(|(id, _)| id);
+    if let (Some(id), Some(at)) = (id, chrono::Local.timestamp_millis_opt(at_ms).single()) {
+        spent::note(&support, agent, &id, said, at, None);
+    }
+}
+
+/// A session in a terminal has come to rest: was it the limit of its account?
+pub(crate) fn note_terminal_limit(app: &AppHandle, slug: &str) {
+    let Some(state) = app.try_state::<App>() else { return };
+    let Some((said, at_ms)) = mirror::limit_said(&state.hooks.state_dir, slug) else { return };
+    if let Some(info) = state.terminals().into_iter().find(|s| s.slug == slug && s.agent == "claude") {
+        note_limit("claude", Some(&info.account), &said, at_ms);
+    }
 }
 
 fn workflow_run_state_str(state: orchestrator::RunState) -> &'static str {
@@ -2802,6 +2841,7 @@ impl mcp::McpHost for DesktopMcpHost {
         let effort = if for_chat.is_some() { None } else {
             req.effort.as_deref().or(usual_effort.filter(|_| matches!(req.agent.as_str(), "claude" | "codex")))
         };
+        let (agent, account, opened_at) = (req.agent.clone(), req.account.clone(), chrono::Utc::now().timestamp_millis());
         let slug = open_session_selected(
             &self.app,
             req.project_path.clone(),
@@ -2821,8 +2861,13 @@ impl mcp::McpHost for DesktopMcpHost {
         if let Some(parent) = &req.parent {
             tiles::remember_parent(&self.app.state::<App>().hooks.state_dir, &slug, Some(parent))?;
         }
+        // Without a chat the task went to the terminal, where only Claude leaves a record of its limit.
+        let in_terminal = extra.is_some() && for_chat.is_none() && agent == "claude";
+        let start = spent::Start::watch(&format!("seschat:{slug}"));
+        let mut begun = in_terminal;
         if let Some(text) = for_chat {
             use phone_window::Miss;
+            begun = true;
             match phone_host::begin(&self.app, &slug, &text, req.model.as_deref(), req.effort.as_deref(), usual_effort, req.suggestion.as_ref().map(|s| s.reason.as_str())) {
                 Ok(()) => {}
                 // The chat may have it: a second delivery would start the work twice.
@@ -2833,6 +2878,18 @@ impl mcp::McpHost for DesktopMcpHost {
                     tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
                     return Err(format!("the task did not reach the new session, so it was closed: {why}"));
                 }
+            }
+        }
+        if begun {
+            let stopped = if in_terminal { self.stopped_in_terminal(&slug, account.as_deref(), opened_at) } else { start.stopped(FIRST_MOMENTS) };
+            if let Some(said) = stopped {
+                let app = self.app.state::<App>();
+                let closed = close_tile_session(&self.app, &app, slug.clone()).and_then(|()| tiles::remember_parent(&app.hooks.state_dir, &slug, None));
+                let state = if closed.is_ok() { "it was closed" } else { "close it with close_session" };
+                return Err(format!(
+                    "the session did nothing: the limit of account {} stopped it at once (\"{}\"), so {state}. The task was not started and nothing else has it. {}, and repeat open_session with the same task",
+                    account.as_deref().unwrap_or("(default)"), said.trim(), delegation::advice_now(Some(&agent)),
+                ));
             }
         }
         // A window behind others does not look for new sessions by itself, and the lead is told about this one from there.
@@ -2852,8 +2909,9 @@ impl mcp::McpHost for DesktopMcpHost {
         close_child(&self.app, parent, slug)
     }
 
-    fn account_for_task(&self, lead: Option<&str>, project_path: &str, agent: &str) -> Option<String> {
-        accounts_for_task(&self.app, lead, project_path)(agent)
+    fn account_for_task(&self, lead: Option<&str>, project_path: &str, agent: &str, model: &str) -> Result<Option<delegation::Payer>, String> {
+        let layout = layout::load(&self.app.state::<App>().layout_path);
+        delegation::payer(&layout, agent, model, &accounts_for_task(&self.app, lead, project_path))
     }
 
     fn suggest(&self, lead: Option<&str>, project_path: &str, agent: Option<&str>, account: Option<&str>, effort: Option<&str>, task: &str) -> Result<Option<delegation::Suggestion>, String> {

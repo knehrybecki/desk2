@@ -1774,13 +1774,18 @@ fn open_chat<R: tauri::Runtime>(
     resume: Option<String>,
     desk_mcp: Option<DeskMcpLaunch>,
     support: Option<PathBuf>,
+    limits: Option<crate::spent::Follow>,
 ) -> Result<(), String> {
     let app = handle.clone();
+    let limits = limits.map(Mutex::new);
     // An Error event of a turn comes before its TurnEnd: persistent mode counts it as a failed round.
     let failed = std::sync::atomic::AtomicBool::new(false);
     handle
         .state::<Chats>()
         .start_with_mcp(chat_id.clone(), config, resume, desk_mcp, move |event| {
+            if let Some(limits) = &limits {
+                limits.lock().unwrap_or_else(|e| e.into_inner()).see(&crate::env::support_dir(), &chat_id, &event);
+            }
             if let (ChatEvent::TurnEnd { session_id: Some(id), .. }, Some(support)) = (&event, &support)
                 && !crate::temp_chat::is_temp(support, &chat_id)
             {
@@ -1884,12 +1889,14 @@ pub fn chat_start(
     let app = handle.state::<crate::App>();
     let owners = app.owners();
     unlocked(&handle.state::<crate::lock::Lock>())?;
+    let mut account = account.filter(|a| !a.is_empty());
     let resume = if let Some(slug) = chat_id.strip_prefix("tile:") {
         if app.sessions.has(slug) {
             return Err("Terminal still running".into());
         }
         if let Some(tile) = owners.chats.get(slug) {
             tile.bind(&mut config, &crate::env::support_dir(), &home)?;
+            account = Some(tile.info.account.clone()).filter(|a| !a.is_empty());
             tile.session_id.clone()
         } else {
             // Stale persisted `tile:<slug>` thread after restart (no live terminal tile):
@@ -1907,6 +1914,11 @@ pub fn chat_start(
             return Err(tr!("Ta rozmowa jest już otwarta.", "This conversation is already open.").into());
         }
     }
+    // Only these two have accounts whose limits Desk follows.
+    let limits = matches!(agent, Agent::Claude | Agent::Codex).then(|| {
+        let id = crate::accounts::resolve_env(&crate::env::support_dir(), &home, agent_name, account.as_deref()).ok().and_then(|(id, _)| id);
+        crate::spent::Follow::new(agent_name, id)
+    });
     // Loose and temporary chats get Desk MCP for each process. A tile chat binds its own session.
     let desk_mcp = (permission != Permission::Read && !chat_id.starts_with("tile:")).then(|| DeskMcpLaunch {
         engine: handle.state::<crate::mcp::AppMcp>().0.clone(),
@@ -1923,7 +1935,7 @@ pub fn chat_start(
     let file_base = crate::file_panel::Baseline::capture(&config.cwd);
     // A quick question in the overlay is not a conversation to come back to.
     let support = (!chat_id.starts_with("freefall-")).then(crate::env::support_dir);
-    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp, support);
+    let opened = open_chat(&handle, chat_id, config, resume, desk_mcp, support, limits);
     opened.map(|_| file_base)
 }
 
@@ -2531,7 +2543,7 @@ mod tests {
         // A chat that never got as far as a session leaves nothing in the history.
         let support = dir.path().join("support");
         fs::create_dir(&support).unwrap();
-        open_chat(app.handle(), "chat1".into(), cfg, None, None, Some(support.clone())).unwrap();
+        open_chat(app.handle(), "chat1".into(), cfg, None, None, Some(support.clone()), None).unwrap();
         assert!(
             send_message(
                 app.handle(),
@@ -2562,7 +2574,7 @@ mod tests {
         crate::temp_chat::create(support.path(), "secret").unwrap();
         let chats = app.state::<Chats>();
         for id in ["secret", "talk"] {
-            open_chat(app.handle(), id.into(), config(Agent::Claude, Permission::Ask), Some(SESSION.into()), None, Some(support.path().into())).unwrap();
+            open_chat(app.handle(), id.into(), config(Agent::Claude, Permission::Ask), Some(SESSION.into()), None, Some(support.path().into()), None).unwrap();
             chats.start_fake_turn(id, 1).unwrap();
             assert!(crate::conversations::history::own(support.path()).is_empty());
             chats.finish_fake_turn(id, false);

@@ -18,6 +18,9 @@ pub(crate) struct Tail {
     pub answer: String,
     /// The turn ended on a used-up limit.
     pub limit: bool,
+    /// What Claude said about that limit, and when (Unix ms).
+    pub limit_said: String,
+    pub limit_at: Option<i64>,
     /// Claude itself went on with the turn after the limit came back.
     pub woke: bool,
 }
@@ -78,6 +81,8 @@ impl Tail {
         if v["isApiErrorMessage"] == true {
             // The same error also means a server that is busy for a moment.
             self.limit = v["error"] == "rate_limit" && !text.contains("not your usage limit");
+            self.limit_at = v["timestamp"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.timestamp_millis());
+            self.limit_said = text;
             return;
         }
         self.limit = false;

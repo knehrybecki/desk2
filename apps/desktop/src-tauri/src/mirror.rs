@@ -593,6 +593,34 @@ pub(crate) struct Conversation {
     pub past: Option<Vec<Past>>,
 }
 
+/// What Claude in a terminal said about the limit that ended its last turn, and when (Unix ms).
+pub(crate) fn limit_said(state_dir: &Path, slug: &str) -> Option<(String, i64)> {
+    let end = tail::read(&read_hook_state(state_dir, slug)?.transcript?, 0, tail::END)?;
+    Some((end.limit_said, end.limit_at?)).filter(|_| end.limit)
+}
+
+/// What a session in a terminal has done since it got its first message.
+#[derive(Debug, PartialEq)]
+pub(crate) enum FirstWords {
+    None,
+    Works,
+    Limit { said: String, at_ms: i64 },
+}
+
+pub(crate) fn first_words(state_dir: &Path, slug: &str, since_ms: i64) -> FirstWords {
+    // The state file may be left by an earlier session of the same name.
+    let Some(hook) = read_hook_state(state_dir, slug).filter(|h| h.ts as i64 >= since_ms / 1000) else { return FirstWords::None };
+    if matches!(hook.event.as_str(), "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "Stop") && limit_said(state_dir, slug).is_none() {
+        return FirstWords::Works;
+    }
+    let Some(end) = hook.transcript.and_then(|path| tail::read(&path, 0, tail::END)) else { return FirstWords::None };
+    match end.limit_at {
+        _ if !end.answer.is_empty() => FirstWords::Works,
+        Some(at_ms) if end.limit && at_ms >= since_ms => FirstWords::Limit { said: end.limit_said, at_ms },
+        _ => FirstWords::None,
+    }
+}
+
 /// The last `bytes` of the conversation in a session, from exactly its own transcript.
 pub(crate) fn conversation(tmux: &crate::tmux::Tmux, state_dir: &Path, slug: &str, after: Option<&str>, bytes: u64) -> Result<Conversation, String> {
     let pane = tmux.chat_pane(slug, &crate::env::home())?;
@@ -1313,6 +1341,32 @@ mod tests {
 
     fn human(text: &str, uuid: &str) -> Value {
         serde_json::json!({"type":"user","uuid":uuid,"origin":{"kind":"human"},"message":{"role":"user","content":text},"sessionId":"s1"})
+    }
+
+    #[test]
+    fn a_terminal_session_that_the_limit_stops_at_once_is_told_from_one_that_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let transcript = dir.path().join("t.jsonl");
+        let since = 1_798_023_000_000;
+        let iso = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).unwrap().to_rfc3339();
+        let limit = |ms: i64| serde_json::json!({"type":"assistant","error":"rate_limit","isApiErrorMessage":true,"timestamp":iso(ms),
+            "message":{"content":[{"type":"text","text":"You've hit your weekly limit · resets Dec 25 at 11pm"}]}});
+        let says = serde_json::json!({"type":"assistant","message":{"content":[{"type":"text","text":"Czytam kod."}]}});
+        let look = |event: &str, ts: i64, lines: &[Value]| {
+            std::fs::write(&transcript, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+            let state = serde_json::json!({"ts": ts / 1000, "payload": {"hook_event_name": event, "session_id": "s1", "transcript_path": transcript}});
+            std::fs::write(dir.path().join("a.json"), state.to_string()).unwrap();
+            first_words(dir.path(), "a", since)
+        };
+        assert_eq!(first_words(dir.path(), "a", since), FirstWords::None, "no hook has run yet");
+        let task = human("Napraw VAT", "u1");
+        assert_eq!(look("UserPromptSubmit", since + 1000, &[task.clone()]), FirstWords::None);
+        let stopped = FirstWords::Limit { said: "You've hit your weekly limit · resets Dec 25 at 11pm".into(), at_ms: since + 2000 };
+        assert_eq!(look("Stop", since + 2000, &[task.clone(), limit(since + 2000)]), stopped);
+        assert_eq!(limit_said(dir.path(), "a").unwrap().1, since + 2000);
+        assert_eq!(look("Stop", since + 2000, &[task.clone(), says.clone(), limit(since + 2000)]), FirstWords::Works, "it has begun");
+        assert_eq!(look("PostToolUse", since + 2000, &[task.clone()]), FirstWords::Works);
+        assert_eq!(look("Stop", since - 5000, &[task, limit(since - 5000)]), FirstWords::None, "left by an earlier session of this name");
     }
 
     #[test]

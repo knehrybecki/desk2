@@ -27,7 +27,7 @@ use crate::automations::{
     self, Bot, BotSpec, PermissionMode, Permissions, Reply, Trigger,
 };
 use crate::claude_import::{self, McpScope, McpSpec};
-use crate::delegation::{Advice, Fit, Suggestion};
+use crate::delegation::{Advice, Fit, Payer, Suggestion};
 use crate::discovery::Project;
 use crate::orchestrator;
 use crate::remote::{PermissionRequest, RemoteSession};
@@ -426,6 +426,8 @@ pub struct OpenSessionRequest {
     pub effort: Option<String>,
     /// Set by the engine when nobody named a model: what Desk took and why.
     pub(crate) suggestion: Option<Suggestion>,
+    /// Set by the engine when the model was named and the account was not: why this account.
+    pub(crate) account_why: Option<String>,
     /// Work handed to the new session as its first message.
     pub task: Option<String>,
     /// The tile that asked. Set by the engine, never taken from tool arguments.
@@ -507,8 +509,9 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (parent, slug);
         Err("close_session is not available".into())
     }
-    /// The account of a session that gets a task and for which none was named: the lead's, else the project's.
-    fn account_for_task(&self, _lead: Option<&str>, _project_path: &str, _agent: &str) -> Option<String> { None }
+    /// The account of a session that gets a task and for which a model was named but no account: the lead's, else the
+    /// project's, unless its limit is used up. An error says which account to name.
+    fn account_for_task(&self, _lead: Option<&str>, _project_path: &str, _agent: &str, _model: &str) -> Result<Option<Payer>, String> { Ok(None) }
     /// Agent, account, model and effort for a task without a model. What was named stays as it is.
     fn suggest(&self, _lead: Option<&str>, _project_path: &str, _agent: Option<&str>, _account: Option<&str>, _effort: Option<&str>, _task: &str) -> Result<Option<Suggestion>, String> { Ok(None) }
     /// Whether an open session still suits a further task.
@@ -1099,7 +1102,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "account_limits",
-            "description": "Read agent account rate-limit windows from local files (read-only, no approval needed).",
+            "description": "Read agent account rate-limit windows from local files (read-only, no approval needed). An account whose limit has just stopped a session shows 100% until its reset. One that is not listed has an unknown limit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1221,14 +1224,14 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "open_session",
-            "description": "Open a new session tab inside the Desk app. ALL parameters are OPTIONAL: call with {} (empty arguments) to open a new session right away in the current active project with the default agent and switch Desk's UI to it — do NOT call desk_state or list_sessions first unless the user asked for a different project. Always use this tool (never external terminals) whenever the user asks to add or open a new session. To delegate work to another agent or model, pass `task`: the session starts on it in the background, and the person sees it in the session tree under yours. The task must be self-contained. Follow it with list_sessions, then read the answer with read_conversation using the returned slug. Further work on the same topic goes to the same session with send_task.",
+            "description": "Open a new session tab inside the Desk app. ALL parameters are OPTIONAL: call with {} (empty arguments) to open a new session right away in the current active project with the default agent and switch Desk's UI to it — do NOT call desk_state or list_sessions first unless the user asked for a different project. Always use this tool (never external terminals) whenever the user asks to add or open a new session. To delegate work to another agent or model, pass `task`: the session starts on it in the background, and the person sees it in the session tree under yours. The task must be self-contained. When the limit of the account stops the session before it does anything, you get an error that names an account to use: call again with the same task and that account. Follow it with list_sessions, then read the answer with read_conversation using the returned slug. Further work on the same topic goes to the same session with send_task.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "projectPath": { "type": "string", "description": "Absolute path to a known project (optional: defaults to the current active project)." },
                     "agent": { "type": "string", "default": "claude" },
                     "instance": { "type": "integer", "minimum": 0, "maximum": 64, "default": 1 },
-                    "account": { "type": "string", "description": "Optional account id. With a task the default is your own account, else the project's." },
+                    "account": { "type": "string", "description": "Optional account id. With a task leave it out unless the owner named one or an error told you which to use: the default is your own account, else the project's, and another one only when the limit of that is used up." },
                     "resume": { "type": "string", "description": "Optional Claude conversation id to resume." },
                     "model": { "type": "string", "description": "Optional model id for that agent. With a task leave it out (and the agent too) unless the owner named one: Desk then takes them by the kind and size of the task, the limits of the account and the cost, and `why` in the answer says what it took." },
                     "effort": { "type": "string", "enum": EFFORTS, "description": "Thinking effort, only with a task. Leave it out to use the owner's setting for delegated sessions (low unless changed); raise it only for hard work." },
@@ -3174,12 +3177,19 @@ impl McpEngine {
                 if let Some(task) = &task {
                     crate::agents::task_args(&agent, task)?;
                 }
+                let mut account_why = None;
                 let account = match (&task, &suggestion) {
                     (Some(_), Some(s)) => account.or_else(|| s.account.clone()),
-                    (Some(_), None) => account.or_else(|| self.host.account_for_task(parent.as_deref(), &project_path, &agent)),
+                    (Some(_), None) if account.is_none() => {
+                        let payer = self.host.account_for_task(parent.as_deref(), &project_path, &agent, model.as_deref().unwrap_or_default())?;
+                        payer.map(|p| {
+                            account_why = Some(p.why);
+                            p.account
+                        })
+                    }
                     _ => account,
                 };
-                let model = model.or_else(|| suggestion.as_ref()?.model.clone());
+                let model =model.or_else(|| suggestion.as_ref()?.model.clone());
                 let details = format!(
                     "Open session\nproject: {}\nagent: {}\ninstance: {instance}\naccount: {}\nresume: {}\nmodel: {}\neffort: {}\n{}task: {}",
                     line(&project_path),
@@ -3188,7 +3198,7 @@ impl McpEngine {
                     line(resume.as_deref().unwrap_or("(new)")),
                     line(model.as_deref().unwrap_or("(default)")),
                     line(effort.as_deref().or_else(|| suggestion.as_ref()?.effort.as_deref()).unwrap_or("(default)")),
-                    suggestion.as_ref().map(|s| format!("why: {}\n", line(&s.reason))).unwrap_or_default(),
+                    suggestion.as_ref().map(|s| &s.reason).or(account_why.as_ref()).map(|why| format!("why: {}\n", line(why))).unwrap_or_default(),
                     task.as_deref().map_or("(none)".into(), long)
                 );
                 Ok(PreparedWrite {
@@ -3204,6 +3214,7 @@ impl McpEngine {
                         model,
                         effort,
                         suggestion,
+                        account_why,
                         task,
                         parent,
                     }),
@@ -3438,9 +3449,12 @@ impl McpEngine {
                 let slug = self.host.open_session(req.clone())?;
                 let summary = format!("opened session {slug} ({} in {})", req.agent, req.project_path);
                 let mut opened = json!({ "slug": slug, "agent": req.agent, "projectPath": req.project_path });
+                if let Some(account) = req.account.as_ref().filter(|_| req.task.is_some()) { opened["account"] = json!(account); }
                 if let Some(s) = &req.suggestion {
                     opened["model"] = json!(s.model);
                     opened["why"] = json!(s.reason);
+                } else if let Some(why) = &req.account_why {
+                    opened["why"] = json!(why);
                 }
                 Ok((opened, summary))
             }
@@ -4456,8 +4470,9 @@ mod tests {
             self.opened.lock().unwrap().push(req);
             Ok("acme-codex-1".into())
         }
-        fn account_for_task(&self, lead: Option<&str>, _project_path: &str, agent: &str) -> Option<String> {
-            Some(format!("{agent}-of-{}", lead.unwrap_or("project")))
+        fn account_for_task(&self, lead: Option<&str>, _project_path: &str, agent: &str, model: &str) -> Result<Option<Payer>, String> {
+            if model == "spent" { return Err("nothing was opened: limit 7d. Use account \"other\"".into()); }
+            Ok(Some(Payer { account: format!("{agent}-of-{}", lead.unwrap_or("project")), why: "konto Kierownika".into() }))
         }
         fn suggest(&self, _lead: Option<&str>, _project_path: &str, agent: Option<&str>, account: Option<&str>, effort: Option<&str>, task: &str) -> Result<Option<Suggestion>, String> {
             if task.contains("bez miejsca") { return Err("Brak dostępnego agenta: claude: wykorzystany limit (7d)".into()); }
@@ -4541,6 +4556,7 @@ mod tests {
                 model: None,
                 effort: None,
                 suggestion: None,
+                account_why: None,
                 task: None,
                 parent: None,
             })?;
@@ -6034,7 +6050,11 @@ mod tests {
         assert!(details.contains("account: codex-of-root"), "{details}");
         let (account, effort, details) = open(json!({"account": "mine", "effort": "high"})).unwrap();
         assert_eq!((account.as_deref(), effort.as_deref()), (Some("mine"), Some("high")));
-        assert!(details.contains("account: mine") && details.contains("effort: high"), "{details}");
+        assert!(details.contains("account: mine") && details.contains("effort: high") && !details.contains("why:"), "{details}");
+        // The model was named, so only the account is Desk's choice: the reason is about that one.
+        assert!(open(json!({"model": "gpt-x"})).unwrap().2.contains("why: konto Kierownika"));
+        assert!(open(json!({"model": "spent"})).unwrap_err().contains("Use account \"other\""), "nothing opens on an account that is used up");
+        assert_eq!(open(json!({"model": "spent", "account": "mine"})).unwrap().0.as_deref(), Some("mine"), "a named account always wins");
         assert!(open(json!({"effort": "huge"})).unwrap_err().contains("low, medium"));
         assert!(engine.prepare_write_tool(&session, "open_session", &json!({"projectPath": host.project_path(), "effort": "low"})).is_err());
     }

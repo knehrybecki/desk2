@@ -4,8 +4,9 @@
 
 use crate::layout::Layout;
 use crate::router::{self, Availability, Decision, Profile, Rule, Size};
+use crate::accounts::{AccountUsage, Whose};
 use crate::usage::Window;
-use crate::{accounts, phone_host, routing_runtime};
+use crate::{accounts, phone_host, routing_runtime, spent};
 use serde::Deserialize;
 use std::path::Path;
 use tauri::AppHandle;
@@ -86,27 +87,102 @@ fn routed(agent: &str) -> &str {
     if agent == "antigravity" { "agy" } else { agent }
 }
 
-/// The rules for this work: only of `agent` when one was named, and on the account the work belongs to. Another account
-/// of the same agent counts only when the owner lets Desk switch accounts at a limit.
-fn rules_for(rules: &[Rule], agent: Option<&str>, own: &dyn Fn(&str) -> Option<String>, switch: bool) -> Vec<Rule> {
-    rules.iter().filter(|r| agent.is_none_or(|a| a == r.agent))
-        // OpenCode has no provider of its own: where the work would go is not known, so Desk does not send it there.
-        .filter(|r| r.agent != "opencode" || agent.is_some())
-        .map(|r| {
-            let mut r = r.clone();
-            if r.account_id.is_empty() && !switch { r.account_id = own(&r.agent).unwrap_or_default(); }
-            r
-        }).collect()
+/// Whose account work belongs to, by agent.
+type Own<'a> = &'a dyn Fn(&str) -> Option<(String, Whose)>;
+
+/// What decides on the account of a delegated session.
+struct Money<'a> {
+    /// Named by the lead: it is taken whatever is known about it.
+    named: Option<&'a str>,
+    own: Own<'a>,
+    /// The owner lets Desk switch accounts at a limit.
+    switch: bool,
+    /// Paid for by use: never taken on Desk's own accord.
+    paid: &'a dyn Fn(&str) -> bool,
+    /// Its limit was read and has room.
+    free: &'a dyn Fn(&str) -> bool,
 }
 
-/// The account the work belongs to first, then the other subscriptions. An API key is paid for by use: never taken on
-/// Desk's own accord.
-fn accounts_first(av: &mut Availability, own: &dyn Fn(&str) -> Option<String>, paid: &dyn Fn(&str) -> bool) {
-    for (agent, ids) in &mut av.accounts {
-        let first = own(agent);
-        ids.retain(|id| Some(id) == first.as_ref() || !paid(id));
-        ids.sort_by_key(|id| Some(id) != first.as_ref());
+/// The rules for this work, one for each account that may do it, the best first. A rule of Auto says which agent and
+/// model; its account counts only after the one of the lead or the project. Another account of the same agent comes in
+/// when the limit of that one is known to be used up, and one whose limit nobody knows comes after everything else.
+fn rules_for(rules: &[Rule], agent: Option<&str>, av: &Availability, money: &Money) -> Vec<Rule> {
+    let (mut first, mut unknown) = (vec![], vec![]);
+    // OpenCode has no provider of its own: where the work would go is not known, so Desk does not send it there.
+    for r in rules.iter().filter(|r| agent.is_none_or(|a| a == r.agent)).filter(|r| r.agent != "opencode" || agent.is_some()) {
+        let on = |id: &str| Rule { account_id: id.into(), ..r.clone() };
+        if let Some(id) = money.named {
+            first.push(on(id));
+            continue;
+        }
+        let Some((own, whose)) = (money.own)(&r.agent) else {
+            first.push(r.clone());
+            continue;
+        };
+        let there: Vec<&str> = av.accounts.get(&r.agent).into_iter().flatten().map(String::as_str).filter(|id| *id == own || !(money.paid)(id)).collect();
+        let of_rule = Some(r.account_id.as_str()).filter(|id| there.contains(id));
+        let rest = there.iter().copied().filter(|_| money.switch);
+        let mut others: Vec<&str> = vec![];
+        for id in of_rule.into_iter().chain(rest) {
+            if id != own && !others.contains(&id) { others.push(id); }
+        }
+        let known = |id: &str| (money.free)(id) && av.account_spent(id, &r.model).is_none();
+        if whose != Whose::Default {
+            first.push(on(&own));
+            if av.account_spent(&own, &r.model).is_none() { continue; }
+            let (free, dark): (Vec<&str>, Vec<&str>) = others.into_iter().partition(|id| known(id));
+            first.extend(free.into_iter().map(on));
+            unknown.extend(dark.into_iter().map(on));
+        } else {
+            // Nobody chose an account: the one of the rule, then the agent's own, but known room goes first.
+            let at = usize::from(of_rule.is_some_and(|id| id != own));
+            others.insert(at, &own);
+            let (free, dark): (Vec<&str>, Vec<&str>) = others.into_iter().partition(|id| known(id));
+            let main = |id: &str| id == own || Some(id) == of_rule;
+            first.extend(free.into_iter().chain(dark.iter().copied().filter(|id| main(id))).map(on));
+            unknown.extend(dark.into_iter().filter(|id| !main(id)).map(on));
+        }
     }
+    first.extend(unknown);
+    first
+}
+
+/// An account that the lead named is not questioned: what is known of its limit does not stop it.
+fn whatever_its_limit(av: &Availability, named: Option<&str>) -> Availability {
+    let mut av = av.clone();
+    if let Some(id) = named {
+        let whole = format!("account:{id}");
+        let agents: Vec<String> = av.accounts.iter().filter(|(_, ids)| ids.iter().any(|i| i == id)).map(|(agent, _)| agent.clone()).collect();
+        av.spent.retain(|key, _| *key != whole && !key.starts_with(&format!("{whole}/")) && !agents.contains(key));
+    }
+    av
+}
+
+/// Why this account. `rule`: the account that the rule of Auto names, when it names one.
+fn account_why(d: &Decision, rule: &str, av: &Availability, money: &Money) -> String {
+    let id = d.account_id.as_str();
+    let spent = |id: &str| av.account_spent(id, &d.model);
+    if money.named.is_some() {
+        return format!("konto {id} (wskazane){}", spent(id).map(|why| format!(", uwaga: {why}")).unwrap_or_default());
+    }
+    let room = if (money.free)(id) { "ma wolne miejsce" } else { "limit nieznany" };
+    let Some((own, whose)) = (money.own)(&d.agent) else { return format!("konto {id}") };
+    let of = match whose { Whose::Lead => "konto Kierownika", Whose::Project => "konto projektu", Whose::Default => "domyślne konto agenta" };
+    if id != own {
+        return match spent(&own) {
+            Some(why) => format!("konto {id} ({room}), bo {of} {own} odpada: {why}"),
+            None if id == rule => format!("konto {id} z reguły Auto ({room})"),
+            None => format!("konto {id} ({room}), bo limit konta {own} jest nieznany"),
+        };
+    }
+    let instead = if rule.is_empty() || rule == own { String::new() } else {
+        match spent(rule) {
+            Some(why) => format!("; reguła Auto wskazuje {rule}, ale tam {why}"),
+            None if whose == Whose::Default => format!("; reguła Auto wskazuje {rule}, ale jego limit jest nieznany"),
+            None => format!("; reguła Auto wskazuje {rule}, ale {of} ma pierwszeństwo"),
+        }
+    };
+    format!("konto {own}: {of} ({room}){instead}")
 }
 
 /// The owner's setting. The default, low, rises for a big task, as the rules of Auto say.
@@ -201,28 +277,90 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
     accounts::list(support, &crate::env::home()).iter().any(|a| Some(a.id.as_str()) == account && a.api_provider.is_some())
 }
 
+fn readings(support: &Path) -> Vec<AccountUsage> {
+    accounts::usage(support, &crate::env::home(), &support.join("state"), &["claude".to_string(), "codex".to_string()])
+}
+
+fn has_room(readings: &[AccountUsage], id: &str) -> bool {
+    readings.iter().any(|u| u.account_id == id && !u.windows.is_empty() && u.windows.iter().all(|w| w.used_percent < router::SPENT_PERCENT))
+}
+
+/// Which account to name instead of the ones that are used up: those with known room, the freest first, those of `agent`
+/// before the others.
+fn advice(readings: &[AccountUsage], agent: Option<&str>, spent: &[spent::Spent]) -> String {
+    let used = |u: &AccountUsage| u.windows.iter().map(|w| w.used_percent).fold(0.0, f64::max);
+    let mut free: Vec<&AccountUsage> = readings.iter().filter(|u| has_room(readings, &u.account_id)).collect();
+    free.sort_by(|a, b| (agent.is_some_and(|x| x != a.agent)).cmp(&agent.is_some_and(|x| x != b.agent)).then(used(a).total_cmp(&used(b))));
+    if let Some(best) = free.first() {
+        let row = |u: &AccountUsage| format!("{} ({}, zajęte {})", u.account_id, u.agent, u.windows.iter().map(|w| format!("{} {:.0}%", w.label, w.used_percent)).collect::<Vec<_>>().join(", "));
+        return format!("Use account \"{}\" with agent \"{}\". Accounts with room: {}", best.account_id, best.agent, free.iter().map(|u| row(u)).collect::<Vec<_>>().join("; "));
+    }
+    let back = spent.iter().filter(|s| s.model.is_none()).map(|s| (s.until, &s.account)).min();
+    let soon = back.map(|(until, id)| format!("; the first to come back is {id} at {}", spent::when(until))).unwrap_or_default();
+    format!("Desk knows of no account with room now{soon}. Ask the owner which one to use")
+}
+
+/// `advice` with what is known now.
+pub(crate) fn advice_now(agent: Option<&str>) -> String {
+    let support = crate::env::support_dir();
+    advice(&readings(&support), agent, &spent::current(&support))
+}
+
+fn refused(why: &str, agent: Option<&str>) -> String {
+    format!("nothing was opened: {why}. {}, and repeat open_session with the same task", advice_now(agent))
+}
+
+/// The account of a delegated session and why this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Payer {
+    pub account: String,
+    pub why: String,
+}
+
+/// The account for a task whose agent and model the lead named, but not the account. `Ok(None)`: this agent has none.
+pub(crate) fn payer(layout: &Layout, agent: &str, model: &str, own: Own) -> Result<Option<Payer>, String> {
+    let Some((mine, _)) = own(agent) else { return Ok(None) };
+    if !matches!(agent, "claude" | "codex") { return Ok(Some(Payer { why: format!("konto {mine}"), account: mine })); }
+    let support = crate::env::support_dir();
+    let (av, read) = (routing_runtime::current_availability(&[agent]), readings(&support));
+    let (paid, free) = (|id: &str| is_api(&support, Some(id)), |id: &str| has_room(&read, id));
+    let money = Money { named: None, own, switch: layout.auto_switch_accounts, paid: &paid, free: &free };
+    let rule = Rule { agent: agent.into(), model: model.into(), ..Rule::default() };
+    let d = decide(&[rule], &Profile::default(), None, &av, &money).map_err(|why| refused(&why, Some(agent)))?;
+    Ok(d.map(|d| Payer { why: account_why(&d, "", &av, &money), account: d.account_id }))
+}
+
+/// The choice by the rules of Auto, with the reason for the account. `Ok(None)`: no rule is about this agent.
+fn decide(all: &[Rule], p: &Profile, agent: Option<&str>, av: &Availability, money: &Money) -> Result<Option<Decision>, String> {
+    let mut rules = rules_for(all, agent, av, money);
+    if let Some(id) = money.named {
+        // An account named without an agent leaves only the agent it belongs to.
+        rules.retain(|r| av.accounts.get(&r.agent).is_some_and(|ids| ids.iter().any(|i| i == id)));
+    }
+    if rules.is_empty() { return Ok(None); }
+    let mut d = router::route(p, &rules, &whatever_its_limit(av, money.named), &[])?;
+    if !d.account_id.is_empty() {
+        let rule = all.iter().find(|r| r.matches(p) && (&r.agent, &r.model) == (&d.agent, &d.model)).map_or("", |r| &r.account_id);
+        d.reason = format!("{}; {}", d.reason, account_why(&d, rule, av, money));
+    }
+    Ok(Some(d))
+}
+
 /// Agent, account, model and effort for a task without a model; an effort that was named stays. `Ok(None)`: the rules say
 /// nothing about this agent.
 pub(crate) fn suggest(
-    app: &AppHandle, layout: &Layout, agent: Option<&str>, account: Option<&str>, named_effort: Option<&str>, own: &dyn Fn(&str) -> Option<String>, task: &str,
+    app: &AppHandle, layout: &Layout, agent: Option<&str>, account: Option<&str>, named_effort: Option<&str>, own: Own, task: &str,
 ) -> Result<Option<Suggestion>, String> {
     let support = crate::env::support_dir();
     // Without the older command "gemini" is Antigravity.
     let wanted = agent.map(|a| if a == "gemini" && crate::agents::which("gemini").is_none() { "agy" } else { routed(a) });
     if wanted.is_some_and(|a| !matches!(a, "claude" | "codex" | "gemini" | "agy" | "opencode")) { return Ok(None); }
-    let paid = |id: &str| is_api(&support, Some(id));
-    let own = |a: &str| account.map(String::from).or_else(|| own(a));
-    let switch = layout.auto_switch_accounts && account.is_none();
-    let mut av = routing_runtime::current_availability(&wanted.map_or(vec!["claude", "codex", "gemini", "agy"], |a| vec![a]));
-    accounts_first(&mut av, &own, &paid);
-    let mut rules = rules_for(&router::load(&support)?.rules, wanted, &own, switch);
-    if let Some(id) = account {
-        // An account named without an agent leaves only the agent it belongs to.
-        rules.retain(|r| av.accounts.get(&r.agent).is_some_and(|ids| ids.iter().any(|i| i == id)));
-    }
-    if rules.is_empty() { return Ok(None); }
+    let av = routing_runtime::current_availability(&wanted.map_or(vec!["claude", "codex", "gemini", "agy"], |a| vec![a]));
+    let read = readings(&support);
+    let (paid, free) = (|id: &str| is_api(&support, Some(id)), |id: &str| has_room(&read, id));
+    let money = Money { named: account, own, switch: layout.auto_switch_accounts, paid: &paid, free: &free };
     let p = router::profile_from_prompt(task);
-    let d = router::route(&p, &rules, &av, &[])?;
+    let Some(d) = decide(&router::load(&support)?.rules, &p, wanted, &av, &money).map_err(|why| refused(&why, agent))? else { return Ok(None) };
     let account = Some(d.account_id.clone()).filter(|id| !id.is_empty());
     let api = is_api(&support, account.as_deref());
     let effort = named_effort.map_or_else(|| effort_for(&layout.delegated_effort, p.size, &d.effort), String::from);
@@ -294,11 +432,118 @@ mod tests {
         }
     }
 
+    /// What is known of the accounts when the lead gives a task away.
+    struct Case<'a> {
+        rules: Vec<Rule>,
+        agent: Option<&'a str>,
+        named: Option<&'a str>,
+        own: (&'a str, Whose),
+        switch: bool,
+        spent: &'a [(&'a str, &'a str)],
+        free: &'a [&'a str],
+    }
+
+    impl Default for Case<'_> {
+        fn default() -> Self {
+            Case { rules: router::default_rules(), agent: None, named: None, own: ("claude-default", Whose::Lead), switch: false, spent: &[], free: &[] }
+        }
+    }
+
+    impl Case<'_> {
+        fn choose(&self, task: &str) -> Result<Decision, String> {
+            let own = |a: &str| match a { "claude" => Some((self.own.0.to_string(), self.own.1)), "codex" => Some(("codex-default".into(), Whose::Default)), _ => None };
+            let money = Money { named: self.named, own: &own, switch: self.switch, paid: &|id| id == "klucz", free: &|id| self.free.contains(&id) };
+            decide(&self.rules, &router::profile_from_prompt(task), self.agent, &availability(self.spent), &money).map(Option::unwrap)
+        }
+
+        fn account(&self) -> String {
+            self.choose(BIG).unwrap().account_id
+        }
+    }
+
     fn choose(task: &str, agent: Option<&str>, lead: &str, switch: bool, spent: &[(&str, &str)]) -> Result<Decision, String> {
-        let own = |a: &str| match a { "claude" => Some(lead.to_string()), "codex" => Some("codex-default".into()), _ => None };
-        let mut av = availability(spent);
-        accounts_first(&mut av, &own, &|id| id == "klucz");
-        router::route(&router::profile_from_prompt(task), &rules_for(&router::default_rules(), agent, &own, switch), &av, &[])
+        Case { agent, own: (lead, Whose::Lead), switch, spent, ..Case::default() }.choose(task)
+    }
+
+    /// The rules of the owner's computer on 23.12.2026: they name an account that no reading knows.
+    fn rules_on_firma2() -> Vec<Rule> {
+        router::default_rules().into_iter().map(|r| if r.agent == "claude" { Rule { account_id: "firma2".into(), ..r } } else { r }).collect()
+    }
+
+    #[test]
+    fn the_account_of_the_lead_or_the_project_goes_before_the_one_in_a_rule() {
+        for whose in [Whose::Lead, Whose::Project] {
+            for switch in [false, true] {
+                for free in [&["claude-default"][..], &["firma2"], &[]] {
+                    let d = Case { rules: rules_on_firma2(), own: ("claude-default", whose), switch, free, ..Case::default() }.choose(BIG).unwrap();
+                    assert_eq!((&*d.agent, &*d.model, &*d.account_id), ("claude", "opus", "claude-default"), "{whose:?} {switch} {free:?}");
+                    let of = if whose == Whose::Lead { "konto Kierownika" } else { "konto projektu" };
+                    assert!(d.reason.contains(&format!("konto claude-default: {of}")) && d.reason.contains("reguła Auto wskazuje firma2"), "{}", d.reason);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn another_account_comes_in_only_when_the_limit_of_that_one_is_known_to_be_used_up() {
+        let spent = [("account:claude-default", "limit 7d wyczerpany do 25.12 23:00")];
+        let case = |rules, switch, free| Case { rules, switch, free, spent: &spent, ..Case::default() };
+        let d = case(router::default_rules(), true, &["firma2"][..]).choose(BIG).unwrap();
+        assert_eq!((&*d.agent, &*d.account_id), ("claude", "firma2"));
+        assert!(d.reason.contains("konto firma2 (ma wolne miejsce), bo konto Kierownika claude-default odpada: limit 7d wyczerpany do 25.12 23:00"), "{}", d.reason);
+        // The owner named it in a rule, so it needs no other leave.
+        assert_eq!(case(rules_on_firma2(), false, &["firma2"]).account(), "firma2");
+        assert_eq!(case(router::default_rules(), false, &["firma2"]).choose(BIG).unwrap().agent, "codex");
+        assert_ne!(case(router::default_rules(), true, &["klucz"]).account(), "klucz", "a paid key is never taken unasked");
+    }
+
+    #[test]
+    fn an_account_with_an_unknown_limit_never_goes_before_one_with_known_room() {
+        let accounts = |ids: [&str; 3]| ids.map(String::from).to_vec();
+        for ids in [accounts(["claude-default", "firma2", "firma3"]), accounts(["claude-default", "firma3", "firma2"])] {
+            let av = |spent: &[(&str, &str)]| { let mut av = availability(spent); av.accounts.insert("claude".into(), ids.clone()); av };
+            let pick = |own: (&str, Whose), rules: &[Rule], spent: &[(&str, &str)], free: &[&str]| {
+                let of = |a: &str| (a == "claude").then(|| (own.0.to_string(), own.1)).or_else(|| (a == "codex").then(|| ("codex-default".into(), Whose::Default)));
+                let money = Money { named: None, own: &of, switch: true, paid: &|_| false, free: &|id| free.contains(&id) };
+                decide(rules, &router::profile_from_prompt(BIG), None, &av(spent), &money).unwrap().unwrap().account_id
+            };
+            let (own, spent) = (("claude-default", Whose::Lead), [("account:claude-default", "7d")]);
+            assert_eq!(pick(own, &router::default_rules(), &spent, &["firma3"]), "firma3");
+            assert_eq!(pick(own, &rules_on_firma2(), &spent, &["firma3"]), "firma3", "not even when a rule names it");
+            assert_eq!(pick(own, &rules_on_firma2(), &spent, &["codex-default"]), "codex-default");
+            // Nobody chose the default account of the agent.
+            assert_eq!(pick(("claude-default", Whose::Default), &rules_on_firma2(), &[], &["claude-default"]), "claude-default");
+            assert_eq!(pick(("claude-default", Whose::Default), &rules_on_firma2(), &[], &[]), "firma2", "both are unknown: the rule decides");
+            // With nothing better left it is still worth a try.
+            let all = [("account:claude-default", "7d"), ("codex", "7d"), ("agy", "7d")];
+            assert_eq!(pick(own, &rules_on_firma2(), &all, &[]), "firma2");
+        }
+    }
+
+    #[test]
+    fn a_named_account_wins_whatever_is_known_about_its_limit() {
+        for spent in [&[][..], &[("account:firma2", "limit 7d wyczerpany do 25.12 23:00")], &[("claude", "7d"), ("account:firma2/opus", "7d")]] {
+            let d = Case { named: Some("firma2"), spent, free: &["claude-default"], ..Case::default() }.choose(BIG).unwrap();
+            assert_eq!((&*d.agent, &*d.model, &*d.account_id), ("claude", "opus", "firma2"));
+            assert!(d.reason.contains("konto firma2 (wskazane)"), "{}", d.reason);
+            assert_eq!(d.reason.contains("uwaga"), spent.iter().any(|(key, _)| key.starts_with("account:firma2")), "{}", d.reason);
+        }
+    }
+
+    #[test]
+    fn the_advice_names_the_freest_account_of_the_same_agent_first() {
+        let row = |id: &str, agent: &str, used: &[f64]| AccountUsage {
+            account_id: id.into(), agent: agent.into(),
+            windows: used.iter().zip(["5h", "7d"]).map(|(used, label)| Window { label: label.into(), used_percent: *used, resets_at: 9 }).collect(),
+        };
+        let rows = [row("firma2", "claude", &[5.0, 100.0]), row("codex-default", "codex", &[1.0, 2.0]), row("claude-default", "claude", &[33.0, 64.0]), row("firma3", "claude", &[90.0, 10.0])];
+        let text = advice(&rows, Some("claude"), &[]);
+        assert!(text.starts_with("Use account \"claude-default\" with agent \"claude\"") && text.contains("5h 33%, 7d 64%") && !text.contains("firma2"), "{text}");
+        assert!(advice(&rows[..2], Some("claude"), &[]).contains("\"codex-default\" with agent \"codex\""));
+        let back = spent::Spent { agent: "claude".into(), account: "firma2".into(), model: None, label: "7d".into(), until: 1_798_236_000, at: 0 };
+        let text = advice(&rows[..1], Some("claude"), &[back]);
+        assert!(text.contains("no account with room") && text.contains("firma2 at ") && text.contains("Ask the owner"), "{text}");
+        assert!(!has_room(&rows, "unknown") && !has_room(&[row("x", "claude", &[])], "x"), "nothing read is not room");
     }
 
     #[test]
@@ -317,8 +562,9 @@ mod tests {
         let d = choose(BIG, None, "claude-default", false, &spent).unwrap();
         assert_eq!((&*d.agent, &*d.account_id), ("codex", "codex-default"));
         assert!(d.reason.contains("wykorzystany limit"), "{}", d.reason);
-        let d = choose(BIG, None, "claude-default", true, &spent).unwrap();
-        assert_eq!((&*d.agent, &*d.account_id), ("claude", "firma2"));
+        // Nobody knows whether firma2 has room: the other provider goes first, unless the agent was named.
+        assert_eq!(choose(BIG, None, "claude-default", true, &spent).unwrap().agent, "codex");
+        assert_eq!(choose(BIG, Some("claude"), "claude-default", true, &spent).unwrap().account_id, "firma2");
         // An agent that was named is not replaced: the lead hears why.
         assert!(choose(BIG, Some("claude"), "claude-default", false, &spent).unwrap_err().contains("wykorzystany limit"));
         // Neither a paid key nor OpenCode, whose provider is not known, is taken unasked.

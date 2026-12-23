@@ -18,7 +18,7 @@ pub(crate) mod skills_hub;
 mod classic;
 mod switch;
 pub use switch::prepare_account_switch;
-pub use classic::{delegated_choice, import_classic, session_accounts, session_choice};
+pub use classic::{Whose, delegated_choice, import_classic, session_accounts, session_choice};
 
 use crate::claude_import::{self, McpSpec};
 use serde::{Deserialize, Serialize};
@@ -670,7 +670,7 @@ pub fn env_for(
 /// 5 h / 7 d limits of every account. `agents` filters (like `usage::usage`).
 pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -> Vec<AccountUsage> {
     let store = load_strict(support).unwrap_or_default();
-    let readings = pollable_usage_accounts(&store, support, home)
+    let mut readings = pollable_usage_accounts(&store, support, home)
         .into_iter()
         .filter(|a| agents.contains(&a.agent))
         .filter_map(|a| {
@@ -680,6 +680,9 @@ pub fn usage(support: &Path, home: &Path, state_dir: &Path, agents: &[String]) -
         .collect::<Vec<_>>();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d|d.as_secs());
     if crate::usage::history::record(support, &readings, now).is_err() { eprintln!("Nie można zapisać historii limitów."); }
+    // The history holds what was measured; an account that just refused to work is full whatever was measured before.
+    let all = accounts_from_store(&store, support, home);
+    crate::spent::overlay(&mut readings, &crate::spent::current(support), agents, |s| all.iter().any(|a| a.id == s.account));
     readings
 }
 

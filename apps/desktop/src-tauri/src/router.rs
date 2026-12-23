@@ -164,6 +164,15 @@ impl Availability {
         }
         self.spent.get(agent)
     }
+
+    /// Why the account cannot take work with this model. `account:<id>/<word>` counts only for models with that word.
+    pub(crate) fn account_spent(&self, id: &str, model: &str) -> Option<&String> {
+        let whole = format!("account:{id}");
+        self.spent.get(&whole).or_else(|| self.spent.iter().find(|(key, _)| {
+            let word = key.strip_prefix(&whole).and_then(|rest| rest.strip_prefix('/'));
+            word.is_some_and(|word| model.is_empty() || model.to_lowercase().contains(word))
+        }).map(|(_, why)| why))
+    }
 }
 
 /// Providers that take images as input.
@@ -208,7 +217,7 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
             vec![r.account_id.clone()]
         };
         let account = candidates.iter().find(|cid| {
-            !av.spent.contains_key(&format!("account:{cid}"))
+            av.account_spent(cid, &r.model).is_none()
                 && !exclude.contains(&format!("account:{cid}"))
         });
         let account_id = account.cloned().unwrap_or_default();
@@ -230,7 +239,7 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
                 Some("limit konta podczas tej próby".to_string())
             } else if let Some(w) = candidates
                 .iter()
-                .find_map(|cid| av.spent.get(&format!("account:{cid}")))
+                .find_map(|cid| av.account_spent(cid, &r.model))
             {
                 Some(format!("wykorzystany limit konta ({w})"))
             } else {
@@ -252,7 +261,7 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
                 if cid == &account_id {
                     break;
                 }
-                if let Some(w) = av.spent.get(&format!("account:{cid}")) {
+                if let Some(w) = av.account_spent(cid, &r.model) {
                     skipped.push(format!("konto {cid}: wykorzystany limit ({w})"));
                 } else if exclude.contains(&format!("account:{cid}")) {
                     skipped.push(format!("konto {cid}: limit podczas tej próby"));
@@ -281,26 +290,49 @@ pub fn route(p: &Profile, rules: &[Rule], av: &Availability, exclude: &[String])
     })
 }
 
+/// How many different things in the text (in lower case) belong to work on code. From two on it is such work, whatever
+/// else it mentions: a long task also names the changelog, a review or a screen.
+fn code_signs(t: &str) -> usize {
+    const FILES: [&str; 26] = [
+        "rs", "ts", "tsx", "js", "jsx", "mjs", "py", "go", "java", "kt", "swift", "c", "cpp", "h", "cs", "php", "rb", "sh", "sql", "css", "scss", "html", "vue", "json", "toml", "yaml",
+    ];
+    let words: Vec<&str> = t.split(|c: char| c.is_whitespace() || "()[]{},;\"'`„”<>".contains(c)).map(|w| w.trim_matches(['.', ':', '!', '?'])).filter(|w| !w.is_empty()).collect();
+    let starts = |all: &[&str]| words.iter().any(|w| all.iter().any(|s| w.starts_with(s)));
+    let is = |all: &[&str]| words.iter().any(|w| all.contains(w));
+    // "router.rs", "src/chat.rs:12", "node.js" is a name and no path, but it speaks of code just as well.
+    let file = words.iter().any(|w| w.split(':').next().and_then(|w| w.rsplit_once('.')).is_some_and(|(name, ext)| !name.is_empty() && !name.contains("//") && FILES.contains(&ext)));
+    let list = ["done when", "gotowe, gdy", "gotowe gdy", "kryteria odbioru", "definition of done"].iter().any(|w| t.contains(w));
+    [
+        list, list, file,
+        starts(&["commit", "commici", "worktree", "gałęz", "gałąź", "galez", "galaz", "branch", "rebase", "merge", "scal"]),
+        is(&["test", "testy", "testów", "testow", "testami", "testu", "testem", "tests", "cargo", "pnpm", "npm", "vitest", "pytest", "typecheck", "lint", "build"]),
+        starts(&["implement", "zaimplementuj", "refaktor", "refactor", "napraw", "popraw", "fix", "debug", "przebuduj", "zbuduj", "dodaj"]),
+    ].into_iter().filter(|sign| *sign).count()
+}
+
 /// A rough profile from the prompt text, used when the caller gives none.
 pub fn profile_from_prompt(prompt: &str) -> Profile {
     let t = prompt.to_lowercase();
+    let on_code = code_signs(&t) >= 2;
+    // What work on code is about stands at its beginning; further on the same words are only details of it.
+    let head: String = if on_code { t.chars().take(160).collect() } else { t.clone() };
     let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+    let asks = |words: &[&str]| words.iter().any(|w| head.contains(w));
     let len = prompt.chars().count();
-    let kind = if has(&[
+    let kind = if asks(&[
         "review", "przejrzyj", "code review", "audit", "audyt",
         "sprawdź kod", "sprawdz kod", "oceń kod", "ocen kod", "pull request", "pr diff",
     ]) {
         Kind::Review
-    } else if has(&[
+    } else if asks(&[
         "research", "zbadaj", "porównaj", "porownaj", "compare", "find out",
         "sprawdź w sieci", "sprawdz w sieci", "search the web", "wyszukaj", "poszukaj",
     ]) {
         Kind::Research
-    } else if has(&[
-        "write a post", "napisz tekst", "napisz e-mail", "napisz mail", "draft",
-        "dokumentacj", "readme", "changelog", "podsumuj", "streść", "stresc",
-        "przetłumacz", "przetlumacz", "napisz artykuł", "napisz post",
-    ]) {
+    } else if asks(&[
+        "write a post", "napisz tekst", "napisz e-mail", "napisz mail", "podsumuj", "streść", "stresc",
+        "przetłumacz", "przetlumacz", "napisz artykuł", "napisz post", "napisz dokumentacj",
+    ]) || !on_code && has(&["draft", "dokumentacj", "readme", "changelog"]) {
         Kind::Writing
     } else if len < 160 && !has(&[
         "implement", "zaimplementuj", "refactor", "refaktor", "fix", "napraw",
@@ -328,10 +360,9 @@ pub fn profile_from_prompt(prompt: &str) -> Profile {
         kind,
         size,
         needs_tools: kind != Kind::Quick && kind != Kind::Writing,
-        needs_vision: has(&[
-            "screenshot", "zrzut", "ekran", ".png", ".jpg", ".jpeg", ".webp",
-            "image", "obraz", "zdjęci", "zdjeci",
-        ]),
+        // Work on code speaks of screens and pictures of the app without having any to look at.
+        needs_vision: has(&["screenshot", "zrzut", ".png", ".jpg", ".jpeg", ".webp"])
+            || !on_code && has(&["ekran", "image", "obraz", "zdjęci", "zdjeci"]),
     }
 }
 
@@ -787,6 +818,59 @@ mod tests {
         assert_eq!(profile_from_prompt("Please review the diff of this branch").kind, Kind::Review);
         assert_eq!(profile_from_prompt(&"implement the feature ".repeat(100)).size, Size::Large);
         assert!(profile_from_prompt("look at this screenshot.png").needs_vision);
+    }
+
+    /// The shape of the task that was taken for writing (23.12.2026): long, with a list, paths and a word about the changelog.
+    const PROJECT_TASK: &str = "Zadanie od sesji głównej:\nBłąd w Desku 2.0.7: zlecona sesja dostała konto z wyczerpanym limitem i od razu padła.\n\n\
+        Done when:\n- dobór trzyma się konta Kierownika, a gdy go nie ma, konta projektu;\n- „why” mówi, dlaczego wybrano to konto;\n\
+        - są testy na każdy punkt, a testy Rust i interfejsu oraz typy przechodzą;\n- wszystko jest w commitach na gałęzi fix/desk2-delegation-account, wpis w CHANGELOG w [Unreleased].\n\n\
+        Pracuj tylko w worktree /Users/kamil/projects/desk-worktrees/delegation-account. Zacznij od apps/desktop/src-tauri/src/delegation.rs, router.rs i lib/modelFit.ts. \
+        Inna sesja buduje w tym czasie ekran „Makiety”. Porównaj z poprzednią poprawką, przejrzyj jej testy i uzupełnij dokumentację. Na koniec podsumuj krótko, co sprawdzone.";
+
+    #[test]
+    fn work_on_code_is_not_taken_for_writing_whatever_it_mentions() {
+        let p = profile_from_prompt(PROJECT_TASK);
+        assert_eq!((p.kind, p.needs_tools, p.needs_vision), (Kind::Code, true, false));
+        assert_eq!(profile_from_prompt(&PROJECT_TASK.repeat(3)), Profile { kind: Kind::Code, size: Size::Large, needs_tools: true, needs_vision: false });
+        for text in [
+            "Popraw literówkę w nagłówku i dopisz to do CHANGELOG, zrób commit",
+            "Napraw test w router.rs, potem wpis w changelog",
+            "Dodaj przycisk na ekranie Makiety w routes/artifacts.tsx i zaktualizuj dokumentację",
+            "Zmień kolor w chat.css, uruchom pnpm test i zrób commit; README bez zmian",
+            "Fix the build on this branch and update the README",
+        ] {
+            let p = profile_from_prompt(text);
+            assert_eq!((p.kind, p.size, p.needs_vision), (Kind::Code, Size::Small, false), "{text}");
+        }
+        // Three small fixes in one task are still work on code.
+        assert_eq!(profile_from_prompt("Trzy krótkie poprawki: 1. odstęp w pasku, 2. napis „Zapisz” zamiast „Zapisz zmiany”, 3. ikona. Każda w osobnym commicie, z wpisem w changelog.").kind, Kind::Code);
+    }
+
+    #[test]
+    fn writing_review_and_research_stay_what_they_are() {
+        for (text, kind) in [
+            ("Napisz e-mail do klienta o opóźnieniu dostawy", Kind::Writing),
+            ("Przetłumacz README na angielski", Kind::Writing),
+            ("Uzupełnij dokumentację o rozdział dla nowych pracowników", Kind::Writing),
+            ("Podsumuj zmiany z ostatnich commitów i wyniki testów dla zarządu", Kind::Writing),
+            ("Napisz dokumentację modułu płatności w docs/payments.md i zrób commit z testami", Kind::Writing),
+            ("Przejrzyj zmiany na gałęzi feat/x, sprawdź testy i src/chat.rs", Kind::Review),
+            ("Zbadaj, dlaczego test w src/chat.rs pada raz na dziesięć razy", Kind::Research),
+            ("Ile to jest 2+2", Kind::Quick),
+        ] {
+            assert_eq!(profile_from_prompt(text).kind, kind, "{text}");
+        }
+        assert!(profile_from_prompt("Popraw układ w chat.css według zrzut.png").needs_vision);
+        assert!(profile_from_prompt("Co jest na tym obrazie?").needs_vision);
+    }
+
+    #[test]
+    fn the_limit_of_one_model_leaves_the_account_to_the_others() {
+        let mut a = av(&["claude"], &[("account:x/opus", "limit 7d")]);
+        a.accounts.insert("claude".into(), vec!["x".into()]);
+        let d = route(&prof(Kind::Code, Size::Large), &default_rules(), &a, &[]).unwrap();
+        assert_eq!((d.model.as_str(), d.account_id.as_str()), ("sonnet", "x"));
+        assert!(a.account_spent("x", "").is_some() && a.account_spent("xy", "opus").is_none());
     }
 
     #[test]

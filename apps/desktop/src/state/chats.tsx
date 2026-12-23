@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
-import { ChildReports } from "@/lib/childReports";
+import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { KeptChats } from "@/lib/keptChats";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
@@ -80,7 +80,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
     const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
     return lastSaid(past.turns);
-  }), [store, queue]);
+  }, Date.now, async ({ agent, account }) => accountWithRoom(await api.accountsUsage(["claude", "codex"]), agent, account)), [store, queue]);
   useEffect(() => { reports.desk([...sessions, ...hiddenSessions], states); }, [reports, sessions, hiddenSessions, states]);
   useEffect(() => {
     let off: (() => void) | undefined;

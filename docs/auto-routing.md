@@ -69,9 +69,21 @@ zastępuje nowej decyzji człowieka ani aktualnego stanu projektu.
 `open_session` z zadaniem i bez modelu bierze agenta, model i effort z tych
 samych reguł (`delegation.rs`). Wskazany agent, konto, model i effort wygrywają.
 
-- Konto: to samo co prowadzącego albo projektu. Inne konto tego samego agenta
-  tylko przy włączonym przełączaniu kont. Klucza API Desk sam nie wybiera, a
-  OpenCode bierze tylko wskazany, bo jego dostawca nie jest znany.
+- Konto: to samo co prowadzącego, a bez niego konto projektu, także gdy reguła
+  Auto wskazuje inne i gdy limit konta nie jest znany. Inne konto tego samego
+  agenta tylko wtedy, gdy tamto ma znany wyczerpany limit, a konto nazywa reguła
+  albo włączone jest przełączanie kont. Gdy nikt konta nie wybrał, reguła i
+  konto domyślne agenta są równe, a wygrywa to ze znanym wolnym miejscem.
+- Konto z nieznanym limitem nie wyprzedza konta tego samego dostawcy ze znanym
+  wolnym miejscem; jako zastępcze idzie dopiero po innych dostawcach. Klucza API
+  Desk sam nie wybiera, a OpenCode bierze tylko wskazany.
+- Limit, który zatrzymał sesję („resets …”), zostaje w `account-limits.json` do
+  podanej godziny (`spent.rs`), a bez godziny 15 minut. Dobór pomija to konto,
+  a `account_limits` pokazuje je jako zajęte w 100%. Udana odpowiedź kasuje wpis
+  wcześniej. W terminalu działa to dla Claude, w czacie dla Claude i Codex.
+- Sesja, którą limit zatrzyma od razu (do 12 s), jest zamykana, a `open_session`
+  zwraca błąd z kontem, którego użyć. Późniejszy limit Kierownik poznaje z
+  wiadomości o podsesjach, z tą samą radą.
 - Reguła bez modelu: `modelFit.ts` bierze najtańszy model agenta, który
   wystarcza na wielkość zadania, według Artificial Analysis (dane odświeżane
   co 24 h, bez sieci wbudowane). Brak danych jest nazwany nieznanym.

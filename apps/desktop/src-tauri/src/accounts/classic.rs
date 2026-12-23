@@ -100,20 +100,28 @@ pub fn session_choice(layout: &layout::Layout, path: &str, agent: &str, instance
     })
 }
 
+/// Whose choice the account of a delegated session is. Nobody chose the default one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    Lead,
+    Project,
+    Default,
+}
+
 /// For a session that another one gives work to: the account of that `lead` (agent and account), then the project's,
 /// then the agent's default. A tile that was in the same place before has no say, its account may be used up.
 pub fn delegated_choice(
     layout: &layout::Layout, accounts: &[Account], path: &str, agent: &str, lead: Option<(&str, &str)>, is_worktree_of: impl Fn(&Path, &Path) -> bool,
-) -> Option<String> {
+) -> Option<(String, Whose)> {
     let there = |id: &&str| accounts.iter().any(|a| a.agent == agent && a.id == *id);
     let of_project = || {
         let own = &layout.project_accounts;
         own.get(path).or_else(|| own.iter().find(|(project, _)| is_worktree_of(Path::new(project), Path::new(path))).map(|(_, id)| id)).map(String::as_str)
     };
-    lead.filter(|(of, _)| *of == agent).map(|(_, id)| id).filter(there)
-        .or_else(|| (agent == "claude").then(of_project).flatten().filter(there))
-        .or_else(|| accounts.iter().find(|a| a.agent == agent && a.is_default).map(|a| a.id.as_str()))
-        .map(String::from)
+    lead.filter(|(of, _)| *of == agent).map(|(_, id)| id).filter(there).map(|id| (id, Whose::Lead))
+        .or_else(|| (agent == "claude").then(of_project).flatten().filter(there).map(|id| (id, Whose::Project)))
+        .or_else(|| accounts.iter().find(|a| a.agent == agent && a.is_default).map(|a| (a.id.as_str(), Whose::Default)))
+        .map(|(id, whose)| (id.to_string(), whose))
 }
 
 #[cfg(test)]
@@ -150,7 +158,7 @@ mod tests {
         }).into();
         let mut layout = layout::Layout::default();
         layout.tile_accounts.insert("claude#2:/p".into(), "firma2".into());
-        let choose = |layout: &layout::Layout, path: &str, agent: &str, lead| delegated_choice(layout, &all, path, agent, lead, |project, dir| project == Path::new("/p") && dir == Path::new("/copy"));
+        let choose = |layout: &layout::Layout, path: &str, agent: &str, lead| delegated_choice(layout, &all, path, agent, lead, |project, dir| project == Path::new("/p") && dir == Path::new("/copy")).map(|(id, _)| id);
         // The account goes on explicitly, so `session_choice` does not look at the tile.
         assert_eq!(choose(&layout, "/p", "claude", None).as_deref(), Some("claude-default"));
         layout.project_accounts.insert("/p".into(), "firma2".into());
@@ -161,6 +169,9 @@ mod tests {
         assert_eq!(choose(&layout, "/p", "codex", Some(("claude", "firma2"))).as_deref(), Some("codex-default"), "another agent signs in on its own");
         assert_eq!(choose(&layout, "/p", "claude", Some(("claude", "removed"))).as_deref(), Some("firma2"));
         assert_eq!(choose(&layout, "/p", "opencode", None), None);
+        let whose = |path: &str, agent: &str, lead| delegated_choice(&layout, &all, path, agent, lead, |_, _| false).unwrap().1;
+        assert_eq!([whose("/p", "claude", Some(("claude", "claude-default"))), whose("/p", "claude", None), whose("/other", "claude", None), whose("/p", "codex", Some(("claude", "firma2")))],
+            [Whose::Lead, Whose::Project, Whose::Default, Whose::Default]);
     }
 
     #[test]

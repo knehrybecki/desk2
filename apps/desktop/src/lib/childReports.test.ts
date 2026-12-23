@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatEvent, SessionInfo, SessionState } from "@desk2/protocol";
 import { ChatStore, type ChatBackend } from "./chatStore";
-import { ChildReports, isReport, MAX_ROUNDS, SETTLE_MS } from "./childReports";
+import { accountWithRoom, ChildReports, isReport, MAX_ROUNDS, SETTLE_MS } from "./childReports";
 import { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
 
@@ -16,7 +16,8 @@ const mk = async (children = ["a", "b"]) => {
   const store = new ChatStore(backend, () => 1000);
   const queue = new MessageQueue(store, backend, null, () => 1000);
   const said = vi.fn(async () => "z terminala");
-  const reports = new ChildReports(store, queue, said, () => 500);
+  const advise = vi.fn(async () => 'Użyj konta "claude-default".');
+  const reports = new ChildReports(store, queue, said, () => 500, advise);
   queue.connect();
   const off = reports.connect();
   for (const slug of ["lead", ...children]) store.create({ id: tileChatId(slug), cwd: "/p", projectPath: null, projectName: "" });
@@ -36,7 +37,7 @@ const mk = async (children = ["a", "b"]) => {
   const settle = (ms = SETTLE_MS) => vi.advanceTimersByTimeAsync(ms);
   /** What the lead was told, without what the owner wrote. */
   const told = () => store.get(LEAD)!.chat.turns.flatMap((t) => (t.role === "user" && isReport(t.text) ? [t.text] : []));
-  return { store, queue, backend, reports, sessions, said, emit, end, work, settle, told, off };
+  return { store, queue, backend, reports, sessions, said, advise, emit, end, work, settle, told, off };
 };
 
 describe("ChildReports", () => {
@@ -71,6 +72,43 @@ describe("ChildReports", () => {
     expect(told()[0]).toContain("- a: skończyła");
     expect(told()[0]).toMatch(/- b: praca padła\. Powód: "You've hit your usage limit"/);
     expect(told()[0]).toMatch(/- c: czeka na odpowiedź właściciela/);
+  });
+
+  it("says after a used-up limit which account to use, and whether anything was done", async () => {
+    const { store, emit, settle, told, advise } = await mk(["a", "b", "c"]);
+    const SPENT = "You've hit your weekly limit · resets Dec 25 at 11pm";
+    const fail = async (slug: string, before: Record<string, unknown>[], message: string) => {
+      await store.send(tileChatId(slug), "zadanie");
+      for (const e of [{ type: "turn_start" }, ...before, { type: "error", message }, { type: "turn_end", sessionId: `s-${slug}`, interrupted: false }]) emit(slug, e);
+    };
+    await fail("a", [{ type: "text_delta", text: SPENT }], SPENT);
+    await fail("b", [{ type: "text_delta", text: "Zmieniam plik." }], SPENT);
+    await fail("c", [], "syntax error");
+    await settle();
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatch(/- a: praca padła\. .*zanim cokolwiek zrobiła: zadanie czeka, zleć je jeszcze raz.*Użyj konta "claude-default"/);
+    expect(told()[0]).toMatch(/- b: praca padła\. .*sprawdź, co już zrobiła.*Użyj konta "claude-default"/);
+    expect(told()[0]).toMatch(/- c: praca padła\. Powód: "syntax error"\n/);
+    expect(advise).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a terminal that ended on the limit for a failure", async () => {
+    const { reports, said, settle, told } = await mk([]);
+    said.mockResolvedValue("You've hit your weekly limit · resets Dec 25 at 11pm");
+    const all = [session("lead"), session("t", "lead")];
+    reports.desk(all, [state("t", "working", "UserPromptSubmit")]);
+    reports.desk(all, [state("t", "idle", "Stop", 2)]);
+    await settle();
+    expect(told()[0]).toMatch(/- t: praca padła\. .*Użyj konta/);
+  });
+
+  it("advises only an account with known room, of the same agent first", () => {
+    const row = (accountId: string, agent: "claude" | "codex", ...used: number[]) =>
+      ({ accountId, agent, windows: used.map((usedPercent, i) => ({ label: i ? "7d" as const : "5h" as const, usedPercent, resetsAt: 9 })) });
+    const all = [row("codex-default", "codex", 1, 2), row("firma2", "claude", 0, 100), row("firma3", "claude"), row("claude-default", "claude", 33, 64)];
+    expect(accountWithRoom(all, "claude", "firma2")).toMatch(/"claude-default" \(agent "claude", zajęte 64%\)/);
+    expect(accountWithRoom(all, "claude", "claude-default")).toContain('"codex-default"');
+    expect(accountWithRoom(all.slice(1, 3), "claude")).toMatch(/zapytaj właściciela/);
   });
 
   it("waits for a working lead, and what comes meanwhile joins the waiting message", async () => {

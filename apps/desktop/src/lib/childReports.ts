@@ -1,4 +1,4 @@
-import type { SessionInfo, SessionState } from "@desk2/protocol";
+import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
 import type { MessageQueue } from "./messageQueue";
@@ -23,8 +23,24 @@ const quote = (text: string) => {
   return JSON.stringify([...line].length > QUOTE ? [...line].slice(0, QUOTE).join("") + "…" : line);
 };
 
+/** The plan of the account is used up, in the words of the agent (as `is_notice` in spent.rs). An answer that speaks of limits is longer. */
+const isSpent = (text: string) =>
+  text.length <= 500 && !/not your usage limit/i.test(text)
+  && /hit your .*limit|usage[ _]limit|weekly limit|5-hour limit|session limit|limit reached|credits_required/i.test(text);
+
+/** The account with the most known room: of the same agent when there is one. An unknown limit is no room. */
+export function accountWithRoom(usage: AccountUsage[], agent: string, spent?: string): string {
+  const used = (u: AccountUsage) => Math.max(...u.windows.map((w) => w.usedPercent));
+  const [best] = usage
+    .filter((u) => u.windows.length && used(u) < 100 && u.accountId !== spent)
+    .sort((a, b) => Number(b.agent === agent) - Number(a.agent === agent) || used(a) - used(b));
+  return best
+    ? `Użyj konta "${best.accountId}" (agent "${best.agent}", zajęte ${Math.round(used(best))}%).`
+    : "Żadne konto nie ma teraz znanego wolnego miejsca: zapytaj właściciela, zamiast zgadywać.";
+}
+
 type Kind = "work" | "done" | "failed" | "asks" | "none";
-interface Now { kind: Kind; /** Changes with each event. */ key: string; text?: string }
+interface Now { kind: Kind; /** Changes with each event. */ key: string; text?: string; /** It failed before it did anything. */ idle?: boolean }
 
 const lastTurn = (t: Thread) => t.chat.turns.findLast((x): x is AgentTurn => x.role === "agent");
 
@@ -35,7 +51,8 @@ function chatNow(t: Thread, taskWaits: boolean): Now {
   if (chat.busy || taskWaits) return { kind: "work", key: "work" };
   const turn = lastTurn(t);
   const error = chat.error ?? turn?.error;
-  if (error) return { kind: "failed", key: `end ${turn?.id}`, text: error };
+  // The CLI also writes the limit in place of an answer.
+  if (error) return { kind: "failed", key: `end ${turn?.id}`, text: error, idle: !turn?.blocks.some((b) => b.kind !== "thinking" && !(b.kind === "text" && (!b.text.trim() || isSpent(b.text)))) };
   // What the owner stopped is the owner's to go on with.
   if (!turn || turn.interrupted) return { kind: "none", key: "none" };
   const said = turn.blocks.findLast((b) => b.kind === "text" && b.text.trim());
@@ -67,6 +84,8 @@ export class ChildReports {
     /** The last words in a terminal. */
     private said: (session: SessionInfo, state: SessionState) => Promise<string>,
     now: () => number = Date.now,
+    /** Which account to use when the limit stopped a session. */
+    private advise: (session: SessionInfo) => Promise<string> = async () => "",
   ) {
     this.started = now();
   }
@@ -167,9 +186,14 @@ export class ChildReports {
   private async tell(slug: string) {
     // A terminal is asked for its words first: after that nothing may come in between.
     const words = new Map<string, string>();
+    const accounts = new Map<string, string>();
     for (const child of [...this.news.get(slug) ?? [], ...this.sent.get(slug)?.slugs ?? []]) {
       const [session, state] = [this.sessions.find((s) => s.slug === child), this.states.get(child)];
       if (session && state && this.now(child).kind === "done" && this.now(child).text === undefined) words.set(child, await this.said(session, state).catch(() => ""));
+      const now = this.now(child);
+      // A terminal ends its turn on the limit like any other.
+      const spent = now.kind === "failed" ? now.text : words.get(child);
+      if (session && spent && isSpent(spent)) accounts.set(child, await this.advise(session).catch(() => ""));
     }
     if (!this.news.has(slug) || !this.mayWake(slug)) return;
     const about = [...new Set([...this.takeBack(slug), ...this.news.get(slug)!])];
@@ -179,9 +203,14 @@ export class ChildReports {
     for (const child of about) {
       if (!this.sessions.some((s) => s.slug === child && s.parent === slug)) continue;
       const now = this.now(child);
-      const text = quote(now.text ?? words.get(child) ?? "");
-      const line = now.kind === "done" ? `skończyła. Początek odpowiedzi: ${text}`
-        : now.kind === "failed" ? `praca padła. Powód: ${text}`
+      const said = now.text ?? words.get(child) ?? "";
+      const text = quote(said);
+      const failed = now.kind === "failed" || (now.kind === "done" && now.text === undefined && isSpent(said));
+      const again = !failed || !isSpent(said) ? ""
+        : [now.idle ? " Limit konta zatrzymał ją, zanim cokolwiek zrobiła: zadanie czeka, zleć je jeszcze raz w nowej sesji."
+          : " Limit konta zatrzymał ją w trakcie: sprawdź, co już zrobiła, i zleć resztę w nowej sesji.", accounts.get(child)].filter(Boolean).join(" ");
+      const line = failed ? `praca padła. Powód: ${text}${again && `.${again}`}`
+        : now.kind === "done" ? `skończyła. Początek odpowiedzi: ${text}`
           : now.kind === "asks" ? `czeka na odpowiedź właściciela. Pyta o: ${text}` : "";
       if (!line) continue;
       slugs.push(child);
