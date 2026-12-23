@@ -1,5 +1,16 @@
 /** English for the Polish texts written right in the screens: the text itself is the key. `tpl.*` has the older ones. */
 export const screensEn: Record<string, string> = {
+  // The agent's questions above the message field
+  "Pytania agenta": "The agent's questions",
+  "Agent ma pytanie": "The agent has a question",
+  "Pytania agenta: {n}": "The agent's questions: {n}",
+  "Odpowiedzi: {n} z {all}": "Answered: {n} of {all}",
+  "Można wybrać kilka.": "You can choose several.",
+  "Własna odpowiedź": "Your own answer",
+  "Na to pytanie odpowiesz w Terminalu.": "Answer this question in Terminal.",
+  "Wyślij odpowiedzi": "Send answers",
+  "Nie udało się wysłać odpowiedzi. Spróbuj jeszcze raz.": "The answers were not sent. Try again.",
+  "Pominięte pytania zostaną bez odpowiedzi.": "Skipped questions stay without an answer.",
   // Shared
   "aktywne": "active",
   "Od:": "From:",

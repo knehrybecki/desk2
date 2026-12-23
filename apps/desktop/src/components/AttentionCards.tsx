@@ -45,8 +45,8 @@ export function useAttention(shownSlug: string | null = null): { cards: Attentio
     };
     return tracker
       .update(attentionCards({ threads: view, states, programs, titleOf }), Date.now())
-      // The conversation on screen asks for itself. Only a question has its answer form nowhere but in the card.
-      .filter((c) => (c.threadId ? c.kind === "question" || !visible.has(c.threadId) : c.slug !== shownSlug));
+      // The conversation on screen asks for itself.
+      .filter((c) => (c.threadId ? !visible.has(c.threadId) : c.slug !== shownSlug));
   }, [tracker, threads, states, programs, sessions, hiddenSessions, dismissals, visible, shownSlug, tr]);
   const opened = useCallback((card: AttentionCard) => {
     tracker.open(card);
@@ -80,7 +80,7 @@ export function TopRightStack({ behind = false, children }: { behind?: boolean; 
 
 function QuestionForm({ card, send }: { card: AttentionCard; send: (answers: Record<string, string>) => void }) {
   const t = useT();
-  const questions = card.questions?.length ? card.questions : [{ question: card.detail || card.title, header: "", options: [], multi: false }];
+  const questions = card.questions?.length ? card.questions : [{ question: card.detail || card.title, header: "", options: [], details: [], multi: false }];
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
   const answers = buildAnswers(questions, picks, typed);
@@ -176,7 +176,7 @@ export function AttentionCards({
                   <button className="btn-ghost btn-sm" onClick={() => void store.answerPending(c.threadId!, c.requestId!, false)}>{t("attn.deny")}</button>
                 </>
               )}
-              {c.slug && <button className="btn-ghost btn-sm" onClick={() => open(c)}>{t("attn.open")}</button>}
+              {(c.slug || (c.threadId && c.kind !== "failed")) && <button className="btn-ghost btn-sm" onClick={() => open(c)}>{t("attn.open")}</button>}
               {c.kind === "failed" && <button className="btn-ghost btn-sm" onClick={() => dismiss(c.id)}>{t("attn.dismiss")}</button>}
             </div>
           </article>

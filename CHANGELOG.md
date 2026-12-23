@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.
+- The questions of an agent slide out right above the message field, all of them in one list: answers to click with their descriptions, and a field for your own. You can answer only some and send. The list folds to a bar with a counter, keeps what you wrote when you look at another conversation, and goes away once the answers are sent. The card on the right comes only for a conversation that is not on the screen, and now has Open also for bots and conversations.
 
 ## [2.0.8] - 2026-12-23
 
