@@ -1017,6 +1017,17 @@ describe('computer', () => {
     expect(get('ComputerScreen').computer.name).toBe('Mac');
   });
 
+  it('says that the computer is silent long before the connection gives up', async () => {
+    const { world, get, pass } = await shell();
+    expect(get('HomeScreen')).toMatchObject({ online: true, banner: null });
+    const never = () => new Promise<never>(() => {});
+    for (const kind of ['computer', 'overview', 'usage', 'talks', 'mockups', 'bots']) world.on[kind] = never;
+    await pass(10_000);
+    expect(get('HomeScreen').online).toBe(true);
+    await pass(25_000);
+    expect(get('HomeScreen')).toMatchObject({ online: false, banner: { props: { name: 'Mac' } } });
+  });
+
   it('knows a sleeping computer after a fresh start and says when waking did not help', async () => {
     env.store.set('desk2.computer.fixture', JSON.stringify({ name: 'Mac', network: [{ mac: 'aa', ip: '1.1.1.1', broadcast: '1.1.1.255' }], seen: 1, slept: false }));
     const { get, settle, pass, more } = await shell({ down: true });
