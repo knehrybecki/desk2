@@ -1269,6 +1269,12 @@ fn conversation_tile(app: State<App>, chats: State<chat::Chats>, id: String) -> 
     })
 }
 
+/// The conversation of each tile's chat, by slug: also of one still in its first answer, which the window does not know yet.
+#[tauri::command(async)]
+fn tile_conversations(chats: State<chat::Chats>) -> std::collections::HashMap<String, String> {
+    chats.tile_conversations()
+}
+
 /// The server of the VPN config saved for prompt rewriting (never the key).
 #[tauri::command]
 fn prompt_ai_vpn(app: State<App>) -> Option<String> {
@@ -3905,7 +3911,7 @@ pub fn run() {
             set_prompt_ai_vpn,
             open_session,
             set_tile_view,
-            kill_session, reopen_session, place_session, conversation_tile,
+            kill_session, reopen_session, place_session, conversation_tile, tile_conversations,
             restore_pending,
             restore_screen,
             restore_resume,

@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { sessionTileViews } from "@/lib/chatUi";
 import { isReport } from "@/lib/childReports";
 import { clearClose, closeFacts, connectRestore, needsQuestion, useClosing, type CloseFacts, type CloseRequest, type CloseView } from "@/lib/closing";
-import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
+import { closedRecords, layoutOf, refOf, reopenSessions, restoredLayout, withConversation, type ClosedRecord, type ClosedSession } from "@/lib/closedProjects";
 import { applyRemoveProject, belongsToProject } from "@/lib/contextMenu";
 import { useProgramStatuses } from "@/lib/programStatus";
 import { agentName } from "@/lib/projectView";
@@ -111,8 +111,10 @@ export function ClosingHost({ locked, onRestored }: { locked: boolean; onRestore
   const end = async (req: CloseRequest) => {
     const own = ownOf(req);
     if (!layout || (!own.length && !(req.kind === "project" && req.remove))) return;
+    const held = await api.tileConversations().catch((): Record<string, string> => ({}));
     // Written first: a Desk that ends now still knows what was open.
-    const closed = record(req, own, false);
+    const now = record(req, own, false);
+    const closed = { ...now, sessions: now.sessions.map((s) => ({ ...s, chat: withConversation(s.chat, held[s.info.slug]) })) };
     closedRecords.put(closed);
     const failed: { session: ClosedSession; error: string }[] = [];
     // Managers first, so that none of them is woken by the end of its sessions.

@@ -246,6 +246,22 @@ describe("bringing a project back", () => {
     off();
   });
 
+  it("goes on with the conversation of a session closed in its first answer", async () => {
+    const KID = "33333333-3333-4333-8333-333333333333";
+    vi.spyOn(api, "tileConversations").mockResolvedValue({ kid: KID, lead: "44444444-4444-4444-8444-444444444444" });
+    await act(async () => { chat("lead"); await chat("kid", {}, true); });
+    fake.chats.queue.add(tileChatId("kid"), "Potem testy", [], "after");
+    await ask(PROJECT);
+    await click("Zakończ sesje");
+    await act(async () => fake.toast.mock.calls.at(-1)![2]());
+    await settle();
+    const { store, queue } = fake.chats as { store: ChatStore; queue: MessageQueue };
+    expect(store.get(tileChatId("kid"))!.chat.sessionId).toBe(KID);
+    expect(queue.list(tileChatId("kid")).map((m) => m.text)).toEqual(["Potem testy"]);
+    // What the window knew already stays.
+    expect(store.get(tileChatId("lead"))!.chat.sessionId).toBe(LEAD);
+  });
+
   it("keeps what could not be opened for another try", async () => {
     await ask(PROJECT);
     await click("Zakończ sesje");

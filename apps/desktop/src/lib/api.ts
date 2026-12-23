@@ -1213,6 +1213,9 @@ export const api = {
   /** The open session that holds this conversation. */
   conversationTile: async (id: string): Promise<string | null> =>
     isTauriRuntime() ? invoke<string | null>("conversation_tile", { id }) : null,
+  /** The conversation of each session's chat, by slug, also of one still in its first answer. */
+  tileConversations: async (): Promise<Record<string, string>> =>
+    isTauriRuntime() ? invoke<Record<string, string>>("tile_conversations") : {},
   /** Sessions a restart took, saved and waiting paused (empty in the browser preview). */
   restorePending: async (): Promise<RestoredSession[]> =>
     isTauriRuntime() ? invoke<RestoredSession[]>("restore_pending") : [],

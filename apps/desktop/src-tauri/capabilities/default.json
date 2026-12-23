@@ -129,6 +129,7 @@
     "allow-reopen-session",
     "allow-place-session",
     "allow-conversation-tile",
+    "allow-tile-conversations",
     "allow-pty-attach",
     "allow-pty-write",
     "allow-pty-resize",

@@ -509,7 +509,12 @@ mod tests {
         assert_eq!(shown(vec![]), [("a".into(), true)]);
         assert_eq!(shown(vec![]), [("a".into(), true)]);
         assert_eq!(chats.tile_of_session("11111111-1111-4111-8111-111111111111").is_some(), true);
+        // Tiles only, by slug: not the chats of Rozmowy.
+        let mut held: Vec<_> = chats.tile_conversations().into_keys().collect();
+        held.sort();
+        assert_eq!(held, ["a", "never-seen"]);
         chats.close("seschat:a");
+        assert!(!chats.tile_conversations().contains_key("a"));
         assert_eq!(shown(vec![]), []);
     }
 

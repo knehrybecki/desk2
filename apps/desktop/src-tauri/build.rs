@@ -138,6 +138,7 @@ const COMMANDS: &[&str] = &[
     "reopen_session",
     "place_session",
     "conversation_tile",
+    "tile_conversations",
     "pty_attach",
     "pty_write",
     "pty_resize",

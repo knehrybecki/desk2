@@ -208,6 +208,11 @@ export interface Restored {
 const conversationOf = (raw: string | null): string | null => {
   try { return (JSON.parse(raw ?? "null") as { sessionId?: string | null } | null)?.sessionId ?? null; } catch { return null; }
 };
+/** A chat closed in its first answer: the window does not know its conversation yet, the core does. */
+export function withConversation(raw: string | null, conversation: string | undefined): string | null {
+  if (!raw || !conversation || conversationOf(raw)) return raw;
+  try { return JSON.stringify({ ...JSON.parse(raw), sessionId: conversation }); } catch { return raw; }
+}
 export const depthOf = (s: SessionInfo) => s.depth ?? (s.parent ? 1 : 0);
 
 /** Opens every session of a record in its old conversation and puts them back under their Manager. */

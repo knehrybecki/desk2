@@ -1740,15 +1740,22 @@ impl Chats {
         }).collect()
     }
 
-    /// The tile whose chat holds this conversation now.
-    pub(crate) fn tile_of_session(&self, id: &str) -> Option<String> {
+    /// The conversation that the chat of each tile holds now, by slug. Known from the first line of an answer; the
+    /// window hears of it only when the answer ends.
+    pub(crate) fn tile_conversations(&self) -> HashMap<String, String> {
         let chats: Vec<_> = self.0.lock().unwrap().iter()
             .filter_map(|(chat, shared)| Some((chat.strip_prefix(TILE_CHAT)?.to_string(), shared.clone())))
             .collect();
-        chats.into_iter().find_map(|(slug, chat)| {
+        chats.into_iter().filter_map(|(slug, chat)| {
             let chat = chat.lock().unwrap();
-            (!chat.closed && chat.session_id.as_deref() == Some(id)).then_some(slug)
-        })
+            if chat.closed { return None; }
+            Some((slug, chat.session_id.clone()?))
+        }).collect()
+    }
+
+    /// The tile whose chat holds this conversation now.
+    pub(crate) fn tile_of_session(&self, id: &str) -> Option<String> {
+        self.tile_conversations().into_iter().find_map(|(slug, held)| (held == id).then_some(slug))
     }
 
     /// Ends the agent that works in the chat of a tile. False: it had none.
