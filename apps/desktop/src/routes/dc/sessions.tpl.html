@@ -69,7 +69,7 @@
 </sc-if>
 </div>
 </sc-for>
-<sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><button class="se-tool" style="margin-left: 18px" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Otwórz sesję</button></sc-if>
+<sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><button class="se-tool" style="margin-left: 18px" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{proj.reopenText}}</button></sc-if>
 </sc-if>
 </sc-for>
 </sc-if>
@@ -144,7 +144,7 @@
 <button role="menuitem" onClick="{{gearRun}}">Uruchom skrypt<span class="se-key">⌘U</span></button>
 <button role="menuitem" onClick="{{gearSecond}}">Nowa sesja w projekcie<span class="se-key">⌘D</span></button>
 <button role="menuitem" onClick="{{gearArrange}}">Ułóż kafelki<span class="se-key">⌘L</span></button>
-<button role="menuitem" onClick="{{gearRestore}}" disabled="{{noClosed}}">Przywróć zamkniętą<span class="se-key">⌘⇧T</span></button>
+<button role="menuitem" onClick="{{gearRestore}}" disabled="{{noClosed}}">{{restoreText}}<span class="se-key">⌘⇧T</span></button>
 </div>
 </sc-if>
 </div>
@@ -172,7 +172,7 @@
 <sc-if value="{{frame.empty}}" hint-placeholder-val="{{false}}">
 <section class="frame frame--collapsed se-closed between" style="flex-direction: row" data-ctx-kind="project" data-ctx-id="{{frame.path}}" data-ctx-path="{{frame.path}}" data-ctx-project="{{frame.path}}" data-ctx-name="{{frame.name}}">
 <span class="row"><span class="proj-dot" style="background: {{frame.color}}"></span><strong class="section">{{frame.name}}</strong></span>
-<span class="row"><span class="muted">Sesja zamknięta ·</span><button onClick="{{frame.reopen}}" title="Uruchom Claude Code bez instalacji">Otwórz</button></span>
+<span class="row"><span class="muted">{{frame.closedText}}</span><button onClick="{{frame.reopen}}">{{frame.reopenText}}</button></span>
 </section>
 </sc-if>
 <sc-if value="{{frame.live}}" hint-placeholder-val="{{true}}">
@@ -200,7 +200,7 @@
 </sc-if>
 <button class="icon-btn" onClick="{{frame.maximize}}" aria-label="{{frame.maxText}}" title="{{frame.maxText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{frame.maxIcon}}"/></svg></button>
 <button class="icon-btn" onClick="{{frame.more}}" aria-haspopup="menu" aria-expanded="{{frame.menuOpen}}" title="Więcej opcji" aria-label="Więcej opcji · {{frame.name}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
-<button class="icon-btn" onClick="{{frame.close}}" aria-label="Zamknij i zakończ sesję ⌘Q" title="Zamknij i zakończ sesję ⌘Q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<button class="icon-btn" onClick="{{frame.close}}" aria-label="Zamknij projekt" title="Zamknij projekt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </header>
 <sc-if value="{{frame.expanded}}" hint-placeholder-val="{{true}}">
@@ -404,23 +404,7 @@
 <button role="menuitem" onClick="{{moreFinder}}"><span>Otwórz w Finderze</span><span>↗</span></button>
 <button role="menuitem" onClick="{{moreCopyPath}}"><span>Kopiuj ścieżkę</span></button>
 <div class="sep"></div>
-<button role="menuitem" class="danger" onClick="{{moreAskKill}}"><span>Zabij sesję</span><span class="kbd">⌘⇧Q</span></button>
-</div>
-</sc-if>
-<sc-if value="{{killOpen}}" hint-placeholder-val="{{false}}">
-<div class="scrim se-modal se-confirm" role="dialog" aria-modal="true" aria-label="Potwierdź zabicie sesji">
-<button class="se-menu-shade" type="button" onClick="{{cancelKill}}" aria-label="Zamknij okno"></button>
-<div class="dialog" style="position: relative; z-index: 41; width: 420px">
-<div class="between">
-<div class="subheading">Zabić sesję {{killName}}?</div>
-<button class="icon-btn" onClick="{{cancelKill}}" aria-label="Anuluj">✕</button>
-</div>
-<div class="muted" style="line-height: 20px">Proces agenta w tmux zostanie zakończony, a kafelek zniknie z siatki. Kafelek przywrócisz później skrótem ⌘⇧T.</div>
-<div class="row" style="justify-content: flex-end; gap: 8px">
-<button class="btn-ghost" onClick="{{cancelKill}}">Anuluj</button>
-<button class="btn-primary" onClick="{{confirmKill}}">Zabij sesję</button>
-</div>
-</div>
+<button role="menuitem" class="danger" onClick="{{moreAskKill}}"><span>Zamknij projekt</span></button>
 </div>
 </sc-if>
 <sc-if value="{{wtModalOpen}}" hint-placeholder-val="{{false}}">

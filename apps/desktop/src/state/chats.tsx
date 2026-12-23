@@ -9,7 +9,9 @@ import { accountWithRoom, ChildReports } from "@/lib/childReports";
 import { KeptChats } from "@/lib/keptChats";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
+import { idleOrphans } from "@/lib/orphans";
 import { MessageQueue } from "@/lib/messageQueue";
+import { tileChatId } from "@/lib/tileChat";
 import { keepBotThreads } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
@@ -98,13 +100,16 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
   }, [store, queue, kept, team, reports]);
   const phone = usePhone({ store, queue, kept, team });
+  const tileStates = useMemo(() => new Map<string, "open" | "orphan">(), []);
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    const live = new Set([...sessions, ...hiddenSessions].map((s) => s.slug));
+    const open = [...sessions, ...hiddenSessions];
+    const live = new Set(open.map((s) => s.slug));
     for (const { meta } of store.getSnapshot()) {
       if (meta.tile && !live.has(meta.tile)) void store.close(meta.id);
     }
-  }, [sessions, hiddenSessions, store]);
+    for (const slug of idleOrphans(open, store, tileStates)) void store.close(tileChatId(slug));
+  }, [sessions, hiddenSessions, store, tileStates]);
   const threads = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const qc = useQueryClient();
   useEffect(() => {

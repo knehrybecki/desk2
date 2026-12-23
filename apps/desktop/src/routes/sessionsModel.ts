@@ -13,6 +13,8 @@ export interface SesProject {
   pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
   /** Not a repository but the folder of conversations without a project. */
   talks: boolean;
+  /** Its sessions that run but were taken off the screen. */
+  hidden: string[];
 }
 export interface SesSession {
   view?: SessionInfo["view"];
@@ -23,6 +25,8 @@ export interface SesSession {
   named?: boolean;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
+  /** Its terminal is gone, but the agent of its chat still works. */
+  orphan?: boolean;
   /** Its chat is in Manager mode. */
   manager?: boolean;
   /** The session that handed this one its task. */
@@ -254,6 +258,7 @@ export function buildSesModel(input: SesInput): SesModel {
       id: path,
       name: i.layout.titles[projectTitleKey(path)] ?? (talks ? tr("Rozmowy") : root.name),
       talks,
+      hidden: hiddenLive.filter((s) => rootPathOf(s.path, i.projects) === path).map((s) => s.slug),
       hostId: "local",
       color: projectColor(root, i.layout.colors),
       path,
@@ -300,7 +305,7 @@ export function buildSesModel(input: SesInput): SesModel {
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, named: !!customTitle, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
+      title, named: !!customTitle, status, orphan: s.orphan, age: asleep ? tr("uśpiona") : s.orphan ? tr("bez terminala") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),
@@ -310,7 +315,7 @@ export function buildSesModel(input: SesInput): SesModel {
       workflow: i.flows?.has(s.slug) ?? false,
       manager: override?.manager,
       parent: s.parent,
-      why: override?.why,
+      why: s.orphan ? tr("Terminal tej sesji się zakończył, ale agent czatu działa dalej. Możesz ją otworzyć albo zakończyć.") : override?.why,
       helpers: asleep ? undefined : override?.helpers,
       sessionStatus: i.layout.statuses?.[s.slug] ?? i.layout.statuses?.[rootPathOf(s.path, i.projects)] ?? null,
     };

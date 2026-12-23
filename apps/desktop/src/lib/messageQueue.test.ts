@@ -47,6 +47,30 @@ const mk = (storage = memory(), create: Partial<Parameters<ChatStore["create"]>[
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("MessageQueue", () => {
+  it("gives the messages of a closed chat back when it opens again, to wait for the owner", async () => {
+    const storage = memory();
+    const { s, q, id } = mk(storage);
+    await s.send(id, "first");
+    q.add(id, "potem to", [], "after");
+    const kept = q.waiting(id, null);
+    expect(kept.map((m) => m.text)).toEqual(["potem to"]);
+    await s.close(id);
+    q.forget(id);
+    expect(q.waiting(id, null)).toEqual([]);
+
+    q.putBack("c2", "sess", kept);
+    // What is there already is newer.
+    q.putBack("c2", "sess", [{ ...kept[0], text: "stare" }]);
+    expect(q.waiting("c2", "sess").map((m) => m.text)).toEqual(["potem to"]);
+    const again = mk(storage, { id: "c2" });
+    again.s.seed(again.s.get("c2")!.meta, { ...again.s.get("c2")!.chat, sessionId: "sess" });
+    const later = mk(storage, { id: "c3" });
+    later.q.putBack("c3", null, kept);
+    expect(mk(storage, { id: "c3" }).q.list("c3")).toMatchObject([{ text: "potem to", held: true }]);
+    await tick();
+    expect(later.calls.filter((c) => c.startsWith("send"))).toEqual([]);
+  });
+
   it("sends waiting messages one by one, each after the previous turn ended", async () => {
     const { s, q, id, calls, end } = mk();
     await s.send(id, "first");

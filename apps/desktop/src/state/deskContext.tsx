@@ -95,11 +95,11 @@ interface DeskContextValue {
   locked: boolean;
   setLocked: (locked: boolean) => void;
   openProjectSession: (path: string, agent?: string, opts?: OpenOptions) => Promise<string>;
-  closeSessionTile: (slug: string) => void;
   restoreSessionTiles: (slugs: string[]) => Promise<void>;
-  restoreLatestSessionTile: () => Promise<boolean>;
+  /** Takes sessions off the screen; they still run (`restoreSessionTiles` shows them again). */
+  hideSessions: (slugs: string[]) => Promise<void>;
   killSession: (slug: string) => Promise<void>;
-  updateLayout: (patch: Partial<Layout>) => Promise<void>;
+  updateLayout: (patch: Partial<Layout> | ((layout: Layout) => Partial<Layout>)) => Promise<void>;
 }
 
 /** True only when Desk is unlocked and the event carries the platform Desk modifier. */
@@ -371,7 +371,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     },
     [qc],
   );
-  const updateLayout = useCallback((patch: Partial<Layout>) => persistLayout(patch), [persistLayout]);
+  const updateLayout = persistLayout;
 
   // Slugs are used again. What the person hid or named under this one was another session: without this a session
   // opened by an agent could start hidden, and its task would not reach it.
@@ -498,30 +498,6 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     }
   }, [persistLayout, qc, states]);
 
-  const closeSessionTile = useCallback((slug: string) => {
-    if (lockedRef.current) return;
-    const session = rawSessionsRef.current.find((s) => s.slug === slug);
-    closedSessionsRef.current.delete(slug);
-    forgetTileChat(slug);
-    setHiddenSlugs((prev) => {
-      const next = new Set(prev);
-      next.delete(slug);
-      return next;
-    });
-    setActiveSlug((cur) => (cur === slug ? null : cur));
-    void api.killSession(slug)
-      .catch((e) => console.warn("killSession on close failed:", e))
-      .finally(() => {
-        if (session) {
-          void persistLayout((layout) => {
-            const patch = rememberTile(layout, session, false);
-            return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };
-          }).catch(console.warn);
-        }
-        void qc.invalidateQueries({ queryKey: ["sessions"] });
-      });
-  }, [persistLayout, qc]);
-
   const restoreSessionTiles = useCallback(async (slugs: string[]) => {
     if (lockedRef.current) throw new Error("Desk jest zablokowany");
     const live = await api.listSessions();
@@ -567,12 +543,11 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     setRestored((prev) => prev.filter((r) => r.slug !== slug));
   }, []);
 
-  const restoreLatestSessionTile = useCallback(async () => {
-    const slug = [...closedSessionsRef.current.keys()].at(-1);
-    if (!slug) return false;
-    await restoreSessionTiles([slug]);
-    return true;
-  }, [restoreSessionTiles]);
+  const hideSessions = useCallback(async (slugs: string[]) => {
+    setHiddenSlugs((prev) => new Set([...prev, ...slugs]));
+    setActiveSlug((cur) => (cur && slugs.includes(cur) ? null : cur));
+    await persistLayout((layout) => ({ hiddenSessionSlugs: [...new Set([...layout.hiddenSessionSlugs ?? [], ...slugs])] }));
+  }, [persistLayout]);
 
   const killSession = useCallback(
     async (slug: string) => {
@@ -582,6 +557,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       // A session put to sleep gets its chat back when it wakes up.
       const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
       if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
+      setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
       if (session) await persistLayout((layout) => {
         const patch = rememberTile(layout, session, false);
         return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };
@@ -636,9 +612,8 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         setLocked,
         openProjectSession,
         accountAsk,
-        closeSessionTile,
         restoreSessionTiles,
-        restoreLatestSessionTile,
+        hideSessions,
         killSession,
         updateLayout,
       }}

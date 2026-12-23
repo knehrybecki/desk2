@@ -101,7 +101,7 @@ export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bo
   return items;
 }
 
-function belongsToProject(path: string, projectPath: string): boolean {
+export function belongsToProject(path: string, projectPath: string): boolean {
   return path === projectPath || path.startsWith(`${projectPath}/`) || path.startsWith(`${projectPath}\\`);
 }
 

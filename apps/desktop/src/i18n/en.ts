@@ -1,3 +1,4 @@
+import { closingEn } from "./closing";
 import { filePanelEn } from "./file-panel";
 import { dataEn } from "./data";
 import { nativeEn } from "./native";
@@ -31,6 +32,7 @@ export const en: Record<MessageKey, string> = {
   "opt.unknownMetrics": "Time and token data unavailable",
   "opt.recordedVoice": "Command recognized. Its handler will show the result.",
   ...onboardingEn,
+  ...closingEn,
   ...filePanelEn,
   "agentCalls.liveSession": "Call a running agent session",
   "agentCalls.session": "Session for the test call",
@@ -124,8 +126,6 @@ export const en: Record<MessageKey, string> = {
   "ctx.mute": "Mute notifications",
   "ctx.unmute": "Unmute notifications",
   "ctx.remove": "Remove project",
-  "ctx.removeAsk": "Remove {name} from Desk? The folder on disk stays.",
-  "ctx.removeConfirm": "Remove from Desk",
   "ctx.edit": "Edit details",
   "ctx.editName": "Name",
   "ctx.editColor": "Color",
@@ -213,7 +213,6 @@ export const en: Record<MessageKey, string> = {
   "ctx.failed": "Could not finish: {e}",
   "ctx.slept": "Slept",
   "ctx.woke": "Woke",
-  "ctx.removed": "Removed the project from Desk",
   "ctx.desktopOnly": "This action works in the Desk desktop app.",
   "ctx.handed": "Handed to the bot",
   "ctx.saved": "Saved",
@@ -322,7 +321,6 @@ export const en: Record<MessageKey, string> = {
 
   // --- toasts ---
   "toast.opened": "Opening {p} · {a}",
-  "toast.killed": "Session {p} killed.",
   "toast.autoOn": "{p} starts with the app.",
   "toast.autoOff": "{p} no longer starts with the app.",
   "toast.theme": "Theme: {name}",
@@ -544,8 +542,6 @@ export const en: Record<MessageKey, string> = {
   "quit.title": "Quit Desk?",
   "quit.sub": "Sessions keep running in tmux and come back on the next start.",
   "quit.go": "Quit",
-  "kill.title": "Kill session {name}?",
-  "kill.sub": "The agent process in tmux will be terminated and the tile will disappear from the grid. You can restore the tile later with ⌘⇧T.",
   "more.quit": "Quit Desk",
   "call.who": "Claude is calling",
   "call.sub": "acme-crm · lead · account #1",

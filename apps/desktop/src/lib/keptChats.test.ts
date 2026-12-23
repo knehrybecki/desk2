@@ -113,6 +113,32 @@ describe("KeptChats", () => {
     expect(store.get("seschat:p-3")).toBeUndefined();
   });
 
+  it("gives a closed chat back whole, under another slug too, and never over a conversation that is there", async () => {
+    const first = mk();
+    first.createTile("p-1");
+    await first.store.configure("seschat:p-1", { managerMode: true });
+    await first.talk("seschat:p-1", "Popraw koszyk", "Gotowe.", "sess-1", 2000);
+    const raw = first.kept.pack("p-1")!;
+    expect(first.kept.all()).toMatchObject([{ id: "seschat:p-1", manager: true }]);
+    await first.store.close("seschat:p-1");
+    // Not on the screen: what is on the disk.
+    expect(JSON.parse(first.kept.pack("p-1")!).sessionId).toBe("sess-1");
+    expect(first.kept.pack("nothing")).toBeNull();
+
+    const again = mk();
+    again.kept.unpack("p-2", raw);
+    again.createTile("p-2");
+    again.kept.revive("p-2");
+    expect(again.store.get("seschat:p-2")).toMatchObject({ meta: { tile: "p-2", title: "Popraw koszyk", managerMode: true, account: "claude-work" }, chat: { sessionId: "sess-1", turns: [{ role: "user" }, { role: "agent" }] } });
+    await again.talk("seschat:p-2", "Dalej", "Już.", "sess-1", 3000);
+    again.kept.unpack("p-2", raw);
+    again.kept.revive("p-2");
+    expect(again.store.get("seschat:p-2")!.chat.turns).toHaveLength(4);
+    again.kept.unpack("p-3", "{");
+    again.kept.revive("p-3");
+    expect(again.store.get("seschat:p-3")).toBeUndefined();
+  });
+
   it("starts empty when a new session takes the slug", async () => {
     const { store, kept, createTile, talk, storage } = mk();
     vi.stubGlobal("localStorage", storage);

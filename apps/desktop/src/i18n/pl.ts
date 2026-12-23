@@ -1,3 +1,4 @@
+import { closingPl } from "./closing";
 import { filePanelPl } from "./file-panel";
 import { dataPl } from "./data";
 import { nativePl } from "./native";
@@ -31,6 +32,7 @@ export const pl = {
   "opt.unknownMetrics": "Brak danych o czasie i tokenach",
   "opt.recordedVoice": "Rozpoznano polecenie. Wynik działania pokaże wykonawca.",
   ...onboardingPl,
+  ...closingPl,
   ...filePanelPl,
   "agentCalls.liveSession": "Połączenie z działającą sesją agenta",
   "agentCalls.session": "Sesja do połączenia próbnego",
@@ -124,8 +126,6 @@ export const pl = {
   "ctx.mute": "Wycisz powiadomienia",
   "ctx.unmute": "Włącz powiadomienia",
   "ctx.remove": "Usuń projekt",
-  "ctx.removeAsk": "Usunąć {name} z Desku? Folder na dysku zostaje.",
-  "ctx.removeConfirm": "Usuń z Desku",
   "ctx.edit": "Edytuj szczegóły",
   "ctx.editName": "Nazwa",
   "ctx.editColor": "Kolor",
@@ -213,7 +213,6 @@ export const pl = {
   "ctx.failed": "Nie udało się: {e}",
   "ctx.slept": "Uśpiono",
   "ctx.woke": "Obudzono",
-  "ctx.removed": "Usunięto projekt z Desku",
   "ctx.desktopOnly": "Ta akcja działa w aplikacji desktopowej Desk.",
   "ctx.handed": "Przekazano botowi",
   "ctx.saved": "Zapisano",
@@ -322,7 +321,6 @@ export const pl = {
 
   // --- toasts ---
   "toast.opened": "Otwieram {p} · {a}",
-  "toast.killed": "Sesja {p} zabita.",
   "toast.autoOn": "{p} startuje z aplikacją.",
   "toast.autoOff": "{p} nie startuje z aplikacją.",
   "toast.theme": "Motyw: {name}",
@@ -544,8 +542,6 @@ export const pl = {
   "quit.title": "Zamknąć Desk?",
   "quit.sub": "Sesje działają dalej w tmux i wrócą po ponownym uruchomieniu.",
   "quit.go": "Zamknij",
-  "kill.title": "Zabić sesję {name}?",
-  "kill.sub": "Proces agenta w tmux zostanie zakończony, a kafelek zniknie z siatki. Kafelek przywrócisz później skrótem ⌘⇧T.",
   "more.quit": "Zamknij Desk",
   "call.who": "Claude dzwoni",
   "call.sub": "acme-crm · lider · konto #1",

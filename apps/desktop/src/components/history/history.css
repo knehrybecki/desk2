@@ -12,6 +12,18 @@
 .seg.sh-tabs button:hover { color:var(--fg) }
 .seg.sh-tabs button[aria-pressed="true"] { background:color-mix(in oklab,var(--fg) 10%,var(--canvas)); color:var(--fg); font-weight:600; box-shadow:none }
 
+.sh-managers { flex:none; display:inline-flex; align-items:center; gap:6px; height:36px; padding:0 12px; border-radius:10px; border:1px solid var(--hairline); background:var(--canvas); font-size:12.5px; color:var(--fg-muted) }
+.sh-managers:hover { color:var(--fg) }
+.sh-managers[aria-pressed="true"] { background:color-mix(in oklab,var(--fg) 10%,var(--canvas)); color:var(--fg); font-weight:600 }
+.sh-managers[aria-pressed="true"] svg, .sh-crown { color:var(--amber) }
+.sh-crown { flex:none }
+.sh-closed { flex:none; padding:0 20px 10px }
+.sh-closed h3 { margin:0 0 4px; font-size:12.5px; line-height:18px; font-weight:600; color:var(--fg-muted) }
+.sh-closed-row { display:flex; align-items:center; gap:8px; min-height:32px; font-weight:600 }
+.sh-closed-about { flex:1; white-space:nowrap; font-size:12px; font-weight:400; color:var(--fg-muted) }
+.sh-lead { font-size:12px; line-height:16px; color:var(--fg-muted) }
+.sh-row[data-under] { width:calc(100% - 22px); margin-left:22px }
+
 .sh-list { flex:1; min-height:0; overflow:auto; padding:0 12px 10px; border-top:1px solid var(--hairline); scrollbar-width:thin; scrollbar-color:var(--hairline-strong) transparent }
 .sh-group { display:flex; align-items:center; gap:8px; width:100%; height:34px; padding:0 8px; margin-top:6px; font-size:12.5px; font-weight:600; color:var(--fg-muted); text-align:left }
 .sh-group:hover { color:var(--fg) }

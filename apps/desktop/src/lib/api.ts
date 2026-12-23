@@ -1201,6 +1201,18 @@ export const api = {
   killSession: async (slug: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("kill_session", { slug });
   },
+  /** Opens a closed session as it was; `resume`: the conversation of its terminal. Returns its slug, a new one when the old is taken. */
+  reopenSession: async (s: Pick<SessionInfo, "slug" | "path" | "agent" | "instance" | "account">, depth: number, resume?: string, command?: string): Promise<string> =>
+    isTauriRuntime()
+      ? invoke<string>("reopen_session", { slug: s.slug, path: s.path, agent: s.agent, instance: s.instance, account: s.account ?? null, command: command ?? null, resume: resume ?? null, depth })
+      : s.slug,
+  /** Puts a session back under the one that gave it its work. */
+  placeSession: async (slug: string, parent: string | null, depth: number): Promise<void> => {
+    if (isTauriRuntime()) await invoke("place_session", { slug, parent, depth });
+  },
+  /** The open session that holds this conversation. */
+  conversationTile: async (id: string): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("conversation_tile", { id }) : null,
   /** Sessions a restart took, saved and waiting paused (empty in the browser preview). */
   restorePending: async (): Promise<RestoredSession[]> =>
     isTauriRuntime() ? invoke<RestoredSession[]>("restore_pending") : [],

@@ -199,6 +199,10 @@ export interface SessionInfo {
   sessionId?: string | null;
   /** The session whose agent handed this one its task. */
   parent?: string;
+  /** How many sessions stood above it when it was given its work. */
+  depth?: number;
+  /** Its terminal is gone, but the agent of its chat still runs. */
+  orphan?: boolean;
   slug: string;
   path: string;
   agent: string;
@@ -259,6 +263,12 @@ export interface HistorySession {
   modifiedMs: number;
   /** Terminal tile the conversation runs in now. */
   tile: string | null;
+  /** It was in Manager mode. In an older conversation known only after its messages are counted. */
+  manager?: boolean;
+  /** The conversation that gave this one its work. */
+  lead?: string | null;
+  /** How many conversations it gave work to. */
+  children?: number;
 }
 
 export interface Bootstrap {

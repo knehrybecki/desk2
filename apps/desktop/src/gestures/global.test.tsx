@@ -45,13 +45,14 @@ vi.mock("@/state/bar", () => ({ SystemBar: () => <i data-bar />, useBarButton: (
 vi.mock("@/state/wake", () => ({ WakeProvider: ({ children }: any) => children, useWake: () => null }));
 vi.mock("@/components/ComputerControl", () => ({ ComputerControl: () => null }));
 vi.mock("@/components/RestoredSessions", () => ({ RestoredSessions: () => null }));
+vi.mock("@/components/ClosingHost", () => ({ ClosingHost: () => null }));
 vi.mock("@/components/AccountPickDialog", () => ({ AccountPickDialog: () => null }));
 vi.mock("@/components/VoiceEnginePanel", () => ({ VoiceEngineNotice: () => null, VoiceEnginePanel: () => null }));
 vi.mock("@/components/VoiceAvatar", () => ({ VoiceAvatar: () => null }));
 vi.mock("@/state/onboarding", () => ({ useFirstRun: () => ({ data: undefined }) }));
 vi.mock("@/state/call", () => ({ useCall: () => ({ engine: { setLocked: vi.fn() }, state: { phase: "idle" } }) }));
 vi.mock("@/components/Rail", () => ({ Rail: () => <div>Rail</div> }));
-vi.mock("@/components/overlays", () => ({ LockOverlay: () => null, CallOverlay: () => null, KillSessionDialog: () => null, QuitDialog: () => null, UpdateDialog: () => null }));
+vi.mock("@/components/overlays", () => ({ LockOverlay: () => null, CallOverlay: () => null, QuitDialog: () => null, UpdateDialog: () => null }));
 vi.mock("@/components/McpApprovalBanner", () => ({ McpApprovalBanner: () => null }));
 vi.mock("@/components/AttentionCards", () => ({
   AttentionCards: () => null,

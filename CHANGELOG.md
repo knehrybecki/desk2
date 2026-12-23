@@ -14,14 +14,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
+- Closing a project asks first, wherever you close it: how many sessions it has, which of them work, whether a Manager is among them and how many sessions it leads. You can hide the project while its sessions go on working, end the sessions, or cancel, which is the default.
+- "Undo" after closing, and "Restore project" in the work tree, the view menu, the command palette, the session history and under Cmd+Shift+T, also after Desk was restarted. All sessions of the project open at once in the same conversations and places, with the crown, the Manager's sessions under it, the model, effort, account and the messages that waited unsent.
+- The session history marks the conversations of a Manager with a crown and the word, says how many sessions it had, and has a filter for them. Its sessions stand under it or say whose they are. This also works for older conversations whose files say so.
 
 ### Changed
+- Closing one session asks when it works, has unsent messages in its queue, or is a Manager with open sessions. An idle one closes at once, as before.
+- A conversation in the history has the name you gave its session, or what it is about, instead of the opening words of every task from a Manager.
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
 
 ### Fixed
+- Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
+- A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.

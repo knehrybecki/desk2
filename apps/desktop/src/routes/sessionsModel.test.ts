@@ -93,6 +93,16 @@ describe("sessions model", () => {
     expect(m.sessions.map((session) => session.title)).toEqual(["Claude Code #2", "Claude Code #3"]);
   });
 
+  it("knows the hidden sessions of a project, and says which agent has no terminal any more", () => {
+    const m = buildSesModel({
+      projects, sessions: [{ ...sess("lost", "/p/shop"), orphan: true }], hidden: [sess("h", "/p/crm"), sess("w", "/p/crm-wt")], states: [],
+      branches: new Map(), layout, now,
+    });
+    expect(m.projects.find((p) => p.path === "/p/crm")!.hidden).toEqual(["h", "w"]);
+    expect(m.projects.find((p) => p.path === "/p/shop")!.hidden).toEqual([]);
+    expect(m.sessions.find((s) => s.id === "lost")).toMatchObject({ orphan: true, age: "bez terminala", why: expect.stringContaining("Możesz ją otworzyć albo zakończyć") });
+  });
+
   it("names a project after its folder, not after its first session, and tells conversations apart", () => {
     const m = buildSesModel({
       projects, sessions: [sess("a", "/p/crm"), sess("b", "/support/desk/rozmowa")], hidden: [], states: [], branches: new Map(), now,
