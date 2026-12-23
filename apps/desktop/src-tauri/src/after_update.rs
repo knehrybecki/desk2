@@ -84,6 +84,8 @@ impl Store {
         let Some(mut plan) = self.read().filter(|p| p.pid != pid) else { return Ok(None) };
         let Some(at) = plan.items.iter().position(|i| id_of(i) == chat) else { return Ok(None) };
         let item = plan.items.remove(at);
+        // Read again only when Desk ended before it was through with the plan: the owner hears of this one too.
+        plan.left.push(json!({ "chatId": chat, "title": item["meta"]["title"].as_str().unwrap_or_default(), "why": "crashed" }));
         self.write(&plan)?;
         Ok(Some(item))
     }
@@ -214,6 +216,7 @@ mod tests {
         // Desk crashed with "a" and starts again.
         let store = Store::new(dir.path());
         assert_eq!(chats(store.plan(3)), ["b"]);
+        assert_eq!(store.plan(3).unwrap().left, [json!({ "chatId": "a", "title": "", "why": "crashed" })]);
         assert!(store.claim(3, "b").unwrap().is_some());
         store.done(3);
         assert_eq!(store.plan(4), None);

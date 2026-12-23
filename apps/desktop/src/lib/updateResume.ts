@@ -25,7 +25,8 @@ export interface ResumeItem {
   /** The message in the channel of the team that this bot was answering. */
   reply?: string | null;
 }
-type Why = "limit" | "stopped" | "temporary" | "closed" | "unknown";
+/** `crashed`: Desk ended again while it was going through the plan (the core writes this one). */
+type Why = "limit" | "stopped" | "temporary" | "closed" | "unknown" | "crashed";
 export interface Left { chatId: string; title: string; why: Why }
 export interface ResumePlan { version: string; items: ResumeItem[]; left: Left[]; leads: string[] }
 
@@ -54,6 +55,7 @@ const REASON: Record<Why, string> = {
   temporary: "rozmowa tymczasowa",
   closed: "jej sesja jest zamknięta",
   unknown: "nie ma jej zapisu",
+  crashed: "Desk zamknął się zaraz po jej wznowieniu",
 };
 
 const slugOf = (chatId: string) => (chatId.startsWith(TILE_CHAT) ? chatId.slice(TILE_CHAT.length) : undefined);
