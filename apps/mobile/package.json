@@ -1,6 +1,6 @@
 {
   "name": "@desk2/mobile",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "main": "index.ts",
   "dependencies": {
     "@desk2/protocol": "workspace:*",
