@@ -173,11 +173,12 @@ export async function requestApprovalNotificationPermission(): Promise<boolean> 
 }
 
 /** Informational only. No approval category, actions or agent output on the lock screen. */
-export async function presentBotReplyNotification(id: string, title: string): Promise<void> {
+/** `body` names no bot: it stands on a locked screen. */
+export async function presentBotReplyNotification(id: string, body: string): Promise<void> {
   if (Platform.OS === 'web') return;
   await Notifications.scheduleNotificationAsync({
     identifier: 'bot-' + id,
-    content: { title: 'Desk', body: title, data: { kind: 'botReply' }, sound: 'default' },
+    content: { title: 'Desk', body, data: { kind: 'botReply' }, sound: 'default' },
     trigger: Platform.OS === 'android' ? { channelId: APPROVAL_NOTIFICATION_CHANNEL } : null,
   });
 }
@@ -191,7 +192,7 @@ export async function presentApprovalNotification(
       identifier: payload.notificationId,
       content: {
         title: payload.title,
-        body: Platform.OS === 'android' ? payload.redactedBody : payload.body,
+        body: payload.body,
         data: payload.data,
         categoryIdentifier: payload.categoryIdentifier,
         sound: 'default',

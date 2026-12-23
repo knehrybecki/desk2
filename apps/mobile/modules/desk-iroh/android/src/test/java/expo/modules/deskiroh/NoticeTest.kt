@@ -10,6 +10,7 @@ class NoticeTest {
     val shown = mutableListOf<String>()
     override fun canShow() = shows
     override fun show(notice: Notice): Boolean = shows.also { if (it) shown += notice.id }
+    override fun hide(group: String) {}
     override fun state(loop: NoticeLoop, state: LinkState) {}
     override fun stayAwake(loop: NoticeLoop, on: Boolean) {}
     override fun wakeLater(delay: Long) {}
@@ -22,6 +23,13 @@ class NoticeTest {
     assertFalse("the list of sessions is open", notice.isOnScreen(true, null))
     assertFalse("the app is behind another one", notice.isOnScreen(false, "app-1"))
     assertFalse("an older Desk does not say which one", Notice("1", "desk-finished", "text").isOnScreen(true, null))
+  }
+
+  @Test fun whatWasReadOnTheComputerLeavesThePhone() {
+    assertEquals(listOf("desk-approval", "desk-finished"), settledGroups(0, 0, emptyList()))
+    assertEquals("something of it still waits", listOf("desk-finished"), settledGroups(2, 0, emptyList()))
+    assertEquals("a new one has just come", listOf("desk-approval"), settledGroups(0, 0, listOf(Notice("1", "desk-finished", "text"))))
+    assertEquals(emptyList<String>(), settledGroups(1, 1, emptyList()))
   }
 
   @Test fun aNoticeIsShownOnceAndOneNotShownIsNotConfirmed() {

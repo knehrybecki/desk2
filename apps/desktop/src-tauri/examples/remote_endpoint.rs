@@ -62,12 +62,47 @@ struct DemoBridge {
     late: Mutex<Option<String>>,
     said: Mutex<Vec<String>>,
     mcp: OnceLock<Arc<McpEngine>>,
+    /// What the phone changed in the first session and in the mockups. `changes` counts it all.
+    permission: Mutex<Option<serde_json::Value>>,
+    queue: Mutex<Option<Vec<serde_json::Value>>>,
+    decided: Mutex<std::collections::HashMap<String, (serde_json::Value, String)>>,
+    changes: AtomicU32,
+}
+
+/// DEMO_EMPTY=1: a computer where nothing has been done yet.
+fn empty() -> bool { std::env::var_os("DEMO_EMPTY").is_some() }
+
+const COLORS: [(&str, &str); 3] = [("desk_2.0", "#e0a458"), ("shop-api", "#7fb685"), ("docs", "#6fa8dc")];
+
+fn demo_project(name: &str) -> serde_json::Value {
+    let color = COLORS.iter().find(|(n, _)| *n == name).map_or("#999999", |(_, c)| c);
+    serde_json::json!({ "path": format!("/Users/dev/projects/{name}"), "name": name, "color": color, "group": null })
+}
+
+/// A page wider than a phone, with a script and with what must not work there: an address outside and a way out.
+fn demo_page(title: &str, version: u32) -> String {
+    format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>{title}</title><style>body{{margin:0;font:18px sans-serif;background:#f4f1ea;color:#222;min-width:1200px}}\
+         header{{display:flex;justify-content:space-between;padding:28px 48px;background:#22303c;color:#fff}}main{{display:grid;grid-template-columns:2fr 1fr;gap:32px;padding:48px}}\
+         section{{background:#fff;border-radius:16px;padding:28px}}button{{font:inherit;padding:14px 28px;border:0;border-radius:10px;background:#b5522b;color:#fff}}</style>\
+         <header><b>Sklep</b><span>Koszyk (2)</span></header><main><section><h1>{title}</h1><p>Wersja {version}. Zażółć gęślą jaźń.</p><ul id=\"l\"></ul></section>\
+         <section><h2>Razem</h2><p>1 249,00 zł</p><button>Do kasy</button></section></main>\
+         <script>for (const x of ['Krzesło dębowe', 'Stolik kawowy']) l.innerHTML += '<li>' + x + '</li>';\
+         const tell = (t) => l.insertAdjacentHTML('beforeend', '<li>' + t + '</li>');\
+         fetch('https://example.com').then(() => tell('NETWORK OPEN'), () => tell('network closed')); try {{ top.location = 'https://example.com' }} catch {{}}\
+         tell('calls: ' + typeof RTCPeerConnection); addEventListener('message', (e) => tell('calls in a frame: ' + e.data));\
+         const f = document.createElement('iframe'); f.srcdoc = '<script>parent.postMessage(typeof RTCPeerConnection, \"*\")<\\/script>'; f.hidden = true; document.body.append(f);</script>"
+    )
 }
 
 impl DemoBridge {
     fn approvals(&self) -> Vec<PermissionRequest> {
         self.mcp.get().map(|m| m.pending_as_remote_permissions()).unwrap_or_default()
     }
+}
+
+fn demo_queue() -> Vec<serde_json::Value> {
+    vec![serde_json::json!({ "id": "q1", "text": "Potem sprawdź to samo na LTE.", "mode": "after" }), serde_json::json!({ "id": "q2", "text": "Dopisz test na słaby zasięg.", "mode": "later" })]
 }
 
 fn demo_agents() -> serde_json::Value {
@@ -133,21 +168,65 @@ impl Bridge for DemoBridge {
             }),
             Action::Overview => {
                 let told = [
-                    ("Szybsze łączenie telefonu", "Sprawdzam, czemu pierwsze połączenie trwa 3 sekundy."),
-                    ("Testy koszyka", "Chcę uruchomić pnpm test."),
-                    ("Opis instalacji", "Gotowe. Dodałem rozdział o iPhonie."),
+                    ("Szybsze łączenie telefonu", "Sprawdzam, czemu pierwsze połączenie trwa 3 sekundy.", "desk_2.0", "main", "Opus 5.6 · Wysoki"),
+                    ("Testy koszyka", "Chcę uruchomić pnpm test.", "shop-api", "fix/koszyk", "GPT 6.3 Astra · Maks."),
+                    ("Opis instalacji", "Gotowe. Dodałem rozdział o iPhonie.", "docs", "main", "Sonnet 5.6 · Niski"),
+                    ("Pomiar na LTE", "Mierzę drugą próbę.", "desk_2.0", "main", "Sonnet 5.6 · Niski"),
                 ];
-                let rows: Vec<_> = self.sessions().iter().zip(told).enumerate().map(|(i, (s, (title, said)))| {
+                let rows: Vec<_> = self.sessions().iter().zip(told).enumerate().map(|(i, (s, (title, said, project, branch, uses)))| {
                     let mut row = serde_json::to_value(s).unwrap();
                     row["title"] = json!(title);
                     row["said"] = json!(said);
                     row["lastActiveTs"] = json!(now() - 60 * (1 + 40 * i as u64));
-                    let (name, color, branch) = [("desk_2.0", "#e0a458", "main"), ("desk_2.0", "#e0a458", "fix/koszyk"), ("docs", "#6fa8dc", "main")][i];
-                    row["project"] = json!({ "path": format!("/Users/dev/projects/{name}"), "name": name, "color": color, "group": null });
+                    row["project"] = demo_project(project);
                     row["branch"] = json!(branch);
+                    row["uses"] = json!(uses);
+                    if i == 0 { row["manager"] = json!(true); }
+                    if i == 3 { row["parent"] = json!("desk-iroh-1"); }
                     row
                 }).collect();
-                json!({ "sessions": rows })
+                let places: Vec<_> = if empty() { vec![] } else {
+                    [("desk_2.0", vec!["main"]), ("shop-api", vec!["main", "fix/koszyk"]), ("docs", vec!["main"])].into_iter().map(|(name, branches)| {
+                        let mut place = demo_project(name);
+                        place["branches"] = json!(branches.iter().map(|b| json!({ "name": b, "main": *b == "main" })).collect::<Vec<_>>());
+                        place
+                    }).collect()
+                };
+                json!({ "sessions": rows, "owner": "Ala", "places": places, "permission": "yolo" })
+            }
+            Action::SetPermission { permission, .. } => {
+                *self.permission.lock().unwrap() = Some(json!(permission));
+                self.changes.fetch_add(1, Ordering::SeqCst);
+                json!({})
+            }
+            Action::Queue { id, mode, .. } => {
+                let mut queue = self.queue.lock().unwrap();
+                let queue = queue.get_or_insert_with(demo_queue);
+                let at = queue.iter().position(|m| m["id"] == json!(id)).ok_or("Agent dostał już tę wiadomość.")?;
+                self.changes.fetch_add(1, Ordering::SeqCst);
+                if json!(mode) == json!("remove") { return Ok(json!({ "text": queue.remove(at)["text"] })); }
+                queue[at]["mode"] = json!(mode);
+                json!({})
+            }
+            Action::Mockups => {
+                let decided = self.decided.lock().unwrap();
+                let rows: Vec<_> = [("koszyk", "Koszyk na telefonie", "shop-api", 2, json!(null)), ("start", "Ekran Start", "desk_2.0", 1, json!("accepted")), ("kontakt", "Formularz kontaktu", "docs", 1, json!("changes"))]
+                    .into_iter().take(if empty() { 0 } else { 3 }).enumerate().map(|(i, (id, title, project, versions, verdict))| {
+                        let (verdict, note) = decided.get(id).cloned().unwrap_or((verdict, if id == "kontakt" { "Większe pola".into() } else { String::new() }));
+                        json!({
+                            "id": id, "title": title, "project": project, "agent": "claude", "slug": (i == 0).then_some("desk-iroh-1"), "at": ms - 3_600_000 * (i as u64 + 1),
+                            "versions": (1..=versions).map(|n| json!({ "n": n, "at": ms - 3_600_000 * (i as u64 + 1) - 600_000 * (versions - n) })).collect::<Vec<_>>(), "verdict": verdict, "note": note,
+                        })
+                    }).collect();
+                json!({ "mockups": rows })
+            }
+            Action::Mockup { id, version, .. } => {
+                let page = demo_page(match id.as_str() { "koszyk" => "Koszyk", "start" => "Start", _ => "Kontakt" }, version);
+                json!({ "size": page.len(), "data": page, "next": null })
+            }
+            Action::DecideMockup { id, verdict, note, .. } => {
+                self.decided.lock().unwrap().insert(id, (json!(verdict), note));
+                json!({})
             }
             // Chats of the window: a bot that asks a question, the team, and one that asks for a permission.
             Action::Chat { slug, .. } if slug.contains(':') => {
@@ -165,7 +244,7 @@ impl Bridge for DemoBridge {
                     "bot:2" => json!({ "id": "q", "title": "Pilnuje testów pyta", "text": "", "cut": false, "questions": [
                         { "question": "Które testy uruchomić?", "header": "Testy", "options": ["Wszystkie", "Tylko koszyk"], "multi": false },
                     ] }),
-                    "talk:3" => json!({ "id": "p", "title": "Claude chce uruchomić polecenie", "text": "ls ~/Dokumenty", "cut": false, "questions": [] }),
+                    "talk:3" => json!({ "id": "p", "title": "Claude chce uruchomić polecenie", "text": "ls ~/Dokumenty", "cut": false, "questions": [], "always": "Zawsze zezwalaj na: ls ~/Dokumenty" }),
                     _ => json!(null),
                 };
                 json!({
@@ -173,6 +252,9 @@ impl Bridge for DemoBridge {
                     "model": "claude-opus-5-6", "effort": "high", "permission": "yolo", "turns": turns, "window": true, "pending": pending, "queued": [], "error": null,
                 })
             }
+            Action::Talks if empty() => json!({ "talks": [] }),
+            Action::Bots if empty() => json!({ "bots": [], "dot": null }),
+            Action::Usage if empty() => json!({ "accounts": [] }),
             Action::Talks => json!({ "talks": [
                 { "id": "talk:1", "title": "Obiad na dziś", "agent": "claude", "at": ms - 300_000, "state": "idle", "said": "Proponuję zupę dyniową.", "project": "", "canDelete": true },
                 { "id": "talk:3", "title": "Porządek w dokumentach", "agent": "codex", "at": ms - 4_000_000, "state": "waiting", "said": "", "project": "docs", "canDelete": false },
@@ -192,7 +274,7 @@ impl Bridge for DemoBridge {
             Action::SaveBot { bot, .. } => json!({ "id": "1", "form": bot }),
             Action::Chat { slug, after } => {
                 let said = self.said.lock().unwrap();
-                let rev = said.len().to_string();
+                let rev = format!("{}.{}", said.len(), self.changes.load(Ordering::SeqCst));
                 let state = self.sessions().into_iter().find(|s| s.slug == slug).and_then(|s| s.state);
                 if after.as_deref() == Some(&rev) {
                     return Ok(json!({ "rev": rev, "same": true, "state": state }));
@@ -202,7 +284,7 @@ impl Bridge for DemoBridge {
                     "blocks": [
                         { "kind": "text", "text": "Zaczynam od **pomiaru**. Potem sprawdzę `remote.rs`." },
                         { "kind": "step", "name": "Read", "detail": "src/remote.rs", "failed": false },
-                        { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "failed": false },
+                        { "kind": "step", "name": "Bash", "detail": "cargo test --lib remote", "failed": false, "command": true, "state": "done", "ms": 8400 },
                         { "kind": "text", "text": "## Przyczyna\n\nTelefon czekał na przekaźnik, zanim spróbował sieci lokalnej.\n\n- pierwsze połączenie: 3,1 s\n- po zmianie: 0,4 s\n\n```rust\nlet limit = Duration::from_millis(400);\n```\n\n| próba | przed | po |\n|---|---|---|\n| Wi-Fi | 3,1 s | 0,4 s |\n| LTE | 3,4 s | 1,2 s |" },
                     ],
                     "files": [{ "path": "/Users/dev/projects/desk_2.0/src/remote.rs", "added": 12, "removed": 4, "lines": ["-let limit = Duration::from_secs(3);", "+let limit = Duration::from_millis(400);"] }],
@@ -210,10 +292,20 @@ impl Bridge for DemoBridge {
                 turns.extend(said.iter().map(|text| json!({
                     "user": text, "started": ms, "ended": ms, "files": [], "blocks": [{ "kind": "text", "text": format!("Robię: {text}") }],
                 })));
-                json!({
+                let mut chat = json!({
                     "rev": rev, "state": state, "agent": "claude", "title": null, "found": true, "cut": false,
                     "model": "claude-opus-5-6", "effort": "high", "permission": "auto", "turns": turns,
-                })
+                });
+                // The first session is a chat of the window; the others work in a terminal.
+                if slug == "desk-iroh-1" {
+                    chat["window"] = json!(true);
+                    chat["pending"] = json!(null);
+                    chat["error"] = json!(null);
+                    chat["context"] = json!(19);
+                    chat["permission"] = self.permission.lock().unwrap().clone().unwrap_or(json!("yolo"));
+                    chat["queue"] = json!(self.queue.lock().unwrap().get_or_insert_with(demo_queue));
+                }
+                chat
             }
             Action::Say { text, .. } => {
                 self.said.lock().unwrap().push(text);
@@ -265,10 +357,12 @@ impl Bridge for DemoBridge {
             branch: None,
             last_active_ts: None,
         };
+        if empty() { return vec![]; }
         vec![
             s("desk-iroh-1", "/Users/dev/projects/desk_2.0", "claude", first.trim()),
             s("shop-api-2", "/Users/dev/projects/shop-api", "codex", "waiting"),
             s("docs-3", "/Users/dev/projects/docs", "claude", "idle"),
+            s("desk-lte-4", "/Users/dev/projects/desk_2.0", "claude", "working"),
         ]
     }
     fn read_lines(&self, slug: &str, lines: u32) -> Result<String, String> {
@@ -279,6 +373,7 @@ impl Bridge for DemoBridge {
     }
     fn permissions(&self) -> Vec<PermissionRequest> {
         let mut all = self.approvals();
+        if empty() { return all; }
         all.push(PermissionRequest {
             id: "shop-api-2".into(),
             slug: "shop-api-2".into(),

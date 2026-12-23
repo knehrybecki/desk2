@@ -15,6 +15,7 @@ import { flowSessions } from "@/routes/flow/flowModel";
 import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsModel";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { useDesk } from "@/state/deskContext";
+import { useOnboardingStatus } from "@/state/onboarding";
 import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "./bridge";
 
@@ -26,12 +27,13 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
   const desk = useDesk();
   const { data: runs } = useFlowRuns();
   const { disks } = useWorktreeDisk();
+  const named = useOnboardingStatus(isTauriRuntime()).data?.state.ownerName?.trim();
   const now = useRef<() => PhoneDesk>(null!);
   now.current = () => {
     const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, dirtyCounts } = desk;
     const flows = flowSessions(runs ?? []);
     return {
-      sessions, hiddenSessions, layout, agents, accounts, projects, home, flows, tr,
+      sessions, hiddenSessions, layout, agents, accounts, projects, home, flows, tr, owner: named || desk.ownerFirstName,
       model: () => {
         const threads: Thread[] = store.getSnapshot();
         const threadOverrides: Map<string, SessionThreadOverride> = sessionOverrides(threads, agents);

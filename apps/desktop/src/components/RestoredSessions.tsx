@@ -76,7 +76,7 @@ export function RestoredSessions({ locked }: { locked: boolean }) {
         width: "min(410px, calc(100vw - 32px))",
         maxHeight: "48vh",
         overflow: "auto",
-        padding: "12px 14px",
+        padding: 12,
         borderRadius: 16,
         background: "var(--elevated)",
         border: "1px solid var(--hairline)",
@@ -124,7 +124,7 @@ export function RestoredSessions({ locked }: { locked: boolean }) {
                 display: "flex",
                 flexDirection: "column",
                 gap: 6,
-                padding: "7px 10px",
+                padding: "6px 10px",
                 borderRadius: 10,
                 background: "var(--canvas)",
                 border: "1px solid var(--hairline)",
@@ -150,7 +150,7 @@ export function RestoredSessions({ locked }: { locked: boolean }) {
                   }}
                 >
                   <Terminal size={13} className="muted" style={{ flexShrink: 0 }} aria-hidden="true" />
-                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12.5 }}>
+                  <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: 12 }}>
                     <b>{folderName(r.path)}</b>{" "}
                     <span className="muted">· {agentLabel(r.agent)}</span>
                   </span>

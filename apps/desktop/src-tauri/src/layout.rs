@@ -185,6 +185,8 @@ pub struct Layout {
     pub pinned: Vec<String>,
     pub unread: Vec<String>,
     pub muted: Vec<String>,
+    /// What each kind of news does here, on the Mac and on the phones (`inbox.rs`).
+    pub notices: Notices,
     pub slept: Vec<SleptSession>,
     /// Projects removed from Desk; discovery still finds the folder on disk.
     pub hidden_projects: Vec<String>,
@@ -270,6 +272,55 @@ pub struct SleptSession {
 pub struct ProjectGroup {
     pub id: String,
     pub name: String,
+}
+
+/// Work up to so many seconds gives a short answer, whose card leaves by itself.
+const DEFAULT_LONG_AFTER: u32 = 120;
+
+/// The kinds are the names of `owner_events::What`; one that this Desk does not know changes nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Notices {
+    pub desk_off: Vec<String>,
+    pub mac_off: Vec<String>,
+    pub phone_off: Vec<String>,
+    /// Seconds; 0: every end of a piece of work hangs until it is read.
+    pub long_after: u32,
+    /// The phones ring also while the owner works in Desk, except for the conversation on its screen.
+    pub phone_while_here: bool,
+    /// Muted sessions still ask for approval and answers: without them the agent stands.
+    pub muted_asks: bool,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        Self { desk_off: vec![], mac_off: vec![], phone_off: vec!["short".into()], long_after: DEFAULT_LONG_AFTER, phone_while_here: true, muted_asks: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Desk,
+    Mac,
+    Phone,
+}
+
+impl Layout {
+    /// `chat` as in `owner_events::News`, `project`: the path of its folder, or "".
+    pub fn is_muted(&self, chat: &str, project: &str) -> bool {
+        self.muted.iter().any(|key| key == chat || (!project.is_empty() && key == project) || chat.strip_prefix("bot:") == Some(key))
+    }
+
+    /// Whether news of this kind is shown in this place at all.
+    pub fn tells(&self, place: Place, what: crate::owner_events::What, chat: &str, project: &str) -> bool {
+        let off = match place {
+            Place::Desk => &self.notices.desk_off,
+            Place::Mac if !self.notifications => return false,
+            Place::Mac => &self.notices.mac_off,
+            Place::Phone => &self.notices.phone_off,
+        };
+        !off.iter().any(|kind| kind == what.name()) && (!self.is_muted(chat, project) || (self.notices.muted_asks && what.asks()))
+    }
 }
 
 /// Desktop notifications stay off when the owner muted this session or its project.
@@ -373,6 +424,7 @@ impl Default for Layout {
             pinned: Vec::new(),
             unread: Vec::new(),
             muted: Vec::new(),
+            notices: Notices::default(),
             slept: Vec::new(),
             hidden_projects: Vec::new(),
             statuses: Default::default(),
@@ -940,6 +992,25 @@ mod tests {
         assert_eq!(round_tripped.project_groups[0].name, "Sklep");
         assert_eq!(round_tripped.project_group_of["/p/crm"], "shop");
     }
+    #[test]
+    fn each_kind_of_news_has_a_switch_for_each_place() {
+        use crate::owner_events::What;
+        let mut l = Layout::default();
+        assert!(l.tells(Place::Desk, What::Short, "s", "") && l.tells(Place::Mac, What::Short, "s", "") && !l.tells(Place::Phone, What::Short, "s", ""));
+        l.notices.mac_off = vec!["finished".into(), "from a newer Desk".into()];
+        assert!(!l.tells(Place::Mac, What::Finished, "s", "") && l.tells(Place::Phone, What::Finished, "s", ""));
+        l.notifications = false;
+        assert!(!l.tells(Place::Mac, What::Approval, "s", ""), "switched off before there were kinds");
+        l.muted = vec!["bot:1".into(), "2".into(), "/p".into()];
+        for (chat, project) in [("bot:1", ""), ("bot:2", ""), ("s", "/p")] {
+            assert!(l.is_muted(chat, project) && !l.tells(Place::Desk, What::BotReply, chat, project) && l.tells(Place::Desk, What::Question, chat, project));
+        }
+        assert!(!l.is_muted("s", ""));
+        let old: Layout = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.notices, Notices::default());
+        assert_eq!(serde_json::from_str::<Layout>(r#"{"notices":{"longAfter":0}}"#).unwrap().notices, Notices { long_after: 0, ..Notices::default() });
+    }
+
     #[test]
     fn options_never_turn_unknown_or_old_defaults_into_unattended_access() {
         assert_eq!(Layout::default().perm_default, "ask");

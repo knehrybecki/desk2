@@ -91,6 +91,26 @@ pub enum Input {
     Keys { combo: String },
 }
 
+/// What an agent may do without a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Permission {
+    Read,
+    Ask,
+    Yolo,
+}
+
+/// When a waiting message goes to the agent; `Remove` takes it out and answers its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum When {
+    Now,
+    During,
+    After,
+    Later,
+    Remove,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Action {
@@ -112,7 +132,10 @@ pub enum Action {
     Choices,
     NewSession { project: String, agent: String, #[serde(default)] branch: Option<String>, #[serde(default)] task: Option<String> },
     /// What the agent in a chat asks: yes or no, or the answers to its questions.
-    Answer { slug: String, request: String, allow: bool, #[serde(default)] answers: BTreeMap<String, String> },
+    /// `always`: also the next requests of this kind, where the agent offers that.
+    Answer { slug: String, request: String, allow: bool, #[serde(default)] always: bool, #[serde(default)] answers: BTreeMap<String, String> },
+    SetPermission { slug: String, permission: Permission },
+    Queue { slug: String, id: String, mode: When },
     /// The models that a conversation can change to.
     Models { slug: String },
     SetModel { slug: String, agent: String, model: String, effort: String },
@@ -123,6 +146,8 @@ pub enum Action {
     NewTalk {
         text: String, #[serde(default)] files: Vec<String>,
         #[serde(default)] agent: String, #[serde(default)] model: String, #[serde(default)] effort: String,
+        /// None: as the owner set it for new conversations.
+        #[serde(default, skip_serializing_if = "Option::is_none")] permission: Option<Permission>,
     },
     RenameTalk { id: String, title: String },
     MoveTalk { id: String, project: String },
@@ -138,6 +163,12 @@ pub enum Action {
     BotMemory { id: String },
     SaveBotMemory { id: String, text: String },
     Usage,
+    /// The mockups of the agents, from the last changed.
+    Mockups,
+    /// One piece of a version as a page. `offset`: the `next` of the piece before.
+    Mockup { id: String, version: u32, #[serde(default)] offset: usize },
+    /// The owner's decision about the newest version; none takes it back.
+    DecideMockup { id: String, version: u32, verdict: Option<crate::artifacts::Verdict>, #[serde(default)] note: String },
     Power { act: PowerAct },
     /// Types the password on the lock screen of the computer, and only there.
     Unlock { password: Secret },
@@ -153,6 +184,8 @@ pub enum Action {
     ReadFile { path: String },
     /// One piece of a file from the phone, base64.
     Upload { id: String, name: String, offset: u64, data: String },
+    /// The owner's list (`inbox.rs`), after `act` when there is one.
+    Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
 }
 
 /// Longest list of movements in one request.
@@ -167,27 +200,49 @@ impl Action {
     pub fn in_window(&self) -> bool {
         match self {
             Self::Chat { slug, .. } | Self::Say { slug, .. } | Self::Interrupt { slug } => slug.contains(':'),
-            Self::Answer { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
+            Self::Answer { .. } | Self::SetPermission { .. } | Self::Queue { .. } | Self::Models { .. } | Self::SetModel { .. } | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. }
             | Self::MoveTalk { .. } | Self::DeleteTalk { .. } | Self::Bots | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. }
             | Self::PauseBot { .. } | Self::BotMemory { .. } | Self::SaveBotMemory { .. } => true,
             _ => false,
         }
     }
 
+    /// Takes out of the answer what this phone may not see. The list holds both what the sessions do and what
+    /// they ask permission for, and each of the two is a right of its own (`Overview`, `ListPermissions`).
+    pub fn keep_within(rights: Rights, data: &mut Value) {
+        let asks = |row: &Value| row["kind"] == "approval";
+        if !rights.sessions {
+            if let Some(rows) = data["rows"].as_array_mut() {
+                rows.retain(|r| asks(r) && r["part"] == "waiting");
+            }
+            (data["dots"], data["muted"]) = (json!([]), json!([]));
+        }
+        if !rights.approvals {
+            for row in data["rows"].as_array_mut().into_iter().flatten().filter(|r| asks(r)) {
+                (row["text"], row["command"], row["request"], row["answers"]) = (json!(""), json!(""), json!(""), json!([]));
+            }
+        }
+    }
+
     pub fn right(&self) -> Right {
         match self {
             Self::Computer => Right::Paired,
+            // An agent that never asks has every approval given in advance.
+            Self::NewTalk { permission: Some(Permission::Yolo), .. } => Right::Approvals,
+            Self::SaveBot { bot, .. } if !matches!(bot["permission"].as_str(), Some("read" | "ask")) => Right::Approvals,
             Self::Overview | Self::Chat { .. } | Self::Say { .. } | Self::Interrupt { .. } | Self::Key { .. } | Self::CloseSession { .. }
             | Self::Choices | Self::NewSession { .. } | Self::Bots | Self::RunBot { .. } | Self::Usage | Self::Models { .. } | Self::SetModel { .. }
             | Self::SetManager { .. } | Self::Talks | Self::NewTalk { .. } | Self::RenameTalk { .. } | Self::MoveTalk { .. } | Self::DeleteTalk { .. }
             | Self::BotChoices | Self::SaveBot { .. } | Self::DeleteBot { .. } | Self::PauseBot { .. } | Self::BotMemory { .. }
-            | Self::SaveBotMemory { .. } => Right::Sessions,
-            Self::Answer { .. } => Right::Approvals,
+            | Self::SaveBotMemory { .. } | Self::Queue { .. } | Self::Mockups | Self::Mockup { .. } => Right::Sessions,
+            Self::Answer { .. } | Self::SetPermission { .. } | Self::DecideMockup { .. } => Right::Approvals,
             Self::Power { .. } | Self::KeepAwake { .. } => Right::Power,
             Self::Unlock { .. } => Right::Unlock,
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Upload { .. } => Right::Files,
+            Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
+            Self::Inbox { .. } => Right::Sessions,
         }
     }
 
@@ -213,6 +268,7 @@ impl Action {
                 (text.trim().is_empty() && files.is_empty()) || text.len() > MAX_TEXT || files.len() > MAX_FILES
             }
             Self::Answer { answers, .. } => answers.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>() > MAX_BOT,
+            Self::DecideMockup { note, .. } => note.len() > MAX_TEXT,
             Self::RenameTalk { title, .. } => title.trim().is_empty() || title.len() > 400,
             Self::SaveBot { bot, .. } => !bot.is_object() || bot.to_string().len() > MAX_BOT,
             Self::SaveBotMemory { text, .. } => text.len() > MAX_CLIPBOARD,
@@ -221,6 +277,7 @@ impl Action {
             // Enter in the middle would send half of it.
             Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
             Self::Key { key, .. } => !terminal_key(key),
+            Self::Inbox { act: Some(act) } => !act.from_a_phone(),
             _ => false,
         };
         if long { Err("not a valid request") } else { Ok(()) }
@@ -251,9 +308,24 @@ pub struct Turn {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Block {
     Text { text: String },
-    Step { name: String, detail: String },
+    /// Of a command also how it went and how long it took.
+    Step {
+        name: String,
+        detail: String,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        command: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        state: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        ms: Option<u64>,
+    },
     /// A message between two sessions. `who`: the other one; empty when its name is not known.
     Peer { sent: bool, who: String, text: String },
+}
+
+/// The tools that run a command, as in `TOOL_KINDS` (src/lib/chatModel.ts).
+fn runs_command(name: &str) -> bool {
+    ["bash", "shell", "command_execution", "commandexecution", "exec_command", "run_shell_command", "run_command", "exec"].contains(&name.to_ascii_lowercase().as_str())
 }
 
 /// What a session wrote to another one with Claude's own tool.
@@ -318,7 +390,16 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
     let mut out: Vec<Turn> = Vec::new();
     let (mut model, mut effort) = (None, None);
     let mut paragraph = false;
+    // Where each running command is, and since when.
+    let mut running: BTreeMap<String, (usize, usize, i64)> = BTreeMap::new();
     for crate::mirror::Past { at, event } in past {
+        if let E::ToolResult { id, ok, ms, .. } = &event
+            && let Some((turn, block, since)) = running.remove(id)
+            && let Some(Block::Step { state, ms: took, .. }) = out.get_mut(turn).and_then(|t| t.blocks.get_mut(block))
+        {
+            *state = Some(if *ok { "done" } else { "failed" });
+            *took = ms.or_else(|| u64::try_from(at - since).ok());
+        }
         if let E::UserMessage { text } = event {
             out.push(Turn { user: text, started: at, ended: at, ..Turn::default() });
             paragraph = false;
@@ -333,7 +414,8 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
         if out.is_empty() {
             out.push(Turn { started: at, ended: at, ..Turn::default() });
         }
-        let Some(turn) = out.last_mut() else { continue };
+        let this = out.len() - 1;
+        let turn = &mut out[this];
         match event {
             E::TextDelta { text } => {
                 turn.ended = at;
@@ -344,10 +426,16 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
                 }
                 paragraph = true;
             }
-            E::ToolCall { name, input, file_paths, parent: None, .. } => {
+            E::ToolCall { id, name, input, file_paths, parent: None, .. } => {
                 turn.ended = at;
                 paragraph = false;
-                turn.blocks.push(sent(&name, &input).unwrap_or_else(|| Block::Step { detail: step_detail(&input, &file_paths), name }));
+                let command = runs_command(&name);
+                if command {
+                    running.insert(id, (this, turn.blocks.len(), at));
+                }
+                turn.blocks.push(sent(&name, &input).unwrap_or_else(|| Block::Step {
+                    detail: step_detail(&input, &file_paths), name, command, state: command.then_some("running"), ms: None,
+                }));
             }
             E::PeerMessage { from, text, .. } => {
                 turn.ended = at;
@@ -369,6 +457,13 @@ pub fn turns(past: Vec<crate::mirror::Past>) -> (Vec<Turn>, Option<String>, Opti
                 }
             }
             _ => {}
+        }
+    }
+    // The agent went on without the result of these: they do not run any more.
+    let last = out.len().saturating_sub(1);
+    for (turn, block, _) in running.into_values().filter(|(turn, ..)| *turn < last) {
+        if let Some(Block::Step { state, .. }) = out[turn].blocks.get_mut(block) {
+            *state = None;
         }
     }
     for file in out.iter_mut().flat_map(|t| &mut t.files) {
@@ -493,9 +588,25 @@ mod tests {
         assert!(!only(|r| r.power = true).allows(chat.right()));
         assert!(!only(|r| r.sessions = true).allows(Action::Clipboard.right()));
         // Saying yes to an agent is not the same as writing to it.
-        let answer = Action::Answer { slug: "a".into(), request: "1".into(), allow: true, answers: BTreeMap::new() };
+        let answer = Action::Answer { slug: "a".into(), request: "1".into(), allow: true, always: false, answers: BTreeMap::new() };
         assert!(!only(|r| r.sessions = true).allows(answer.right()) && only(|r| r.approvals = true).allows(answer.right()));
         assert!(!answer.while_locked());
+        let inbox = |act: Value| serde_json::from_value::<Action>(json!({ "kind": "inbox", "act": act })).unwrap();
+        let (list, yes) = (inbox(Value::Null), inbox(json!({ "act": "answer", "id": "1", "allow": true })));
+        assert!(only(|r| r.sessions = true).allows(list.right()) && !only(|r| r.sessions = true).allows(yes.right()));
+        assert!(only(|r| r.approvals = true).allows(yes.right()) && !list.while_locked() && !yes.while_locked());
+        assert!(list.check().is_ok() && yes.check().is_ok() && inbox(json!({ "act": "seen", "chat": "a" })).check().is_ok());
+        for wrong in [json!({ "act": "phone", "what": "call", "on": false }), json!({ "act": "mute", "chat": "", "on": true }), json!({ "act": "mute", "chat": "a".repeat(2000), "on": true })] {
+            assert!(inbox(wrong).check().is_err(), "it would be written into the settings of the owner");
+        }
+        let row = |kind: &str, part: &str| json!({ "kind": kind, "part": part, "text": "t", "command": "rm x", "request": "r", "answers": ["Tak"] });
+        let whole = json!({ "rows": [row("approval", "waiting"), row("approval", "earlier"), row("question", "waiting"), row("finished", "finished")], "dots": ["a"], "muted": ["b"] });
+        let seen = |r: Rights| { let mut data = whole.clone(); Action::keep_within(r, &mut data); data };
+        assert_eq!(seen(Rights { sessions: true, approvals: true, ..Default::default() }), whole);
+        assert_eq!(seen(only(|r| r.approvals = true)), json!({ "rows": [row("approval", "waiting")], "dots": [], "muted": [] }));
+        let sessions = seen(only(|r| r.sessions = true));
+        assert_eq!(sessions["rows"][0], json!({ "kind": "approval", "part": "waiting", "text": "", "command": "", "request": "", "answers": [] }));
+        assert_eq!((&sessions["rows"][2], &sessions["dots"]), (&whole["rows"][2], &whole["dots"]));
         assert!(Rights::default().allows(Action::Computer.right()));
         assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
         // "Always available" changes a setting of the owner.
@@ -561,6 +672,8 @@ mod tests {
             (1, E::UserMessage { text: "napraw".into() }),
             (2, E::TextDelta { text: "Patrzę.".into() }),
             (3, call("1", "Bash", r#"{"command":"pnpm test\nls"}"#)),
+            (7, E::ToolResult { id: "1".into(), ok: false, output: String::new(), file_paths: vec![], changes: vec![], ms: None }),
+            (8, call("2", "Read", r#"{"file_path":"/a/b.ts"}"#)),
             (9, E::TextDelta { text: "Go".into() }),
             (9, E::TextDelta { text: "towe".into() }),
         ];
@@ -569,9 +682,43 @@ mod tests {
         assert_eq!((turns[0].user.as_str(), turns[0].started, turns[0].ended), ("napraw", 1, 9));
         assert_eq!(turns[0].blocks, vec![
             Block::Text { text: "Patrzę.".into() },
-            Block::Step { name: "Bash".into(), detail: "pnpm test".into() },
+            Block::Step { name: "Bash".into(), detail: "pnpm test".into(), command: true, state: Some("failed"), ms: Some(4) },
+            Block::Step { name: "Read".into(), detail: "/a/b.ts".into(), command: false, state: None, ms: None },
             Block::Text { text: "Gotowe".into() },
         ]);
+        assert_eq!(json!(turns[0].blocks[2]), json!({ "kind": "step", "name": "Read", "detail": "/a/b.ts" }));
+    }
+
+    #[test]
+    fn only_the_last_answer_can_still_run_a_command() {
+        let call = |id: &str| E::ToolCall {
+            id: id.into(), name: "exec_command".into(), input: "ls".into(), file_paths: vec![], recorded_at: None, parent: None, changes: vec![],
+        };
+        let past = [E::UserMessage { text: "a".into() }, call("1"), E::UserMessage { text: "b".into() }, call("2")];
+        let (turns, ..) = turns(past.into_iter().map(|event| Past { at: 1, event }).collect());
+        let state = |turn: usize| match &turns[turn].blocks[0] { Block::Step { state, .. } => *state, other => panic!("{other:?}") };
+        assert_eq!((state(0), state(1)), (None, Some("running")));
+    }
+
+    #[test]
+    fn what_lets_an_agent_work_without_asking_needs_the_right_to_approve() {
+        let read = |v: Value| serde_json::from_value::<Action>(v).unwrap();
+        let talk = |permission: &str| read(json!({ "kind": "newTalk", "text": "cześć", "permission": permission })).right();
+        assert_eq!((talk("yolo"), talk("read")), (Right::Approvals, Right::Sessions));
+        assert_eq!(read(json!({ "kind": "newTalk", "text": "cześć" })).right(), Right::Sessions);
+        let bot = |permission: &str| read(json!({ "kind": "saveBot", "id": "1", "bot": { "name": "A", "permission": permission } })).right();
+        assert_eq!((bot("yolo"), bot("ask")), (Right::Approvals, Right::Sessions));
+        let shield = read(json!({ "kind": "setPermission", "slug": "a", "permission": "ask" }));
+        assert!(shield.in_window() && shield.right() == Right::Approvals && !shield.while_locked());
+        assert!(serde_json::from_value::<Action>(json!({ "kind": "setPermission", "slug": "a", "permission": "root" })).is_err());
+        let queue = read(json!({ "kind": "queue", "slug": "a", "id": "q1", "mode": "remove" }));
+        assert!(queue.in_window() && queue.right() == Right::Sessions);
+        assert_eq!(json!(queue), json!({ "kind": "queue", "slug": "a", "id": "q1", "mode": "remove" }), "the window reads the same words");
+        // Looking at a mockup is reading; a decision lets the agent build.
+        let look = read(json!({ "kind": "mockup", "id": "m", "version": 1, "offset": 0 }));
+        let decide = read(json!({ "kind": "decideMockup", "id": "m", "version": 1, "verdict": "changes", "note": "x" }));
+        assert!(!look.in_window() && look.right() == Right::Sessions && decide.right() == Right::Approvals);
+        assert!(!look.while_locked() && !decide.while_locked());
     }
 
     #[test]

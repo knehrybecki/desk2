@@ -87,7 +87,7 @@ export function LockOverlay({ onUnlocked, toast }: { onUnlocked: () => void; toa
         </form>
       )}
       {!linux && !pwd && (
-        <div className="row" style={{ gap: 14 }}>
+        <div className="row" style={{ gap: 12}}>
           <button type="button" onClick={() => setPwd(true)} style={link("#A1A1AA")}>{t("lock.pwd")}</button>
         </div>
       )}
@@ -664,7 +664,7 @@ export function CallOverlay({ onReply, onBus, toast }: { onReply: () => void; on
                 </div>
               </div>
             )}
-            <div className="row" style={{ gap: 22, marginTop: 6 }}>
+            <div className="row" style={{ gap: 20, marginTop: 6 }}>
               <span className="stack" style={{ alignItems: "center", gap: 6 }}>
                 <button type="button" className="call-btn call-btn--no" onClick={decline} aria-label={t("call.decline")}>
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">{x}</svg>

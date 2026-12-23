@@ -111,8 +111,8 @@ objc2-vision = "0.3"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSApplication", "NSResponder", "NSRunningApplication", "NSWindow", "NSPanel", "NSScreen", "NSColor", "NSGraphics", "NSEvent", "NSView", "NSControl", "NSButton", "NSPasteboard", "NSWorkspace", "NSSpellChecker", "NSBitmapImageRep", "NSImageRep", "objc2-core-graphics"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSEnumerator", "block2"] }
-objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSError", "NSGeometry", "NSArray", "NSURL", "NSData", "NSDictionary", "NSNotification", "NSDistributedNotificationCenter", "NSOperation", "NSBundle", "NSEnumerator", "NSSet", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "LAContext", "LAError", "block2"] }
 
 [dev-dependencies]

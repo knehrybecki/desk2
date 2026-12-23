@@ -135,12 +135,12 @@ fn lead_of(app: &AppHandle, tile: Option<&str>) -> Option<String> {
 
 pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     let waits = saved && artifact.kind == Kind::Mockup;
-    let news = crate::owner_events::News {
-        id: format!("mockup:{}:{}", artifact.id, artifact.latest().n),
-        what: crate::owner_events::What::Mockup,
-        chat: format!("mockup:{}", artifact.id),
-        title: Some(artifact.name.clone()),
-    };
+    let mut news = crate::owner_events::News::new(
+        format!("mockup:{}:{}", artifact.id, artifact.latest().n), crate::owner_events::What::Mockup, format!("mockup:{}", artifact.id),
+    );
+    news.entry.name = artifact.name.clone();
+    news.entry.text = artifact.latest().note.clone();
+    news.entry.agent = artifact.latest().author.agent.clone();
     let changed = Changed { artifact: artifact.into(), saved };
     let _ = app.emit_filter(EVENT, changed, |to| {
         matches!(to, tauri::EventTarget::Webview { label } | tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::AnyLabel { label } if page::may_ask(label))
@@ -150,7 +150,7 @@ pub(super) fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     }
 }
 
-fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
+pub(super) fn of(app: &AppHandle) -> Result<Arc<Artifacts>, String> {
     let state = app.try_state::<AppArtifacts>();
     state.map(|s| s.0.clone()).ok_or_else(|| tr!("Desk jeszcze się uruchamia. Spróbuj za chwilę.", "Desk is still starting. Try again in a moment.").into())
 }
@@ -235,6 +235,10 @@ pub fn artifact_list(lock: State<lock::Lock>, artifacts: State<AppArtifacts>) ->
 pub fn artifact_decide(app: AppHandle, lock: State<lock::Lock>, artifacts: State<AppArtifacts>, id: String, version: u32, verdict: Option<Verdict>, note: String) -> Result<ArtifactView, String> {
     unlocked(&lock)?;
     let artifact = artifacts.0.store.decide(&id, version, verdict, &note)?;
+    crate::inbox::mockup(&app, &format!("mockup:{id}"), verdict.map(|v| match v {
+        Verdict::Accepted => tr!("Zaakceptowana", "Accepted"),
+        Verdict::Changes => tr!("Do poprawy", "To be changed"),
+    }));
     tell(&app, artifact.clone(), false);
     Ok(artifact.into())
 }

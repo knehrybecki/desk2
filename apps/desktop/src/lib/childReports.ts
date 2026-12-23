@@ -124,6 +124,12 @@ export class ChildReports {
     return [...new Set(this.sessions.flatMap((s) => (s.parent && this.mayWake(s.parent) ? [s.parent] : [])))].sort();
   }
 
+  /** Those of them whose sessions still work: what they say now is no summary yet. */
+  busy(): string[] {
+    const speaking = new Set(this.speaking());
+    return [...new Set(this.sessions.flatMap((s) => (s.parent && speaking.has(s.parent) && this.now(s.slug).kind === "work" ? [s.parent] : [])))].sort();
+  }
+
   private lead(slug: string): Thread | undefined {
     const thread = this.store.get(tileChatId(slug));
     return thread?.meta.managerMode ? thread : undefined;

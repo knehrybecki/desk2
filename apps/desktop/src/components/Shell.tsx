@@ -13,7 +13,7 @@ import { useCall } from "@/state/call";
 import { newSimulatedCall } from "@/lib/callModel";
 import { getPrefs, setPrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
-import type { CoffeeLevel, Project, RunTarget, SessionInfo } from "@desk2/protocol";
+import type { CoffeeLevel, Notice, Project, RunTarget, SessionInfo } from "@desk2/protocol";
 import { NewProjectDialog, NewsDialog, RunTargetsDialog } from "./dialogs";
 import { DeskLockedContext } from "./lockContext";
 import { LiveProvider } from "@/state/live";
@@ -24,13 +24,13 @@ import { askClose, restoreClosed, useClosing } from "@/lib/closing";
 import { ClosingHost } from "./ClosingHost";
 import { CallOverlay, LockOverlay, QuitDialog, UpdateDialog } from "./overlays";
 import { ComputerControl } from "./ComputerControl";
-import { McpApprovalBanner } from "./McpApprovalBanner";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
 import { RestoredSessions } from "./RestoredSessions";
-import type { AttentionCard } from "@/lib/attention";
 import { watchClipNotices } from "@/lib/clipNotice";
-import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
+import { NoticesProvider, useNotices } from "@/state/notices";
+import { NoticeBox } from "./notices/NoticeBox";
+import { NoticeCards, TopRightStack } from "./notices/NoticeStack";
 import { SendSelection } from "./SendSelection";
 import { LinkMenu } from "./links/LinkMenu";
 import { SessionHistory } from "./history/SessionHistory";
@@ -62,7 +62,7 @@ export function AppShell() {
     <div className="app2">
       <ToastProvider>
         <VoiceEngineNotice />
-        <ShellInner />
+        <NoticesProvider><ShellInner /></NoticesProvider>
       </ToastProvider>
     </div>
   );
@@ -90,6 +90,8 @@ function ShellInner() {
   const onboarding = useFirstRun(locked, message => toast(message));
   useDraftNotice(locked);
   const mockupsWaiting = useArtifacts(locked).artifacts.filter((a) => a.state === "review").length;
+  const notices = useNotices();
+  const openNoticeSettings = useCallback(() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never }), [navigate]);
 
   // Keep the confirmed tile snapshot while kill/restart briefly removes it from live sessions.
   const accountSessionRef = useRef<SessionInfo | null>(null);
@@ -176,10 +178,11 @@ function ShellInner() {
   // Reply delivery must work even when the Automations screen is closed.
   useEffect(() => {
     if (locked || !isTauriRuntime()) return;
-    const listeners = ["automations://reply", "automations://error"].map((event) =>
-      listenEvent<string>(event, ({ payload }) => toast(payload)),
-    );
-    return () => listeners.forEach((listener) => void listener.then((off) => off()));
+    const listeners = [
+      listenEvent<string>("automations://error", ({ payload }) => toast(payload)),
+      api.onMcpNotification((ev) => toast(`${ev.title}: ${ev.body}`)),
+    ];
+    return () => listeners.forEach((listener) => void listener.then((off) => off()).catch(() => {}));
   }, [locked, toast]);
 
   // --- coffee (kawa) ---
@@ -365,14 +368,6 @@ function ShellInner() {
   );
 
   const bar = useBarButton();
-  const attention = useAttention(active === "sesje" ? desk.activeSlug : null);
-  const { opened: attentionOpened } = attention;
-  const openAttention = useCallback((card: AttentionCard) => {
-    if (!card.slug) return;
-    attentionOpened(card);
-    desk.setActiveSlug(card.slug);
-    go("sesje");
-  }, [attentionOpened, desk.setActiveSlug, go]);
   const { activeSlug, home, sessions, openProjectSession, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
     const session = sessions.find((s) => s.slug === activeSlug);
@@ -408,8 +403,8 @@ function ShellInner() {
       if (locked || closing || desk.accountSwitchSlug || desk.accountAsk || e.defaultPrevented || e.isComposing) return;
       if (matchesKeyEvent(e, "peekWaiting", keys)) {
         e.preventDefault();
-        const card = attention.peek();
-        if (card) openAttention(card); else toast(t("attn.none"));
+        const longest = notices.parts.waiting.reduce<Notice | null>((a, b) => (a && a.at <= b.at ? a : b), null);
+        if (longest) { closeHistory(); setPaletteOpen(false); notices.open(longest.chat); } else toast(t("attn.none"));
       }
       else if (matchesKeyEvent(e, "coffee", keys)) { e.preventDefault(); cycleKawa(); }
       else if (matchesKeyEvent(e, "options", keys)) { e.preventDefault(); go("opcje"); }
@@ -441,7 +436,7 @@ function ShellInner() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, attention, callOpen, closing, historyOpen, openAttention, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
+  }, [active, callOpen, closing, historyOpen, notices, t, toast, cycleKawa, desk.accountAsk, desk.accountSwitchSlug, dlg, go, keys, locked, requestAccountSwitch, newProjectOpen, openNew, openPreview, openRun, openTerminal, paletteOpen, reopenTerminal, runOpen, setNewProjectOpen, setPaletteOpen, setRunOpen]);
 
   // macOS native monitor intercepts bound ⌘Q / ⌘⇧Q / ⌘⇧A and emits `"shortcut"`.
   const shortcutCtxRef = useRef({
@@ -727,9 +722,9 @@ function ShellInner() {
       <RestoredSessions locked={locked} />
       <ClosingHost locked={locked} onRestored={() => { if (active !== "sesje") go("sesje"); }} />
       <ComputerControl locked={locked} />
+      <NoticeBox locked={locked} onSettings={openNoticeSettings} />
       <TopRightStack behind={historyOpen || paletteOpen}>
-        <McpApprovalBanner locked={locked} stacked />
-        <AttentionCards cards={attention.cards} dismiss={attention.dismiss} open={openAttention} locked={locked} />
+        <NoticeCards locked={locked} quiet={active === "opcje" || active === "start"} onSettings={openNoticeSettings} />
         <UpdateNotice update={updateNotice} locked={locked} onOpen={() => { dismissUpdate(); setDlg({ kind: "upd" }); }} onLater={dismissUpdate} />
         <WorktreeDiskNotice locked={locked} onOptions={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "projects" } as never })} />
       </TopRightStack>

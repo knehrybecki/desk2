@@ -1,0 +1,52 @@
+import type { Notice, NoticeAct, NoticeView } from "@desk2/protocol";
+import { withMute } from "./notices";
+
+/** Sample data of the browser preview: what `inbox.rs` holds in the application. */
+const now = Math.floor(Date.now() / 1000);
+const row = (n: Partial<Notice> & Pick<Notice, "id" | "chat" | "kind" | "name" | "text">, minutes: number): Notice => {
+  const waits = ["approval", "question", "failed", "mockup"].includes(n.kind);
+  return {
+    project: "", agent: "claude", child: false, command: "", answers: [], request: n.id, via: "chat", cut: false,
+    fresh: true, done: null, part: waits ? "waiting" : "finished", card: true, muted: false, ...n, at: now - minutes * 60,
+  };
+};
+
+const ALL: Notice[] = [
+  row({ id: "n1", chat: "crm-queue", kind: "approval", name: "Kolejka webhooków", project: "/acme-crm", text: "Chce uruchomić migrację bazy na serwerze testowym.", command: "pnpm migrate:staging" }, 1),
+  row({ id: "n2", chat: "shop-cart", kind: "question", name: "Koszyk na telefonie", project: "/shop-frontend", text: "Czy pokazać koszt dostawy już w koszyku?", answers: ["Tak, pokaż", "Dopiero przy płatności"] }, 3),
+  row({ id: "n3", chat: "crm-pdf", kind: "failed", name: "Faktury PDF", project: "/acme-crm", agent: "codex", text: "Skończył się limit konta Codex. Odnowi się o 13:05, 6 z 9 plików jest gotowych." }, 6),
+  row({ id: "mockup:orders:2", chat: "mockup:orders", kind: "mockup", name: "Lista zamówień", text: "Agent poprawił makietę i czeka z budową na Twoją decyzję." }, 8),
+  row({ id: "n5", chat: "crm-filters", kind: "finished", name: "Filtry zamówień", project: "/acme-crm", agent: "codex", text: "Lista zamówień ma filtr po dacie wysyłki. Testy przeszły." }, 9),
+  row({ id: "n6", chat: "shop-contact", kind: "finished", name: "Strona kontaktu", project: "/shop-frontend", text: "Formularz wysyła wiadomość i pokazuje potwierdzenie." }, 12),
+  row({ id: "n7", chat: "bot:review", kind: "botReply", name: "Bot przeglądu PR", project: "/acme-crm", agent: "bot-blob-blue", text: "Sprawdził PR #218 i ma dwie uwagi." }, 14),
+  row({ id: "n8", chat: "bot:majster", kind: "botReply", name: "Majster", project: "/shop-frontend", agent: "bot-blob-yellow", text: "Naprawił znikający koszyk i otworzył PR #221." }, 18),
+  row({ id: "n9", chat: "desk-lead", kind: "summary", name: "Desk 2.0.7", project: "/desk_2.0", text: "Trzy podsesje skończyły, wszystkie zmiany są scalone." }, 25),
+];
+
+/** `#/…?notices=all|two|short|back|none` picks what the preview shows. */
+export function noticeFixture(hash = typeof window === "undefined" ? "" : window.location.hash): NoticeView {
+  const which = new URLSearchParams(hash.split("?")[1] ?? "").get("notices") ?? "two";
+  const rows = which === "none" ? [] : which === "all" || which === "back" ? ALL
+    : which === "short" ? [row({ id: "n10", chat: "talk:leave", kind: "short", name: "Plan urlopu w sierpniu", text: "Odpowiedź jest gotowa." }, 0)]
+      : [ALL[0], ALL[4]];
+  return { locked: false, rows, dots: rows.map((r) => r.chat), ...(which === "back" ? { back: [now - 7800, now] as [number, number] } : {}) };
+}
+
+/** What Desk does with an act, for the preview alone. */
+export function noticeFixtureAct(view: NoticeView, act: NoticeAct): NoticeView {
+  const read = (hit: (n: Notice) => boolean): NoticeView => {
+    const rows = view.rows.map((n): Notice => (!hit(n) ? n : { ...n, card: false, fresh: false, part: n.part === "waiting" && n.kind !== "failed" ? "waiting" : "earlier" }));
+    return { ...view, rows, dots: view.dots.filter((c) => rows.some((n) => n.chat === c && n.fresh)) };
+  };
+  if (act.act === "seen") return read((n) => n.chat === act.chat);
+  if (act.act === "readFinished") return read((n) => n.part === "finished");
+  if (act.act === "close") {
+    const next = read((n) => act.ids.includes(n.id) && n.part === "finished");
+    return { ...next, rows: next.rows.map((n) => (act.ids.includes(n.id) ? { ...n, card: false } : n)) };
+  }
+  if (act.act === "lower") return { ...view, rows: view.rows.map((n) => (act.ids.includes(n.id) ? { ...n, card: false } : n)) };
+  if (act.act === "back") return { ...view, back: undefined, rows: view.rows.map((n) => ({ ...n, card: false })) };
+  if (act.act === "unread") return { ...view, dots: [...new Set([...view.dots, act.chat])] };
+  if (act.act === "mute") return { ...view, rows: view.rows.map((n) => (n.chat === act.chat ? { ...n, muted: withMute({ muted: [] }, act.chat, act.on).muted!.length > 0 } : n)) };
+  return view;
+}

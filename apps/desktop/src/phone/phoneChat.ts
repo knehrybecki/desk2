@@ -1,7 +1,7 @@
 import type { PhoneAsk, PhoneChat, PhoneTurn, RemoteSession } from "@desk2/protocol";
 import type { TeamMessage } from "@/lib/botTeam";
 import { isQuestionTool, parseQuestions } from "@/lib/attention";
-import { approvalText, contextPercent, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
+import { alwaysText, approvalText, contextPercent, describeTool, sentMessage, type AgentTurn, type ChatState, type PermissionDetails, type Turn } from "@/lib/chatModel";
 import type { Thread } from "@/lib/chatStore";
 import type { DotOutgoing, DotPage } from "@/lib/dotChat";
 import type { QueuedMessage } from "@/lib/messageQueue";
@@ -50,8 +50,11 @@ function addAnswer(out: PhoneTurn, turn: AgentTurn, tr: Tr) {
       out.blocks.push({ kind: "peer", sent: true, who: sent.who, text: sent.text });
       continue;
     }
-    const { verb, target } = describeTool(b.name, b.input, tr);
-    out.blocks.push({ kind: "step", name: verb ?? b.name, detail: oneLine(target, MAX_DETAIL) });
+    const { kind, verb, target } = describeTool(b.name, b.input, tr);
+    out.blocks.push({
+      kind: "step", name: verb ?? b.name, detail: oneLine(target, MAX_DETAIL),
+      ...(kind === "shell" && { command: true, state: b.status === "error" ? "failed" : b.status === "running" ? "running" : "done", ...(b.ms !== undefined && { ms: b.ms }) }),
+    });
     if (b.status === "error") continue;
     for (const change of b.changes ?? []) {
       const lines = change.hunks.flatMap((h) => h.lines);
@@ -97,7 +100,7 @@ function newest(turns: PhoneTurn[]): { turns: PhoneTurn[]; cut: boolean } {
 }
 
 /** The short text of a request and every field that it leaves out: a yes covers the whole input. */
-function wholeRequest(text: string, input: string): string {
+export function wholeRequest(text: string, input: string): string {
   let fields: unknown;
   try {
     fields = JSON.parse(input);
@@ -119,7 +122,10 @@ export function phoneAsk(pending: PermissionDetails | null, tr: Tr): PhoneAsk | 
   const short = questions.length ? null : approvalText(pending.tool, pending.summary, tr);
   const title = short ? short.title : questions[0].question;
   const text = short ? wholeRequest(short.text, pending.summary) : "";
-  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut: text.length > MAX_ASK, questions };
+  const cut = text.length > MAX_ASK;
+  const always = short && !cut && pending.alwaysRule ? alwaysText(pending.alwaysRule, tr) : "";
+  // A rule too long to read on a phone is not offered there.
+  return { id: pending.id, title, text: text.slice(0, MAX_ASK), cut, ...(always && always.length <= MAX_LINE && { always }), questions: questions.map(({ details: _, ...q }) => q) };
 }
 
 /** Short and the same for the same content: tells the phone whether anything changed. */
@@ -160,6 +166,10 @@ export function threadChat(thread: Thread, title: string, queued: readonly Queue
     window: true,
     pending: phoneAsk(chat.pending, tr),
     queued: queued.filter((m) => m.mode !== "now").map((m) => m.text),
+    queue: queued.map((m) => ({
+      id: m.id, text: m.text || m.attachments.map((a) => baseName(a.path)).join(", "), mode: m.mode,
+      ...(m.state && { state: m.state }), ...(m.answer && { answer: head(m.answer, MAX_ASK) }),
+    })),
     context: chat.usage && chat.usage.contextUsed !== null ? contextPercent(chat.usage) : null,
     error: chat.error,
   }, chatState(chat), after);

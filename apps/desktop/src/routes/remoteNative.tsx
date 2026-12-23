@@ -13,12 +13,8 @@ import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
 
-const EVENTS: [PushEvent, string][] = [
-  ["approval", "Agent czeka na zgodę"],
-  ["finished", "Agent skończył pracę"],
-  ["botReply", "Raport bota"],
-  ["call", "Agent dzwoni"],
-];
+/** The other kinds have their switches in Opcje, beside those of Desk and of this computer. */
+const EVENTS: [PushEvent, string][] = [["call", "Agent dzwoni"]];
 const RIGHTS = [
   ["sessions", "Sesje, czat i terminal"],
   ["approvals", "Odpowiadanie na zgody"],
@@ -211,7 +207,7 @@ export function NativeRemoteView() {
                   <div className="row wrap" style={{ gap: 10 }}>
                     {cd && !cd.expired && (
                       <span className="row muted" style={{ gap: 6, fontSize: 12 }}>
-                        {tr("Wygasa za")} <span className="mono t-accent" style={{ fontSize: 15, letterSpacing: "-0.03em" }}>{cd.text}</span>
+                        {tr("Wygasa za")} <span className="mono t-accent" style={{ fontSize: 14, letterSpacing: "-0.03em" }}>{cd.text}</span>
                       </span>
                     )}
                     <button
@@ -277,7 +273,7 @@ export function NativeRemoteView() {
                         </span>
                         <div className="grow row wrap" style={{ gap: 8 }}>
                           <strong className="ui-strong">{d.name}</strong>
-                          <span className="row caption muted" style={{ gap: 5 }}>
+                          <span className="row caption muted" style={{ gap: 4}}>
                             <span className={d.route ? "dot dot--emerald live-dot" : "dot"} aria-hidden="true" />
                             {d.route ? d.route.kind : tr("offline")} · {d.nodeId.slice(0, 8)}
                           </span>
@@ -471,7 +467,7 @@ export function NativeRemoteView() {
                 onClick={() => setRouteChoice("relay")}
               >
                 <span className="radio" />
-                <span className="grow stack" style={{ gap: 3 }}>
+                <span className="grow stack" style={{ gap: 2}}>
                   <span className="row" style={{ gap: 8 }}>
                     <span className="ui-strong">Desk Relay E2E</span>
                     <span className="badge">{tr("Zalecane")}</span>
@@ -490,7 +486,7 @@ export function NativeRemoteView() {
                 onClick={() => setRouteChoice("tailscale")}
               >
                 <span className="radio" />
-                <span className="grow stack" style={{ gap: 3 }}>
+                <span className="grow stack" style={{ gap: 2}}>
                   <span className="row between" style={{ width: "100%" }}>
                     <span className="ui-strong">Tailscale</span>
                     <span className="mono caption muted">{tailscaleText}</span>
@@ -506,7 +502,7 @@ export function NativeRemoteView() {
                 onClick={() => setRouteChoice("cloudflare")}
               >
                 <span className="radio" />
-                <span className="grow stack" style={{ gap: 3 }}>
+                <span className="grow stack" style={{ gap: 2}}>
                   <span className="row between" style={{ width: "100%" }}>
                     <span className="ui-strong">{tr("Tunel Cloudflare")}</span>
                     <span className="mono caption muted">{tunnel.data?.state || tr("Nie sprawdzono")}</span>
@@ -596,10 +592,14 @@ export function NativeRemoteView() {
               </p>
 
               <div className="stack" style={{ gap: 8 }}>
+                <div className="between" style={{ fontSize: 12 }}>
+                  <span>{tr("O czym telefon powiadamia")}</span>
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })}>{tr("Wybierz w Opcjach")}</button>
+                </div>
                 {EVENTS.map(([id, label]) => {
                   const checked = !!push.data?.preferences.events.includes(id);
                   return (
-                    <label className="between" key={id} style={{ fontSize: 12.5, cursor: "pointer" }}>
+                    <label className="between" key={id} style={{ fontSize: 12, cursor: "pointer" }}>
                       <span>{tr(label)}</span>
                       <button
                         type="button"
@@ -617,7 +617,7 @@ export function NativeRemoteView() {
                     </label>
                   );
                 })}
-                <label className="between" style={{ fontSize: 12.5, cursor: "pointer", paddingTop: 4 }}>
+                <label className="between" style={{ fontSize: 12, cursor: "pointer", paddingTop: 4 }}>
                   <span>{tr("Cisza nocna")}</span>
                   <button
                     type="button"
@@ -678,7 +678,7 @@ export function NativeRemoteView() {
 
               <details className="remote-adv">
                 <summary>{tr(appleKey.data?.server ?"Zaawansowane: własny klucz Apple, ntfy i e-mail" : "Zaawansowane: własny serwer ntfy i e-mail")}</summary>
-                <div className="stack" style={{ gap: 14, paddingTop: 10 }}>
+                <div className="stack" style={{ gap: 12, paddingTop: 10 }}>
                   <AppleAdvanced phones={applePhones.length} run={run} />
                   <form
                     className="stack"
@@ -788,7 +788,7 @@ export function NativeRemoteView() {
               </span>
               <span className="caption muted">{tr("Rozwiń, aby dodać lub połączyć przez SSH")}</span>
             </summary>
-            <div className="stack" style={{ gap: 14, paddingTop: 14 }}>
+            <div className="stack" style={{ gap: 12, paddingTop: 12 }}>
               {!servers.data?.hosts.length && <p className="body muted">{tr("Nie ma zapisanych hostów.")}</p>}
               <div className="list">
                 {servers.data?.hosts.map((h) => (

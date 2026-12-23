@@ -31,7 +31,6 @@ export const pl = {
   botRunDone: 'Gotowe',
   botRunFailed: 'Błąd',
   notifChannelName: 'Zgody i boty',
-  notifApprovalFallbackBody: 'Nowa prośba o zgodę czeka na decyzję.',
   notifApprovalRedactedBody: 'Agent prosi o zgodę',
   notifAuthAllowPrompt: 'Potwierdź tożsamość, aby zezwolić agentowi',
   notifAuthRejectPrompt: 'Potwierdź tożsamość, aby odrzucić prośbę',

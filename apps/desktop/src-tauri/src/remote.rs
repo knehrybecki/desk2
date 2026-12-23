@@ -1435,6 +1435,7 @@ impl Core {
                     return locked_error();
                 }
                 let about = action == crate::phone::Action::Computer;
+                let list = matches!(action, crate::phone::Action::Inbox { .. });
                 let result = self.bridge.phone(action);
                 // A picture or a conversation is released only to a device that may still see it.
                 if self.stopped.load(Ordering::SeqCst) || self.generation(peer) != epoch {
@@ -1444,6 +1445,9 @@ impl Core {
                     Ok(mut data) => {
                         if about {
                             data["rights"] = serde_json::json!(rights);
+                        }
+                        if list {
+                            crate::phone::Action::keep_within(rights, &mut data);
                         }
                         Response::Done { data }
                     }
@@ -1484,7 +1488,7 @@ impl Core {
                         error("unauthorized", "device is not paired"),
                     // Its rights have changed: it asks again at once. After an error it would rest first.
                     Ok(_) if !alive() => Response::Done { data: serde_json::json!({ "notices": [], "on": self.push.view().devices.get(peer) }) },
-                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer) }) },
+                    Ok(notices) => Response::Done { data: serde_json::json!({ "notices": notices, "on": self.push.view().devices.get(peer), "open": self.push.counts() }) },
                     Err(e) => error("internal", e),
                 }
             }
@@ -2401,6 +2405,15 @@ mod tests {
     }
 
     impl Bridge for Fake {
+        fn phone(&self, action: crate::phone::Action) -> Result<serde_json::Value, String> {
+            match action {
+                crate::phone::Action::Inbox { .. } => Ok(serde_json::json!({ "rows": [
+                    { "kind": "approval", "part": "waiting", "text": "rm x", "command": "rm x", "request": "r", "answers": [] },
+                    { "kind": "finished", "part": "finished", "text": "gotowe" },
+                ], "dots": ["a"], "muted": [] })),
+                _ => Err("not available on this computer".into()),
+            }
+        }
         fn locked(&self) -> bool {
             self.locked.load(Ordering::SeqCst)
         }
@@ -2534,16 +2547,17 @@ mod tests {
         let (core, _) = core_in(dir.path());
         let come = |ack: &str, now| core.handle("a", serde_json::from_str(&format!(
             r#"{{"type":"notices","ack":[{ack}],"allowed":true,"wait":0,"language":"pl"}}"#)).unwrap(), now);
+        let nothing = || Response::Done { data: serde_json::json!({ "notices": [], "on": true, "open": { "waiting": 0, "finished": 0 } }) };
         assert!(matches!(come("", 100), Response::Error { code, .. } if code == "unauthorized"));
         let (token, _) = core.issue_token(100);
         assert_eq!(core.handle("a", Request::Pair { token, name: "Android".into() }, 101), Response::Paired);
-        assert_eq!(come("", 102), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        assert_eq!(come("", 102), nothing());
         core.push.send("finished:app-1234:7", crate::remote_delivery::EventKind::Finished, 103).unwrap();
         let Response::Done { data } = come("", 104) else { panic!("no answer") };
         assert_eq!(data["notices"][0]["kind"], "desk-finished");
         assert!(!data.to_string().contains("app-1234"));
         let id = data["notices"][0]["id"].to_string();
-        assert_eq!(come(&id, 105), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+        assert_eq!(come(&id, 105), nothing());
         // A right taken away while it waits: it hears no error, so it asks again at once.
         let wait: Request = serde_json::from_str(r#"{"type":"notices","ack":[],"allowed":true,"wait":20,"language":"pl"}"#).unwrap();
         std::thread::scope(|t| {
@@ -2551,7 +2565,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             core.set_rights("a", crate::phone::Rights { approvals: true, ..Default::default() }).unwrap();
             core.set_rights("a", crate::phone::Rights::default()).unwrap();
-            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) });
+            assert_eq!(waits.join().unwrap(), Response::Done { data: serde_json::json!({ "notices": [], "on": true }) }, "nor any counts");
         });
         core.revoke("a").unwrap();
         assert!(matches!(come("", 106), Response::Error { code, .. } if code == "unauthorized"));
@@ -2681,6 +2695,24 @@ mod tests {
 
     fn refused(resp: Response) -> String {
         match resp { Response::Error { code, .. } => code, other => format!("{other:?}") }
+    }
+
+    #[test]
+    fn the_list_shows_a_phone_only_what_its_rights_cover() {
+        use crate::phone::{Action, Rights};
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        connect(&core, "reads", Rights { sessions: true, ..Default::default() });
+        connect(&core, "answers", Rights { approvals: true, ..Default::default() });
+        let ask = |peer: &str, act: serde_json::Value| match core.handle(peer, Request::Do { action: serde_json::from_value::<Action>(serde_json::json!({ "kind": "inbox", "act": act })).unwrap() }, 0) {
+            Response::Done { data } => data["rows"].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            other => vec![refused(other)],
+        };
+        let yes = serde_json::json!({ "act": "answer", "id": "1", "allow": true });
+        assert_eq!(ask("reads", serde_json::Value::Null), ["", "gotowe"]);
+        assert_eq!(ask("reads", yes.clone()), ["forbidden"]);
+        assert_eq!(ask("answers", yes), ["rm x"]);
+        assert_eq!(ask("answers", serde_json::Value::Null), ["forbidden"]);
     }
 
     #[test]

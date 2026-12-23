@@ -140,12 +140,12 @@ export function NewsDialog({ onClose, onShow }: { onClose: () => void; onShow: (
         <div className="stack news-list">
           {NEWS.map((n) => (
             <div key={n.n} className="news-item">
-              <div className="stack" style={{ gap: 3, minWidth: 0 }}>
+              <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                 <div className="row" style={{ gap: 8 }}>
                   <b>{t(`news.${n.n}.title` as MessageKey)}</b>
                   <span className={`badge ${n.tag === "tagNew" ? "badge--accent" : ""}`}>{t(`news.${n.tag}` as MessageKey)}</span>
                 </div>
-                <span className="muted" style={{ fontSize: 12.5 }}>{t(`news.${n.n}.text` as MessageKey)}</span>
+                <span className="muted" style={{ fontSize: 12 }}>{t(`news.${n.n}.text` as MessageKey)}</span>
               </div>
               <button type="button" className="btn-ghost btn-sm" onClick={() => onShow(n.screen)}>{t("common.show")}</button>
             </div>
@@ -154,11 +154,11 @@ export function NewsDialog({ onClose, onShow }: { onClose: () => void; onShow: (
       ) : (
         <div className="stack news-list">
           {saveError && <div role="alert" className="t-rose">{t("news.saveError", { error: saveError })}</div>}
-          {isLoading && <div className="muted" style={{ fontSize: 12.5 }}>{t("news.loading")}</div>}
-          {error && <div role="alert" className="t-rose" style={{ fontSize: 12.5 }}>{t("news.error", { error: String(error) })}</div>}
+          {isLoading && <div className="muted" style={{ fontSize: 12 }}>{t("news.loading")}</div>}
+          {error && <div role="alert" className="t-rose" style={{ fontSize: 12 }}>{t("news.error", { error: String(error) })}</div>}
           {!isLoading && !error && visible.length === 0 && (
             <div className="between wrap" style={{ gap: 8 }}>
-              <span className="muted" style={{ fontSize: 12.5 }}>
+              <span className="muted" style={{ fontSize: 12 }}>
                 {latest
                   ? t("news.caughtUp", { version: lastSeen || latest })
                   : t("news.empty")}
@@ -172,13 +172,13 @@ export function NewsDialog({ onClose, onShow }: { onClose: () => void; onShow: (
             <div key={rel.version} className="stack" style={{ gap: 8 }}>
               <div className="row" style={{ gap: 8 }}>
                 <span className="mono ui-strong">{rel.version}</span>
-                {rel.date && <span className="mono muted" style={{ fontSize: 11.5 }}>{rel.date}</span>}
+                {rel.date && <span className="mono muted" style={{ fontSize: 12 }}>{rel.date}</span>}
               </div>
               {rel.sections.map((sec) => (
                 <div key={sec.title} className="news-item" style={{ alignItems: "flex-start" }}>
                   <div className="stack" style={{ gap: 4, minWidth: 0 }}>
                     <span className={`badge ${sec.title.toLowerCase() === "added" ? "badge--accent" : ""}`}>{sec.title}</span>
-                    <ul className="muted" style={{ margin: 0, paddingLeft: 16, fontSize: 12.5, lineHeight: 1.55 }}>
+                    <ul className="muted" style={{ margin: 0, paddingLeft: 16, fontSize: 12, lineHeight: 1.55 }}>
                       {sec.items.map((item, idx) => <li key={idx}>{item}</li>)}
                     </ul>
                   </div>

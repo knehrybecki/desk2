@@ -4,7 +4,7 @@
 use crate::delegation::{Rate, Talk};
 use crate::phone::{self, Action, Block, PowerAct};
 use crate::router::Size;
-use crate::{App, AppCoffee, accounts, agents, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, phone_window, remote, screen};
+use crate::{App, AppCoffee, accounts, agents, artifacts, chat_mcp, coffee, cpu, env, lock, mirror, orchestrator, phone_window, remote, screen};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,6 +68,19 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             done()
         }
         Action::Usage => Ok(usage(app)),
+        Action::Inbox { act } => {
+            if let Some(act) = act {
+                crate::inbox::act(app, act, "phone")?;
+            }
+            Ok(crate::inbox::for_phone(app))
+        }
+        Action::Mockups => artifacts::phone::list(app),
+        Action::Mockup { id, version, offset } => artifacts::phone::piece(app, &id, version, offset),
+        Action::DecideMockup { id, version, verdict, note } => {
+            crate::unlocked(&app.state::<lock::Lock>())?;
+            artifacts::phone::decide(app, &id, version, verdict, &note)?;
+            done()
+        }
         Action::Power { act } => {
             power(act)?;
             done()
@@ -318,7 +331,17 @@ fn overview(app: &AppHandle) -> Value {
         })
         .collect();
     *LINES.lock().unwrap_or_else(|e| e.into_inner()) = Some(lines);
-    json!({ "sessions": as_in_window(rows, asked_window(app)) })
+    let window = asked_window(app);
+    let mut out = json!({ "sessions": as_in_window(rows, &window["sessions"]) });
+    for key in ["owner", "places", "permission"] {
+        if !window[key].is_null() { out[key] = window[key].clone(); }
+    }
+    out
+}
+
+/// The rows of `sessions` that the window shows; null: it did not answer.
+fn window_rows(app: &AppHandle) -> Value {
+    phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default()["sessions"].take()
 }
 
 /// The list as the window shows it. A window that does not answer is not asked again for a while: the list is read
@@ -405,12 +428,12 @@ pub(crate) fn tell_decision(app: &AppHandle, slug: &str, text: &str, key: &str) 
 
 /// The hooks know only what happens in the terminal; a tile that shows a chat works there.
 pub(crate) fn with_chat_states(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Vec<crate::remote::RemoteSession> {
-    chat_states(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
+    chat_states(sessions, &window_rows(app))
 }
 
 /// The sessions for an agent: with the model and effort of their chats, and with what went wrong in them.
 pub(crate) fn sessions_for_agents(app: &AppHandle, sessions: Vec<crate::remote::RemoteSession>) -> Value {
-    with_chats(sessions, &phone_window::ask(app, &json!(Action::Overview), READ).unwrap_or_default())
+    with_chats(sessions, &window_rows(app))
 }
 
 fn with_chats(sessions: Vec<crate::remote::RemoteSession>, window: &Value) -> Value {
@@ -450,7 +473,7 @@ fn chat_states(mut sessions:Vec<crate::remote::RemoteSession>, window: &Value) -
 
 /// `window`: `[{ slug, ... }]` in the order of the desktop. Its fields go over those from the terminal.
 /// Sessions that it does not list stay, at the end.
-fn as_in_window(mut rows: Vec<Value>, window: Value) -> Vec<Value> {
+fn as_in_window(mut rows: Vec<Value>, window: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for shown in window.as_array().into_iter().flatten().filter_map(Value::as_object) {
         let Some(at) = rows.iter().position(|r| Some(&r["slug"]) == shown.get("slug")) else { continue };
@@ -660,9 +683,9 @@ mod tests {
     fn the_list_follows_the_window_and_loses_no_session() {
         let rows = vec![json!({ "slug": "a", "said": "terminal", "path": "/a" }), json!({ "slug": "b" }), json!({ "slug": "c" })];
         let window = json!([{ "slug": "c" }, { "slug": "gone" }, { "slug": "a", "said": "chat" }]);
-        let list = as_in_window(rows.clone(), window);
+        let list = as_in_window(rows.clone(), &window);
         assert_eq!(list, [json!({ "slug": "c" }), json!({ "slug": "a", "said": "chat", "path": "/a" }), json!({ "slug": "b" })]);
-        assert_eq!(as_in_window(rows.clone(), Value::Null), rows);
+        assert_eq!(as_in_window(rows.clone(), &Value::Null), rows);
     }
 
     #[test]

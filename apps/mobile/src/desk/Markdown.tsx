@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { FONTS } from '../theme';
 import { blocks, spans } from './blocks';
-import { C, STRONG, T } from './ui';
+import { C, STRONG, T, themed } from './ui';
 
 function Inline({ text }: { text: string }) {
   return (
@@ -53,10 +53,10 @@ export function Code({ text }: { text: string }) {
   );
 }
 
-const s = StyleSheet.create({
-  line: { lineHeight: 25 },
+const s = themed(() => StyleSheet.create({
+  line: { fontSize: 16, lineHeight: 24 },
   bold: STRONG,
-  link: { color: C.brand },
+  link: { color: C.accent },
   inline: { fontFamily: FONTS.mono, fontSize: 14, backgroundColor: C.raised },
-  code: { backgroundColor: C.card, borderRadius: 12, flexGrow: 0 },
-});
+  code: { backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 10, flexGrow: 0 },
+}));

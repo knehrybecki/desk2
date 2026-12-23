@@ -3,6 +3,7 @@ import { Animated, Easing, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
 import { AVATAR_PATHS, resolveAvatarSpec, type PhoneBot } from '@desk2/protocol';
 import { useTheme } from '../theme';
+import { C } from './colors';
 
 /** The room kept around the character, as in `AVATAR_PATHS`: without it the face would look smaller than its neighbours. */
 const ROOM = 1.22;
@@ -10,10 +11,10 @@ const GRAIN = { '#FFFFFF': [[29, 30, 1.4], [67, 28, 1.1], [24, 58, 1], [74, 54, 
 
 /**
  * The same character as on the desktop (`AgentAvatar`): its shape, shades and eyes; it breathes and blinks.
- * `small`: next to an answer in a chat, where it moves only while it works.
+ * `small`: next to an answer in a chat, `row`: in a list; there it moves only while it works. `dot`: the colour of its state.
  */
-export function BotFace({ bot, big, small, busy }: { bot: Pick<PhoneBot, 'avatar'>; big?: boolean; small?: boolean; busy?: boolean }) {
-  const reducedMotion = useTheme().reducedMotion || (!!small && !busy);
+export function BotFace({ bot, big, small, row, busy, dot }: { bot: Pick<PhoneBot, 'avatar'>; big?: boolean; small?: boolean; row?: boolean; busy?: boolean; dot?: string }) {
+  const reducedMotion = useTheme().reducedMotion || ((!!small || !!row) && !busy);
   const [breath] = useState(() => new Animated.Value(0));
   const [lids] = useState(() => new Animated.Value(1));
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -37,7 +38,7 @@ export function BotFace({ bot, big, small, busy }: { bot: Pick<PhoneBot, 'avatar
     };
   }, [reducedMotion, busy, blinkDelayMs, breatheDurationMs, breath, lids]);
 
-  const box = big ? 56 : small ? 28 : 44;
+  const box = big ? 84 : small ? 28 : row ? 32 : 44;
   const size = box * ROOM;
   const { e1x, e2x, ey, ew, eh } = look.eyeLayout;
   const path = AVATAR_PATHS[look.shape];
@@ -88,6 +89,7 @@ export function BotFace({ bot, big, small, busy }: { bot: Pick<PhoneBot, 'avatar
           />
         ))}
       </Animated.View>
+      {dot ? <View style={{ position: 'absolute', right: -1, bottom: 0, width: 11, height: 11, borderRadius: 6, borderWidth: 2, borderColor: C.card, backgroundColor: dot }} /> : null}
     </View>
   );
 }

@@ -302,7 +302,7 @@ pub struct ChannelInput {
 pub struct Notice {
     pub id: String,
     pub kind: &'static str,
-    pub text: &'static str,
+    pub text: String,
     /// Never shown: the app knows by it that this conversation is on its screen already.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub chat: String,
@@ -318,7 +318,7 @@ impl May {
         match what {
             What::Approval | What::Question => self.approvals,
             What::Call => self.calls,
-            What::Mockup | What::Finished | What::Failed | What::BotReply => true,
+            What::Mockup | What::Finished | What::Failed | What::BotReply | What::Summary | What::Short => true,
         }
     }
 }
@@ -346,6 +346,8 @@ struct Comer {
     turn: u64,
     /// Test notices on their way, and whether the phone has shown them. Each press has its own.
     tests: BTreeMap<String, bool>,
+    /// The counts it was given last, with an answer.
+    open: Open,
 }
 pub struct PushStore {
     path: PathBuf,
@@ -354,6 +356,14 @@ pub struct PushStore {
     comers: Mutex<HashMap<String, Comer>>,
     /// Rung when there may be something new for a waiting phone or a waiting test.
     bell: Condvar,
+    /// How much waits for the owner and how much has finished that they have seen nowhere yet.
+    open: Mutex<Open>,
+}
+/// Of the list in `inbox.rs`. A phone takes away the notice of a group with nothing in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Open {
+    pub waiting: u32,
+    pub finished: u32,
 }
 pub struct Outbound {
     pub url: String,
@@ -397,20 +407,31 @@ enum Sent {
     Dropped(String),
     Later(String),
 }
+/// The lock screen has at most two notices, one for each group: with more in a group it says how many.
+fn words(what: What, english: bool, open: Open) -> String {
+    let many = if what == What::Call { 0 } else if what.waits() { open.waiting } else { open.finished };
+    match (many > 1, what.waits(), english) {
+        (true, true, false) => format!("Sprawy, które czekają na Ciebie: {many}. Otwórz Desk."),
+        (true, false, false) => format!("Skończone prace: {many}. Szczegóły są w Desku."),
+        (true, true, true) => format!("Things waiting for you: {many}. Open Desk."),
+        (true, false, true) => format!("Finished work: {many}. The details are in Desk."),
+        (false, _, false) => what.message().into(),
+        (false, _, true) => what.english().into(),
+    }
+}
 /// `event` is None for the test notice.
-fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<What>, now: u64, sender: &dyn Sender) -> Sent {
+fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<What>, open: Open, now: u64, sender: &dyn Sender) -> Sent {
     let kind = event.map_or(EventKind::Finished, What::category);
     if let Some(apple) = &mut device.apple {
         let text = match (event, apple.english) {
-            (Some(e), false) => e.message(),
-            (Some(e), true) => e.english(),
-            (None, false) => "Próbne powiadomienie z Deska.",
-            (None, true) => "A test notification from Desk.",
+            (Some(e), english) => words(e, english, open),
+            (None, false) => "Próbne powiadomienie z Deska.".into(),
+            (None, true) => "A test notification from Desk.".into(),
         };
         let alert = Alert {
             token: apple.token.clone(),
             sandbox: apple.sandbox,
-            text: text.into(),
+            text,
             // The shared server knows only these and writes the text of the category itself.
             kind: event.map_or("test", |e| e.category().name()),
             english: apple.english,
@@ -498,6 +519,7 @@ impl PushStore {
             data: Mutex::new(data),
             comers: Mutex::new(HashMap::new()),
             bell: Condvar::new(),
+            open: Mutex::default(),
         }
     }
     fn edit<T>(&self, f: impl FnOnce(&mut Storage) -> Result<T, String>) -> Result<T, String> {
@@ -739,14 +761,18 @@ impl PushStore {
         let start = Instant::now();
         loop {
             let mut found = self.waiting_for(ask, now + start.elapsed().as_secs(), Self::minute_now());
-            let comers = self.comers.lock().unwrap();
-            let Some(comer) = comers.get(ask.node).filter(|c| c.turn == turn && alive()) else {
+            let mut comers = self.comers.lock().unwrap();
+            let Some(comer) = comers.get_mut(ask.node).filter(|c| c.turn == turn && alive()) else {
                 return Ok(vec![]);
             };
             let text = if ask.english { "A test notification from Desk." } else { "Próbne powiadomienie z Deska." };
-            found.extend(comer.tests.iter().filter(|(_, shown)| !**shown).map(|(id, _)| Notice { id: id.clone(), kind: "test", text, chat: String::new() }));
+            found.extend(comer.tests.iter().filter(|(_, shown)| !**shown).map(|(id, _)| Notice { id: id.clone(), kind: "test", text: text.into(), chat: String::new() }));
             let left = wait.saturating_sub(start.elapsed());
-            if !found.is_empty() || left.is_zero() {
+            // The last one of a group was read on the computer: the phone takes its notice away now.
+            let open = self.counts();
+            let gone = (comer.open.waiting > 0 && open.waiting == 0) || (comer.open.finished > 0 && open.finished == 0);
+            if !found.is_empty() || left.is_zero() || gone {
+                comer.open = open;
                 return Ok(found);
             }
             // In short steps: the bell may ring between the two locks, and `alive` rings none.
@@ -754,6 +780,7 @@ impl PushStore {
         }
     }
     fn waiting_for(&self, ask: &Ask, now: u64, minute: u16) -> Vec<Notice> {
+        let open = self.counts();
         let d = self.data.lock().unwrap();
         if !d.devices.get(ask.node).is_some_and(|v| v.enabled && v.comes()) {
             return vec![];
@@ -767,7 +794,7 @@ impl PushStore {
             .map(|p| Notice {
                 id: p.notice.clone(),
                 kind: p.what().group(),
-                text: if ask.english { p.what().english() } else { p.what().message() },
+                text: words(p.what(), ask.english, open),
                 chat: p.chat.clone(),
             })
             .collect()
@@ -777,23 +804,39 @@ impl PushStore {
     }
     /// Queues one event for the phones. False when this very event was told before.
     pub fn tell(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
-        let queued = self.queue(id, what, chat, now);
-        self.bell.notify_all();
-        queued
+        self.queue(id, what, chat, now)
     }
-    /// Another name of an event that was told: not to be told again, also after a restart.
-    pub fn told(&self, id: &str) -> Result<(), String> {
-        self.edit(|d| {
-            d.remember(id);
-            Ok(())
-        })
+    /// Writes an event down as told, also for after a restart. False when it was told before.
+    pub fn told(&self, id: &str) -> Result<bool, String> {
+        self.edit(|d| Ok(d.remember(id)))
     }
     fn queue(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
+        if !self.told(id)? {
+            return Ok(false);
+        }
+        self.ring(id, what, chat, now)?;
+        Ok(true)
+    }
+    pub fn counts(&self) -> Open {
+        *self.open.lock().unwrap()
+    }
+    pub fn open(&self, waiting: u32, finished: u32) {
+        let now = Open { waiting, finished };
+        if std::mem::replace(&mut *self.open.lock().unwrap(), now) != now {
+            self.bell.notify_all();
+        }
+    }
+    /// The owner has seen these conversations somewhere: no phone needs to hear of them any more.
+    pub fn withdraw(&self, chats: &[String]) {
+        let _ = self.edit(|d| {
+            d.pending.retain(|p| p.chat.is_empty() || p.kind == EventKind::Call || !chats.contains(&p.chat));
+            Ok(())
+        });
+    }
+    /// Queues an event that `told` has written down.
+    pub fn ring(&self, id: &str, what: What, chat: &str, now: u64) -> Result<(), String> {
         let kind = what.category();
         self.edit(|d| {
-            if !d.remember(id) {
-                return Ok(false);
-            }
             let mut targets: Vec<_> = d
                 .devices
                 .iter()
@@ -824,8 +867,10 @@ impl PushStore {
                     next_at: now,
                 });
             }
-            Ok(true)
-        })
+            Ok(())
+        })?;
+        self.bell.notify_all();
+        Ok(())
     }
     /// Calls that ring now. Everything else comes from `owner_events.rs`.
     pub fn observe(&self, calls: &[(String, u64)], now: u64) {
@@ -842,6 +887,7 @@ impl PushStore {
     ) -> Result<Delivery, String> {
         // Sent from a copy: a phone that comes for its notices must not wait for a silent server.
         let mut next = self.data.lock().unwrap().clone();
+        let open = self.counts();
         // A phone paired after `paired` was read is not in it yet.
         let known = |id: &String, v: &Device| v.paired_at >= now || paired.iter().any(|(node, at, _)| node == id && *at == v.paired_at);
         next.devices.retain(|id, v| known(id, v));
@@ -892,7 +938,7 @@ impl PushStore {
                         remain.push(target.clone());
                         continue;
                     }
-                    let sent = to_phone(device, &next.server, &next.token, Some(pending.what.unwrap_or(pending.kind.into())), now, sender);
+                    let sent = to_phone(device, &next.server, &next.token, Some(pending.what.unwrap_or(pending.kind.into())), open, now, sender);
                     told.extend(device.apple.clone());
                     sent
                 };
@@ -962,7 +1008,7 @@ impl PushStore {
             if device.apple.as_ref().is_some_and(|a| a.gone) {
                 status.count(&Sent::Dropped("APPLE_GONE".into()));
             } else if device.reachable(&server) {
-                status.count(&to_phone(&mut device, &server, &token, None, now, sender));
+                status.count(&to_phone(&mut device, &server, &token, None, Open::default(), now, sender));
                 told.extend(device.apple);
             }
         }
@@ -1049,6 +1095,31 @@ mod tests {
         .unwrap();
         s
     }
+    #[test]
+    fn what_was_read_on_the_computer_leaves_the_phone() {
+        let s = PushStore::new(PathBuf::new());
+        let ask = |ack: &[String], wait| {
+            let ask = Ask { node: "a", paired_at: 1, may: ALL, allowed: true, english: false, ack };
+            s.notices(&ask, 10, Duration::from_secs(wait), &|| true).unwrap()
+        };
+        assert!(ask(&[], 0).is_empty());
+        s.open(1, 0);
+        s.tell("1", What::Approval, "chat", 10).unwrap();
+        let got = ask(&[], 0);
+        assert_eq!((got.len(), got[0].text.as_str()), (1, What::Approval.message()));
+        s.open(3, 2);
+        assert_eq!(ask(&[], 0)[0].text, "Sprawy, które czekają na Ciebie: 3. Otwórz Desk.");
+        assert_eq!(words(What::Finished, true, s.counts()), "Finished work: 2. The details are in Desk.");
+        assert_eq!(words(What::Call, false, s.counts()), What::Call.message());
+        // Seen on the computer before the phone has asked: nothing to show, and the question ends at once.
+        s.withdraw(&["chat".into()]);
+        s.open(0, 2);
+        let start = Instant::now();
+        assert!(ask(&[], 20).is_empty());
+        assert!(start.elapsed() < Duration::from_secs(5), "the phone hears at once that the group is empty");
+        assert_eq!(s.tell("1", What::Approval, "chat", 11), Ok(false), "and it does not come back");
+    }
+
     #[test]
     fn an_iphone_is_told_through_apple_with_no_setup_beyond_pairing() {
         let s = PushStore::new(PathBuf::new());
@@ -1161,7 +1232,7 @@ mod tests {
         let sender = Fake::default();
         assert_eq!(s.dispatch(&paired, 4, 600, &sender).unwrap(), Delivery { at: 4, ..Default::default() });
         let got = take(&s, &ask(true, &[]), 5);
-        assert_eq!((got.len(), got[0].text), (1, EventKind::Finished.message()));
+        assert_eq!((got.len(), got[0].text.as_str()), (1, EventKind::Finished.message()));
         assert!(!serde_json::to_string(&got).unwrap().contains("private"));
         assert_eq!(take(&s, &ask(true, &[]), 6), got, "an answer that got lost comes again");
         assert!(take(&s, &ask(true, &[got[0].id.clone()]), 7).is_empty());
@@ -1460,7 +1531,7 @@ mod tests {
             s.tell(&format!("/private/{i}"), what, "tajny-projekt-1", 2).unwrap();
         }
         let got = take(&s, &ask(true, &[]), 3);
-        assert_eq!(got.iter().map(|n| (n.text, n.kind)).collect::<Vec<_>>(), every.map(|w| (w.message(), w.group())));
+        assert_eq!(got.iter().map(|n| (n.text.as_str(), n.kind)).collect::<Vec<_>>(), every.map(|w| (w.message(), w.group())));
         assert!(got.iter().all(|n| n.chat == "tajny-projekt-1" && !n.text.contains("tajny") && !n.id.contains("private")));
         let sender = Fake::default();
         s.dispatch(&[("i".into(), 1, ALL)], 3, 600, &sender).unwrap();

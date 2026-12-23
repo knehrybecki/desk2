@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-inbox-view"
+description = "Enables the inbox_view command without any pre-configured scope."
+commands.allow = ["inbox_view"]
+
+[[permission]]
+identifier = "deny-inbox-view"
+description = "Denies the inbox_view command without any pre-configured scope."
+commands.deny = ["inbox_view"]

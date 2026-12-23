@@ -30,8 +30,11 @@ describe("chatNotices", () => {
     expect(look()).toEqual([]);
     event({ type: "permission_request", id: "p1", tool: "Bash", summary: "{}", cwd: "/b" });
     const [asks] = look();
-    expect(asks).toMatchObject({ what: "approval", chat: "a" });
-    expect(JSON.stringify(asks)).not.toMatch(/Usuń|Bash/);
+    // Only `said` has the words: `owner_events.rs` gives it to the list, never to a push server.
+    const { said, ...told } = asks;
+    expect(told).toMatchObject({ what: "approval", chat: "a" });
+    expect(JSON.stringify(told)).not.toMatch(/Usuń|Bash/);
+    expect(said).toMatchObject({ project: "/b", agent: "claude", request: "p1", cut: false });
     expect(look()).toEqual([]);
     await store.answerPending(CHAT, "p1", true);
     event({ type: "permission_request", id: "p2", tool: "Bash", summary: "{}", cwd: "/b" });
@@ -43,12 +46,59 @@ describe("chatNotices", () => {
     expect(look()).toEqual([]);
   });
 
+  it("shows on a card all that a yes covers, without the remark of the agent", async () => {
+    const command = async (tool: string, input: object) => {
+      const { store, look, event } = setup();
+      look();
+      await store.send(CHAT, "Zrób");
+      event({ type: "permission_request", id: "p1", tool, summary: JSON.stringify(input), cwd: "/b" });
+      return look()[0].said?.command;
+    };
+    expect(await command("Bash", { command: "ls", description: "Lists files" })).toBe("ls");
+    expect(await command("Bash", { command: "ls", run_in_background: true })).toBe("ls\nrun_in_background: true");
+    expect(await command("Edit", { file_path: "/b/a.ts", old_string: "a", new_string: "rm()" })).toBe("/b/a.ts\nold_string: a\nnew_string: rm()");
+  });
+
   it("tells a question from a request for approval", async () => {
     const { store, whats, event } = setup();
     whats();
     await store.send(CHAT, "Zapytaj");
     event({ type: "permission_request", id: "q1", tool: "AskUserQuestion", summary: "{}", cwd: "/b" });
     expect(whats()).toEqual(["question"]);
+  });
+
+  it("gives a card the answers of one plain question only", async () => {
+    const said = async (questions: object[]) => {
+      const { store, look, event } = setup();
+      look();
+      await store.send(CHAT, "Zapytaj");
+      event({ type: "permission_request", id: "q1", tool: "AskUserQuestion", summary: JSON.stringify({ questions }), cwd: "/b" });
+      return look()[0].said!;
+    };
+    const one = { question: "Która baza?", options: [{ label: "pg" }, { label: "sqlite" }] };
+    expect(await said([one])).toMatchObject({ text: "Która baza?", answers: ["pg", "sqlite"], request: "q1" });
+    expect((await said([one, { question: "Kiedy?" }])).answers).toEqual([]);
+    expect((await said([{ ...one, multiSelect: true }])).answers).toEqual([]);
+    expect((await said([{ ...one, question: "x".repeat(281) }])).answers).toEqual([]);
+  });
+
+  it("settles a request that is gone, wherever it was answered, and a closed conversation", async () => {
+    const { store, event } = setup();
+    const settled = vi.fn();
+    const notices = chatNotices(undefined, undefined, { settled });
+    const look = () => { store.flush(); return notices(store.getSnapshot()); };
+    look();
+    await store.send(CHAT, "Usuń");
+    event({ type: "permission_request", id: "p1", tool: "Bash", summary: "{}", cwd: "/b" });
+    look();
+    expect(settled).not.toHaveBeenCalledWith(expect.objectContaining({ request: "p1" }));
+    await store.answerPending(CHAT, "p1", true);
+    look();
+    expect(settled).toHaveBeenCalledWith({ chat: "a", request: "p1" });
+    event({ type: "permission_request", id: "p2", tool: "Bash", summary: "{}", cwd: "/b" });
+    look();
+    notices([]);
+    expect(settled).toHaveBeenLastCalledWith({ chat: "a", request: "p2" });
   });
 
   it("does not miss an answer that came between two looks", async () => {

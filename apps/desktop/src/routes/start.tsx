@@ -130,8 +130,8 @@ function PreviewStartView() {
         <div className="home-grid stagger">
           {(waiting || approved) && (
             <section className={`card approval live-border ${waiting ? "amber-glow is-amber" : "surface is-emerald"}`} data-approved={approved}>
-              <div className="stack" style={{ gap: 15 }}>
-                <div className="row wrap" style={{ gap: 14 }}>
+              <div className="stack" style={{ gap: 16}}>
+                <div className="row wrap" style={{ gap: 12}}>
                   <span className="overline row" style={{ color: approvalColor }}>
                     <span className="dot dot--lg live-dot" style={{ background: approvalColor }} />
                     {waiting ? t("start.waitingLabel") : t("start.progressLabel")}

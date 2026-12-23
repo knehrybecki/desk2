@@ -720,7 +720,7 @@ export function TranscriptionPanel() {
         {/* Selected record: "Co z tym robimy?", summary, Q&A, transcript */}
         <div className="surface card stack" style={{ gap: 16 }}>
           {!selected ? (
-            <div className="muted caption" style={{ padding: "18px 0" }}>
+            <div className="muted caption" style={{ padding: "16px 0" }}>
               Wybierz transkrypcję z listy po lewej albo nagraj nową, aby zobaczyć podsumowanie i ekran „Co z tym robimy?”.
             </div>
           ) : (
@@ -859,7 +859,7 @@ export function TranscriptionPanel() {
 
               {/* "Co z tym robimy?" */}
               {selected.summary && (
-                <div className="stack tr-summary" style={{ gap: 14 }}>
+                <div className="stack tr-summary" style={{ gap: 12}}>
                   <div className="between wrap">
                     <h4 className="subheading">Co z tym robimy?</h4>
                     <span className="badge mono">{selected.summary.modelUsed}</span>
@@ -1034,7 +1034,7 @@ export function TranscriptionPanel() {
             <p>
               Przed włączeniem transkrypcji upewnij się, że <b>wszyscy uczestnicy rozmowy wiedzą</b>, że rozmowa jest spisywana.
             </p>
-            <ul className="stack muted" style={{ gap: 6, paddingLeft: 18, listStyle: "disc" }}>
+            <ul className="stack muted" style={{ gap: 6, paddingLeft: 16, listStyle: "disc" }}>
               <li>Rozpoznawanie mowy (Parakeet) działa lokalnie i bez internetu.</li>
               <li>Domyślnie zapisywany jest wyłącznie tekst Markdown - nagranie audio jest wyłączone.</li>
               <li>Nic nie opuszcza komputera bez Twojej wyraźnej zgody (podsumowanie w chmurze wymaga zaznaczenia zgody).</li>

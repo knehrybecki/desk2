@@ -8,10 +8,13 @@ import { RAIL_GROUPS, RAIL_OPTIONAL, RAIL_PINS, railScreens, togglePin } from "@
 import { setPrefs, usePrefs, useT } from "@/state/prefs";
 import type { MessageKey } from "@/i18n";
 import { onboardingProgress, type OnboardingSnapshot } from "@/lib/onboarding";
+import { screensOf } from "@/lib/notices";
+import { useNotices } from "@/state/notices";
+import "./notices/notices.css";
 import { AgentAvatar } from "./AgentAvatar";
 import * as I from "./icons";
 
-type Menu = "more" | "inbox" | "onb" | "themes" | null;
+type Menu = "more" | "onb" | "themes" | null;
 
 interface RailProps {
   active: Screen;
@@ -38,14 +41,6 @@ interface RailProps {
   mockupsWaiting?: number;
 }
 
-const INBOX: { id: string; go: Screen }[] = [
-  { id: "claude", go: "start" },
-  { id: "codex", go: "przeglad" },
-  { id: "bot-fix", go: "przeglad" },
-  { id: "grok", go: "workflow" },
-  { id: "shell", go: "serwery" },
-];
-
 const ONB: { done: boolean; go: Screen; where: MessageKey }[] = [
   { done: true, go: "konta", where: "onb.w.konta" },
   { done: true, go: "konta", where: "onb.w.konta" },
@@ -67,7 +62,7 @@ const USAGE = [
 
 /** `pip` is the dot of the sample data in the browser preview. */
 const NAV: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: string }[] = [
-  { id: "start", icon: I.IconHome, pip: "var(--amber)" },
+  { id: "start", icon: I.IconHome },
   { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
   { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
   { id: "makiety", icon: I.IconMockup, tip: "⌘⌥M" },
@@ -97,7 +92,8 @@ export function Rail(p: RailProps) {
   const { windowTheme, railPins = RAIL_PINS } = usePrefs();
   const { shown, tight } = railScreens(useSyncExternalStore(onResize, windowHeight, () => 800), p.active, railPins);
   const [menu, setMenu] = useState<Menu>(null);
-  const [read, setRead] = useState(false);
+  const notices = useNotices();
+  const fresh = screensOf(notices.view.dots);
   const rootRef = useRef<HTMLElement>(null);
 
   // Menus close on an outside click and on Escape.
@@ -127,20 +123,21 @@ export function Rail(p: RailProps) {
   const needsSpace = !isTauriRuntime() || nativeLights;
 
   const preview = !isTauriRuntime();
-  const inbox = preview ? INBOX : [];
   const onboarding = preview ? ONB : [];
   const realProgress = p.onboarding ? onboardingProgress(p.onboarding) : null;
   const usage = preview ? USAGE : [];
   const onbDone = preview ? onboarding.filter((o) => o.done).length : realProgress?.done ?? 0;
   const onbTotal = preview ? onboarding.length : realProgress?.steps.length ?? 0;
-  const inboxLabel = t("nav.inbox") + (read || !inbox.length ? "" : ` · ${inbox.length}`);
+  // What waits goes first: only without it does the bell count what has finished.
+  const [waiting, finished] = [notices.parts.waiting.length, notices.parts.finished.length];
+  const count = waiting || finished;
   const onbLabel = t("nav.onb") + (onbTotal ? ` · ${onbDone}/${onbTotal}` : "");
   const kawaLabel = [t("more.kawa0"), t("more.kawa1"), t("more.kawa2")][p.kawaLevel];
   const talkLabel = t(p.bar ? "nav.bar" : "nav.talk");
 
   const waitsOf = (id: Screen) => id === "makiety" && p.mockupsWaiting ? ` · ${t("nav.makietyWait", { n: p.mockupsWaiting })}` : "";
   /** The colour of a screen's dot, if it has one now. */
-  const pipOf = (n: (typeof NAV)[number]) => waitsOf(n.id) ? "var(--amber)" : preview ? n.pip : undefined;
+  const pipOf = (n: (typeof NAV)[number]) => waitsOf(n.id) ? "var(--amber)" : fresh.has(n.id) ? "var(--fg-muted)" : preview ? n.pip : undefined;
   // A dot of a screen that is not on the rail shows on „Więcej”.
   const hidden = NAV.filter((n) => !shown.includes(n.id) && pipOf(n));
   const moreLabel = [t("nav.more"), ...hidden.map((n) => t(`nav.${n.id}` as MessageKey) + waitsOf(n.id))].join(" · ");
@@ -192,48 +189,19 @@ export function Rail(p: RailProps) {
         <span className="ring" /><span className="ring" /><span className="ring" /><span className="orb" />
       </button>
 
-      <div style={{ position: "relative" }} data-menu-root>
-        <button
-          type="button"
-          className="dk"
-          onClick={() => toggle("inbox")}
-          aria-label={inboxLabel}
-          aria-expanded={menu === "inbox"}
-        >
-          <I.IconBell width={16} height={16} />
-          {!read && inbox.length > 0 && (
-            <span className="pip" style={{ position: "absolute", top: 4, right: 4, width: 8, height: 8, borderRadius: 9999, background: "var(--amber)" }} />
-          )}
-          <span className="tip">{inboxLabel}</span>
-        </button>
-        {menu === "inbox" && (
-          <div className="menu" role="dialog" aria-label={t("nav.inbox")} style={{ position: "absolute", bottom: 0, left: 52, width: 380, zIndex: 60, padding: 8 }}>
-            <div className="between" style={{ padding: "4px 6px 8px" }}>
-              <span className="subheading">{t("nav.inbox")}</span>
-              <button type="button" className="btn-ghost btn-sm" disabled={!inbox.length} onClick={() => { setRead(true); setMenu(null); }}>
-                {t("nav.readAll")}
-              </button>
-            </div>
-            {!inbox.length && <div className="muted" style={{ padding: 8 }}>{t("native.inbox")}</div>}
-            {inbox.map((m, i) => {
-              const n = i + 1;
-              return (
-                <div key={n} className="row" style={{ gap: 10, alignItems: "flex-start", padding: "8px 6px", borderRadius: 12, opacity: read ? 0.7 : 1 }}>
-                  <AgentAvatar id={m.id} size="sm" />
-                  <div className="grow" style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 500 }}>{t(`inbox.${n}.title` as MessageKey)}</div>
-                    <div className="muted" style={{ marginTop: 2 }}>{t(`inbox.${n}.sub` as MessageKey)}</div>
-                    <div className="mono subtle" style={{ fontSize: 10, marginTop: 4 }}>{t(`inbox.${n}.when` as MessageKey)}</div>
-                  </div>
-                  <button type="button" className="btn-ghost btn-sm" disabled={!inbox.length} onClick={() => { setRead(true); go(m.go); }}>
-                    {t(`inbox.${n}.act` as MessageKey)}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      <button
+        type="button"
+        className="dk"
+        data-bell=""
+        onClick={() => { setMenu(null); notices.setBoxOpen(!notices.boxOpen); }}
+        aria-label={t("nav.inbox") + (count ? ` · ${count}` : "")}
+        aria-haspopup="dialog"
+        aria-expanded={notices.boxOpen}
+      >
+        <I.IconBell width={16} height={16} />
+        {count > 0 && <span className="nz-count" data-waits={waiting > 0 || undefined} aria-hidden="true">{count > 99 ? "99+" : count}</span>}
+        <span className="tip">{t("nav.inbox") + (count ? ` · ${[waiting ? t("nav.waits", { n: waiting }) : "", finished ? t("nav.finished", { n: finished }) : ""].filter(Boolean).join(" · ")}` : "")}</span>
+      </button>
 
       <div style={{ position: "relative" }} data-menu-root>
         {menu === "themes" && (

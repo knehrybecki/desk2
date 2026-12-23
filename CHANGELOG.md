@@ -8,6 +8,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Manager mode: a Manager with YOLO looks after its own sessions without asking you each time. It opens them with a task, makes their worktrees, gives them further tasks, changes their model and closes them, only in its own project and on accounts that are not paid by use. Desk still asks about everything else, and says on the card why. The conversation and the action log show what was done without asking. You can turn it off in Options, Orchestration.
 - Manager mode: these actions have a daily limit of their own (300 per agent). Above it, with 12 sessions open at once or 30 opened within an hour, Desk asks again instead of refusing. A Manager can always close its own session.
+- Notices as cards in the top right corner. What waits for you (an approval, a question, work that has stopped, a mockup to review) stays until you answer or open it, with the buttons to do it right there. What has finished stays until you open or close it; a short answer leaves after 8 seconds. At most two cards are whole, the rest is one row. Sub-sessions are silent except for approvals and questions, and their Manager sends one summary. When you come back to the computer, one card sums up what came while you were away.
+- A list under the bell: Waiting for you, Finished, Earlier. The same list is on Start, and it outlives a restart. Sessions and bots with something new have a dot and a bold name until you open them.
+- Mute a session or a bot from its card or with a right click on the list. A muted one is silent about the end of its work and still asks for approvals and answers, unless you turn that off.
+- Notifications of macOS have buttons: Allow, Deny, the ready answers of a question, Open. Allow is there only when the whole request fits into the notification, and an old or an answered request does nothing. They come in two groups, what waits and what has finished, say what kind they are, and the number on the Dock icon is the number of the list. Locking Desk takes them all away. The first start may ask again for the permission to show the number.
+- Options → Notifications: each of the eight kinds on or off for Desk, this computer and the phone, how long work must take for its card to stay, whether the phone rings while you work in Desk, and the list of what is muted.
+- Phone: the same list as under the bell on the computer, with a bell on Start. Allow, deny or pick a ready answer right there; what you read or answer on one device is read on the other, and Android takes its notification away by itself. Sessions and bots with something new have a dot, can be muted from their menu, and Settings has a switch for each of the eight kinds. An older Desk keeps the old screen.
+- Phone: change what an agent may do in a conversation, and answer a request with "Always" where the agent offers it. Both, like a new conversation or a bot that never asks, need the phone's right to approve.
+- Phone: the messages that wait for an agent can be sent at another moment or taken back.
+- Phone: Mockups has its own place in the bar. Look at every version, accept it or write what to change. A mockup cannot reach the network there.
+- Phone: Start shows what waits for you and what each project is doing.
+
+### Changed
+- The phone app looks and works like the desktop: the same colours, fonts, icons and layout of Start, Sessions, Conversations and More, in light and dark. Bots are in More. It needs Desk of the same version on the computer; with an older one it says what is missing.
+- Phone: after 20 seconds without an answer the app says that the computer does not respond. Before, it took one to two minutes.
+- The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.
+- The questions of an agent slide out right above the message field, all of them in one list: answers to click with their descriptions, and a field for your own. You can answer only some and send. The list folds to a bar with a counter, keeps what you wrote when you look at another conversation, and goes away once the answers are sent. The card on the right comes only for a conversation that is not on the screen, and now has Open also for bots and conversations.
+
+### Security
+- iPhone: a notification about an approval no longer shows the agent, the project and the request on the lock screen, and one about a bot no longer names the bot.
+- Characters that hide or reorder text are written out in every request you allow from a card, a notification or the phone, and a request with a long gap in a line has to be opened first.
 
 ## [2.0.8] - 2026-12-23
 

@@ -223,6 +223,7 @@ export function ChatPane({
         enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
         interrupt: () => void store.interrupt(id),
         answer: (rid, allow, always) => void store.answer(id, rid, allow, always),
+        answerQuestion: (rid, answers) => store.answerQuestion(id, rid, answers),
         configure: async (patch) => {
           const done = await store.configure(id, patch);
           const meta = store.get(id)?.meta;

@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
+import type { AgentInfo, Bot, HistorySession, Layout, PhoneBotForm, PhoneBots, PhoneChat, PhoneModels, PhoneOverview, PhoneTalk, Project, SessionInfo } from "@desk2/protocol";
 
 const api = vi.hoisted(() => ({
   automationsList: vi.fn(), automationsCreate: vi.fn(), automationsUpdate: vi.fn(), automationsDelete: vi.fn(),
@@ -51,7 +51,7 @@ function setup() {
   const sessions = [session("a", "/b"), session("t", "/a"), session("w", "/b-wt", "codex")];
   const projects = [project("/a"), project("/b"), project("/b-wt", "/b")];
   const now: PhoneDesk = {
-    sessions, hiddenSessions: [], layout, accounts: [], projects, home: "/home", flows: new Map(), tr: (t) => t,
+    sessions, hiddenSessions: [], layout, accounts: [], projects, home: "/home", owner: "Ala", flows: new Map(), tr: (t) => t,
     agents: ["claude", "codex"].map((id) => ({ id, name: id, command: id, installed: true })) as AgentInfo[],
     model: () => buildSesModel({ projects, sessions: now.sessions, hidden: [], states: [], branches: new Map([["/a", "main"], ["/b", "main"], ["/b-wt", "nowe"]]), layout, now: 0 }),
   };
@@ -59,6 +59,7 @@ function setup() {
   const chat = async (slug: string, after?: string) => await bridge.answer({ kind: "chat", slug, after }) as Full;
   return { backend, store, bridge, now, chat, kept };
 }
+const rowsOf = async (bridge: PhoneBridge) => (await bridge.answer({ kind: "overview" }) as PhoneOverview).sessions;
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue(null);
@@ -152,9 +153,90 @@ describe("sessions", () => {
 
   it("lists sessions by project and branch like the desktop", async () => {
     const { bridge } = setup();
-    const rows = await bridge.answer({ kind: "overview" }) as { slug: string; branch: string; project: { name: string; color: string } }[];
-    expect(rows.map((r) => [r.project.name, r.branch, r.slug])).toEqual([["a", "main", "t"], ["b", "main", "a"], ["b", "nowe", "w"]]);
-    expect(rows[1].project.color).toMatch(/^#/);
+    const rows = await rowsOf(bridge);
+    expect(rows.map((r) => [r.project!.name, r.branch, r.slug])).toEqual([["a", "main", "t"], ["b", "main", "a"], ["b", "nowe", "w"]]);
+    expect(rows[1].project!.color).toMatch(/^#/);
+  });
+
+  it("tells the owner's name, how a new conversation starts, and the projects of the list with what has no session too", async () => {
+    const { bridge, now } = setup();
+    now.sessions = [session("w", "/b-wt")];
+    const { owner, places, permission } = await bridge.answer({ kind: "overview" }) as PhoneOverview;
+    expect([owner, permission]).toEqual(["Ala", "yolo"]);
+    expect(places!.map((p) => [p.path, p.branches])).toEqual([["/b", [{ name: "main", main: true }, { name: "nowe", main: false }]]]);
+  });
+
+  it("tells in the list what a chat asks for, and never the whole of a long request", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Usuń" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const ask = (id: string, command: string) => {
+      store.handleEvent({ chatId: "seschat:a", type: "permission_request", id, tool: "Bash", summary: JSON.stringify({ command }), cwd: "/b" } as never);
+    };
+    const asked = async () => (await rowsOf(bridge)).find((r) => r.slug === "a")!.ask;
+    expect(await asked()).toBeUndefined();
+    ask("p1", "rm x");
+    expect(await asked()).toMatchObject({ id: "p1", text: "rm x", cut: false });
+    await bridge.answer({ kind: "answer", slug: "a", request: "p1", allow: false });
+    ask("p2", "y".repeat(5_000));
+    expect(await asked()).toMatchObject({ id: "p2", text: "y".repeat(2_000), cut: true });
+    expect((await chat("a")).pending).toMatchObject({ cut: false });
+  });
+
+  it("allows for good only what the agent offers, and says what that covers", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Testuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const ask = (id: string, alwaysRule?: string) =>
+      store.handleEvent({ chatId: "seschat:a", type: "permission_request", id, tool: "Bash", summary: JSON.stringify({ command: "pnpm test" }), cwd: "/b", alwaysRule } as never);
+    ask("p1");
+    expect((await chat("a")).pending).not.toHaveProperty("always");
+    await expect(bridge.answer({ kind: "answer", slug: "a", request: "p1", allow: true, always: true })).rejects.toThrow("na stałe");
+    expect(backend.answer).not.toHaveBeenCalled();
+    await bridge.answer({ kind: "answer", slug: "a", request: "p1", allow: true });
+    ask("p2", "Bash(pnpm test)");
+    expect((await chat("a")).pending?.always).toContain("Bash(pnpm test)");
+    await bridge.answer({ kind: "answer", slug: "a", request: "p2", allow: true, always: true });
+    expect(backend.answer).toHaveBeenLastCalledWith("seschat:a", "p2", true, true);
+  });
+
+  it("changes the permission of a chat, and says that a terminal has its own", async () => {
+    const { bridge, store, chat } = setup();
+    await chat("a");
+    expect(await bridge.answer({ kind: "setPermission", slug: "a", permission: "read" })).toEqual({});
+    expect(store.get("seschat:a")!.meta.perm).toBe("read");
+    expect(await chat("a")).toMatchObject({ permission: "read" });
+    sessionTileViews.set("t", "term");
+    await expect(bridge.answer({ kind: "setPermission", slug: "t", permission: "ask" })).rejects.toThrow("Uprawnienia zmienisz w nim");
+  });
+
+  it("gives a waiting message another moment, or takes it back with its text", async () => {
+    const { bridge, backend, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    await bridge.answer({ kind: "say", slug: "a", text: "Druga" });
+    const queue = async () => (await chat("a")).queue!;
+    const [{ id }] = await queue();
+    expect(await queue()).toMatchObject([{ text: "Druga", mode: "during" }]);
+    await bridge.answer({ kind: "queue", slug: "a", id, mode: "later" });
+    expect(await queue()).toMatchObject([{ id, mode: "later" }]);
+    expect(await bridge.answer({ kind: "queue", slug: "a", id, mode: "remove" })).toEqual({ text: "Druga" });
+    expect(await queue()).toEqual([]);
+    await expect(bridge.answer({ kind: "queue", slug: "a", id, mode: "after" })).rejects.toThrow("dostał już");
+  });
+
+  it("tells how a command went and how long it took", async () => {
+    const { bridge, backend, store, chat } = setup();
+    await bridge.answer({ kind: "say", slug: "a", text: "Testuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    const call = (id: string, name: string, input: object) => store.handleEvent({ chatId: "seschat:a", type: "tool_call", id, name, input: JSON.stringify(input) } as never);
+    call("1", "Bash", { command: "pnpm test" });
+    call("2", "Read", { file_path: "/b/x.ts" });
+    store.handleEvent({ chatId: "seschat:a", type: "tool_result", id: "1", ok: false, output: "", ms: 1200 } as never);
+    call("3", "Bash", { command: "ls" });
+    const [{ blocks }] = (await chat("a")).turns;
+    expect(blocks).toMatchObject([{ detail: "pnpm test", command: true, state: "failed", ms: 1200 }, { detail: "x.ts" }, { command: true, state: "running" }]);
+    expect(blocks[1]).not.toHaveProperty("command");
   });
 
   it("lists the crown, the parent and the working helpers, like the tree on the desktop", async () => {
@@ -167,7 +249,7 @@ describe("sessions", () => {
       })) };
     };
     await chat("a");
-    const rows = await bridge.answer({ kind: "overview" }) as { slug: string }[];
+    const rows = await rowsOf(bridge);
     expect(rows.find((r) => r.slug === "a")).toMatchObject({ manager: true, helpers: [{ id: "h1", name: "Explore", task: "Szuka plików", status: "running" }] });
     expect(rows.find((r) => r.slug === "kid")).toMatchObject({ parent: "a", uses: "Opus 5.6 · Wysoki" });
     expect(rows.find((r) => r.slug === "t")).not.toHaveProperty("manager");
@@ -178,7 +260,7 @@ describe("sessions", () => {
     const { bridge, store, now } = setup();
     now.sessions = [{ ...session("a", "/b"), title: "Naprawa koszyka" }, { ...session("kid", "/b", "codex"), parent: "a" }];
     for (const slug of ["a", "kid"]) sessionTileViews.set(slug, "term");
-    const rows = await bridge.answer({ kind: "overview" }) as { slug: string }[];
+    const rows = await rowsOf(bridge);
     expect(rows).toMatchObject([{ slug: "a", title: "Naprawa koszyka", manager: true }, { slug: "kid", parent: "a" }]);
     // The computer knows the state of a terminal, the window must not write over it.
     expect(rows.every((r) => !("state" in r))).toBe(true);
@@ -312,7 +394,7 @@ describe("sessions", () => {
     expect(await tune({ model: "claude-sonnet-5-6" })).toEqual({ model: "claude-sonnet-5-6", effort: "low", applies: { model: "now" } });
     expect(adjust).toHaveBeenLastCalledWith("seschat:a", { model: "claude-sonnet-5-6" });
     expect(await chat("a")).toMatchObject({ state: "working", effort: "low" });
-    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", model: "claude-sonnet-5-6", effort: "low" }));
+    expect(await rowsOf(bridge)).toContainEqual(expect.objectContaining({ slug: "a", model: "claude-sonnet-5-6", effort: "low" }));
     // Nothing is replaced without a word.
     await expect(tune({ model: "gpt-6.2-sol" })).rejects.toThrow("claude-sonnet-5-6");
     await expect(tune({ effort: "max" })).rejects.toThrow("low, high");
@@ -379,7 +461,7 @@ describe("sessions", () => {
       fetchCatalog.mockResolvedValue(catalog);
       now.sessions = [...now.sessions, session("kid", "/a")];
       await bridge.answer({ kind: "begin", slug: "kid", text: "Zadanie", model: "haiku", usualEffort: "low", reason: "małe zadanie" });
-      expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "kid", why: "małe zadanie" }));
+      expect(await rowsOf(bridge)).toContainEqual(expect.objectContaining({ slug: "kid", why: "małe zadanie" }));
       store.handleEvent({ chatId: "seschat:kid", type: "usage", inputTokens: 1, outputTokens: 1, contextUsed: 900, contextLimit: 1000 } as never);
       const fit = () => bridge.answer({ kind: "fit", slug: "kid", size: "large", model: "opus" });
       expect(await fit()).toMatchObject({ agent: "claude", name: "Haiku 5.5", contextUsed: 900, window: 1000, byDesk: true, better: { model: "opus", name: "Opus 5.6" } });
@@ -412,7 +494,7 @@ describe("sessions", () => {
     store.handleEvent({ chatId: "seschat:a", type: "error", message: "You've hit your usage limit" } as never);
     store.flush();
     expect(await chat("a")).toMatchObject({ error: "You've hit your usage limit" });
-    expect(await bridge.answer({ kind: "overview" })).toContainEqual(expect.objectContaining({ slug: "a", error: "You've hit your usage limit" }));
+    expect(await rowsOf(bridge)).toContainEqual(expect.objectContaining({ slug: "a", error: "You've hit your usage limit" }));
   });
 
   it("does not take a task for a session that works in its terminal", async () => {

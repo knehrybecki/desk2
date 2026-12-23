@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -6,43 +6,20 @@ import { describe, expect, it } from "vitest";
 const SPACING = new Set([0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 48, 64, 80]);
 const TYPE = new Set([10, 11, 12, 13, 14, 16, 18, 24, 28]);
 
-const SHEETS = [
-  "styles/shell.css",
-  "styles/sessions.css",
-  "styles/rozmowa.css",
-  "styles/options.css",
-  "routes/bots.css",
-  "components/file-panel/panel.css",
-  "components/chat/rich-chat.css",
-  "components/chat/parts.css",
-  "components/chat/attachments.css",
-  "components/chat/queue.css",
-  "components/chat/persistent.css",
-];
-const MARKUP = [
-  "routes/dc/sessions.tpl.html",
-  "routes/dc/rozmowa.tpl.html",
-  "routes/dc/options.tpl.html",
-  "components/chat/chat.tpl.html",
-  "components/chat/DiskPauseBar.tsx",
-  "components/file-panel/FilePanel.tsx",
-  "components/DictationSettingsCard.tsx",
-  "components/bots/BotInspector.tsx",
-  "components/bots/TeamChannelPane.tsx",
-  "components/Shell.tsx",
-  "components/Rail.tsx",
-  "routes/bots.tsx",
-  "routes/settings.tsx",
-  "routes/WorktreeDiskSection.tsx",
-];
-/** Rules of the shared frame in desk-proto.css; the rest of that file belongs to screens not rebuilt yet. */
-const FRAME = /^\.(dock|dk|rail-traffic|more-item|menu)\b/;
+/** Every file under src with one of these endings, so a new screen is checked without a list to remember. */
+const files = (ending: RegExp) => (readdirSync(resolve(__dirname, ".."), { recursive: true }) as string[]).map((f) => f.replaceAll("\\", "/")).filter((f) => ending.test(f)).sort();
+/** The bar over the system is a window of its own, with its own mockup. */
+const SHEETS = files(/\.css$/).filter((f) => f !== "styles/bar.css");
+const MARKUP = files(/(\.tpl\.html|(?<!\.test)\.tsx)$/).filter((f) => f !== "routes/bar.tsx");
 
 /** Drawings, where a number is a part of a picture and not a distance in the layout. */
 const EXCEPTIONS: [file: string, selector: RegExp, why: string][] = [
   ["styles/options.css", /\.opt-(mini|window|chrome|scene)/, "miniatures of a window and of a chat"],
   ["styles/rozmowa.css", /\.(dict-wave|live-bars)/, "bars of the sound wave"],
   ["components/chat/parts.css", /\.cx-skip/, "starts where the code starts, after 44 px of line numbers"],
+  ["styles/desk-proto.css", /\.(nano|device)\b/, "a small picture of a phone and of a window"],
+  ["styles/desk-proto.css", /\.wave\b/, "bars of the sound wave"],
+  ["styles/marks.css", /\.mk-/, "the point of the drawn pointer has to be where the agent points"],
 ];
 
 const read = (file: string) => readFileSync(resolve(__dirname, "..", file), "utf8");
@@ -79,13 +56,6 @@ describe("spacing and type of the rebuilt screens", () => {
     const allowed = EXCEPTIONS.filter(([of]) => of === file);
     const bad = rules(file).filter((r) => r.bad.length && !allowed.some(([, selector]) => selector.test(r.selector)));
     expect(bad).toEqual([]);
-  });
-
-  it("the shared frame in desk-proto.css keeps to the scale", () => {
-    const last = new Map<string, string[]>();
-    for (const r of rules("styles/desk-proto.css")) if (FRAME.test(r.selector) && !r.selector.includes(".tip")) last.set(r.selector, r.bad);
-    expect(last.size).toBeGreaterThan(5);
-    expect([...last].filter(([, bad]) => bad.length)).toEqual([]);
   });
 
   it.each(MARKUP)("%s has no other distances inline", (file) => {
