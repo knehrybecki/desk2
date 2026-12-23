@@ -172,6 +172,8 @@ export const pl = {
   "link.stop": "Zatrzymaj",
   "link.full": "Otwórz na całym ekranie Przeglądarka",
   "link.close": "Zamknij przeglądarkę",
+  "link.showPane": "Pokaż przeglądarkę",
+  "link.hidePane": "Schowaj przeglądarkę",
   "link.appOnly": "Strony otwierają się w aplikacji Desk. To jest podgląd WWW.",
   "link.startTitle": "Przeglądarka Desk",
   "link.startHint": "Wszystkie linki i zakładki otwierają się bezpośrednio w kartach. Każdy bot ma własną przeglądarkę obok swojej rozmowy.",

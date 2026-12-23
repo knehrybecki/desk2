@@ -51,14 +51,39 @@ pub fn page_has_keys(app: &AppHandle) -> bool {
     unsafe { window.cast::<AnyObject>().as_ref() }.is_some_and(native_page_has_keys)
 }
 
+/// The chord as Options writes it (`optionCombo` in options.logic.ts). `key` is without modifiers, as AppKit gives it.
+fn chord(key: &str, flags: M) -> String {
+    let named = match key {
+        " " => "Spacja".to_string(),
+        "\u{f700}" => "↑".to_string(),
+        "\u{f701}" => "↓".to_string(),
+        "\u{f702}" => "←".to_string(),
+        "\u{f703}" => "→".to_string(),
+        "\r" => "↵".to_string(),
+        "\u{7f}" => "⌫".to_string(),
+        "\u{1b}" => "⎋".to_string(),
+        _ => match key.chars().next().map(u32::from) {
+            Some(code @ 0xf704..=0xf717) => format!("F{}", code - 0xf703),
+            _ => key.to_uppercase(),
+        },
+    };
+    let held = |flag, sign| if flags.contains(flag) { sign } else { "" };
+    format!(
+        "{}{}{}{}{named}",
+        held(M::Command, "⌘"),
+        held(M::Control, "Ctrl+"),
+        held(M::Option, "⌥"),
+        held(M::Shift, "⇧")
+    )
+}
+
 /// What a chord does. In a native page only the pane's own chord counts beside the three that always do.
-fn action_of(key: &str, shift: bool, in_page: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
-    let always = matches!((key, shift), ("q", _) | ("a", true));
+fn action_of(pressed: &str, in_page: bool, keys: &BTreeMap<String, String>) -> Option<&'static str> {
+    let always = matches!(pressed, "⌘Q" | "⌘⇧Q" | "⌘⇧A");
     if !always && !in_page {
         return None;
     }
-    let pressed = format!("⌘{}{}", if shift { "⇧" } else { "" }, key.to_uppercase());
-    crate::layout::mac_shortcut_action(&pressed, keys).filter(|action| always || *action == "preview")
+    crate::layout::mac_shortcut_action(pressed, keys).filter(|action| always || *action == "preview")
 }
 
 pub fn install(
@@ -79,19 +104,20 @@ pub fn install(
             if crate::freefall::is_bar(e.windowNumber() as i64) {
                 return event.as_ptr();
             }
-            let flags = e.modifierFlags();
-            if !flags.contains(M::Command) || flags.intersects(M::Control | M::Option) {
-                return event.as_ptr();
-            }
-            let Some(key) = e.charactersIgnoringModifiers().map(|c| c.to_string().to_lowercase()) else {
-                return event.as_ptr();
-            };
             // SAFETY: the window of a key event, asked for on the main thread.
             let window: Option<Retained<AnyObject>> = unsafe { msg_send![e, window] };
             let in_page = window.is_some_and(|w| native_page_has_keys(&w));
+            let flags = e.modifierFlags();
+            // The person may give the pane a chord with other modifiers, or an F key.
+            if !in_page && !flags.contains(M::Command) {
+                return event.as_ptr();
+            }
+            let Some(key) = e.charactersIgnoringModifiers().map(|c| c.to_string()) else {
+                return event.as_ptr();
+            };
             let action = {
                 let guard = keys_for_monitor.lock().unwrap_or_else(|e| e.into_inner());
-                action_of(&key, flags.contains(M::Shift), in_page, &guard)
+                action_of(&chord(&key, flags), in_page, &guard)
             };
             let Some(action) = action else {
                 return event.as_ptr();
@@ -123,23 +149,36 @@ mod tests {
     #[test]
     fn the_chord_of_the_pane_works_from_inside_a_page_and_nothing_else_is_taken_from_it() {
         let keys = BTreeMap::new();
-        assert_eq!(action_of("w", false, true, &keys), Some("preview"));
+        assert_eq!(action_of("⌘W", true, &keys), Some("preview"));
         // Desk's own page handles it itself.
-        assert_eq!(action_of("w", false, false, &keys), None);
-        // ⌘F, ⌘R, ⌘L and the rest belong to the page.
-        for key in ["f", "r", "l", "t", "c", "v", "s"] {
-            assert_eq!(action_of(key, false, true, &keys), None, "{key}");
+        assert_eq!(action_of("⌘W", false, &keys), None);
+        // ⌘F, ⌘R, ⌘L, plain letters and the rest belong to the page.
+        for pressed in ["⌘F", "⌘R", "⌘L", "⌘T", "⌘C", "⌘V", "⌘S", "W", "⇧W", "⌥W", "Ctrl+W", "↵", "F5"] {
+            assert_eq!(action_of(pressed, true, &keys), None, "{pressed}");
         }
         for in_page in [true, false] {
-            assert_eq!(action_of("q", false, in_page, &keys), Some("close"));
-            assert_eq!(action_of("q", true, in_page, &keys), Some("kill"));
-            assert_eq!(action_of("a", true, in_page, &keys), Some("account"));
-            assert_eq!(action_of("a", false, in_page, &keys), None);
+            assert_eq!(action_of("⌘Q", in_page, &keys), Some("close"));
+            assert_eq!(action_of("⌘⇧Q", in_page, &keys), Some("kill"));
+            assert_eq!(action_of("⌘⇧A", in_page, &keys), Some("account"));
+            assert_eq!(action_of("⌘A", in_page, &keys), None);
         }
-        let moved = BTreeMap::from([("preview".to_string(), "⌘⇧W".to_string())]);
-        assert_eq!(action_of("w", false, true, &moved), None);
-        assert_eq!(action_of("w", true, true, &moved), Some("preview"));
         let off = BTreeMap::from([("preview".to_string(), String::new())]);
-        assert_eq!(action_of("w", false, true, &off), None);
+        assert_eq!(action_of("⌘W", true, &off), None);
+    }
+
+    #[test]
+    fn a_chord_chosen_by_the_person_closes_the_pane_from_inside_a_page_with_any_modifiers() {
+        for (own, key, flags) in [
+            ("⌘⇧W", "W", M::Command | M::Shift),
+            ("⌘⌥P", "p", M::Command | M::Option),
+            ("Ctrl+W", "w", M::Control),
+            ("⌘Ctrl+⌥⇧→", "\u{f703}", M::Command | M::Control | M::Option | M::Shift),
+            ("F5", "\u{f708}", M::Function),
+        ] {
+            let keys = BTreeMap::from([("preview".to_string(), own.to_string())]);
+            assert_eq!(chord(key, flags), own);
+            assert_eq!(action_of(&chord(key, flags), true, &keys), Some("preview"), "{own}");
+            assert_eq!(action_of("⌘W", true, &keys), None, "{own}: ⌘W is free again");
+        }
     }
 }

@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The grid of Sessions has from 1 to 8 columns, set in its bar. A window too narrow for them scrolls sideways.
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
+- A globe at the right edge of Sessions and Conversations shows and hides the browser beside them. It is there also when the browser is closed, and a page never covers it.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
 
 ### Changed
@@ -24,7 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - The browser beside a session no longer stays on top of Desk without its bar and ✕. When macOS ended the page of Desk's window and it loaded again, the web page was left over approvals, menus and everything else, and nothing could close it. A page now stands only while the window itself keeps confirming its place: after a reload, when the window hangs or when there is no room, the page hides. The same holds for the Browser screen, bots, the file preview and Docker.
 - Approvals, notices, menus, dialogs, tooltips and every new kind of layer are always above a web page. Desk finds them by what is drawn over the page, not by a list of names.
-- Cmd+W closes the browser beside a session also while you write or while the web page has the keyboard, and never the session. The menu of a session has Close browser too.
+- Cmd+W closes the browser beside a session also while you write or while the web page has the keyboard, and never the session. A shortcut of your own for it works in all these places too, whatever its modifiers. The menu of a session has Close browser too.
 - A page opened by an agent no longer takes the keyboard away from the message you are writing.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.

@@ -172,6 +172,8 @@ export const en: Record<MessageKey, string> = {
   "link.stop": "Stop",
   "link.full": "Open on the Browser screen",
   "link.close": "Close browser",
+  "link.showPane": "Show the browser",
+  "link.hidePane": "Hide the browser",
   "link.appOnly": "Pages open in the Desk app. This is the web preview.",
   "link.startTitle": "Desk browser",
   "link.startHint": "Links and bookmarks open directly in tabs. Every bot has its own browser beside its chat.",

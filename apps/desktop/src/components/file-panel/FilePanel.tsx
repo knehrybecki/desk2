@@ -11,6 +11,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  Globe,
   PanelRight,
   Plus,
   RefreshCw,
@@ -24,7 +25,8 @@ import { useToast } from "@/components/ui/toast";
 import { isTauriRuntime } from "@/lib/api";
 import { dialogOpen } from "@/lib/floaters";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { registerBesideHost, useLinks } from "@/lib/links";
+import { displayCombo } from "@/lib/keys";
+import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import { DESK_SESSION } from "@/lib/nativeBrowser";
 import { usePageStage } from "@/lib/pageStage";
@@ -277,6 +279,28 @@ export function FilePanelLayout({
         showSessionTools={Boolean(sessionKey && !desk.locked)}
       />
     </div>
+  );
+}
+
+/**
+ * Shows and hides the browser beside a session. It stands at the right edge of the window, beside the pane, so the page
+ * never lies over it.
+ */
+function BrowserToggle({ disabled }: { disabled?: boolean }) {
+  const t = useT();
+  const keys = useDesk().layout?.keys;
+  const wanted = useLinks().open.has(DESK_SESSION);
+  // An artifact takes the place of the browser: the button then brings the browser back.
+  const artifact = useShownArtifact("panel");
+  const shown = wanted && !artifact;
+  const label = t(shown ? "link.hidePane" : "link.showPane");
+  const combo = displayCombo("preview", keys);
+  return (
+    <button type="button" className="icon-btn" aria-pressed={shown} aria-label={label}
+      title={combo ? `${label} · ${combo}` : label} disabled={disabled}
+      onClick={() => (shown ? closeBeside() : void openBeside())}>
+      <Globe size={16} />
+    </button>
   );
 }
 
@@ -537,6 +561,7 @@ function FilePanel({
         >
           <PanelRight size={18} />
         </button>
+        <BrowserToggle disabled={blocked} />
         {root && (
           <button
             className="icon-btn fp-mem-rail-btn"
@@ -648,6 +673,7 @@ function FilePanel({
             <RefreshCw size={15} />
           </button>
         )}
+        <BrowserToggle />
         <button className="icon-btn" aria-label={t("filePanel.close")} onClick={() => patch({ open: false })}>
           <X size={17} />
         </button>

@@ -16,7 +16,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 vi.mock("@/lib/api", () => ({ isTauriRuntime: () => true, api: { openExternal: vi.fn(async () => {}) } }));
 vi.mock("@/lib/pageStage", () => ({ usePageStage: (_surface: string, find: () => Element | null, on: boolean) => place(on ? find : null) }));
-vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout: { keys: {} } }) }));
+const layout = vi.hoisted(() => ({ keys: {} as Record<string, string> }));
+vi.mock("@/state/deskContext", () => ({ useDesk: () => ({ layout }) }));
 vi.mock("@/state/prefs", () => ({ useT: () => (key: string) => key }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@/lib/platform", () => ({ isMac: () => true }));
@@ -103,6 +104,20 @@ describe("the browser beside a session", () => {
     }
     // Nobody else may take the same ⌘W for closing a session or a project.
     expect(outside).not.toHaveBeenCalled();
+  });
+
+  it("closes with the person's own shortcut while they write, and ⌘W then does nothing to it", async () => {
+    layout.keys = { preview: "⌘⌥P" };
+    try {
+      await draw();
+      const field = host.querySelector("textarea")!;
+      press(field);
+      expect(open()).toBe(true);
+      press(field, { key: "π", code: "KeyP", altKey: true });
+      expect(open()).toBe(false);
+    } finally {
+      layout.keys = {};
+    }
   });
 
   it("closes with ⌘W pressed inside the page", async () => {
