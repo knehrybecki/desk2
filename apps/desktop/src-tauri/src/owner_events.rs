@@ -241,23 +241,30 @@ pub fn approval_id(id: &str, ts: u64) -> String {
 /// What the terminals said last, by slug.
 static TERMINALS: Mutex<Option<HashMap<String, SessionState>>> = Mutex::new(None);
 
+fn same(before: Option<&SessionState>, now: &SessionState) -> bool {
+    before.is_some_and(|b| b.ts == now.ts && b.event == now.event)
+}
+
+/// Claude repeats an unanswered request as a notification after a few seconds.
+fn repeats(before: Option<&SessionState>, now: &SessionState) -> bool {
+    now.event == "Notification" && before.is_some_and(|b| b.state == Hook::Waiting)
+}
+
 /// What the newest record of a hook means, after the one before it.
 fn news_of(before: Option<&SessionState>, now: &SessionState, clock: u64) -> Option<What> {
-    if clock.saturating_sub(now.ts) > FRESH_SECS || before.is_some_and(|b| b.ts == now.ts && b.event == now.event) {
+    if clock.saturating_sub(now.ts) > FRESH_SECS || same(before, now) || repeats(before, now) {
         return None;
     }
     match now.event.as_str() {
         "Stop" => Some(What::Finished),
         "StopFailure" => Some(What::Failed),
-        // Claude repeats an unanswered request as a notification after a few seconds.
-        "Notification" if before.is_some_and(|b| b.state == Hook::Waiting) => None,
         _ => now.asks.map(|a| if a == Asks::Question { What::Question } else { What::Approval }),
     }
 }
 
 /// A record of a hook, from the watcher or read again by the slow loop: the same one tells once.
 pub fn terminal(app: &AppHandle, state: SessionState) {
-    let (what, id) = {
+    let (what, again, id) = {
         let mut known = TERMINALS.lock().unwrap_or_else(|e| e.into_inner());
         let known = known.get_or_insert_default();
         let before = known.get(&state.slug);
@@ -266,10 +273,15 @@ pub fn terminal(app: &AppHandle, state: SessionState) {
             return;
         }
         let what = news_of(before, &state, remote::now());
+        let again = repeats(before, &state) && !same(before, &state);
         let id = format!("{}:{}:{}", state.event, state.slug, state.ts);
         known.insert(state.slug.clone(), state.clone());
-        (what, id)
+        (what, again, id)
     };
+    // After a restart of Desk the repeat is all that is left of the request: it must not look like a new one.
+    if again && let Some(r) = app.try_state::<remote::RemoteState>() {
+        let _ = r.push().told(&id);
+    }
     if let Some(what) = what {
         tell(app, News { id, what, chat: state.slug, title: None });
     }
@@ -324,6 +336,8 @@ mod tests {
         let repeat = hook("Notification", 15, serde_json::json!({ "notification_type": "permission_prompt" }));
         assert_eq!(news_of(Some(&plain("UserPromptSubmit", 5)), &asks, 10), Some(What::Approval));
         assert_eq!(news_of(Some(&asks), &repeat, 16), None);
+        assert!(repeats(Some(&asks), &repeat) && !same(Some(&asks), &repeat), "so it is written down as told");
+        assert!(same(Some(&repeat), &repeat), "and only once");
         assert_eq!(news_of(None, &repeat, 16), Some(What::Approval), "the request itself was missed");
         let next = hook("PermissionRequest", 20, serde_json::json!({ "tool_name": "Edit" }));
         assert_eq!(news_of(Some(&asks), &next, 21), Some(What::Approval), "the next request after an answer");

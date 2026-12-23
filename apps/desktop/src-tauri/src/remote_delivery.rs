@@ -189,6 +189,17 @@ struct Storage {
     last_delivery: Option<Delivery>,
 }
 impl Storage {
+    /// False when it is already on the list of what was told.
+    fn remember(&mut self, id: &str) -> bool {
+        if self.seen.iter().any(|s| s == id) {
+            return false;
+        }
+        self.seen.push(id.into());
+        if self.seen.len() > 2000 {
+            self.seen.drain(..1000);
+        }
+        true
+    }
     /// Keeps what Apple said about these tokens. One given anew in the meantime is another matter.
     fn learn(&mut self, told: &[AppleToken]) {
         for apple in self.devices.values_mut().filter_map(|v| v.apple.as_mut()) {
@@ -770,15 +781,18 @@ impl PushStore {
         self.bell.notify_all();
         queued
     }
+    /// Another name of an event that was told: not to be told again, also after a restart.
+    pub fn told(&self, id: &str) -> Result<(), String> {
+        self.edit(|d| {
+            d.remember(id);
+            Ok(())
+        })
+    }
     fn queue(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
         let kind = what.category();
         self.edit(|d| {
-            if d.seen.iter().any(|s| s == id) {
+            if !d.remember(id) {
                 return Ok(false);
-            }
-            d.seen.push(id.into());
-            if d.seen.len() > 2000 {
-                d.seen.drain(..1000);
             }
             let mut targets: Vec<_> = d
                 .devices
@@ -1431,7 +1445,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("push.json");
         assert_eq!(PushStore::new(path.clone()).tell("Stop:s:9", What::Finished, "s", 9), Ok(true));
-        assert_eq!(PushStore::new(path).tell("Stop:s:9", What::Finished, "s", 10), Ok(false));
+        assert_eq!(PushStore::new(path.clone()).tell("Stop:s:9", What::Finished, "s", 10), Ok(false));
+        // Claude's repeat of a request has a name of its own.
+        PushStore::new(path.clone()).told("Notification:s:15").unwrap();
+        assert_eq!(PushStore::new(path).tell("Notification:s:15", What::Approval, "s", 16), Ok(false));
     }
     #[test]
     fn a_phone_hears_what_happened_and_nothing_of_the_conversation_is_in_the_text() {
