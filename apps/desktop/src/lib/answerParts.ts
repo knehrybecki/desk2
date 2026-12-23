@@ -15,7 +15,7 @@ type Tr = (text: string) => string;
 /** A step that changes nothing the person has to see: many of them make one line. */
 export interface QuietStep {
   key: string;
-  kind: Exclude<ToolKind, "shell" | "edit" | "plan"> | "git" | "denied";
+  kind: Exclude<ToolKind, "shell" | "edit" | "plan"> | "git" | "denied" | "session";
   verb: string;
   what: string;
   status: ToolStatus;
@@ -65,6 +65,25 @@ function site(url: string): string {
   }
 }
 
+/** What a session did with those it leads, by a tool of Desk, and whether the owner was asked; null for other tools. */
+function sessionStep(b: ToolBlock, tr: Tr): { verb: string; what: string } | null {
+  const tool = /^mcp__desk__(\w+)$/.exec(b.name)?.[1];
+  const said = (key: string, text: string) => new RegExp(`${key}\\\\?":\\s*\\\\?"([^"\\\\]+)`).exec(text)?.[1] ?? "";
+  const output = b.output ?? "";
+  const steps: Record<string, () => string[]> = {
+    open_session: () => [/"task"\s*:/.test(b.input) ? tr("Otworzył podsesję") : tr("Otworzył sesję"), said("slug", output) || said("agent", b.input)],
+    create_worktree: () => [tr("Utworzył worktree"), said("name", b.input)],
+    send_task: () => [tr("Dał zadanie podsesji"), said("slug", b.input)],
+    set_session_model: () => [tr("Zmienił model podsesji"), said("slug", b.input)],
+    close_session: () => [tr("Zamknął podsesję"), said("slug", b.input)],
+  };
+  // A step that failed or still runs did none of it.
+  const step = b.status === "ok" && tool ? steps[tool]?.() : undefined;
+  if (!step) return null;
+  const unasked = /withoutAsking\\?":\s*true/.test(output);
+  return { verb: unasked ? `${step[0]} ${tr("bez pytania")}` : step[0], what: step[1] };
+}
+
 /** The quiet steps of one call; null when it is shown by itself. A shell command can look at several things. */
 function quietSteps(b: ToolBlock, key: string, view: ChatView, root: string, tr: Tr): QuietStep[] | null {
   const info = describeTool(b.name, b.input, tr);
@@ -91,8 +110,10 @@ function quietSteps(b: ToolBlock, key: string, view: ChatView, root: string, tr:
       return [site(info.target) ? step("web", tr("Otworzył"), info.target, { site: site(info.target) }) : step("web", tr("Szukał w sieci"), info.target)];
     case "browser":
       return [step("browser", info.verb ?? "", info.target, { site: browserStep(b.input).site })];
-    case "mcp":
-      return [step("mcp", tr("Użył"), info.target)];
+    case "mcp": {
+      const own = sessionStep(b, tr);
+      return [own ? step("session", own.verb, own.what) : step("mcp", tr("Użył"), info.target)];
+    }
     case "skill":
       return [step("skill", tr("Użył skilla"), info.target)];
     case "task":
@@ -129,6 +150,13 @@ export function quietLine(steps: QuietStep[], tr: Tr): string {
       }
       case "skill": return [fill(all.length > 1 ? tr("użył skilli {what}") : tr("użył skilla {what}"), { what: names(all) })];
       case "task": return [tr("uruchomił agenta")];
+      case "session": {
+        const own = steps.filter((s) => s.kind === "session");
+        return [...new Set(own.map((s) => s.verb))].map((verb) => {
+          const which = names([...new Set(own.filter((s) => s.verb === verb).map((s) => s.what).filter(Boolean))]);
+          return verb.charAt(0).toLowerCase() + verb.slice(1) + (which && `: ${which}`);
+        });
+      }
       case "denied": return [tr("nie dostał zgody")];
       default: return [fill(tr("użył {what}"), { what: names(all) })];
     }

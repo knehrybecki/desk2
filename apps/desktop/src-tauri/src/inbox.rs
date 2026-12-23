@@ -180,7 +180,7 @@ impl Data {
             return false;
         }
         new = new.made_plain();
-        (new.up, new.fresh) = (!on_screen, !on_screen);
+        (new.up, new.fresh) = (!on_screen || new.stands_alone(), !on_screen);
         self.dots.remove(&new.chat);
         self.entries.retain(|e| e.chat != new.chat || e.stands_alone());
         self.entries.insert(0, new);
@@ -195,11 +195,12 @@ impl Data {
         });
         self.entries.truncate(KEEP_ALL);
     }
-    /// The owner has opened the conversation. What waits for an answer stays in the list without its card.
+    /// The owner has opened the conversation. What waits for an answer stays in the list without its card, and a request
+    /// of a tool keeps it: the conversation has no place to answer it.
     fn seen(&mut self, chat: &str) {
         self.dots.retain(|slug, lead| slug != chat && lead != chat);
         for e in self.entries.iter_mut().filter(|e| e.chat == chat) {
-            (e.up, e.fresh) = (false, false);
+            (e.up, e.fresh) = (e.up && e.stands_alone(), false);
             // There is nothing to answer: the owner knows now that the work stands.
             if e.kind == What::Failed && e.done.is_none() {
                 e.done = Some(String::new());
@@ -445,7 +446,8 @@ fn edit<R: Runtime>(app: &AppHandle<R>, change: impl FnOnce(&mut Data)) {
     changed(app);
 }
 
-/// A new event. `on_screen`: the owner looks at this conversation now, so it needs neither a card nor a dot.
+/// A new event. `on_screen`: the owner looks at this conversation now, so it needs neither a card nor a dot. Only a
+/// request of a tool has its card there too.
 pub fn add<R: Runtime>(app: &AppHandle<R>, entry: Entry, on_screen: bool) {
     edit(app, |d| {
         d.add(entry, on_screen);
@@ -797,6 +799,23 @@ mod tests {
         let v = view(&d, &Layout::default());
         assert!(v.rows.iter().all(|r| !r.card) && v.dots.is_empty());
         assert_eq!((part(&v, "earlier"), part(&v, "waiting")), (vec!["1"], vec!["2"]));
+    }
+
+    #[test]
+    fn a_request_of_a_tool_has_its_card_also_over_its_own_conversation() {
+        let mut d = Data::default();
+        d.add(Entry { via: Via::Tool, ..entry("1", "a", What::Approval) }, true);
+        let cards = |d: &Data| view(d, &Layout::default()).rows.iter().filter(|r| r.card).count();
+        assert_eq!((cards(&d), d.entries[0].fresh), (1, false), "nothing in the conversation can answer it");
+        d.seen("a");
+        assert_eq!(cards(&d), 1, "looking at the conversation does not answer it");
+        d.close(&["1".into()]);
+        d.seen("a");
+        assert_eq!((cards(&d), d.waiting()), (0, 1), "the owner put it away into the list");
+        let mut d = Data::default();
+        d.add(Entry { via: Via::Tool, ..entry("1", "a", What::Approval) }, true);
+        d.settle("Zezwolone", |e| e.request == "r-1");
+        assert_eq!(cards(&d), 0);
     }
 
     #[test]
