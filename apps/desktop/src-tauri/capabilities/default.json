@@ -418,6 +418,7 @@
     "allow-local-grounder-refine",
     "allow-local-llm-chat",
     "allow-apns-status",
-    "allow-apns-configure"
+    "allow-apns-configure",
+    "allow-apns-remove"
   ]
 }

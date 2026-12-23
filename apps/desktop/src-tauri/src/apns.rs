@@ -147,6 +147,19 @@ pub fn configure_in(support: &Path, input: ApnsConfigureInput) -> Result<ApnsSta
     Ok(status_in(support))
 }
 
+/// Takes the own key out of Desk; Apple still has it. With a shared server that one sends from now on.
+pub fn remove_in(support: &Path) -> Result<ApnsStatus, String> {
+    // The key goes first: whatever fails later, the secret is gone.
+    for path in [key_path(support), config_path(support)] {
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Nie można usunąć klucza Apple: {e}")),
+            _ => {}
+        }
+    }
+    *JWT.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(status_in(support))
+}
+
 pub fn is_device_token(t: &str) -> bool {
     (32..=256).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -223,6 +236,7 @@ fn build_h2_client() -> Result<reqwest::Client, String> {
 
 /// The signature in use: what it was made from, when, and the text itself.
 type Signature = (String, u64, String);
+static JWT: Mutex<Option<Signature>> = Mutex::new(None);
 
 /// One signature serves every notification for `JWT_REUSE_SECS`.
 fn cached_jwt(slot: &Mutex<Option<Signature>>, pem: &str, cfg: &ApnsConfig, now: u64) -> Result<String, String> {
@@ -324,7 +338,6 @@ fn payload(text: &str) -> serde_json::Value {
 
 /// Blocks for the answer from Apple. Returns the server that took it (`true`: the test one).
 pub fn send_alert(support: &Path, alert: &Alert) -> Result<bool, AlertError> {
-    static JWT: Mutex<Option<Signature>> = Mutex::new(None);
     let cfg = load_config(support);
     if !status_in(support).configured {
         return Err(AlertError::NoKey);
@@ -369,6 +382,12 @@ pub fn apns_configure(
 ) -> Result<ApnsStatus, String> {
     crate::unlocked(&lock)?;
     configure_in(&crate::env::support_dir(), input)
+}
+
+#[tauri::command]
+pub fn apns_remove(lock: tauri::State<'_, crate::lock::Lock>) -> Result<ApnsStatus, String> {
+    crate::unlocked(&lock)?;
+    remove_in(&crate::env::support_dir())
 }
 
 #[cfg(test)]
@@ -437,6 +456,21 @@ mod tests {
         assert_eq!(status_in(support.path()).key_id, "ABC1234567");
         assert_eq!(fs::read_to_string(key_path(support.path())).unwrap(), pem);
         assert_eq!(key_id_from_name(Path::new("/x/AuthKey_abc1234567 (1).p8")).as_deref(), Some("ABC1234567"));
+    }
+
+    #[test]
+    fn a_removed_key_leaves_nothing_behind() {
+        let support = tempfile::tempdir().unwrap();
+        let other = support.path().join("remote-push.json");
+        fs::write(&other, "{}").unwrap();
+        fs::write(key_path(support.path()), key_file()).unwrap();
+        fs::write(config_path(support.path()), r#"{"keyId":"ABC1234567"}"#).unwrap();
+        assert!(status_in(support.path()).configured);
+        let left = remove_in(support.path()).unwrap();
+        assert!(!left.configured && left.key_id.is_empty());
+        assert!(!key_path(support.path()).exists() && !config_path(support.path()).exists() && other.exists());
+        // Without a key there is nothing to remove, and that is fine.
+        assert!(remove_in(support.path()).is_ok());
     }
 
     #[test]
