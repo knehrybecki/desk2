@@ -3,6 +3,12 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Manager mode: a Manager with YOLO looks after its own sessions without asking you each time. It opens them with a task, makes their worktrees, gives them further tasks, changes their model and closes them, only in its own project and on accounts that are not paid by use. Desk still asks about everything else, and says on the card why. The conversation and the action log show what was done without asking. You can turn it off in Options, Orchestration.
+- Manager mode: these actions have a daily limit of their own (300 per agent). Above it, with 12 sessions open at once or 30 opened within an hour, Desk asks again instead of refusing. A Manager can always close its own session.
+
 ## [2.0.8] - 2026-12-23
 
 ### Added

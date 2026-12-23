@@ -569,6 +569,26 @@ mod tests {
     }
 
     #[test]
+    fn a_manager_takes_only_accounts_that_cost_nothing_by_use_and_are_its_own_or_the_projects() {
+        let all = fixture_accounts();
+        let ask = |agent: &str, account: Option<&str>, named: bool| why_ask(&all, agent, account, named, &["claude-default"]);
+        for (agent, account, named) in [
+            ("claude", Some("claude-default"), true), ("claude", None, false), ("codex", None, false), ("antigravity", None, false),
+            // Desk took another subscription by the owner's rules of Auto.
+            ("claude", Some("obce"), false),
+        ] { assert_eq!(ask(agent, account, named), None, "{agent} {account:?}"); }
+        for (agent, account, named) in [
+            ("claude", Some("obce"), true), ("claude", Some("klucz"), false), ("claude", Some("nie-ma"), false), ("codex", Some("claude-default"), true),
+            ("api:fixture", None, false), ("opencode", None, false), ("own-agent", None, false),
+        ] { assert!(ask(agent, account, named).is_some(), "{agent} {account:?}"); }
+        // The paid one stays a question even when it is the Manager's own, or the agent's default.
+        assert!(why_ask(&all, "claude", Some("klucz"), true, &["klucz"]).is_some());
+        let mut all = all.clone();
+        (all[0].is_default, all[2].is_default) = (false, true);
+        assert!(why_ask(&all, "claude", None, false, &[]).is_some());
+    }
+
+    #[test]
     fn a_named_account_wins_whatever_is_known_about_its_limit() {
         for spent in [&[][..], &[("account:firma2", "limit 7d wyczerpany do 25.12 23:00")], &[("claude", "7d"), ("account:firma2/opus", "7d")]] {
             let d = Case { named: Some("firma2"), spent, free: &["claude-default"], ..Case::default() }.choose(BIG).unwrap();

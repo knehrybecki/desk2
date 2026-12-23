@@ -1409,7 +1409,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -4862,7 +4862,12 @@ mod tests {
             orchestrator::same_project(Path::new(a), Path::new(b))
         }
         fn why_ask_about_account(&self, _lead: &str, _project_path: &str, agent: &str, account: Option<&str>, named: bool) -> Option<String> {
-            crate::delegation::why_ask(&crate::delegation::fixture_accounts(), agent, account, named, &["claude-default"])
+            let mut all = crate::delegation::fixture_accounts();
+            // Those that `account_for_task` above makes up.
+            if let Some(id) = account.filter(|id| id.contains("-of-")) {
+                all.push(crate::accounts::Account { id: id.into(), agent: agent.into(), is_default: false, ..all[0].clone() });
+            }
+            crate::delegation::why_ask(&all, agent, account, named, &["claude-default"])
         }
         fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             self.check_child_session(parent, slug)?;

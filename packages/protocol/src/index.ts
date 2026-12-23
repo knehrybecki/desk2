@@ -156,6 +156,8 @@ export interface Layout {
   /** Effort of a session that another one gives work to; "" leaves it to its agent. */
   delegatedEffort?: string;
   autoCloseWorkers?: boolean;
+  /** A Manager with YOLO looks after its own sessions without a question. On when it is not set. */
+  managerYolo?: boolean;
   coordApprove?: boolean;
   lastSeenVersion?: string;
   guardian?: GuardianSettings;
@@ -2061,6 +2063,9 @@ export interface McpStatus {
   port: number | null;
   activeSessions: number;
   todayCounts: Record<string, number>;
+  /** What Managers did today without a question, by agent, and how much of it a day allows. */
+  managerCounts: Record<string, number>;
+  managerLimit: number;
   readCounts: Record<string, number>;
   error: string | null;
 }

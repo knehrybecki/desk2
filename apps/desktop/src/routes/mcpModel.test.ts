@@ -16,6 +16,8 @@ const SAMPLE_STATUS: McpStatus = {
   port: 49152,
   activeSessions: 2,
   todayCounts: { claude: 3, codex: 1 },
+  managerCounts: {},
+  managerLimit: 300,
   readCounts: { claude: 7, codex: 2 },
   error: null,
 };
@@ -82,6 +84,8 @@ describe("mcpModel helpers", () => {
     expect(totalMcpReads(null)).toBe(0);
     expect(formatMcpTodayUsage(SAMPLE_STATUS, 50)).toBe("claude: 3/50 · codex: 1/50");
     expect(formatMcpTodayUsage({ todayCounts: {}, dailyLimit: 50 }, 50)).toBe("");
+    expect(formatMcpTodayUsage({ ...SAMPLE_STATUS, managerCounts: { claude: 12 } }, 50)).toBe("claude: 3/50 · codex: 1/50 · Kierownik (claude): 12/300");
+    expect(formatMcpDecision({ decision: "automatic", decidedBy: "manager-yolo" })).toEqual({ text: "Bez pytania (manager-yolo)", tone: "badge--emerald" });
   });
 
   it("maps action log entries into display rows", () => {

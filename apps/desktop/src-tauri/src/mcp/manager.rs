@@ -219,6 +219,7 @@ mod tests {
             // The limit of the other writes is 2: what a Manager does must not touch it.
             let (engine, host, home) = setup_engine(tmp.path(), 2, Duration::from_millis(150));
             let project = host.project_path();
+            let _ = engine.bind_loopback().unwrap();
             engine.set_manager_yolo(true);
             engine.manager_chat(id, true);
             let (_, lease) = engine.register_chat_session(id, "claude", &project, &home, &[], permission).unwrap().unwrap();
@@ -362,7 +363,8 @@ mod tests {
         d.call("open_session", d.open()).unwrap();
         // The list of what goes without a card is closed: a new write tool has to ask.
         let free = ["open_session", "create_worktree", "send_task", "set_session_model", "close_session"];
-        assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 9, "a new write tool: add it to the cases here");
+        // Two are tried above, seven are below, and computer_control has its own gate before this rule.
+        assert_eq!(WRITE_TOOLS.iter().filter(|t| !free.contains(t)).count(), 10, "a new write tool: add it to the cases here");
         for action in [
             WriteAction::AskWebChat { provider: "x".into(), prompt: "x".into() },
             WriteAction::UpdateBot { id: "bot-1".into(), patch: serde_json::from_value::<Value>(json!({})).map(|_| BotPatch {
@@ -371,6 +373,10 @@ mod tests {
             WriteAction::AddPlanItem { project_path: d.project.clone(), title: "x".into(), notes: String::new() },
             WriteAction::NotifyOwner { title: "x".into(), body: "x".into() },
             WriteAction::CreateProject { name: "x".into() },
+            WriteAction::CallOwner { reason: "x".into(), message: "x".into(), target: None },
+            WriteAction::HandoffConversation(HandoffRequest {
+                project_path: d.project.clone(), agent: "codex".into(), summary: "x".into(), last_messages: vec![], transcript: String::new(), from_chat: CHAT.into(),
+            }),
         ] { assert!(matches!(d.engine.manager_rule(&d.lead, &action, &json!({})), Rule::Usual)); }
     }
 

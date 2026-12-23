@@ -460,6 +460,7 @@ const FALLBACK_LAYOUT: Layout = {
   nestLimit: 4,
   delegatedEffort: "low",
   autoCloseWorkers: false,
+  managerYolo: true,
   coordApprove: false,
   lastSeenVersion: "",
   guardian: {
@@ -1216,6 +1217,10 @@ export const api = {
   /** The conversation of each session's chat, by slug, also of one still in its first answer. */
   tileConversations: async (): Promise<Record<string, string>> =>
     isTauriRuntime() ? invoke<Record<string, string>>("tile_conversations") : {},
+  /** Which conversations became a Manager with YOLO and which no longer are; `fresh` forgets what was told before. */
+  managerChats: async (on: string[], off: string[], fresh: boolean): Promise<void> => {
+    if (isTauriRuntime()) await invoke("manager_chats", { on, off, fresh });
+  },
   /** Sessions a restart took, saved and waiting paused (empty in the browser preview). */
   restorePending: async (): Promise<RestoredSession[]> =>
     isTauriRuntime() ? invoke<RestoredSession[]>("restore_pending") : [],
@@ -2550,6 +2555,8 @@ export const api = {
           port: FALLBACK_LAYOUT.mcpEnabled ? 48210 : null,
           activeSessions: 2,
           todayCounts: { claude: 1, codex: 1 },
+          managerCounts: {},
+          managerLimit: 300,
           readCounts: { claude: 4, codex: 2 },
           error: null,
         },

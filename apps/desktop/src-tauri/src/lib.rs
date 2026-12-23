@@ -1423,7 +1423,9 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.unregister_session(&slug);
-        mcp.0.manager_chat(&format!("{}{slug}", chat::TILE_CHAT), false);
+        for id in [format!("{}{slug}", chat::TILE_CHAT), format!("tile:{slug}")] {
+            mcp.0.manager_chat(&id, false);
+        }
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
