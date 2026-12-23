@@ -291,6 +291,20 @@ pub fn present(path: &Path) -> Result<(), String> {
     }
 }
 
+/// The disk holds this session still, or its folder has just gone with the disk: that it stopped
+/// or ran into an error is no end of its work. Asks the system anew, as `guard` looks only once a second.
+pub fn holds(slug: &str, path: Option<&Path>) -> bool {
+    current().is_some_and(|d| {
+        d.is_paused(slug)
+            || path.is_some_and(|p| {
+                d.holding(p).is_some() && {
+                    d.look_again();
+                    d.away(p).is_some()
+                }
+            })
+    })
+}
+
 /// Before a worktree is made there: its disk is plugged in, the project keeps its folder
 /// on it, and git no longer holds the place for a folder that was deleted by hand.
 pub fn prepare(project: &Path, rel: &Path, path: &Path) -> Result<(), String> {

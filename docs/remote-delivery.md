@@ -96,6 +96,7 @@ Skąd przychodzą:
 
 - To samo zdarzenie ma ten sam `id` i idzie raz. Lista znanych `id` przeżywa restart. Koniec starszy niż 2 minuty nie jest zgłaszany, więc start Deska niczego nie wysypuje.
 - O końcu i błędzie podsesji mówi Kierownik, dlatego nie ma o nich osobnego powiadomienia, dopóki jego rozmowa działa. Zgody i pytania podsesji przychodzą zawsze.
+- Sesja wstrzymana z powodu odłączonego dysku ani nie skończyła, ani nie padła. `worktree_disk::holds` odrzuca taki koniec, także zanim strażnik dysku zdąży sesję wstrzymać. O samym dysku Mac mówi raz.
 - Pomijane są czaty tymczasowe, przerwane przez właściciela i zespoły botów.
 
 ### Mac

@@ -49,6 +49,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gemini in a terminal starts also when it runs on Antigravity (`agy`), which refused one of Desk's options and closed at once.
 - Terminals resumed after a restart of the computer keep their place in the work tree and the sessions they opened.
 - Phone: notifications that something finished or waits really come. On Android they were dropped whenever the app was open, and Desk counted them as shown; now only the conversation on the screen stays quiet. Questions, work cut short by an error or a limit, and mockups to review are told too, each with its own general text. The phone app must be updated.
+- Desk really waits for your answer before it disconnects a phone, removes a host or a Desk server, or runs the installer of a CLI. Before, it did so whatever you answered. The question is now on the page, and a no changes nothing.
+- Removing a Desk server leaves its sessions running, unless you tick that they should end too.
+- When the external disk goes away during work, neither the phone nor the Mac says that the paused sessions have finished or failed. The Mac says once that the disk is not plugged in.
 - A conversation is no longer reported as finished when it only takes the next message from the queue, and one that failed is no longer reported as finished.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.

@@ -93,6 +93,39 @@ describe("chatNotices", () => {
     expect(whats()).toEqual(["finished"]);
   });
 
+  it("tells no end when the disk with its folder stops a chat, nor when it is back", async () => {
+    const { store, whats, event, ends } = setup();
+    whats();
+    await store.send(CHAT, "Pracuj");
+    event({ type: "text_delta", text: "Robię" });
+    whats();
+    await store.suspend(CHAT);
+    // What the closed process still says.
+    event({ type: "error", message: "ENOENT" });
+    expect(whats()).toEqual([]);
+    store.resume(CHAT);
+    expect(whats()).toEqual([]);
+    await store.send(CHAT, "Dokończ");
+    event({ type: "text_delta", text: "Gotowe" });
+    ends();
+    expect(whats()).toEqual(["finished"]);
+  });
+
+  it("names the folder of a chat that ran into the missing disk before Desk stopped it", async () => {
+    const { store, look, event } = setup();
+    look();
+    await store.send(CHAT, "Pracuj");
+    event({ type: "text_delta", text: "Robię" });
+    look();
+    event({ type: "error", message: "ENOENT" });
+    store.flush();
+    await store.suspend(CHAT);
+    // `holds` in worktree_disk/mod.rs drops it by this folder.
+    expect(look()).toMatchObject([{ what: "failed", path: "/b" }]);
+    store.resume(CHAT);
+    expect(look()).toEqual([]);
+  });
+
   it("is silent about an old conversation, a stopped agent and the view of a terminal", async () => {
     const old = setup();
     await old.store.send(CHAT, "Cześć");

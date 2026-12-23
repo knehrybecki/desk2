@@ -8,6 +8,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { useTr } from "@/dc/useTr";
 import { PhoneApps } from "@/components/PhoneApps";
 import { qrFor } from "./remoteModel";
+import { AskFirst } from "@/components/AskFirst";
 import { AppleAdvanced, AppleMain, useAppleKey } from "./remoteApple";
 import { ServeHosts } from "./remoteServe";
 import { deliveryLabel, minuteInput, minuteValue, phoneNoticeHelp, remoteNative, rightsOf, type PushEvent } from "./remoteNativeApi";
@@ -62,6 +63,8 @@ export function NativeRemoteView() {
   const [tailscaleText, setTailscaleText] = useState("Nie sprawdzono");
   const [hostStatus, setHostStatus] = useState<Record<string, string>>({});
   const [routeChoice, setRouteChoice] = useState<"relay" | "tailscale" | "cloudflare">("relay");
+  /** What the page asks about before it goes: `phone:<id>` or `host:<alias>`. */
+  const [asking, setAsking] = useState("");
   const [pairing, setPairing] = useState<{ payload: string; expiresAt: number } | null>(null);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
 
@@ -282,17 +285,24 @@ export function NativeRemoteView() {
                         <button
                           type="button"
                           className="btn-ghost btn-sm remote-disconnect"
-                          onClick={() =>
-                            void run(async () => {
-                              if (window.confirm(tr("Odłączyć urządzenie? Straci dostęp i przyszłe powiadomienia."))) {
-                                await api.remoteRevoke(d.nodeId);
-                              }
-                            })
-                          }
+                          onClick={() => setAsking(`phone:${d.nodeId}`)}
                         >
                           {tr("Odłącz")}
                         </button>
                       </div>
+                      {asking === `phone:${d.nodeId}` && (
+                        <AskFirst
+                          label={`${tr("Odłącz")} · ${d.name}`}
+                          question={tr("Odłączyć urządzenie? Straci dostęp i przyszłe powiadomienia.")}
+                          yes={tr("Tak, odłącz")}
+                          busy={busy}
+                          onNo={() => setAsking("")}
+                          onYes={() => {
+                            setAsking("");
+                            void run(() => api.remoteRevoke(d.nodeId));
+                          }}
+                        />
+                      )}
 
                       <div className="row remote-perms wrap">
                         {(push.data?.server || applePhones.includes(d.nodeId) || push.data?.direct?.[d.nodeId] !== undefined) && (
@@ -824,16 +834,23 @@ export function NativeRemoteView() {
                     <button
                       type="button"
                       className="btn-ghost btn-sm remote-disconnect"
-                      onClick={() =>
-                        void run(async () => {
-                          if (window.confirm(tr("Usunąć host z listy? Pliki OpenSSH i działające sesje zostają."))) {
-                            await remoteNative.removeHost(h.alias);
-                          }
-                        })
-                      }
+                      onClick={() => setAsking(`host:${h.alias}`)}
                     >
                       {tr("Usuń z listy")}
                     </button>
+                    {asking === `host:${h.alias}` && (
+                      <AskFirst
+                        label={`${tr("Usuń z listy")} · ${h.alias}`}
+                        question={tr("Usunąć host z listy? Pliki OpenSSH i działające sesje zostają.")}
+                        yes={tr("Tak, usuń")}
+                        busy={busy}
+                        onNo={() => setAsking("")}
+                        onYes={() => {
+                          setAsking("");
+                          void run(() => remoteNative.removeHost(h.alias));
+                        }}
+                      />
+                    )}
                   </div>
                 ))}
               </div>

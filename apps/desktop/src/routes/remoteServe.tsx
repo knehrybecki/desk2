@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { AskFirst } from "@/components/AskFirst";
 import { api } from "@/lib/api";
 import { useDesk } from "@/state/deskContext";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -13,6 +14,8 @@ export function ServeHosts() {
   const [target, setTarget] = useState(""), [probe, setProbe] = useState<ServeProbe | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [sessions, setSessions] = useState<Record<string, ServeSession[]>>({}), [name, setName] = useState("");
+  /** Asked before a server goes; its sessions stay unless the owner says otherwise. */
+  const [removing, setRemoving] = useState<{ alias: string; kill: boolean } | null>(null);
   const hosts = useQuery({ queryKey: ["serve-hosts"], queryFn: serveApi.hosts });
   const run = async (action: () => Promise<unknown>) => {
     if (busy) return;
@@ -38,11 +41,13 @@ export function ServeHosts() {
         <button className="btn-ghost btn-sm" disabled={busy} onClick={() => void load(h.alias)}>{tr("Sesje")}</button>
         <button className="btn-ghost btn-sm" disabled={busy} onClick={() => void run(() => serveApi.openWeb(h.alias))}>{tr("Otwórz w przeglądarce")}</button>
         <button className="btn-ghost btn-sm" disabled={busy} onClick={() => void run(async () => { await serveApi.update(h.alias); setNotice(tr("Serwer zaktualizowany. Sesje działają dalej.")); })}>{tr("Aktualizuj")}</button>
-        <button className="btn-ghost btn-sm" disabled={busy} onClick={() => void run(async () => {
-          if (!window.confirm(tr("Usunąć serwer Desk z tego hosta? Folder zostanie skasowany. Sesje zostają, chyba że zgodzisz się je zakończyć."))) return;
-          const kill = window.confirm(tr("Zakończyć też wszystkie sesje na tym serwerze?"));
-          await serveApi.remove(h.alias, kill);
-        })}>{tr("Usuń")}</button></div>
+        <button className="btn-ghost btn-sm" disabled={busy} onClick={() => setRemoving({ alias: h.alias, kill: false })}>{tr("Usuń")}</button></div>
+      {removing?.alias === h.alias && <AskFirst label={tr("Usuń serwer")} yes={tr("Tak, usuń")} busy={busy} onNo={() => setRemoving(null)}
+        question={tr("Usunąć serwer Desk z tego hosta? Folder zostanie skasowany. Sesje zostają, chyba że zgodzisz się je zakończyć.")}
+        onYes={() => { setRemoving(null); void run(() => serveApi.remove(h.alias, removing.kill)); }}>
+        <label className="check"><input type="checkbox" checked={removing.kill} onChange={e => setRemoving({ alias: h.alias, kill: e.target.checked })} />
+          {tr("Zakończ też wszystkie sesje na tym serwerze")}</label>
+      </AskFirst>}
       {sessions[h.alias] && (sessions[h.alias].length === 0 ? <p className="muted">{tr("Brak sesji na tym serwerze.")}</p>
         : sessions[h.alias].map(s => <div className="row wrap" key={s.id}><span className="mono">{s.id}</span>
           <span className="caption">{s.cwd} · {tr("podłączeni")}: {s.attached}</span>

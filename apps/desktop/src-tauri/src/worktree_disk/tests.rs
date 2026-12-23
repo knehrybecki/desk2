@@ -106,6 +106,26 @@ impl Desk {
 }
 
 #[test]
+fn what_stopped_with_its_disk_has_neither_finished_nor_failed() {
+    let d = desk();
+    let copy = create_worktree(&d.project, "mcp", "nowe").unwrap();
+    let away = |slug: &str, path: &Path| holds(slug, Some(path));
+    assert!(!away("a-1", &copy) && !away("a-1", &d.project));
+    // Pulled out, and nobody has looked since: the system knows it first.
+    d.disks.mounts();
+    lock(&d.plugged.0).clear();
+    assert!(away("a-1", &copy) && !away("a-1", &d.project), "only what is on it");
+    d.plug("agents");
+    assert!(!away("a-1", &copy));
+    // Let go by the owner: the disk is still there for a moment.
+    let paused = Paused { slug: "a-1".into(), path: copy.display().to_string(), moved_from: None, agent: "claude".into(), instance: 0, account: String::new(), resume: None, model: None, effort: None, busy: true, chat: false, disk: ID.into() };
+    d.disks.pause(&[paused]).unwrap();
+    assert!(away("a-1", &copy) && holds("a-1", None) && !away("a-2", &copy));
+    d.disks.unpause(&["a-1".into()]).unwrap();
+    assert!(!away("a-1", &copy));
+}
+
+#[test]
 fn new_worktrees_go_to_the_chosen_disk_and_old_ones_stay() {
     let d = desk();
     d.disks.choose(None, false).unwrap();

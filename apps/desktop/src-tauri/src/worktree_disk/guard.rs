@@ -235,7 +235,7 @@ fn report(app: &AppHandle, k: &Known, list: &[Paused], lost: bool) {
     }
     if lost {
         let n = list.len();
-        notify(app, &tr!(format!("Dysk „{}” jest odłączony", k.name), format!("The disk \"{}\" is not plugged in", k.name)),
+        notify(app, "disk:", &tr!(format!("Dysk „{}” jest odłączony", k.name), format!("The disk \"{}\" is not plugged in", k.name)),
             &tr!(format!("Wstrzymane sesje: {n}. Ruszą same, gdy go podłączysz."), format!("Paused sessions: {n}. They go on by themselves once you plug it in.")));
     }
 }
@@ -248,10 +248,10 @@ fn lead_message(disk: &str, children: &[&Paused]) -> String {
     )
 }
 
-fn notify(app: &AppHandle, title: &str, body: &str) {
-    use tauri_plugin_notification::NotificationExt;
+/// A click opens the session, or only the window.
+fn notify(app: &AppHandle, chat: &str, title: &str, body: &str) {
     if layout::load(&app.state::<App>().layout_path).notifications {
-        let _ = app.notification().builder().title(title).body(body).show();
+        crate::owner_events::show(app, chat, title, body);
     }
 }
 
@@ -268,7 +268,7 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
                     return;
                 }
                 eprintln!("worktree disk: {} did not start again: {e}", p.slug);
-                notify(app, &p.slug, &tr!(format!("Sesja nie ruszyła po powrocie dysku: {e}"), format!("The session did not start after the disk came back: {e}")));
+                notify(app, &p.slug, &p.slug, &tr!(format!("Sesja nie ruszyła po powrocie dysku: {e}"), format!("The session did not start after the disk came back: {e}")));
             }
         }
         // Also the ones closed meanwhile, and the ones that would only fail again.
