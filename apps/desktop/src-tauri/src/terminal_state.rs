@@ -101,6 +101,7 @@ fn kept(old: &Said, pane: &Shown, state: State, now_ms: i64) -> SessionState {
         message: None,
         session_id: None,
         cache_expires_ms: None,
+        asks: None,
     }
 }
 
@@ -139,7 +140,7 @@ mod tests {
     }
 
     fn said(state: State, ts: u64) -> Said {
-        let state = SessionState { slug: "s".into(), state, event: "terminal".into(), ts, message: None, session_id: None, cache_expires_ms: None };
+        let state = SessionState { slug: "s".into(), state, event: "terminal".into(), ts, message: None, session_id: None, cache_expires_ms: None, asks: None };
         Said { title: None, state: Some(state) }
     }
 
