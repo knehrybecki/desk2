@@ -3,6 +3,7 @@
 //! gone in the others. `owner_events.rs` puts the events in; the list survives a restart of Desk.
 
 use crate::layout::{self, Layout, Place};
+use crate::mcp::plain_text;
 use crate::owner_events::What;
 use crate::{App, lock, mac_notices, remote, tiles};
 use serde::{Deserialize, Serialize};
@@ -119,7 +120,9 @@ impl Entry {
     /// Whether a yes may be given where only this entry is seen, in a system notification or on a phone: all of the
     /// request is there and short enough to be read at a glance.
     pub fn may_allow(&self) -> bool {
-        self.may_deny() && !self.cut && self.command.chars().count() <= SHOWN && self.command.lines().count() <= SHOWN_LINES
+        // Spaces in the middle of a line could push the rest of it out of sight.
+        let padded = |s: &str| s.lines().any(|l| l.trim().contains("          "));
+        self.may_deny() && !self.cut && self.command.chars().count() <= SHOWN && self.command.lines().count() <= SHOWN_LINES && !padded(&self.command) && !padded(&self.text)
     }
     pub fn may_deny(&self) -> bool {
         self.kind == What::Approval && self.waits() && self.via != Via::Terminal && !self.request.is_empty()
@@ -153,8 +156,13 @@ impl Data {
             }
             return false;
         }
-        // A question stays as it was asked: its answer names it.
-        new.text = if new.kind.asks() { clip(&new.text, TEXT) } else { clip(&plain(&new.text), TEXT) };
+        // What the owner agrees to is shown with every character that would hide or reorder a part of it.
+        if new.kind.asks() {
+            (new.text, new.command) = (clip(&plain_text(&new.text), TEXT), plain_text(&new.command));
+            new.answers.retain(|a| plain_text(a) == *a);
+        } else {
+            new.text = clip(&plain(&new.text), TEXT);
+        }
         // A request of a tool is answered on its card and nowhere else, so all of it has to be there.
         if new.via != Via::Tool && new.command.chars().count() > COMMAND {
             new.command = clip(&new.command, COMMAND);
@@ -529,6 +537,17 @@ impl Act {
     fn in_layout(&self) -> bool {
         matches!(self, Self::Mute { .. } | Self::Phone { .. })
     }
+    /// Whether a phone may send this: what it says goes into the settings of the owner.
+    pub fn from_a_phone(&self) -> bool {
+        let named = |s: &str| !s.is_empty() && s.len() <= 400;
+        match self {
+            Self::Seen { chat } | Self::Unread { chat } | Self::Mute { chat, .. } => named(chat),
+            Self::Close { ids } | Self::Lower { ids } => ids.len() <= KEEP_ALL,
+            Self::Phone { what, .. } => What::LISTED.iter().any(|w| w.name() == what),
+            Self::Answer { id, text, .. } => named(id) && text.as_ref().is_none_or(|t| t.len() <= crate::phone::MAX_TEXT),
+            Self::ReadFinished | Self::Back => true,
+        }
+    }
     fn done_in(&self, layout: &Layout) -> bool {
         match self {
             Self::Mute { chat, on } => layout.muted.contains(chat) == *on,
@@ -850,7 +869,23 @@ mod tests {
         assert_eq!(plain("## Gotowe\n\n- **Filtr** w `list.ts`, zob. [opis](https://x.pl/a) i tab[0]\n```ts"), "Gotowe - Filtr w list.ts, zob. opis i tab[0]");
         let mut d = Data::default();
         d.add(Entry { text: "Użyć **pg**?".into(), ..entry("1", "a", What::Question) }, false);
-        assert_eq!(d.entries[0].text, "Użyć **pg**?", "the answer names the question as it was asked");
+        assert_eq!(d.entries[0].text, "Użyć **pg**?", "a question is shown as it was asked");
+    }
+
+    #[test]
+    fn nothing_in_a_request_can_hide_the_rest_of_it() {
+        let shown = |command: &str| {
+            let mut d = Data::default();
+            d.add(Entry { command: command.into(), ..entry("1", "a", What::Approval) }, false);
+            d.entries.remove(0)
+        };
+        assert_eq!(shown("ls\rrm -rf x").command, "ls\\u{000d}rm -rf x");
+        assert_eq!(shown("ls\u{2028}rm \u{202E}x\u{200B}").command, "ls\\u{2028}rm \\u{202e}x\\u{200b}");
+        assert!(!shown(&format!("ls{}; rm -rf x", " ".repeat(60))).may_allow());
+        assert!(shown("if a\n            b").may_allow(), "an indented line hides nothing");
+        let mut d = Data::default();
+        d.add(Entry { answers: vec!["Tak".into(), "Nie\u{202E}".into()], ..entry("2", "a", What::Question) }, false);
+        assert_eq!(d.entries[0].answers, ["Tak"]);
     }
 
     #[test]
