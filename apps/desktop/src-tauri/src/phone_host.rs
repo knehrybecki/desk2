@@ -57,7 +57,8 @@ pub(crate) fn run(app: &AppHandle, action: Action) -> Result<Value, String> {
             done()
         }
         Action::CloseSession { slug } => {
-            crate::kill_session(app.clone(), app.state(), app.state(), slug)?;
+            crate::unlocked(&app.state::<crate::lock::Lock>())?;
+            crate::close_outside_window(app, &slug)?;
             done()
         }
         Action::Choices => Ok(choices(app)),

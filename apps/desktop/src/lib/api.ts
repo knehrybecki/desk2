@@ -1778,6 +1778,9 @@ export const api = {
   /** A new session, opened anywhere: by hand, by an agent or from the phone. Its slug may have been used before. */
   onSessionOpened: async (cb: (ev: { slug: string; path: string }) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://session-opened", (ev) => cb(ev.payload as { slug: string; path: string })) : () => {},
+  /** A session closed by an agent or from the phone, not in this window. */
+  onSessionClosed: async (cb: (session: SessionInfo) => void): Promise<() => void> =>
+    isTauriRuntime() ? listen("desk://session-closed", (ev) => cb(ev.payload as SessionInfo)) : () => {},
   /** An agent's tool open_screen: the name of a screen (lib/nav.ts). */
   onOpenScreen: async (cb: (screen: string) => void): Promise<() => void> =>
     isTauriRuntime() ? listen("desk://open-screen", (ev) => cb(String(ev.payload))) : () => {},

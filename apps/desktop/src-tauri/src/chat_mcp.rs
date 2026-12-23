@@ -12,6 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 pub const FOCUS_EVENT: &str = "desk://focus-session";
 /// A session that has nothing to do with one that had the same slug before.
 pub const OPENED_EVENT: &str = "desk://session-opened";
+/// A session that an agent or the phone closed, not the window.
+pub const CLOSED_EVENT: &str = "desk://session-closed";
 pub const HANDOFF_EVENT: &str = "desk://handoff";
 pub const PROJECTS_EVENT: &str = "desk://projects-changed";
 

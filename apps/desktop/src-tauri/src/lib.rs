@@ -1384,8 +1384,19 @@ fn close_child(handle: &AppHandle, parent: &str, slug: &str) -> Result<(), Strin
     let child = own_child(handle, parent, slug)?;
     // With the parent's tile gone, its folder cannot vouch for anything.
     tiles::work_taken_over(&child, &tile_path(handle, parent).unwrap_or_default())?;
-    close_tile_session(handle, &app, slug.to_string())?;
+    close_outside_window(handle, slug)?;
     tiles::remember_parent(&app.hooks.state_dir, slug, None)
+}
+
+/// Closes a session for an agent or the phone. The window keeps the tabs that open with Desk, so it hears which one is gone.
+fn close_outside_window(handle: &AppHandle, slug: &str) -> Result<(), String> {
+    let app = handle.state::<App>();
+    let tile = app.tiles(&handle.state::<chat::Chats>()).into_iter().find(|t| t.info.slug == slug);
+    close_tile_session(handle, &app, slug.to_string())?;
+    if let Some(tile) = tile {
+        let _ = handle.emit_to("main", chat_mcp::CLOSED_EVENT, tile.info);
+    }
+    Ok(())
 }
 
 fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(), String> {

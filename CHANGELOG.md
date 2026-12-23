@@ -51,6 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
 - A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
+- A session closed by a Manager or from the phone does not open again, empty, with the next start of Desk.
 - An agent in a terminal keeps Desk's tools after Desk restarts or updates. Before, it could no longer see or open other sessions until it was started again. Terminals opened before this version have to be reopened once.
 - A session in a terminal says as much as a chat, on the computer and on the phone: the title of its conversation instead of "Claude Code #2", whether Codex, Gemini or Antigravity works or waits, and the crown when it has given work to other sessions.
 - An agent in a terminal can use the local worker model too, each time with your approval.

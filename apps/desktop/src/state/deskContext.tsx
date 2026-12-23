@@ -12,7 +12,7 @@ import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
 import { createAutostartScheduler } from "@/state/autostart";
 import { autostartKeys, resumeAll } from "@/state/restore";
 import {
-  legacySessionKey, parseStoredSession, forgetOldSession, rememberTile, reopenTile, restoreAccount, startupSessionExists, storedSessionKey,
+  closedTile, legacySessionKey, parseStoredSession, forgetOldSession, rememberTile, reopenTile, restoreAccount, startupSessionExists, storedSessionKey,
 } from "@/state/sessionParity";
 import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
 import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
@@ -397,6 +397,17 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     return () => { gone = true; off?.(); window.removeEventListener("desk2:focus-session", onFocus); };
   }, [persistLayout, qc]);
 
+  // A Manager or the phone closed it: without this its tab would open again, empty, with the next start of Desk.
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    void api.onSessionClosed((session) => {
+      void persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+    }).then((fn) => { if (gone) fn(); else off = fn; });
+    return () => { gone = true; off?.(); };
+  }, [persistLayout, qc]);
+
   const openProjectSession = useCallback(
     async (path: string, agent = "claude", opts: OpenOptions = {}) => {
       if (lockedRef.current) throw new Error("Desk jest zablokowany");
@@ -558,10 +569,7 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
       const slept = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.slept;
       if (!slept?.some((s) => s.slug === slug)) forgetTileChat(slug);
       setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
-      if (session) await persistLayout((layout) => {
-        const patch = rememberTile(layout, session, false);
-        return { ...patch, hiddenSessionSlugs: patch.hiddenSessionSlugs?.filter((item) => item !== slug) };
-      }).catch(console.warn);
+      if (session) await persistLayout((layout) => closedTile(layout, session)).catch(console.warn);
       await qc.invalidateQueries({ queryKey: ["sessions"] });
       setActiveSlug((cur) => (cur === slug ? null : cur));
     },
