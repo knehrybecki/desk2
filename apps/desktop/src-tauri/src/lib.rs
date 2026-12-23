@@ -85,6 +85,7 @@ mod spent;
 pub mod state_watch;
 mod tiles;
 pub mod temp_chat;
+mod terminal_state;
 pub mod tmux;
 pub mod wg_tunnel;
 mod window_place;
@@ -126,6 +127,7 @@ pub(crate) struct App {
     win_place: AtomicBool,
     /// Serializes open_session checks and spawns so concurrent Run launches get distinct instances.
     open_lock: Mutex<tiles::Tiles>,
+    said: terminal_state::Terminals,
     /// Live keyboard bindings used by the macOS Cmd+Q / Cmd+Shift+Q event monitor.
     #[cfg(target_os = "macos")]
     mac_keys_map: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
@@ -179,7 +181,7 @@ fn bootstrap(app: State<App>, chats: State<chat::Chats>) -> Bootstrap {
         sessions: app.tiles(&chats),
         persistent: app.sessions.persistent(),
         tmux_missing: app.sessions.tmux_missing(),
-        states: state_watch::read_all(&app.hooks.state_dir),
+        states: app.states(),
         home: env::home().display().to_string(),
         owner_first_name: owner::first_name(),
         projects_dir: new_project::default_parent(&env::home())
@@ -340,7 +342,7 @@ fn computer_name() -> String {
 
 fn build_remote_sessions(handle: &AppHandle) -> Vec<remote::RemoteSession> {
     let app = handle.state::<App>();
-    let states = state_watch::read_all(&app.hooks.state_dir);
+    let states = app.states();
     app.sessions
         .list()
         .into_iter()
@@ -823,7 +825,15 @@ impl App {
     }
 
     fn tiles(&self, chats: &chat::Chats) -> Vec<tiles::Tile> {
-        self.owners().list(self.terminals(), &self.hooks.state_dir, chats)
+        let mut tiles = self.owners().list(self.terminals(), &self.hooks.state_dir, chats);
+        for tile in &mut tiles {
+            tile.title = self.said.title(&tile.info.slug);
+        }
+        tiles
+    }
+
+    fn states(&self) -> Vec<hooks::SessionState> {
+        self.said.with_hooks(state_watch::read_all(&self.hooks.state_dir))
     }
 }
 
@@ -1344,7 +1354,8 @@ fn restore_resume(handle: AppHandle, slug: String) -> Result<String, String> {
     let saver = handle.state::<restore::Saver>();
     let snap = saver.store().load(&slug).ok_or_else(|| format!("no saved session {slug}"))?;
     let account = (!snap.account.is_empty()).then(|| snap.account.clone());
-    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, false, account, 0, tiles::View::Term)?;
+    // The same session goes on, so it keeps its place in the tree and the sessions it opened.
+    let opened = open_session_inner(&handle, snap.path, snap.agent, snap.instance, None, snap.resume, true, account, 0, tiles::View::Term)?;
     saver.forget(&slug);
     Ok(opened)
 }
@@ -3434,10 +3445,12 @@ pub fn run() {
                 tmux_menu: AtomicBool::new(saved.tmux_menu),
                 win_place: AtomicBool::new(saved.win_place),
                 open_lock: Mutex::default(),
+                said: Default::default(),
                 #[cfg(target_os = "macos")]
                 mac_keys_map,
                 _watcher: Mutex::new(watcher),
             });
+            terminal_state::watch(app.handle().clone());
             // Snapshots of every live session, for a restart that takes tmux.
             let snapshotter = app.handle().clone();
             std::thread::spawn(move || {
@@ -4712,6 +4725,7 @@ mod session_lock_tests {
             tmux_menu: AtomicBool::new(false),
             win_place: AtomicBool::new(true),
             open_lock: Mutex::default(),
+            said: Default::default(),
             #[cfg(target_os = "macos")]
             mac_keys_map: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             _watcher: Mutex::new(None),

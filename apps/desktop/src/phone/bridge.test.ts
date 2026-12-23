@@ -174,6 +174,17 @@ describe("sessions", () => {
     expect(store.get("seschat:a")).toBeDefined();
   });
 
+  it("lists a session in a terminal like one in a chat: its title, its crown and the sessions under it", async () => {
+    const { bridge, store, now } = setup();
+    now.sessions = [{ ...session("a", "/b"), title: "Naprawa koszyka" }, { ...session("kid", "/b", "codex"), parent: "a" }];
+    for (const slug of ["a", "kid"]) sessionTileViews.set(slug, "term");
+    const rows = await bridge.answer({ kind: "overview" }) as { slug: string }[];
+    expect(rows).toMatchObject([{ slug: "a", title: "Naprawa koszyka", manager: true }, { slug: "kid", parent: "a" }]);
+    // The computer knows the state of a terminal, the window must not write over it.
+    expect(rows.every((r) => !("state" in r))).toBe(true);
+    expect(store.getSnapshot()).toEqual([]);
+  });
+
   it("makes a conversation the lead and back, without touching its model", async () => {
     const { bridge, store } = setup();
     expect(await bridge.answer({ kind: "models", slug: "a" })).toMatchObject({ manager: false });

@@ -23,7 +23,7 @@ export interface SesSession {
   named?: boolean;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
-  /** Its chat is in Manager mode. */
+  /** Its chat is in Manager mode, or its terminal has given work to other sessions. */
   manager?: boolean;
   /** The session that handed this one its task. */
   parent?: string;
@@ -279,6 +279,7 @@ export function buildSesModel(input: SesInput): SesModel {
   });
   projects.sort((a, b) => projectPlace(a.id) - projectPlace(b.id) || Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
 
+  const parents = new Set(liveSessions.map((s) => s.parent));
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
   const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => sessionPlace(a.slug) - sessionPlace(b.slug) || Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
@@ -292,7 +293,7 @@ export function buildSesModel(input: SesInput): SesModel {
     const effectiveAgent = override?.brandAvatar || s.agent;
     const name = override?.modelLabel || agentName(s.agent);
     const customTitle = i.layout.titles[s.slug] ?? i.layout.titles[storedSessionKey(s)] ?? i.layout.titles[legacySessionKey(s)];
-    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() ? override.title.trim() : (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
+    const title = customTitle ?? i.flows?.get(s.slug)?.title ?? (override?.title?.trim() || s.title?.trim() || (s.instance > 0 ? `${name} #${s.instance + 1}` : name));
     const effectiveAccount = override?.accountId ?? s.account;
     return {
       ...(s.view ? { view: s.view } : {}),
@@ -308,7 +309,8 @@ export function buildSesModel(input: SesInput): SesModel {
       muted: muted.has(s.slug) || muted.has(rootPathOf(s.path, i.projects)),
       slept: asleep,
       workflow: i.flows?.has(s.slug) ?? false,
-      manager: override?.manager,
+      // A terminal has no Manager mode to turn on: it leads once it has given work. A chat gets a title with its first message.
+      manager: override?.manager || (!override?.title && !asleep && parents.has(s.slug)),
       parent: s.parent,
       why: override?.why,
       helpers: asleep ? undefined : override?.helpers,

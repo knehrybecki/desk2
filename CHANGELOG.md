@@ -22,6 +22,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
 
 ### Fixed
+- An agent in a terminal keeps Desk's tools after Desk restarts or updates. Before, it could no longer see or open other sessions until it was started again. Terminals opened before this version have to be reopened once.
+- A session in a terminal says as much as a chat, on the computer and on the phone: the title of its conversation instead of "Claude Code #2", whether Codex, Gemini or Antigravity works or waits, and the crown when it has given work to other sessions.
+- An agent in a terminal can use the local worker model too, each time with your approval.
+- Gemini in a terminal starts also when it runs on Antigravity (`agy`), which refused one of Desk's options and closed at once.
+- Terminals resumed after a restart of the computer keep their place in the work tree and the sessions they opened.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.

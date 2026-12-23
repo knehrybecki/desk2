@@ -112,6 +112,8 @@ struct Log {
     partial: String,
     stamp: Option<(u64, Option<SystemTime>)>,
     running: bool,
+    /// The first message to the agent.
+    first: String,
     /// The last message to the agent.
     prompt: String,
     /// What the agent has written since then.
@@ -123,7 +125,7 @@ struct Log {
 impl Log {
     fn new(file: files::Transcript) -> Self {
         let stream = stream::Stream::new(file.id.clone());
-        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, prompt: String::new(), answer: String::new(), limit: false }
+        Self { file, stream, pos: 0, partial: String::new(), stamp: None, running: false, first: String::new(), prompt: String::new(), answer: String::new(), limit: false }
     }
 
     fn read(&mut self, agent: &str) {
@@ -151,6 +153,9 @@ impl Log {
                 ChatEvent::TurnStart => self.running = true,
                 ChatEvent::TurnEnd { .. } => self.running = false,
                 ChatEvent::UserMessage { text } => {
+                    if self.first.is_empty() {
+                        self.first.clone_from(&text);
+                    }
                     (self.prompt, self.limit) = (text, false);
                     self.answer.clear();
                 }
@@ -248,7 +253,12 @@ impl Watch {
         self.log.as_ref().map_or(&self.end.tail.answer, |l| &l.answer)
     }
 
-    /// The same once the turn has ended, and only once.
+    /// What the conversation began with; empty while its file is not known. Not for Claude, which names its own.
+    pub fn asked(&self) -> &str {
+        self.log.as_ref().map_or("", |l| &l.first)
+    }
+
+    /// What `said` gives, once the turn has ended, and only once.
     pub fn take_answer(&mut self) -> Option<String> {
         if self.log.as_ref().is_some_and(|l| l.running) || self.said().is_empty() || self.said() == self.taken {
             return None;

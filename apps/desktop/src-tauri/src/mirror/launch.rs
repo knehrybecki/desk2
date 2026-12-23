@@ -6,17 +6,18 @@ use crate::tmux::shell_quote;
 const AGY_TITLE: &str = r#"sed -nE 's/.*"conversation_id"[[:space:]]*:[[:space:]]*"([0-9a-fA-F-]{36})".*/\1/p'"#;
 
 pub(crate) fn options(agent: &str, command: &str) -> Option<(String, String)> {
+    let runs_agy = command.split_whitespace().next().and_then(|s| s.rsplit('/').next()) == Some("agy");
     match agent {
         "codex" => Some((
             format!("{command} --config 'tui.terminal_title=[\"thread-id\"]'"),
             "title".into(),
         )),
-        "gemini" => {
+        // Antigravity in the place of Gemini's own CLI would refuse this option and close at once.
+        "gemini" if !runs_agy => {
             let uuid = uuid_v4();
             Some((format!("{command} --session-id {uuid}"), uuid))
         }
-        "agy" | "antigravity" if command.split_whitespace().next().and_then(|s| s.rsplit('/').next()) == Some("agy")
-            && !command.contains("--settings") => {
+        "gemini" | "agy" | "antigravity" if runs_agy && !command.contains("--settings") => {
             let settings = serde_json::json!({"title":{"type":"command","enabled":true,"command":AGY_TITLE}});
             Some((format!("{command} --settings {}", shell_quote(&settings.to_string())), "title".into()))
         }
@@ -43,6 +44,10 @@ mod tests {
         assert!(options("codex", "codex -c 'a=1'").unwrap().0.starts_with("codex -c 'a=1' --config "));
         assert!(options("agy", "agy").unwrap().0.contains("conversation_id"));
         assert!(options("agy", "other").is_none());
+        // Gemini's place taken by Antigravity.
+        let (cmd, selector) = options("gemini", "/usr/local/bin/agy --model=x").unwrap();
+        assert!(cmd.starts_with("/usr/local/bin/agy --model=x --settings ") && !cmd.contains("--session-id"), "{cmd}");
+        assert_eq!(selector, "title");
         assert!(options("shell", "").is_none());
     }
 }
