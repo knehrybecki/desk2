@@ -23,7 +23,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The panel behind the temperature says what Desk is doing about the heat. Options choose which parts it shows, and from which temperatures the number turns yellow and red.
 - The arrow keys choose a row in the Cmd+P palette. Enter, Cmd+Enter and Cmd+Backspace act on the chosen row.
 
+- Mac: a system notification when a conversation or a session has finished, waits for your approval, asks a question or was cut short (an error or a limit), when a bot has answered and when a mockup waits for your review. It comes only when you are not looking at that conversation, a click opens it, and coming back to it takes the notification away. To keep notifications on the screen until you close them, choose "Persistent" for Desk 2 in System Settings, Notifications.
+
 ### Changed
+- One event gives one notification on each device. The end of a session opened by a lead in Manager mode is told only by the lead; its approvals and questions still come to you.
+- A new bot also answers with a notification on the Mac and on the phone. Bots you already have keep their settings.
+- iPhone: your own Apple key is only under "Advanced", also when it is already added, and can be removed from Desk there. Without the server of Desk nothing changes.
 - iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
 - Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
@@ -32,6 +37,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
+- Phone: notifications that something finished or waits really come. On Android they were dropped whenever the app was open, and Desk counted them as shown; now only the conversation on the screen stays quiet. Questions, work cut short by an error or a limit, and mockups to review are told too, each with its own general text. The phone app must be updated.
+- A conversation is no longer reported as finished when it only takes the next message from the queue, and one that failed is no longer reported as finished.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.
