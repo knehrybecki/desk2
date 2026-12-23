@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
+- The "Waiting for you" card goes away after Open and does not cover the session it is about. It comes back when the session waits again.
 - Going back to a terminal no longer changes the clipboard. Without tmux it replayed all the output of the session, and with it every earlier copy, so a fresh screenshot was replaced by old text. Now it only adds what came meanwhile, which is also quicker.
 - Text that a program in a terminal copies reaches the system clipboard, only right after a click or a key in that terminal.
 

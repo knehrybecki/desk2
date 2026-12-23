@@ -25,6 +25,7 @@ import { ComputerControl } from "./ComputerControl";
 import { McpApprovalBanner } from "./McpApprovalBanner";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { RestoredSessions } from "./RestoredSessions";
+import type { AttentionCard } from "@/lib/attention";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
 import { LinkMenu } from "./links/LinkMenu";
@@ -356,12 +357,14 @@ function ShellInner() {
   );
 
   const bar = useBarButton();
-  const attention = useAttention();
-  const openAttention = useCallback((card: { slug: string | null }) => {
+  const attention = useAttention(active === "sesje" ? desk.activeSlug : null);
+  const { opened: attentionOpened } = attention;
+  const openAttention = useCallback((card: AttentionCard) => {
     if (!card.slug) return;
+    attentionOpened(card);
     desk.setActiveSlug(card.slug);
     go("sesje");
-  }, [desk.setActiveSlug, go]);
+  }, [attentionOpened, desk.setActiveSlug, go]);
   const { activeSlug, home, sessions, openProjectSession, restoreLatestSessionTile, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {
     const session = sessions.find((s) => s.slug === activeSlug);

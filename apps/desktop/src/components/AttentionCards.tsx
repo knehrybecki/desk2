@@ -21,8 +21,8 @@ function readHidden(): string[] {
   }
 }
 
-/** What waits for the owner (approvals, questions, failed commands, waiting terminals), oldest first. */
-export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) => void; peek: () => AttentionCard | null } {
+/** What waits for the owner (approvals, questions, failed commands, waiting terminals), oldest first. `shownSlug`: the session on screen. */
+export function useAttention(shownSlug: string | null = null): { cards: AttentionCard[]; dismiss: (id: string) => void; opened: (card: AttentionCard) => void; peek: () => AttentionCard | null } {
   const { threads } = useChats();
   const { states, sessions, hiddenSessions } = useDesk();
   const programs = useProgramStatuses();
@@ -46,8 +46,12 @@ export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) 
     return tracker
       .update(attentionCards({ threads: view, states, programs, titleOf }), Date.now())
       // The conversation on screen asks for itself. Only a question has its answer form nowhere but in the card.
-      .filter((c) => c.kind === "question" || !c.threadId || !visible.has(c.threadId));
-  }, [tracker, threads, states, programs, sessions, hiddenSessions, dismissals, visible, tr]);
+      .filter((c) => (c.threadId ? c.kind === "question" || !visible.has(c.threadId) : c.slug !== shownSlug));
+  }, [tracker, threads, states, programs, sessions, hiddenSessions, dismissals, visible, shownSlug, tr]);
+  const opened = useCallback((card: AttentionCard) => {
+    tracker.open(card);
+    bump();
+  }, [tracker]);
   const dismiss = useCallback((id: string) => {
     tracker.dismiss(id);
     try {
@@ -56,7 +60,7 @@ export function useAttention(): { cards: AttentionCard[]; dismiss: (id: string) 
     bump();
   }, [tracker]);
   const peek = useCallback(() => tracker.longest(), [tracker]);
-  return { cards, dismiss, peek };
+  return { cards, dismiss, opened, peek };
 }
 
 /**

@@ -128,6 +128,8 @@ export function attentionCards(i: AttentionInput): AttentionCard[] {
 export class AttentionTracker {
   private seen = new Map<string, number>();
   private dismissed: Set<string>;
+  /** Waiting sessions the person has gone to; one that stops waiting and waits again asks anew. */
+  private opened = new Set<string>();
   private cards: AttentionCard[] = [];
 
   constructor(dismissed: Iterable<string> = []) {
@@ -136,7 +138,9 @@ export class AttentionTracker {
 
   update(cards: AttentionCard[], now: number): AttentionCard[] {
     const next = new Map<string, number>();
-    const live = cards.filter((c) => !this.dismissed.has(c.id));
+    const ids = new Set(cards.map((c) => c.id));
+    for (const id of this.opened) if (!ids.has(id)) this.opened.delete(id);
+    const live = cards.filter((c) => !this.dismissed.has(c.id) && !this.opened.has(c.id));
     for (const c of live) next.set(c.id, this.seen.get(c.id) ?? now);
     this.seen = next;
     this.cards = live.map((c) => ({ ...c, since: next.get(c.id)! })).sort((a, b) => a.since - b.since);
@@ -146,6 +150,13 @@ export class AttentionTracker {
   dismiss(id: string): void {
     this.dismissed.add(id);
     this.cards = this.cards.filter((c) => c.id !== id);
+  }
+
+  /** The person went to the session. Cards of a chat stay: they carry the answer, and the chat on screen hides them. */
+  open(card: Pick<AttentionCard, "id" | "threadId">): void {
+    if (card.threadId) return;
+    this.opened.add(card.id);
+    this.cards = this.cards.filter((c) => c.id !== card.id);
   }
 
   /** The card that has waited longest and can be brought up. */
