@@ -22,6 +22,7 @@ import { useT } from "@/state/prefs";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { isTauriRuntime } from "@/lib/api";
+import { dialogOpen } from "@/lib/floaters";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
@@ -115,12 +116,7 @@ export function FilePanelLayout({
   }, [root]);
 
   useEffect(() => {
-    const check = () =>
-      setModalOpen(
-        [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(
-          (e) => e.getClientRects().length > 0,
-        ),
-      );
+    const check = () => setModalOpen(dialogOpen());
     const observer = new MutationObserver(check);
     observer.observe(document.body, {
       childList: true,

@@ -134,6 +134,12 @@ export function isAbove(el: Element, stage: Element): boolean {
   return !!(stage.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
+/** Is a dialog open that stops the work? A card in the corner asks too, but the person can go on working beside it. */
+export const dialogOpen = () =>
+  [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(
+    (e) => !e.closest("[data-top-right-stack]") && e.getClientRects().length > 0,
+  );
+
 export interface Layer { el: Element; box: Box }
 
 /** Every layer drawn over `stage`, among the `candidates`. */
