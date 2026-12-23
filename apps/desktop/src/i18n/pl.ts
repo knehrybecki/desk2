@@ -484,6 +484,8 @@ export const pl = {
   "lens.raw": "Surowe",
   "lens.view": "Widok",
   "lens.close": "Zamknij widok polecenia",
+  "clip.copied": "Program w terminalu skopiował: {text}",
+  "clip.blocked": "{name}: Desk zablokował programowi zmianę schowka.",
   "drop.skipped": "Pominięto ścieżki z niedozwolonymi znakami ({n}).",
   "drop.unavailable": "Nie udało się odczytać ścieżki upuszczonego pliku.",
   "autostart.pausedLock": "Autostart wstrzymany przez blokadę — zostanie wznowiony po odblokowaniu ({n}).",

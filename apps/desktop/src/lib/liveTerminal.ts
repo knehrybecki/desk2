@@ -8,6 +8,7 @@ import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { api, isTauriRuntime } from "@/lib/api";
 import { ClipGate } from "@/lib/clipGate";
+import { programCopy } from "@/lib/clipNotice";
 import { copyText } from "@/lib/clipboard";
 import { isNaming } from "@/lib/naming";
 import { FrameQueue } from "@/lib/frameQueue";
@@ -284,7 +285,7 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
     readText: () => "",
     writeText: async (selection: string, text) => {
       if (selection !== "" && selection !== "c") return;
-      if (clip.ask(text, Date.now()) === "write") await copyText(text).catch(() => {});
+      await programCopy(clip, opts.path.split(/[\\/]/).filter(Boolean).pop() ?? opts.slug, text, copyText);
     },
   }));
 

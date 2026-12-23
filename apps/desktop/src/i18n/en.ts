@@ -484,6 +484,8 @@ export const en: Record<MessageKey, string> = {
   "lens.raw": "Raw",
   "lens.view": "View",
   "lens.close": "Close command view",
+  "clip.copied": "A program in the terminal copied: {text}",
+  "clip.blocked": "{name}: Desk kept a program from changing the clipboard.",
   "drop.skipped": "Skipped paths with disallowed characters ({n}).",
   "drop.unavailable": "Could not read the path of the dropped file.",
   "autostart.pausedLock": "Autostart paused while locked — will resume after unlocking ({n}).",

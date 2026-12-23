@@ -26,6 +26,7 @@ import { McpApprovalBanner } from "./McpApprovalBanner";
 import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import type { AttentionCard } from "@/lib/attention";
+import { watchClipNotices } from "@/lib/clipNotice";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
 import { LinkMenu } from "./links/LinkMenu";
@@ -331,6 +332,10 @@ function ShellInner() {
     },
     [locked, setNewProjectName, setNewProjectOpen, setPaletteOpen, setRunOpen],
   );
+
+  useEffect(() => watchClipNotices((notice) => toast(
+    notice.kind === "copied" ? t("clip.copied", { text: notice.preview }) : t("clip.blocked", { name: notice.name }),
+  )), [t, toast]);
 
   const openRun = useCallback(() => {
     if (locked) return;
