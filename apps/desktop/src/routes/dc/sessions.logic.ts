@@ -21,6 +21,8 @@ const IC_VIEW_PREV = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2
 const IC_LAY_STACK = 'M3 4h18v7H3zM3 13h18v7H3z';
 const IC_LAY_ROW = 'M3 4h8v16H3zM13 4h8v16h-8z';
 const IC_LAY_TABS = 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18M9 5v4';
+const IC_FOLDER = 'M3 7V5a2 2 0 0 1 2-2h5l3 4h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18';
+const IC_TALK = 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z';
 const IC_MIN = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
 
 const HOSTS = [
@@ -1251,6 +1253,9 @@ export class Component extends DCLogic {
             path: p.path,
             name: p.name,
             color: p.color,
+            icon: p.talks ? IC_TALK : IC_FOLDER,
+            // Conversations have no branches to show.
+            repo: !p.talks,
             pinned: !!p.pinned,
             unread: !!p.unread,
             muted: !!p.muted,

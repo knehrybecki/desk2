@@ -9,6 +9,18 @@ export function legacySessionKey(session: SessionSpec): string {
     : `${session.agent}#${session.instance}:${session.path}`;
 }
 
+/**
+ * The key in `layout.titles` of a name the person gave to a project. The bare folder is not it:
+ * under that key is the title of the project's first Claude session (`legacySessionKey`).
+ */
+export const projectTitleKey = (path: string): string => `project:${path}`;
+
+/** Titles after a project got a new name; the name of its folder is the default and is not stored. */
+export function renamedProject(titles: Record<string, string> | undefined, path: string, name: string): Record<string, string> {
+  const { [projectTitleKey(path)]: _, ...rest } = titles ?? {};
+  return name && name !== path.split(/[\\/]/).filter(Boolean).pop() ? { ...rest, [projectTitleKey(path)]: name } : rest;
+}
+
 type StoredSession = SessionSpec & { account?: string };
 type KnownSession = Pick<SessionInfo, "path"> & Partial<Pick<SessionInfo, "agent" | "instance" | "account">>;
 

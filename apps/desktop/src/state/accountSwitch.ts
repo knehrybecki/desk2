@@ -65,8 +65,7 @@ export function switchedTileLayout(layout: Layout, previous: SessionInfo, next: 
     lanes: layout.lanes.map((lane) => lane.map(replace)),
     autostart: layout.autostart.map(replace),
     sizes: byKey(layout.sizes),
-    // A bare-path title also names the project, not just its primary Claude tile.
-    titles: { ...byKey(layout.titles), ...(layout.titles?.[previous.path] !== undefined ? { [previous.path]: layout.titles[previous.path] } : {}) },
+    titles: byKey(layout.titles),
     cards: byKey(layout.cards),
     tabs: Object.fromEntries(Object.entries(layout.tabs ?? {}).map(([k, v]) => [k, replace(v)])),
     minimized: (layout.minimized ?? []).map(replace),

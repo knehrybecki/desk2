@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Layout, Project, SessionInfo } from "@desk2/protocol";
 import { rootPathOf } from "@/routes/sessionsModel";
-import { legacySessionKey, storedSessionKey } from "@/state/sessionParity";
+import { legacySessionKey, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 import { agentName } from "./projectView";
 import { isTauriRuntime } from "./runtime";
 
@@ -57,9 +57,8 @@ export function ownerOf(
   const session = desk.sessions.find((s) => s.slug === slug);
   if (!session) return chat ? { label: chat.title, slug: null } : null;
   const root = rootPathOf(session.path, desk.projects);
-  const project = desk.titles[root] ?? desk.projects.find((p) => p.path === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
-  // The first Claude tile is stored under the folder alone, and so is the name of the project.
-  const own = [slug, storedSessionKey(session), legacySessionKey(session)].find((key) => key !== root && desk.titles[key]);
+  const project = desk.titles[projectTitleKey(root)] ?? desk.projects.find((p) => p.path === root)?.name ?? root.split(/[\\/]/).filter(Boolean).pop() ?? root;
+  const own = [slug, storedSessionKey(session), legacySessionKey(session)].find((key) => desk.titles[key]);
   const talk = chats.find((c) => c.tile === slug && !c.mirror)?.title.trim();
   const agent = agentName(session.agent) + (session.instance > 0 ? ` #${session.instance + 1}` : "");
   return { label: `${project} · ${(own && desk.titles[own]) || talk || agent}`, slug };

@@ -100,3 +100,14 @@ describe("shortcuts inside a tile", () => {
     expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
   });
 });
+
+it("the work tree shows conversations without a project as a group of their own, without a branch", async () => {
+  desk.sessions = [desk.sessions[0], { ...desk.sessions[0], slug: "talk", path: await api.chatDir() }];
+  desk.layout = { ...desk.layout, titles: { "/p/one": "Pierwsza sesja" } };
+  await open("one");
+  expect([...host.querySelectorAll(".se-project .cut")].map((e) => e.textContent)).toEqual(["one", "Rozmowy"]);
+  const icons = [...host.querySelectorAll(".se-project .row path")].map((e) => e.getAttribute("d"));
+  expect(icons[0]).not.toBe(icons[1]);
+  expect(host.querySelectorAll(".se-work-row")).toHaveLength(1);
+  expect(host.querySelectorAll(".se-item")).toHaveLength(2);
+});

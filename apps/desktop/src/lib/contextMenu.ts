@@ -1,3 +1,4 @@
+import { projectTitleKey, renamedProject } from "@/state/sessionParity";
 import type { Bot, Layout, ProjectGroup, SessionInfo, SleptSession } from "@desk2/protocol";
 
 export const CONTEXT_STATUSES = ["todo", "doing", "review", "done"] as const;
@@ -160,7 +161,7 @@ export function applyRemoveProject(
   const drop = (record: Record<string, unknown> | undefined) => {
     const next = { ...(record ?? {}) };
     for (const key of Object.keys(next)) {
-      if (key === projectPath || key.startsWith(`${projectPath}/`) || kill.includes(key)) delete next[key];
+      if (key === projectPath || key === projectTitleKey(projectPath) || key.startsWith(`${projectPath}/`) || kill.includes(key)) delete next[key];
     }
     return next;
   };
@@ -183,11 +184,11 @@ export function applyRemoveProject(
   };
 }
 
-export function applyEditDetails(layout: Layout, key: string, name: string, color: number): Layout {
+export function applyEditDetails(layout: Layout, target: Pick<ContextTarget, "kind" | "id">, name: string, color: number): Layout {
   return {
     ...layout,
-    titles: { ...layout.titles, [key]: name },
-    colors: { ...layout.colors, [key]: color },
+    titles: target.kind === "project" ? renamedProject(layout.titles, target.id, name) : { ...layout.titles, [target.id]: name },
+    colors: { ...layout.colors, [target.id]: color },
   };
 }
 

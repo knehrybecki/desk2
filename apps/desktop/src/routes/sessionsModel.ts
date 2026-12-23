@@ -2,7 +2,7 @@ import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
-import { legacySessionKey, parseStoredSession, storedSessionKey } from "@/state/sessionParity";
+import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
 export interface SesWorktree { id: string; branch: string; path: string; main: boolean; open: boolean }
@@ -11,6 +11,8 @@ export interface SesProject {
   dirty: boolean; dirtyCount: number | null; auto: boolean; lane: number; inGrid: boolean; empty: boolean; collapsed: boolean;
   approvalPending: boolean; weight: number; worktrees: SesWorktree[];
   pinned: boolean; unread: boolean; muted: boolean; status: string | null; groupId: string | null; groupName: string | null;
+  /** Not a repository but the folder of conversations without a project. */
+  talks: boolean;
 }
 export interface SesSession {
   view?: SessionInfo["view"];
@@ -93,6 +95,8 @@ export interface SesInput {
   threadOverrides?: Map<string, SessionThreadOverride>;
   /** Sessions a workflow opened, by slug: their role with the workflow's name, and its project. */
   flows?: Map<string, { title: string; project: string }>;
+  /** The folder where conversations without a project run. */
+  chatDir?: string;
   tr?: Tr;
 }
 type Tr = (text: string) => string;
@@ -208,9 +212,11 @@ export function buildSesModel(input: SesInput): SesModel {
     const rawDirty = i.dirtyCounts?.get(path);
     const dirtyCount = typeof rawDirty === "number" ? rawDirty : null;
     const group = groupName(path);
+    const talks = !!i.chatDir && normalizeProjectPath(path) === normalizeProjectPath(i.chatDir);
     projects.push({
       id: path,
-      name: i.layout.titles[path] ?? root.name,
+      name: i.layout.titles[projectTitleKey(path)] ?? (talks ? tr("Rozmowy") : root.name),
+      talks,
       hostId: "local",
       color: projectColor(root, i.layout.colors),
       path,

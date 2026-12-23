@@ -124,10 +124,10 @@ describe("ownerOf", () => {
   });
 
   it("uses the names the person gave", () => {
-    const titles = { [project]: "Sklep", s2: "Koszyk" };
+    const titles = { [`project:${project}`]: "Sklep", [project]: "Zwroty", s2: "Koszyk" };
     expect(ownerOf("s2", { ...desk, titles }, [])!.label).toBe("Sklep · Koszyk");
-    // The first Claude of a project is stored under the folder of the project: this is not its own name.
-    expect(ownerOf("s1", { ...desk, titles }, [])!.label).toBe("Sklep · Claude Code");
+    // The first Claude of a project is stored under the folder of the project: this is its own name.
+    expect(ownerOf("s1", { ...desk, titles }, [])!.label).toBe("Sklep · Zwroty");
     expect(ownerOf("s2", { ...desk, titles: { [`claude#1:${project}`]: "Stary" } }, [])!.label).toBe("shop · Stary");
   });
 });

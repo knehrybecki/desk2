@@ -86,11 +86,20 @@ describe("sessions model", () => {
   it("keeps a project with only closed tiles as empty and numbers repeated agents", () => {
     const m = buildSesModel({
       projects, sessions: [sess("c", "/p/shop", "claude", 1), sess("d", "/p/shop", "claude", 2)], hidden: [sess("h", "/p/crm")], states: [],
-      branches: new Map(), layout: { ...layout, titles: { "/p/shop": "Sklep" } }, now,
+      branches: new Map(), layout: { ...layout, titles: { "project:/p/shop": "Sklep" } }, now,
     });
     expect(m.projects.find((p) => p.path === "/p/crm")).toMatchObject({ empty: true, inGrid: false });
     expect(m.projects.find((p) => p.path === "/p/shop")).toMatchObject({ name: "Sklep", empty: false });
     expect(m.sessions.map((session) => session.title)).toEqual(["Claude Code #2", "Claude Code #3"]);
+  });
+
+  it("names a project after its folder, not after its first session, and tells conversations apart", () => {
+    const m = buildSesModel({
+      projects, sessions: [sess("a", "/p/crm"), sess("b", "/support/desk/rozmowa")], hidden: [], states: [], branches: new Map(), now,
+      layout: { ...layout, titles: { "/p/crm": "Zadanie #1011", "/support/desk/rozmowa": "Sprzęt" } }, chatDir: "/support/desk/rozmowa",
+    });
+    expect(m.projects.filter((p) => p.inGrid).map((p) => [p.name, p.talks])).toEqual([["crm", false], ["Rozmowy", true]]);
+    expect(m.sessions.map((s) => s.title)).toEqual(["Zadanie #1011", "Sprzęt"]);
   });
 
   it("shows saved sessions in classic lane order and carries their old tab titles", () => {
