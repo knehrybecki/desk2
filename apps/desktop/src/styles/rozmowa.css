@@ -46,7 +46,9 @@
 .dc-talk .menu .choice { padding:7px 10px }
 .dc-talk .menu .choice:hover { background:var(--elevated-2) }
 .dc-talk .content { width:min(calc(100% - 56px),780px); margin-inline:auto }
-.dc-talk .history { min-height:0; display:flex; flex-direction:column-reverse; overflow:auto; overflow-anchor:none }
+/* The conversation scrolls only up and down (owner 2026-12-23). Wide tables, code and diffs scroll inside their own frame. */
+.dc-talk .history { min-height:0; display:flex; flex-direction:column-reverse; overflow:hidden auto; overflow-anchor:none }
+.dc-talk .turns > * { min-width:0; max-width:100% }
 .dc-talk .turns { margin-block:auto; flex:none; gap:14px; padding:12px 0 10px }
 .dc-talk .chat-origin { font-size:12px; color:var(--fg-subtle); padding:0 0 4px; align-self:flex-start }
 .dc-talk .user-turn { align-items:flex-end; gap:4px }
