@@ -203,7 +203,10 @@ export function SessionsView() {
       });
     };
     find();
-    const mo = new MutationObserver(find);
+    // Terminals change their own rows all the time; no place for a tile appears inside one.
+    const mo = new MutationObserver((records) => {
+      if (records.some((r) => !(r.target as Element).closest(".xterm"))) find();
+    });
     mo.observe(root, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, [model]);
@@ -650,6 +653,7 @@ export function SessionsView() {
               dropPathEnabled={isDropPathSupported() && (layout.dropPath ?? true)}
               lensesEnabled={(layout.lenses ?? true) && !(layout.lensesOff ?? []).includes(s.slug)}
               onFocus={() => setActiveSlug(s.slug)}
+              tmux={qc.getQueryData<Bootstrap>(["bootstrap"])?.persistent}
             />,
             host,
             s.slug,

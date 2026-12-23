@@ -3,6 +3,13 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
+- Going back to a terminal no longer changes the clipboard. Without tmux it replayed all the output of the session, and with it every earlier copy, so a fresh screenshot was replaced by old text. Now it only adds what came meanwhile, which is also quicker.
+- Text that a program in a terminal copies reaches the system clipboard, only right after a click or a key in that terminal.
+
 ## [2.0.7] - 2026-12-23
 
 ### Added

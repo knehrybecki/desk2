@@ -242,7 +242,7 @@ impl Native {
         }
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let mut sh = s.shared.lock().unwrap();
-        if !sh.scrollback.is_empty() && !sink(sh.scrollback.clone()) {
+        if !sh.scrollback.is_empty() && !sink(for_replay(&sh.scrollback)) {
             return Err("viewer closed".into());
         }
         sh.sinks.insert(id, sink);
@@ -255,7 +255,7 @@ impl Native {
         let s = self.session(slug)?;
         let sh = s.shared.lock().unwrap();
         Ok(crate::tmux::PaneRestore {
-            ansi: String::from_utf8_lossy(&sh.scrollback).into_owned(),
+            ansi: String::from_utf8_lossy(&for_replay(&sh.scrollback)).into_owned(),
             cursor_x: 0,
             cursor_y: 0,
             cols: 80,
@@ -308,6 +308,25 @@ impl Native {
             .ok_or("no such pty")?;
         self.session(&slug)
     }
+}
+
+/// Earlier output to show again, without the clipboard writes in it (OSC 52): what was
+/// copied then must not replace what the person has copied since.
+fn for_replay(output: &[u8]) -> Vec<u8> {
+    const START: &[u8] = b"\x1b]52;";
+    let mut kept = Vec::with_capacity(output.len());
+    let mut rest = output;
+    while let Some(at) = find(rest, START) {
+        // The data is base64; it ends with BEL or ESC \. Without an end the rest is still on its way.
+        let Some(end) = rest[at + START.len()..].iter().position(|b| matches!(b, 0x07 | 0x1b)) else {
+            break;
+        };
+        kept.extend_from_slice(&rest[..at]);
+        rest = &rest[at + START.len()..];
+        rest = rest[end..].strip_prefix(b"\x07").or(rest[end..].strip_prefix(b"\x1b\\")).unwrap_or(&rest[end..]);
+    }
+    kept.extend_from_slice(rest);
+    kept
 }
 
 /// Device Status Report: "where is the cursor?"
@@ -409,6 +428,14 @@ mod tests {
         assert_eq!((slug.as_str(), ids), ("s1", vec![b]));
         assert!(!n.has("s1"));
         assert!(n.attach("s1", 80, 24, Box::new(|_| true)).is_err());
+    }
+
+    #[test]
+    fn a_replay_does_not_copy_again() {
+        assert_eq!(for_replay(b"a\x1b]52;c;c3Rhcnk=\x07b\x1b]52;c;eA==\x1b\\c\x1b[0m"), b"abc\x1b[0m");
+        assert_eq!(for_replay(b"a\x1b]52;c;c3Rh\x1b[1mb"), b"a\x1b[1mb");
+        assert_eq!(for_replay(b"a\x1b]52;c;c3Rh"), b"a\x1b]52;c;c3Rh");
+        assert_eq!(for_replay(b"plain \x1b]7501;x\x07"), b"plain \x1b]7501;x\x07");
     }
 
     #[test]

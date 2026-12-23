@@ -7,6 +7,9 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { api, isTauriRuntime } from "@/lib/api";
+import { ClipGate } from "@/lib/clipGate";
+import { copyText } from "@/lib/clipboard";
+import { FrameQueue } from "@/lib/frameQueue";
 import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
 import { LensTracker, type LensView } from "@/lib/lenses";
 import { openLink } from "@/lib/links";
@@ -20,6 +23,8 @@ export interface LiveTerminalOptions {
   path: string;
   themeId: string;
   fontSize: number;
+  /** The session runs in tmux, which can redraw the terminal; without it only the terminal has the history. */
+  tmux?: boolean;
 }
 
 interface LiveTerminal {
@@ -33,10 +38,19 @@ interface LiveTerminal {
   host: HTMLElement | null;
   observer: ResizeObserver | null;
   webgl: WebglAddonLike | null;
+  themeId: string;
+  /** Has a place on the screen, but its turn to be drawn there has not come yet. */
+  queued: boolean;
+  /** Size the PTY was last told; the same one is not sent again. */
+  sentSize: string;
   recoverTimer: number | null;
   disposed: boolean;
   preview: boolean;
   dataSub: { dispose(): void } | null;
+  /** Clipboard writes from programs here, allowed right after a click or a key in this terminal. */
+  clip: ClipGate;
+  /** Ends the listeners of clicks and keys. */
+  inputs: AbortController;
   mountGen: number;
   /** Focus was asked for while the terminal was still hidden (just switched to): it gets it once it shows. */
   focusWhenShown: boolean;
@@ -49,6 +63,13 @@ interface LiveTerminal {
 }
 
 const lives = new Map<string, LiveTerminal>();
+const frames = new FrameQueue();
+
+/**
+ * WebKit and Chromium keep about 16 WebGL contexts in a page and take the oldest ones away above that, which
+ * the terminals would then ask back for, in turns. The terminals above this number use the DOM renderer.
+ */
+const MAX_WEBGL = 8;
 
 function parkingLot(): HTMLElement {
   let el = document.getElementById("desk-terminal-park");
@@ -102,6 +123,7 @@ function dropWebgl(live: LiveTerminal): void {
 
 function ensureWebgl(live: LiveTerminal): void {
   if (live.disposed || !live.surface.isVisible || live.webgl) return;
+  if ([...lives.values()].filter((other) => other.webgl).length >= MAX_WEBGL) return;
   live.webgl = attachWebglRenderer(
     { loadAddon: (addon) => live.term.loadAddon(addon as WebglAddon) },
     WebglAddon,
@@ -121,6 +143,9 @@ function fitAndResize(live: LiveTerminal): void {
   if (live.disposed || !live.host) return;
   live.fit.fit();
   if (live.ptyId !== null && live.term.cols > 1 && live.term.rows > 1) {
+    const size = `${live.ptyId}:${live.term.cols}x${live.term.rows}`;
+    if (size === live.sentSize) return;
+    live.sentSize = size;
     void api.ptyResize(live.ptyId, live.term.cols, live.term.rows);
   }
 }
@@ -252,23 +277,36 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon((ev, uri) => void openLink(ev, uri)));
-  term.loadAddon(new ClipboardAddon());
+  // The webview refuses writes of a script, so OSC 52 goes through the app. Programs asking to read the clipboard get nothing.
+  const clip = new ClipGate();
+  term.loadAddon(new ClipboardAddon(undefined, {
+    readText: () => "",
+    writeText: async (selection: string, text) => {
+      if (selection !== "" && selection !== "c") return;
+      if (clip.ask(text, Date.now()) === "write") await copyText(text).catch(() => {});
+    },
+  }));
 
   const live: LiveTerminal = {
     slug: opts.slug,
     term,
     fit,
-    surface: new TerminalSurface(sinkFor(term), { capture: () => captureRestore(opts.slug) }),
+    surface: new TerminalSurface(sinkFor(term), { capture: () => captureRestore(opts.slug), keepHistory: !opts.tmux }),
     ptyId: null,
     attaching: false,
     keys: undefined,
     host: null,
     observer: null,
     webgl: null,
+    themeId: opts.themeId,
+    queued: false,
+    sentSize: "",
     recoverTimer: null,
     disposed: false,
     preview: !isTauriRuntime(),
     dataSub: null,
+    clip,
+    inputs: new AbortController(),
     mountGen: 0,
     focusWhenShown: false,
     early: new EarlyInput((data) => {
@@ -292,11 +330,19 @@ function createLive(opts: LiveTerminalOptions): LiveTerminal {
   return live;
 }
 
+/** A new theme object repaints everything, so only a real change is set. */
+function setLook(live: LiveTerminal, themeId: string, fontSize: number): boolean {
+  if (live.themeId === themeId && live.term.options.fontSize === fontSize) return false;
+  if (live.themeId !== themeId) live.term.options.theme = terminalTheme(themeById(themeId));
+  live.term.options.fontSize = fontSize;
+  live.themeId = themeId;
+  return true;
+}
+
 export function acquireLiveTerminal(opts: LiveTerminalOptions): LiveTerminal {
   const existing = lives.get(opts.slug);
   if (existing && !existing.disposed) {
-    existing.term.options.theme = terminalTheme(themeById(opts.themeId));
-    existing.term.options.fontSize = opts.fontSize;
+    setLook(existing, opts.themeId, opts.fontSize);
     return existing;
   }
   const live = createLive(opts);
@@ -337,14 +383,39 @@ export function liveTerminalPtyId(slug: string): number | null {
   return lives.get(slug)?.ptyId ?? null;
 }
 
+/** Only real clicks and keys count, not what the terminal sends by itself. A selection may end anywhere. */
+function watchInput(live: LiveTerminal): void {
+  let pressed = false;
+  const on = { capture: true, signal: live.inputs.signal };
+  const note = (e: Event) => { if (e.isTrusted) live.clip.input(Date.now()); };
+  live.term.element?.addEventListener("keydown", note, on);
+  live.term.element?.addEventListener("mousedown", (e) => { pressed = true; note(e); }, on);
+  window.addEventListener("mouseup", (e) => {
+    if (pressed) note(e);
+    pressed = false;
+  }, on);
+}
+
 export function mountLiveTerminal(slug: string, host: HTMLElement): void {
   const live = lives.get(slug);
   if (!live || live.disposed) return;
   live.host = host;
   live.mountGen += 1;
+  live.queued = true;
+  live.sentSize = "";
+  frames.drop(slug);
+  frames.add(slug, () => showLiveTerminal(live, host));
+}
+
+/** Draws the terminal in its place; a grid shows many, a few in each frame. */
+function showLiveTerminal(live: LiveTerminal, host: HTMLElement): void {
+  if (live.disposed || live.host !== host) return;
+  live.queued = false;
   const gen = live.mountGen;
-  if (!live.term.element) live.term.open(host);
-  else if (live.term.element.parentElement !== host) host.appendChild(live.term.element);
+  if (!live.term.element) {
+    live.term.open(host);
+    watchInput(live);
+  } else if (live.term.element.parentElement !== host) host.appendChild(live.term.element);
 
   live.observer?.disconnect();
   live.observer = new ResizeObserver(() => fitAndResize(live));
@@ -354,9 +425,10 @@ export function mountLiveTerminal(slug: string, host: HTMLElement): void {
   void live.surface.setVisible(document.visibilityState !== "hidden").then(() => {
     if (live.disposed || live.host !== host || live.mountGen !== gen) return;
     fitAndResize(live);
-    ensureWebgl(live);
-    if (live.surface.isVisible) live.term.refresh(0, Math.max(0, live.term.rows - 1));
-    if (live.focusWhenShown) focusLiveTerminal(slug);
+    if (live.focusWhenShown) focusLiveTerminal(live.slug);
+    frames.add(live.slug, () => {
+      if (live.mountGen === gen) ensureWebgl(live);
+    });
   });
 }
 
@@ -367,7 +439,9 @@ export function parkLiveTerminal(slug: string): void {
   live.observer = null;
   live.host = null;
   live.focusWhenShown = false;
+  live.queued = false;
   live.mountGen += 1;
+  frames.drop(slug);
   dropWebgl(live);
   void live.surface.setVisible(false);
   if (live.term.element) parkingLot().appendChild(live.term.element);
@@ -376,21 +450,20 @@ export function parkLiveTerminal(slug: string): void {
 export function updateLiveTerminalLook(slug: string, themeId: string, fontSize: number): void {
   const live = lives.get(slug);
   if (!live || live.disposed) return;
-  live.term.options.theme = terminalTheme(themeById(themeId));
-  live.term.options.fontSize = fontSize;
-  if (live.surface.isVisible) fitAndResize(live);
+  if (setLook(live, themeId, fontSize) && live.surface.isVisible && !live.queued) fitAndResize(live);
 }
 
 export function focusLiveTerminal(slug: string): void {
   const live = lives.get(slug);
   if (!live || live.disposed) return;
-  live.focusWhenShown = !live.surface.isVisible;
-  if (live.surface.isVisible) live.term.focus();
+  live.focusWhenShown = live.queued || !live.surface.isVisible;
+  if (live.queued) frames.hurry(slug);
+  if (!live.focusWhenShown) live.term.focus();
 }
 
 export function setLiveTerminalsDocumentVisible(visible: boolean): void {
   for (const live of lives.values()) {
-    if (live.disposed || !live.host) continue;
+    if (live.disposed || !live.host || live.queued) continue;
     if (visible) {
       void live.surface.setVisible(true).then(() => {
         if (live.disposed || !live.host) return;
@@ -415,11 +488,13 @@ export function disposeLiveTerminal(slug: string): void {
   const live = lives.get(slug);
   if (!live) return;
   live.disposed = true;
+  frames.drop(slug);
   if (live.lens.idle !== undefined) window.clearTimeout(live.lens.idle);
   live.lens.listener = null;
   live.observer?.disconnect();
   live.dataSub?.dispose();
   live.osc?.dispose();
+  live.inputs.abort();
   live.early.discard();
   programStatuses.forget(slug);
   dropWebgl(live);

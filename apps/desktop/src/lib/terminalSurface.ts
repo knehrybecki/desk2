@@ -23,7 +23,16 @@ export interface TerminalSink {
 
 export interface TerminalSurfaceOptions {
   capture?: () => Promise<PaneRestore | null>;
+  /**
+   * Nobody else can redraw this terminal (a session without tmux): it keeps its history while hidden
+   * and only gets what came meanwhile. Replaying the session's whole output would repeat all it ever
+   * did, also its writes to the clipboard.
+   */
+  keepHistory?: boolean;
 }
+
+/** A hidden terminal that keeps its history takes in what came once there is this much of it, so showing it stays quick. */
+export const HIDDEN_BYTES = 64 * 1024;
 
 /** Capture text uses LF; xterm needs CRLF, a reset of attributes and the saved cursor. */
 export function paneRestorePayload(restore: PaneRestore): string {
@@ -77,6 +86,10 @@ export class TerminalSurface {
     }
     if (!this.visible) {
       this.hiddenChunks.push(data);
+      if (this.options.keepHistory && this.pendingBytes >= HIDDEN_BYTES) {
+        this.flush(this.hiddenChunks);
+        this.hiddenChunks = [];
+      }
       return;
     }
     this.sink.write(data);
@@ -87,7 +100,7 @@ export class TerminalSurface {
     if (!visible) {
       this.visible = false;
       this.everHidden = true;
-      this.sink.setScrollback(BACKGROUND_SCROLLBACK);
+      if (!this.options.keepHistory) this.sink.setScrollback(BACKGROUND_SCROLLBACK);
       this.sink.setCursorBlink(false);
       return;
     }
@@ -96,7 +109,7 @@ export class TerminalSurface {
     this.sink.setScrollback(FULL_SCROLLBACK);
     this.sink.setCursorBlink(true);
 
-    if (!this.everHidden) {
+    if (!this.everHidden || this.options.keepHistory) {
       this.flush(this.hiddenChunks);
       this.hiddenChunks = [];
       this.refresh();

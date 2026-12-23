@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   BACKGROUND_SCROLLBACK,
   FULL_SCROLLBACK,
+  HIDDEN_BYTES,
   TerminalSurface,
   paneRestorePayload,
   type PaneRestore,
@@ -168,6 +169,36 @@ describe("terminal surface scrollback", () => {
     await surface.setVisible(true);
     expect(fake.writes.join("")).toBe("kept");
     expect(fake.resetCount).toBe(0);
+  });
+});
+
+describe("a terminal that keeps its history", () => {
+  const open = () => {
+    const fake = fakeSink();
+    const capture = vi.fn(async () => null);
+    return { fake, capture, surface: new TerminalSurface(fake.sink, { capture, keepHistory: true }) };
+  };
+
+  it("gets only what came while it was hidden, without a replay", async () => {
+    const { fake, capture, surface } = open();
+    surface.push(bytes("\x1b]52;c;c3Rhcnk=\x07old"));
+    await surface.setVisible(false);
+    expect(fake.scrollback).toBe(FULL_SCROLLBACK);
+    surface.push(bytes("new"));
+    fake.writes.length = 0;
+    await surface.setVisible(true);
+    expect(fake.writes).toEqual(["new"]);
+    expect(fake.resetCount).toBe(0);
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it("takes in a lot of output while still hidden", async () => {
+    const { fake, surface } = open();
+    await surface.setVisible(false);
+    surface.push(new Uint8Array(HIDDEN_BYTES).fill(97));
+    expect(surface.pendingBytes).toBe(0);
+    expect(fake.writes.join("")).toHaveLength(HIDDEN_BYTES);
+    expect(fake.refreshes).toEqual([]);
   });
 });
 
