@@ -10,7 +10,7 @@ import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
-import type { PreviewBounds } from "@desk2/protocol";
+import { usePageStage } from "@/lib/pageStage";
 import { joinProjectPath, pushRecentFile } from "./filesModel";
 import { Component } from "./dc/files.logic";
 import template from "./dc/files.tpl.html?raw";
@@ -44,17 +44,6 @@ function saveRecentMap(map: Record<string, string[]>): void {
   } catch {
     // Ignore storage quota / private mode failures.
   }
-}
-
-function slotBounds(): PreviewBounds {
-  const el = document.querySelector(".dc-files .native-slot") ?? document.querySelector(".dc-files .viewer") ?? document.body;
-  const rect = el.getBoundingClientRect();
-  return {
-    x: Math.round(Math.max(0, rect.left)),
-    y: Math.round(Math.max(0, rect.top)),
-    width: Math.max(120, Math.round(rect.width)),
-    height: Math.max(120, Math.round(rect.height)),
-  };
 }
 
 /** Pliki i podgląd (Pliki.dc.html) backed by project_files, project_dir, search_files, preview_file, read_text, write_text, open_file and reveal_path. */
@@ -108,17 +97,11 @@ export function FilesView() {
     }).then((fn) => {
       unlistenLogin = fn;
     });
-    const onResize = () => {
-      if (document.querySelector(".dc-files .native-slot")) {
-        void api.previewBounds(slotBounds()).catch(() => {});
-      }
-    };
-    window.addEventListener("resize", onResize);
-    return () => {
-      unlistenLogin?.();
-      window.removeEventListener("resize", onResize);
-    };
+    return () => unlistenLogin?.();
   }, [tauri]);
+
+  const [nativePage, setNativePage] = useState(false);
+  usePageStage("preview", () => document.querySelector(".dc-files .native-slot"), nativePage);
 
   const recentFiles = useMemo(() => (projectPath ? recentMap[projectPath] ?? [] : []), [recentMap, projectPath]);
 
@@ -148,29 +131,32 @@ export function FilesView() {
         }
         // Register the file in preview.rs DOCS so read_text / write_text allow it,
         // then hide the native webview while our DOM viewer renders it.
-        const absPath = await api.previewFile(projectPath, rel, slotBounds(), htmlSource || undefined);
+        const absPath = await api.previewFile(projectPath, rel, htmlSource || undefined);
         if (!htmlSource) await api.previewVisible(false).catch(() => {});
         const text = await api.readText(absPath);
         return { absPath, text };
       },
       saveProjectFile: async (rel: string, absPath: string | undefined, text: string): Promise<void> => {
         if (!tauri) return;
-        const target = absPath || (await api.previewFile(projectPath, rel, slotBounds()));
+        const target = absPath || (await api.previewFile(projectPath, rel));
         if (!absPath) await api.previewVisible(false).catch(() => {});
         await api.writeText(target, text);
       },
       showNativeFile: async (rel: string): Promise<void> => {
         if (!tauri) return;
-        await api.previewFile(projectPath, rel, slotBounds());
+        setNativePage(true);
+        await api.previewFile(projectPath, rel);
         await api.previewVisible(true).catch(() => {});
       },
       showNativeUrl: async (url: string): Promise<string> => {
         if (!tauri) return url;
-        const shown = await api.openPreview(url, slotBounds());
+        setNativePage(true);
+        const shown = await api.openPreview(url);
         await api.previewVisible(true).catch(() => {});
         return shown;
       },
       hideNativePreview: () => {
+        setNativePage(false);
         if (tauri) void api.previewVisible(false).catch(() => {});
       },
       closeNativePreview: () => {

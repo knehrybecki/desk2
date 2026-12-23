@@ -64,6 +64,7 @@ pub mod model_benchmarks;
 pub mod native;
 mod browser_tool;
 pub mod native_browser;
+pub mod stage;
 pub mod new_project;
 pub mod onboarding;
 #[cfg(target_os = "linux")]
@@ -1416,6 +1417,7 @@ fn pty_write(
 #[tauri::command]
 fn lock_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     lock.lock(&handle)?;
+    stage::refresh(&handle);
     if handle.try_state::<computer::Controller>().is_some_and(|c| c.status().enabled) {
         computer::computer_pause(handle.clone());
     }
@@ -1435,15 +1437,10 @@ fn unlock_desk(
     lock.unlock(&handle, password.as_deref())
 }
 
-/// Show a link in the side panel at `bounds`; returns what the address bar shows.
+/// Show a link in the side panel; returns what the address bar shows.
 #[tauri::command]
-fn open_preview(handle: AppHandle, url: String, bounds: preview::Bounds) -> Result<String, String> {
-    preview::open(&handle, &url, bounds)
-}
-
-#[tauri::command]
-fn preview_bounds(handle: AppHandle, bounds: preview::Bounds) {
-    preview::set_bounds(&handle, bounds);
+fn open_preview(handle: AppHandle, url: String) -> Result<String, String> {
+    preview::open(&handle, &url)
 }
 
 #[tauri::command]
@@ -2075,13 +2072,9 @@ fn file_panel_external(lock: State<'_, lock::Lock>, path: String, file: String, 
     }
 }
 #[tauri::command]
-fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String, bounds: preview::Bounds) -> Result<(), String> {
+fn file_panel_preview(window: tauri::Window, lock: State<'_, lock::Lock>, path: String, file: String) -> Result<(), String> {
     unlocked(&lock)?;
-    file_panel_preview::open(&window, Path::new(&path), &file, bounds)
-}
-#[tauri::command]
-fn file_panel_bounds(window: tauri::Window, lock: State<'_, lock::Lock>, bounds: preview::Bounds) -> Result<(), String> {
-    unlocked(&lock)?; file_panel_preview::place(&window, bounds); Ok(())
+    file_panel_preview::open(&window, Path::new(&path), &file)
 }
 #[tauri::command]
 fn file_panel_close(window: tauri::Window) { file_panel_preview::close(&window); }
@@ -2172,14 +2165,13 @@ fn preview_file(
     handle: AppHandle,
     path: String,
     file: String,
-    bounds: preview::Bounds,
     source: Option<bool>,
 ) -> Result<String, String> {
     let full = project::inside(Path::new(&path), &file)?;
     if source == Some(true) {
         return preview::edit_html_source(&full);
     }
-    preview::open(&handle, &full.display().to_string(), bounds)
+    preview::open(&handle, &full.display().to_string())
 }
 
 #[tauri::command]
@@ -3379,6 +3371,10 @@ pub fn run() {
             }
         })
         .on_page_load(|webview, load| {
+            // Desk's own page of a window has the name of the window. A native page in it has another one.
+            if load.event() == PageLoadEvent::Started && webview.label() == webview.window().label() {
+                stage::page_started(webview.app_handle(), webview.label());
+            }
             if begins_anew(webview.label(), load.event()) {
                 page_started(webview.app_handle());
             }
@@ -3472,6 +3468,7 @@ pub fn run() {
             let browser = agent_browser::AgentBrowser::default();
             browser.restore(support.clone(), saved.browser.clone());
             app.manage(browser);
+            stage::watch(app.handle().clone());
             #[cfg(target_os = "macos")]
             let mac_keys_map = mac_keys::install(app.handle(), saved.keys.clone());
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -3842,7 +3839,6 @@ pub fn run() {
             file_panel_diff,
             file_panel_external,
             file_panel_preview,
-            file_panel_bounds,
             file_panel_close,
             project_files,
             project_dir,
@@ -3885,8 +3881,7 @@ pub fn run() {
             native_browser::native_browser_select_session,
             native_browser::native_browser_navigate,
             native_browser::native_browser_action,
-            native_browser::native_browser_set_bounds,
-            native_browser::native_browser_set_visible,
+            stage::native_place,
             chatgpt_dot::chatgpt_dot_status,
             chatgpt_dot::chatgpt_dot_history,
             chatgpt_dot::chatgpt_dot_send,
@@ -3926,7 +3921,6 @@ pub fn run() {
             apns::apns_configure,
             apns::apns_remove,
             open_preview,
-            preview_bounds,
             preview_visible,
             preview_close,
             preview_nav,
@@ -4133,6 +4127,7 @@ pub fn run() {
             }
             if matches!(event, tauri::WindowEvent::Resized(_)) {
                 dropdown::resized(window.app_handle());
+                stage::refresh(window.app_handle());
             }
             if matches!(event, tauri::WindowEvent::Moved(_)) {
                 dropdown::moved(window.app_handle());
@@ -4687,8 +4682,7 @@ mod acl_tests {
             "native_browser_select_session",
             "native_browser_navigate",
             "native_browser_action",
-            "native_browser_set_bounds",
-            "native_browser_set_visible",
+            "native_place",
             "chatgpt_dot_status",
             "chatgpt_dot_history",
             "chatgpt_dot_send",

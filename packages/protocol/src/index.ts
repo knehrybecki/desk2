@@ -189,13 +189,6 @@ export type UpdateCheckResult =
   | { status: "upToDate" }
   | { status: "unavailable"; reason: string; releasesUrl: string };
 
-export interface PreviewBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export interface RunTarget {
   source: string;
   command: string;

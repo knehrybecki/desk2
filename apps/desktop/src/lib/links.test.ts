@@ -110,6 +110,20 @@ describe("web links in a session", () => {
     }
   });
 
+  it("closed by the person, it stays closed on the way back to a session", () => {
+    const leave = registerBesideHost();
+    openBeside("https://allegro.pl/");
+    closeBeside();
+    leave();
+    // Another session or screen, and back.
+    const back = registerBesideHost();
+    expect(linkState().open.size).toBe(0);
+    expect(takePendingUrl()).toBeNull();
+    openBeside();
+    expect([...linkState().open], "only when asked for").toEqual(["desk"]);
+    back();
+  });
+
   it("every bot has its own browser, apart from the one beside sessions", () => {
     const leaveA = registerBesideHost("bot:a");
     openBeside("https://allegro.pl/");

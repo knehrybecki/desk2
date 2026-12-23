@@ -9,7 +9,8 @@ import { usePrefs } from "@/state/prefs";
 import { useToast } from "@/components/ui/toast";
 import { translate, type MessageKey } from "@/i18n";
 import { pl } from "@/i18n/pl";
-import type { DockerAgentAccess, PreviewBounds } from "@desk2/protocol";
+import type { DockerAgentAccess } from "@desk2/protocol";
+import { usePageStage } from "@/lib/pageStage";
 import { isSafeContainerRef, parseDockerError } from "./dockerModel";
 import { Component } from "./dc/docker.logic";
 import template from "./dc/docker.tpl.html?raw";
@@ -17,19 +18,6 @@ import template from "./dc/docker.tpl.html?raw";
 const DOCKER_KEY_OF = new Map<string, MessageKey>();
 for (const [k, v] of Object.entries(pl) as [MessageKey, string][]) {
   if (k.startsWith("dkr.") || k.startsWith("common.")) DOCKER_KEY_OF.set(v, k);
-}
-
-function previewBoundsForWindow(): PreviewBounds {
-  const host = document.querySelector(".scr.dkr") ?? document.body;
-  const rect = host.getBoundingClientRect();
-  const width = Math.max(360, Math.min(720, Math.round(rect.width * 0.48)));
-  const topOffset = 46;
-  return {
-    x: Math.round(Math.max(0, rect.right - width)),
-    y: Math.round(rect.top + topOffset),
-    width,
-    height: Math.max(200, Math.round(rect.height - topOffset)),
-  };
 }
 
 /** Docker i kontenery (Docker.dc.html) backed by docker.rs Tauri commands. */
@@ -59,14 +47,7 @@ export function DockerView() {
 
   const dockerError = useMemo(() => (query.isError ? parseDockerError(query.error) : null), [query.isError, query.error]);
 
-  // Keep native preview webview positioned on resize and close it when leaving the route.
-  useEffect(() => {
-    if (!previewUrl || !isTauriRuntime()) return;
-    const onResize = () => void api.previewBounds(previewBoundsForWindow()).catch(() => {});
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [previewUrl]);
-
+  usePageStage("preview", () => document.querySelector(".dkr .dkr-preview-slot"), !!previewUrl);
   useEffect(() => {
     return () => {
       if (isTauriRuntime()) void api.previewClose().catch(() => {});
@@ -118,7 +99,7 @@ export function DockerView() {
           setPreviewUrl(url);
           return;
         }
-        const shown = await api.openPreview(url, previewBoundsForWindow());
+        const shown = await api.openPreview(url);
         setPreviewUrl(shown || url);
       },
       previewNav: (action: "back" | "forward" | "reload") =>
