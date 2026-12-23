@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
+import { forgetOldSession, legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
 import type { Layout, SessionInfo } from "@desk2/protocol";
 
 const old: SessionInfo = { slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 };
@@ -31,6 +31,18 @@ describe("startup and the old layout", () => {
     expect(hidden.lanes).toEqual([[]]);
     expect(hidden.hiddenSessionSlugs).toEqual([old.slug]);
     expect(rememberTile(hidden, session, true).hiddenSessionSlugs).toEqual([]);
+  });
+});
+
+describe("a new session under a used slug", () => {
+  it("starts on the list and without the name of the old one, and leaves the others alone", () => {
+    const layout = {
+      lanes: [[old.path]], hiddenSessionSlugs: ["old-slug", "other"], pinned: ["old-slug", old.path], unread: ["old-slug"], muted: ["old-slug", "other"],
+      lensesOff: ["old-slug"], statuses: { "old-slug": "gotowe", other: "czeka" }, titles: { "old-slug": "Dawna rozmowa", [old.path]: "Projekt" },
+    } as unknown as Layout;
+    expect({ ...layout, ...forgetOldSession(layout, "old-slug") }).toEqual({
+      lanes: [[old.path]], hiddenSessionSlugs: ["other"], pinned: [old.path], unread: [], muted: ["other"], lensesOff: [], statuses: { other: "czeka" }, titles: { [old.path]: "Projekt" },
+    });
   });
 });
 

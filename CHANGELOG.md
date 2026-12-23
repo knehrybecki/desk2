@@ -31,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Manager mode: the lead closes a session as soon as its work is done and merged, so the list shows only the ones that still have something to do.
 
 ### Fixed
+- A session opened by an agent or from the phone is always on the list of sessions, and its task reaches it. Before, it could take over the slug of an older session that you had hidden, start hidden as well, and be closed with an error. It no longer takes over the name, pin or mute of that session either.
+- When an agent asks Desk to show a session, it hears an error if the window does not show it.
 - A conversation no longer scrolls sideways. Wide tables, code and changes in files scroll inside their own frame.
 - Cmd+1-9, Cmd+D, Cmd+T and the other shortcuts of the sessions screen work while the focus is in a chat or a terminal.
 - A click in a chat makes its session the active one, and Cmd+1-9 follows the order shown on the screen.

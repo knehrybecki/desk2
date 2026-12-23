@@ -60,6 +60,8 @@ export type PhoneAskAction = Picked<PhoneAction>
   /** How the chat of a session stands before a further task; `model`: what the rules would take for it. */
   | { kind: "fit"; slug: string; size: RoutingSize; model: string }
   | { kind: "account"; slug: string }
+  /** Answered once the session is on the list; an error when it does not get there. */
+  | { kind: "shown"; slug: string }
   | { kind: "assign"; slug: string; text: string }
   | { kind: "tune"; slug: string; model?: string | null; effort?: string | null }
   /** Said to a bot that called (`call`: which call). `greeting`: what the bot said first, only with the first words. */
@@ -105,6 +107,7 @@ export class PhoneBridge {
         return initialTileView(ask.agent, layout ?? {}, ask.delegated ? "" : "#?view=chat") === "chat";
       }
       case "begin": return this.begin(ask);
+      case "shown": return this.shown(ask.slug);
       case "account": {
         const id = this.tile(ask.slug);
         const thread = id ? this.p.store.get(id) : undefined;
@@ -368,23 +371,29 @@ export class PhoneBridge {
     });
   }
 
+  private async shown(slug: string) {
+    const { qc, desk } = this.p;
+    void qc.refetchQueries({ queryKey: ["sessions"] });
+    const until = Date.now() + NEW_SESSION_MS;
+    while (!desk().sessions.some((s) => s.slug === slug)) {
+      if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
+      await later(100, null);
+    }
+    return true;
+  }
+
   /** The first message of a session that the phone, or another session, has just opened. */
   private async begin({ slug, text, model, effort, usualEffort, reason }:Extract<PhoneAskAction, { kind: "begin" }>) {
     const { store, qc, desk } = this.p;
     // A tile with this slug was here before: neither its conversation nor its permissions are this one's.
     forgetTileChat(slug);
     if (store.get(tileChatId(slug))) this.p.kept.remove(tileChatId(slug));
-    void qc.refetchQueries({ queryKey: ["sessions"] });
-    const until = Date.now() + NEW_SESSION_MS;
     // The computer waits a little longer than this for the whole answer: the models are read in the meantime.
     const chosen = !!(model || effort || usualEffort);
     // A chat starts with high effort when nobody set one, which the chosen model may not have.
     const choice = { model, effort, usualEffort: usualEffort || "high" };
     if (chosen) void this.catalog();
-    while (!desk().sessions.some((s) => s.slug === slug)) {
-      if (Date.now() > until) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));
-      await later(100, null);
-    }
+    await this.shown(slug);
     sessionTileViews.set(slug, "chat");
     const id = this.tile(slug);
     if (!id) throw new Error(desk().tr("Okno Deska nie pokazało jeszcze tej sesji."));

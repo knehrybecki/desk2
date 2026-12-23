@@ -12,7 +12,7 @@ import { applyPrefs, hasStored, setPrefs } from "@/state/prefs";
 import { createAutostartScheduler } from "@/state/autostart";
 import { autostartKeys, resumeAll } from "@/state/restore";
 import {
-  legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupSessionExists, storedSessionKey,
+  legacySessionKey, parseStoredSession, forgetOldSession, rememberTile, reopenTile, restoreAccount, startupSessionExists, storedSessionKey,
 } from "@/state/sessionParity";
 import { releaseReservedInstance, reserveNextInstance, type InFlightInstances } from "@/state/sessionInstance";
 import { switchClaudeAccount, switchedTileLayout } from "@/state/accountSwitch";
@@ -368,6 +368,30 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
     [qc],
   );
   const updateLayout = useCallback((patch: Partial<Layout>) => persistLayout(patch), [persistLayout]);
+
+  // Slugs are used again. What the person hid or named under this one was another session: without this a session
+  // opened by an agent could start hidden, and its task would not reach it.
+  useEffect(() => {
+    const show = (slug: string, path: string, patch: (layout: Layout) => Partial<Layout>) => {
+      setHiddenSlugs((prev) => prev.has(slug) ? new Set([...prev].filter((item) => item !== slug)) : prev);
+      void persistLayout((layout) => ({ ...patch(layout), ...(path && unhideProject(layout, path)) })).catch(console.warn);
+      void qc.refetchQueries({ queryKey: ["sessions"] });
+    };
+    let off: (() => void) | undefined;
+    let gone = false;
+    void api.onSessionOpened(({ slug, path }) => {
+      closedSessionsRef.current.delete(slug);
+      show(slug, path, (layout) => forgetOldSession(layout, slug));
+    }).then((fn) => { if (gone) fn(); else off = fn; });
+    // Someone asks to see this very session, also when it was taken off the list before.
+    const onFocus = (ev: Event) => {
+      const { slug = "", projectPath = "" } = (ev as CustomEvent<{ slug?: string; projectPath?: string }>).detail ?? {};
+      const hidden = qc.getQueryData<Bootstrap>(["bootstrap"])?.layout.hiddenSessionSlugs ?? [];
+      if (hidden.includes(slug)) show(slug, projectPath, () => ({ hiddenSessionSlugs: hidden.filter((item) => item !== slug) }));
+    };
+    window.addEventListener("desk2:focus-session", onFocus);
+    return () => { gone = true; off?.(); window.removeEventListener("desk2:focus-session", onFocus); };
+  }, [persistLayout, qc]);
 
   const openProjectSession = useCallback(
     async (path: string, agent = "claude", opts: OpenOptions = {}) => {

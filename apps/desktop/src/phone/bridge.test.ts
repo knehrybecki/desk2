@@ -202,6 +202,22 @@ describe("sessions", () => {
     expect(models.find((m) => m.id === "odd")).not.toHaveProperty("rates");
   });
 
+  it("says that a session is shown only when it is on the list", async () => {
+    vi.useFakeTimers();
+    try {
+      const { bridge, now } = setup();
+      const missing = expect(bridge.answer({ kind: "shown", slug: "new" })).rejects.toThrow("nie pokazało");
+      await vi.advanceTimersByTimeAsync(16_000);
+      await missing;
+      const done = bridge.answer({ kind: "shown", slug: "new" });
+      now.sessions = [...now.sessions, session("new", "/a")];
+      await vi.advanceTimersByTimeAsync(200);
+      await expect(done).resolves.toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("gives a new session its first message once the window has it", async () => {
     const { bridge, backend, now } = setup();
     const done = bridge.answer({ kind: "begin", slug: "new", text: "Zadanie" });

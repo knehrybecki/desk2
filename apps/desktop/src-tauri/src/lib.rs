@@ -1011,6 +1011,10 @@ fn open_session_selected(
         }
         start_terminal(handle, &app, &info, command, extra, &acct_env, nesting_depth, saved_layout.perm_for(&info.agent), permit)
     })?;
+    // The window remembers by slug what the person hid, named or muted; a conversation that goes on keeps it.
+    if !restore && resume.is_none() {
+        let _ = handle.emit_to("main", chat_mcp::OPENED_EVENT, serde_json::json!({ "slug": slug, "path": info.path }));
+    }
     Ok(slug)
 }
 
@@ -2903,7 +2907,8 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn focus_session(&self, slug: &str) -> Result<(), String> {
-        chat_mcp::focus_session(&self.app, slug, "", "", "")
+        chat_mcp::focus_session(&self.app, slug, "", "", "")?;
+        phone_host::shown(&self.app, slug)
     }
 
     fn open_screen(&self, screen: &str) -> Result<(), String> {

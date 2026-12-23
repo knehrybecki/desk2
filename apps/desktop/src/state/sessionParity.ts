@@ -116,6 +116,16 @@ export function rememberTile(layout: Layout, session: SessionInfo, open: boolean
   };
 }
 
+/** The layout without what it kept for an older session with this slug: a new one starts visible and without a name. */
+export function forgetOldSession(layout: Layout, slug: string): Partial<Layout> {
+  const without = (list?: string[]) => list?.filter((item) => item !== slug);
+  const cut = <T,>(map?: Record<string, T>) => map && Object.fromEntries(Object.entries(map).filter(([key]) => key !== slug));
+  return {
+    hiddenSessionSlugs: without(layout.hiddenSessionSlugs), pinned: without(layout.pinned), unread: without(layout.unread),
+    muted: without(layout.muted), lensesOff: without(layout.lensesOff), statuses: cut(layout.statuses), titles: cut(layout.titles) ?? {},
+  };
+}
+
 /** Reattach a live session, or ask the backend to resume the same identity if it ended. */
 export async function reopenTile(
   slug: string,

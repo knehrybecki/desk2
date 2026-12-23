@@ -346,6 +346,11 @@ pub(crate) fn begin(app: &AppHandle, slug: &str, text: &str, model: Option<&str>
     phone_window::ask(app, &ask, WRITE).map(drop)
 }
 
+/// Waits until the window has this session on its list. An error says that it does not show it.
+pub(crate) fn shown(app: &AppHandle, slug: &str) -> Result<(), String> {
+    phone_window::ask(app, &json!({ "kind": "shown", "slug": slug }), WRITE).map(drop).map_err(Into::into)
+}
+
 /// Agent and account that the chat of a tile works with. `None`: the tile shows its terminal, or nobody answered.
 pub(crate) fn chat_agent(app: &AppHandle, slug: &str) -> Option<(String, Option<String>)> {
     let answer = phone_window::ask(app, &json!({ "kind": "account", "slug": slug }), READ).ok()?;
