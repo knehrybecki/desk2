@@ -335,7 +335,7 @@ export class Component extends DCLogic {
       changeHeight: e => actions.patchLayout({ dropdownHeight: Number(e.target.value) }),
       offset: s.preview ? 0 : -101,
       // --- Skróty ---
-      bindings, fixed: [{ name: this.tr('Wybierz kafelek'), combo: '⌘1–9' }, { name: this.tr('Kopiuj'), combo: '⌘C' }, { name: this.tr('Wklej'), combo: '⌘V' }],
+      bindings, fixed: [{ name: this.tr('Sesja w projekcie'), combo: '⌘1–9' }, { name: this.tr('Kopiuj'), combo: '⌘C' }, { name: this.tr('Wklej'), combo: '⌘V' }],
       // --- Agenci ---
       availableCount: availableNonShell.length,
       hasAvailableAgents: agentRows.length > 0,

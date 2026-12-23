@@ -337,18 +337,22 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         void api.lockDesk().then(() => setLocked(true)).catch(() => {});
       } else if (!paletteOpen && !runOpen && !newProjectOpen) {
         const idx = focusShortcutIndex(e);
-        if (idx !== null && sessions[idx]) {
+        if (idx !== null && sessions.length) {
           e.preventDefault();
-          // The sessions screen numbers them in its own order.
+          // The sessions screen numbers them itself. Elsewhere too, the number counts in the project of the active session.
           const pick = new CustomEvent("desk-shortcut", { detail: `session${idx + 1}`, cancelable: true });
           window.dispatchEvent(pick);
-          if (!pick.defaultPrevented) setActiveSlug(sessions[idx].slug);
+          if (pick.defaultPrevented) return;
+          const rootOf = (path: string) => projects.find((p) => p.path === path)?.worktreeOf ?? path;
+          const active = sessions.find((s) => s.slug === activeSlug) ?? sessions[0];
+          const target = sessions.filter((s) => rootOf(s.path) === rootOf(active.path))[idx];
+          if (target) setActiveSlug(target.slug);
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [accountAsk, accountSwitchSlug, keys, newProjectOpen, paletteOpen, runOpen, sessions, setLocked]);
+  }, [accountAsk, accountSwitchSlug, activeSlug, keys, newProjectOpen, paletteOpen, projects, runOpen, sessions, setLocked]);
 
   const persistLayout = useCallback(
     async (patch: Partial<Layout> | ((layout: Layout) => Partial<Layout>)) => {

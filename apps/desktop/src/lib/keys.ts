@@ -24,6 +24,8 @@ export const OPTION_KEYS = [
   ["close", "Zamknij kafelek", "⌘Q"],
   ["kill", "Zabij sesję", "⌘⇧Q"],
   ["arrange", "Ułóż", "⌘L"],
+  ["prevProject", "Poprzedni projekt", "⌘←"],
+  ["nextProject", "Następny projekt", "⌘→"],
   ["restore", "Przywróć zamknięty", "⌘⇧T"],
   ["peekWaiting", "Agent czekający najdłużej", "⌘⇧U"],
   ["sendSelection", "Wyślij zaznaczenie do agenta", "⌥⌘L"],

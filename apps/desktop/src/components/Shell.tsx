@@ -423,7 +423,9 @@ function ShellInner() {
       }
       else if (active === "sesje" && !paletteOpen && !historyOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
         // The focus is outside the screen, e.g. on nothing after the sidebar with the focus was folded.
-        const id = (["sidebar", "second", "terminal"] as const).find((x) => matchesKeyEvent(e, x, keys));
+        const text = (e.target as Element | null)?.closest?.("input, textarea, select, [contenteditable]");
+        const id = (["sidebar", "second", "terminal"] as const).find((x) => matchesKeyEvent(e, x, keys))
+          ?? (text ? undefined : (["prevProject", "nextProject"] as const).find((x) => matchesKeyEvent(e, x, keys)));
         if (id) { e.preventDefault(); window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: id, cancelable: true })); return; }
       }
       if (!e.defaultPrevented && matchesKeyEvent(e, "quit", keys)) { e.preventDefault(); setPaletteOpen(false); setRunOpen(false); setNewProjectOpen(false); setDlg({ kind: "quit" }); }

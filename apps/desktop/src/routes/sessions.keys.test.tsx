@@ -43,10 +43,11 @@ beforeEach(async () => {
   setPrefs({ lang: "pl" });
   const boot = await api.bootstrap();
   const session = (slug: string, agent: string, view: string) => ({ slug, path: `/p/${slug}`, agent, instance: 0, view });
+  const second = { ...session("two", "claude", "chat"), path: "/p/one" };
   Object.assign(desk, {
     home: "/p", layout: { ...boot.layout, keys: {}, lanes: [[]], slept: [], hiddenProjects: [], unread: [] },
     projects: [], hiddenSessions: [], states: [], branches: new Map(), dirtyCounts: new Map(),
-    sessions: [session("one", "claude", "chat"), session("two", "claude", "chat"), session("term", "shell", "term")],
+    sessions: [session("one", "claude", "chat"), second, session("term", "shell", "term")],
     accounts: [], agents: [{ id: "claude", installed: true }], accountSwitchSlug: null, accountAsk: null, activeSlug: "one",
     setActiveSlug: vi.fn(), setAccountSwitchSlug: vi.fn(), openProjectSession: vi.fn(async () => ""), closeSessionTile: vi.fn(),
     restoreSessionTiles: vi.fn(), restoreLatestSessionTile: vi.fn(), killSession: vi.fn(), updateLayout: vi.fn(async () => {}),
@@ -77,8 +78,36 @@ describe("shortcuts inside a tile", () => {
     expect(desk.openProjectSession).toHaveBeenLastCalledWith(`/p/${slug}`, "shell");
     await press(at, "d", "KeyD");
     expect(desk.openProjectSession).toHaveBeenLastCalledWith(`/p/${slug}`, "claude", expect.objectContaining({ view: "chat" }));
-    await press(at, "2", "Digit2");
+  });
+
+  it("⌘1–9 count the sessions of the shown project, and a number it has not does nothing", async () => {
+    await open("one");
+    await press(field('[data-composer$="one"]'), "3", "Digit3");
+    expect(desk.setActiveSlug).not.toHaveBeenCalled();
+    await press(field('[data-composer$="one"]'), "2", "Digit2");
     expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+    expect([...host.querySelectorAll(".ftab .se-key")].map((e) => e.textContent)).toEqual(["⌘1", "⌘2"]);
+    expect([...host.querySelectorAll<HTMLElement>(".se-item .se-key")].map((e) => [e.textContent, e.dataset.on]))
+      .toEqual([["⌘1", "true"], ["⌘2", "true"], ["⌘1", "false"]]);
+  });
+
+  it("⌘← / ⌘→ go between projects and come back to the session last used there", async () => {
+    await open("two");
+    expect([...host.querySelectorAll(".se-project .se-key")].map((e) => e.textContent)).toEqual(["", "⌘→"]);
+    await press(field('[data-composer$="two"]'), "ArrowLeft", "ArrowLeft");
+    expect(desk.setActiveSlug).not.toHaveBeenCalled();
+    await press(field('[data-composer$="two"]'), "ArrowRight", "ArrowRight");
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("term");
+    await open("term");
+    await press(field('[data-term="term"]'), "ArrowLeft", "ArrowLeft");
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+  });
+
+  it("⌘→ stays in the line while a message is being written", async () => {
+    await open("one");
+    field('[data-composer$="one"]').value = "napisane";
+    expect((await press(field('[data-composer$="one"]'), "ArrowRight", "ArrowRight")).defaultPrevented).toBe(false);
+    expect(desk.setActiveSlug).not.toHaveBeenCalled();
   });
 
   it("⌘S folds and unfolds the sidebar from the chat", async () => {

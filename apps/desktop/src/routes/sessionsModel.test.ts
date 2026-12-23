@@ -7,7 +7,7 @@ import { flowSessions } from "./flow/flowModel";
 import {
   ageText,
   answerFrameApproval,
-  buildSesModel,
+  branchRows, buildSesModel,
   claudeCacheCountdown,
   frameApproval,
   nestSessions,
@@ -126,6 +126,11 @@ describe("sessions model", () => {
 
     const renamed = buildSesModel({ ...input, layout: { ...layout, titles: { "sklep-codex": "Mój łowca" } } });
     expect(renamed.sessions[0].title).toBe("Mój łowca");
+  });
+
+  it("shows a branch once, also when two folders are on it", () => {
+    const rows = branchRows([{ id: "/p", branch: "main" }, { id: "/p-a", branch: "feat" }, { id: "/p-b", branch: "main" }, { id: "/p-c", branch: "" }, { id: "/p-d", branch: "" }]);
+    expect(rows.map((r) => [r.wt.id, [...r.ids]])).toEqual([["/p", ["/p", "/p-b"]], ["/p-a", ["/p-a"]], ["/p-c", ["/p-c"]], ["/p-d", ["/p-d"]]]);
   });
 
   it("formats ages", () => {

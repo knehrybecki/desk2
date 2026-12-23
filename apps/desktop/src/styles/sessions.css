@@ -18,6 +18,12 @@
 .se .seg button[aria-pressed=true]{color:var(--fg);background:var(--elevated-2);box-shadow:var(--specular),0 1px 3px var(--stage)}
 .se .se-views button[aria-pressed=true]{background:var(--se-tint);color:var(--accent);box-shadow:inset 0 0 0 1px var(--se-line)}
 .se .se-key{font:11px var(--font-mono);opacity:.76}
+.se .se-key:empty{display:none}
+.se :is(.ftab,.se-tree,.se-agent) .se-key{flex:none;margin-left:auto;color:var(--fg-muted)}
+.se .se-key[data-on=false]{opacity:.35}
+/* Under the state, so the key takes no width from the title. */
+.se .se-end{display:flex;flex-direction:column;align-items:center;gap:3px;flex:none}
+.se .se-end .se-key{margin:0;font-size:10px;line-height:11px}
 .se .se-small{font-size:11px;line-height:16px}
 .se .chev{width:12px;height:12px;color:var(--fg-muted);transition:transform .16s}
 .se .chev[data-open=false]{transform:rotate(-90deg)}

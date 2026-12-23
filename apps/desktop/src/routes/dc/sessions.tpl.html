@@ -24,6 +24,7 @@
 <sc-if value="{{proj.pinned}}" hint-placeholder-val="{{false}}"><span class="se-flag" aria-hidden="true">📌</span></sc-if>
 <sc-if value="{{proj.muted}}" hint-placeholder-val="{{false}}"><span class="se-flag" aria-hidden="true">⌀</span></sc-if>
 <sc-if value="{{proj.groupName}}" hint-placeholder-val="{{false}}"><span class="se-flag cut">{{proj.groupName}}</span></sc-if>
+<span class="se-key" aria-hidden="true">{{proj.key}}</span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{proj.name}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 <button class="icon-btn" title="Nowa sesja w {{proj.name}}" aria-label="Nowa sesja w {{proj.name}}" onClick="{{proj.newSession}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -50,7 +51,7 @@
 <span class="se-face"><desk-avatar id="{{entry.agent}}" size="sm" status="{{entry.status}}" working="{{entry.working}}"></desk-avatar><sc-if value="{{entry.manager}}" hint-placeholder-val="{{false}}"><span class="se-crown" role="img" aria-label="Kierownik" title="Kierownik"><svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294zM5 21h14"/></svg></span></sc-if></span>
 <span class="grow"><span class="se-task cut">{{entry.title}}</span><span class="se-meta mono"><span class="cut">{{entry.model}}</span><sc-if value="{{entry.hasAge}}" hint-placeholder-val="{{false}}"><span>·</span><span>{{entry.age}}</span></sc-if><sc-if value="{{entry.hasCacheTimer}}" hint-placeholder-val="{{false}}"><span class="se-cache-timer" title="Czas ważności cache promptów Claude">⏱ {{entry.cacheCountdown}}</span></sc-if></span></span>
 <sc-if value="{{entry.lead}}" hint-placeholder-val="{{false}}"><span class="badge">główna</span></sc-if>
-<span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span>
+<span class="se-end"><span class="se-state" data-status="{{entry.status}}" aria-label="{{entry.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{entry.icon}}"/></svg></span><span class="se-key" data-on="{{entry.keyOn}}" aria-hidden="true">{{entry.key}}</span></span>
 </button>
 <button class="icon-btn se-more" type="button" data-ctx-more="true" aria-haspopup="menu" aria-label="Więcej działań · {{entry.title}}" title="Więcej działań"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0m6.5 0a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0"/></svg></button>
 </div>
@@ -82,7 +83,7 @@
 <div class="ftab" data-on="{{tab.active}}" data-tab="{{tab.id}}" data-ctx-kind="session" data-ctx-id="{{tab.id}}" data-ctx-path="{{tab.path}}" data-ctx-project="{{tab.projPath}}" data-ctx-name="{{tab.title}}" data-ctx-slug="{{tab.slug}}">
 <button class="row grow" aria-pressed="{{tab.active}}" onClick="{{tab.pick}}" title="{{tab.tooltip}}">
 <span class="se-state" data-status="{{tab.status}}" aria-label="{{tab.stateText}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{tab.icon}}"/></svg></span>
-<desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut">{{tab.title}}</span>
+<desk-avatar id="{{tab.agent}}" size="xs" status="{{tab.status}}" working="{{tab.working}}"></desk-avatar><span class="cut grow">{{tab.title}}</span><span class="se-key" aria-hidden="true">{{tab.key}}</span>
 </button>
 <button class="icon-btn" onClick="{{tab.close}}" aria-label="Zamknij i zakończ {{tab.title}}" title="Zamknij i zakończ sesję"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
@@ -214,7 +215,7 @@
 <div class="row grow se-agents" data-many="{{pane.many}}">
 <sc-for list="{{pane.choices}}" as="choice" hint-placeholder-count="1">
 <button class="row se-agent" aria-pressed="{{choice.selected}}" onClick="{{choice.pick}}" title="{{choice.tooltip}}" data-choice="{{choice.id}}">
-<desk-avatar id="{{choice.agent}}" size="xs" status="{{choice.status}}" waiting="{{choice.wait}}" working="{{choice.working}}"></desk-avatar>{{choice.name}}
+<desk-avatar id="{{choice.agent}}" size="xs" status="{{choice.status}}" waiting="{{choice.wait}}" working="{{choice.working}}"></desk-avatar>{{choice.name}}<span class="se-key" aria-hidden="true">{{choice.key}}</span>
 <sc-if value="{{choice.wait}}" hint-placeholder-val="{{false}}"><span class="dot dot--amber"></span></sc-if>
 </button>
 </sc-for>

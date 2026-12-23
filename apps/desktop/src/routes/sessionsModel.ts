@@ -33,6 +33,17 @@ export interface SesSession {
 export interface SesHelper { id: string; name: string; task: string; status: "running" | "done" | "failed" }
 export interface SesModel{ projects: SesProject[]; sessions: SesSession[] }
 
+/** The branch rows of a project in the tree. Folders on the same branch share one row, the first folder's; an unknown branch joins none. */
+export function branchRows<T extends { id: string; branch: string }>(worktrees: T[]): { wt: T; ids: Set<string> }[] {
+  const rows: { wt: T; ids: Set<string> }[] = [];
+  for (const wt of worktrees) {
+    const same = wt.branch ? rows.find((row) => row.wt.branch === wt.branch) : undefined;
+    if (same) same.ids.add(wt.id);
+    else rows.push({ wt, ids: new Set([wt.id]) });
+  }
+  return rows;
+}
+
 /**
  * The rows of one worktree as a tree: each session followed by the ones it gave
  * work to, wherever in the project those run. `all` are the project's sessions.
@@ -75,6 +86,13 @@ export interface SessionThreadOverride {
   /** Whether Manager mode is on in the chat. */
   manager?: boolean;
   helpers?: SesHelper[];
+}
+
+/** Sessions of a project in the order of the work tree. */
+export function orderedSessions<T extends { id: string; projId: string; wtId: string; parent?: string }>(project: { id: string; worktrees: SesWorktree[] }, all: T[]): T[] {
+  const own = all.filter((x) => x.projId === project.id);
+  const rows = branchRows(project.worktrees).flatMap(({ ids }) => nestSessions(own.filter((x) => ids.has(x.wtId)), own).map((row) => row.entry));
+  return [...new Set([...rows, ...own])];
 }
 
 export interface SesInput {

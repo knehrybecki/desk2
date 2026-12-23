@@ -2,10 +2,10 @@
 import { DCLogic } from "@/dc/logic";
 import { alwaysText } from "@/lib/chatModel";
 import { TileViewChoices } from "@/lib/chatUi";
-import { focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
-import { hasDeskModifier } from "@/lib/platform";
+import { displayCombo, focusShortcutIndex, matchesKeyEvent } from "@/lib/keys";
+import { fmtKey, hasDeskModifier } from "@/lib/platform";
 import { classifyFile, isNativePreviewKind, normalizePreviewUrl, parseDelimitedRows } from "../filesModel";
-import { answerFrameApproval, frameApproval, nestSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
+import { answerFrameApproval, branchRows, frameApproval, nestSessions, orderedSessions, pickPreviewFile, resolveProjectRoleAccess, worktreeBranchInput, worktreePathPreview } from "../sessionsModel";
 
 const IC_LAPTOP = 'M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16';
 const IC_SERVER = 'M2 6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 14a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM6 8h.01M6 16h.01';
@@ -762,11 +762,48 @@ export class Component extends DCLogic {
     }
     if (id === 'close') { this.closeFocused(); return true; }
     if (id === 'sidebar') { this.toggleTree(); return true; }
-    // `session3` is ⌘3: the numbers follow the order shown here.
+    if (id === 'prevProject' || id === 'nextProject') { this.stepProject(id === 'nextProject' ? 1 : -1); return true; }
+    // `session3` is ⌘3: the third session of the shown project. A number that it has not is nobody else's.
     const nth = /^session([1-9])$/.exec(id);
-    const target = nth && s.sessions[Number(nth[1]) - 1];
-    if (target) { this.focusSession(target.id); return true; }
+    if (nth && s.sessions.length) {
+      const target = this.projectSessions(this.shownProject())[Number(nth[1]) - 1];
+      if (target) this.focusSession(target.id);
+      return true;
+    }
     return false;
+  }
+
+  /** The project whose sessions ⌘1–9 reach. */
+  shownProject() {
+    const s = this.state;
+    return (s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0])?.projId ?? s.focusedProj;
+  }
+
+  /** Sessions of a project in the order of the work tree; the tabs and ⌘1–9 follow it. */
+  projectSessions(projId) {
+    const project = this.state.projects.find((p) => p.id === projId) || { id: projId, worktrees: [] };
+    return orderedSessions(project, this.state.sessions);
+  }
+
+  /** "⌘2" of a session: every project counts from 1. */
+  sessionKey(sess) {
+    const n = this.projectSessions(sess.projId).findIndex((x) => x.id === sess.id) + 1;
+    return n > 0 && n <= 9 ? fmtKey('⌘' + n) : '';
+  }
+
+  /** The open project before or after the shown one, in the order of the work tree, without wrapping round. */
+  neighbourProject(step) {
+    const open = this.state.projects.filter((p) => this.state.sessions.some((x) => x.projId === p.id));
+    const at = open.findIndex((p) => p.id === this.shownProject());
+    return at < 0 ? undefined : open[at + step];
+  }
+
+  /** ⌘← / ⌘→: to the session last used in that project. */
+  stepProject(step) {
+    const proj = this.neighbourProject(step);
+    if (!proj) return;
+    const own = this.projectSessions(proj.id);
+    this.focusSession((own.find((x) => x.id === this.state.activeTabByProj[proj.id]) || own[0]).id);
   }
 
   /** In a narrow window the tree is a drawer, so what is on the screen decides, not `showTree` alone. */
@@ -805,12 +842,14 @@ export class Component extends DCLogic {
       // Session shortcuts with ⌘ do not edit text, so they work from the chat composer too.
       const idx = focusShortcutIndex(e);
       const id = idx !== null ? `session${idx + 1}`
-        : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys));
+        : editMod && !e.altKey && !e.shiftKey && ['second', 'terminal', 'run', 'newProject', 'sidebar'].find((x) => matchesKeyEvent(e, x, keys))
+        // With a text in the field these keys go to the start and the end of the line.
+        || (tag !== 'select' && !e.target.value && ['prevProject', 'nextProject'].find((x) => matchesKeyEvent(e, x, keys)));
       if (id && this.runShortcutAction(id)) { e.preventDefault(); e.stopPropagation?.(); }
       return;
     }
 
-    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account', 'sidebar']
+    const handled = ['full', 'preview', 'arrange', 'second', 'restore', 'terminal', 'run', 'newProject', 'fold', 'kill', 'close', 'account', 'sidebar', 'prevProject', 'nextProject']
       .find((id) => matchesKeyEvent(e, id, keys));
     if (handled) { e.preventDefault(); e.stopPropagation?.(); this.runShortcutAction(handled); }
     else if (mod && (k === '-' || k === '_')) { e.preventDefault(); this.setFont(Math.max(10, s.font - 1)); }
@@ -948,6 +987,7 @@ export class Component extends DCLogic {
       id: sess.id,
       agent: sess.agent,
       name: sess.name,
+      key: this.sessionKey(sess),
       status: sess.status,
       tooltip: proj.name + ' · ' + sess.title + ' (' + st.stateText + ')',
       selected,
@@ -959,7 +999,7 @@ export class Component extends DCLogic {
 
   buildFrame(proj, panesOverride, forceBodyClass) {
     const s = this.state;
-    const pSessions = s.sessions.filter((x) => x.projId === proj.id);
+    const pSessions = this.projectSessions(proj.id);
     if (proj.empty || !pSessions.length) {
       return {
         empty: true,
@@ -1177,6 +1217,10 @@ export class Component extends DCLogic {
     const curSess = s.sessions.find((x) => x.id === s.focusedSess) || s.sessions[0] || null;
     const curProj = curSess ? (s.projects.find((p) => p.id === curSess.projId) || s.projects[0]) : s.projects[0];
 
+    const shownProj = this.shownProject();
+    const prevProj = this.neighbourProject(-1);
+    const nextProj = this.neighbourProject(1);
+
     const hosts = HOSTS.filter((h) => h.id === 'local' || s.projects.some((p) => p.hostId === h.id)).map((h) => {
       const hProjs = s.projects.filter((p) => p.hostId === h.id);
       const hCount = s.sessions.filter((x) => hProjs.some((p) => p.id === x.projId)).length;
@@ -1189,8 +1233,8 @@ export class Component extends DCLogic {
         toggle: () => this.setState((prev) => ({ hostOpen: { ...prev.hostOpen, [h.id]: prev.hostOpen[h.id] === false } })),
         projects: hProjs.map((p) => {
           const pSess = s.sessions.filter((x) => x.projId === p.id);
-          const pWts = p.worktrees.map((wt) => {
-            const rows = nestSessions(pSess.filter((x) => x.wtId === wt.id), pSess);
+          const pWts = branchRows(p.worktrees).map(({ wt, ids }) => {
+            const rows = nestSessions(pSess.filter((x) => ids.has(x.wtId)), pSess);
             const wSess = rows.map((row) => row.entry);
             const wtStatus = wSess.some((x) => x.status === 'waiting') ? 'waiting' : (wSess.some((x) => x.status === 'working') ? 'working' : 'idle');
             const wtColor = wtStatus === 'working' || wtStatus === 'waiting' ? 'var(--amber)' : 'var(--emerald)';
@@ -1242,6 +1286,9 @@ export class Component extends DCLogic {
                   stateText: tm.stateText,
                   icon: tm.icon,
                   active: en.id === s.focusedSess,
+                  key: this.sessionKey(en),
+                  // Numbers of the other projects work after ⌘← / ⌘→.
+                  keyOn: p.id === shownProj,
                   tooltip: p.name + ' · ' + wt.branch + ' · ' + en.title + (en.why ? '\n' + en.why : ''),
                   pick: () => this.focusSession(en.id)
                 };
@@ -1260,6 +1307,7 @@ export class Component extends DCLogic {
             unread: !!p.unread,
             muted: !!p.muted,
             groupName: p.groupName || '',
+            key: p.id === prevProj?.id ? displayCombo('prevProject', this.props.keys) : p.id === nextProj?.id ? displayCombo('nextProject', this.props.keys) : '',
             open: s.projOpen[p.id] !== false,
             empty: p.empty || !s.sessions.some((x) => x.projId === p.id),
             reopen: () => this.reopenProject(p.id),
@@ -1291,7 +1339,7 @@ export class Component extends DCLogic {
 
     // Scope top-bar tabs strictly to the active project/session so switching projects switches tabs cleanly.
     const activeProjId = (curSess && curSess.projId) || s.focusedProj || (s.projects[0] && s.projects[0].id) || null;
-    const scopedTabs = activeProjId ? s.sessions.filter((en) => en.projId === activeProjId) : s.sessions;
+    const scopedTabs = activeProjId ? this.projectSessions(activeProjId) : s.sessions;
     const tabs = scopedTabs.map((en) => {
       const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
       const tm = treeStatusMeta(en.status);
@@ -1307,6 +1355,7 @@ export class Component extends DCLogic {
         stateText: tm.stateText,
         icon: tm.icon,
         title: en.title,
+        key: this.sessionKey(en),
         tooltip: (p ? p.name + ' · ' : '') + en.name + ' · ' + en.title,
         pick: () => this.focusSession(en.id),
         close: () => this.closeSession(en)
@@ -1317,8 +1366,7 @@ export class Component extends DCLogic {
       .filter((x) => x.id !== (curSess && curSess.id))
       .slice(0, 9)
       .map((en) => {
-        const i = s.sessions.indexOf(en) + 1;
-        const key = i <= 9 ? '⌘' + i : '';
+        const key = en.projId === shownProj ? this.sessionKey(en) : '';
         const p = s.projects.find((pr) => pr.id === en.projId) || s.projects[0];
         const tm = treeStatusMeta(en.status);
         const lastLog = en.logs && en.logs.length ? en.logs[en.logs.length - 1].text : en.title;
