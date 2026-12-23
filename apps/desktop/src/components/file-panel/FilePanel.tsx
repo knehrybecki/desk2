@@ -38,6 +38,7 @@ import {
   type ProjectMemoryState,
 } from "@/lib/projectMemory";
 import { filesBackend } from "./backend";
+import { GitPane } from "./GitPane";
 import { SessionNote } from "./SessionNote";
 import { DataOutline } from "./DataOutline";
 import { CodePreview } from "./CodePreview";
@@ -439,7 +440,7 @@ function FilePanel({
   const toast = useToast();
   const key = JSON.stringify([root, sessionKey]);
   const [settings, setSettings] = useState<PanelSettings>(() => loadSettings(window.localStorage, key));
-  const [drawerMode, setDrawerMode] = useState<"files" | "memory">("files");
+  const [drawerMode, setDrawerMode] = useState<"files" | "memory" | "git">("files");
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "artifacts" | "changes">("all");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -566,7 +567,11 @@ function FilePanel({
               temporary={temporary}
             />
             {review && onReview && (
-              <button className="icon-btn" type="button" title={t("fp.reviewLink")} aria-label={t("fp.reviewLink")} onClick={onReview}>
+              <button className="icon-btn" type="button" title="Git" aria-label="Git" disabled={blocked}
+                onClick={() => {
+                  setDrawerMode("git");
+                  patch({ open: true });
+                }}>
                 <GitBranch size={16} />
               </button>
             )}
@@ -578,7 +583,7 @@ function FilePanel({
   }
 
   return (
-    <aside className="file-panel-open" aria-label={drawerMode === "memory" ? "Pamięć projektu" : t("filePanel.title")} style={{ width: settings.width }}>
+    <aside className="file-panel-open" aria-label={drawerMode === "memory" ? "Pamięć projektu" : drawerMode === "git" ? "Git" : t("filePanel.title")} data-narrow={settings.width < 340} style={{ width: settings.width }}>
       <div
         className="fp-resize"
         role="separator"
@@ -606,6 +611,8 @@ function FilePanel({
             type="button"
             role="tab"
             aria-selected={drawerMode === "files"}
+            aria-label="Pliki"
+            title="Pliki"
             className={drawerMode === "files" ? "active" : ""}
             onClick={() => setDrawerMode("files")}
           >
@@ -616,6 +623,8 @@ function FilePanel({
             type="button"
             role="tab"
             aria-selected={drawerMode === "memory"}
+            aria-label="Pamięć"
+            title="Pamięć"
             className={drawerMode === "memory" ? "active" : ""}
             onClick={() => setDrawerMode("memory")}
           >
@@ -623,13 +632,22 @@ function FilePanel({
             <span>Pamięć</span>
             {memState.items.length > 0 && <span className="fp-mem-count mono">{memState.items.length}</span>}
           </button>
+          {showSessionTools && review && onReview && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerMode === "git"}
+              aria-label="Git"
+              title="Git"
+              className={drawerMode === "git" ? "active" : ""}
+              onClick={() => setDrawerMode("git")}
+            >
+              <GitBranch size={13} aria-hidden="true" />
+              <span>Git</span>
+            </button>
+          )}
         </div>
         <span className="grow" />
-        {showSessionTools && review && onReview && (
-          <button className="icon-btn" type="button" title={t("fp.reviewLink")} aria-label={t("fp.reviewLink")} onClick={onReview}>
-            <GitBranch size={15} />
-          </button>
-        )}
         {drawerMode === "files" && (
           <button className="icon-btn" aria-label={t("filePanel.refresh")} onClick={() => void snapshot.refetch()}>
             <RefreshCw size={15} />
@@ -722,6 +740,8 @@ function FilePanel({
             </span>
           </footer>
         </>
+      ) : drawerMode === "git" && onReview ? (
+        <GitPane root={root} onReview={onReview} />
       ) : (
         <div className="fp-memory">
           <div className="fp-mem-toggle-row">
