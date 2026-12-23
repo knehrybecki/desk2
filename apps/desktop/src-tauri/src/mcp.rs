@@ -682,7 +682,7 @@ impl Terminal {
             project_path: self.project_path,
             token: token.into(),
             config_path: self.config_path,
-            // Long past the grace of a session that is only starting.
+            // Long past the grace of a session that is only starting, and the mark of `from_before`.
             registered_ms: 0,
             web_identity: generate_token(),
         }
@@ -713,6 +713,11 @@ impl ActiveSession {
     /// An agent in a terminal that can reach Desk, so it has to be known after a restart too.
     fn outlives_desk(&self) -> bool {
         self.chat.is_none() && !self.computer_only && !self.token.is_empty()
+    }
+
+    /// Its token is from before the last start of Desk (see `Terminal::session`).
+    fn from_before(&self) -> bool {
+        self.registered_ms == 0
     }
 }
 
@@ -754,6 +759,39 @@ pub struct McpEngine {
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     seq: AtomicU64,
     stopped: AtomicBool,
+    /// Whether the connection from the first address to the second belongs to the person Desk runs for.
+    own_connection: fn(SocketAddr, SocketAddr) -> bool,
+}
+
+/// While Desk was away, another user of this computer could take its port and be sent the tokens of the
+/// terminals. So a token from before a restart counts only from a process of the same user.
+#[cfg(target_os = "macos")]
+fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
+    // lsof names the connection from the side of the process that holds it, so Desk's own end does not match.
+    let wanted = format!("n{client}->{server}");
+    std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-a", "-u", &unsafe { libc::getuid() }.to_string(), &format!("-iTCP@{client}"), "-Fn"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line == wanted))
+}
+
+#[cfg(target_os = "linux")]
+fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
+    let hex = |addr: SocketAddr| match addr {
+        SocketAddr::V4(a) => format!("{:08X}:{:04X}", u32::from_ne_bytes(a.ip().octets()), a.port()),
+        SocketAddr::V6(_) => String::new(),
+    };
+    let (client, server, user) = (hex(client), hex(server), unsafe { libc::getuid() }.to_string());
+    std::fs::read_to_string("/proc/net/tcp").is_ok_and(|table| table.lines().any(|line| {
+        let f: Vec<_> = line.split_whitespace().collect();
+        f.len() > 7 && f[1] == client && f[2] == server && f[7] == user
+    }))
+}
+
+/// Terminals do not outlive Desk here.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn own_connection(_: SocketAddr, _: SocketAddr) -> bool {
+    false
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -1645,6 +1683,7 @@ impl McpEngine {
             shutdown_tx: Mutex::new(None),
             seq: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
+            own_connection,
         })
     }
 
@@ -4153,6 +4192,7 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
 }
 
 async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<(), String> {
+    let ends = stream.peer_addr().ok().zip(stream.local_addr().ok());
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let parsed = match read_http_request(&mut reader).await {
@@ -4201,7 +4241,15 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
 
     // Authenticate every request on /mcp before inspecting method/body.
     let auth = headers.get("authorization").map(String::as_str);
-    let Some(session) = engine.authenticate(auth) else {
+    let mut session = engine.authenticate(auth);
+    if session.as_ref().is_some_and(ActiveSession::from_before) {
+        let own = engine.own_connection;
+        let check = tokio::task::spawn_blocking(move || ends.is_some_and(|(client, server)| own(client, server)));
+        if !matches!(tokio::time::timeout(HTTP_IO_TIMEOUT, check).await, Ok(Ok(true))) {
+            session = None;
+        }
+    }
+    let Some(session) = session else {
         let body = serde_json::to_vec(&jsonrpc_error(
             Value::Null,
             -32001,
@@ -5707,6 +5755,35 @@ mod tests {
         let (desk, ..) = start_desk(&rt, tmp.path());
         assert_eq!(desk.status().active_sessions, 0);
         assert_ne!(asks(&new), 200);
+    }
+
+    /// Somebody else on this computer could have had the port, and with it the tokens, while Desk was away.
+    #[cfg(unix)]
+    #[test]
+    fn a_token_from_before_a_restart_counts_only_from_the_same_user() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let old = desk.register_tile_session("old", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        let (mut desk, ..) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        Arc::get_mut(&mut desk).unwrap().own_connection = |_, _| false;
+        let (listener, _) = desk.bind_loopback().unwrap();
+        let srv = desk.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let new = desk.register_tile_session("new", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        // Also when asked again, after the session was found once.
+        assert_eq!([&old, &old, &new].map(asks), [401, 401, 200]);
+
+        // The real check knows the end of the caller from the other one, and refuses what is not there.
+        let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (from, to) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
+        assert!(own_connection(from, to));
+        assert!(!own_connection(from, SocketAddr::from(([127, 0, 0, 1], 1))));
+        drop(client);
     }
 
     /// Another program has the address now: the old tokens would only go to it.
