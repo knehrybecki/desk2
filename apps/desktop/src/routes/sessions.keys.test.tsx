@@ -1,0 +1,102 @@
+// @vitest-environment happy-dom
+// Shortcuts of the sessions screen with the focus inside a tile. A tile is a portal, so its React events
+// do not pass through the screen's own template.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "@/lib/api";
+import { setPrefs } from "@/state/prefs";
+import { SessionsView } from "./sessions";
+
+const desk = vi.hoisted(() => ({}) as Record<string, any>);
+vi.mock("@/state/deskContext", () => ({ useDesk: () => desk }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@/components/ui/toast", () => ({ useToast: () => vi.fn() }));
+vi.mock("@/state/chats", () => {
+  const store = { get: () => ({ chat: { turns: [] } }), create: vi.fn(), close: vi.fn() };
+  const value = { store, threads: [], kept: { open: () => true, carry: () => () => {} } };
+  return { useChats: () => value };
+});
+vi.mock("./flow/flowData", () => ({ useFlowRuns: () => ({ data: undefined }) }));
+vi.mock("@/lib/programStatus", () => ({ useProgramStatuses: () => ({}) }));
+vi.mock("@/components/file-panel/FilePanel", () => ({ FilePanelLayout: ({ children }: any) => children }));
+vi.mock("@/components/chat/ChatPane", () => ({ ChatPane: ({ threadId }: any) => <textarea data-composer={threadId} /> }));
+vi.mock("@/components/TerminalTile", () => ({
+  TerminalTile: ({ session }: any) => <div className="xterm"><textarea data-term={session.slug} /></div>,
+}));
+
+let root: Root;
+let host: HTMLDivElement;
+const wait = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+const field = (selector: string) => host.querySelector<HTMLTextAreaElement>(selector)!;
+const press = async (target: Element, key: string, code: string) => {
+  const event = new KeyboardEvent("keydown", { key, code, metaKey: true, bubbles: true, cancelable: true });
+  await act(async () => void target.dispatchEvent(event));
+  await wait();
+  return event;
+};
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  setPrefs({ lang: "pl" });
+  const boot = await api.bootstrap();
+  const session = (slug: string, agent: string, view: string) => ({ slug, path: `/p/${slug}`, agent, instance: 0, view });
+  Object.assign(desk, {
+    home: "/p", layout: { ...boot.layout, keys: {}, lanes: [[]], slept: [], hiddenProjects: [], unread: [] },
+    projects: [], hiddenSessions: [], states: [], branches: new Map(), dirtyCounts: new Map(),
+    sessions: [session("one", "claude", "chat"), session("two", "claude", "chat"), session("term", "shell", "term")],
+    accounts: [], agents: [{ id: "claude", installed: true }], accountSwitchSlug: null, accountAsk: null, activeSlug: "one",
+    setActiveSlug: vi.fn(), setAccountSwitchSlug: vi.fn(), openProjectSession: vi.fn(async () => ""), closeSessionTile: vi.fn(),
+    restoreSessionTiles: vi.fn(), restoreLatestSessionTile: vi.fn(), killSession: vi.fn(), updateLayout: vi.fn(async () => {}),
+    paletteOpen: false, setPaletteOpen: vi.fn(), runOpen: false, setRunOpen: vi.fn(), newProjectOpen: false,
+    setNewProjectOpen: vi.fn(), setNewProjectName: vi.fn(), setWorkflowFocus: vi.fn(), locked: false,
+    sessionPreviewRequested: false, setSessionPreviewRequested: vi.fn(),
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+const open = async (activeSlug: string) => {
+  desk.activeSlug = activeSlug;
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><SessionsView /></QueryClientProvider>));
+  await wait();
+};
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+describe("shortcuts inside a tile", () => {
+  it.each([["the chat", "one", '[data-composer$="one"]'], ["the terminal", "term", '[data-term="term"]']])("work from %s", async (_, slug, selector) => {
+    await open(slug);
+    const at = field(selector);
+    expect(at).toBeTruthy();
+    expect((await press(at, "t", "KeyT")).defaultPrevented).toBe(true);
+    expect(desk.openProjectSession).toHaveBeenLastCalledWith(`/p/${slug}`, "shell");
+    await press(at, "d", "KeyD");
+    expect(desk.openProjectSession).toHaveBeenLastCalledWith(`/p/${slug}`, "claude", expect.objectContaining({ view: "chat" }));
+    await press(at, "2", "Digit2");
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+  });
+
+  it("⌘S folds and unfolds the sidebar from the chat", async () => {
+    await open("one");
+    const tree = () => host.querySelector(".se-side");
+    expect(tree()).toBeTruthy();
+    await press(field('[data-composer$="one"]'), "s", "KeyS");
+    expect(tree()).toBeNull();
+    await press(field('[data-composer$="one"]'), "s", "KeyS");
+    expect(tree()).toBeTruthy();
+  });
+
+  it("a chat that gets the focus becomes the active session", async () => {
+    await open("one");
+    // From one tile to the board, where the other chat is seen too.
+    await act(async () => void window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: "full", cancelable: true })));
+    await wait();
+    await act(async () => field('[data-composer$="two"]').focus());
+    expect(desk.setActiveSlug).toHaveBeenLastCalledWith("two");
+  });
+});

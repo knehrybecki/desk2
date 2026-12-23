@@ -3,6 +3,15 @@
 All notable changes to Desk 2 are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Cmd+S folds and unfolds the sidebar of the sessions screen. It no longer opens Conversations, which stay under Cmd+R.
+
+### Fixed
+- Cmd+1-9, Cmd+D, Cmd+T and the other shortcuts of the sessions screen work while the focus is in a chat or a terminal.
+- A click in a chat makes its session the active one, and Cmd+1-9 follows the order shown on the screen.
+
 ## [2.0.6] - 2026-12-22
 
 ### Added

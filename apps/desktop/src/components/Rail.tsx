@@ -65,7 +65,7 @@ const NAV_MAIN: { id: Screen; icon: typeof I.IconHome; tip?: string; pip?: strin
   [
     { id: "start", icon: I.IconHome, pip: "var(--amber)" },
     { id: "sesje", icon: I.IconSessions, tip: "⌘1–9" },
-    { id: "rozmowa", icon: I.IconChat, tip: "⌘R ⌘S" },
+    { id: "rozmowa", icon: I.IconChat, tip: "⌘R" },
     { id: "pliki", icon: I.IconFolder, tip: "⌘F" },
     { id: "przegladarka", icon: I.IconGlobe },
   ],

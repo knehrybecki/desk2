@@ -90,6 +90,7 @@ export function SessionsView() {
   const activeChat = tileChatId(activeSlug ?? "");
   const changesOpen = useChangesPane(activeChat).open;
   const shortcutHandlerRef = useRef<((id: string) => boolean) | null>(null);
+  const keysRef = useRef<((e: React.KeyboardEvent) => void) | null>(null);
   const [launcher,setLauncher]=useState<{path:string;agent:string}|null>(null);
   const [hosts, setHosts] = useState<Record<string, HTMLElement>>({});
   const [chatHosts, setChatHosts] = useState<Record<string, HTMLElement>>({});
@@ -601,6 +602,7 @@ export function SessionsView() {
           workflows,
           workflowStatus,
           bindShortcutRef: (fn: ((id: string) => boolean) | null) => { shortcutHandlerRef.current = fn; },
+          bindKeysRef: (fn: ((e: React.KeyboardEvent) => void) | null) => { keysRef.current = fn; },
           openNew: () => {
             setPaletteOpen(false);
             setRunOpen(false);
@@ -615,40 +617,45 @@ export function SessionsView() {
         }}
         tr={tr}
       />
-      {Object.entries(chatHosts).map(([slug, host]) =>
-        store.get(tileChatId(slug))
-          ? createPortal(
-              <div className="dc-talk chat-tile">
-                <div className="sheet grow" style={{ flex: 1 }}>
-                  <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} go={(to) => go(to)} />
-                </div>
-              </div>,
-              host,
-              `chat-${slug}`,
-            )
-          : null,
-      )}
-      {sessions.map((s) => {
-        const host = hosts[s.slug];
-        if (!host || s.view === "chat") return null;
-        return createPortal(
-          <TerminalTile
-            key={s.slug}
-            bare
-            session={s}
-            themeId={term}
-            fontSize={fontSize}
-            active={activeSlug === s.slug}
-            focusInput={!overlayOpen}
-            keys={layout.keys}
-            dropPathEnabled={isDropPathSupported() && (layout.dropPath ?? true)}
-            lensesEnabled={(layout.lenses ?? true) && !(layout.lensesOff ?? []).includes(s.slug)}
-            onFocus={() => setActiveSlug(s.slug)}
-          />,
-          host,
-          s.slug,
-        );
-      })}
+      {/* React events of a portal go to its React parent, not to the screen it is drawn in: the shortcuts pass through here. */}
+      <div style={{ display: "contents" }} onKeyDown={(e) => keysRef.current?.(e)}>
+        {Object.entries(chatHosts).map(([slug, host]) =>
+          store.get(tileChatId(slug))
+            ? createPortal(
+                <div className="dc-talk chat-tile" onFocus={() => setActiveSlug(slug)}
+                  // Not on mouse down: the message field takes the focus then, which would break selecting text.
+                  onClick={() => { if (window.getSelection()?.isCollapsed !== false) setActiveSlug(slug); }}>
+                  <div className="sheet grow" style={{ flex: 1 }}>
+                    <ChatPane threadId={tileChatId(slug)} tile focusInput={activeSlug === slug && !overlayOpen} go={(to) => go(to)} />
+                  </div>
+                </div>,
+                host,
+                `chat-${slug}`,
+              )
+            : null,
+        )}
+        {sessions.map((s) => {
+          const host = hosts[s.slug];
+          if (!host || s.view === "chat") return null;
+          return createPortal(
+            <TerminalTile
+              key={s.slug}
+              bare
+              session={s}
+              themeId={term}
+              fontSize={fontSize}
+              active={activeSlug === s.slug}
+              focusInput={!overlayOpen}
+              keys={layout.keys}
+              dropPathEnabled={isDropPathSupported() && (layout.dropPath ?? true)}
+              lensesEnabled={(layout.lenses ?? true) && !(layout.lensesOff ?? []).includes(s.slug)}
+              onFocus={() => setActiveSlug(s.slug)}
+            />,
+            host,
+            s.slug,
+          );
+        })}
+      </div>
       {helper && (
         <HelperDialog
           chatId={tileChatId(helper.slug)}

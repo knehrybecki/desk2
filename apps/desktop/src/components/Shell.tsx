@@ -405,7 +405,6 @@ function ShellInner() {
       else if (matchesKeyEvent(e, "run", keys)) { e.preventDefault(); openRun(); }
       else if (matchesKeyEvent(e, "files", keys)) { e.preventDefault(); go("pliki"); }
       else if (matchesKeyEvent(e, "chat", keys)) { e.preventDefault(); go("rozmowa"); }
-      else if (matchesKeyEvent(e, "recent", keys)) { e.preventDefault(); go("rozmowa"); }
       else if (matchesKeyEvent(e, "bots", keys)) { e.preventDefault(); go("boty"); }
       else if (matchesKeyEvent(e, "close", keys) && paletteOpen) { e.preventDefault(); setPaletteOpen(false); }
       else if (matchesKeyEvent(e, "close", keys) && historyOpen) { e.preventDefault(); closeHistory(); }
@@ -416,6 +415,11 @@ function ShellInner() {
         else if (matchesKeyEvent(e, "restore", keys)) { e.preventDefault(); reopenTerminal(); }
         else if (matchesKeyEvent(e, "close", keys) && active === "opcje") { e.preventDefault(); go("sesje"); }
         if (e.defaultPrevented) return;
+      }
+      else if (active === "sesje" && !paletteOpen && !historyOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
+        // The focus is outside the screen, e.g. on nothing after the sidebar with the focus was folded.
+        const id = (["sidebar", "second", "terminal"] as const).find((x) => matchesKeyEvent(e, x, keys));
+        if (id) { e.preventDefault(); window.dispatchEvent(new CustomEvent("desk-shortcut", { detail: id, cancelable: true })); return; }
       }
       if (!e.defaultPrevented && matchesKeyEvent(e, "quit", keys)) { e.preventDefault(); setPaletteOpen(false); setRunOpen(false); setNewProjectOpen(false); setDlg({ kind: "quit" }); }
     };
@@ -506,7 +510,7 @@ function ShellInner() {
       else if (id === "newProject") ctx.openNew();
       else if (id === "run") ctx.openRun();
       else if (id === "files") ctx.go("pliki");
-      else if (id === "chat" || id === "recent") ctx.go("rozmowa");
+      else if (id === "chat") ctx.go("rozmowa");
       else if (id === "bots") ctx.go("boty");
       else if (id === "lock") ctx.lock();
       else if (id === "dropdown") ctx.toggleDrop();
@@ -545,7 +549,7 @@ function ShellInner() {
       ["sesje", "G S", () => go("sesje")],
       ["newp", displayCombo("newProject", keys), () => openNew()],
       ["conv", displayCombo("chat", keys), () => go("rozmowa")],
-      ["recent", displayCombo("recent", keys), () => go("rozmowa")],
+      ["recent", "", () => go("rozmowa")],
       ["history", "/resume", () => { closeAll(); openHistory(desk.sessions.find((s) => s.slug === desk.activeSlug)?.path ?? ""); }],
       ["files", displayCombo("files", keys), () => go("pliki")],
       ["run", displayCombo("run", keys), openRun],

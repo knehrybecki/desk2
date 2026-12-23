@@ -116,7 +116,7 @@ describe("shortcut resolution from layout.keys", () => {
     expect(matchesKeyEvent(ev({ ctrlKey: true, key: "`", code: "Backquote" }), "dropdown", {}, false)).toBe(true);
     expect(matchesKeyEvent(ev({ metaKey: true, key: "f" }), "files", {}, true)).toBe(true);
     expect(matchesKeyEvent(ev({ metaKey: true, key: "r" }), "chat", {}, true)).toBe(true);
-    expect(matchesKeyEvent(ev({ metaKey: true, key: "s" }), "recent", {}, true)).toBe(true);
+    expect(matchesKeyEvent(ev({ metaKey: true, key: "s" }), "sidebar", {}, true)).toBe(true);
   });
 });
 

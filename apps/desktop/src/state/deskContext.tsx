@@ -339,7 +339,10 @@ export function DeskProvider({ children }: { children: React.ReactNode }) {
         const idx = focusShortcutIndex(e);
         if (idx !== null && sessions[idx]) {
           e.preventDefault();
-          setActiveSlug(sessions[idx].slug);
+          // The sessions screen numbers them in its own order.
+          const pick = new CustomEvent("desk-shortcut", { detail: `session${idx + 1}`, cancelable: true });
+          window.dispatchEvent(pick);
+          if (!pick.defaultPrevented) setActiveSlug(sessions[idx].slug);
         }
       }
     };
