@@ -38,6 +38,7 @@ import { AccountSwitchDialog } from "./AccountSwitchDialog";
 import { AccountPickDialog } from "./AccountPickDialog";
 import { useDraftNotice } from "@/routes/flow/flowData";
 import { ArtifactViewer } from "@/routes/artifacts/ArtifactViewer";
+import { useArtifacts } from "@/routes/artifacts/artifactData";
 import { useFirstRun } from "@/state/onboarding";
 import { ONBOARDING_ROUTE, onboardingAgentOptions } from "@/lib/onboarding";
 import { VoiceEngineNotice } from "./VoiceEnginePanel";
@@ -83,6 +84,7 @@ function ShellInner() {
 
   const onboarding = useFirstRun(locked, message => toast(message));
   useDraftNotice(locked);
+  const mockupsWaiting = useArtifacts(locked).artifacts.filter((a) => a.state === "review").length;
 
   // Keep the confirmed tile snapshot while kill/restart briefly removes it from live sessions.
   const accountSessionRef = useRef<SessionInfo | null>(null);
@@ -408,6 +410,7 @@ function ShellInner() {
       else if (matchesKeyEvent(e, "files", keys)) { e.preventDefault(); go("pliki"); }
       else if (matchesKeyEvent(e, "chat", keys)) { e.preventDefault(); go("rozmowa"); }
       else if (matchesKeyEvent(e, "bots", keys)) { e.preventDefault(); go("boty"); }
+      else if (matchesKeyEvent(e, "mockups", keys)) { e.preventDefault(); go("makiety"); }
       else if (matchesKeyEvent(e, "close", keys) && paletteOpen) { e.preventDefault(); setPaletteOpen(false); }
       else if (matchesKeyEvent(e, "close", keys) && historyOpen) { e.preventDefault(); closeHistory(); }
       else if (active !== "sesje" && !desk.accountSwitchSlug && !desk.accountAsk && !paletteOpen && !historyOpen && !runOpen && !newProjectOpen && !dlg && !callOpen) {
@@ -514,6 +517,7 @@ function ShellInner() {
       else if (id === "files") ctx.go("pliki");
       else if (id === "chat") ctx.go("rozmowa");
       else if (id === "bots") ctx.go("boty");
+      else if (id === "mockups") ctx.go("makiety");
       else if (id === "lock") ctx.lock();
       else if (id === "dropdown") ctx.toggleDrop();
       else if (id === "terminal") ctx.openTerminal();
@@ -560,6 +564,7 @@ function ShellInner() {
       ["term", displayCombo("terminal", keys), openTerminal],
       ["wf", "G W", () => go("workflow")],
       ["bots", displayCombo("bots", keys), () => go("boty")],
+      ["mockups", displayCombo("mockups", keys), () => go("makiety")],
       ["review", "G R", () => go("przeglad")],
       ["voice", "⌥⌘Space", () => go("glos")],
       ["sync", "", () => go("skille")],
@@ -609,6 +614,7 @@ function ShellInner() {
           bar={bar}
           update={update}
           onUpdate={() => setDlg({ kind: "upd" })}
+          mockupsWaiting={mockupsWaiting}
           canQuit={Boolean(layout?.dropdown)}
           onQuit={() => setDlg({ kind: "quit" })}
         />

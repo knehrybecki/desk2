@@ -838,7 +838,7 @@ fn quit_desk(handle: AppHandle, lock: State<lock::Lock>) -> Result<(), String> {
     if lock.is_locked() {
         return Err(tr!("desk jest zablokowany", "desk is locked").into());
     }
-    handle.exit(0);
+    artifacts::host::quit(&handle);
     Ok(())
 }
 
@@ -3255,7 +3255,7 @@ pub fn run() {
     let builder = if cfg!(target_os = "macos") {
         builder.menu(|app| menu(app, false)).on_menu_event(|app, event| {
             if event.id() == "quit" {
-                app.exit(0);
+                artifacts::host::quit(app);
             }
         })
     } else {

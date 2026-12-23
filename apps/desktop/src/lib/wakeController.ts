@@ -38,7 +38,7 @@ export function parseWakeSettingsEvent(raw: unknown): WakeSettings | null {
 const ROUTES: Record<string, Screen> = {
   start: "start", sesje: "sesje", rozmowę: "rozmowa", rozmowa: "rozmowa", pliki: "pliki",
   przeglądarka: "przegladarka", przeglądarkę: "przegladarka",
-  workflow: "workflow", zadania: "workflow", boty: "boty",
+  workflow: "workflow", zadania: "workflow", boty: "boty", makiety: "makiety",
   przegląd: "przeglad", automatyzacje: "automaty", głos: "glos", skille: "skille", konta: "konta",
   zdalnie: "zdalnie", serwery: "serwery", docker: "docker", opcje: "opcje", ustawienia: "opcje",
 };

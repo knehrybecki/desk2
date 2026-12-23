@@ -101,7 +101,7 @@ pub const READ_TOOLS: &[&str] = &[
 ];
 /// Desk's screens, as src/lib/nav.ts names them.
 const SCREENS: &[&str] = &[
-    "start", "sesje", "rozmowa", "boty", "pliki", "przegladarka", "workflow", "przeglad", "automaty",
+    "start", "sesje", "rozmowa", "makiety", "boty", "pliki", "przegladarka", "workflow", "przeglad", "automaty",
     "glos", "skille", "konta", "zdalnie", "serwery", "docker", "opcje",
 ];
 /// Tools scoped to the calling chat. Delegation requires approval in Ask mode.
@@ -1158,7 +1158,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "open_screen",
-            "description": "Switch the Desk window to one of its screens (no approval needed). Names are Polish: start = home, sesje = sessions, rozmowa = chat, boty = bots, pliki = files, przegladarka = browser, przeglad = git review and pull requests, automaty = automations, glos = voice, skille = skills, konta = accounts and limits, zdalnie = phone and remote access, serwery = servers, opcje = settings.",
+            "description": "Switch the Desk window to one of its screens (no approval needed). Names are Polish: start = home, sesje = sessions, rozmowa = chat, makiety = mockups and other artifacts, boty = bots, pliki = files, przegladarka = browser, przeglad = git review and pull requests, automaty = automations, glos = voice, skille = skills, konta = accounts and limits, zdalnie = phone and remote access, serwery = servers, opcje = settings.",
             "inputSchema": {
                 "type": "object",
                 "required": ["screen"],

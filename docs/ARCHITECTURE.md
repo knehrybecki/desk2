@@ -470,7 +470,8 @@ Folder ma własny `.gitignore`, więc nic z niego nie trafia do repozytorium.
 | Pi, Grok (terminal) | folder; Desk mówi o nim agentowi przy starcie |
 | Antigravity, Aider, Cursor i pozostałe (terminal) | folder; agent dowiaduje się o nim od właściciela |
 
-**`page.rs`** — Podgląd idzie własnym schematem `deskartifact://localhost/<id>/<wersja>/<live|still>` do ramki z `sandbox="allow-scripts"` (miniatury: bez skryptów).
+**`page.rs`** — Podgląd idzie własnym schematem `deskartifact://localhost/<id>/<wersja>/<live|still|thumb>` do ramki z `sandbox="allow-scripts"` (karta w rozmowie, `still`: bez skryptów).
+Miniatura na ekranie Makiety (`thumb`) uruchamia skrypty tylko strony, która bez nich byłaby pusta (`drawn_by_script`), z tymi samymi regułami co `live`.
 CSP strony nie pozwala na żaden adres, a brak własnego originu odbiera ciasteczka, pamięć przeglądarki i dostęp do okna Deska.
 Tauri uznaje każdy zarejestrowany schemat za lokalny, więc uprawnienia (`capabilities`) nie zatrzymałyby polecenia z ramki.
 Zatrzymuje je klucz IPC, którego ramka na macOS nie dostaje, a most i WebRTC są zabierane skryptem w każdej ramce (`page::plugin`).
@@ -494,7 +495,10 @@ Makieta HTML dostaje ramkę wielkości okna komputera (1600×1000) i jest skalow
 Po wczytaniu strona podaje swój rozmiar wiadomością `deskArtifact` (skrypt Deska w `page.rs`); okno bierze z niej tylko dwie liczby, raz i tylko od tej ramki.
 Decyzja dotyczy wersji, którą właściciel ma przed oczami; nowsza nie podmienia jej sama.
 Strona działa w tym samym procesie co okno, więc nieskończona pętla w jej skrypcie zatrzyma Deska.
-Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`).
+Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`: jedna linia na każdą stronę, która wtedy działała).
+
+Ekran „Makiety” (`MockupsView`, trasa `/makiety`) pokazuje artefakty wszystkich projektów; znak na jego ikonie liczy `Shell` z tej samej listy.
+Miniatury ze skryptami startują po dwie naraz i tylko te, które widać.
 
 ## 4. Frontend
 

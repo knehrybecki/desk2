@@ -186,6 +186,29 @@ pub fn serve(app: &AppHandle, webview: &str, path: &str) -> Response<Vec<u8>> {
     }
 }
 
+/// Tells the windows that Desk is about to end, so that the pages running now are not taken for ones that
+/// hung it (ArtifactFrame.tsx). A window that hangs does not hear this, and its page stays noted.
+pub fn goodbye(app: &AppHandle) {
+    if app.try_state::<lock::Lock>().is_some_and(|l| l.is_locked()) {
+        return;
+    }
+    for (label, window) in app.webview_windows() {
+        if page::may_ask(&label) {
+            let _ = window.eval("dispatchEvent(new Event('desk-goodbye'))");
+        }
+    }
+}
+
+/// Ends Desk a moment later: the windows need it to hear `goodbye`.
+pub fn quit(app: &AppHandle) {
+    goodbye(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        app.exit(0);
+    });
+}
+
 #[tauri::command(async)]
 pub fn artifact_list(lock: State<lock::Lock>, artifacts: State<AppArtifacts>) -> Result<Vec<ArtifactView>, String> {
     unlocked(&lock)?;

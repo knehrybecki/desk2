@@ -1,0 +1,40 @@
+/* The screen Makiety: every mockup of the agents, and the other artifacts. */
+.scr.mk{animation:none;flex-direction:column;overflow:hidden;height:auto}
+.mk :is(h1,h2,p,ul){margin:0;padding:0}
+.mk ul{list-style:none}
+.mk .art-said{padding-left:10px}
+/* The shell resets buttons: bring the shared ones back. */
+.mk .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
+.mk .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
+.mk .btn-ghost:hover{color:var(--fg);background:var(--elevated-2)}
+.mk .btn-sm{font-size:11px;padding:5px 10px}
+.mk button:disabled{opacity:.48;cursor:default;transform:none}
+.mk :is(button,select,textarea):focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+
+.mk-head{display:flex;flex:none;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;padding:14px 22px;border-bottom:1px solid var(--hairline)}
+.mk-head h1{font-size:23px;font-weight:600;line-height:32px;letter-spacing:-.03em}
+.mk-filters{gap:10px;flex-wrap:wrap}
+.mk-filters .field{width:auto;max-width:220px;padding:5px 9px;font-size:12px}
+.mk-filters .seg button{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;font-size:11px;font-weight:500;color:var(--fg-muted)}
+.mk-filters .seg button[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
+.mk-filters .seg .mono{opacity:.7}
+
+.mk-body{display:flex;flex:1;min-height:0}
+.mk-list{flex:1;min-width:0;overflow:auto;padding:20px 22px 28px}
+.mk-list ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:20px}
+.mk .mk-card{display:flex;flex-direction:column;gap:10px;width:100%;height:100%;padding:8px 8px 12px;border-radius:var(--radius-2xl);color:var(--fg);text-align:left;cursor:pointer;transition:border-color .14s ease}
+.mk .mk-card:hover{border-color:var(--hairline-strong)}
+.mk .mk-card[aria-current="true"]{border-color:var(--accent)}
+.mk-card .art-thumb{width:100%;height:auto;aspect-ratio:16/10;border-radius:var(--radius-xl)}
+.mk-card .between{align-items:flex-start;padding:0 6px}
+.mk-card .section{min-width:0;overflow-wrap:anywhere}
+.mk-card .badge{flex:none;margin-top:2px}
+.mk-meta{gap:7px;padding:0 6px;min-width:0}
+.mk-meta>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mk-said{padding:0 6px;font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--fg-muted)}
+.mk-none{padding:24px 2px;font-size:13px}
+
+.mk-empty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:540px;margin:auto;padding:24px;font-size:13px;line-height:20px}
+.mk-empty .heading{color:var(--fg)}
+.mk-empty blockquote{display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:12px 14px;border-radius:var(--radius-xl)}
+.mk-empty blockquote p{flex:1;user-select:text}

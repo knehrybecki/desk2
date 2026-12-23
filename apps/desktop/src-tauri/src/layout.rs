@@ -521,6 +521,7 @@ const MAC_DEFAULT_BINDINGS: &[(&str, &str)] = &[
     ("chat", "⌘R"),
     ("sidebar", "⌘S"),
     ("bots", "⌘⌥B"),
+    ("mockups", "⌘⌥M"),
     ("account", "⌘⇧A"),
     ("preview", "⌘W"),
     ("coffee", "⌘K"),
