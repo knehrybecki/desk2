@@ -27,6 +27,7 @@ export interface IrohNative {
   /** Android only, see `modules/desk-iroh`. */
   startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
   clearNotices?(): Promise<void>;
+  setOpenChat?(chat: string | null): void;
 }
 
 /** Where the desktop is; what the phone remembers after pairing. */
@@ -178,6 +179,11 @@ export class IrohTransport implements DeskTransport {
 
   async clearNotices(): Promise<void> {
     await this.native.clearNotices?.();
+  }
+
+  /** Which conversation is on the screen: only this one needs no notice while the app is in front. */
+  setOpenChat(chat: string | null): void {
+    this.native.setOpenChat?.(chat);
   }
 
   async listSessions(): Promise<RemoteSession[]> {

@@ -48,6 +48,6 @@ it("allows each new real command only from the main capability",()=>{
  for(const name of ["push-settings","set-push-settings","set-push-device","set-push-channel","test-push","tailscale-status","add-host","remove-host","test-host","ssh-command"]) {
   expect(data.permissions).toContain("allow-remote-"+name);
  }
- for(const name of ["status","configure"]) expect(data.permissions).toContain("allow-apns-"+name);
+ for(const name of ["status","configure","remove"]) expect(data.permissions).toContain("allow-apns-"+name);
  expect(data.webviews).toEqual(["main"]);
 });

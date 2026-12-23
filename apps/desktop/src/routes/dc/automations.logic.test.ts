@@ -47,7 +47,8 @@ describe("automation dialog and cards", () => {
     expect(h.html()).toContain("zezwalasz na wysyłanie wyników");
     await h.view().saveJob();
     expect(h.actions.save).toHaveBeenCalledWith(expect.objectContaining({
-      emailTo: "owner@example.test", reviewWithGrok: true, replies: ["inApp", "email"],
+      // No phone is paired here, so "phonePush" of a new bot is not kept.
+      emailTo: "owner@example.test", reviewWithGrok: true, replies: ["inApp", "notification", "email"],
     }), undefined);
     const missing = screen();
     missing.view().newJob(); missing.view().typeName(input("Raport")); missing.view().typePrompt(input("Podsumuj"));

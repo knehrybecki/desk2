@@ -27,7 +27,8 @@ const COMMANDS: &[&str] = &[
     "onboarding_import_legacy",
     "full_disk_access",
     "phone_answer",
-    "phone_chat_notice",
+    "owner_event",
+    "owner_looks",
     "autocorrect",
     "bot_call_live",
     "onboarding_open_permission",
@@ -415,6 +416,7 @@ const COMMANDS: &[&str] = &[
     "local_llm_chat",
     "apns_status",
     "apns_configure",
+    "apns_remove",
 ];
 
 fn main() {

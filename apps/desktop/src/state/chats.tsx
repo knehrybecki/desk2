@@ -1,6 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 import {chooseAuto} from "@/lib/chatChoices";
-import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
@@ -13,6 +13,7 @@ import { MessageQueue } from "@/lib/messageQueue";
 import { keepBotThreads } from "@/lib/botThread";
 import { TeamChannel } from "@/lib/teamChannel";
 import type { PhoneBridge } from "@/phone/bridge";
+import { useOwnerEvents } from "@/phone/useOwnerEvents";
 import { usePhone } from "@/phone/usePhone";
 import { useDesk } from "./deskContext";
 import { seedFixtureThreads } from "@/lib/chatSeed";
@@ -107,18 +108,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [sessions, hiddenSessions, store]);
   const threads = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const qc = useQueryClient();
+  const showSession = useCallback((ev: { slug: string }) => {
+    try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
+    void qc.refetchQueries({ queryKey: ["sessions"] });
+    window.dispatchEvent(new CustomEvent("desk2:focus-session", { detail: ev }));
+    const targetHash = `#${SCREEN_ROUTE.sesje}?view=chat`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }, [qc]);
+  useOwnerEvents({ store, queue, reports, showSession: (slug) => showSession({ slug }) });
   useEffect(() => {
     let offFocus: (() => void) | undefined;
     let offProjects: (() => void) | undefined;
-    void api.onFocusSession((ev) => {
-      try { sessionStorage.setItem("desk.focusSlug", ev.slug); } catch { /* ignore */ }
-      void qc.refetchQueries({ queryKey: ["sessions"] });
-      window.dispatchEvent(new CustomEvent("desk2:focus-session", { detail: ev }));
-      const targetHash = `#${SCREEN_ROUTE.sesje}?view=chat`;
-      if (window.location.hash !== targetHash) {
-        window.location.hash = targetHash;
-      }
-    }).then((fn) => { offFocus = fn; });
+    void api.onFocusSession(showSession).then((fn) => { offFocus = fn; });
     void api.onProjectsChanged(() => {
       void qc.invalidateQueries({ queryKey: ["bootstrap"] });
       void qc.invalidateQueries({ queryKey: ["projects"] });
@@ -128,7 +131,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       offFocus?.();
       offProjects?.();
     };
-  }, [qc]);
+  }, [qc, showSession]);
   const value = useMemo(() => ({ store, threads, queue, kept, team, phone }), [store, threads, queue, kept, team, phone]);
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>;
 }

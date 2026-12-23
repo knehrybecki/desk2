@@ -18,7 +18,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 mod events;
 pub mod channels;
@@ -2469,7 +2468,7 @@ pub fn templates() -> Vec<Template> {
             vec![Trigger::Webhook { path: "repair".into() }, Trigger::Manual],
             "claude",
             PermissionMode::Ask,
-            vec![Reply::InApp, Reply::Notification],
+            usual_replies(),
         ),
         t(
             "pr-review",
@@ -2480,7 +2479,7 @@ pub fn templates() -> Vec<Template> {
             vec![Trigger::GitPr],
             "codex",
             PermissionMode::Read,
-            vec![Reply::InApp],
+            usual_replies(),
         ),
         t(
             "security",
@@ -2491,7 +2490,7 @@ pub fn templates() -> Vec<Template> {
             vec![Trigger::Schedule { cron: "0 2 * * *".into() }],
             "claude",
             PermissionMode::Read,
-            vec![Reply::InApp, Reply::Notification],
+            usual_replies(),
         ),
         t(
             "morning",
@@ -2502,7 +2501,7 @@ pub fn templates() -> Vec<Template> {
             vec![Trigger::Schedule { cron: "30 8 * * 1-5".into() }],
             "claude",
             PermissionMode::Read,
-            vec![Reply::InApp, Reply::Notification],
+            usual_replies(),
         ),
         Template {
             id: "chief-of-staff".into(),
@@ -2516,7 +2515,7 @@ pub fn templates() -> Vec<Template> {
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::Schedule { cron: "30 8 * * 1-5".into() }],
                 permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
-                replies: vec![Reply::InApp, Reply::Notification],
+                replies: usual_replies(),
                 ..BotSpec::default()
             },
         },
@@ -2532,7 +2531,7 @@ pub fn templates() -> Vec<Template> {
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::Schedule { cron: "0 9 * * 1-5".into() }, Trigger::Manual],
                 permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
-                replies: vec![Reply::InApp, Reply::Notification],
+                replies: usual_replies(),
                 ..BotSpec::default()
             },
         },
@@ -2548,7 +2547,7 @@ pub fn templates() -> Vec<Template> {
                 quiet_when_no_action: false,
                 triggers: vec![Trigger::Manual],
                 permissions: Permissions { mode: PermissionMode::Ask, allowed_tools: vec![] },
-                replies: vec![Reply::InApp],
+                replies: usual_replies(),
                 ..BotSpec::default()
             },
         },
@@ -2564,7 +2563,7 @@ pub fn templates() -> Vec<Template> {
                 quiet_when_no_action: true,
                 triggers: vec![Trigger::GitPr, Trigger::Manual],
                 permissions: Permissions { mode: PermissionMode::Read, allowed_tools: vec![] },
-                replies: vec![Reply::InApp],
+                replies: usual_replies(),
                 ..BotSpec::default()
             },
         },
@@ -2574,6 +2573,12 @@ pub fn templates() -> Vec<Template> {
 // ── Tauri glue ──────────────────────────────────────────────────────────────
 
 pub struct AppAutomations(pub Arc<Automations>);
+
+/// Where a new bot says that it is done. `BotSpec::default()` stays with Desk alone: it also fills in the bots
+/// from before, and those say it where their owner chose.
+pub fn usual_replies() -> Vec<Reply> {
+    vec![Reply::InApp, Reply::Notification, Reply::PhonePush]
+}
 
 fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
     Arc::new(move |run, bot| {
@@ -2585,6 +2590,7 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
         {
             return;
         }
+        crate::owner_events::bot_ended(&handle, &run.id, &bot.id, run.status == RunStatus::Failed);
         let status = if run.status == RunStatus::Failed { tr!("Błąd", "Failed") } else { tr!("Gotowe", "Done") };
         let title = format!("{} · {status}", bot.spec.name);
         let body: String = run.summary.chars().take(240).collect();
@@ -2595,12 +2601,7 @@ fn make_notify<R: tauri::Runtime>(handle: AppHandle<R>) -> Notify {
             let layout = crate::layout::load(&crate::layout::desk2_path(&crate::env::support_dir()));
             let allowed = crate::layout::notifications_allowed(&layout, &bot.id, Some(&bot.spec.project_path));
             if allowed {
-                let locked = handle.try_state::<crate::lock::Lock>().is_some_and(|l| l.is_locked());
-                let notice = handle.notification().builder().title(title);
-                let notice = if locked { notice } else { notice.body(body) };
-                if let Err(err) = notice.show() {
-                    let _ = handle.emit_to("main", "automations://error", err.to_string());
-                }
+                crate::owner_events::show(&handle, &format!("bot:{}", bot.id), &title, &body);
             }
         }
         if bot.spec.replies.contains(&Reply::Call) {

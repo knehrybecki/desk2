@@ -11,11 +11,11 @@ import { useBackgroundNotices } from './useBackgroundNotices';
 
 const host = { node: 'home', relay: null, addrs: ['10.0.0.1:1'] };
 function run(on: boolean | null, paired = true) {
-  const native = { startKeepAlive: vi.fn(async () => true), clearNotices: vi.fn(async () => {}) };
+  const native = { startKeepAlive: vi.fn(async () => true), clearNotices: vi.fn(async () => {}), setOpenChat: vi.fn() };
   env.effects = [];
-  useBackgroundNotices(new IrohTransport(native as unknown as IrohNative, 'key', paired ? host : null), on, 'en');
-  const stop = env.effects[0]!();
-  return { ...native, stop };
+  useBackgroundNotices(new IrohTransport(native as unknown as IrohNative, 'key', paired ? host : null), on, 'en', 'app-1');
+  const [leave, stop] = env.effects.map((effect) => effect());
+  return { ...native, leave, stop };
 }
 
 describe('useBackgroundNotices', () => {
@@ -37,6 +37,12 @@ describe('useBackgroundNotices', () => {
     expect(clearNotices).not.toHaveBeenCalled();
     env.change!('active');
     expect(clearNotices).toHaveBeenCalledTimes(1);
+  });
+  it('names the conversation on the screen, and forgets it when the screen changes', () => {
+    const { setOpenChat, leave } = run(true);
+    expect(setOpenChat.mock.calls).toEqual([['app-1']]);
+    leave!();
+    expect(setOpenChat).toHaveBeenLastCalledWith(null);
   });
   it('tells the service that notifications are off, and nothing before the switch is known', () => {
     expect(run(false).startKeepAlive).toHaveBeenCalledWith('key', 'home', null, ['10.0.0.1:1'], false, true);

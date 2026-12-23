@@ -474,7 +474,7 @@ export const en: Record<MessageKey, string> = {
   "opt.columnsHint": "⌘L rearranges everything.",
   "opt.columnsLess": "Fewer columns",
   "opt.columnsMore": "More columns",
-  "opt.notify": "Notify when a session waits for you",
+  "opt.notify": "Notify when something waits for you or has finished",
   "opt.winPlace": "The window returns to the same monitor, place and size",
   "opt.winPlaceAria": "The window returns to the same monitor",
   "opt.dropPath": "A dropped file or image goes to the session as a path",

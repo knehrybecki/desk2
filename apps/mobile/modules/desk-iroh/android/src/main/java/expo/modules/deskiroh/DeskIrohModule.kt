@@ -51,6 +51,7 @@ class DeskIrohModule : Module() {
     AsyncFunction("clearNotices") {
       appContext.reactContext?.let { DeskKeepAliveService.clearNotices(it) }
     }
+    Function("setOpenChat") { chat: String? -> DeskKeepAliveService.openChat = chat }
     AsyncFunction("stopKeepAlive") {
       appContext.reactContext?.let { DeskKeepAliveService.stop(it) }
     }

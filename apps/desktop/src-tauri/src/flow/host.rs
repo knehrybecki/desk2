@@ -266,9 +266,8 @@ impl Host for DeskHost {
     }
 
     fn notify(&self, title: &str, body: &str) {
-        use tauri_plugin_notification::NotificationExt;
         if self.layout().notifications {
-            let _ = self.app.notification().builder().title(title).body(body).show();
+            crate::owner_events::show(&self.app, "flow:", title, body);
         }
     }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apns-remove"
+description = "Enables the apns_remove command without any pre-configured scope."
+commands.allow = ["apns_remove"]
+
+[[permission]]
+identifier = "deny-apns-remove"
+description = "Denies the apns_remove command without any pre-configured scope."
+commands.deny = ["apns_remove"]

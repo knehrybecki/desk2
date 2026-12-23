@@ -25,6 +25,7 @@ export const remoteNative = {
   appleKey: () => invoke<AppleKey>("apns_status"),
   /** Without `keyId` the id is read from the name of the file; "KEY_ID" says that it is not there. */
   addAppleKey: (p8Path: string, keyId?: string) => invoke<AppleKey>("apns_configure", { input: { p8Path, keyId } }),
+  removeAppleKey: () => invoke<AppleKey>("apns_remove"),
   testPush: () => invoke<PushDelivery>("remote_test_push"),
   tailscale: () => invoke<TailscaleStatus>("remote_tailscale_status"),
   addHost: (host: ServerHost) => invoke<ServerInventory>("remote_add_host", { host }),

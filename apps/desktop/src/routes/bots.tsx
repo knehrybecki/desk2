@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { SHOW_BOT, takeBot } from "@/lib/showBot";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -592,6 +593,18 @@ export function BotsView() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    // Not before the bots are here: the choice below would take the first one.
+    const show = () => {
+      if (!bots.length) return;
+      const id = takeBot();
+      if (id) setSelectedId(id);
+    };
+    show();
+    window.addEventListener(SHOW_BOT, show);
+    return () => window.removeEventListener(SHOW_BOT, show);
+  }, [bots]);
+
+  useEffect(() => {
     if (selectedId === CHATGPT_DOT_ID && hasChatGptDot) return;
     if (selectedId === TEAM_CHANNEL_ID && bots.length > 0) return;
     if (bots.some((b) => b.id === selectedId)) return;
@@ -958,7 +971,6 @@ export function BotsView() {
             kind: pendingCron ? "schedule" : "manual",
             preset: pendingCron ? 4 : 0,
             cron: pendingCron,
-            replies: pendingCron ? ["inApp", "notification"] : ["inApp"],
           }),
           avatar,
         };

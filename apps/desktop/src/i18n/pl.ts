@@ -474,7 +474,7 @@ export const pl = {
   "opt.columnsHint": "⌘L układa wszystko od nowa.",
   "opt.columnsLess": "Mniej kolumn",
   "opt.columnsMore": "Więcej kolumn",
-  "opt.notify": "Powiadomienie, gdy sesja czeka na Ciebie",
+  "opt.notify": "Powiadomienia, gdy coś czeka na Ciebie albo się skończyło",
   "opt.winPlace": "Okno wraca na ten sam monitor, w to samo miejsce i rozmiar",
   "opt.winPlaceAria": "Okno wraca na ten sam monitor",
   "opt.dropPath": "Upuszczony plik lub obrazek trafia do sesji jako ścieżka",

@@ -17,6 +17,7 @@ import {
 } from "@/lib/liveTerminal";
 import type { LensView } from "@/lib/lenses";
 import { cn } from "@/lib/utils";
+import { watchVisibleTerminal } from "@/lib/visibleChats";
 import { useT } from "@/state/prefs";
 import { LensPanel } from "@/components/LensPanel";
 import { useToast } from "@/components/ui/toast";
@@ -97,6 +98,8 @@ export function TerminalTile({
   // After the mount effect above created the live terminal for this slug.
   useEffect(() => watchLiveTerminalLens(session.slug, lensesEnabled, setLens), [lensesEnabled, session.slug]);
   const lensPanel = lens && lensesEnabled ? <LensPanel view={lens} onDismiss={() => dismissLiveTerminalLens(session.slug)} /> : null;
+
+  useEffect(() => (hostRef.current ? watchVisibleTerminal(hostRef.current, session.slug) : undefined), [session.slug]);
 
   useEffect(() => {
     if (active && focusInput) focusLiveTerminal(session.slug);

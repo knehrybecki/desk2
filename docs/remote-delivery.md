@@ -19,7 +19,7 @@ Droga: komputer z Deskiem → serwer Deska (`push-server/`) → Apple → aplika
 Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk, z pominięciem serwera. Klucz dodany w Desku ma pierwszeństwo.
 
 1. W Apple Developer: Certificates, Identifiers & Profiles → Keys → „+”. Zaznacz Apple Push Notifications service (APNs), w Configure wybierz **Sandbox & Production**, jeśli jest taka opcja, i **Team Scoped**. Plik `.p8` można pobrać tylko raz.
-2. W Desku: Zdalnie i telefon → Powiadomienia na telefon → **Dodaj klucz Apple** i wskaż plik. Key ID jest w nazwie pliku; po zmianie nazwy Desk o niego zapyta.
+2. W Desku: Zdalnie i telefon → Powiadomienia na telefon → Zaawansowane → **Dodaj klucz Apple** i wskaż plik (bez adresu serwera Deska przycisk stoi od razu w głównej części). Tam też **Usuń klucz** zabiera go z Deska; na koncie Apple klucz zostaje. Key ID jest w nazwie pliku; po zmianie nazwy Desk o niego zapyta.
 3. Otwórz Desk na iPhonie i zezwól na powiadomienia. Telefon sam przekazuje swój adres od Apple przez sparowane połączenie (`pushToken`) i robi to przy każdym powrocie do aplikacji.
 
 - Aplikacja musi być podpisana kontem z Apple Developer Program, z uprawnieniem `aps-environment`. Klucz musi być z tego samego zespołu. Podpis darmowym Apple ID nie dostaje adresu od Apple; taki telefon może użyć ntfy.
@@ -35,6 +35,7 @@ Droga: komputer z Deskiem → Apple (APNs) → aplikacja Desk, z pominięciem se
 
 Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) utrzymuje połączenie z Deskiem i sama pyta go o powiadomienia (`notices`), także w tle, przy zgaszonym ekranie i po restarcie telefonu.
 
+- Powiadomienia pokazują się też przy otwartej aplikacji. Wyjątek: rozmowa, która jest akurat na ekranie.
 - Telefon potwierdza powiadomienie dopiero, gdy je pokazał. Nieodebrane potwierdzenie nie dubluje powiadomienia.
 - Nowsze powiadomienie tego samego rodzaju zastępuje starsze, jak na iPhonie.
 - Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
@@ -73,13 +74,47 @@ Desktop zapisuje konfigurację, sekrety i kolejkę w `remote-push.json` w swoim 
 
 Sekretny temat jest uprawnieniem do odczytu. Własny serwer musi pozwalać telefonowi czytać ten temat bez desktopowego tokenu publikowania. Nie należy upubliczniać tematów ani włączać listy tematów. Publikowanie powinno wymagać tokenu po stronie serwera. Konto tokenu powinno móc wyłącznie publikować; odczyt i konfiguracja nie są potrzebne. Cofnięcie w Desk nie usuwa już opublikowanych komunikatów z pamięci serwera lub osobnej aplikacji ntfy. Retencję ustala operator serwera.
 
+## Jedno miejsce zdarzeń
+
+Wszystko, o czym właściciel ma się dowiedzieć, przechodzi przez `owner_events::tell(app, News)` (`apps/desktop/src-tauri/src/owner_events.rs`). `What` mówi, co się stało: `Finished`, `Failed`, `Approval`, `Question`, `Mockup`, `BotReply`, `Call`. Z tego jednego wywołania powstają trzy rzeczy:
+
+1. zdarzenie `owner://event` dla okna Deska (`{id, what, chat, at}`), z którego okno może zrobić dymek, kartę albo skrzynkę;
+2. wpis w kolejce telefonu (`PushStore::tell`);
+3. powiadomienie systemowe Maca (`mac_notices.rs`).
+
+Skąd przychodzą:
+
+| Źródło | Skąd Desk wie |
+| --- | --- |
+| Rozmowa i sesja otwarta jako czat | okno Deska (`src/phone/chatNotices.ts`), komenda `owner_event` |
+| Claude w terminalu | hooki: `Stop`, `StopFailure`, `PermissionRequest`, `Notification`; plik stanu sesji |
+| Codex w terminalu | `notify` na koniec tury; o zgodach Codex nic nie mówi |
+| Inny program w terminalu | tylko gdy sam zgłasza stan (OSC 7501) |
+| Zgoda MCP Deska | `on_approvals_changed` |
+| Bot | koniec uruchomienia, jeśli bot ma tak odpowiadać |
+| Makieta | zapis artefaktu do oceny |
+
+- To samo zdarzenie ma ten sam `id` i idzie raz. Lista znanych `id` przeżywa restart. Koniec starszy niż 2 minuty nie jest zgłaszany, więc start Deska niczego nie wysypuje.
+- O końcu i błędzie podsesji mówi Kierownik, dlatego nie ma o nich osobnego powiadomienia, dopóki jego rozmowa działa. Zgody i pytania podsesji przychodzą zawsze.
+- Pomijane są czaty tymczasowe, przerwane przez właściciela i zespoły botów.
+
+### Mac
+
+- Powiadomienie nie pojawia się, gdy okno Deska jest aktywne i widać w nim tę rozmowę. Powrót do rozmowy zabiera jej powiadomienie. Nowsze z tej samej rozmowy zastępuje starsze.
+- Kliknięcie otwiera rozmowę. Plugin Tauri tego nie umie bez osobnego wątku na każde powiadomienie i nie potrafi ich zdjąć ani zastąpić, więc w spakowanej aplikacji Desk używa `UNUserNotificationCenter`. W `tauri dev` zostaje plugin, bez kliknięcia.
+- Przy zablokowanym Desku powiadomienie nie podaje nazwy rozmowy.
+- To, czy powiadomienie wisi do zamknięcia, wybiera właściciel: Ustawienia systemowe → Powiadomienia → Desk 2 → styl „Trwałe”. Aplikacja nie ma na to API.
+- Opcje → „Powiadomienia” wyłącza powiadomienia Maca. Telefon ma własne przełączniki rodzajów.
+
 ## Dostarczanie i wspólny interfejs Rust
 
-`remote_delivery::PushStore::send(id: &str, kind: EventKind, now: u64) -> Result<(), String>` zapisuje do kolejki, nie wykonuje HTTP. Dostęp przez `RemoteState::push()`. `EventKind` ma `Approval`, `Finished`, `BotReply`, `Call`.
+`remote_delivery::PushStore::tell(id, what, chat, now)` zapisuje do kolejki, nie wykonuje HTTP. Oddaje `false`, gdy o tym zdarzeniu już mówiono. Rodzaje na telefonie (`EventKind`) są cztery: pytanie, zgoda i makieta to `Approval`, koniec i błąd to `Finished`, dalej `BotReply` i `Call`.
 
-To wspólny interfejs do późniejszego podłączenia innych zdarzeń, również istniejących połączeń od agenta. Nie przyjmuje dowolnego tytułu, treści lub `data`: dzięki temu przyszły wywołujący nie może przypadkiem wysłać sekretu na zewnętrzny relay. `id` służy wyłącznie lokalnej deduplikacji, nie jest publikowany. Ten zakres nie dodaje nowego silnika połączeń agentów.
+Interfejs nie przyjmuje dowolnego tytułu ani treści: dzięki temu nikt nie wyśle przypadkiem sekretu na zewnętrzny serwer. `id` służy wyłącznie lokalnej deduplikacji. `chat` (sam identyfikator rozmowy) dostaje tylko telefon z Androidem, przez sparowane, szyfrowane połączenie: dzięki niemu nie pokazuje powiadomienia o rozmowie, która jest na jego ekranie.
 
-Obserwator pliku stanu od razu kolejkuje przejścia sesji, bez wykonywania HTTP. Pracownik tła dodatkowo co 5 s odczytuje bieżące sesje, prośby i istniejące połączenia. Zakończenie oznacza przejście working -> idle/exited, a nie pierwszą migawkę bezczynnej sesji. Odpowiedzi botów korzystają z tej samej kolejki. Sesja lub rozmowa otwarta jako czat nie ma pliku stanu: jej prośbę o zgodę i koniec odpowiedzi zgłasza okno Deska komendą `phone_chat_notice`, z samym rodzajem i identyfikatorem. Pomijane są czaty tymczasowe, przerwane i zespoły botów. Wyłączenie dostępu zdalnego zatrzymuje dostarczanie.
+iPhone dostaje przez wspólny serwer tekst samego rodzaju, więc pytanie brzmi tam jak prośba o zgodę. Z własnym kluczem i na Androidzie każde zdarzenie ma swój tekst.
+
+Obserwator pliku stanu od razu kolejkuje zdarzenia sesji, bez wykonywania HTTP. Pracownik tła co 5 s sprawdza je jeszcze raz, na wypadek zgubionej zmiany pliku. Wyłączenie dostępu zdalnego zatrzymuje dostarczanie.
 
 Kolejka ma najwyżej 512 zdarzeń, maksymalnie 8 prób HTTP w jednym przebiegu, czas pojedynczego żądania 5 s, ponawianie od 60 s do 15 min i ważność 24 h. Brak przekierowań HTTP. Przed wysyłką ponownie sprawdzane są parowanie, zgoda, uprawnienie do terminala i filtr zdarzeń. Cisza używa lokalnego czasu komputera, obejmuje zakres przez północ. Połączenia omijają ciszę tylko wtedy, gdy ich rodzaj jest włączony. Wyłączony rodzaj nigdy niczego nie wysyła. Status zapisuje jedynie kod i liczbę odpowiedzi serwera; przyjęcie przez serwer nie jest potwierdzeniem odbioru telefonu.
 

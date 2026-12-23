@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-owner-looks"
+description = "Enables the owner_looks command without any pre-configured scope."
+commands.allow = ["owner_looks"]
+
+[[permission]]
+identifier = "deny-owner-looks"
+description = "Denies the owner_looks command without any pre-configured scope."
+commands.deny = ["owner_looks"]
