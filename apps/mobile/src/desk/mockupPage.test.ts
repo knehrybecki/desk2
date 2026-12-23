@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pageOf, staysInside, TooLarge } from './mockupPage';
+import { framed, pageOf, staysInside, TooLarge } from './mockupPage';
 
 const cut = (text: string, piece: number) => vi.fn(async (_id: string, _version: number, offset: number) => ({
   data: text.slice(offset, offset + piece), next: offset + piece < text.length ? offset + piece : null, size: text.length,
@@ -29,6 +29,17 @@ describe('the page of a mockup', () => {
 
   it('does not ask forever when the computer goes in circles', async () => {
     await expect(pageOf(async () => ({ data: 'x', next: 0, size: 5 }), 'd', 1, 100)).rejects.toThrow();
+  });
+
+  it('stands in a frame that it cannot leave, under rules that come before it', () => {
+    const page = framed('<meta name="x" content="&quot;"></iframe><script>top.location = "https://example.com"</script>');
+    const [ours, inside] = page.split('srcdoc="');
+    expect(ours).toContain('<iframe sandbox="allow-scripts" ');
+    for (const rule of ["default-src 'none'", "connect-src 'none'", "frame-src 'none'", "form-action 'none'", "base-uri 'none'"]) expect(ours).toContain(rule);
+    expect(ours).not.toMatch(/-src[^;"]*https?:/);
+    // No quote of the page ends the attribute, so nothing of it gets into the page around.
+    expect(inside.slice(0, inside.indexOf('"'))).toBe('<meta name=&quot;x&quot; content=&quot;&amp;quot;&quot;></iframe><script>top.location = &quot;https://example.com&quot;</script>');
+    expect(inside.slice(inside.indexOf('"'))).toBe('"></iframe></body></html>');
   });
 
   it('leads nowhere', () => {

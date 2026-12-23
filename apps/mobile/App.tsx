@@ -8,7 +8,7 @@ import { authenticateForApprovalAction, configureApprovalNotificationHandler } f
 import { Toast } from './src/components/Toast';
 import { AsleepScreen, ComputerScreen, computerState, RemoteScreen, type Act } from './src/desk/ComputerScreens';
 import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens';
-import { BotFormScreen, NEW_BOT } from './src/desk/BotForm';
+import { BotFormSheet, NEW_BOT } from './src/desk/BotForm';
 import { HomeScreen, Offline, SearchScreen } from './src/desk/Home';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
 import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, waits, type Place, type Wait } from './src/desk/logic';
@@ -49,11 +49,11 @@ type Screen =
   | { k: 'session'; slug: string; terminal: boolean }
   | { k: 'changes'; files: PhoneTurn['files']; title: string }
   | { k: 'mockup'; id: string }
-  | { k: 'botForm'; id?: string; form: PhoneBotForm }
-  | { k: 'computer' | 'bots' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
+  | { k: 'computer'| 'bots' | 'usage' | 'search' | 'review' | 'remote' | 'files' | 'notifications' | 'settings' | 'access' | 'pair' | 'call' };
 type Sheet =
   | { k: 'new'; preset?: string; place?: string }
   | { k: 'bot'; bot: PhoneBot }
+  | { k: 'botForm'; id?: string; form: PhoneBotForm }
   | { k: 'ask'; id: string }
   | { k: 'project'; place: Place }
   | { k: 'queue'; id: string }
@@ -64,9 +64,9 @@ interface Attached { id: string; name: string; path: string | null }
 interface Written { text: string; seen: number; at: number }
 
 /** These fill the phone. Every other screen keeps the bar with the tabs. */
-const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'botForm', 'pair'];
+const WHOLE: Screen['k'][] = ['session', 'remote', 'call', 'mockup', 'pair'];
 /** What belongs to one conversation: another one takes its place. */
-const OF_SESSION: Screen['k'][] = ['session', 'changes', 'botForm', 'call'];
+const OF_SESSION: Screen['k'][] = ['session', 'changes', 'call'];
 
 const NONE: never[] = [];
 const WAKE_MS = 45_000;
@@ -116,7 +116,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const [talkError, setTalkError] = useState<string | null>(null);
   /** Who a new conversation starts with; null: the computer decides. */
   const [talkWith, setTalkWith] = useState<{ agent: string; model: string; effort: string; name: string } | null>(null);
-  const [talkPermission, setTalkPermission] = useState<PhonePermission>('yolo');
+  const [talkPermission, setTalkPermission] = useState<PhonePermission | null>(null);
   /** Chosen for an agent in a terminal, which tells its new model only with the next answer. `was`: what it told before. */
   const [chosen, setChosen] = useState<Record<string, Partial<Record<'model' | 'effort', { value: string; was: string | null }>>>>({});
   const [bots, setBots] = useState<PhoneBots | null>(null);
@@ -251,7 +251,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       const done = finished(sessionsRef.current, next.sessions).filter((s) => s !== slugRef.current);
       sessionsRef.current = next.sessions;
       // While the window is busy only the sessions come: the rest is still true.
-      setOverview((old) => ({ ...next, owner: next.owner ?? old?.owner, places: next.places ?? old?.places }));
+      setOverview((old) => ({ ...next, owner: next.owner ?? old?.owner, places: next.places ?? old?.places, permission: next.permission ?? old?.permission }));
       setHomeError(null);
       setOnline(true);
       if (done.length) setFresh((f) => new Set([...f, ...done]));
@@ -260,7 +260,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       else { sessionsRef.current = []; setOverview({ sessions: [] }); }
       setHomeError(explain(e));
     }
-  }, 4000, active && !['remote', 'call', 'files', 'botForm', 'pair'].includes(at));
+  }, 4000, active && !['remote', 'call', 'files', 'pair'].includes(at));
 
   const askBots = usePoll(async () => {
     try {
@@ -439,7 +439,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const answer = (allow: boolean, answers?: Record<string, string>, always?: boolean) => {
     if (request) { void approvals.answer(request, allow); return; }
     if (!pending || !slug || (allow && pending.cut)) return;
-    void decide(slug, pending.id, allow, { ...(answers && { answers }), ...(always && pending.always && { always }) });
+    void decide(slug, pending.id, allow, { ...(answers && { answers }), ...(always && !!pending.always && { always }) });
   };
 
   const submit = () => {
@@ -456,7 +456,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     setSending(true);
     const paths = files.map((f) => f.path ?? '');
     if (slug === NEW_TALK) {
-      act<{ id: string }>({ kind: 'newTalk', text, files: paths, permission: talkPermission, ...(talkWith && { agent: talkWith.agent, model: talkWith.model, effort: talkWith.effort }) })
+      act<{ id: string }>({ kind: 'newTalk', text, files: paths, ...(talkPermission && { permission: talkPermission }), ...(talkWith && { agent: talkWith.agent, model: talkWith.model, effort: talkWith.effort }) })
         .then(({ id }) => {
           setDraft(slug, () => '');
           setFiles(slug, () => []);
@@ -570,7 +570,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     return on ? w.managerOn : w.managerOff;
   };
 
-  const permission = slug === NEW_TALK ? talkPermission : chat?.permission ?? '';
+  // An older Desk does not tell what a new conversation starts with, and would not listen to a choice: then there is none.
+  const permission = slug === NEW_TALK ? (overview?.permission ? talkPermission ?? overview.permission : '') : chat?.permission ?? '';
   const setPermission = (next: PhonePermission) => {
     setSheet(null);
     if (!slug || next === permission) return;
@@ -580,7 +581,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   // An older Desk has no chat with a bot for the phone.
   const openBot = (b: PhoneBot) => (b.form ? openSession(`bot:${b.id}`) : setSheet({ k: 'bot', bot: b }));
-  const editBot = (b: PhoneBot) => { if (b.form) open({ k: 'botForm', id: b.id, form: b.form }); };
+  const editBot = (b: PhoneBot) => { if (b.form) setSheet({ k: 'botForm', id: b.id, form: b.form }); };
   const runBot = (b: PhoneBot) => { setBusy(true); return attempt(() => act({ kind: 'runBot', id: b.id }), w.botStarted).then((ok) => { askBots(); return ok; }).finally(() => setBusy(false)); };
 
   /** What an agent changed, of a session whose conversation is not open. */
@@ -699,7 +700,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     w, locale, now, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
   };
-  const newTalk = () => { setTalkPermission('yolo'); openSession(NEW_TALK); };
+  const newTalk = () => { setTalkPermission(null); openSession(NEW_TALK); };
   const go = (place: MorePlace) => {
     if (place === 'files') setTrail([]);
     if (place === 'search') setQuery('');
@@ -790,24 +791,10 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
           }}
         />
       );
-      case 'botForm': return (
-        <BotFormScreen
-          w={w} id={top.id} start={top.form} act={act} explain={explain} onBack={back}
-          onSaved={(id, form) => {
-            // Shown at once; the next reading brings the rest.
-            const old = bots?.bots.find((b) => b.id === id);
-            const saved: PhoneBot = { ...(old ?? { id, last: null }), name: form.name, avatar: form.avatar, agent: form.agent, form };
-            setBots((b) => b && { ...b, bots: old ? b.bots.map((x) => (x.id === id ? saved : x)) : [...b.bots, saved] });
-            notify(w.saved);
-            openSession(`bot:${id}`);
-            askBots();
-          }}
-        />
-      );
       case 'bots': return (
         <BotsScreen
           w={w} data={bots} banner={banner} online={on} message={botError} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
-          onNew={() => open({ k: 'botForm', form: NEW_BOT })} onRun={(b) => { void runBot(b); }} onMenu={(b) => setSheet({ k: 'menu', slug: `bot:${b.id}` })} onBack={back}
+          onNew={() => setSheet({ k: 'botForm', form: NEW_BOT })} onRun={(b) => { void runBot(b); }} onMenu={(b) => setSheet({ k: 'menu', slug: `bot:${b.id}` })} onBack={back}
         />
       );
       case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={usage} banner={banner} message={usageError} onBack={back} />;
@@ -997,6 +984,20 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
         <BotSheet
           w={w} bot={bots?.bots.find((b) => b.id === sheet.bot.id) ?? sheet.bot} busy={busy} onClose={close}
           onRun={() => { void runBot(sheet.bot).then((ok) => { if (ok) close(); }); }}
+        />
+      );
+      case 'botForm': return (
+        <BotFormSheet
+          w={w} id={sheet.id} start={sheet.form} act={act} explain={explain} onClose={close}
+          onSaved={(id, form) => {
+            // Shown at once; the next reading brings the rest.
+            const old = bots?.bots.find((b) => b.id === id);
+            const saved: PhoneBot = { ...(old ?? { id, last: null }), name: form.name, avatar: form.avatar, agent: form.agent, form };
+            setBots((b) => b && { ...b, bots: old ? b.bots.map((x) => (x.id === id ? saved : x)) : [...b.bots, saved] });
+            notify(w.saved);
+            openSession(`bot:${id}`);
+            askBots();
+          }}
         />
       );
       case 'confirm': return <ConfirmSheet w={w} title={sheet.title} text={sheet.text} yes={sheet.yes} bad={sheet.bad} onClose={close} onYes={() => { close(); sheet.run(); }} />;

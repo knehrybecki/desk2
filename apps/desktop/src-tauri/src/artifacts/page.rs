@@ -162,12 +162,36 @@ pub fn not_found() -> Response<Vec<u8>> {
     none
 }
 
+/// The same for a paired phone, as one text: it has no way to ask for anything more, so the rules are in the page. It
+/// shows the page in a frame without an origin, under rules of its own (`framed` in apps/mobile/src/desk/mockupPage.ts).
+/// Only an HTML page runs scripts there: the diagrams of a document stay as text.
+pub fn for_phone(artifact: &Artifact, bytes: Vec<u8>) -> String {
+    let (body, rules) = made(artifact, bytes, artifact.format == Format::Html, true);
+    format!("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"{rules}\">{}", String::from_utf8_lossy(&body))
+}
+
 fn page(artifact: &Artifact, bytes: Vec<u8>, live: bool) -> Response<Vec<u8>> {
+    let (body, rules) = made(artifact, bytes, live, LIVE_SCRIPTS);
+    let policy = format!("{rules}; webrtc 'block'; sandbox{}", if live { " allow-scripts" } else { "" });
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        .header(header::CONTENT_SECURITY_POLICY, policy)
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::X_DNS_PREFETCH_CONTROL, "off")
+        .header(header::CACHE_CONTROL, "no-store")
+        .header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=()")
+        .body(body)
+        .unwrap_or_else(|_| not_found())
+}
+
+/// The page and what it may do. `own`: whether the scripts of an HTML page stay inside where it is shown.
+fn made(artifact: &Artifact, bytes: Vec<u8>, live: bool, own: bool) -> (Vec<u8>, String) {
     let nonce = format!("{:032x}", rand::random::<u128>());
     let mut scripts = "'none'".to_string();
     let body = match artifact.format {
         Format::Html => {
-            if live && LIVE_SCRIPTS {
+            if live && own {
                 scripts = "'unsafe-inline'".into();
             }
             [GUARD.as_bytes(), &bytes].concat()
@@ -190,22 +214,12 @@ fn page(artifact: &Artifact, bytes: Vec<u8>, live: bool) -> Response<Vec<u8>> {
             .into_bytes()
         }
     };
-    let policy = format!(
+    let rules = format!(
         "default-src 'none'; script-src {scripts}; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; \
          connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; manifest-src 'none'; \
-         form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox{}",
-        if live { " allow-scripts" } else { "" }
+         form-action 'none'; base-uri 'none'"
     );
-    Response::builder()
-        .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .header(header::CONTENT_SECURITY_POLICY, policy)
-        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::REFERRER_POLICY, "no-referrer")
-        .header(header::X_DNS_PREFETCH_CONTROL, "off")
-        .header(header::CACHE_CONTROL, "no-store")
-        .header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), clipboard-read=(), clipboard-write=()")
-        .body(body)
-        .unwrap_or_else(|_| not_found())
+    (body, rules)
 }
 
 #[cfg(test)]
@@ -310,6 +324,23 @@ mod tests {
             let live = show(&store, &format!("/{id}/1/live"));
             assert_eq!(rule(&live.policy, "script-src"), "'none'");
             assert!(!live.body.contains("alert") && live.body.contains("src=\"data:image/"));
+        }
+    }
+
+    #[test]
+    fn a_phone_gets_the_page_with_its_rules_before_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().into());
+        let of = |format, bytes: Vec<u8>| {
+            let a = store.create("/p", "A", Kind::Mockup, Draft { bytes, format, ..html("") }).unwrap();
+            for_phone(&a, store.read(&a.id, None).unwrap().1)
+        };
+        let page = of(Format::Html, "<p>Zażółć</p><script>1</script>".into());
+        let rules = page.strip_prefix("<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"").unwrap().split('"').next().unwrap();
+        assert_eq!((rule(rules, "default-src"), rule(rules, "connect-src"), rule(rules, "script-src")), ("'none'", "'none'", "'unsafe-inline'"));
+        assert!(page.ends_with("<p>Zażółć</p><script>1</script>") && page.contains("deskArtifact"));
+        for (format, bytes) in [(Format::Markdown, b"# A\n<script>alert(1)</script>".to_vec()), (Format::Png, png(2, 2))] {
+            assert!(of(format, bytes).contains("script-src 'none'"));
         }
     }
 

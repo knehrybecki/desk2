@@ -33,7 +33,7 @@ export function ListSheet({ w, title, items, note, search, top, onClose }: {
   );
 }
 
-const Search = ({ w, value, onChange }: { w: Words; value: string; onChange: (text: string) => void }) => (
+export const Search = ({ w, value, onChange }: { w: Words; value: string; onChange: (text: string) => void }) => (
   <TextInput value={value} onChangeText={onChange} accessibilityLabel={w.search} placeholder={w.search} placeholderTextColor={C.subtle} style={[FIELD.one, { marginBottom: 8 }]} />
 );
 

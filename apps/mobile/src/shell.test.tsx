@@ -86,7 +86,7 @@ vi.mock('./desk/Sessions', () => names('SessionsScreen', 'SessionDrawer'));
 vi.mock('./desk/SessionScreens', () => names('ChatScreen', 'TerminalScreen', 'Composer', 'QueueRow'));
 vi.mock('./desk/Sheets', () => names('AskSheet', 'BotSheet', 'ClipboardSheet', 'ConfirmSheet', 'ListSheet', 'ModelSheet', 'NewSessionSheet', 'PermissionSheet', 'QueueSheet', 'TextSheet', 'UnlockSheet'));
 vi.mock('./desk/Talks', () => names('TalksScreen'));
-vi.mock('./desk/BotForm', () => ({ ...names('BotFormScreen'), NEW_BOT: {} }));
+vi.mock('./desk/BotForm', () => ({ ...names('BotFormSheet'), NEW_BOT: {} }));
 vi.mock('./desk/StartScreens', () => names('AccessScreen', 'HelloScreen'));
 
 const slug = 'real-session';
@@ -640,11 +640,11 @@ describe('what the message bar has like on the computer', () => {
   });
 
   it('says "always" only where the agent can take it', async () => {
-    let pending: any = { id: 'p1', title: 'Allow?', text: 'pnpm test', cut: false, questions: [], always: true };
+    let pending: any = { id: 'p1', title: 'Allow?', text: 'pnpm test', cut: false, questions: [], always: 'Bash(pnpm test)' };
     const { get, actions, settle, pass } = await shell({ on: { chat: inWindow(() => ({ state: 'waiting', pending })) } });
     get('HomeScreen').onOpen(slug);
     await settle();
-    expect(get('ChatScreen').ask.always).toBe(true);
+    expect(get('ChatScreen').ask.always).toBe('Bash(pnpm test)');
     get('ChatScreen').onAnswer(true, undefined, true);
     await settle();
     pending = { ...pending, id: 'p2', always: undefined };
@@ -809,6 +809,7 @@ describe('conversations without a project, bots and Dot', () => {
 
   it('starts a conversation with the chosen agent and goes on in it', async () => {
     const { get, composer, actions, settle } = await shell({ on: {
+      overview: () => ({ type: 'done', data: { sessions: [], permission: 'yolo' } }),
       talks: () => ({ type: 'done', data: { talks: [{ id: 'talk:1', title: 'Dinner', agent: 'codex', at: 1, state: 'idle', said: 'Soup', project: '', canDelete: true }] } }),
       newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }),
       botChoices: () => ({ type: 'done', data: { agents: [{ id: 'codex', name: 'Codex', models: [{ id: 'gpt', name: 'GPT', efforts: ['low', 'high'] }] }] } }),
@@ -843,6 +844,19 @@ describe('conversations without a project, bots and Dot', () => {
     composer().onSend();
     await settle();
     expect(actions('say')).toEqual([{ kind: 'say', slug: 'talk:2', text: 'More', files: [] }]);
+  });
+
+  it('offers no permission for a new conversation that an older Desk would not listen to', async () => {
+    const { get, composer, actions, settle } = await shell({ on: { newTalk: () => ({ type: 'done', data: { id: 'talk:2' } }) } });
+    get('HomeScreen').onTalks();
+    await settle();
+    get('TalksScreen').onNew();
+    await settle();
+    expect(composer().onPermission).toBeUndefined();
+    composer().onDraft('Hi');
+    composer().onSend();
+    await settle();
+    expect(actions('newTalk')).toEqual([{ kind: 'newTalk', text: 'Hi', files: [] }]);
   });
 
   it('writes to a bot, the team and Dot', async () => {
@@ -880,9 +894,11 @@ describe('conversations without a project, bots and Dot', () => {
     await more('bots');
     get('BotsScreen').onNew();
     await settle();
-    expect(get('BotFormScreen').id).toBeUndefined();
-    get('BotFormScreen').onSaved('b1', form);
+    expect(get('BotFormSheet').id).toBeUndefined();
+    expect(get('BotsScreen')).toBeTruthy(); // the list stays under it
+    get('BotFormSheet').onSaved('b1', form);
     await settle();
+    expect(get('BotFormSheet')).toBeUndefined();
     expect(get('ChatScreen').chat).toMatchObject({ title: 'Fixer', note: 'Every day at 7:00' });
     get('ChatScreen').onMenu();
     get('ListSheet').items.at(-1).run();

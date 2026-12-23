@@ -15,8 +15,8 @@ export interface Ask {
   title?: string; questions?: PhoneAsk['questions'];
   /** The bot that asks; missing: the agent. */
   who?: string;
-  /** The agent can be allowed the same thing from now on. */
-  always?: boolean;
+  /** The agent can be allowed the same thing from now on: what exactly. */
+  always?: string;
 }
 /** `answers`: by the text of each question. */
 type OnAnswer = (allow: boolean, answers?: Record<string, string>, always?: boolean) => void;
@@ -237,6 +237,7 @@ export function AskCard({ w, agent, ask, busy, onAnswer }: { w: Words; agent: st
         </ScrollView>
       ) : null}
       {ask.reason ? <T look="sm" color={C.waiting} style={{ marginTop: 6 }}>{ask.reason}</T> : null}
+      {ask.always && !ask.block ? <T selectable look="sm" muted style={{ marginTop: 6 }}>{ask.always}</T> : null}
       <View style={s.buttons}>
         <Button kind="main" label={w.allow} disabled={wait || !!ask.block} onPress={() => onAnswer(true)} />
         {ask.always ? <Button label={w.alwaysAllow} disabled={wait || !!ask.block} onPress={() => onAnswer(true, undefined, true)} /> : null}

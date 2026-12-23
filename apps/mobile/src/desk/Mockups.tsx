@@ -1,9 +1,9 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import type { PhoneMockup } from '@desk2/protocol';
 import { ago } from './logic';
-import { CARD_BYTES, pageOf, PAGE_BYTES, staysInside, TooLarge, WHOLE_PAGE, type ReadPart } from './mockupPage';
+import { CARD_BYTES, framed, NO_CALLS, pageOf, PAGE_BYTES, staysInside, TooLarge, type ReadPart } from './mockupPage';
 import { Badge, Button, C, Choice, Empty, FIELD, Icon, IconButton, ICON, Keyboard, Mark, Page, Spinner, STRONG, T, themed, Top, type Tone } from './ui';
 import type { Words } from './words';
 
@@ -16,10 +16,11 @@ const lineOf = (m: PhoneMockup, version: number, at: number, now: number, w: Wor
 
 /** What an agent drew. It runs like in the panel on the computer: no network, no way out of its own page, nothing kept. */
 const Drawing = memo(function Drawing({ html, still }: { html: string; still?: boolean }) {
+  const source = useMemo(() => ({ html: framed(html) }), [html]);
   return (
     <WebView
-      source={{ html }} originWhitelist={['*']} onShouldStartLoadWithRequest={({ url }) => staysInside(url)} setSupportMultipleWindows={false}
-      injectedJavaScript={WHOLE_PAGE} incognito cacheEnabled={false} domStorageEnabled={false} allowFileAccess={false} thirdPartyCookiesEnabled={false} mixedContentMode="never"
+      source={source} originWhitelist={['*']} onShouldStartLoadWithRequest={({ url }) => staysInside(url)} setSupportMultipleWindows={false}
+      injectedJavaScriptBeforeContentLoaded={NO_CALLS} injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false} incognito cacheEnabled={false} domStorageEnabled={false} allowFileAccess={false} thirdPartyCookiesEnabled={false} mixedContentMode="never"
       geolocationEnabled={false} allowsLinkPreview={false} dataDetectorTypes="none" mediaPlaybackRequiresUserAction scrollEnabled={!still} setBuiltInZoomControls={!still} setDisplayZoomControls={false}
       pointerEvents={still ? 'none' : 'auto'} importantForAccessibility={still ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={still}
       // Not quite opaque: otherwise Android draws it over the round corners of its frame.

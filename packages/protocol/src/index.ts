@@ -1379,8 +1379,10 @@ export interface PhoneOverview {
   sessions: PhoneSession[];
   /** How the owner wants to be called. */
   owner?: string;
-  /** The projects of the list on the computer, with the branches that have no session too. */
+  /** The projects and branches of the list on the computer. It also has projects that no session works in now. */
   places?: PhonePlace[];
+  /** What a new conversation starts with. Missing: this Desk takes no other choice from a phone. */
+  permission?: PhonePermission;
 }
 
 export interface PhonePlace extends PhoneProject { branches: { name: string; main: boolean }[] }
@@ -1437,8 +1439,8 @@ export interface PhoneAsk {
   text: string;
   /** `text` was shortened: the phone must not approve what it cannot show. */
   cut: boolean;
-  /** The agent can be allowed the same thing from now on. */
-  always?: boolean;
+  /** The agent can be allowed the same thing from now on: what exactly, in words to show before that is chosen. */
+  always?: string;
   /** Questions with ready answers; empty for a yes or no. */
   questions: { question: string; header: string; options: string[]; multi: boolean }[];
 }
