@@ -59,7 +59,7 @@ export const framed = (html: string) => `<!doctype html><html><head><meta charse
   document.querySelector('meta[name=viewport]').content = 'width=' + Math.min(Math.round(width), 4000) + ', minimum-scale=0.1, maximum-scale=6, user-scalable=yes';
 });</script></head><body><iframe sandbox="allow-scripts" srcdoc="${html.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe></body></html>`;
 
-/** Runs in every frame before anything else: calls between computers are not covered by the rules above. */
+/** Runs in every frame before anything else (on Android thanks to patches/react-native-webview): calls between computers are not covered by the rules above. */
 export const NO_CALLS = `for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport']) {
   try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); } catch {}
 } true;`;

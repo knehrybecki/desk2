@@ -1,0 +1,44 @@
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+index 80c68034b193a47bedb56ca527352de9548e8ac6..5178bfc51f5ebe08a5e9f4d465a516577f6f477b 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -317,6 +317,27 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+         }
+     }
+ 
++    private @Nullable androidx.webkit.ScriptHandler allFrames = null;
++
++    /**
++     * Desk: `injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}` works as on iOS, in every frame and before
++     * the scripts of the page. A WebView too old for that runs no scripts at all. Called before the source is loaded.
++     */
++    public void injectIntoAllFrames() {
++        if (allFrames != null) {
++            allFrames.remove();
++            allFrames = null;
++        }
++        if (injectedJavaScriptBeforeContentLoadedForMainFrameOnly || TextUtils.isEmpty(injectedJSBeforeContentLoaded)) {
++            return;
++        }
++        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
++            allFrames = WebViewCompat.addDocumentStartJavaScript(this, "(function() {\n" + injectedJSBeforeContentLoaded + ";\n})();", Set.of("*"));
++        } else {
++            getSettings().setJavaScriptEnabled(false);
++        }
++    }
++
+     protected String injectedJavaScriptObject = null;
+ 
+     public void setInjectedJavaScriptObject(String obj) {
+diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b3597a425da159555233bacce250ccfce0..9e38db9899e3fd4eec5803d72864c661e238d64b 100644
+--- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -270,6 +270,7 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+     fun onAfterUpdateTransaction(viewWrapper: RNCWebViewWrapper) {
+         mPendingSource?.let { source ->
++            viewWrapper.webView.injectIntoAllFrames()
+             loadSource(viewWrapper, source)
+         }
+         mPendingSource = null

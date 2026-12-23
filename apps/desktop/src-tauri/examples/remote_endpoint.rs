@@ -88,7 +88,10 @@ fn demo_page(title: &str, version: u32) -> String {
          <header><b>Sklep</b><span>Koszyk (2)</span></header><main><section><h1>{title}</h1><p>Wersja {version}. Zażółć gęślą jaźń.</p><ul id=\"l\"></ul></section>\
          <section><h2>Razem</h2><p>1 249,00 zł</p><button>Do kasy</button></section></main>\
          <script>for (const x of ['Krzesło dębowe', 'Stolik kawowy']) l.innerHTML += '<li>' + x + '</li>';\
-         fetch('https://example.com').then(() => document.body.innerHTML = 'NETWORK', () => 0); try {{ top.location = 'https://example.com' }} catch {{}}</script>"
+         const tell = (t) => l.insertAdjacentHTML('beforeend', '<li>' + t + '</li>');\
+         fetch('https://example.com').then(() => tell('NETWORK OPEN'), () => tell('network closed')); try {{ top.location = 'https://example.com' }} catch {{}}\
+         tell('calls: ' + typeof RTCPeerConnection); addEventListener('message', (e) => tell('calls in a frame: ' + e.data));\
+         const f = document.createElement('iframe'); f.srcdoc = '<script>parent.postMessage(typeof RTCPeerConnection, \"*\")<\\/script>'; f.hidden = true; document.body.append(f);</script>"
     )
 }
 

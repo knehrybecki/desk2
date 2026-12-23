@@ -304,7 +304,7 @@ export function Top({ title, count, waiting, note, mono, onBack, backLabel, chil
       {onBack ? <View style={{ marginLeft: -12 }}><IconButton d={ICON.back} label={backLabel ?? ''} onPress={onBack} /></View> : null}
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <T accessibilityRole="header" look="h1" one style={{ flexShrink: 1 }}>{title}</T>
+          <T accessibilityRole="header" look="h1" numberOfLines={onBack ? 2 : 1} style={{ flexShrink: 1 }}>{title}</T>
           {count === undefined ? null : <Count n={count} waiting={waiting} />}
         </View>
         {note ? <T muted mono={mono} numberOfLines={2} style={{ marginTop: 2, fontSize: mono ? 13 : 14, lineHeight: 19 }}>{note}</T> : null}
@@ -453,5 +453,8 @@ const styles = themed(() => StyleSheet.create({
   grab: { width: 36, height: 4, borderRadius: 2, backgroundColor: C.edge, alignSelf: 'center', marginTop: 8 },
 }));
 
-/** Room for the keyboard and what stands above it. */
-export const Keyboard = ({ children }: { children: ReactNode }) => <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
+/** Room for the keyboard and what stands above it. Only inside of a `Page`: it measures from under the status bar. */
+export function Keyboard({ children }: { children: ReactNode }) {
+  const { top } = useSafeAreaInsets();
+  return <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={top} style={{ flex: 1 }}>{children}</KeyboardAvoidingView>;
+}
