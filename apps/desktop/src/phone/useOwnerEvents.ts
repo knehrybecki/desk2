@@ -13,37 +13,51 @@ import { showBot } from "@/lib/showBot";
 import { onScreenChange, visibleChats, visibleTerminals } from "@/lib/visibleChats";
 import { openArtifact } from "@/routes/artifacts/artifactData";
 import { useDesk } from "@/state/deskContext";
+import { storedSessionKey } from "@/state/sessionParity";
+import { useTr } from "@/dc/useTr";
 import { chatNotices, phoneChat, programNotices, type OwnerEvent } from "./chatNotices";
 
 /** The window's part of `owner_events.rs`: what its chats say, what the owner has on screen, and where a click on a notification leads. */
 export function useOwnerEvents({ store, queue, reports, showSession }: {
   store: ChatStore; queue: MessageQueue; reports: ChildReports; showSession: (slug: string) => void;
 }) {
-  const { sessions, hiddenSessions } = useDesk();
+  const { sessions, hiddenSessions, layout } = useDesk();
+  const tr = useTr();
   const all = useRef([...sessions, ...hiddenSessions]);
   const looks = useRef<() => void>(() => {});
+  const words = useRef({ tr, titles: layout?.titles });
+  words.current = { tr, titles: layout?.titles };
 
   useEffect(() => {
     if (!isTauriRuntime() || getCurrentWebview().label !== "main") return;
-    const tell = (events: OwnerEvent[]) => {
-      for (const e of events) void invoke("owner_event", { ...e }).catch(() => {});
+    // One after another: a request and the end of it must not change places on the way.
+    let line = Promise.resolve();
+    const say = (command: string, args: Record<string, unknown>) => {
+      line = line.then(() => invoke<void>(command, args)).catch(() => {});
     };
+    const tell = (events: OwnerEvent[]) => events.forEach((e) => say("owner_event", { ...e }));
     let last = "";
     const look = () => {
       const chats = [...new Set([...[...visibleChats()].map(phoneChat), ...visibleTerminals()])].sort();
-      const now = { chats, leads: reports.speaking() };
+      const now = { chats, leads: reports.speaking(), busy: reports.busy() };
       if (last === (last = JSON.stringify(now))) return;
-      void invoke("owner_looks", now).catch(() => {});
+      say("owner_looks", now);
     };
     looks.current = look;
-    const chats = chatNotices((id) => taskWaits(queue, id));
+    const titleOf = (slug: string) => {
+      const { titles } = words.current;
+      const session = all.current.find((s) => s.slug === slug);
+      return titles?.[slug] ?? (session && titles?.[storedSessionKey(session)]);
+    };
+    const chats = chatNotices((id) => taskWaits(queue, id), Date.now, { settled: (e) => say("owner_settled", { ...e }), tr: (text) => words.current.tr(text), titleOf });
     const programs = programNotices();
     // What is on screen goes first: Rust judges the events by it.
     const onStore = () => { look(); tell(chats(store.getSnapshot())); };
     const onPrograms = () => tell(programs(programStatuses.getSnapshot(), all.current));
     onStore();
     onPrograms();
-    const off = [store.subscribe(onStore), queue.subscribe(onStore), programStatuses.subscribe(onPrograms), onScreenChange(look)];
+    const answered = store.onAnswered((id, request, how) => say("owner_settled", { chat: phoneChat(id), request, ...how }));
+    const off = [answered, store.subscribe(onStore), queue.subscribe(onStore), programStatuses.subscribe(onPrograms), onScreenChange(look)];
     return () => {
       looks.current = () => {};
       off.forEach((fn) => fn());

@@ -51,6 +51,9 @@ import { botThreadId, botThreadSettings, manageByMessage, openBotThread, saveBot
 import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { botSession } from "@/lib/nativeBrowser";
 import { SideListToggle, useSideList } from "@/components/SideListToggle";
+import { BotMenu } from "@/components/notices/BotMenu";
+import { MutedMark } from "@/components/notices/parts";
+import { useNotices } from "@/state/notices";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import {
   AGENTS,
@@ -493,6 +496,8 @@ export function BotsView() {
   // A bot answering in its own chat is working too, not only one on a routine run.
   const chatWorking = useMemo(() => botsWorkingInChat(threads), [threads]);
   const { projects, layout, home, agents, accounts, locked, paletteOpen, runOpen, newProjectOpen } = useDesk();
+  const notices = useNotices();
+  const [botMenu, setBotMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const native = isTauriRuntime();
 
   const { data: rawAutomations = [], isPending: loading } = useQuery({ queryKey: ["automations"], queryFn: api.automationsList });
@@ -1079,6 +1084,8 @@ export function BotsView() {
   const activeAgentLabel = activeBot ? (AGENTS[activeBot.agent as keyof typeof AGENTS] ?? activeBot.agent) : "";
 
   const pick = (id: string) => { setSelectedId(id); list.picked(); };
+  const ofBots = (chats: readonly string[]) => new Set(chats.filter((c) => c.startsWith("bot:")).map((c) => c.slice("bot:".length)));
+  const [dots, mutedBots] = [ofBots(notices.view.dots), ofBots(layout?.muted ?? [])];
   const openList = <SideListToggle list={list} opens />;
 
   return (
@@ -1181,7 +1188,14 @@ export function BotsView() {
             const hasRoutine = !bot.paused && bot.triggers.some((t) => t.kind !== "manual");
             const badge = formatBotModelBadge(bot, catalog, geminiProgram);
             return (
-              <div key={bot.id} className="bots-row" data-active={active}>
+              <div key={bot.id} className="bots-row" data-active={active} data-unread={dots.has(bot.id) || undefined}
+                onContextMenu={(e) => { e.preventDefault(); setBotMenu({ id: bot.id, x: e.clientX, y: e.clientY }); }}
+                onKeyDown={(e) => {
+                  if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+                  e.preventDefault();
+                  const at = e.currentTarget.getBoundingClientRect();
+                  setBotMenu({ id: bot.id, x: at.left + 12, y: at.bottom });
+                }}>
                 <button
                   type="button"
                   className="bot-item grow"
@@ -1199,6 +1213,7 @@ export function BotsView() {
                   <span className="bots-row-meta grow">
                     <span className="row" style={{ gap: 4, minWidth: 0 }}>
                       <span className="ui-strong clip">{bot.name}</span>
+                      {mutedBots.has(bot.id) && <MutedMark />}
                       {hasRoutine && <Clock size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
                     </span>
                     <span className="muted clip bots-row-sub">
@@ -1228,6 +1243,10 @@ export function BotsView() {
             );
           })}
         </div>
+        {botMenu && <BotMenu at={botMenu} unread={dots.has(botMenu.id)} muted={mutedBots.has(botMenu.id)} onClose={() => setBotMenu(null)}
+          onOpen={() => pick(botMenu.id)}
+          onRead={(read) => notices.act(read ? { act: "seen", chat: `bot:${botMenu.id}` } : { act: "unread", chat: `bot:${botMenu.id}` })}
+          onMute={(on) => notices.mute(`bot:${botMenu.id}`, on)} />}
       </aside>
 
       <section

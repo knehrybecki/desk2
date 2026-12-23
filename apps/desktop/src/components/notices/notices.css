@@ -1,0 +1,99 @@
+/* Cards of what waits and what has finished, the list under the bell, and its rows on Start. Mockup „Powiadomienia”, 2026-12-23. */
+.nz-stack { position: fixed; top: 16px; right: 16px; z-index: 80; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: var(--space-2); pointer-events: none; }
+.nz-stack[data-behind] { z-index: 45; }
+.nz-stack > * { pointer-events: auto; flex: none; }
+.nz-cards { display: flex; flex-direction: column; gap: var(--space-2); }
+.nz { position: relative; flex: none; padding: var(--space-2\.5) var(--space-3) var(--space-3); border-radius: var(--radius-xl); background: var(--elevated); border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-2xl); font-size: 12px; line-height: 18px; text-align: left; color: var(--fg); animation: nz-in .2s ease-out; }
+.nz[data-waits] { border-color: color-mix(in srgb, var(--amber) 60%, transparent); }
+@keyframes nz-in { from { opacity: 0; transform: translateY(-6px); } }
+.nz .cut, .ns .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+
+.nz-head { display: flex; align-items: center; gap: var(--space-2); }
+.nz-who { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-1\.5); white-space: nowrap; }
+.nz-who strong { font-size: 13px; font-weight: 600; flex: 0 0 auto; max-width: 78%; }
+.nz-who .muted { flex: 0 1 auto; min-width: 0; }
+.nz-tools { display: flex; flex: none; margin-right: calc(-1 * var(--space-1)); }
+.nz-age { font-size: 11px; flex: none; white-space: nowrap; }
+.nz-face { width: 28px; height: 28px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--hairline-strong); border-radius: var(--radius-lg); background: var(--elevated-2); color: var(--fg-muted); }
+.nz-face-agent { flex: none; display: inline-flex; }
+.nz-face-ok, .nz-ok { color: var(--emerald); }
+.nz-ok { display: flex; }
+
+.nz-body { padding-left: 36px; }
+.nz-body p, .ns-text > p { margin: var(--space-0\.5) 0 0; text-wrap: pretty; overflow-wrap: anywhere; }
+.nz-kind { display: inline-flex; align-items: center; gap: var(--space-1\.5); font-weight: 500; color: var(--fg-muted); }
+.nz-kind i, .nz-row > i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
+.nz-kind[data-tone="waits"] { color: var(--amber); }
+.nz-kind[data-tone="bad"] { color: var(--rose); }
+.nz-kind[data-tone="ok"] svg { color: var(--emerald); }
+.nz pre, .ns pre { margin: var(--space-1\.5) 0 0; padding: var(--space-1\.5) var(--space-2); border-radius: var(--radius-md); background: var(--canvas); font-size: 11px; line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 170px; overflow: auto; }
+.nz-acts { gap: var(--space-1\.5); margin-top: var(--space-2); flex-wrap: wrap; }
+.nz-acts button, .ns button.btn-sm, .ns-title button.btn-sm { min-height: 28px; font-size: 12px; }
+
+.nz-row { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); width: 100%; min-height: 36px; cursor: pointer; }
+.nz-row .cut { flex: 1; color: var(--fg-muted); }
+.nz-row strong, .nz-list strong { color: var(--fg); font-weight: 600; }
+.nz-show { font-weight: 500; }
+.nz-row:hover, .nz-list button:hover { background: var(--elevated-2); }
+.nz-list { margin: var(--space-1\.5) calc(-1 * var(--space-1\.5)) calc(-1 * var(--space-1)); }
+.nz-list button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 36px; padding: var(--space-1) var(--space-1\.5); border-radius: var(--radius-lg); text-align: left; font-size: 12px; }
+.nz-list .cut { color: var(--fg-muted); }
+.nz-list-gap { width: 28px; flex: none; }
+.nz-clock { position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; border-radius: 2px; background: var(--fg-subtle); transform-origin: 0 0; animation: nz-clock 8s linear forwards; }
+@keyframes nz-clock { to { transform: scaleX(0); } }
+
+.nz-menu-root { position: relative; display: inline-flex; flex: none; }
+.nz-menu.menu { right: 0; left: auto; top: 32px; z-index: 5; width: max-content; max-width: 280px; }
+.nz-menu.menu button { font-size: 12px; min-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ns-back { position: fixed; inset: 0; z-index: 84; }
+.ns-box.menu { position: fixed; left: 64px; bottom: 16px; z-index: 85; width: min(440px, calc(100vw - 80px)); max-height: min(660px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; box-shadow: var(--shadow-2xl); outline: none; animation: nz-in .16s ease-out; }
+.ns-top { padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--hairline); flex: none; }
+/* `.menu button` is a row of a menu; the buttons of the list are plain ones. */
+.ns-box :is(.btn-ghost, .btn-primary) { justify-content: center; padding: var(--space-1) var(--space-3); border-radius: var(--radius-md); }
+.ns-box .btn-primary, .ns-box .btn-primary:hover { background: var(--cta-bg); color: var(--cta-fg); }
+.ns-box .btn-ghost { color: var(--fg-muted); }
+.ns-box .icon-btn { padding: 0; justify-content: center; flex: none; }
+.ns-body { overflow: auto; padding: var(--space-1) var(--space-2) var(--space-2); min-height: 0; }
+.ns-title { display: flex; align-items: center; gap: var(--space-2); min-height: 36px; padding: var(--space-1\.5) var(--space-2) 0; }
+.ns-title h3 { margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; }
+.ns-title .mono { font-size: 11px; }
+.ns { position: relative; display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2) var(--space-1) var(--space-3) var(--space-2); font-size: 12px; line-height: 18px; }
+.ns + .ns { border-top: 1px solid var(--hairline); }
+.ns-text { flex: 1; min-width: 0; }
+.ns-head { display: flex; align-items: baseline; gap: var(--space-1\.5); white-space: nowrap; }
+.ns-head .ns-name, .ns-box .ns-head .ns-name { display: block; font-weight: 600; font-size: 13px; padding: 0; background: none; border-radius: var(--radius-md); text-align: left; flex: 0 1 auto; min-height: 20px; }
+.ns-head .ns-name:hover { text-decoration: underline; background: none; }
+.ns[data-old] .ns-name { font-weight: 500; }
+.ns[data-old] :is(.nz-face, .nz-face-agent) { opacity: .6; }
+.nz-muted { display: inline-flex; align-self: center; flex: none; color: var(--fg-subtle); }
+.ns-empty { display: flex; flex-direction: column; align-items: center; gap: var(--space-1\.5); padding: 48px 40px; text-align: center; font-size: 13px; line-height: 20px; }
+.ns-empty .nz-face { width: 40px; height: 40px; border-radius: var(--radius-xl); margin-bottom: var(--space-1\.5); }
+.ns-empty p { margin: 0; }
+.ns-start { padding: var(--space-3) var(--space-4); }
+.ns-start :is(.ns, .ns-title) { padding-left: 0; }
+.ns-start > p { margin: var(--space-1) 0 var(--space-1); font-size: 13px; }
+
+/* The number at the bell */
+.dk .nz-count { position: absolute; top: 1px; right: 0; min-width: 17px; height: 17px; padding: 0 var(--space-1); border-radius: 9px; display: flex; align-items: center; justify-content: center; font: 600 10px/1 var(--font-sans); background: var(--fg-muted); color: var(--rail); }
+.dk .nz-count[data-waits] { background: var(--amber); }
+
+/* Something new in a session or with a bot */
+.se-item-row, .bots-row { position: relative; }
+.se-item-row:has(> .se-item[data-unread=true])::before, .bots-row[data-unread=true]::before { content: ""; position: absolute; left: 0; top: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--fg); z-index: 2; pointer-events: none; }
+.bots-row[data-unread=true]::before { left: 2px; }
+.bots-row[data-unread=true] .ui-strong { font-weight: 700; }
+
+/* Settings: a kind in a row, a place in a column */
+.no-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 64px 64px; align-items: center; justify-items: center; }
+.no-row > :first-child { justify-self: start; }
+.opt-list > .no-row { min-height: 48px; padding-block: var(--space-2); }
+.opt-list > .no-row + .no-row { border-top: 1px solid var(--hairline); }
+.no-head { padding: 0 var(--space-5); font-size: 12px; color: var(--fg-muted); align-items: end; }
+.no-head > :first-child { margin-left: calc(-1 * var(--space-5)); }
+.no-head h2 { color: var(--fg); }
+.opt-list select.field.no-time { flex: none; width: 140px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nz, .ns-box.menu { animation: none; }
+}

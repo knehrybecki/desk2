@@ -1361,6 +1361,7 @@ export class Component extends DCLogic {
                   path: en.wtId,
                   projPath: p.path,
                   unread: !!en.unread,
+                  muted: !!en.muted,
                   slept: !!en.slept,
                   agent: en.agent,
                   working: tm.working,

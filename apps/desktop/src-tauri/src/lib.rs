@@ -3845,6 +3845,7 @@ pub fn run() {
             owner_events::owner_settled,
             inbox::inbox_view,
             inbox::inbox_act,
+            mac_notices::open_notification_settings,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,

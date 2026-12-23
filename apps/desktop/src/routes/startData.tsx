@@ -9,6 +9,8 @@ import { useDesk } from "@/state/deskContext";
 import { useGestures } from "@/state/gestures";
 import { useBarButton } from "@/state/bar";
 import { useOnboardingStatus } from "@/state/onboarding";
+import { useNotices } from "@/state/notices";
+import { StartNotices } from "@/components/notices/NoticeBox";
 import { useToast } from "@/components/ui/toast";
 import { startGreeting } from "@/lib/greeting";
 import { useT } from "@/state/prefs";
@@ -205,7 +207,8 @@ export function NativeStartContent({
   const navigate = useNavigate();
   const { preset, applyPreset, voiceAgent, setVoiceAgent, clickModelIdx, setClickModelIdx } = useVoiceDefaults();
   const go = (screen: Screen) => void navigate({ to: SCREEN_ROUTE[screen] });
-  const leadApproval = snapshot.approvals[0];
+  const { parts } = useNotices();
+  const [waits, ended] = [parts.waiting.length, parts.finished.length];
   const hasProjects = snapshot.projects.length > 0;
   const recentProjects = snapshot.projects.slice(0, 5);
   const [allTasks, setAllTasks] = useState(false);
@@ -226,7 +229,7 @@ export function NativeStartContent({
           </div>
           <h1 className="landing-title">{startGreeting(t, ownerName)}</h1>
           <p className="landing-subtitle" aria-live="polite">
-            {hasProjects || snapshot.totalSessions > 0
+            {waits + ended > 0 ? t("start.notices", { waits, ended }) : hasProjects || snapshot.totalSessions > 0
               ? t("data.summary", { projects: snapshot.projects.length, sessions: snapshot.totalSessions })
               : t("native.summary")}
           </p>
@@ -261,18 +264,7 @@ export function NativeStartContent({
           )}
         </div>
 
-        {leadApproval && (
-          <div className="landing-banner amber-glow" role="status">
-            <AlertTriangle size={15} className="landing-banner-icon" aria-hidden="true" />
-            <div className="landing-banner-body">
-              <p className="landing-banner-title">{leadApproval.title}</p>
-              <p className="landing-banner-sub">{leadApproval.summary}</p>
-            </div>
-            <button type="button" className="btn-ghost btn-sm" onClick={() => go("automaty")}>
-              {t("common.show")} <ArrowRight size={12} aria-hidden="true" />
-            </button>
-          </div>
-        )}
+        <StartNotices onSettings={() => void navigate({ to: SCREEN_ROUTE.opcje, search: { tab: "notices" } as never })} />
 
         {failed && (
           <div className="landing-banner" role="alert">

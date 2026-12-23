@@ -121,6 +121,18 @@ pub fn show<R: tauri::Runtime>(app: &AppHandle<R>, chat: &str, title: &str, body
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
+/// The page of macOS where the owner chooses whether the notifications of Desk stay on the screen.
+#[tauri::command]
+pub fn open_notification_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let done = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.Notifications-Settings.extension").status();
+        done.map_err(|e| e.to_string()).and_then(|s| if s.success() { Ok(()) } else { Err(s.to_string()) })
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err("macOS".into())
+}
+
 pub fn clear(chats: Vec<String>) {
     #[cfg(target_os = "macos")]
     if has_center() && !chats.is_empty() {

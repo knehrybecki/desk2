@@ -32,6 +32,7 @@ const COMMANDS: &[&str] = &[
     "owner_settled",
     "inbox_view",
     "inbox_act",
+    "open_notification_settings",
     "autocorrect",
     "bot_call_live",
     "onboarding_open_permission",

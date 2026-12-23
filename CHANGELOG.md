@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Notices as cards in the top right corner. What waits for you (an approval, a question, work that has stopped, a mockup to review) stays until you answer or open it, with the buttons to do it right there. What has finished stays until you open or close it; a short answer leaves after 8 seconds. At most two cards are whole, the rest is one row. Sub-sessions are silent except for approvals and questions, and their Manager sends one summary. When you come back to the computer, one card sums up what came while you were away.
+- A list under the bell: Waiting for you, Finished, Earlier. The same list is on Start, and it outlives a restart. Sessions and bots with something new have a dot and a bold name until you open them.
+- Mute a session or a bot from its card or with a right click on the list. A muted one is silent about the end of its work and still asks for approvals and answers, unless you turn that off.
+- Options → Notifications: each of the eight kinds on or off for Desk, this computer and the phone, how long work must take for its card to stay, whether the phone rings while you work in Desk, and the list of what is muted.
+
 ### Changed
 - The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.
 - The questions of an agent slide out right above the message field, all of them in one list: answers to click with their descriptions, and a field for your own. You can answer only some and send. The list folds to a bar with a counter, keeps what you wrote when you look at another conversation, and goes away once the answers are sent. The card on the right comes only for a conversation that is not on the screen, and now has Open also for bots and conversations.

@@ -27,6 +27,7 @@
     "allow-owner-settled",
     "allow-inbox-view",
     "allow-inbox-act",
+    "allow-open-notification-settings",
     "allow-bot-call-live",
     "allow-onboarding-open-permission",
     "allow-api-bots-snapshot",
