@@ -74,6 +74,8 @@ const OF_SESSION: Screen['k'][] = ['session', 'changes', 'call'];
 const NONE: never[] = [];
 const NO_INBOX: PhoneInbox = { locked: false, rows: [], dots: [], muted: [], off: [] };
 const WAKE_MS = 45_000;
+/** Longer than the rarest question to the computer (10 s) and a slow answer to it. */
+const SILENT_MS = 20_000;
 const hexId = () => Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
 const has = (turns: PhoneTurn[], text: string) => turns.filter((t) => t.user.includes(text)).length;
 const unreachable = (e: unknown) => e instanceof DeskRemoteError && (e.code === 'unreachable' || e.code === 'timeout');
@@ -175,7 +177,12 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     }
     return w.failed(e instanceof Error ? e.message : String(e));
   }, [w]);
-  const act = useMemo(() => transport.act.bind(transport) as IrohTransport['act'], [transport]);
+  /** When the computer last answered anything. */
+  const heard = useRef(0);
+  const act = useMemo(() => ((action: Parameters<IrohTransport['act']>[0]) => transport.act(action).then(
+    (got) => { heard.current = Date.now(); return got; },
+    (e: unknown) => { if (!unreachable(e)) heard.current = Date.now(); throw e; },
+  )) as IrohTransport['act'], [transport]);
 
   const open = useCallback((next: Screen) => { setSheet(null); setTree(false); setStack((s) => [...s, next]); }, []);
   const back = useCallback(() => setStack((s) => s.slice(0, -1)), []);
@@ -269,6 +276,14 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       if (!unreachable(e)) setHomeError(explain(e));
     }
   }, at === 'computer' || waking > 0 ? 4000 : 10_000, active, `${at === 'computer'}:${waking > 0}`);
+
+  // The connection gives up only after a minute or two. Till then the phone would show old things as if they were true.
+  useEffect(() => {
+    if (!active) return;
+    heard.current = Date.now();
+    const timer = setInterval(() => { if (Date.now() - heard.current > SILENT_MS) setOnline(false); }, 2000);
+    return () => clearInterval(timer);
+  }, [active]);
 
   useEffect(() => {
     if (!waking) return;
@@ -694,6 +709,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
 
   const name = computer?.name ?? last?.name ?? 'Desk';
   const on = online === true;
+  /** Instead of "Loading", which would never end. */
+  const silent = online === false ? w.noConnection : null;
   const rows = useMemo(() => sessionRows(sessions ?? NONE, approvals.requests, fresh, w), [approvals.requests, fresh, sessions, w]);
   const placed = useMemo(() => places(rows, overview?.places), [overview?.places, rows]);
   const talked = useMemo(() => talkRows(talks ?? NONE, w), [talks, w]);
@@ -765,7 +782,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     if (r) void approvals.answer(r, allow);
   };
   const shared: TreeProps = {
-    w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? w.loading : placed.length ? null : homeError,
+    w, locale, now, news: marks, places: placed, computer: name, online: on, message: sessions === null ? homeError ?? silent ?? w.loading : placed.length ? null : homeError,
     onComputer: () => open({ k: 'computer' }), onOpen: (id) => openSession(id, agentOf(id)), onNew: (project) => { setTree(false); setSheet({ k: 'new', place: project }); }, onProject: (place) => { setTree(false); setSheet({ k: 'project', place }); },
   };
   const newTalk = () => { setTalkPermission(null); openSession(NEW_TALK); };
@@ -807,7 +824,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const known = agent === 'claude' || agent === 'codex';
     const group = kind === 'team' || kind === 'dot';
     const wrong = chatErrors[at1.slug];
-    const message = wrong || (!chat ? w.loading : kind === 'team' ? w.teamEmpty : chat.found || known ? w.chatEmpty : w.chatNone);
+    const message = wrong || (!chat ? silent ?? w.loading : kind === 'team' ? w.teamEmpty : chat.found || known ? w.chatEmpty : w.chatNone);
     const hello = !wrong && (first || (chat && (kind === 'bot' || kind === 'dot'))) ? { title: w.startWith(overview?.owner ?? ''), text: kind === 'bot' ? w.botEmpty : kind === 'dot' ? w.dotEmpty : '' } : undefined;
     const hint = kind === 'bot' ? w.botHint : kind === 'dot' ? w.dotHint : kind === 'team' ? w.teamHint(bots?.bots[0]?.name ?? w.tabBots) : w.ask;
     const effort = first ? talkWith?.effort ?? '' : setting('effort');
@@ -861,11 +878,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       case 'bots': return (
         <BotsScreen
-          w={w} data={bots} news={marks} banner={banner} online={on} message={botError} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
+          w={w} data={bots} news={marks} banner={banner} online={on} message={botError ?? silent} busy={busy} onOpen={openBot} onTeam={() => openSession('team:')} onDot={() => { if (bots?.dot) openSession(`dot:${bots.dot.id}`); }}
           onNew={() => setSheet({ k: 'botForm', form: NEW_BOT })} onRun={(b) => { void runBot(b); }} onMenu={(b) => setSheet({ k: 'menu', slug: `bot:${b.id}` })} onBack={back}
         />
       );
-      case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={usage} banner={banner} message={usageError} onBack={back} />;
+      case 'usage': return <UsageScreen w={w} locale={locale} now={now} accounts={usage} banner={banner} message={usageError ?? silent} onBack={back} />;
       case 'files': return <FilesScreen w={w} act={act} explain={explain} trail={trail} onTrail={setTrail} onClose={back} onCopy={(text) => { void attempt(() => Clipboard.setStringAsync(text), w.copied); }} />;
       case 'notifications': if (!noInbox) return (
         <InboxScreen
@@ -943,11 +960,11 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       case 'sessions': return <SessionsScreen {...shared} banner={banner} onSearch={() => go('search')} />;
       case 'talks': return (
         <TalksScreen
-          w={w} locale={locale} now={now} banner={banner} talks={talkQuery.trim() ? talkRows(talks ?? NONE, w, talkQuery) : talked} count={talked.length} query={talkQuery} onQuery={setTalkQuery} message={talks === null ? talkError ?? w.loading : talkError} online={on}
+          w={w} locale={locale} now={now} banner={banner} talks={talkQuery.trim() ? talkRows(talks ?? NONE, w, talkQuery) : talked} count={talked.length} query={talkQuery} onQuery={setTalkQuery} message={talks === null ? talkError ?? silent ?? w.loading : talkError} online={on}
           onOpen={(id) => openSession(id)} onMore={(id) => setSheet({ k: 'menu', slug: id })} onNew={newTalk}
         />
       );
-      case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={mockups} message={mockupError} banner={banner} read={readMockup} onOpen={(id) => open({ k: 'mockup', id })} />;
+      case 'mockups': return <MockupsScreen w={w} locale={locale} now={now} mockups={mockups} message={mockupError ?? silent} banner={banner} read={readMockup} onOpen={(id) => open({ k: 'mockup', id })} />;
       case 'more': return (
         <MoreScreen
           w={w} computer={name} state={on && computer ? computerState(computer, w) : online === false ? w.silentState : w.loading} bots={bots?.bots.length ?? 0} unread={unread} look={look} awake={on && computer ? computer.awake : null} onAwake={keepAwake} onOpen={go}
@@ -955,7 +972,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       );
       default: return (
         <HomeScreen
-          bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />} w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError} banner={banner}
+          bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
+          w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
           note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length) : ''}
           waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}
           onNew={() => setSheet({ k: 'new' })} onTalks={() => toTab('talks')} onTalk={(id) => openSession(id)} onVoice={() => openCall.current()} onOpen={(id) => openSession(id, agentOf(id))} onSessions={() => toTab('sessions')} onAccounts={() => open({ k: 'usage' })} onMockups={() => toTab('mockups')} onSearch={() => go('search')}
@@ -990,8 +1008,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
     const helper = what === 'bot' ? bots?.bots.find((b) => `bot:${b.id}` === id) ?? null : null;
     const turns = its?.turns ?? NONE;
     const title = menuTitle(id);
-    const gone = (ask: string, text: string, label: string, run: () => Promise<unknown>, after: () => void, d = ICON.trash): Item => ({
-      d, name: label, run: () => confirm(ask, text, label, () => { void attempt(run).then((ok) => { if (ok) { if (slugRef.current === id) leaveSession(); after(); } }); }),
+    const gone = (ask: string, text: string, label: string, run: () => Promise<unknown>, after: () => void, d = ICON.trash, yes = label): Item => ({
+      d, name: label, run: () => confirm(ask, text, yes, () => { void attempt(run).then((ok) => { if (ok) { if (slugRef.current === id) leaveSession(); after(); } }); }),
     });
     const mute = muteActs(inbox?.muted ?? NONE, id);
     const hush: Item[] = !inbox || inbox.locked ? [] : [{
@@ -1048,7 +1066,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       { d: ICON.panel, name: w.openSessions, note: w.openSessionsNote, run: () => { setSheet(null); setTree(true); } },
       ...(!shell && state === 'working' ? [{ d: ICON.stop, name: w.stopAgent, run: () => { setSheet(null); void attempt(() => act({ kind: 'interrupt', slug: id }), w.stopped); } }] : []),
       ...hush,
-      gone(w.closeAsk, w.closeText, w.closeSession, () => act({ kind: 'closeSession', slug: id }), askSessions, ICON.close),
+      gone(w.closeAsk, w.closeText, w.closeSession, () => act({ kind: 'closeSession', slug: id }), askSessions, ICON.close, w.closeYes),
     ];
   };
   const menuTitle = (id: string): string => {
