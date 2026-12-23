@@ -7,8 +7,11 @@ export interface DeskIrohNative {
   generateSecretKey(): string;
   /** Public node id of a secret key. */
   publicId(secretKeyHex: string): Promise<string>;
-  /** Dials the desktop. `addrs` are optional direct `ip:port` addresses (LAN/dev). */
-  connect(secretKeyHex: string, node: string, relay: string | null, addrs: string[]): Promise<number>;
+  /**
+   * Dials the desktop. `addrs` are optional direct `ip:port` addresses (LAN/dev).
+   * `fresh`: not the client that the Android service may already have for this computer.
+   */
+  connect(secretKeyHex: string, node: string, relay: string | null, addrs: string[], fresh: boolean): Promise<number>;
   /** One `RemoteRequest` JSON in, one `RemoteResponse` JSON out, on the client `handle` from `connect`. */
   request(handle: number, json: string): Promise<string>;
   /** Closes only that client. */

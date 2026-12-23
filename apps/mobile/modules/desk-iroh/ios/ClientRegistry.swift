@@ -1,35 +1,39 @@
 import Foundation
 
-/// One native client plus the requests currently using it, so closing waits for them.
+/// One native client plus the requests currently using it, so it is freed only after the last of them.
 final class ClientEntry {
   let ptr: OpaquePointer
   private let free: (OpaquePointer) -> Void
-  private let cond = NSCondition()
+  private let lock = NSLock()
   private var inflight = 0
+  private var retired = false
   init(_ ptr: OpaquePointer, free: @escaping (OpaquePointer) -> Void) {
     self.ptr = ptr
     self.free = free
   }
 
   func begin() {
-    cond.lock()
+    lock.lock()
     inflight += 1
-    cond.unlock()
+    lock.unlock()
   }
 
   func end() {
-    cond.lock()
+    lock.lock()
     inflight -= 1
-    cond.broadcast()
-    cond.unlock()
+    let last = retired && inflight == 0
+    lock.unlock()
+    if last { free(ptr) }
   }
 
-  /// Blocks until no request uses the client (a request ends within the 30 s Rust timeout), then frees it.
-  func closeWhenIdle() {
-    cond.lock()
-    while inflight > 0 { cond.wait() }
-    cond.unlock()
-    free(ptr)
+  /// Frees the client now, or leaves it to the last request. Never waits for a request: to a silent
+  /// computer it takes minutes. Called once, after the registry has let go of the handle.
+  func retire() {
+    lock.lock()
+    retired = true
+    let idle = inflight == 0
+    lock.unlock()
+    if idle { free(ptr) }
   }
 }
 
@@ -83,7 +87,7 @@ final class ClientRegistry {
     let all = Array(clients.values)
     clients.removeAll()
     lock.unlock()
-    for entry in all { entry.closeWhenIdle() }
+    for entry in all { entry.retire() }
   }
 
   var count: Int {

@@ -77,15 +77,19 @@ export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
   useEffect(() => {
     let active = true;
     let fetching = false;
+    let asking = false;
     // The listener below also tells whether the app is in front, so it stays without a computer.
     const poll = () => {
       if (!node) return;
       void pollReplies();
       if (shown.current.presentedIds.size > 0) setNowSec(Math.floor(Date.now() / 1000));
+      // One at a time: a silent computer answers none of them, and they would only pile up.
+      if (asking) return;
+      asking = true;
       transport.listPermissions().then((next) => { if (active) take(next); }).catch((e) => {
         // A question that this phone may no longer answer must not stay on the screen.
         if (active && e instanceof DeskRemoteError && (e.code === 'forbidden' || e.code === 'unauthorized')) take([]);
-      });
+      }).finally(() => { asking = false; });
     };
     const hydrated = node
       ? loadBotReplyState(node).then((state) => {

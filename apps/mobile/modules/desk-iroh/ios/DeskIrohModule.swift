@@ -8,8 +8,8 @@ import DeskIrohC
 /// transports never share (or close) each other's connection.
 public class DeskIrohModule: Module {
   private let registry = ClientRegistry(free: { desk_iroh_close($0) })
-  /// connect / close / publicId are serialized.
-  private let queue = DispatchQueue(label: "desk.iroh", qos: .userInitiated)
+  /// Concurrent: dialing a silent computer takes 30 s, and the way to another one must not wait for it.
+  private let queue = DispatchQueue(label: "desk.iroh", qos: .userInitiated, attributes: .concurrent)
   /// Requests run concurrently: a long callSay must not block callEnd, approvals or polling.
   private let requestQueue = DispatchQueue(label: "desk.iroh.request", qos: .userInitiated, attributes: .concurrent)
 
@@ -31,7 +31,8 @@ public class DeskIrohModule: Module {
       return String(cString: p)
     }.runOnQueue(queue)
 
-    AsyncFunction("connect") { (secretKeyHex: String, node: String, relay: String?, addrs: [String]) -> Int in
+    AsyncFunction("connect") { (secretKeyHex: String, node: String, relay: String?, addrs: [String], _: Bool) -> Int in
+      // The last one asks for a fresh client; here every connect makes one.
       var err: UnsafeMutablePointer<CChar>?
       let client = desk_iroh_connect(secretKeyHex, node, relay, addrs.joined(separator: ","), &err)
       guard let client else { throw DeskIrohError(Self.take(err)) }
@@ -53,7 +54,7 @@ public class DeskIrohModule: Module {
     }.runOnQueue(requestQueue)
 
     AsyncFunction("close") { (handle: Int) in
-      self.registry.remove(handle)?.closeWhenIdle()
+      self.registry.remove(handle)?.retire()
     }.runOnQueue(queue)
 
     AsyncFunction("wake") { (mac: String, targets: [String]) in

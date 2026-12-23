@@ -1114,6 +1114,17 @@ describe('computer', () => {
     expect(get('HomeScreen')).toMatchObject({ online: false, banner: { props: { name: 'Mac' } } });
   });
 
+  it('does not pile up questions about approvals for a computer that is silent', async () => {
+    const { transport } = (await shell()).all;
+    let answer = (_: never[]) => {};
+    const asked = vi.spyOn(transport, 'listPermissions').mockImplementation(() => new Promise((done) => { answer = done; }));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveBeenCalledTimes(1);
+    answer([]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
   it('knows a sleeping computer after a fresh start and says when waking did not help', async () => {
     env.store.set('desk2.computer.fixture', JSON.stringify({ name: 'Mac', network: [{ mac: 'aa', ip: '1.1.1.1', broadcast: '1.1.1.255' }], seen: 1, slept: false }));
     const { get, settle, pass, more } = await shell({ down: true });

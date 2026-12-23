@@ -27,6 +27,36 @@ class SharedClientsTest {
     assertEquals("a new client after the last one let go", 3L, clients.acquire(home))
   }
 
+  @Test fun aFreshClientTakesThePlaceOfOneThatMayHang() {
+    val dials = AtomicInteger()
+    val clients = SharedClients({ dials.incrementAndGet().toLong() }, { freed += it })
+    val service = clients.acquire(home)
+    val app = clients.acquire(home, fresh = true)
+    assertEquals(2L, app)
+    assertEquals("the service moves over to it", listOf(false, true), listOf(service, app).map(clients::isCurrent))
+    assertEquals(app, clients.acquire(home))
+    clients.release(service)
+    assertEquals("only the old one is freed", listOf(service), freed)
+    assertTrue(clients.isCurrent(app))
+    repeat(2) { clients.release(app) }
+    assertEquals(listOf(service, app), freed)
+  }
+
+  @Test fun aFreshClientDoesNotWaitForTheOneThatStillDials() {
+    val dialing = CountDownLatch(1)
+    val gate = CountDownLatch(1)
+    val dials = AtomicInteger()
+    val clients = SharedClients({ dials.incrementAndGet().toLong().also { if (it == 1L) { dialing.countDown(); gate.await(); error("away") } } }, { freed += it })
+    val old = thread { runCatching { clients.acquire(home) } }
+    dialing.await()
+    assertEquals(2L, clients.acquire(home, fresh = true))
+    gate.countDown()
+    old.join()
+    assertTrue("a late failure of the old one leaves the fresh one", clients.isCurrent(2L))
+    clients.release(2L)
+    assertEquals(listOf(2L), freed)
+  }
+
   @Test fun twoAtOnceDialOnceAndAFailureIsNotKept() {
     val dials = AtomicInteger()
     val gate = CountDownLatch(1)

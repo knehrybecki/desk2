@@ -84,6 +84,35 @@ async function leave(old: IrohTransport, next: string | undefined): Promise<void
   await Promise.race([old.pushToken(null, 'pl', null).catch(() => {}), new Promise((done) => setTimeout(done, 3000))]);
 }
 
+/** A computer answers a pairing at once or not at all; the native dialing would go on for 30 s. */
+export const PAIR_MS = 20_000;
+
+class Abandoned extends Error {}
+
+/** One pairing: `unless` waits for a step of it, or throws `Abandoned` as soon as the user has chosen otherwise. */
+class Pairing {
+  over = false;
+  end: () => void = () => {};
+  private readonly ended = new Promise<void>((done) => { this.end = () => { this.over = true; done(); }; });
+  constructor(readonly url: string) {}
+
+  async unless<T>(step: Promise<T>): Promise<T> {
+    const got = await Promise.race([step, this.ended.then(() => { throw new Abandoned(); })]);
+    if (this.over) throw new Abandoned();
+    return got;
+  }
+}
+
+async function within<T>(ms: number, job: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DeskRemoteError('timeout', 'pairing timed out')), ms); });
+  try {
+    return await Promise.race([job, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * An empty unpaired transport until a desktop is paired; never a demo fallback.
  * A `desk://pair/...` link (the QR code content) only asks; `pairFromUrl` connects after the user's yes.
@@ -116,6 +145,9 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     queue.current = run.catch(() => {});
     return run;
   }, []);
+  /** The pairing under way. Another choice ends it, so a silent computer never holds up the next one. */
+  const pairing = useRef<Pairing | null>(null);
+  const abandon = useCallback(() => { pairing.current?.end(); pairing.current = null; }, []);
 
   const say = useCallback((text: string) => {
     noticeId.current += 1;
@@ -158,11 +190,12 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
     }
     try {
       setAsk({ url: url.trim(), name: parsePairingCode(url).name });
+      if (pairing.current?.url !== url.trim()) abandon();
     } catch (e) {
       say(describeError(e, text.current));
     }
-  }, [say]);
-  const cancelAsk = useCallback(() => setAsk(null), []);
+  }, [abandon, say]);
+  const cancelAsk = useCallback(() => { abandon(); setAsk(null); }, [abandon]);
 
   const pairFromUrl = useCallback(
     async (url: string, rights?: PhoneRights) => {
@@ -174,40 +207,48 @@ export function useDeskTransport(locale = 'pl'): DeskTransportState {
         say(text.current.native);
         return false;
       }
+      abandon();
+      const mine = new Pairing(url.trim());
+      pairing.current = mine;
       return serial(async () => {
         let t: IrohTransport | null = null;
         let adopted = false;
-        await leaving.current;
         try {
+          await mine.unless(leaving.current);
           // Replacing a paired desktop is the user's decision, never a side effect of a link.
           const current = realRef.current?.host?.node;
-          if (current && current !== parsePairingCode(url).node && !(await confirmReplaceDesktop(text.current))) {
+          if (current && current !== parsePairingCode(url).node && !(await mine.unless(confirmReplaceDesktop(text.current)))) {
             say(text.current.kept);
             return false;
           }
           t = new IrohTransport(native, await getOrCreateSecretKey(native), null);
-          await t.pair(url, Platform.OS === 'android' ? 'Android' : 'iPhone', rights);
+          await mine.unless(within(PAIR_MS, t.pair(url, Platform.OS === 'android' ? 'Android' : 'iPhone', rights)));
+          // From here it is this computer: what is saved and what is shown must stay the same one.
           if (t.host) await savePairedHost(t.host);
           adopt(t);
           adopted = true;
-          setAsk(null);
+          setAsk((a) => (a && a.url !== mine.url ? a : null));
           return true;
         } catch (e) {
-          say(describeError(e, text.current));
+          if (!(e instanceof Abandoned)) say(describeError(e, text.current));
           return false;
         } finally {
-          // A rejected token still dialed: free the native client it allocated.
+          if (pairing.current === mine) pairing.current = null;
+          // A rejected token still dialed: free the native client it allocated. Also when it gets there only later.
           if (t && !adopted) t.close().catch(() => {});
         }
       });
     },
-    [adopt, native, say, serial]
+    [abandon, adopt, native, say, serial]
   );
 
-  const disconnect = useCallback(() => serial(async () => {
-    await forgetPairedHost();
-    adopt(null);
-  }), [adopt, serial]);
+  const disconnect = useCallback(() => {
+    abandon();
+    return serial(async () => {
+      await forgetPairedHost();
+      adopt(null);
+    });
+  }, [abandon, adopt, serial]);
 
   useEffect(() => {
     // Dev builds only: a code placed in NSUserDefaults (`xcrun simctl spawn booted defaults

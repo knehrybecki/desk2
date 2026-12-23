@@ -19,7 +19,7 @@ export interface IrohNative {
   generateSecretKey(): string;
   publicId(secretKeyHex: string): Promise<string>;
   /** Returns a handle: every connection is its own native client, so transports never share one. */
-  connect(secretKeyHex: string, node: string, relay: string | null, addrs: string[]): Promise<number>;
+  connect(secretKeyHex: string, node: string, relay: string | null, addrs: string[], fresh: boolean): Promise<number>;
   request(handle: number, json: string): Promise<string>;
   close(handle: number): Promise<void>;
   /** Sends a wake-up packet for `mac` to each address (absent in older builds). */
@@ -80,6 +80,8 @@ export class IrohTransport implements DeskTransport {
   private connecting: Promise<number> | null = null;
   private lastLatencyMs: number | null = null;
   private isConnected = false;
+  /** Left for another computer: it never dials again, and an answer that comes later is dropped. */
+  private closed = false;
 
   constructor(
     private readonly native: IrohNative,
@@ -101,12 +103,16 @@ export class IrohTransport implements DeskTransport {
     return this.isConnected;
   }
 
-  private ensureConnected(): Promise<number> {
+  private checkOpen(): void {
+    if (this.closed) throw new DeskRemoteError('unreachable', 'closed');
+  }
+
+  private ensureConnected(fresh = false): Promise<number> {
     const host = this.hostInfo;
     if (!host) return Promise.reject(new DeskRemoteError('not_paired', 'Najpierw sparuj telefon z komputerem'));
     if (!this.connecting) {
       const attempt: Promise<number> = this.native
-        .connect(this.secretKey, host.node, host.relay, host.addrs)
+        .connect(this.secretKey, host.node, host.relay, host.addrs, fresh)
         .catch((e) => {
           if (this.connecting === attempt) this.connecting = null;
           throw mapNativeError(e);
@@ -127,8 +133,11 @@ export class IrohTransport implements DeskTransport {
   }
 
   private async sendWithTiming(request: RemoteRequest): Promise<{ res: RemoteResponse; latencyMs: number }> {
+    this.checkOpen();
     const connection = this.ensureConnected();
     const handle = await connection;
+    // Left while it dialed: nothing may be asked of that computer any more.
+    this.checkOpen();
     const startedAt = Date.now();
     let raw: string;
     try {
@@ -140,6 +149,7 @@ export class IrohTransport implements DeskTransport {
       else if (mapped.code === 'timeout') this.isConnected = false;
       throw mapped;
     }
+    this.checkOpen();
     const latencyMs = Math.max(0, Math.round(Date.now() - startedAt));
     let res: RemoteResponse;
     try {
@@ -273,6 +283,9 @@ export class IrohTransport implements DeskTransport {
     const p = parsePairingCode(payload);
     this.hostInfo = { node: p.node, relay: p.relay, addrs: p.addrs };
     await this.dropConnection();
+    this.checkOpen();
+    // The client that this process may still have for the same computer can hang on a lost connection.
+    await this.ensureConnected(true);
     const plain = { type: 'pair', token: p.token, name: deviceName } as const;
     const res = await (rights
       ? this.send({ ...plain, type: 'connect', rights }).catch((e) => {
@@ -289,6 +302,7 @@ export class IrohTransport implements DeskTransport {
   }
 
   async close(): Promise<void> {
+    this.closed = true;
     await this.dropConnection();
   }
 }
