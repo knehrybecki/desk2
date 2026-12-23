@@ -29,6 +29,8 @@ fn leaving() -> std::sync::MutexGuard<'static, Option<String>> {
 pub fn watch(app: &AppHandle) {
     let Some(disks) = current() else { return };
     let app = app.clone();
+    let asked = app.clone();
+    disks.ask_lock(move || asked.state::<lock::Lock>().is_locked());
     let work = move || {
         let mut shown = String::new();
         loop {
@@ -62,20 +64,17 @@ pub fn tell(app: &AppHandle, disks: &Disks) {
 fn tick(app: &AppHandle, disks: &Arc<Disks>) {
     disks.look_again();
     disks.follow_moved();
-    let locked = app.state::<lock::Lock>().is_locked();
-    disks.set_locked(locked);
     for k in disks.known() {
         if disks.away(&k.mount).is_some() {
             if leaving().as_deref() == Some(&k.id) {
                 *leaving() = None;
             }
             stop(app, disks, &k, true);
-        } else if !locked && leaving().as_deref() != Some(&k.id) {
-            // Somebody else may plug in a disk with the same id while the owner is away.
+        } else if !disks.locked() && leaving().as_deref() != Some(&k.id) {
             go_on(app, disks, &k);
         }
     }
-    if !locked {
+    if !disks.locked() {
         disks.serve(|t| make(app, t), |t, path| hand_over(app, t, path));
     }
 }
@@ -264,7 +263,7 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
         let live: BTreeSet<String> = app.state::<App>().tiles(&app.state::<chat::Chats>()).into_iter().map(|t| t.info.slug).collect();
         for p in list.iter().filter(|p| live.contains(&p.slug)) {
             if let Err(e) = lock::Permit::Unlocked.check(&app.state::<lock::Lock>()).and_then(|()| wake(app, k, p)) {
-                if app.state::<lock::Lock>().is_locked() {
+                if disks.locked() {
                     // Locked meanwhile: all of them stay paused until the owner is back.
                     return;
                 }
@@ -286,7 +285,9 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
             });
         }
     }
-    resume_runs(app, disks.release(&k.id));
+    if !disks.locked() {
+        resume_runs(app, disks.release(&k.id));
+    }
 }
 
 pub fn resume_runs(app: &AppHandle, runs: Vec<Held>) {

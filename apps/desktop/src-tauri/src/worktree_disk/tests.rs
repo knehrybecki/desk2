@@ -280,10 +280,17 @@ fn a_step_of_a_workflow_waits_by_itself() {
         }
     };
     let yes = Arc::new(Mutex::new(true));
+    let locked = Arc::new(Mutex::new(true));
+    let asked = locked.clone();
+    d.disks.ask_lock(move || *lock(&asked));
     d.unplug("agents");
     let step = wait(d.disks.clone(), d.project.clone(), "krok", yes.clone());
     until(&|| d.disks.tasks().len() == 1);
     d.plug_back("agents");
+    // While Desk is locked it waits on, also with the disk there.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!step.is_finished() && d.disks.tasks().len() == 1 && d.disks.view(&d.project).locked);
+    *lock(&locked) = false;
     assert_eq!(step.join().unwrap().unwrap(), d.disk("agents").join("sklep-worktrees/noc/krok"));
     assert!(d.disks.tasks().is_empty());
 

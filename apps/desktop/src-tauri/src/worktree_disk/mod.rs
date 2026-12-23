@@ -163,8 +163,6 @@ struct Live {
     steps: Vec<Task>,
     low_mac: bool,
     low_disk: bool,
-    /// Desk is locked: nothing starts again before the owner is back.
-    locked: bool,
 }
 
 pub struct Disks {
@@ -174,6 +172,9 @@ pub struct Disks {
     live: Mutex<Live>,
     /// One at a time gives git the new paths of a disk.
     follow: Mutex<()>,
+    /// Whether Desk is locked: then nothing that waited starts, because somebody else may
+    /// have plugged in a disk with the same id.
+    lock: OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 /// What the screen shows without asking the system anything slow.
@@ -386,7 +387,7 @@ impl Disks {
             }),
             Err(_) => Saved::default(),
         };
-        Self { file, system, saved: Mutex::new(saved), live: Mutex::default(), follow: Mutex::default() }
+        Self { file, system, saved: Mutex::new(saved), live: Mutex::default(), follow: Mutex::default(), lock: OnceLock::new() }
     }
 
     /// Changes what is kept, and writes it down. An error leaves everything as it was.
@@ -424,8 +425,12 @@ impl Disks {
         lock(&self.live).mounts = None;
     }
 
-    pub fn set_locked(&self, locked: bool) {
-        lock(&self.live).locked = locked;
+    pub fn ask_lock(&self, is_locked: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.lock.set(Box::new(is_locked));
+    }
+
+    pub fn locked(&self) -> bool {
+        self.lock.get().is_some_and(|is_locked| is_locked())
     }
 
     pub fn mounted(&self, id: &str) -> Option<Mount> {
@@ -753,7 +758,7 @@ impl Disks {
             tasks: self.tasks(),
             paused: self.paused(),
             disks: known.into_iter().map(disk).collect(),
-            locked: lock(&self.live).locked,
+            locked: self.locked(),
         }
     }
 }
@@ -782,7 +787,9 @@ pub fn patiently<T>(project: &Path, rel: &str, branch: &str, wanted: impl Fn() -
         if !wanted() || !disks.tasks().iter().any(|t| t.id == task.id) {
             break;
         }
-        result = work();
+        if !disks.locked() {
+            result = work();
+        }
     }
     let _ = disks.drop_task(&task.id);
     result
