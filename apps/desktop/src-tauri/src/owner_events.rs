@@ -262,6 +262,8 @@ fn spread<R: Runtime>(app: &AppHandle<R>, mut entry: Entry, to: Everywhere) -> b
     if entry.text.trim().is_empty() {
         entry.text = what.on_mac().into();
     }
+    // The notification of macOS says and allows the same as the list.
+    let entry = entry.made_plain();
     let mac = to.first && to.mac && !to.here && layout.tells(Place::Mac, what, &chat, &project);
     let phone = to.first && to.phone && layout.tells(Place::Phone, what, &chat, &project) && phone_rings(to.here, to.looks, layout.notices.phone_while_here);
     let (id, at) = (entry.id.clone(), entry.at);

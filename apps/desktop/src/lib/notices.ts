@@ -120,7 +120,7 @@ export function nameOf(n: Pick<Notice, "name" | "agent" | "chat">, tr: Tr): stri
 /** The answers that a card may give; the rest is answered in the conversation. */
 export function answersOf(n: Notice): { allow: boolean; deny: boolean; ready: string[]; cut: boolean } {
   if (n.part !== "waiting" || n.via === "terminal" || !n.request) return { allow: false, deny: false, ready: [], cut: false };
-  if (n.kind === "question") return { allow: false, deny: false, ready: n.via === "chat" ? n.answers.slice(0, 4) : [], cut: false };
+  if (n.kind === "question") return { allow: false, deny: false, ready: n.via === "chat" && !n.cut ? n.answers.slice(0, 4) : [], cut: false };
   if (n.kind !== "approval") return { allow: false, deny: false, ready: [], cut: false };
   // A request of Desk's own tools can be answered nowhere else, so its card scrolls and warns instead.
   const cut = n.cut || (n.via === "chat" && detailTooLong(n.command));

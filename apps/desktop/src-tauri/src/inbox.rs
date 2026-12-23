@@ -117,11 +117,34 @@ impl Entry {
             (self.command, self.cut) = (clip(&self.command, COMMAND), true);
         }
     }
+    /// As it is shown everywhere, also in a system notification. Called before anybody sees it; a second time it
+    /// changes nothing. What the owner agrees to keeps every character that would hide or reorder a part of it, written
+    /// out, and what does not fit after that is `cut`.
+    pub fn made_plain(mut self) -> Self {
+        if self.kind.asks() {
+            self.name = plain_text(&self.name);
+            let text = plain_text(&self.text);
+            // The request of a tool is all in `command`; its text only sums it up.
+            self.cut |= self.via != Via::Tool && text.trim().chars().count() > TEXT;
+            (self.text, self.command) = (clip(&text, TEXT), plain_text(&self.command));
+            self.answers.retain(|a| plain_text(a) == *a);
+        } else {
+            self.text = clip(&plain(&self.text), TEXT);
+        }
+        // A request of a tool is answered on its card and nowhere else, so all of it has to be there.
+        if self.via != Via::Tool && self.command.chars().count() > COMMAND {
+            (self.command, self.cut) = (clip(&self.command, COMMAND), true);
+        }
+        self
+    }
     /// Whether a yes may be given where only this entry is seen, in a system notification or on a phone: all of the
     /// request is there and short enough to be read at a glance.
     pub fn may_allow(&self) -> bool {
-        // Spaces in the middle of a line could push the rest of it out of sight.
-        let padded = |s: &str| s.lines().any(|l| l.trim().contains("          "));
+        // Blanks of any kind in the middle of a line could push the rest of it out of sight.
+        let padded = |s: &str| s.lines().any(|l| {
+            let mut run = 0;
+            l.trim().chars().any(|c| { run = if c.is_whitespace() { run + 1 } else { 0 }; run >= 10 })
+        });
         self.may_deny() && !self.cut && self.command.chars().count() <= SHOWN && self.command.lines().count() <= SHOWN_LINES && !padded(&self.command) && !padded(&self.text)
     }
     pub fn may_deny(&self) -> bool {
@@ -129,7 +152,7 @@ impl Entry {
     }
     /// One of the ready answers of a question.
     pub fn may_say(&self, text: &str) -> bool {
-        self.kind == What::Question && self.waits() && self.via == Via::Chat && !self.request.is_empty() && self.answers.iter().any(|a| a == text)
+        self.kind == What::Question && self.waits() && !self.cut && self.via == Via::Chat &&!self.request.is_empty() && self.answers.iter().any(|a| a == text)
     }
     /// Requests of Desk's tools stand on their own: an agent may wait for two at once and work meanwhile.
     fn stands_alone(&self) -> bool {
@@ -156,18 +179,7 @@ impl Data {
             }
             return false;
         }
-        // What the owner agrees to is shown with every character that would hide or reorder a part of it.
-        if new.kind.asks() {
-            (new.text, new.command) = (clip(&plain_text(&new.text), TEXT), plain_text(&new.command));
-            new.answers.retain(|a| plain_text(a) == *a);
-        } else {
-            new.text = clip(&plain(&new.text), TEXT);
-        }
-        // A request of a tool is answered on its card and nowhere else, so all of it has to be there.
-        if new.via != Via::Tool && new.command.chars().count() > COMMAND {
-            new.command = clip(&new.command, COMMAND);
-            new.cut = true;
-        }
+        new = new.made_plain();
         (new.up, new.fresh) = (!on_screen, !on_screen);
         self.dots.remove(&new.chat);
         self.entries.retain(|e| e.chat != new.chat || e.stands_alone());
@@ -881,7 +893,16 @@ mod tests {
         };
         assert_eq!(shown("ls\rrm -rf x").command, "ls\\u{000d}rm -rf x");
         assert_eq!(shown("ls\u{2028}rm \u{202E}x\u{200B}").command, "ls\\u{2028}rm \\u{202e}x\\u{200b}");
-        assert!(!shown(&format!("ls{}; rm -rf x", " ".repeat(60))).may_allow());
+        for gap in [" ".repeat(60), "\u{A0}".repeat(12), "\u{3000}".repeat(12), " \u{2003}".repeat(6)] {
+            assert!(!shown(&format!("ls{gap}; rm -rf x")).may_allow(), "{gap:?}");
+        }
+        // Written out it no longer fits: what is not there cannot be agreed to, nor answered.
+        let long = |kind| Entry { text: "\u{202E}".repeat(TEXT / 2), answers: vec!["Tak".into()], ..entry("3", "a", kind) }.made_plain();
+        assert!(long(What::Approval).cut && !long(What::Approval).may_allow() && !long(What::Question).may_say("Tak"));
+        let tool = Entry { via: Via::Tool, command: "ls".into(), text: "x".repeat(TEXT * 2), ..entry("4", "a", What::Approval) }.made_plain();
+        assert!(!tool.cut && tool.may_allow());
+        assert_eq!(tool.clone().made_plain(), tool);
+        assert_eq!(long(What::Approval).made_plain(), long(What::Approval));
         assert!(shown("if a\n            b").may_allow(), "an indented line hides nothing");
         let mut d = Data::default();
         d.add(Entry { answers: vec!["Tak".into(), "Nie\u{202E}".into()], ..entry("2", "a", What::Question) }, false);
