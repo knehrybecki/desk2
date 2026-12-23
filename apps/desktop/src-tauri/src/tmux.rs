@@ -86,6 +86,15 @@ pub(crate) struct ChatPane {
     pub root: PathBuf,
 }
 
+/// A session in one line: whose it is, when its pane last changed (Unix seconds) and its title.
+#[derive(Clone, Debug)]
+pub(crate) struct Shown {
+    pub slug: String,
+    pub agent: String,
+    pub active: i64,
+    pub title: String,
+}
+
 /// What a pane shows: the visible rows, the cursor in them, and whether the agent still runs there.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChatLook {
@@ -260,6 +269,22 @@ impl Tmux {
         ])
         .map(|s| parse_sessions(&s))
         .unwrap_or_default()
+    }
+
+    /// What every session shows now, in one tmux call.
+    pub(crate) fn shown(&self) -> Vec<Shown> {
+        let out = self.run(&["list-sessions", "-F", "#{session_name}\t#{@desk_agent}\t#{window_activity}\t#{host}\t#{pane_title}"]).unwrap_or_default();
+        out.lines().filter_map(|line| {
+            let fields: Vec<_> = line.splitn(5, '\t').collect();
+            let [slug, agent, active, host, title] = fields.as_slice() else { return None };
+            Some(Shown {
+                slug: slug.to_string(),
+                agent: if agent.is_empty() { "claude" } else { agent }.to_string(),
+                active: active.parse().unwrap_or_default(),
+                // tmux names a pane after the computer until its program does.
+                title: if title == host { String::new() } else { title.to_string() },
+            })
+        }).collect()
     }
 
     /// The first process of every pane, with its session.
@@ -551,6 +576,8 @@ impl Tmux {
         if !id.strip_prefix('%').is_some_and(|s| s.parse::<u32>().is_ok()) {
             return Err(invalid());
         }
+        // Gemini's own CLI gets a session id for a selector; with "title" it is Antigravity that runs in its place.
+        let agent = if (*agent, *selector) == ("gemini", "title") { &"antigravity" } else { agent };
         let root = match *agent {
             "claude" | "" => PathBuf::new(),
             "codex" => if codex.is_empty() { home.join(".codex") } else { PathBuf::from(codex) }.join("sessions"),

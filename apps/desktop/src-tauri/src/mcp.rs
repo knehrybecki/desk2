@@ -1,11 +1,13 @@
 //! Local loopback MCP server named `"desk"`.
 //!
-//! Binds strictly to `127.0.0.1:0` (ephemeral loopback port, never on a public
+//! Binds strictly to `127.0.0.1` (an ephemeral loopback port, never on a public
 //! interface) and speaks MCP Streamable HTTP (JSON-RPC 2.0 over HTTP/1.1 at
 //! `POST /mcp`). Every agent session launched by Desk (Claude, Codex, Gemini)
 //! receives its own cryptographically random bearer token via environment
 //! variables (`DESK_MCP_TOKEN`, `DESK_MCP_AUTH`) — never written literally to
-//! config files, logs, or the repository.
+//! config files, logs, or the repository. Terminals outlive Desk, so it takes
+//! the same port at its next start and knows their tokens by a hash
+//! (`<support>/mcp-terminals.json`).
 //!
 //! - Read tools (`list_projects`, `list_sessions`, `list_bots`,
 //!   `list_workflows`, `account_limits`, `ci_status`, `read_plan`,
@@ -216,6 +218,16 @@ pub(crate) fn has_artifact_tools(agent: &str) -> bool {
 fn only_artifacts(session: &ActiveSession) -> bool {
     !REGISTERED_AGENTS.contains(&session.agent.as_str()) && (session.chat.is_some() || session.agent == OPENCODE)
 }
+
+/// The one of `CHAT_TOOLS` a terminal has too. The others need a conversation Desk leads itself:
+/// it sends the rounds of persistent mode and shows the browser beside the chat.
+const LOCAL_WORKER: &str = "local_worker";
+
+/// An agent in a terminal, not a chat, the voice assistant or the guard.
+fn in_terminal(session: &ActiveSession) -> bool {
+    session.chat.is_none() && REGISTERED_AGENTS.contains(&session.agent.as_str())
+}
+
 const VOICE_SESSION_SLUG: &str = "desk-voice";
 const VOICE_SESSION_AGENT: &str = "voice";
 
@@ -626,6 +638,57 @@ struct LocalMcpManifest {
     gemini_files: BTreeSet<String>,
 }
 
+/// Terminals live on in tmux while Desk restarts or updates, with the address and the token they
+/// were started with. This is what the next Desk needs to know them again. Chats are not here:
+/// their agent stops with Desk and gets a new token.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Terminals {
+    port: Option<u16>,
+    sessions: Vec<Terminal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Terminal {
+    slug: String,
+    agent: String,
+    project_path: String,
+    nesting_depth: u32,
+    /// SHA-256 of the token, never the token itself.
+    token_hash: String,
+    config_path: Option<PathBuf>,
+}
+
+impl Terminal {
+    fn of(session: &ActiveSession) -> Self {
+        Self {
+            slug: session.slug.clone(),
+            agent: session.agent.clone(),
+            project_path: session.project_path.clone(),
+            nesting_depth: session.nesting_depth,
+            token_hash: token_hash(&session.token),
+            config_path: session.config_path.clone(),
+        }
+    }
+
+    fn session(self, token: &str) -> ActiveSession {
+        ActiveSession {
+            chat: None,
+            nesting_depth: self.nesting_depth,
+            computer_only: false,
+            slug: self.slug,
+            agent: self.agent,
+            project_path: self.project_path,
+            token: token.into(),
+            config_path: self.config_path,
+            // Long past the grace of a session that is only starting, and the mark of `from_before`.
+            registered_ms: 0,
+            web_identity: generate_token(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ChatIdentity {
     id: String,
@@ -646,6 +709,18 @@ struct ActiveSession {
     web_identity: String,
 }
 
+impl ActiveSession {
+    /// An agent in a terminal that can reach Desk, so it has to be known after a restart too.
+    fn outlives_desk(&self) -> bool {
+        self.chat.is_none() && !self.computer_only && !self.token.is_empty()
+    }
+
+    /// Its token is from before the last start of Desk (see `Terminal::session`).
+    fn from_before(&self) -> bool {
+        self.registered_ms == 0
+    }
+}
+
 struct ApprovalDecision {
     allow: bool,
     decided_by: String,
@@ -664,6 +739,9 @@ struct EngineInner {
     port: Option<u16>,
     error: Option<String>,
     sessions: HashMap<String, ActiveSession>,
+    /// Terminals from before this start of Desk that have not asked for anything yet.
+    /// The first call with its token moves one to `sessions`.
+    earlier: HashMap<String, Terminal>,
     guardian_session: Option<ActiveSession>,
     guardian_writes: bool,
     guardian_generation: u64,
@@ -681,6 +759,39 @@ pub struct McpEngine {
     shutdown_tx: Mutex<Option<watch::Sender<bool>>>,
     seq: AtomicU64,
     stopped: AtomicBool,
+    /// Whether the connection from the first address to the second belongs to the person Desk runs for.
+    own_connection: fn(SocketAddr, SocketAddr) -> bool,
+}
+
+/// While Desk was away, another user of this computer could take its port and be sent the tokens of the
+/// terminals. So a token from before a restart counts only from a process of the same user.
+#[cfg(target_os = "macos")]
+fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
+    // lsof names the connection from the side of the process that holds it, so Desk's own end does not match.
+    let wanted = format!("n{client}->{server}");
+    std::process::Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-a", "-u", &unsafe { libc::getuid() }.to_string(), &format!("-iTCP@{client}"), "-Fn"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).lines().any(|line| line == wanted))
+}
+
+#[cfg(target_os = "linux")]
+fn own_connection(client: SocketAddr, server: SocketAddr) -> bool {
+    let hex = |addr: SocketAddr| match addr {
+        SocketAddr::V4(a) => format!("{:08X}:{:04X}", u32::from_ne_bytes(a.ip().octets()), a.port()),
+        SocketAddr::V6(_) => String::new(),
+    };
+    let (client, server, user) = (hex(client), hex(server), unsafe { libc::getuid() }.to_string());
+    std::fs::read_to_string("/proc/net/tcp").is_ok_and(|table| table.lines().any(|line| {
+        let f: Vec<_> = line.split_whitespace().collect();
+        f.len() > 7 && f[1] == client && f[2] == server && f[7] == user
+    }))
+}
+
+/// Terminals do not outlive Desk here.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn own_connection(_: SocketAddr, _: SocketAddr) -> bool {
+    false
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -703,6 +814,12 @@ fn today_key() -> String {
 fn generate_token() -> String {
     let bytes: [u8; 32] = rand::random();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The token is 32 random bytes, so a plain hash of it cannot be guessed back.
+fn token_hash(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -801,6 +918,17 @@ fn manifest_path(support: &Path) -> PathBuf {
 
 fn sessions_dir(support: &Path) -> PathBuf {
     support.join("mcp-sessions")
+}
+
+fn terminals_path(support: &Path) -> PathBuf {
+    support.join("mcp-terminals.json")
+}
+
+fn load_terminals(support: &Path) -> Terminals {
+    std::fs::read_to_string(terminals_path(support))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 fn load_state(support: &Path) -> PersistedState {
@@ -1480,6 +1608,9 @@ fn session_tools(session: &ActiveSession) -> Value {
         if let Some(list) = tools.as_array_mut() {
             list.extend(crate::flow::tools::definitions());
             list.extend(crate::artifacts::tools::definitions());
+            if in_terminal(session) {
+                list.extend(tool_definitions(true).as_array().into_iter().flatten().filter(|t| t["name"] == LOCAL_WORKER).cloned());
+            }
             if is_live_voice(session) {
                 list.push(json!({
                     "name": LOOK_TOOL,
@@ -1526,6 +1657,10 @@ impl McpEngine {
         approval_timeout: Duration,
     ) -> Arc<Self> {
         let state = load_state(&support_dir);
+        if !enabled {
+            let _ = std::fs::remove_file(terminals_path(&support_dir));
+        }
+        let earlier = load_terminals(&support_dir).sessions.into_iter().map(|t| (t.slug.clone(), t)).collect();
         Arc::new(Self {
             support_dir,
             host,
@@ -1536,6 +1671,7 @@ impl McpEngine {
                 port: None,
                 error: None,
                 sessions: HashMap::new(),
+                earlier,
                 guardian_session: None,
                 guardian_writes: false,
                 guardian_generation: 0,
@@ -1547,6 +1683,7 @@ impl McpEngine {
             shutdown_tx: Mutex::new(None),
             seq: AtomicU64::new(1),
             stopped: AtomicBool::new(false),
+            own_connection,
         })
     }
 
@@ -1575,7 +1712,7 @@ impl McpEngine {
             daily_limit: g.daily_limit,
             running: g.enabled && g.port.is_some() && !self.stopped.load(Ordering::Relaxed),
             port: g.port,
-            active_sessions: g.sessions.values().filter(|s| !s.token.is_empty()).count(),
+            active_sessions: g.sessions.values().filter(|s| !s.token.is_empty()).count() + g.earlier.len(),
             today_counts,
             read_counts: g.state.read_counts.clone(),
             error: g.error.clone(),
@@ -1739,12 +1876,15 @@ impl McpEngine {
         }
     }
 
-    /// Bind strictly to `127.0.0.1:0` and return the listener ready to serve.
+    /// Bind strictly to loopback and return the listener ready to serve: on the port that the
+    /// terminals from before this start know, else on any free one.
     /// Binding synchronously in setup ensures the port is known before any
     /// autostart session launches.
     pub fn bind_loopback(&self) -> Result<(StdTcpListener, u16), String> {
-        let listener =
-            StdTcpListener::bind("127.0.0.1:0").map_err(|e| format!("mcp bind failed: {e}"))?;
+        let listener = match self.bind_known_port() {
+            Some(listener) => listener,
+            None => StdTcpListener::bind("127.0.0.1:0").map_err(|e| format!("mcp bind failed: {e}"))?,
+        };
         let addr: SocketAddr = listener
             .local_addr()
             .map_err(|e| format!("mcp local_addr failed: {e}"))?;
@@ -1759,6 +1899,53 @@ impl McpEngine {
         g.port = Some(port);
         g.error = None;
         Ok((listener, port))
+    }
+
+    /// `None`: no terminal waits for Desk, or another program has the port. The terminals are then
+    /// forgotten, because that program is the one that gets their tokens.
+    fn bind_known_port(&self) -> Option<StdTcpListener> {
+        if self.inner.lock().unwrap_or_else(|e| e.into_inner()).earlier.is_empty() {
+            return None;
+        }
+        let port = load_terminals(&self.support_dir).port;
+        // The Desk that an update replaces may still be on its way out.
+        let listener = port.and_then(|port| (0..20).find_map(|n| {
+            if n > 0 { std::thread::sleep(Duration::from_millis(100)); }
+            StdTcpListener::bind(("127.0.0.1", port)).ok()
+        }));
+        if listener.is_none() {
+            let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let gone = std::mem::take(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()).earlier);
+            for config in gone.into_values().filter_map(|t| t.config_path) {
+                let _ = std::fs::remove_file(config);
+            }
+            self.save_terminals();
+        }
+        listener
+    }
+
+    /// Writes down which terminals the next start of Desk has to know. Call it with `fs_lock` held.
+    fn save_terminals(&self) {
+        let known = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut sessions: Vec<Terminal> = g.earlier.values().cloned()
+                .chain(g.sessions.values().filter(|s| s.outlives_desk()).map(Terminal::of))
+                .collect();
+            sessions.sort_by(|a, b| a.slug.cmp(&b.slug));
+            Terminals { port: g.port, sessions }
+        };
+        let path = terminals_path(&self.support_dir);
+        let saved = if known.sessions.is_empty() {
+            match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            }
+        } else {
+            write_json(&path, &json!(known))
+        };
+        if let Err(e) = saved {
+            eprintln!("mcp: the list of terminals was not saved: {e}");
+        }
     }
 
     pub fn record_bind_error(&self, err: String) {
@@ -1815,10 +2002,13 @@ impl McpEngine {
         for file in &manifest.gemini_files {
             let _ = remove_gemini_config_entry(Path::new(file));
         }
+        // Agents that are still in their terminals go on using theirs.
+        let used: BTreeSet<PathBuf> = self.inner.lock().unwrap_or_else(|e| e.into_inner())
+            .earlier.values().filter_map(|t| t.config_path.clone()).collect();
         let dir = sessions_dir(&self.support_dir);
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for e in entries.flatten() {
-                if e.path().extension().is_some_and(|x| x == "json") {
+                if e.path().extension().is_some_and(|x| x == "json") && !used.contains(&e.path()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -1972,7 +2162,11 @@ impl McpEngine {
             registered_ms: now_ms(),
             web_identity: generate_token(),
         };
+        let terminal = active.chat.is_none();
         self.activate_session(active);
+        if terminal {
+            self.save_terminals();
+        }
         Ok(Some(SessionRegistration { env, claude_config, args }))
     }
 
@@ -2045,18 +2239,22 @@ impl McpEngine {
 
     /// Revoke the session's token and delete only its Desk-owned settings.
     pub fn unregister_session(&self, slug: &str) {
-        let (removed, cancelled, pending) = {
+        let (removed, earlier, cancelled, pending) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let removed = g.sessions.remove(slug);
+            let earlier = g.earlier.remove(slug);
             let cancelled = take_session_approvals(&mut g, slug);
             let pending = sorted_pending(&g.pending);
-            (removed, cancelled, pending)
+            (removed, earlier, cancelled, pending)
         };
         // Revoke authority and its queued consent before any filesystem
         // cleanup can block.
         self.deny_cancelled_approvals(cancelled, pending);
         let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(config) = removed.and_then(|session| session.config_path) {
+        if earlier.is_some() || removed.as_ref().is_some_and(ActiveSession::outlives_desk) {
+            self.save_terminals();
+        }
+        for config in [removed.and_then(|s| s.config_path), earlier.and_then(|t| t.config_path)].into_iter().flatten() {
             let _ = std::fs::remove_file(config);
         }
     }
@@ -2065,6 +2263,8 @@ impl McpEngine {
         let (cancelled, pending) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let cancelled = take_session_approvals(&mut g, &active.slug);
+            // A new launch under this name: the token of the one before it is over.
+            g.earlier.remove(&active.slug);
             g.sessions.insert(active.slug.clone(), active);
             (cancelled, sorted_pending(&g.pending))
         };
@@ -2091,19 +2291,14 @@ impl McpEngine {
     /// brand-new sessions within `STALE_REAP_GRACE_MS`).
     pub fn reconcile_live_sessions(&self, live_slugs: &BTreeSet<String>) {
         let now = now_ms();
-        let stale: Vec<String> = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .values()
-            .filter(|s| {
-                !s.computer_only && now.saturating_sub(s.registered_ms) > STALE_REAP_GRACE_MS
-                    && !live_slugs.contains(&s.slug)
-                    && s.chat.is_none()
-            })
-            .map(|s| s.slug.clone())
-            .collect();
+        let stale: Vec<String> = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let known = g.sessions.values().filter(|s| {
+                !s.computer_only && now.saturating_sub(s.registered_ms) > STALE_REAP_GRACE_MS && s.chat.is_none()
+            }).map(|s| &s.slug);
+            // These were running before Desk started.
+            known.chain(g.earlier.keys()).filter(|slug| !live_slugs.contains(*slug)).cloned().collect()
+        };
         for slug in stale {
             self.unregister_session(&slug);
         }
@@ -2111,17 +2306,27 @@ impl McpEngine {
 
     /// Revoke every session token and remove all Desk local MCP config entries.
     pub fn unregister_all_sessions(&self) {
+        self.end_sessions(false);
+    }
+
+    /// `leaving`: Desk closes and the terminals wait for its next start, so what it knows of them stays saved.
+    fn end_sessions(&self, leaving: bool) {
         {
             let _guard = self.fs_lock.lock().unwrap_or_else(|e| e.into_inner());
-            let drained: Vec<ActiveSession> = {
+            let (drained, earlier) = {
                 let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 g.guardian_session = None;
                 g.guardian_writes = false;
                 g.guardian_generation = g.guardian_generation.wrapping_add(1);
-                g.sessions.drain().map(|(_, s)| s).collect()
+                (std::mem::take(&mut g.sessions), std::mem::take(&mut g.earlier))
             };
-            for cfg in drained.into_iter().filter_map(|sess| sess.config_path) {
+            let configs = drained.into_values().filter(|s| !(leaving && s.outlives_desk())).filter_map(|s| s.config_path)
+                .chain(earlier.into_values().filter(|_| !leaving).filter_map(|t| t.config_path));
+            for cfg in configs {
                 let _ = std::fs::remove_file(cfg);
+            }
+            if !leaving {
+                self.save_terminals();
             }
         }
         // Fail closed on any in-flight approvals when MCP is disabled/shut down.
@@ -2148,7 +2353,7 @@ impl McpEngine {
         {
             let _ = tx.send(true);
         }
-        self.unregister_all_sessions();
+        self.end_sessions(true);
     }
 
     fn authenticate(&self, auth_header: Option<&str>) -> Option<ActiveSession> {
@@ -2161,14 +2366,19 @@ impl McpEngine {
         if token.is_empty() {
             return None;
         }
-        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !g.enabled || self.stopped.load(Ordering::Relaxed) {
             return None;
         }
-        g.sessions
-            .values()
-            .find(|s| constant_time_eq(s.token.as_bytes(), token.as_bytes()))
-            .cloned()
+        let known = g.sessions.values().find(|s| constant_time_eq(s.token.as_bytes(), token.as_bytes())).cloned();
+        if known.is_some() || g.earlier.is_empty() {
+            return known;
+        }
+        let hash = token_hash(token);
+        let slug = g.earlier.values().find(|t| constant_time_eq(t.token_hash.as_bytes(), hash.as_bytes()))?.slug.clone();
+        let session = g.earlier.remove(&slug)?.session(token);
+        g.sessions.insert(slug, session.clone());
+        Some(session)
     }
 
     fn increment_read_count(&self, agent: &str) {
@@ -2687,15 +2897,18 @@ impl McpEngine {
             self.log_action(session, tool, args, decision, who, false, reason);
             Err(reason.to_owned())
         };
-        let Some(chat) = &session.chat else {
-            return refuse(ActionDecision::Blocked, None, "This MCP session is not a chat");
+        // Desk does not know how freely an agent works in its terminal, so there the owner is always asked.
+        let (id, asks) = match &session.chat {
+            Some(chat) => (&chat.id, chat.permission == crate::chat::Permission::Ask),
+            None if tool == LOCAL_WORKER && in_terminal(session) => (&session.slug, true),
+            None => return refuse(ActionDecision::Blocked, None, "This MCP session is not a chat"),
         };
-        let delegates = matches!(tool, "persistent_team" | "local_worker");
+        let delegates = matches!(tool, "persistent_team" | LOCAL_WORKER);
         if (delegates || browser) && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let approved_by = if delegates && chat.permission == crate::chat::Permission::Ask {
-            let title = format!("{} ({}) → {tool}", session.agent, chat.id);
+        let approved_by = if delegates && asks {
+            let title = format!("{} ({id}) → {tool}", session.agent);
             let details = redact_json_value(args, Some(&session.token)).to_string();
             match self.wait_for_approval(session, tool, title, details) {
                 Ok(d) if d.allow => Some(d.decided_by),
@@ -2711,7 +2924,7 @@ impl McpEngine {
         if delegates && self.host.is_locked() {
             return refuse(ActionDecision::Denied, Some("lock"), "Desk is locked; action aborted.");
         }
-        let result = self.host.chat_tool(&chat.id, tool, args);
+        let result = self.host.chat_tool(id, tool, args);
         let decision = if approved_by.is_some() { ActionDecision::Approved } else { ActionDecision::Automatic };
         let summary = match &result {
             Ok(value) if value["accepted"] == false => "Completion was not accepted",
@@ -3984,6 +4197,7 @@ fn jsonrpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
 }
 
 async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<(), String> {
+    let ends = stream.peer_addr().ok().zip(stream.local_addr().ok());
     let (read_half, mut write_half) = stream.into_split();
     let mut reader = BufReader::new(read_half);
     let parsed = match read_http_request(&mut reader).await {
@@ -4032,7 +4246,15 @@ async fn handle_connection(engine: Arc<McpEngine>, stream: TcpStream) -> Result<
 
     // Authenticate every request on /mcp before inspecting method/body.
     let auth = headers.get("authorization").map(String::as_str);
-    let Some(session) = engine.authenticate(auth) else {
+    let mut session = engine.authenticate(auth);
+    if session.as_ref().is_some_and(ActiveSession::from_before) {
+        let own = engine.own_connection;
+        let check = tokio::task::spawn_blocking(move || ends.is_some_and(|(client, server)| own(client, server)));
+        if !matches!(tokio::time::timeout(HTTP_IO_TIMEOUT, check).await, Ok(Ok(true))) {
+            session = None;
+        }
+    }
+    let Some(session) = session else {
         let body = serde_json::to_vec(&jsonrpc_error(
             Value::Null,
             -32001,
@@ -4998,6 +5220,29 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_uses_the_local_worker_when_the_owner_agrees() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (engine, host, home) = setup_engine(tmp.path(), 50, Duration::from_secs(2));
+        let _listener = engine.bind_loopback().unwrap();
+        engine.register_session("tile", "codex", "/fixture", &home, &[]).unwrap().unwrap();
+        let tile = engine.inner.lock().unwrap().sessions["tile"].clone();
+        let ask = || engine.call_tool_blocking(&tile, LOCAL_WORKER, &json!({"prompt":"sum it up"}));
+        let deny = approve_next(&engine, "desktop", false);
+        assert!(ask().is_err());
+        deny.join().unwrap();
+        host.locked.store(true, Ordering::SeqCst);
+        assert!(ask().unwrap_err().contains("locked"));
+        host.locked.store(false, Ordering::SeqCst);
+        assert!(host.chat_calls.lock().unwrap().is_empty());
+        let allow = approve_next(&engine, "desktop", true);
+        ask().unwrap();
+        assert!(allow.join().unwrap().details.contains("sum it up"));
+        assert_eq!(*host.chat_calls.lock().unwrap(), [("tile".into(), LOCAL_WORKER.into())]);
+        // The voice assistant has no such tool.
+        assert!(engine.call_from_voice(LOCAL_WORKER, &json!({"prompt":"x"})).unwrap_err().contains("not a chat"));
+    }
+
+    #[test]
     fn chat_process_revocation_cancels_pending_delegation() {
         use crate::chat::Permission;
         let tmp = tempfile::tempdir().unwrap();
@@ -5431,7 +5676,7 @@ mod tests {
         for expected in READ_TOOLS.iter().chain(WRITE_TOOLS.iter()) {
             assert!(names.contains(expected), "missing tool {expected}");
         }
-        assert!(CHAT_TOOLS.iter().all(|tool| !names.contains(tool)));
+        assert!(CHAT_TOOLS.iter().all(|tool| names.contains(tool) == (*tool == LOCAL_WORKER)));
 
         // Token revoked on unregister -> 401
         engine.unregister_session("s1");
@@ -5440,6 +5685,147 @@ mod tests {
 
         engine.shutdown();
         let _ = rt.block_on(handle);
+    }
+
+    const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#;
+
+    /// One start of Desk over the same data folder.
+    fn start_desk(rt: &tokio::runtime::Runtime, tmp: &Path) -> (Arc<McpEngine>, PathBuf, tokio::task::JoinHandle<()>) {
+        let (engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
+        engine.cleanup_stale_files();
+        let (listener, _) = engine.bind_loopback().unwrap();
+        let srv = engine.clone();
+        let server = rt.spawn(async move { let _ = srv.serve(listener).await; });
+        // serve() learns how to stop only once it runs.
+        while engine.shutdown_tx.lock().unwrap().is_none() { std::thread::sleep(Duration::from_millis(5)); }
+        (engine, home, server)
+    }
+
+    /// The answer an agent gets at the address and with the token it was started with.
+    fn asks(reg: &SessionRegistration) -> u16 {
+        let port: u16 = env_val(reg, "DESK_MCP_URL").trim_end_matches("/mcp").rsplit(':').next().unwrap().parse().unwrap();
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() { return 0; }
+        http_post(port, &format!("127.0.0.1:{port}"), Some(env_val(reg, "DESK_MCP_AUTH")), LIST_TOOLS).0
+    }
+
+    /// An agent in a terminal lives on in tmux while Desk restarts or updates.
+    #[test]
+    fn a_terminal_keeps_its_tools_when_desk_starts_again() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let tiles = ["claude", "codex", "opencode"].map(|agent| {
+            desk.register_tile_session_at_depth(agent, agent, "/fixture", &home, &[], &[], 1).unwrap().unwrap()
+        });
+        let (chat, _lease) = chat_session(&desk, &home, "loose", crate::chat::Permission::Ask);
+        let config = tiles[0].claude_config.clone().unwrap();
+        assert!(tiles.iter().all(|t| asks(t) == 200));
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        for _ in 0..2 {
+            let (desk, _, server) = start_desk(&rt, tmp.path());
+            assert_eq!(desk.status().active_sessions, 3);
+            assert_eq!(tiles.iter().map(asks).collect::<Vec<_>>(), [200, 200, 200]);
+            assert!(config.exists());
+            let known = desk.authenticate(Some(env_val(&tiles[1], "DESK_MCP_AUTH"))).unwrap();
+            assert_eq!((known.slug.as_str(), known.agent.as_str(), known.project_path.as_str(), known.nesting_depth), ("codex", "codex", "/fixture", 1));
+            assert!(desk.check_session(&known).is_ok());
+            // A chat gets a new token with the next start of its agent.
+            assert!(desk.authenticate(Some(&format!("Bearer {}", chat.token))).is_none());
+            desk.shutdown();
+            rt.block_on(server).unwrap();
+        }
+        for file in walk(tmp.path()) {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            assert!(tiles.iter().all(|t| !text.contains(env_val(t, "DESK_MCP_TOKEN"))), "a token in {}", file.display());
+        }
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir).unwrap().flatten().flat_map(|e| if e.path().is_dir() { walk(&e.path()) } else { vec![e.path()] }).collect()
+    }
+
+    #[test]
+    fn a_terminal_that_is_gone_does_not_get_its_tools_back() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let open = |slug: &str| desk.register_tile_session(slug, "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        let (closed, dead, left, replaced) = (open("closed"), open("dead"), open("left"), open("replaced"));
+        desk.unregister_session("closed");
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        let (desk, _, server) = start_desk(&rt, tmp.path());
+        assert_eq!([&closed, &dead, &left, &replaced].map(asks), [401, 200, 200, 200]);
+        // Heard from or not, a session that tmux no longer has goes away; so does one started anew.
+        desk.reconcile_live_sessions(&BTreeSet::from(["left".into(), "replaced".into()]));
+        let new = desk.register_tile_session("replaced", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        assert_eq!([&dead, &left, &replaced, &new].map(asks), [401, 200, 401, 200]);
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        let (desk, _, server) = start_desk(&rt, tmp.path());
+        // Nobody has asked yet, and the owner closes one.
+        desk.unregister_session("left");
+        assert_eq!([&dead, &left, &replaced, &new].map(asks), [401, 401, 401, 200]);
+        assert!(!left.claude_config.as_ref().unwrap().exists());
+        // Turned off in Options: nothing comes back when it is turned on again.
+        desk.set_config(false, 50);
+        desk.set_config(true, 50);
+        assert_eq!(asks(&new), 401);
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+        let (desk, ..) = start_desk(&rt, tmp.path());
+        assert_eq!(desk.status().active_sessions, 0);
+        assert_ne!(asks(&new), 200);
+    }
+
+    /// Somebody else on this computer could have had the port, and with it the tokens, while Desk was away.
+    #[cfg(unix)]
+    #[test]
+    fn a_token_from_before_a_restart_counts_only_from_the_same_user() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let old = desk.register_tile_session("old", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        let (mut desk, ..) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        Arc::get_mut(&mut desk).unwrap().own_connection = |_, _| false;
+        let (listener, _) = desk.bind_loopback().unwrap();
+        let srv = desk.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let new = desk.register_tile_session("new", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        // Also when asked again, after the session was found once.
+        assert_eq!([&old, &old, &new].map(asks), [401, 401, 200]);
+
+        // The real check knows the end of the caller from the other one, and refuses what is not there.
+        let listener = StdTcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (from, to) = (client.local_addr().unwrap(), client.peer_addr().unwrap());
+        assert!(own_connection(from, to));
+        assert!(!own_connection(from, SocketAddr::from(([127, 0, 0, 1], 1))));
+        drop(client);
+    }
+
+    /// Another program has the address now: the old tokens would only go to it.
+    #[test]
+    fn terminals_are_forgotten_when_their_address_is_taken() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let tile = desk.register_tile_session("tile", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        let port = desk.bound_port().unwrap();
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+        let _other = StdTcpListener::bind(("127.0.0.1", port)).unwrap();
+        let (desk, ..) = start_desk(&rt, tmp.path());
+        assert_ne!(desk.bound_port().unwrap(), port);
+        assert_eq!(desk.status().active_sessions, 0);
+        assert!(desk.authenticate(Some(env_val(&tile, "DESK_MCP_AUTH"))).is_none());
     }
 
     #[test]

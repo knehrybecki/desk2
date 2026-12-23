@@ -22,6 +22,9 @@ pub(crate) struct Tile {
     /// The tile whose agent handed this one its task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// What the conversation in the terminal is called (terminal_state.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Tile {
@@ -33,6 +36,7 @@ impl Tile {
             view: View::Term,
             session_id,
             parent,
+            title: None,
         }
     }
 
@@ -265,6 +269,7 @@ impl Tiles {
                 view,
                 session_id,
                 parent: None,
+                title: None,
             },
         );
         Ok(())

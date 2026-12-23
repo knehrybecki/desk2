@@ -226,6 +226,8 @@ export interface SessionInfo {
   sessionId?: string | null;
   /** The session whose agent handed this one its task. */
   parent?: string;
+  /** What the conversation in its terminal is called; absent until it has a name. */
+  title?: string;
   slug: string;
   path: string;
   agent: string;
