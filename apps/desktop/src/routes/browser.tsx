@@ -36,8 +36,9 @@ import {
 import { BrowserStart, QUICK_BOOKMARKS } from "@/components/links/BrowserStart";
 import { LoginBar, LoginButton } from "@/components/links/LoginBar";
 import { PageFailed } from "@/components/links/PageFailed";
-import { DESK_SESSION, isBotSession, type Bounds, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
+import { DESK_SESSION, isBotSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { usePageStage } from "@/lib/pageStage";
 import { useTr } from "@/dc/useTr";
 import { useT } from "@/state/prefs";
 import "@/styles/browser.css";
@@ -141,15 +142,6 @@ function domainFromUrl(url: string): string {
   }
 }
 
-function hasBlockingOverlayInDom(): boolean {
-  if (typeof document === "undefined") return false;
-  return Boolean(
-    document.querySelector(
-      '[role="dialog"], .cmdk, .cmdk-scrim, .modal-backdrop, .br-modal-backdrop, .lock-screen',
-    ),
-  );
-}
-
 export function BrowserView() {
   const t = useT();
   const tr = useTr();
@@ -180,7 +172,6 @@ export function BrowserView() {
   const [selectedImportIds, setSelectedImportIds] = useState<string[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
-  const [domOverlayOpen, setDomOverlayOpen] = useState(false);
   const [profileDetails, setProfileDetails] = useState<ImportedProfileDetails | null>(null);
   const [defaultBookmarks, setDefaultBookmarks] = useState<UserBookmark[]>([]);
   const [chromiumBusy, setChromiumBusy] = useState(false);
@@ -198,28 +189,12 @@ export function BrowserView() {
     [snapshot.tabs, snapshot.activeTabId],
   );
 
-  const shouldShowNativeWebview =
-    isTauriRuntime() && !importedProfileId && Boolean(activeTab) && !activeTab?.failed && !showImport && !domOverlayOpen;
-
-  const measureBounds = useCallback((): Bounds | null => {
-    const el = stageRef.current;
-    if (!el) return null;
-    const r = el.getBoundingClientRect();
-    if (r.width < 8 || r.height < 8) return null;
-    return {
-      x: Math.round(r.left),
-      y: Math.round(r.top),
-      width: Math.round(r.width),
-      height: Math.round(r.height),
-    };
-  }, []);
-
-  const syncBounds = useCallback(() => {
-    if (!isTauriRuntime()) return;
-    const b = measureBounds();
-    if (!b) return;
-    void invoke("native_browser_set_bounds", { bounds: b }).catch(() => {});
-  }, [measureBounds]);
+  // A bot's page is on screen until the shared browser is selected: it never shows here.
+  usePageStage(
+    "browser",
+    () => stageRef.current,
+    !importedProfileId && !isBotSession(snapshot.activeSession) && Boolean(activeTab) && !activeTab?.failed && !showImport,
+  );
 
   // Keep address bar synced with active tab URL when user is not editing it.
   useEffect(() => {
@@ -269,30 +244,6 @@ export function BrowserView() {
     };
   }, [importedProfileId, agentStatus?.defaultProfile, agentStatus?.profiles]);
 
-  // Watch DOM for global dialogs (e.g. ⌘K command palette) so native WebView never covers them.
-  useEffect(() => {
-    if (!isTauriRuntime() || typeof MutationObserver === "undefined") return;
-    const check = () => setDomOverlayOpen(hasBlockingOverlayInDom());
-    check();
-    const obs = new MutationObserver(check);
-    obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "class"] });
-    return () => obs.disconnect();
-  }, []);
-
-  // Toggle native WebView visibility cleanly on modal / overlay / empty-tab changes.
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    if (shouldShowNativeWebview) {
-      const b = measureBounds();
-      if (b) {
-        void invoke("native_browser_set_bounds", { bounds: b }).catch(() => {});
-      }
-      void invoke("native_browser_set_visible", { visible: true }).catch(() => {});
-    } else {
-      void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
-    }
-  }, [shouldShowNativeWebview, measureBounds]);
-
   // Subscribe to live Rust WebView updates (URL, title, loading, target=_blank new tabs).
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -314,10 +265,8 @@ export function BrowserView() {
         if (!alive) return;
         // A bot's browser shows only beside that bot's chat, even when it was the last one on screen.
         const targetSession = initialHash.profileId || (isBotSession(current.activeSession) ? DESK_SESSION : current.activeSession) || DESK_SESSION;
-        const bounds = measureBounds();
         const selected = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId: targetSession,
-          bounds,
           defaultUrl: initialHash.url,
         });
         if (!alive) return;
@@ -334,10 +283,8 @@ export function BrowserView() {
       alive = false;
       cancelAnimationFrame(raf);
       unlisten?.();
-      // Hide WebViews when leaving Przeglądarka (tabs stay alive in background!).
-      void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
     };
-  }, [initialHash.profileId, measureBounds]);
+  }, [initialHash.profileId]);
 
   // Track hash deep-links like `#/browser?profile=<session>&url=<address>` while mounted.
   useEffect(() => {
@@ -345,10 +292,8 @@ export function BrowserView() {
       if (!isTauriRuntime()) return;
       const { profileId, url } = parseBrowserHashParams(window.location.hash);
       if (!profileId) return;
-      const bounds = measureBounds();
       void invoke<NativeBrowserSnapshot>("native_browser_select_session", {
         sessionId: profileId,
-        bounds,
         defaultUrl: url,
       })
         .then(setSnapshot)
@@ -356,21 +301,7 @@ export function BrowserView() {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [measureBounds]);
-
-  // Continuously align native WebView bounds to `.br-stage`.
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const el = stageRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => syncBounds());
-    ro.observe(el);
-    window.addEventListener("resize", syncBounds);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", syncBounds);
-    };
-  }, [syncBounds]);
+  }, []);
 
   // Launch / focus native Chromium (Chrome / Brave / BrowserOS / Arc) with real Google account & extensions.
   const openInChromium = useCallback(
@@ -419,9 +350,6 @@ export function BrowserView() {
     async (sessionId: string) => {
       setError(null);
       if (sessionId.startsWith("profile:")) {
-        if (isTauriRuntime()) {
-          void invoke("native_browser_set_visible", { visible: false }).catch(() => {});
-        }
         setSnapshot((s) => ({ ...s, activeSession: sessionId }));
         return;
       }
@@ -430,10 +358,8 @@ export function BrowserView() {
         return;
       }
       try {
-        const bounds = measureBounds();
         const next = await invoke<NativeBrowserSnapshot>("native_browser_select_session", {
           sessionId,
-          bounds,
           defaultUrl: null,
         });
         setSnapshot(next);
@@ -441,7 +367,7 @@ export function BrowserView() {
         setError(String(e));
       }
     },
-    [measureBounds],
+    [],
   );
 
   const handleNewTab = useCallback(
@@ -449,11 +375,9 @@ export function BrowserView() {
       setError(null);
       if (!isTauriRuntime()) return;
       try {
-        const bounds = measureBounds();
         const next = await invoke<NativeBrowserSnapshot>("native_browser_open_tab", {
           sessionId: snapshot.activeSession,
           url: url || DEFAULT_HOME_URL,
-          bounds,
           activate: true,
         });
         setSnapshot(next);
@@ -461,7 +385,7 @@ export function BrowserView() {
         setError(String(e));
       }
     },
-    [measureBounds, snapshot.activeSession],
+    [snapshot.activeSession],
   );
 
   const handleActivateTab = useCallback(
@@ -469,17 +393,13 @@ export function BrowserView() {
       setError(null);
       if (!isTauriRuntime()) return;
       try {
-        const bounds = measureBounds();
-        const next = await invoke<NativeBrowserSnapshot>("native_browser_activate_tab", {
-          tabId,
-          bounds,
-        });
+        const next = await invoke<NativeBrowserSnapshot>("native_browser_activate_tab", { tabId });
         setSnapshot(next);
       } catch (e) {
         setError(String(e));
       }
     },
-    [measureBounds],
+    [],
   );
 
   const handleCloseTab = useCallback(async (tabId: string) => {
@@ -564,7 +484,12 @@ export function BrowserView() {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    // ⌘W while the page has the keyboard.
+    const inPage = isTauriRuntime() && activeTab ? nativeBrowser.onCloseKey(() => void handleCloseTab(activeTab.id)) : null;
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      void inPage?.then((off) => off());
+    };
   }, [activeTab, handleAction, handleCloseTab, handleNewTab]);
 
   // Starred bookmarks

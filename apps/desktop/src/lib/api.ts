@@ -134,7 +134,6 @@ import type {
   HistorySession,
   Layout,
   PastEvent,
-  PreviewBounds,
   Project,
   RunTarget,
   SessionInfo,
@@ -1170,8 +1169,9 @@ export const api = {
   openFile: async (path: string, file: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("open_file", { path, file });
   },
-  previewFile: async (path: string, file: string, bounds: PreviewBounds, source?: boolean): Promise<string> =>
-    isTauriRuntime() ? invoke<string>("preview_file", { path, file, bounds, source }) : file,
+  /** Its place comes from `usePageStage("preview", …)`. */
+  previewFile: async (path: string, file: string, source?: boolean): Promise<string> =>
+    isTauriRuntime() ? invoke<string>("preview_file", { path, file, source }) : file,
   runTargets: async (path: string): Promise<RunTarget[]> =>
     isTauriRuntime() ? invoke<RunTarget[]>("run_targets", { path }) : [{ source: "package.json", command: "pnpm dev" }],
   listAgents: async (): Promise<AgentInfo[]> => {
@@ -1300,9 +1300,7 @@ export const api = {
   dropdownLeave: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("dropdown_leave");
   },
-  openPreview: async (url: string, bounds: PreviewBounds): Promise<string> =>
-    invoke<string>("open_preview", { url, bounds }),
-  previewBounds: async (bounds: PreviewBounds): Promise<void> => invoke<void>("preview_bounds", { bounds }),
+  openPreview: async (url: string): Promise<string> => invoke<string>("open_preview", { url }),
   previewVisible: async (visible: boolean): Promise<void> => invoke<void>("preview_visible", { visible }),
   previewClose: async (): Promise<void> => {
     if (isTauriRuntime()) await invoke("preview_close");

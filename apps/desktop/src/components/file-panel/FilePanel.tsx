@@ -11,6 +11,7 @@ import {
   Folder,
   FolderOpen,
   GitBranch,
+  Globe,
   PanelRight,
   Plus,
   RefreshCw,
@@ -22,10 +23,13 @@ import { useT } from "@/state/prefs";
 import { useDesk } from "@/state/deskContext";
 import { useToast } from "@/components/ui/toast";
 import { isTauriRuntime } from "@/lib/api";
+import { dialogOpen } from "@/lib/floaters";
 import { SCREEN_ROUTE } from "@/lib/nav";
-import { registerBesideHost, useLinks } from "@/lib/links";
+import { displayCombo } from "@/lib/keys";
+import { closeBeside, openBeside, registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import { DESK_SESSION } from "@/lib/nativeBrowser";
+import { usePageStage } from "@/lib/pageStage";
 import type { Turn } from "@/lib/chatModel";
 import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
 import { closeArtifactPanel, registerArtifactPanel, useShownArtifact } from "@/routes/artifacts/artifactData";
@@ -114,12 +118,7 @@ export function FilePanelLayout({
   }, [root]);
 
   useEffect(() => {
-    const check = () =>
-      setModalOpen(
-        [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],[aria-modal="true"]')].some(
-          (e) => e.getClientRects().length > 0,
-        ),
-      );
+    const check = () => setModalOpen(dialogOpen());
     const observer = new MutationObserver(check);
     observer.observe(document.body, {
       childList: true,
@@ -283,6 +282,28 @@ export function FilePanelLayout({
   );
 }
 
+/**
+ * Shows and hides the browser beside a session. It stands at the right edge of the window, beside the pane, so the page
+ * never lies over it.
+ */
+function BrowserToggle({ disabled }: { disabled?: boolean }) {
+  const t = useT();
+  const keys = useDesk().layout?.keys;
+  const wanted = useLinks().open.has(DESK_SESSION);
+  // An artifact takes the place of the browser: the button then brings the browser back.
+  const artifact = useShownArtifact("panel");
+  const shown = wanted && !artifact;
+  const label = t(shown ? "link.hidePane" : "link.showPane");
+  const combo = displayCombo("preview", keys);
+  return (
+    <button type="button" className="icon-btn" aria-pressed={shown} aria-label={label}
+      title={combo ? `${label} · ${combo}` : label} disabled={disabled}
+      onClick={() => (shown ? closeBeside() : void openBeside())}>
+      <Globe size={16} />
+    </button>
+  );
+}
+
 /** Full-width file preview rendered as a tab inside `.file-panel-main`. */
 function FilePreviewTabPane({
   root,
@@ -335,28 +356,15 @@ function FilePreviewTabPane({
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const native = !blocked && mode === "preview" && content.data?.kind === "preview" && !content.isError;
+  usePageStage("panel", () => bodyRef.current, native);
   useEffect(() => {
-    if (!native || !isTauriRuntime() || !bodyRef.current) return;
+    if (!native || !isTauriRuntime()) return;
     let dead = false;
-    const bounds = () => {
-      const r = bodyRef.current!.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
-    };
-    void filesBackend.preview(root, selected, bounds()).catch((e) => {
+    void filesBackend.preview(root, selected).catch((e) => {
       if (!dead) toast(String(e));
     });
-    const resize = new ResizeObserver(() => {
-      if (!dead) void filesBackend.bounds(bounds()).catch(() => {});
-    });
-    resize.observe(bodyRef.current);
-    const onResize = () => {
-      if (!dead) void filesBackend.bounds(bounds()).catch(() => {});
-    };
-    window.addEventListener("resize", onResize);
     return () => {
       dead = true;
-      resize.disconnect();
-      window.removeEventListener("resize", onResize);
       void filesBackend.close().catch(() => {});
     };
   }, [native, root, selected, revision, toast]);
@@ -553,6 +561,7 @@ function FilePanel({
         >
           <PanelRight size={18} />
         </button>
+        <BrowserToggle disabled={blocked} />
         {root && (
           <button
             className="icon-btn fp-mem-rail-btn"
@@ -664,6 +673,7 @@ function FilePanel({
             <RefreshCw size={15} />
           </button>
         )}
+        <BrowserToggle />
         <button className="icon-btn" aria-label={t("filePanel.close")} onClick={() => patch({ open: false })}>
           <X size={17} />
         </button>

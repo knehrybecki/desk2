@@ -3,8 +3,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, ExternalLink, Loader2, Maximize2, RotateCw, X } from "lucide-react";
 import { isTauriRuntime } from "@/lib/api";
 import { closeBeside, openInSystemBrowser, takePendingUrl, useLinks } from "@/lib/links";
-import { DESK_SESSION, isBotSession, nativeBrowser, pageArea, type Bounds, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
+import { matchesKeyEvent } from "@/lib/keys";
+import { DESK_SESSION, isBotSession, nativeBrowser, type NativeBrowserSnapshot } from "@/lib/nativeBrowser";
 import { SCREEN_ROUTE } from "@/lib/nav";
+import { usePageStage } from "@/lib/pageStage";
+import { useDesk } from "@/state/deskContext";
 import { useT } from "@/state/prefs";
 import { BrowserStart } from "./BrowserStart";
 import { LoginBar, LoginButton } from "./LoginBar";
@@ -13,11 +16,6 @@ import { PaneResizer, usePaneWidth } from "./PaneResizer";
 import "./links.css";
 
 const WIDTH_KEY = "desk.session-browser.width";
-const LAYERS = "[role='dialog'], [role='alertdialog'], [aria-modal='true'], [role='menu'], .menu, .cx-cmds, .cmdk, .scrim, .lock, .lock-screen, .listen-pop";
-const NOTICES = "[data-top-right-stack] > *, .toast-stack > *";
-
-const boxes = (selector: string) =>
-  [...document.querySelectorAll(selector)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
 const widest = () => window.innerWidth * 0.65;
 
 /**
@@ -30,8 +28,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const navigate = useNavigate();
   const { request } = useLinks();
   const stageRef = useRef<HTMLDivElement>(null);
-  const blockedRef = useRef(blocked);
-  blockedRef.current = blocked;
+  const keys = useDesk().layout?.keys;
   const [snapshot, setSnapshot] = useState<NativeBrowserSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [address, setAddress] = useState("");
@@ -46,13 +43,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const [opening, setOpening] = useState(false);
   const empty = native ? snapshot?.activeSession === session && !tabs.length && !opening : !opening;
   const failed = !!active?.failed;
-  const failedRef = useRef(failed);
-  failedRef.current = failed;
+  usePageStage("browser", () => stageRef.current, !blocked && !failed && !error && !!active);
 
-  const measure = useCallback((): Bounds | null => {
-    const el = stageRef.current;
-    return el && !blockedRef.current && !failedRef.current ? pageArea(el.getBoundingClientRect(), boxes(LAYERS), boxes(NOTICES)) : null;
-  }, []);
   const show = useCallback((run: Promise<NativeBrowserSnapshot>) => {
     setError(null);
     return run.then(setSnapshot).catch((e) => setError(String(e)));
@@ -61,8 +53,8 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
   const openTab = useCallback((target: string) => {
     setAddress(target);
     setOpening(true);
-    if (native) void show(nativeBrowser.open(target, measure(), session)).finally(() => setOpening(false));
-  }, [native, measure, show, session]);
+    if (native) void show(nativeBrowser.open(target, session)).finally(() => setOpening(false));
+  }, [native, show, session]);
 
   // The address that opened the pane, then every next one.
   useEffect(() => {
@@ -77,50 +69,31 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
     void nativeBrowser.onState((s) => alive && setSnapshot(s)).then((fn) => (alive ? (off = fn) : fn()));
     // Back on a session with the pane still open: show its last page.
     const timer = window.setTimeout(() => {
-      void nativeBrowser.select(measure(), start, session).then((s) => alive && setSnapshot((cur) => cur ?? s)).catch((e) => alive && setError(String(e)));
+      void nativeBrowser.select(start, session).then((s) => alive && setSnapshot((cur) => cur ?? s)).catch((e) => alive && setError(String(e)));
     }, 0);
     return () => {
       alive = false;
       window.clearTimeout(timer);
       off?.();
-      void nativeBrowser.setVisible(false).catch(() => {});
     };
-  }, [native, measure, session, start]);
+  }, [native, session, start]);
 
-  // The page is a native view above the DOM: keep it inside the pane and out of the way of menus, dialogs and cards.
+  // The key of the pane closes it from everywhere, also while the person writes. Only the pane: never the session.
   useEffect(() => {
-    if (!native) return;
-    let last = "";
-    let frame = 0;
-    const sync = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const area = measure();
-        const next = JSON.stringify(area);
-        if (next === last) return;
-        last = next;
-        if (area) void nativeBrowser.setBounds(area).then(() => nativeBrowser.setVisible(true)).catch(() => {});
-        else void nativeBrowser.setVisible(false).catch(() => {});
-      });
+    if (blocked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || !matchesKeyEvent(e, "preview", keys)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeBeside(session);
     };
-    sync();
-    const resize = new ResizeObserver(sync);
-    if (stageRef.current) resize.observe(stageRef.current);
-    const dom = new MutationObserver(sync);
-    dom.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "class", "style", "hidden"] });
-    // Cards and toasts slide in: measure again when they rest.
-    window.addEventListener("resize", sync);
-    document.addEventListener("animationend", sync);
-    document.addEventListener("transitionend", sync);
+    window.addEventListener("keydown", onKey, true);
+    const inPage = native ? nativeBrowser.onCloseKey(() => closeBeside(session)) : null;
     return () => {
-      cancelAnimationFrame(frame);
-      resize.disconnect();
-      dom.disconnect();
-      window.removeEventListener("resize", sync);
-      document.removeEventListener("animationend", sync);
-      document.removeEventListener("transitionend", sync);
+      window.removeEventListener("keydown", onKey, true);
+      void inPage?.then((off) => off());
     };
-  }, [native, measure, blocked, failed]);
+  }, [blocked, keys, native, session]);
 
   useEffect(() => {
     if (!editing && active) setAddress(active.url);
@@ -163,7 +136,7 @@ export function SessionBrowser({ blocked, session = DESK_SESSION, start = "" }: 
         <div className="session-browser-tabs" role="tablist" aria-label={t("link.tabs")}>
           {tabs.map((tab) => (
             <div key={tab.id} className="session-browser-tab" data-active={tab.id === active?.id}>
-              <button type="button" role="tab" aria-selected={tab.id === active?.id} title={tab.url} onClick={() => void show(nativeBrowser.activate(tab.id, measure()))}>
+              <button type="button" role="tab" aria-selected={tab.id === active?.id} title={tab.url} onClick={() => void show(nativeBrowser.activate(tab.id))}>
                 {tab.agent && <span className="dot dot--accent" role="img" aria-label={t("link.agentHint")} />}
                 <span className="clip">{tab.title || tab.url}</span>
               </button>

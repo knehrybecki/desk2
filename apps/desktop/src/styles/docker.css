@@ -134,6 +134,9 @@
 .dkr .dkr-table-empty{padding:28px 18px;text-align:center;color:var(--fg-muted);font-size:13px}
 
 .dkr .dkr-preview-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-bottom:1px solid var(--hairline);background:var(--rail);flex:none;flex-wrap:wrap}
+/* The native page stands on the slot, always under the bar that closes it. */
+.dkr .dkr-preview-place{position:relative;flex:none;height:0}
+.dkr .dkr-preview-slot{position:absolute;top:0;right:0;height:100vh;width:clamp(360px,48%,720px);max-width:100%;pointer-events:none}
 
 .dkr .dkr-menu-dismiss{position:absolute;inset:0;z-index:39;background:transparent}
 .dkr .menu{background:var(--elevated);border:1px solid var(--hairline-strong);box-shadow:var(--shadow-lg);z-index:42;min-width:210px;animation:pPop 0.14s ease-out}

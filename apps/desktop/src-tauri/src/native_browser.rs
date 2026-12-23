@@ -11,49 +11,23 @@
 //!
 //! The person and the agents share these tabs. Only the UI commands decide which session is on
 //! screen; an agent (browser_tool.rs) and the pages themselves change tabs inside their session.
+//! Whether a tab is seen at all, and where, says stage.rs: nothing here shows one by itself.
 
-use serde::{Deserialize, Serialize};
+use crate::preview::{Bounds, FIRST_SIZE, OUT_OF_SIGHT};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder};
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
+use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl};
 
 pub const EVENT_STATE: &str = "native-browser-state";
 pub const EVENT_DOWNLOAD: &str = "native-browser-download";
 const DEFAULT_HOME_URL: &str = "https://www.google.com/";
 /// How long the page of a working agent keeps running after its last step.
 const AWAKE: Duration = Duration::from_secs(180);
-/// Where such a page waits when nobody looks at it. A hidden page stops: its scripts do not start,
-/// so consent windows and shops never react. A page outside the window goes on.
-const PARKED_X: f64 = 20_000.0;
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
-pub struct Bounds {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-impl Bounds {
-    fn usable(&self) -> bool {
-        self.width >= 8.0 && self.height >= 8.0
-    }
-}
-
-impl Default for Bounds {
-    fn default() -> Self {
-        Self {
-            x: 0.0,
-            y: 120.0,
-            width: 1000.0,
-            height: 700.0,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,8 +60,8 @@ struct ManagerState {
     active_tab_by_session: HashMap<String, String>,
     tabs: Vec<TabRecord>,
     downloads: Vec<Download>,
-    visible: bool,
-    bounds: Bounds,
+    /// Where the current tab stands now; None hides it.
+    place: Option<Bounds>,
 }
 
 #[derive(Clone, Default)]
@@ -137,7 +111,7 @@ impl ManagerState {
     }
     /// The tab the person sees.
     fn on_screen(&self) -> Option<&TabRecord> {
-        (self.visible && self.bounds.usable()).then(|| self.active(&self.active_session)).flatten()
+        self.place.and_then(|_| self.active(&self.active_session))
     }
     /// Make the tab the current one of its session, unless the person reads a page of their own there now.
     fn follow(&mut self, id: &str) -> Result<bool, String> {
@@ -148,10 +122,10 @@ impl ManagerState {
         self.active_tab_by_session.insert(session, id.to_string());
         Ok(true)
     }
-    fn use_bounds(&mut self, bounds: Option<Bounds>) {
-        if let Some(b) = bounds.filter(Bounds::usable) {
-            self.bounds = b;
-        }
+    /// May the tab take the keyboard? Only when the person asked for it, or follows a link in a page of their own.
+    fn takes_keys(&self, id: &str, asked: bool, opener: Option<&str>) -> bool {
+        self.on_screen().is_some_and(|t| t.id == id)
+            && (asked || opener.and_then(|id| self.find(id)).is_some_and(|t| t.awake_until.is_none()))
     }
 }
 
@@ -166,8 +140,7 @@ fn lock() -> MutexGuard<'static, ManagerState> {
                 active_tab_by_session: HashMap::new(),
                 tabs: Vec::new(),
                 downloads: Vec::new(),
-                visible: false,
-                bounds: Bounds::default(),
+                place: None,
             })
         })
         .lock()
@@ -336,7 +309,7 @@ fn snapshot_locked(st: &ManagerState) -> NativeBrowserSnapshot {
     NativeBrowserSnapshot {
         active_session: st.active_session.clone(),
         active_tab_id,
-        visible: st.visible,
+        visible: st.place.is_some(),
         tabs,
         session_counts,
     }
@@ -351,6 +324,8 @@ fn emit_snapshot(app: &AppHandle) -> NativeBrowserSnapshot {
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Place {
     Shown,
+    /// Outside the window. A hidden page stops: its scripts do not start, so consent windows and
+    /// shops never react. A page out of sight goes on.
     Parked,
     Hidden,
 }
@@ -372,32 +347,36 @@ fn places(st: &ManagerState, now: Instant) -> Vec<(String, Place)> {
         .collect()
 }
 
-fn apply_visibility_and_bounds(app: &AppHandle) {
-    let (bounds, places) = {
+fn apply_places(app: &AppHandle) {
+    let (at, places) = {
         let st = lock();
-        (st.bounds, places(&st, Instant::now()))
+        (st.place, places(&st, Instant::now()))
     };
+    // A page parked in the size of a narrow pane would show its phone layout to the agent.
+    let parked = Bounds { x: OUT_OF_SIGHT.x, y: OUT_OF_SIGHT.y, width: FIRST_SIZE.width, height: FIRST_SIZE.height };
     for (label, place) in places {
         let Some(wv) = app.get_webview(&label) else {
             continue;
         };
-        if place == Place::Hidden {
-            let _ = wv.hide();
-            continue;
+        match (place, at) {
+            (Place::Shown, Some(at)) => at.show(&wv),
+            (Place::Parked, _) => parked.show(&wv),
+            _ => {
+                let _ = wv.hide();
+            }
         }
-        let x = if place == Place::Shown { bounds.x } else { PARKED_X };
-        // A page parked while the pane was narrow would show its phone layout to the agent.
-        let width = if place == Place::Shown { bounds.width } else { bounds.width.max(900.0) };
-        let _ = wv.set_position(LogicalPosition::new(x, bounds.y));
-        let _ = wv.set_size(LogicalSize::new(width.max(1.0), bounds.height.max(1.0)));
-        let _ = wv.show();
     }
+}
+
+/// stage.rs has a new place for the current tab, or none.
+pub(crate) fn stand(app: &AppHandle, place: Option<Bounds>) {
+    lock().place = place;
+    apply_places(app);
 }
 
 struct NewTab<'a> {
     session: &'a str,
     url: &'a str,
-    bounds: Option<Bounds>,
     /// The tab becomes the current one of its session.
     activate: bool,
     /// The person asked for it: its session goes on screen.
@@ -412,9 +391,8 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
         .get_window("main")
         .ok_or_else(|| tr!("Brak głównego okna Desk.", "The Desk window is closed.").to_string())?;
 
-    let (tab_id, label, bounds, should_show) = {
+    let (tab_id, label) = {
         let mut st = lock();
-        st.use_bounds(new.bounds);
         let n = st.next_id;
         st.next_id = st.next_id.saturating_add(1);
         let tab_id = format!("t{n}");
@@ -436,10 +414,8 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
         }
         if new.foreground {
             st.active_session = session.clone();
-            st.visible |= new.bounds.is_some();
         }
-        let shown = st.on_screen().is_some_and(|t| t.id == tab_id);
-        (tab_id, label, st.bounds, shown)
+        (tab_id, label)
     };
 
     let app_new_win = app.clone();
@@ -476,7 +452,7 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
                 tauri::async_runtime::spawn(async move {
                     let _ = open_tab_internal(
                         &app,
-                        NewTab { session: &session, url: &url, bounds: None, activate: true, foreground: false, opener: Some(opener) },
+                        NewTab { session: &session, url: &url, activate: true, foreground: false, opener: Some(opener) },
                     );
                 });
             } else if should_open_externally(&target_url) {
@@ -573,11 +549,7 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
     }
 
     let child = window
-        .add_child(
-            builder,
-            LogicalPosition::new(if should_show { bounds.x } else { PARKED_X }, bounds.y),
-            LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)),
-        )
+        .add_child(builder, OUT_OF_SIGHT, FIRST_SIZE)
         .map_err(|e| {
             let mut st = lock();
             st.tabs.retain(|t| t.id != tab_id);
@@ -587,11 +559,10 @@ fn open_tab_internal(app: &AppHandle, new: NewTab) -> Result<String, String> {
             format!("{}: {e}", tr!("Nie udało się otworzyć karty przeglądarki", "The browser tab could not be opened"))
         })?;
 
-    apply_visibility_and_bounds(app);
+    apply_places(app);
     watch_load(app, &tab_id);
-    // A link of the page the person reads takes the keyboard with it, an agent's link does not.
-    let by_agent = new.opener.is_some_and(|id| lock().find(&id).is_some_and(|t| t.awake_until.is_some()));
-    if should_show && new.activate && !by_agent {
+    let takes_keys = lock().takes_keys(&tab_id, new.foreground, new.opener.as_deref());
+    if takes_keys {
         let _ = child.set_focus();
     }
     emit_snapshot(app);
@@ -721,7 +692,7 @@ pub(crate) fn tabs(session: &str) -> Vec<Tab> {
 
 /// A tab of `session` without changing which session is on screen.
 pub(crate) fn open_in(app: &AppHandle, session: &str, url: &str, activate: bool) -> Result<String, String> {
-    open_tab_internal(app, NewTab { session, url, bounds: None, activate, foreground: false, opener: None })
+    open_tab_internal(app, NewTab { session, url, activate, foreground: false, opener: None })
 }
 
 pub(crate) fn navigate(app: &AppHandle, tab_id: &str, url: &str) -> Result<(), String> {
@@ -737,7 +708,7 @@ pub(crate) fn activate(app: &AppHandle, tab_id: &str) -> Result<(), String> {
         let session = st.find(tab_id).ok_or_else(no_tab)?.session_id.clone();
         st.active_tab_by_session.insert(session, tab_id.to_string());
     }
-    apply_visibility_and_bounds(app);
+    apply_places(app);
     emit_snapshot(app);
     Ok(())
 }
@@ -765,7 +736,7 @@ pub(crate) fn close(app: &AppHandle, tab_id: &str) {
     if let Some(wv) = app.get_webview(&removed.label) {
         let _ = wv.close();
     }
-    apply_visibility_and_bounds(app);
+    apply_places(app);
     emit_snapshot(app);
 }
 
@@ -808,7 +779,7 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
     };
     #[cfg(target_os = "macos")]
     mac::watch_occlusion(app, &label, false);
-    apply_visibility_and_bounds(app);
+    apply_places(app);
     emit_snapshot(app);
     let (app, id) = (app.clone(), tab_id.to_string());
     tauri::async_runtime::spawn(async move {
@@ -829,7 +800,7 @@ pub(crate) fn keep_awake(app: &AppHandle, tab_id: &str) {
         }
         #[cfg(target_os = "macos")]
         mac::watch_occlusion(&app, &label, true);
-        apply_visibility_and_bounds(&app);
+        apply_places(&app);
         emit_snapshot(&app);
     });
 }
@@ -958,7 +929,6 @@ pub fn native_browser_open_tab(
     app: AppHandle,
     session_id: Option<String>,
     url: Option<String>,
-    bounds: Option<Bounds>,
     activate: Option<bool>,
 ) -> Result<NativeBrowserSnapshot, String> {
     let activate = activate.unwrap_or(true);
@@ -967,7 +937,6 @@ pub fn native_browser_open_tab(
         NewTab {
             session: session_id.as_deref().unwrap_or("desk"),
             url: url.as_deref().unwrap_or(DEFAULT_HOME_URL),
-            bounds,
             activate,
             foreground: activate,
             opener: None,
@@ -980,19 +949,16 @@ pub fn native_browser_open_tab(
 pub fn native_browser_activate_tab(
     app: AppHandle,
     tab_id: String,
-    bounds: Option<Bounds>,
 ) -> Result<NativeBrowserSnapshot, String> {
-    let label = {
+    let (label, takes_keys) = {
         let mut st = lock();
-        st.use_bounds(bounds);
         let tab = st.find(&tab_id).cloned().ok_or_else(no_tab)?;
         st.active_session = tab.session_id.clone();
         st.active_tab_by_session.insert(tab.session_id, tab.id);
-        st.visible = true;
-        tab.label
+        (tab.label, st.takes_keys(&tab_id, true, None))
     };
-    apply_visibility_and_bounds(&app);
-    if let Some(wv) = app.get_webview(&label) {
+    apply_places(&app);
+    if let Some(wv) = app.get_webview(&label).filter(|_| takes_keys) {
         let _ = wv.set_focus();
     }
     Ok(emit_snapshot(&app))
@@ -1002,7 +968,7 @@ pub fn native_browser_activate_tab(
 #[tauri::command]
 pub fn native_browser_follow_tab(app: AppHandle, tab_id: String) -> Result<NativeBrowserSnapshot, String> {
     if lock().follow(&tab_id)? {
-        apply_visibility_and_bounds(&app);
+        apply_places(&app);
     }
     Ok(emit_snapshot(&app))
 }
@@ -1020,15 +986,12 @@ pub fn native_browser_close_tab(
 pub fn native_browser_select_session(
     app: AppHandle,
     session_id: String,
-    bounds: Option<Bounds>,
     default_url: Option<String>,
 ) -> Result<NativeBrowserSnapshot, String> {
     let sess = sanitize_session_id(Some(&session_id));
     let has_tab = {
         let mut st = lock();
-        st.use_bounds(bounds);
         st.active_session = sess.clone();
-        st.visible = true;
         if st.active(&sess).is_none() {
             if let Some(first) = st.tabs.iter().find(|t| t.session_id == sess).map(|t| t.id.clone()) {
                 st.active_tab_by_session.insert(sess.clone(), first);
@@ -1039,12 +1002,12 @@ pub fn native_browser_select_session(
 
     if !has_tab {
         if let Some(url) = default_url.filter(|u| !u.trim().is_empty()) {
-            open_tab_internal(&app, NewTab { session: &sess, url: &url, bounds, activate: true, foreground: true, opener: None })?;
+            open_tab_internal(&app, NewTab { session: &sess, url: &url, activate: true, foreground: true, opener: None })?;
             return Ok(native_browser_state());
         }
     }
 
-    apply_visibility_and_bounds(&app);
+    apply_places(&app);
     Ok(emit_snapshot(&app))
 }
 
@@ -1116,21 +1079,6 @@ pub fn native_browser_action(
     Ok(emit_snapshot(&app))
 }
 
-#[tauri::command]
-pub fn native_browser_set_bounds(app: AppHandle, bounds: Bounds) {
-    if !bounds.usable() {
-        return;
-    }
-    lock().bounds = bounds;
-    apply_visibility_and_bounds(&app);
-}
-
-#[tauri::command]
-pub fn native_browser_set_visible(app: AppHandle, visible: bool) {
-    lock().visible = visible;
-    apply_visibility_and_bounds(&app);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1190,6 +1138,7 @@ mod tests {
     #[test]
     fn an_agents_page_keeps_running_out_of_sight_and_never_replaces_the_one_on_screen() {
         let now = Instant::now();
+        let here = Some(Bounds { x: 700.0, y: 90.0, width: 500.0, height: 700.0 });
         let tab = |id: &str, session: &str, awake: bool| TabRecord {
             id: id.into(),
             label: format!("l-{id}"),
@@ -1203,29 +1152,35 @@ mod tests {
             active_tab_by_session: HashMap::from([("desk".into(), "t1".into()), ("bot:a".into(), "t3".into())]),
             tabs: vec![tab("t1", "desk", false), tab("t2", "desk", false), tab("t3", "bot:a", true)],
             downloads: Vec::new(),
-            visible: true,
-            bounds: Bounds::default(),
+            place: here,
         };
         let at = |st: &ManagerState, now| places(st, now).into_iter().map(|(_, place)| place).collect::<Vec<_>>();
         assert_eq!(at(&st, now), [Place::Shown, Place::Hidden, Place::Parked]);
-        st.visible = false;
+        // No place: nothing is seen, whatever tab is the current one.
+        st.place = None;
         assert_eq!(at(&st, now), [Place::Hidden, Place::Hidden, Place::Parked]);
         // The bot's chat is open: the person watches the same page.
-        (st.visible, st.active_session) = (true, "bot:a".into());
+        (st.place, st.active_session) = (here, "bot:a".into());
         assert_eq!(at(&st, now), [Place::Hidden, Place::Hidden, Place::Shown]);
-        st.visible = false;
+        st.place = None;
         assert_eq!(at(&st, now + AWAKE), [Place::Hidden; 3]);
 
         // The agent of a chat on screen opened t2, while the person reads their own t1.
-        (st.visible, st.active_session) = (true, "desk".into());
+        (st.place, st.active_session) = (here, "desk".into());
         st.find_mut("t2").unwrap().awake_until = Some(now + AWAKE);
         assert_eq!(st.follow("t2"), Ok(false));
         assert_eq!(st.on_screen().unwrap().id, "t1");
         // The pane is closed, or shows a page of an agent: the new page takes its place.
-        st.visible = false;
+        st.place = None;
         assert_eq!(st.follow("t2"), Ok(true));
         assert_eq!(st.active("desk").unwrap().id, "t2");
-        st.visible = true;
+        st.place = here;
+        // The person writes in the chat: a page an agent opened, or a link of one, leaves the keyboard there.
+        assert!(!st.takes_keys("t2", false, None));
+        assert!(!st.takes_keys("t2", false, Some("t2")));
+        assert!(st.takes_keys("t2", false, Some("t1")), "a link in the person's own page");
+        assert!(st.takes_keys("t2", true, None), "asked for by the person");
+        assert!(!st.takes_keys("t1", true, None), "not on screen");
         assert_eq!(st.follow("t1"), Ok(true));
         assert!(st.follow("gone").is_err());
     }

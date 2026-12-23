@@ -145,6 +145,12 @@ describe("context menu visibility", () => {
     expect(items.every((item) => item.kind === "separator" || item.disabled !== true)).toBe(true);
   });
 
+  it("closes the browser beside the sessions, only while it is open", () => {
+    expect(ids(contextMenuItems(sessionTarget(), layout(), [], true))[0]).toBe("closeBrowser");
+    expect(ids(contextMenuItems(sessionTarget(), layout(), []))).not.toContain("closeBrowser");
+    expect(isDestructiveAction("closeBrowser")).toBe(false);
+  });
+
   it("hides sleep when nothing is live, hides bots when none match, and shows session copy", () => {
     const slept = contextMenuItems(sessionTarget({ live: false, slept: true }), layout({ slept: [{ slug: "crm-claude-0", path: "/p/crm", agent: "claude", instance: 0 }] }), []);
     expect(ids(slept)).toContain("wake");

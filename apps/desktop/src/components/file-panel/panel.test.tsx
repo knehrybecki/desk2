@@ -45,6 +45,6 @@ describe("file panel UI and persistence", () => {
   it("permits panel commands only in the main capability, never in the preview", () => {
     const cap = JSON.parse(readFileSync(new URL("../../../src-tauri/capabilities/default.json",import.meta.url),"utf8"));
     expect(cap.webviews).toEqual(["main"]);
-    for(const command of ["snapshot","read","diff","preview","external","close","bounds"]) expect(cap.permissions).toContain("allow-file-panel-"+command);
+    for(const command of ["snapshot","read","diff","preview","external","close"]) expect(cap.permissions).toContain("allow-file-panel-"+command);
   });
 });

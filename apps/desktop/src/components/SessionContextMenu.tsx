@@ -49,6 +49,7 @@ const STATUS_KEYS: Record<string, MessageKey> = {
 };
 
 const ACTION_KEYS: Record<string, MessageKey> = {
+  closeBrowser: "link.close",
   sleep: "ctx.sleep",
   wake: "ctx.wake",
   unread: "ctx.unread",
@@ -90,6 +91,8 @@ interface Props {
   menu: SessionMenuState | null;
   layout: Layout;
   bots: Bot[];
+  /** The browser stands beside the sessions now. */
+  browserOpen?: boolean;
   t: TFn;
   onClose: () => void;
   onAction: (id: string, target: ContextTarget) => void;
@@ -136,7 +139,8 @@ function ItemIcon({ id, submenu }: { id: string; submenu?: string }) {
     case "copySessionId": return <Hash {...props} />;
     case "group": return <Folder {...props} />;
     case "groupNew": return <FolderPlus {...props} />;
-    case "groupRemove": return <X {...props} />;
+    case "groupRemove":
+    case "closeBrowser": return <X {...props} />;
     default: return <Folder {...props} />;
   }
 }
@@ -366,7 +370,7 @@ function MenuList({
   );
 }
 
-export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }: Props) {
+export function SessionContextMenu({ menu, layout, bots, browserOpen, t, onClose, onAction }: Props) {
   const labelId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: -9999, top: -9999 });
@@ -401,7 +405,7 @@ export function SessionContextMenu({ menu, layout, bots, t, onClose, onAction }:
   }, [menu, onClose]);
 
   if (!menu) return null;
-  const items = organizeForDisplay(contextMenuItems(menu.target, layout, bots));
+  const items = organizeForDisplay(contextMenuItems(menu.target, layout, bots, browserOpen));
 
   return createPortal(
     <div

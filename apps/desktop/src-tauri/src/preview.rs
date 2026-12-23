@@ -21,6 +21,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::http::{Request, Response, header};
 use tauri::webview::{PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl};
@@ -344,9 +345,26 @@ pub struct Bounds {
     pub height: f64,
 }
 
-/// Show `link` in the side panel, creating it at `bounds`. Returns what the
-/// panel shows, for its address bar.
-pub fn open(app: &AppHandle, link: &str, bounds: Bounds) -> Result<String, String> {
+impl Bounds {
+    /// Moves a native page there and shows it.
+    pub fn show<R: tauri::Runtime>(self, view: &tauri::Webview<R>) {
+        let _ = view.set_bounds(tauri::Rect {
+            position: LogicalPosition::new(self.x, self.y).into(),
+            size: LogicalSize::new(self.width, self.height).into(),
+        });
+        let _ = view.show();
+    }
+}
+
+/// A new native page waits out of sight until stage.rs gives it a place.
+pub const OUT_OF_SIGHT: LogicalPosition<f64> = LogicalPosition::new(20_000.0, 0.0);
+pub const FIRST_SIZE: LogicalSize<f64> = LogicalSize::new(900.0, 700.0);
+
+/// The screen wants the panel to be seen. Where, and whether there is room, says stage.rs.
+static WANTED: AtomicBool = AtomicBool::new(false);
+
+/// Show `link` in the side panel. Returns what the panel shows, for its address bar.
+pub fn open(app: &AppHandle, link: &str) -> Result<String, String> {
     let url = match parse(link)? {
         Target::Web(u) => u,
         Target::File(p) => local_url(&p)?,
@@ -355,9 +373,8 @@ pub fn open(app: &AppHandle, link: &str, bounds: Bounds) -> Result<String, Strin
         NAV.lock().unwrap().0 = Some(url.clone());
     }
     if let Some(w) = app.get_webview(LABEL) {
-        place(&w, bounds);
         w.navigate(url.clone()).map_err(|e| e.to_string())?;
-        let _ = w.show();
+        set_visible(app, true);
         return Ok(display(&url));
     }
     let window = app.get_window("main").ok_or(tr!("brak głównego okna", "no main window"))?;
@@ -383,37 +400,34 @@ pub fn open(app: &AppHandle, link: &str, bounds: Bounds) -> Result<String, Strin
             }
         });
     window
-        .add_child(
-            builder,
-            LogicalPosition::new(bounds.x, bounds.y),
-            LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)),
-        )
+        .add_child(builder, OUT_OF_SIGHT, FIRST_SIZE)
         .map_err(|e| e.to_string())?;
     // The first page may load without a navigation check.
     *NAV.lock().unwrap() = (None, local);
+    set_visible(app, true);
     Ok(display(&url))
 }
 
-fn place<R: tauri::Runtime>(w: &tauri::Webview<R>, b: Bounds) {
-    let _ = w.set_position(LogicalPosition::new(b.x, b.y));
-    let _ = w.set_size(LogicalSize::new(b.width.max(1.0), b.height.max(1.0)));
-}
-
-/// The panel follows its place in the window (resize, splitter).
-pub fn set_bounds(app: &AppHandle, bounds: Bounds) {
-    if let Some(w) = app.get_webview(LABEL) {
-        place(&w, bounds);
+/// Puts the panel in its place, or hides it when it has none.
+pub fn stand(app: &AppHandle) {
+    let Some(view) = app.get_webview(LABEL) else { return };
+    let place = app.get_window("main").and_then(|w| crate::stage::place(&w, crate::stage::Surface::Preview));
+    match place.filter(|_| WANTED.load(Ordering::Relaxed)) {
+        Some(place) => place.show(&view),
+        None => {
+            let _ = view.hide();
+        }
     }
 }
 
-/// Hidden while desk shows a dialog over it (a native view would cover it).
+/// The screen shows something else in the panel's place, e.g. the text of the file.
 pub fn set_visible(app: &AppHandle, visible: bool) {
-    if let Some(w) = app.get_webview(LABEL) {
-        let _ = if visible { w.show() } else { w.hide() };
-    }
+    WANTED.store(visible, Ordering::Relaxed);
+    stand(app);
 }
 
 pub fn close(app: &AppHandle) {
+    WANTED.store(false, Ordering::Relaxed);
     if let Some(w) = app.get_webview(LABEL) {
         let _ = w.close();
     }

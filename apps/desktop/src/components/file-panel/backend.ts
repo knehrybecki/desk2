@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/api";
-import type { PreviewBounds } from "@desk2/protocol";
 import type { FileScope, FileSnapshot } from "./model";
 
 export interface FileContent { kind: "text" | "preview" | "binary"; text: string }
@@ -30,7 +29,6 @@ export const filesBackend = {
   external: (path: string, file: string, action: "editor" | "reveal"): Promise<void> => isTauriRuntime()
     ? invoke("file_panel_external", { path, file, action })
     : Promise.reject(new Error("Ta akcja wymaga aplikacji desktopowej.")),
-  preview: (path: string, file: string, bounds: PreviewBounds): Promise<void> => previewCommand("file_panel_preview", { path, file, bounds }),
-  bounds: (bounds: PreviewBounds): Promise<void> => previewCommand("file_panel_bounds", { bounds }),
+  preview: (path: string, file: string): Promise<void> => previewCommand("file_panel_preview", { path, file }),
   close: (): Promise<void> => isTauriRuntime() ? previewCommand("file_panel_close") : Promise.resolve(),
 };

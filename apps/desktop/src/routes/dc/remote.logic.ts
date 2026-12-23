@@ -269,7 +269,7 @@ export class Component extends DCLogic {
     return {
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeRemote:this.tr(nativePl["native.remote"]),
       routeNow: fastest ? this.tr('W domu: {route}, {ms} ms',{route: fastest.route, ms: fastest.latencyMs}) : this.tr('Brak połączonych telefonów'), routes: NET_ROUTES.map(r => ({...r, rec: !!r.rec, addr: addrOf(r.id), on: s.route === r.id, pick: () => { clearInterval(this.routeTimer); this.setState({route: r.id, testStep: -1}); this.props.actions.pickRoute(r.id); notify(this.tr('Poza domem: {route}',{route: r.name})); }})),
-      routeIroh: s.route === 'iroh', ownRelay: !!settings.relayUrl, toggleRelay: () => { this.props.actions.toggleRelay(); notify(settings.relayUrl ? this.tr('Przekaźnik: publiczny, darmowy') : this.tr('Przekaźnik: własny')); },
+      routeIroh: s.route === 'iroh', ownRelay: !!settings.relayUrl, toggleRelay: () => this.props.actions.toggleRelay(),
       testRoute, testing: s.testStep >= 0 && s.testStep < 3, showSteps: s.testStep >= 0, routeLatency: s.testStep >= 3 && route.ms != null ? this.tr('z internetu: {ms} ms',{ms: route.ms}) : '',
       steps: NET_STEPS[s.route].map((label, i) => ({label, state: s.testStep > i ? 'ok' : s.testStep === i ? 'run' : 'wait'})),
       pushDevices: (isBrowserPreview() ? [

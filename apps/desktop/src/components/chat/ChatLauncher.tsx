@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Terminal, Workflow as WorkflowIcon, SlidersHorizontal, Sparkles } from "lucide-react";
 import type { Account, AgentInfo } from "@desk2/protocol";
+import { AskFirst } from "@/components/AskFirst";
 import { Dialog } from "@/components/ui/dialog";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { ModelPicker } from "./ModelPicker";
@@ -108,6 +109,8 @@ export function ChatLauncher({
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The command waits for a yes. */
+  const [install, setInstall] = useState<{ agent: string; command: string } | null>(null);
 
   const limits = useQuery({
     queryKey: ["usage"],
@@ -135,6 +138,7 @@ export function ChatLauncher({
 
   const selectAgent = (id: string) => {
     setAgent(id);
+    setInstall(null);
     setAccount("");
     setModel(undefined);
     if (id !== "auto" && (!supportsTileChat(id) || id === "opencode")) setView("term");
@@ -183,7 +187,15 @@ export function ChatLauncher({
     try {
       if (!isTauriRuntime()) throw new Error("Instalacja CLI jest dostępna tylko w aplikacji.");
       const command = await invoke<string>("agent_cli_command", { agent });
-      if (!window.confirm("Uruchomić oficjalny instalator CLI w nowym terminalu?\n\n" + command)) return;
+      setInstall({ agent, command });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const runInstaller = async (command: string) => {
+    setInstall(null);
+    try {
       const slug = await api.openSession(path, "shell", Math.floor(Date.now() / 1000), undefined, undefined, false, undefined, "term");
       await api.typeIntoSession(slug, command);
     } catch (e) {
@@ -372,6 +384,17 @@ export function ChatLauncher({
               Zaktualizuj CLI
             </button>
           </div>
+        )}
+
+        {/* Another agent chosen meanwhile: the question was about this one. */}
+        {install?.agent === agent && (
+          <AskFirst
+            label="Zaktualizuj CLI"
+            question={<>Uruchomić oficjalny instalator CLI w nowym terminalu? <code className="mono">{install.command}</code></>}
+            yes="Uruchom"
+            onYes={() => void runInstaller(install.command)}
+            onNo={() => setInstall(null)}
+          />
         )}
 
         {picker && supportsTileChat(agent) && !isGenericAcp(agent) && (
