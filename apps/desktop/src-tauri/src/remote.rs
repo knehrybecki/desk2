@@ -1435,6 +1435,7 @@ impl Core {
                     return locked_error();
                 }
                 let about = action == crate::phone::Action::Computer;
+                let list = matches!(action, crate::phone::Action::Inbox { .. });
                 let result = self.bridge.phone(action);
                 // A picture or a conversation is released only to a device that may still see it.
                 if self.stopped.load(Ordering::SeqCst) || self.generation(peer) != epoch {
@@ -1444,6 +1445,9 @@ impl Core {
                     Ok(mut data) => {
                         if about {
                             data["rights"] = serde_json::json!(rights);
+                        }
+                        if list {
+                            crate::phone::Action::keep_within(rights, &mut data);
                         }
                         Response::Done { data }
                     }
@@ -2401,6 +2405,15 @@ mod tests {
     }
 
     impl Bridge for Fake {
+        fn phone(&self, action: crate::phone::Action) -> Result<serde_json::Value, String> {
+            match action {
+                crate::phone::Action::Inbox { .. } => Ok(serde_json::json!({ "rows": [
+                    { "kind": "approval", "part": "waiting", "text": "rm x", "command": "rm x", "request": "r", "answers": [] },
+                    { "kind": "finished", "part": "finished", "text": "gotowe" },
+                ], "dots": ["a"], "muted": [] })),
+                _ => Err("not available on this computer".into()),
+            }
+        }
         fn locked(&self) -> bool {
             self.locked.load(Ordering::SeqCst)
         }
@@ -2682,6 +2695,24 @@ mod tests {
 
     fn refused(resp: Response) -> String {
         match resp { Response::Error { code, .. } => code, other => format!("{other:?}") }
+    }
+
+    #[test]
+    fn the_list_shows_a_phone_only_what_its_rights_cover() {
+        use crate::phone::{Action, Rights};
+        let dir = tempfile::tempdir().unwrap();
+        let (core, _) = core_in(dir.path());
+        connect(&core, "reads", Rights { sessions: true, ..Default::default() });
+        connect(&core, "answers", Rights { approvals: true, ..Default::default() });
+        let ask = |peer: &str, act: serde_json::Value| match core.handle(peer, Request::Do { action: serde_json::from_value::<Action>(serde_json::json!({ "kind": "inbox", "act": act })).unwrap() }, 0) {
+            Response::Done { data } => data["rows"].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            other => vec![refused(other)],
+        };
+        let yes = serde_json::json!({ "act": "answer", "id": "1", "allow": true });
+        assert_eq!(ask("reads", serde_json::Value::Null), ["", "gotowe"]);
+        assert_eq!(ask("reads", yes.clone()), ["forbidden"]);
+        assert_eq!(ask("answers", yes), ["rm x"]);
+        assert_eq!(ask("answers", serde_json::Value::Null), ["forbidden"]);
     }
 
     #[test]
