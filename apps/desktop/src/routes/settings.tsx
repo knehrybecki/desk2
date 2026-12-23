@@ -1,4 +1,3 @@
-import { ComputerPermissionsPanel, FullDiskPanel } from "@/components/ComputerControl";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, isTauriRuntime } from "@/lib/api";
@@ -24,7 +23,7 @@ import { useGestures } from "@/state/gestures";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { Component as OptionsLogic } from "./dc/options.logic";
-import { browserReport, browserSection, type BrowserRequest } from "./agentBrowser";
+import { BrowserComputerSection } from "./BrowserComputerSection";
 import optionsTemplate from "./dc/options.tpl.html?raw";
 import { ONBOARDING_ROUTE } from "@/lib/onboarding";
 import {
@@ -113,7 +112,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   shortcuts: "skróty klawisze kombinacje",
   agents: "agenci wygląd czat terminal domyślny agent uprawnienia yolo auto zgody aktualizacje cli cache timer licznik lider",
   chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala",
-  browser: "przeglądarka komputer sterowanie fn profil cookies chrome",
+  browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart",
   coffee: "kawa usypianie klapka bateria",
@@ -189,9 +188,8 @@ export function SettingsView() {
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
-          <OtherSections tab={tab} />
+          {tab === "browser" ? <BrowserComputerSection /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
-          {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><div className="stack" style={{ gap: 16 }}><ComputerPermissionsPanel /><FullDiskPanel /></div></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
         </div>
       )}
@@ -586,78 +584,15 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
   );
 }
 
-/** Every Opcje section except "Ogólne": the mockup template (Opcje.dc.html) on the real backend. */
+/** The Opcje sections without a component of their own: the mockup template (Opcje.dc.html) on the real backend. */
 function OtherSections({ tab }: { tab: Tab }) {
   const tr = useTr();
-  const t = useT();
   const toast = useToast();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout } = useDesk();
   const { data: coffee } = useQuery({ queryKey: ["coffee"], queryFn: () => api.coffeeStatus() });
-  const [selectedSources, setSelectedSources] = useState<string[]>([]);
-  const browserKey = ["agentBrowser", layout?.browser];
-  const changeBrowser = useMutation({
-    mutationFn: async (action: BrowserRequest) => {
-      if (action === "recheck") return { status: await api.agentBrowserStatus(true), changed: false, message: null, action };
-      if (action === "openFda") {
-        await api.agentBrowserOpenFda();
-        return { status: await api.agentBrowserStatus(true), changed: false, message: "Otwarto ustawienia Pełnego dostępu do dysku.", action };
-      }
-      if (typeof action === "string") return { status: await api.agentBrowserApply(action), changed: true, message: null, action };
-      if (action.kind === "importCookies") return { ...(await api.agentBrowserImportCookies(action.sourceId)), action };
-      if (action.kind === "importProfiles") return { ...(await api.agentBrowserImportProfiles(action.sourceIds)), action };
-      if (action.kind === "importFolder") return { ...(await api.agentBrowserImportFolder(action.browser)), action };
-      if (action.kind === "refreshProfile") return { ...(await api.agentBrowserRefreshProfile(action.profileId)), action };
-      if (action.kind === "setDefaultProfile") return { ...(await api.agentBrowserSetDefaultProfile(action.profileId)), action };
-      return { ...(await api.agentBrowserRemoveProfile(action.profileId)), action };
-    },
-    onSuccess: async ({ status, changed, message, action }) => {
-      await qc.cancelQueries({ queryKey: browserKey });
-      qc.setQueryData(browserKey, status);
-      if (typeof action !== "string" && action.kind === "importProfiles" && changed) {
-        setSelectedSources([]);
-      }
-      if (action === "install" || action === "recheck") {
-        toast(status.preview ? t("opt.browser.preview") : browserReport(status, t));
-      } else if (message) {
-        toast(message);
-      }
-    },
-    onError: (error) => {
-      toast(String(error));
-      void qc.invalidateQueries({ queryKey: browserKey });
-    },
-  });
-  const browser = useQuery({
-    queryKey: browserKey, queryFn: () => api.agentBrowserStatus(), retry: false,
-    enabled: !!layout && (tab === "browser" || tab === "orchestration"),
-    refetchOnMount: "always",
-    // Avoid hammering Windows share_mode(0) lock probes every 3 s while Options is open.
-    refetchInterval: ({ state }) => tab === "browser" && !changeBrowser.isPending &&
-      (state.data?.browserUse || state.data?.profile === "signingIn")
-      ? (state.data?.platform === "windows" ? 30000 : 3000)
-      : false,
-  });
-  const toggleSource = (sourceId: string) =>
-    setSelectedSources((prev) => prev.includes(sourceId) ? prev.filter((id) => id !== sourceId) : [...prev, sourceId]);
-  const agentBrowser = browserSection(browser.data, changeBrowser.isPending, browser.error, changeBrowser.mutate, t, {
-    selectedIds: selectedSources,
-    toggle: toggleSource,
-  });
   const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
-  const voiceShortcutQuery = useQuery({
-    queryKey: ["voice-shortcut"],
-    queryFn: () => api.voiceShortcut(),
-    retry: false,
-    enabled: tab === "browser",
-  });
-  const screenPermsQuery = useQuery({
-    queryKey: ["screen-permissions"],
-    queryFn: () => api.screenPermissions(),
-    retry: false,
-    enabled: tab === "browser",
-  });
   const version = deskVersion;
   if (!layout) return null;
 
@@ -667,11 +602,6 @@ function OtherSections({ tab }: { tab: Tab }) {
       if ("mcpEnabled" in patch || "mcpDailyLimit" in patch) {
         await qc.invalidateQueries({ queryKey: ["mcp-status"] });
       }
-    },
-    setFnTalk: async (on: boolean) => {
-      const res = await api.voiceSetShortcut(on ? "Fn" : "off");
-      qc.setQueryData(["voice-shortcut"], res);
-      return res;
     },
     toggleDropdown: async (on: boolean) => {
       await updateLayout({ dropdown: on });
@@ -723,17 +653,6 @@ function OtherSections({ tab }: { tab: Tab }) {
       }
       return navigator.clipboard.writeText(text);
     },
-    copyBrowserPrompt: async (text: string) => {
-      try {
-        if (isTauriRuntime()) {
-          const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
-          await writeText(text);
-          toast(t("opt.browser.copied"));
-        } else {
-          await navigator.clipboard.writeText(text);
-        }
-      } catch (error) { toast(String(error)); }
-    },
     listSessions: () => api.listSessions(),
     openExternal: (url: string) => void api.openExternal(url, layout.browser),
   };
@@ -745,11 +664,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       logic={OptionsLogic}
       props={{
         tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus,
-        voiceShortcut: voiceShortcutQuery.data ?? null,
-        voiceShortcutError: voiceShortcutQuery.error ? String(voiceShortcutQuery.error) : "",
-        screenPerms: screenPermsQuery.data ?? null,
-        screenPermsError: screenPermsQuery.error ? String(screenPermsQuery.error) : "",
-        version, isDev, supportDir, tmuxSocket, actions, go, toast, tr, agentBrowser,
+        version, isDev, supportDir, tmuxSocket, actions, go, toast, tr,
       }}
       tr={tr}
     />

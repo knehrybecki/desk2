@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
 
+### Changed
+- Settings, Browser and computer: two cards at the top say whether the browser and computer control work, with which program and profile, and what agents can reach. When something is missing, the card names it and has a button that takes care of it. The rest (profiles and logins, agents, macOS permissions, Fn, Live screen, limits, examples) is folded below, and each heading says how it stands. Profiles and logins are in one place instead of two.
+- Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
+- Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
+
 ### Fixed
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
