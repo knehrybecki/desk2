@@ -11,12 +11,12 @@
     <sc-for list="{{saved}}" as="pin" hint-placeholder-count="2">
       <div class="saved" data-active="{{pin.active}}">
         <sc-if value="{{pin.named}}" hint-placeholder-val="{{true}}">
-          <button class="grow row" style="padding:5px 2px" title="{{pin.description}}" onClick="{{pin.pick}}"><span class="t-accent row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></span><span class="clip">{{pin.name}}</span></button>
+          <button class="grow row" style="padding:4px 2px" title="{{pin.description}}" onClick="{{pin.pick}}"><span class="t-accent row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z"/></svg></span><span class="clip">{{pin.name}}</span></button>
           <button class="icon-btn" onClick="{{pin.rename}}" aria-label="Zmień nazwę {{pin.name}}" title="Zmień nazwę"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z"/></svg></button>
           <button class="icon-btn" onClick="{{pin.remove}}" aria-label="Usuń z zapisanych {{pin.name}}" title="Usuń z zapisanych"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </sc-if>
         <sc-if value="{{pin.editing}}" hint-placeholder-val="{{false}}">
-          <input class="field grow" style="padding:5px 8px" aria-label="Nazwa rozmowy" autoFocus="{{true}}" value="{{newName}}" onChange="{{typeName}}" onKeyDown="{{pin.key}}">
+          <input class="field grow" style="padding:4px 8px" aria-label="Nazwa rozmowy" autoFocus="{{true}}" value="{{newName}}" onChange="{{typeName}}" onKeyDown="{{pin.key}}">
           <button class="icon-btn" onClick="{{pin.save}}" aria-label="Zapisz nazwę"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></button>
           <button class="icon-btn" onClick="{{cancelRename}}" aria-label="Anuluj zmianę nazwy"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
         </sc-if>
@@ -25,7 +25,7 @@
     <sc-if value="{{noSaved}}" hint-placeholder-val="{{false}}"><div class="muted" style="padding:8px">{{savedHint}}</div></sc-if>
   </div>
   <div class="overline thread-group">Ostatnie</div>
-  <div class="stack" style="gap:3px">
+  <div class="stack" style="gap:2px">
     <sc-for list="{{list}}" as="r" hint-placeholder-count="6">
       <div class="conv" data-active="{{r.active}}">
         <button class="conv-main" aria-current="{{r.active}}" title="{{r.title}}" onClick="{{r.pick}}">

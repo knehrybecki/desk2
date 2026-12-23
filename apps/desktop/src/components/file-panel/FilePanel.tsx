@@ -767,7 +767,7 @@ function FilePanel({
         <div className="fp-memory">
           <div className="fp-mem-toggle-row">
             <div className="stack" style={{ gap: 2 }}>
-              <strong style={{ fontSize: 12.5 }}>Pamiętaj ten projekt</strong>
+              <strong style={{ fontSize: 12}}>Pamiętaj ten projekt</strong>
               <span className="muted" style={{ fontSize: 11 }}>
                 Automatycznie przekazuje kontekst do nowych rozmów.
               </span>

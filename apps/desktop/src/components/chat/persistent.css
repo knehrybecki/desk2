@@ -1,4 +1,4 @@
-.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:10px 14px;border:1px solid var(--hairline-strong);border-radius:14px;background:var(--elevated);font-size:12px}
+.pm-bar{flex:none;display:flex;flex-direction:column;gap:8px;margin:8px 16px 0;padding:var(--space-2\.5) var(--space-3);border:1px solid var(--hairline-strong);border-radius:14px;background:var(--elevated);font-size:12px}
 .pm-bar.pm-composer-drawer{margin:0 0 6px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
 .pm-bar[data-state="active"]{border-color:color-mix(in oklab,var(--accent) 45%,var(--hairline-strong));background:color-mix(in oklab,var(--accent) 6%,var(--elevated))}
 .pm-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}

@@ -73,6 +73,8 @@ const CHATGPT_DOT_ID = "__chatgpt_dot__";
 const TEAM_CHANNEL_ID = "__bots_team__";
 const FULL_ACCESS_KEY = "desk2.bots.fullAccess.v1";
 const CHATGPT_DOT_URL = "https://chatgpt.com";
+/** Up to this window width the details lie over the conversation (the same number is in bots.css), so they start closed. */
+const INSPECTOR_BESIDE = 1000;
 
 interface ChatGptDotStatus {
   available: boolean;
@@ -214,13 +216,13 @@ function ChatGptDotPane({
                 {status.connected ? tr("ChatGPT Dot · sync") : tr("ChatGPT Dot")}
               </span>
             </div>
-            <span className="muted clip" style={{ fontSize: 11.5 }}>
+            <span className="muted clip" style={{ fontSize: 11}}>
               {status.accountEmail ? `${status.accountEmail} · ` : ""}
               {status.connected ? tr("Zsynchronizowany z ChatGPT") : status.detail}
             </span>
           </div>
         </div>
-        <div className="row" style={{ gap: 5, flex: "none" }}>
+        <div className="row" style={{ gap: 4, flex: "none" }}>
           <button
             type="button"
             className="bots-browser-btn"
@@ -258,7 +260,7 @@ function ChatGptDotPane({
           {!status.connected && (
             <div className="bots-dot-banner" role="status">
               <div className="stack" style={{ gap: 4, minWidth: 0 }}>
-                <strong style={{ fontSize: 12.5 }}>{tr("ChatGPT Dot nie jest jeszcze połączony")}</strong>
+                <strong style={{ fontSize: 12}}>{tr("ChatGPT Dot nie jest jeszcze połączony")}</strong>
                 <span className="muted" style={{ fontSize: 12 }}>{status.detail}</span>
               </div>
               <div className="row" style={{ gap: 6, flex: "none" }}>
@@ -320,9 +322,9 @@ function ChatGptDotPane({
                   </div>
                 ) : (
                   <div key={m.id} className="agent-turn">
-                    <div className="row" style={{ gap: 7, alignItems: "center" }}>
+                    <div className="row" style={{ gap: 6, alignItems: "center" }}>
                       <AgentAvatar id="codex" size="xs" />
-                      <span className="ui-strong" style={{ fontSize: 12.5 }}>{status.dotName || "Dot"}</span>
+                      <span className="ui-strong" style={{ fontSize: 12}}>{status.dotName || "Dot"}</span>
                       <span className="msg-time">{fmtMsgClock(m.createdAtMs)}</span>
                     </div>
                     <div className="turn-body">
@@ -567,7 +569,23 @@ export function BotsView() {
 
   const roots = useMemo(() => projects.filter((p) => !p.worktreeOf), [projects]);
   const [selectedId, setSelectedId] = useState<string>("");
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > INSPECTOR_BESIDE);
+  const inspectorNow = useRef(inspectorOpen);
+  inspectorNow.current = inspectorOpen;
+  useEffect(() => {
+    const narrow = window.matchMedia?.(`(max-width: ${INSPECTOR_BESIDE}px)`);
+    if (!narrow) return;
+    // Started narrow, or closed by the window and not by the owner: they come back once there is room.
+    let closedByWidth = narrow.matches;
+    const fit = () => {
+      if (narrow.matches) {
+        closedByWidth = inspectorNow.current;
+        setInspectorOpen(false);
+      } else if (closedByWidth) setInspectorOpen(true);
+    };
+    narrow.addEventListener?.("change", fit);
+    return () => narrow.removeEventListener?.("change", fit);
+  }, []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
   const [runningBot, setRunningBot] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -1105,7 +1123,7 @@ export function BotsView() {
                   <span className="bots-dot-live-dot" data-on={dotStatus.connected} aria-hidden="true" />
                 </span>
                 <span className="bots-row-meta grow">
-                  <span className="row" style={{ gap: 5, minWidth: 0 }}>
+                  <span className="row" style={{ gap: 4, minWidth: 0 }}>
                     <span className="ui-strong clip">
                       {dotStatus.dotName && dotStatus.dotName.toLowerCase() !== "dot"
                         ? `${dotStatus.dotName} (ChatGPT)`
@@ -1167,7 +1185,7 @@ export function BotsView() {
                     />
                   </span>
                   <span className="bots-row-meta grow">
-                    <span className="row" style={{ gap: 5, minWidth: 0 }}>
+                    <span className="row" style={{ gap: 4, minWidth: 0 }}>
                       <span className="ui-strong clip">{bot.name}</span>
                       {hasRoutine && <Clock size={11} className="t-amber" style={{ flex: "none" }} aria-label={tr("Aktywna rutyna")} />}
                     </span>
@@ -1247,7 +1265,7 @@ export function BotsView() {
                       {activeBot.autoFailover && activeBot.agent !== "auto" && " · Failover"}
                     </button>
                   </div>
-                  <span className="muted clip" style={{ fontSize: 11.5 }}>
+                  <span className="muted clip" style={{ fontSize: 11}}>
                     {activeAgentLabel}
                     {activeBot.projectPath ? ` · ${baseName(activeBot.projectPath)}` : ` · ${tr("Prywatna przestrzeń")}`}
                   </span>
@@ -1385,7 +1403,7 @@ export function BotsView() {
                     <AgentAvatar id={preset.avatar} size="sm" />
                     <div className="stack" style={{ gap: 2, minWidth: 0, textAlign: "left" }}>
                       <strong className="clip" style={{ fontSize: 13 }}>{preset.name}</strong>
-                      <span className="muted clip" style={{ fontSize: 11.5 }}>{preset.role}</span>
+                      <span className="muted clip" style={{ fontSize: 11}}>{preset.role}</span>
                     </div>
                   </button>
                 ))}

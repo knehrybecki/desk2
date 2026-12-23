@@ -450,7 +450,7 @@ export function BotInspector({
       </nav>
 
       {tab === "overview" && (
-        <div className="bots-insp-body stack" style={{ gap: 14 }}>
+        <div className="bots-insp-body stack" style={{ gap: 12 }}>
           <div className="bots-insp-hero">
             <AgentAvatar id={bot.avatar || "bot-blob-yellow"} size="xl" busy={isBusy} />
             <h2 className="bots-insp-name clip">{bot.name}</h2>
@@ -563,7 +563,7 @@ export function BotInspector({
       )}
 
       {tab === "routines" && (
-        <div className="bots-insp-body stack" style={{ gap: 14 }}>
+        <div className="bots-insp-body stack" style={{ gap: 12 }}>
           <div className="bots-insp-section">
             <div className="between">
               <span className="bots-insp-lbl">{tr("Harmonogram i wyzwalacze")}</span>
@@ -777,7 +777,7 @@ export function BotInspector({
             <div className="bots-insp-card stack" style={{ gap: 10 }}>
               <div className="between" style={{ gap: 10 }}>
                 <div className="stack" style={{ gap: 2 }}>
-                  <strong style={{ fontSize: 12.5 }}>{tr("Ciche rutyny")}</strong>
+                  <strong style={{ fontSize: 12}}>{tr("Ciche rutyny")}</strong>
                   <span className="muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
                     {tr("Powiadamiaj tylko gdy bot wykryje zmianę lub sprawę wymagającą uwagi.")}
                   </span>
@@ -819,7 +819,7 @@ export function BotInspector({
                   ))}
                 </div>
                 {(bot.replies.includes("email") || smtpReady) && (
-                  <div className="row" style={{ gap: 5, marginTop: 6 }}>
+                  <div className="row" style={{ gap: 4, marginTop: 6 }}>
                     <input
                       className="bots-routine-input"
                       placeholder={tr("E-mail odbiorcy raportów…")}
@@ -844,7 +844,7 @@ export function BotInspector({
           <div className="between">
             <span className="bots-insp-lbl">MEMORY.md</span>
             <div className="row" style={{ gap: 6 }}>
-              <span className="muted mono" style={{ fontSize: 10.5 }}>
+              <span className="muted mono" style={{ fontSize: 10}}>
                 {formatMemoryBytes(parsedMemory.bytes)}
               </span>
               <button
@@ -1028,11 +1028,11 @@ export function BotInspector({
                       <span className="muted clip grow" style={{ fontSize: 11, textAlign: "left" }}>
                         {fmtRunTime(run.startedMs, Date.now(), tr)} · {triggerText}
                       </span>
-                      {dur && <span className="muted mono" style={{ fontSize: 10.5 }}>{dur}</span>}
+                      {dur && <span className="muted mono" style={{ fontSize: 10}}>{dur}</span>}
                     </button>
 
                     {!expanded && run.summary && (
-                      <p className="bots-run-summary" style={{ marginTop: 5 }}>
+                      <p className="bots-run-summary" style={{ marginTop: 4}}>
                         {run.summary}
                       </p>
                     )}

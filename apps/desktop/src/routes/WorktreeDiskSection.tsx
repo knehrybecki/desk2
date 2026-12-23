@@ -30,7 +30,7 @@ export function WorktreeDiskSection() {
   const listed = volumes ?? [];
   const missing = chosen && !listed.some((v) => v.id === chosen.id);
   const row = (id: string | null, name: string, about: string, problem?: string | null) => (
-    <label key={id ?? "here"} className="check between" style={{ gap: 12, padding: "13px 0", opacity: problem ? 0.7 : 1 }}>
+    <label key={id ?? "here"} className="check between" style={{ gap: 12, padding: "12px 0", opacity: problem ? 0.7 : 1 }}>
       <input type="radio" name="worktree-disk" checked={(chosen?.id ?? null) === id} disabled={!!problem || choose.isPending} onChange={() => choose.mutate(id)} />
       <span className="grow">
         <span className="ui-strong">{name}</span>

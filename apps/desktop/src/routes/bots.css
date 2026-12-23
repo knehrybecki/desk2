@@ -1,13 +1,13 @@
 .bots-workspace .bots-side {
-  padding: 12px 10px;
+  padding: var(--space-3);
   gap: 8px;
 }
 .bots-side-head {
-  padding: 2px 6px 8px;
+  padding: 2px var(--space-2) 8px;
   border-bottom: 1px solid var(--hairline);
 }
 .bots-side-title {
-  font-size: 13.5px;
+  font-size: var(--text-section);
   font-weight: 600;
   color: var(--fg);
 }
@@ -49,7 +49,8 @@
 .bots-row[data-active="true"]:hover {
   background: var(--elevated-2);
 }
-.bots-row .bot-item {
+/* The whole row is marked; the button in it draws no frame of its own (rozmowa.css gives it one). */
+.bots-workspace .bots-list .bots-row .bot-item {
   padding: 8px 8px;
   gap: 10px;
   min-width: 0;
@@ -88,7 +89,7 @@
 }
 
 .bots-main-head {
-  padding: 0 10px !important;
+  padding: 0 var(--space-3) !important;
   gap: 8px;
 }
 .bots-group {
@@ -100,12 +101,12 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 2px 4px 6px 26px;
+  padding: 2px 4px 6px var(--space-6);
 }
 .bots-subtab {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1\.5);
   height: 28px;
   padding: 0 8px;
   border-radius: 7px;
@@ -157,13 +158,13 @@
 .bots-tab-pick {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1\.5);
   height: 100%;
   padding: 0 10px;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   font-weight: 500;
   min-width: 0;
   cursor: pointer;
@@ -200,9 +201,9 @@
 .bots-routines-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   height: 28px;
-  padding: 0 9px;
+  padding: 0 var(--space-2);
   border-radius: 8px;
   border: 1px solid var(--hairline);
   background: transparent;
@@ -218,11 +219,11 @@
   border-color: var(--hairline-strong);
 }
 .bots-routines-count {
-  padding: 0 5px;
+  padding: 0 var(--space-1\.5);
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 16px;
 }
 
@@ -268,7 +269,7 @@
 }
 .bots-insp-name {
   margin: 4px 0 0;
-  font-size: 17px;
+  font-size: var(--text-subheading);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--fg);
@@ -278,7 +279,7 @@
 .bots-insp-section {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-2);
 }
 .bots-insp-lbl {
   font-size: 12px;
@@ -287,13 +288,14 @@
   padding: 0 2px;
 }
 .bots-insp-add {
+  min-height: 20px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   border: 0;
   background: transparent;
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-weight: 500;
   cursor: pointer;
 }
@@ -303,11 +305,11 @@
   border-radius: 13px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
-  padding: 11px 13px;
+  padding: var(--space-3);
 }
 .bots-insp-bio {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 1.5;
   color: var(--fg);
   white-space: pre-wrap;
@@ -317,13 +319,13 @@
 .bots-insp-routines {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-2);
 }
 .bots-routine-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 10px 11px;
+  gap: var(--space-2);
+  padding: var(--space-2\.5) var(--space-3);
 }
 .bots-routine-ic {
   color: var(--fg-muted);
@@ -336,12 +338,12 @@
   min-width: 0;
 }
 .bots-routine-meta strong {
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   font-weight: 600;
   color: var(--fg);
 }
 .bots-routine-meta span {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .bots-routine-del {
   width: 22px;
@@ -392,12 +394,12 @@
 .bots-routine-form {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: var(--space-2);
 }
 .bots-routine-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-1);
 }
 .bots-routine-chip {
   padding: 4px 8px;
@@ -423,7 +425,7 @@
   color: var(--fg);
   font: inherit;
   font-size: 12px;
-  padding: 7px 9px;
+  padding: var(--space-1\.5) var(--space-2);
   outline: none;
 }
 .bots-routine-input:focus { border-color: var(--accent); }
@@ -435,7 +437,7 @@
 }
 .bots-run-summary {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 1.45;
   color: var(--fg-muted);
   display: -webkit-box;
@@ -444,9 +446,6 @@
   overflow: hidden;
 }
 
-@media (max-width: 960px) {
-  .bots-inspector { width: 256px; }
-}
 .bots-head-text {
   display: flex;
   align-items: baseline;
@@ -454,12 +453,12 @@
   min-width: 0;
 }
 .bots-head-text strong {
-  font-size: 13.5px;
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--fg);
 }
 .bots-head-text span {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 
 .bots-empty {
@@ -477,8 +476,8 @@
 .bots-empty-cta {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 9px 18px;
+  gap: var(--space-1\.5);
+  padding: var(--space-2) var(--space-4);
   border-radius: 11px;
   background: var(--cta-bg);
   color: var(--cta-fg);
@@ -489,15 +488,15 @@
 /* Modal tweaks on top of rozmowa.css .nb-* */
 .bots-workspace .nb-dlg {
   width: min(500px, 92%);
-  padding: 20px 22px;
-  gap: 15px;
+  padding: var(--space-5);
+  gap: var(--space-4);
 }
 .bots-workspace .nb-select {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
   height: 38px;
-  padding: 0 30px 0 12px;
+  padding: 0 var(--space-7) 0 var(--space-3);
   border-radius: 11px;
   border: 1px solid var(--hairline-strong);
   background-color: var(--canvas);
@@ -543,7 +542,7 @@
   gap: 6px;
 }
 .bots-workspace .nb-tpl-chip {
-  padding: 5px 10px;
+  padding: var(--space-1) var(--space-2\.5);
   border-radius: 999px;
   border: 1px solid var(--hairline-strong);
   background: var(--canvas);
@@ -564,7 +563,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 1px var(--space-2);
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
@@ -576,7 +575,7 @@
 }
 .bots-model-pill--btn {
   margin-top: 2px;
-  padding: 3px 9px;
+  padding: var(--space-0\.5) var(--space-2);
   cursor: pointer;
 }
 .bots-model-pill--btn:hover {
@@ -588,9 +587,9 @@
 .bots-browser-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   height: 28px;
-  padding: 0 9px;
+  padding: 0 var(--space-2);
   border-radius: 8px;
   border: 1px solid var(--hairline);
   background: transparent;
@@ -609,7 +608,7 @@
 .bots-insp-model-rows {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--space-1);
   padding-top: 8px;
   border-top: 1px solid var(--hairline);
 }
@@ -623,7 +622,7 @@
 }
 .bots-insp-kv > span:first-child {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .bots-insp-browser-btn {
   width: 100%;
@@ -664,12 +663,12 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 1px var(--space-2);
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
   color: var(--fg-muted);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 600;
   white-space: nowrap;
   flex: none;
@@ -690,12 +689,12 @@
 .bots-dot-scroll {
   overflow-y: auto;
   min-height: 0;
-  padding: 18px 0 8px;
+  padding: var(--space-4) 0 var(--space-2);
 }
 .bots-dot-turns {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
   min-height: 100%;
 }
 .bots-dot-empty {
@@ -765,8 +764,8 @@
 .bots-dot-sync-note {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
   color: var(--fg-subtle);
 }
 .bots-spin {
@@ -782,7 +781,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: var(--space-1\.5) var(--space-2);
   border-radius: 9px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
@@ -849,11 +848,17 @@
 .bots-inspector {
   width: 320px;
 }
+/* A narrow window has no room for three columns: the details lie over the conversation, as beside Conversations.
+   bots.tsx (INSPECTOR_BESIDE) starts with them closed there. */
+@media (max-width: 1000px) {
+  .bots-body-split { position: relative; }
+  .bots-inspector { position: absolute; inset: 0 0 0 auto; z-index: 5; background: var(--rail); box-shadow: var(--shadow-window); }
+}
 .bots-insp-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
+  grid-template-columns: repeat(4, auto);
+  gap: var(--space-0\.5);
+  padding: var(--space-0\.5);
   border-radius: 10px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
@@ -865,7 +870,7 @@
   justify-content: center;
   gap: 4px;
   height: 28px;
-  padding: 0 4px;
+  padding: 0 2px;
   border-radius: 7px;
   border: 0;
   background: transparent;
@@ -876,6 +881,7 @@
   cursor: pointer;
   white-space: nowrap;
 }
+.bots-insp-tab svg { flex: none; }
 .bots-insp-tab:hover {
   color: var(--fg);
 }
@@ -885,7 +891,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 .bots-insp-tab-badge {
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   padding: 0 4px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
@@ -908,7 +914,7 @@
 .bots-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
@@ -973,7 +979,7 @@
   border-radius: 9px;
   background: var(--canvas);
   color: var(--fg);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 1.5;
   padding: 8px 10px;
   resize: vertical;
@@ -985,10 +991,10 @@
 .bots-runs-list {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-2);
 }
 .bots-run-card {
-  padding: 9px 10px;
+  padding: var(--space-2) var(--space-2\.5);
 }
 .bots-run-head {
   width: 100%;
@@ -1038,7 +1044,7 @@
 }
 .bots-run-full {
   margin: 0;
-  padding: 8px 9px;
+  padding: var(--space-2);
   border-radius: 8px;
   background: var(--canvas);
   border: 1px solid var(--hairline);
@@ -1136,21 +1142,21 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 14px;
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--hairline);
   background: var(--surface);
 }
 .bots-team-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px 3px 5px;
+  gap: var(--space-1);
+  padding: var(--space-0\.5) var(--space-2) var(--space-0\.5) var(--space-1);
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
   color: var(--fg-muted);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   cursor: pointer;
 }
 .bots-team-chip:hover {
@@ -1163,7 +1169,7 @@
   color: var(--fg);
 }
 .bots-team-msg {
-  padding: 12px 14px;
+  padding: var(--space-3);
   border-radius: 13px;
   border: 1px solid var(--hairline);
   background: var(--elevated);
@@ -1174,13 +1180,13 @@
 .bots-team-author {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1\.5);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   cursor: pointer;
 }
 .bots-team-author:hover strong { text-decoration: underline; }
@@ -1195,7 +1201,7 @@
   bottom: calc(100% - 4px);
   min-width: 200px;
   max-width: 280px;
-  padding: 5px;
+  padding: var(--space-1);
   border-radius: 11px;
   border: 1px solid var(--hairline-strong);
   z-index: 40;
@@ -1206,7 +1212,7 @@
 .bots-mention-opt {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1\.5);
   padding: 6px 8px;
   border-radius: 7px;
   border: 0;

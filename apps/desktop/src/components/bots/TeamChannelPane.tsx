@@ -85,7 +85,7 @@ export function TeamChannelPane({
                 {tr("{n} botów").replace("{n}", String(bots.length))}
               </span>
             </div>
-            <span className="muted clip" style={{ fontSize: 11.5 }}>
+            <span className="muted clip" style={{ fontSize: 11 }}>
               {tr("Wspólny wątek botów — oznacz @NazwaBota lub @wszyscy, aby współpracowały i recenzowały swoje wyniki.")}
             </span>
           </div>
@@ -105,7 +105,7 @@ export function TeamChannelPane({
       </header>
 
       <div className="bots-team-roster">
-        <span className="muted" style={{ fontSize: 11.5, marginRight: 2 }}>{tr("Odbiorcy:")}</span>
+        <span className="muted" style={{ fontSize: 11, marginRight: 2 }}>{tr("Odbiorcy:")}</span>
         {bots.map((bot) => {
           const picked = selectedBotIds.includes(bot.id);
           return (
@@ -131,7 +131,7 @@ export function TeamChannelPane({
               <div className="bots-team-hero-badge">
                 <Users size={20} aria-hidden="true" />
               </div>
-              <div className="hero-title" style={{ fontSize: 19 }}>{tr("Zespół botów w jednym miejscu")}</div>
+              <div className="hero-title" style={{ fontSize: 18 }}>{tr("Zespół botów w jednym miejscu")}</div>
               <p className="muted">
                 {tr("Napisz jedno polecenie do kilku botów naraz. Każdy bot użyje swojej roli, pamięci MEMORY.md oraz modelu, a potem kolejny bot może ocenić jego odpowiedź.")}
               </p>
@@ -162,7 +162,7 @@ export function TeamChannelPane({
                     <div className="say-text">{m.text}</div>
                   </div>
                   <div className="turn-meta row" style={{ justifyContent: "flex-end", gap: 6 }}>
-                    <span className="muted mono" style={{ fontSize: 10.5 }}>{fmtClock(m.createdAt)}</span>
+                    <span className="muted mono" style={{ fontSize: 10}}>{fmtClock(m.createdAt)}</span>
                   </div>
                 </div>
               ) : (
@@ -196,12 +196,12 @@ export function TeamChannelPane({
                             ))}
                         </div>
                       )}
-                      <span className="muted mono" style={{ fontSize: 10.5 }}>{fmtClock(m.createdAt)}</span>
+                      <span className="muted mono" style={{ fontSize: 10}}>{fmtClock(m.createdAt)}</span>
                     </div>
                   </div>
                   <div className="md">
                     {m.status === "running" && !m.text ? (
-                      <div className="row muted" style={{ gap: 7, fontSize: 12.5 }}>
+                      <div className="row muted" style={{ gap: 6, fontSize: 12 }}>
                         <Loader2 size={13} className="bots-spin" />
                         <span>{tr("{name} przygotowuje odpowiedź…").replace("{name}", m.botName || "Bot")}</span>
                       </div>

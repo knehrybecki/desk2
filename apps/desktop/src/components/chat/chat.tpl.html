@@ -5,7 +5,7 @@
   <div class="content stack turns">
     <sc-if value="{{hasTurns}}"><div class="chat-origin">{{stamp}}</div></sc-if>
     <sc-if value="{{empty}}">
-      <div class="stack pop-in chat-empty" style="align-items:center; text-align:center; gap:14px">
+      <div class="stack pop-in chat-empty" style="align-items:center; text-align:center; gap:12px">
         <desk-avatar id="{{agent}}" size="lg"></desk-avatar>
         <span class="overline">{{model}}</span>
         <div class="hero-title">{{greeting}}</div>
@@ -83,7 +83,7 @@
  <div class="composer" data-live-state="{{liveState}}" data-dictating="{{listening}}" data-dropping="{{dropping}}">
   <sc-slot value="{{commandMenu}}"></sc-slot>
   <sc-if value="{{dropping}}"><div class="drop-hint" aria-hidden="true">Upuść, aby dołączyć</div></sc-if>
-  <sc-if value="{{hasAttachments}}"><div class="row wrap attached"><sc-for list="{{attachments}}" as="a"><sc-if value="{{a.src}}"><span class="attached-image" title="{{a.path}}"><img src="{{a.src}}" alt="{{a.name}}"/><span class="attached-mark" aria-hidden="true">{{a.mark}}</span><button type="button" onClick="{{a.remove}}" aria-label="Usuń załącznik" title="Usuń załącznik"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if><sc-if value="{{a.file}}"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:18px; height:18px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if></sc-for><sc-for list="{{loadingTiles}}" as="tile"><span class="attached-image is-loading" role="status" aria-label="Wczytuję plik"></span></sc-for></div></sc-if>
+  <sc-if value="{{hasAttachments}}"><div class="row wrap attached"><sc-for list="{{attachments}}" as="a"><sc-if value="{{a.src}}"><span class="attached-image" title="{{a.path}}"><img src="{{a.src}}" alt="{{a.name}}"/><span class="attached-mark" aria-hidden="true">{{a.mark}}</span><button type="button" onClick="{{a.remove}}" aria-label="Usuń załącznik" title="Usuń załącznik"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if><sc-if value="{{a.file}}"><span class="chip surface-2" title="{{a.path}}" style="max-width:100%; overflow-wrap:anywhere; white-space:normal"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20 11-9.2 9.2a5.66 5.66 0 0 1-8-8l9.1-9.1a4 4 0 1 1 5.7 5.7l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg> {{a.name}} <button class="icon-btn" style="width:20px; height:20px" onClick="{{a.remove}}" aria-label="Usuń załącznik"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></span></sc-if></sc-for><sc-for list="{{loadingTiles}}" as="tile"><span class="attached-image is-loading" role="status" aria-label="Wczytuję plik"></span></sc-for></div></sc-if>
   <sc-if value="{{liveActive}}">
     <div class="live-inline-bar" data-state="{{liveState}}" role="status" aria-live="polite">
       <span class="live-inline-label">{{liveStatusLabel}}</span>
@@ -116,7 +116,7 @@
             <button class="choice" onClick="{{workflow}}"><span class="row"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><path d="M6.5 10v5a2.5 2.5 0 0 0 2.5 2.5h5"/></svg> Otwórz workflow</span></button>
             <div class="overline" style="padding:8px 10px 4px">Narzędzia MCP</div>
             <sc-for list="{{connectors}}" as="tool">
-              <div class="between" style="padding:7px 10px"><span>{{tool.name}}</span><button class="switch" role="switch" aria-label="{{tool.name}}" aria-checked="{{tool.on}}" disabled="{{tool.disabled}}" onClick="{{tool.toggle}}"></button></div>
+              <div class="between" style="padding:6px 10px"><span>{{tool.name}}</span><button class="switch" role="switch" aria-label="{{tool.name}}" aria-checked="{{tool.on}}" disabled="{{tool.disabled}}" onClick="{{tool.toggle}}"></button></div>
             </sc-for>
             <sc-if value="{{noConnectors}}"><div class="muted" style="padding:6px 10px; font-size:12px">Brak serwerów MCP.</div></sc-if>
           </div>
@@ -135,7 +135,7 @@
         <div class="menu glass" style="left:-8px; bottom:48px; width:min(440px,calc(100vw - 32px))">
           <div class="overline" style="padding:6px 10px">Uprawnienia agenta</div>
           <sc-for list="{{perms}}" as="pm">
-            <button class="choice" aria-pressed="{{pm.on}}" onClick="{{pm.pick}}" style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:10px; padding:9px 10px"><span class="stack" style="gap:2px; align-items:flex-start; text-align:left"><span class="ui-strong">{{pm.name}}</span><span class="muted" style="font-size:12px; line-height:17px">{{pm.note}}</span></span><sc-if value="{{pm.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button>
+            <button class="choice" aria-pressed="{{pm.on}}" onClick="{{pm.pick}}" style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:10px; padding:8px 10px"><span class="stack" style="gap:2px; align-items:flex-start; text-align:left"><span class="ui-strong">{{pm.name}}</span><span class="muted" style="font-size:12px; line-height:17px">{{pm.note}}</span></span><sc-if value="{{pm.on}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg></sc-if></button>
           </sc-for>
         </div>
       </sc-if>

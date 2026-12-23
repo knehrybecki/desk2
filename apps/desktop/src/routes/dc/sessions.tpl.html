@@ -77,7 +77,7 @@
 </sc-if>
 </div>
 </sc-for>
-<sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><button class="se-tool" style="margin-left: 18px" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Otwórz sesję</button></sc-if>
+<sc-if value="{{proj.empty}}" hint-placeholder-val="{{false}}"><button class="se-tool" style="margin-left: 20px" onClick="{{proj.reopen}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Otwórz sesję</button></sc-if>
 </sc-if>
 </sc-for>
 </sc-if>
@@ -278,7 +278,7 @@
 </div>
 <sc-if value="{{frame.approval}}" hint-placeholder-val="{{true}}">
 <div class="approve-bar amber-glow stack">
-<div class="row se-question"><svg class="se-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01"/></svg><div class="stack grow" style="gap:5px; min-width:0"><span style="white-space:pre-wrap; overflow-wrap:anywhere">{{frame.approvalText}}</span><sc-if value="{{frame.approvalHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{frame.approvalCwd}}</span></sc-if><sc-if value="{{frame.approvalHasRaw}}"><button class="btn-ghost btn-sm" style="align-self:flex-start" onClick="{{frame.toggleApprovalRaw}}" aria-expanded="{{frame.approvalOpen}}">{{frame.approvalToggleLabel}}</button></sc-if><sc-if value="{{frame.approvalOpen}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:17px; margin:0; max-height:220px; overflow:auto">{{frame.approvalRaw}}</pre></sc-if><sc-if value="{{frame.approvalHasAlways}}"><pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto">{{frame.approvalAlways}}</pre></sc-if></div></div>
+<div class="row se-question"><svg class="se-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c3 2 5 3 8 3v6q0 7-8 11-8-4-8-11V5q3 0 8-3zM12 8v4m0 4h.01"/></svg><div class="stack grow" style="gap:4px; min-width:0"><span style="white-space:pre-wrap; overflow-wrap:anywhere">{{frame.approvalText}}</span><sc-if value="{{frame.approvalHasCwd}}"><span class="muted mono" style="font-size:11px; overflow-wrap:anywhere">{{frame.approvalCwd}}</span></sc-if><sc-if value="{{frame.approvalHasRaw}}"><button class="btn-ghost btn-sm" style="align-self:flex-start" onClick="{{frame.toggleApprovalRaw}}" aria-expanded="{{frame.approvalOpen}}">{{frame.approvalToggleLabel}}</button></sc-if><sc-if value="{{frame.approvalOpen}}"><pre class="code" style="white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; line-height:17px; margin:0; max-height:220px; overflow:auto">{{frame.approvalRaw}}</pre></sc-if><sc-if value="{{frame.approvalHasAlways}}"><pre class="muted mono" style="font-size:11px; line-height:17px; margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto">{{frame.approvalAlways}}</pre></sc-if></div></div>
 <div class="row se-decision">
 <button class="btn-primary btn-sm se-approve" onClick="{{frame.approve}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Zezwól</button>
 <sc-if value="{{frame.approvalHasAlways}}"><button class="btn-ghost btn-sm" onClick="{{frame.approveAlways}}">Zawsze</button></sc-if>
@@ -386,9 +386,9 @@
 <sc-if value="{{branchMenuOpen}}" hint-placeholder-val="{{false}}">
 <button class="se-menu-shade" type="button" onClick="{{closePopovers}}" aria-label="Zamknij menu gałęzi"></button>
 <div class="menu" role="menu" aria-label="Zmień gałąź git switch" style="{{branchMenuStyle}}">
-<div class="mono muted se-small" style="padding: 5px 9px 4px">git switch · {{branchMenuFrame}}</div>
+<div class="mono muted se-small" style="padding: 4px 10px">git switch · {{branchMenuFrame}}</div>
 <sc-if value="{{branchMenuDirty}}" hint-placeholder-val="{{false}}">
-<div class="se-small t-amber" style="padding: 0 9px 6px">{{branchMenuDirtyText}}</div>
+<div class="se-small t-amber" style="padding: 0 10px 6px">{{branchMenuDirtyText}}</div>
 </sc-if>
 <div class="sep"></div>
 <sc-for list="{{branchItems}}" as="br" hint-placeholder-count="4">
