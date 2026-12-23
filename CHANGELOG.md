@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
 
 ### Fixed
+- The branch menu of a tile opens at its button in every column, and the menus of a tile low in the window open upwards.
 - Showing a grid with many terminals no longer freezes the window: they are drawn a few at a time, and they no longer take the graphics contexts from one another.
 - A tile with several sessions folds to its header in the grid.
 - In the work tree of Sessions, sessions in different folders on the same branch are together under one branch row.

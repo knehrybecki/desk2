@@ -104,6 +104,10 @@ function treeStatusMeta(st) {
   return { icon: IC_CHECK, stateText: 'gotowe', working: false };
 }
 
+/** Size of a menu of a tile at most (`.se .menu`). */
+const MENU_WIDTH = 238;
+const MENU_HEIGHT = 320;
+
 export class Component extends DCLogic {
   constructor(props) {
     super(props);
@@ -136,6 +140,7 @@ export class Component extends DCLogic {
       branchMenuId: null,
       moreMenuId: null,
       moreMenuPos: null,
+      branchMenuPos: null,
       splitQuery: '',
       killTargetId: null,
       // ⌘⇧Q names one tab of the tile; the ⋯ menu leaves it empty (whole tile).
@@ -880,6 +885,19 @@ export class Component extends DCLogic {
     return this.props.layout?.tileLayouts?.[proj.path] || this.state.layout;
   }
 
+  /** Where a menu goes: at the button that opened it, above it when there is more room there. Null when that is not known. */
+  menuPos(e, side) {
+    const btn = e?.currentTarget?.getBoundingClientRect?.();
+    const root = this.rootEl?.getBoundingClientRect?.();
+    if (!btn || !root || !btn.width) return null;
+    const below = root.bottom - btn.bottom;
+    const above = btn.top - root.top;
+    const y = below < MENU_HEIGHT && above > below ? `bottom: ${Math.round(root.bottom - btn.top + 6)}px` : `top: ${Math.max(40, Math.round(btn.bottom - root.top + 6))}px`;
+    const from = side === 'right' ? root.right - btn.right : btn.left - root.left;
+    const x = Math.max(12, Math.min(Math.round(from), Math.round(root.width - MENU_WIDTH - 12)));
+    return `position: absolute; ${y}; ${side}: ${x}px; z-index: 40`;
+  }
+
   /** Opens the name field of a session: in the tree, on its tab or in its tile. */
   renameSession(sess, place) {
     this.setState({ renamingId: sess.id, renamingAt: place, rename: sess.title, moreMenuId: null });
@@ -1179,8 +1197,9 @@ export class Component extends DCLogic {
       hasBranch: !!proj.branch,
       // In Chat mode the interactive branch switcher lives in the bottom composer meta bar.
       showHeadBranch: !!proj.branch && !(panes.length === 1 && !!panes[0].chat),
-      branches: () => {
-        this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, moreMenuId: null }));
+      branches: (e) => {
+        const pos = this.menuPos(e, 'left');
+        this.setState((prev) => ({ branchMenuId: prev.branchMenuId === proj.id ? null : proj.id, branchMenuPos: pos, moreMenuId: null }));
         this.props.actions.loadBranches(proj.path).then((list) => this.setState((prev) => ({ branchList: { ...prev.branchList, [proj.id]: list } }))).catch(() => {});
       },
       switching: s.branchMenuId === proj.id,
@@ -1208,14 +1227,7 @@ export class Component extends DCLogic {
       maxText: s.mode === 'full' ? 'Wróć do siatki ⌘Esc' : 'Pełny ekran ⌘E',
       maxIcon: s.mode === 'full' ? IC_MIN : IC_VIEW_FULL,
       more: (e) => {
-        let pos = null;
-        try {
-          const btn = e && e.currentTarget && typeof e.currentTarget.getBoundingClientRect === 'function' ? e.currentTarget.getBoundingClientRect() : null;
-          const root = this.rootEl && typeof this.rootEl.getBoundingClientRect === 'function' ? this.rootEl.getBoundingClientRect() : null;
-          if (btn && root && btn.width > 0) {
-            pos = { top: Math.max(40, Math.round(btn.bottom - root.top + 6)), right: Math.max(12, Math.round(root.right - btn.right)) };
-          }
-        } catch { /* fallback */ }
+        const pos = this.menuPos(e, 'right');
         this.setState((prev) => ({
           moreMenuId: prev.moreMenuId === proj.id ? null : proj.id,
           moreMenuPos: prev.moreMenuId === proj.id ? null : pos,
@@ -1817,7 +1829,7 @@ export class Component extends DCLogic {
           ? this.tr('Niezapisane zmiany: {n}', { n: branchProj.dirtyCount })
           : this.tr('Niezapisane zmiany w repozytorium'))
         : '',
-      branchMenuStyle: branchProj && branchProj.lane === 1 ? 'position: absolute; top: 146px; right: 24px; z-index: 40' : 'position: absolute; top: 146px; left: 320px; z-index: 40',
+      branchMenuStyle: s.branchMenuPos || 'position: absolute; top: 146px; left: 320px; z-index: 40',
       branchItems: branchProj ? (s.branchList[branchProj.id] || (branchProj.branch ? [branchProj.branch] : [])).map((br) => ({
         name: br,
         current: br === branchProj.branch,
@@ -1836,9 +1848,7 @@ export class Component extends DCLogic {
       })) : [],
       moreMenuOpen: !!moreProj,
       moreMenuFrame: moreProj ? moreProj.name : '',
-      moreMenuStyle: s.moreMenuPos
-        ? `position: absolute; top: ${s.moreMenuPos.top}px; right: ${s.moreMenuPos.right}px; z-index: 40`
-        : 'position: absolute; top: 86px; right: 16px; z-index: 40',
+      moreMenuStyle: s.moreMenuPos || 'position: absolute; top: 86px; right: 16px; z-index: 40',
       moreAuto: !!(moreProj && moreProj.auto),
       moreAutoMark: moreProj && moreProj.auto ? '✓' : '',
       moreLayouts: moreProj ? [['', 'Jak w całej siatce'], ['stack', 'Stos'], ['row', 'Rząd'], ['tabs', 'Karty']].map(([id, label]) => {
