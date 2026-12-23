@@ -221,7 +221,7 @@ describe("ChatStore", () => {
     expect(sent).toMatch(/nowy temat[^\n]*open_session/i);
     expect(sent).toMatch(/tego samego tematu[^\n]*send_task/i);
     expect(sent).toMatch(/domyślnie niski[^\n]*set_session_model[^\n]*od razu/i);
-    expect(sent).toMatch(/zostaje otwarta, dopóki temat żyje/i);
+    expect(sent).toMatch(/skończona i scalona, od razu zamknij przez close_session/i);
     expect(sent).toMatch(/contextPercent[^\n]*streszczeni/i);
     expect(sent).toMatch(/zakończ odpowiedź[^\n]*nie czekaj/i);
   });
