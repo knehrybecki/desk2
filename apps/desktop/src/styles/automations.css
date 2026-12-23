@@ -1,13 +1,13 @@
 .desk-auto{container-type:inline-size;overflow:hidden}
-.desk-auto .page{flex:1;min-height:0;overflow:auto;padding:18px 24px 28px;gap:12px;max-width:1120px}
+.desk-auto .page{flex:1;min-height:0;overflow:auto;padding:16px 24px 28px;gap:12px;max-width:1120px}
 .desk-auto :is(h1,h2,h3,p){margin:0}
-.desk-auto .hero-title{font-size:20px;line-height:26px;letter-spacing:-.02em}
-.desk-auto .heading{font-size:14.5px;line-height:20px}
+.desk-auto .hero-title{font-size:18px;line-height:26px;letter-spacing:-.02em}
+.desk-auto .heading{font-size:14px;line-height:20px}
 .desk-auto .subheading{font-size:13px;line-height:18px}
-.desk-auto .body{font-size:12.5px;line-height:18px}
+.desk-auto .body{font-size:12px;line-height:18px}
 .desk-auto .page-head{align-items:center}
 .desk-auto .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:6px 12px;font-size:12px;border-radius:9px}
-.desk-auto .btn-ghost{padding:5px 10px;font-size:12px;border-radius:9px;border:1px solid var(--hairline-strong);color:var(--fg)}
+.desk-auto .btn-ghost{padding:4px 10px;font-size:12px;border-radius:9px;border:1px solid var(--hairline-strong);color:var(--fg)}
 .desk-auto .btn-sm{font-size:11px;padding:4px 8px;border-radius:7px}
 .desk-auto .btn-ghost[aria-expanded="true"]{background:var(--elevated-2);border-color:var(--hairline-strong);color:var(--fg)}
 .desk-auto .btn-ghost[aria-expanded="true"] .arrow{transform:rotate(180deg)}
@@ -17,61 +17,61 @@
 .desk-auto .tabs button{padding:6px 10px 8px;gap:6px;font-size:12px}
 .desk-auto .tabs button[aria-pressed="true"] .badge{color:var(--accent)}
 .desk-auto .tabs .caption{margin-left:auto}
-.desk-auto .overline{font-size:10.5px;color:var(--fg-muted)}
+.desk-auto .overline{font-size:11px;color:var(--fg-muted)}
 .desk-auto .card{border-radius:12px}
 .desk-auto .auto-list-wrap{display:flex;flex-direction:column;gap:4px}
 .desk-auto .auto-list{border:1px solid var(--hairline);border-radius:12px;background:var(--elevated);overflow:hidden}
 .desk-auto .auto-list .job{border-bottom:1px solid var(--hairline);padding:0;transition:background-color .12s ease}
 .desk-auto .auto-list .job:last-child{border-bottom:0}
 .desk-auto .auto-list .job:hover{background:color-mix(in oklab,var(--elevated-2) 60%,var(--elevated))}
-.desk-auto .job-grid{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(92px,.7fr) minmax(92px,.65fr) 168px;padding:0 14px}
+.desk-auto .job-grid{display:grid;align-items:center;gap:12px;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(92px,.7fr) minmax(92px,.65fr) 168px;padding:0 12px}
 .desk-auto .job-grid>div{min-width:0}
 .desk-auto .job-body{min-height:48px;padding-block:8px}
-.desk-auto .job-main{gap:9px;min-width:0}
+.desk-auto .job-main{gap:8px;min-width:0}
 .desk-auto .job-name-col{display:flex;flex-direction:column;gap:1px;min-width:0}
 .desk-auto .job .section{font-size:13px;line-height:17px;font-weight:500;letter-spacing:-.01em}
 .desk-auto .job-proj{font-size:11px;line-height:15px}
 .desk-auto .job .when{display:flex;flex-direction:column;gap:1px;font-size:12px;line-height:16px}
-.desk-auto .job code{font-size:10.5px;color:var(--fg-subtle);overflow-wrap:anywhere}
-.desk-auto .job-agent{gap:7px;font-size:12px;min-width:0}
+.desk-auto .job code{font-size:11px;color:var(--fg-subtle);overflow-wrap:anywhere}
+.desk-auto .job-agent{gap:6px;font-size:12px;min-width:0}
 .desk-auto .job .last{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
-.desk-auto .job .last .badge{font-size:10.5px;padding:1px 6px}
+.desk-auto .job .last .badge{font-size:11px;padding:1px 6px}
 .desk-auto .job[data-enabled="false"] :is(.section,.when){color:var(--fg-muted)}
 .desk-auto .job .controls{justify-content:flex-end;gap:4px}
 .desk-auto .controls .history-btn{width:26px;height:26px;color:var(--fg-muted);border:0}
 .desk-auto .controls .history-btn:hover{background:var(--elevated-2);color:var(--fg)}
 .desk-auto .controls .history-btn[aria-expanded="true"] .arrow{transform:rotate(180deg)}
 .desk-auto .controls .switch{margin-left:4px}
-.desk-auto .job .run{min-width:0;padding:4px 9px}
+.desk-auto .job .run{min-width:0;padding:4px 8px}
 .desk-auto .run:disabled{cursor:progress;color:var(--accent)}
 .desk-auto .progress{height:2px;margin:0}
 .desk-auto .progress i{animation:none;background:var(--accent);transition:width .14s linear}
 .desk-auto .activity{border-top:1px solid var(--hairline);background:var(--rail);padding:12px 16px 8px;gap:8px}
-.desk-auto .auto-mcp-fold{border:1px solid var(--hairline);border-radius:12px;background:var(--rail);padding:8px 14px}
+.desk-auto .auto-mcp-fold{border:1px solid var(--hairline);border-radius:12px;background:var(--rail);padding:8px 12px}
 .desk-auto .auto-mcp-fold>summary{cursor:pointer;list-style:none;font-size:12px;color:var(--fg-muted)}
 .desk-auto .auto-mcp-fold>summary::-webkit-details-marker{display:none}
 .desk-auto .auto-mcp-title{font-weight:500;color:var(--fg-muted)}
 .desk-auto .auto-mcp-fold[open] .auto-mcp-title,.desk-auto .auto-mcp-fold>summary:hover .auto-mcp-title{color:var(--fg)}
 .desk-auto .auto-mcp-body{padding-top:10px}
 .desk-auto .activity p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
-.desk-auto .history-line{display:grid;grid-template-columns:114px 76px minmax(0,1fr) auto;align-items:center;gap:12px;padding:7px 0;font-size:12px}
-.desk-auto .history-line .log{color:var(--accent);font-size:11px;padding:2px 3px}
+.desk-auto .history-line{display:grid;grid-template-columns:114px 76px minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0;font-size:12px}
+.desk-auto .history-line .log{color:var(--accent);font-size:11px;padding:2px 4px}
 .desk-auto .history-line .log:hover{text-decoration:underline}
 .desk-auto .bot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;align-items:start}
-.desk-auto .bot{gap:11px;padding:14px 16px}
+.desk-auto .bot{gap:10px;padding:12px 16px}
 .desk-auto .bot .bot-label{min-width:82px;font-size:11px;color:var(--fg-muted)}
 .desk-auto .bot .detail{display:flex;flex-direction:column;gap:6px;font-size:12px}
 .desk-auto .bot .doc{padding:12px;background:var(--rail);border-radius:10px;gap:10px}
 .desk-auto .doc textarea{font:12px/18px var(--font-mono);min-height:84px;resize:vertical}
 .desk-auto .doc .lbl{color:var(--fg)}
-.desk-auto .bot-feed{padding:13px 16px}
+.desk-auto .bot-feed{padding:12px 16px}
 .desk-auto .feed-row{padding:10px 0;gap:10px}
 .desk-auto .feed-row:last-child{padding-bottom:2px}
-.desk-auto .scrim{align-items:center;padding:14px 0}
-.desk-auto .dialog{width:540px;max-height:100%;padding:16px 18px;gap:12px}
-.desk-auto .dialog .field{font-size:12px;color:var(--fg);padding:6px 9px}
-.desk-auto .dialog .field.mono{font:11.5px/17px var(--font-mono)}
-.desk-auto .dialog .seg button{padding:4px 12px;font-size:11.5px}
+.desk-auto .scrim{align-items:center;padding:12px 0}
+.desk-auto .dialog{width:540px;max-height:100%;padding:16px;gap:12px}
+.desk-auto .dialog .field{font-size:12px;color:var(--fg);padding:6px 8px}
+.desk-auto .dialog .field.mono{font:12px/18px var(--font-mono)}
+.desk-auto .dialog .seg button{padding:4px 12px;font-size:12px}
 .desk-auto .dialog .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .desk-auto .dialog .chip{font:500 11px/16px var(--font-sans);border:1px solid var(--hairline-strong);padding:4px 8px;color:var(--fg-muted)}
 .desk-auto .dialog .chip:hover{background:var(--elevated-2);color:var(--fg)}
@@ -80,10 +80,10 @@
   .desk-auto .job-grid{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(96px,.75fr) 110px;gap:10px}
   .desk-auto .job .controls{grid-column:1/-1;justify-content:flex-start}
   .desk-auto .controls .switch{margin-left:auto}
-  .desk-auto .bot{padding:12px 14px}
+  .desk-auto .bot{padding:12px}
 }
 @container (max-width:800px){
-  .desk-auto .page{padding:14px}
+  .desk-auto .page{padding:12px}
   .desk-auto .job-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .desk-auto .col-labels{display:none}
   .desk-auto .job .last{flex-direction:row;align-items:center;gap:8px;flex-wrap:wrap}
@@ -114,14 +114,14 @@
 .automation-page { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; overflow:hidden; }
 .automation-page > .scr { flex:1; min-height:0; height:auto; }
 .automation-channels-box { flex:none; margin:0; padding:6px 24px; border:0; border-bottom:1px solid var(--hairline); border-radius:0; background:var(--rail); box-shadow:none; }
-.automation-channels-box > summary { cursor:pointer; font-size:11.5px; font-weight:500; color:var(--fg-muted); list-style-position:inside; padding:2px 0; }
+.automation-channels-box > summary { cursor:pointer; font-size:12px; font-weight:500; color:var(--fg-muted); list-style-position:inside; padding:2px 0; }
 .automation-channels-box[open] > summary,
 .automation-channels-box > summary:hover { color:var(--fg); }
-.automation-channels-box[open] { max-height:55vh; overflow:auto; padding-bottom:14px; }
+.automation-channels-box[open] { max-height:55vh; overflow:auto; padding-bottom:12px; }
 .automation-channels { padding-top:10px; max-width:600px; gap:10px; }
 .automation-channels fieldset { border:0; padding:0; margin:0; min-width:0; gap:8px; }
 .automation-channels legend { font-size:12px; font-weight:600; color:var(--fg); margin-bottom:2px; }
-.automation-channels .field { font-size:12px; padding:6px 9px; }
+.automation-channels .field { font-size:12px; padding:6px 8px; }
 .automation-channels .pair { display:grid; grid-template-columns:minmax(0,1fr) 110px; gap:10px; }
 @media (max-width: 600px) { .automation-channels .field { font-size:16px; } }
 
@@ -137,17 +137,17 @@
   flex-direction: column;
 }
 .desk-auto .auto-studio-head {
-  padding: 13px 18px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--hairline);
   flex: none;
 }
 .desk-auto .auto-studio-title {
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--fg);
 }
 .desk-auto .auto-studio-tplbar {
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--hairline);
   background: var(--rail);
   display: flex;
@@ -166,7 +166,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 20px 22px 16px;
+  padding: 20px 20px 16px;
   min-height: 0;
   overflow-y: auto;
 }
@@ -175,7 +175,7 @@
   outline: 0;
   background: transparent;
   color: var(--fg);
-  font-size: 21px;
+  font-size: 18px;
   line-height: 28px;
   font-weight: 600;
   letter-spacing: -0.025em;
@@ -184,7 +184,7 @@
 }
 .desk-auto .auto-name-hero::placeholder { color: var(--fg-subtle); }
 .desk-auto .auto-field-kicker {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -209,7 +209,7 @@
   font: inherit;
   font-size: 13px;
   line-height: 1.55;
-  padding: 12px 14px;
+  padding: 12px;
   resize: none;
   outline: none;
 }
@@ -219,8 +219,8 @@
 .desk-auto .auto-studio-right {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 18px 16px;
+  gap: 12px;
+  padding: 16px;
   border-left: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--rail) 65%, var(--elevated));
   overflow-y: auto;
@@ -261,7 +261,7 @@
   background-position: right 9px center;
   color: var(--fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
   outline: none;
 }
@@ -275,8 +275,8 @@
   width: 100%;
 }
 .desk-auto .auto-trig-seg button {
-  padding: 5px 6px !important;
-  font-size: 11.5px !important;
+  padding: 4px 6px !important;
+  font-size: 12px !important;
   text-align: center;
 }
 .desk-auto .auto-adv-fold {
@@ -285,7 +285,7 @@
 }
 .desk-auto .auto-adv-fold > summary {
   cursor: pointer;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--fg-muted);
   list-style: none;
@@ -296,17 +296,17 @@
 }
 .desk-auto .auto-studio-err {
   margin: 0;
-  padding: 8px 18px;
+  padding: 8px 16px;
   font-size: 12px;
   border-top: 1px solid var(--hairline);
 }
 .desk-auto .auto-studio-foot {
-  padding: 12px 18px;
+  padding: 12px 16px;
   border-top: 1px solid var(--hairline);
   background: var(--elevated);
   flex: none;
 }
-.desk-auto .nb-create-btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 10px; }
+.desk-auto .nb-create-btn { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 10px; }
 .desk-auto .nb-create-btn .kbd { background: color-mix(in oklab, var(--cta-fg) 14%, transparent); color: var(--cta-fg); border-color: transparent; font-size: 11px; }
 @media (max-width: 720px) {
   .desk-auto .auto-studio-body { grid-template-columns: 1fr; overflow-y: auto; }

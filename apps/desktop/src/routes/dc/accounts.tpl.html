@@ -11,7 +11,7 @@
   </header>
 
   <section class="surface card between acct-autoswitch">
-    <div class="stack" style="gap:3px">
+    <div class="stack" style="gap:2px">
       <div class="row" style="gap:8px"><h2 class="subheading">Przełączaj konta automatycznie</h2><span class="badge caption">Beta</span></div>
       <p class="muted caption">Spróbuj kolejnego dostępnego konta, gdy limit użycia zostanie wyczerpany.</p>
     </div>
@@ -36,7 +36,7 @@
       </div>
       <sc-if value="{{usageUnavailable}}"><p class="muted">{{usageNote}}</p></sc-if>
       <div class="usage">
-        <div class="stack stat" style="gap:5px">
+        <div class="stack stat" style="gap:4px">
           <div class="big-num pop-in">{{chartPercent}}</div>
           <span class="ui-strong">{{chartLabel}}</span>
           <span class="muted mono-caption">{{chartNote}}</span>
@@ -59,7 +59,7 @@
         <button class="switch" role="switch" aria-label="Proponuj przełączanie przy limicie" aria-checked="{{suggest}}" onClick="{{toggleSuggestions}}"></button>
       </div>
       <sc-if value="{{showAdvice}}" hint-placeholder-val="{{true}}">
-        <div class="row" style="gap:14px">
+        <div class="row" style="gap:12px">
           <span class="av-stack" aria-hidden="true"><desk-avatar id="claude" size="32"></desk-avatar><desk-avatar id="claude" size="32"></desk-avatar></span>
           <p class="body">{{adviceText}}</p>
         </div>
@@ -79,7 +79,7 @@
     </section>
   </div>
 
-  <section class="stack" style="gap:13px">
+  <section class="stack" style="gap:12px">
     <div class="between wrap">
       <div class="row"><h2 class="subheading">Połączone konta</h2><span class="badge mono">{{count}}</span></div>
       <div class="row wrap muted legend">

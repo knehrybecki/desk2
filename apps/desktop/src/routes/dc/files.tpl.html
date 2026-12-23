@@ -140,7 +140,7 @@
           <sc-for list="{{blocks}}" as="b" hint-placeholder-count="6">
             <sc-if value="{{b.hero}}" hint-placeholder-val="{{true}}"><h1 class="hero-title pop-in">{{b.text}}</h1></sc-if>
             <sc-if value="{{b.heading}}" hint-placeholder-val="{{true}}">
-              <div class="between" style="margin:20px 0 9px">
+              <div class="between" style="margin:20px 0 8px">
                 <h2 style="margin:0">{{b.text}}</h2>
                 <sc-if value="{{b.progress}}" hint-placeholder-val="{{true}}">
                   <span class="row mono muted"><span class="bar" style="width:82px"><i style="width:{{b.percent}}; background:var(--accent)"></i></span>{{b.count}}</span>
@@ -237,7 +237,7 @@
       </div>
       <sc-if value="{{loading}}" hint-placeholder-val="{{false}}"><div class="bar" role="progressbar" aria-label="Ładowanie strony" style="position:absolute; left:0; right:0; top:48px; z-index:2; height:3px"><i style="background:var(--accent); width:100%"></i></div></sc-if>
       <sc-if value="{{passwordNotice}}" hint-placeholder-val="{{false}}">
-        <div class="row wrap" style="padding:8px 18px; border-bottom:1px solid var(--hairline); background:var(--elevated)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c5-3 8-6 8-11V5l-8-3-8 3v6c0 5 3 8 8 11zM8 11l3 3 5-5"/></svg> Panel nie ma rozszerzeń: <button class="sbtn" data-brave="true" onClick="{{brave}}">Zaloguj w Brave (Bitwarden)</button></div>
+        <div class="row wrap" style="padding:8px 16px; border-bottom:1px solid var(--hairline); background:var(--elevated)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c5-3 8-6 8-11V5l-8-3-8 3v6c0 5 3 8 8 11zM8 11l3 3 5-5"/></svg> Panel nie ma rozszerzeń: <button class="sbtn" data-brave="true" onClick="{{brave}}">Zaloguj w Brave (Bitwarden)</button></div>
       </sc-if>
       <sc-if value="{{nativeWeb}}" hint-placeholder-val="{{true}}">
         <div class="native-slot dot-grid grow">
@@ -250,7 +250,7 @@
         </div>
       </sc-if>
       <sc-if value="{{demoWeb}}" hint-placeholder-val="{{false}}">
-        <sc-if value="{{design}}" hint-placeholder-val="{{false}}"><div class="row t-accent" style="padding:9px 18px; border-bottom:1px solid var(--hairline)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v3M19 3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3M10 10l11 4-5 2-2 5z"/></svg> Wybierz element, żeby skopiować jego kod, styl i selektor.</div></sc-if>
+        <sc-if value="{{design}}" hint-placeholder-val="{{false}}"><div class="row t-accent" style="padding:8px 16px; border-bottom:1px solid var(--hairline)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v3M19 3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3M10 10l11 4-5 2-2 5z"/></svg> Wybierz element, żeby skopiować jego kod, styl i selektor.</div></sc-if>
         <section class="site scroll grow {{designClass}}" aria-label="Witryna lokalna" onClickCapture="{{inspectClick}}" onKeyDown="{{inspectKey}}">
           <div class="between">
             <div class="row brand" data-inspect="brand" tabIndex="{{inspectTab}}" data-picked="{{picked.brand}}">
@@ -261,7 +261,7 @@
           </div>
           <sc-if value="{{login}}" hint-placeholder-val="{{true}}">
             <form class="hero surface" onSubmit="{{submit}}" autoComplete="off">
-              <div class="stack" style="gap:7px">
+              <div class="stack" style="gap:6px">
                 <h1 data-inspect="title" data-picked="{{picked.title}}" tabIndex="{{inspectTab}}">Zaloguj się</h1>
                 <p class="muted" data-inspect="lead" data-picked="{{picked.lead}}" tabIndex="{{inspectTab}}" style="margin:0; font-size:13px; line-height:20px">Podgląd demo w przeglądarce.</p>
               </div>
@@ -283,7 +283,7 @@
           <aside class="inspector stack glass pop-in" aria-label="Skopiowany element">
             <div class="between"><strong class="row t-emerald"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg> Skopiowano:</strong><button class="icon-btn" onClick="{{closeCard}}" aria-label="Zamknij kartę elementu"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
             <code>{{element.tag}}</code>
-            <div class="stack" style="gap:5px"><span class="overline">Style</span><span class="mono muted">{{element.styles}}</span></div>
+            <div class="stack" style="gap:4px"><span class="overline">Style</span><span class="mono muted">{{element.styles}}</span></div>
             <div class="row"><span class="overline">Selektor</span><code>{{element.selector}}</code></div>
             <button class="btn-primary primary" onClick="{{sendToChat}}">Wyślij do czatu <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg></button>
           </aside>

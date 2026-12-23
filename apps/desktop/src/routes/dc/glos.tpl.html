@@ -86,7 +86,7 @@
 <sc-if value="{{showVoice}}" hint-placeholder-val="{{false}}">
 <section class="surface card dv-voice">
 <div class="stack dv-block">
-<div class="row wrap" style="gap: 18px">
+<div class="row wrap" style="gap: 16px">
 <sc-if value="{{showVoiceDemo}}" hint-placeholder-val="{{true}}"><label class="lbl grow">Słowo wybudzające<input class="field" value="{{wakeField}}" onChange="{{editWake}}" onBlur="{{commitWake}}" maxLength="20" placeholder="desk"></label></sc-if>
 <sc-if value="{{showVoiceTrial}}" hint-placeholder-val="{{false}}"><div class="stack grow" style="gap: 6px"><span class="muted">Słowo wybudzające</span><span class="field mono">{{wake}}</span><span class="muted">{{wakeReadOnly}}</span></div></sc-if>
 <div class="stack" style="gap: 6px"><span class="muted">Język</span><span class="field mono">Polski · pl-PL</span></div>
@@ -119,7 +119,7 @@
 <sc-if value="{{showCalls}}" hint-placeholder-val="{{false}}">
 <section class="surface card stack dv-block">
 <div class="between wrap">
-<div class="row" style="gap: 14px">
+<div class="row" style="gap: 12px">
 <div class="call-av" data-speaking="{{callPreviewSpeaking}}"><span class="ring"></span><span class="ring"></span><desk-avatar id="claude" size="md" state="{{callPreviewState}}" output-source="tts"></desk-avatar></div>
 <div><h2 class="heading">Agent dzwoni do Ciebie</h2><p class="muted">Połączenie z działającą sesją agenta</p></div>
 </div>
@@ -173,7 +173,7 @@ Zadzwoń teraz (test)
   <sc-if value="{{showVoiceAvatar}}" hint-placeholder-val="{{false}}"><desk-avatar id="{{cloudAvatarId}}" size="md" state="{{outputAvatarState}}" output-source="{{voiceAvatarSource}}"></desk-avatar></sc-if>
   <div>
     <h2 class="heading">Na żywo (głos + ekran)</h2>
-    <p class="muted" style="margin: 3px 0 0; font-size: 13px">Agent słucha, widzi ekran i proponuje działania — klika dopiero, gdy pozwolisz albo mu każesz.</p>
+    <p class="muted" style="margin: 4px 0 0; font-size: 13px">Agent słucha, widzi ekran i proponuje działania — klika dopiero, gdy pozwolisz albo mu każesz.</p>
   </div>
 </div>
 <button class="btn-primary" onClick="{{liveCallToggle}}">{{liveCallLabel}}</button>
@@ -295,7 +295,7 @@ Zadzwoń teraz (test)
 <div class="muted" style="font-size: 13px; line-height: 20px">Zalecany zestaw po polsku: Whisper Large-v3-Turbo PL (809M, MIT, wymuszony polski) + Piper PL (64 MB, MIT, &lt; 50 ms). Po pobraniu Turbo Desk automatycznie przełączy się z Whisper Small.</div>
 <div class="list">
 <sc-for list="{{speechModels}}" as="sm" hint-placeholder-count="4">
-<div class="li" style="gap: 14px; align-items: center">
+<div class="li" style="gap: 12px; align-items: center">
 <div class="grow" style="min-width: 0">
 <div class="row" style="gap: 8px; flex-wrap: wrap"><b style="font-size: 14px">{{sm.name}}</b><sc-if value="{{sm.rec}}" hint-placeholder-val="{{true}}"><span class="badge badge--accent">Zalecany</span></sc-if><span class="subtle" style="font-size: 11px">{{sm.kind}}</span></div>
 <div class="muted" style="margin-top: 2px">{{sm.note}}</div>
@@ -375,7 +375,7 @@ Zadzwoń teraz (test)
 <section class="dialog glass" role="dialog" aria-modal="true" aria-label="{{faceTitle}}" onClick="{{stopClick}}">
 <div class="between"><h2 class="heading">{{faceTitle}}</h2><button class="icon-btn" autoFocus="{{true}}" onClick="{{closeFace}}" aria-label="{{faceClose}}">✕</button></div>
 <p>{{faceLead}}</p>
-<ul class="stack muted" style="gap: 6px; padding-left: 18px; list-style: disc"><li>{{faceMac}}</li><li>{{faceWin}}</li><li>{{faceLinux}}</li></ul>
+<ul class="stack muted" style="gap: 6px; padding-left: 16px; list-style: disc"><li>{{faceMac}}</li><li>{{faceWin}}</li><li>{{faceLinux}}</li></ul>
 <p class="muted">{{faceCam}}</p>
 <div class="between">
 <span class="row" style="gap: 8px"><i class="{{faceDot}}"></i><b>{{faceState}}</b></span>
