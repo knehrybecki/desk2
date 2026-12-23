@@ -81,8 +81,8 @@ export class ChildReports {
   constructor(
     private store: ChatStore,
     private queue: MessageQueue,
-    /** The last words in a terminal. */
-    private said: (session: SessionInfo, state: SessionState) => Promise<string>,
+    /** The last words in a terminal, or the limit that ended its turn. */
+    private said: (session: SessionInfo, state: SessionState) => Promise<string | { limit: string }>,
     now: () => number = Date.now,
     /** Which account to use when the limit stopped a session. */
     private advise: (session: SessionInfo) => Promise<string> = async () => "",
@@ -185,15 +185,14 @@ export class ChildReports {
 
   private async tell(slug: string) {
     // A terminal is asked for its words first: after that nothing may come in between.
-    const words = new Map<string, string>();
+    const words = new Map<string, string | { limit: string }>();
     const accounts = new Map<string, string>();
     for (const child of [...this.news.get(slug) ?? [], ...this.sent.get(slug)?.slugs ?? []]) {
       const [session, state] = [this.sessions.find((s) => s.slug === child), this.states.get(child)];
       if (session && state && this.now(child).kind === "done" && this.now(child).text === undefined) words.set(child, await this.said(session, state).catch(() => ""));
       const now = this.now(child);
-      // A terminal ends its turn on the limit like any other.
-      const spent = now.kind === "failed" ? now.text : words.get(child);
-      if (session && spent && isSpent(spent)) accounts.set(child, await this.advise(session).catch(() => ""));
+      // An answer that only speaks of a limit is no limit: a terminal says which one it is.
+      if (session && (now.kind === "failed" ? isSpent(now.text ?? "") : typeof words.get(child) === "object")) accounts.set(child, await this.advise(session).catch(() => ""));
     }
     if (!this.news.has(slug) || !this.mayWake(slug)) return;
     const about = [...new Set([...this.takeBack(slug), ...this.news.get(slug)!])];
@@ -203,10 +202,11 @@ export class ChildReports {
     for (const child of about) {
       if (!this.sessions.some((s) => s.slug === child && s.parent === slug)) continue;
       const now = this.now(child);
-      const said = now.text ?? words.get(child) ?? "";
-      const text = quote(said);
-      const failed = now.kind === "failed" || (now.kind === "done" && now.text === undefined && isSpent(said));
-      const again = !failed || !isSpent(said) ? ""
+      const last = now.kind === "done" ? words.get(child) : undefined;
+      const limit = typeof last === "object" ? last.limit : now.kind === "failed" && isSpent(now.text ?? "") ? now.text : undefined;
+      const text = quote(limit ?? now.text ?? (typeof last === "string" ? last : ""));
+      const failed = now.kind === "failed" || limit !== undefined;
+      const again = limit === undefined ? ""
         : [now.idle ? " Limit konta zatrzymał ją, zanim cokolwiek zrobiła: zadanie czeka, zleć je jeszcze raz w nowej sesji."
           : " Limit konta zatrzymał ją w trakcie: sprawdź, co już zrobiła, i zleć resztę w nowej sesji.", accounts.get(child)].filter(Boolean).join(" ");
       const line = failed ? `praca padła. Powód: ${text}${again && `.${again}`}`

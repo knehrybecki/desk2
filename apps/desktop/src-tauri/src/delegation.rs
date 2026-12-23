@@ -116,7 +116,12 @@ fn rules_for(rules: &[Rule], agent: Option<&str>, av: &Availability, money: &Mon
             continue;
         }
         let Some((own, whose)) = (money.own)(&r.agent) else {
-            first.push(r.clone());
+            // Nobody's account: any of the agent's own that costs nothing by use, the one of the rule first.
+            let all = av.accounts.get(&r.agent).map(Vec::as_slice).unwrap_or_default();
+            if all.is_empty() { first.push(r.clone()); }
+            let mut ids: Vec<&str> = all.iter().map(String::as_str).filter(|id| !(money.paid)(id)).collect();
+            ids.sort_by_key(|id| *id != r.account_id);
+            first.extend(ids.into_iter().map(on));
             continue;
         };
         let there: Vec<&str> = av.accounts.get(&r.agent).into_iter().flatten().map(String::as_str).filter(|id| *id == own || !(money.paid)(id)).collect();
@@ -517,6 +522,21 @@ mod tests {
             // With nothing better left it is still worth a try.
             let all = [("account:claude-default", "7d"), ("codex", "7d"), ("agy", "7d")];
             assert_eq!(pick(own, &rules_on_firma2(), &all, &[]), "firma2");
+        }
+    }
+
+    #[test]
+    fn a_paid_key_is_not_taken_for_an_agent_without_an_account_of_the_lead() {
+        let money = |named| Money { named, own: &|_| None, switch: true, paid: &|id| id == "klucz", free: &|_| false };
+        for account in ["", "klucz"] {
+            let rules = [Rule { agent: "opencode".into(), account_id: account.into(), ..Rule::default() }];
+            let mut av = availability(&[]);
+            av.accounts.insert("opencode".into(), vec!["klucz".into()]);
+            let choose = |av: &Availability, named| decide(&rules, &Profile::default(), Some("opencode"), av, &money(named)).unwrap().map(|d| d.account_id);
+            assert_eq!(choose(&av, None), None);
+            assert_eq!(choose(&av, Some("klucz")).as_deref(), Some("klucz"), "a named one is");
+            av.accounts.insert("opencode".into(), vec!["klucz".into(), "darmowe".into()]);
+            assert_eq!(choose(&av, None).as_deref(), Some("darmowe"));
         }
     }
 

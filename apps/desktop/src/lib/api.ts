@@ -1817,6 +1817,8 @@ export const api = {
     }
     return invoke<AccountUsage[]>("accounts_usage", { agents });
   },
+  /** What Claude in a terminal said about the limit that ended its last turn; null when no limit did. */
+  sessionLimit: async (slug: string): Promise<string | null> => (isTauriRuntime() ? invoke<string | null>("session_limit", { slug }) : null),
   skillsMcpSync: async (extraProjects: string[] = []): Promise<SkillsMcpSyncReport> =>
     isTauriRuntime()
       ? invoke<SkillsMcpSyncReport>("skills_mcp_sync", { extraProjects })

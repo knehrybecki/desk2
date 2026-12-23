@@ -15,7 +15,7 @@ const mk = async (children = ["a", "b"]) => {
   };
   const store = new ChatStore(backend, () => 1000);
   const queue = new MessageQueue(store, backend, null, () => 1000);
-  const said = vi.fn(async () => "z terminala");
+  const said = vi.fn(async (_: SessionInfo): Promise<string | { limit: string }> => "z terminala");
   const advise = vi.fn(async () => 'Użyj konta "claude-default".');
   const reports = new ChildReports(store, queue, said, () => 500, advise);
   queue.connect();
@@ -94,12 +94,14 @@ describe("ChildReports", () => {
 
   it("takes a terminal that ended on the limit for a failure", async () => {
     const { reports, said, settle, told } = await mk([]);
-    said.mockResolvedValue("You've hit your weekly limit · resets Dec 25 at 11pm");
-    const all = [session("lead"), session("t", "lead")];
-    reports.desk(all, [state("t", "working", "UserPromptSubmit")]);
-    reports.desk(all, [state("t", "idle", "Stop", 2)]);
+    const all = [session("lead"), session("t", "lead"), session("u", "lead")];
+    // The other one only writes about a limit.
+    said.mockImplementation(async (s) => (s.slug === "t" ? { limit: "You've hit your weekly limit · resets Dec 25 at 11pm" } : "You've hit your weekly limit"));
+    reports.desk(all, [state("t", "working", "UserPromptSubmit"), state("u", "working", "UserPromptSubmit")]);
+    reports.desk(all, [state("t", "idle", "Stop", 2), state("u", "idle", "Stop", 2)]);
     await settle();
-    expect(told()[0]).toMatch(/- t: praca padła\. .*Użyj konta/);
+    expect(told()[0]).toMatch(/- t: praca padła\. Powód: "You've hit your weekly limit.*Użyj konta/);
+    expect(told()[0]).toMatch(/- u: skończyła\. Początek odpowiedzi: "You've hit your weekly limit"\n/);
   });
 
   it("advises only an account with known room, of the same agent first", () => {

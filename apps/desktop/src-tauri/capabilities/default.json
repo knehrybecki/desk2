@@ -280,6 +280,7 @@
     "allow-recent-conversations",
     "allow-session-history",
     "allow-session-transcript",
+    "allow-session-limit",
     "allow-automations-list",
     "allow-automations-create",
     "allow-automations-update",

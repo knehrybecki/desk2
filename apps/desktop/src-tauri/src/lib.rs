@@ -2620,6 +2620,14 @@ pub(crate) fn note_terminal_limit(app: &AppHandle, slug: &str) {
     }
 }
 
+/// The limit that ended the last turn of a session in a terminal, from the record of the CLI and not from what the agent wrote.
+#[tauri::command]
+fn session_limit(app: State<App>, lock: State<lock::Lock>, slug: String) -> Result<Option<String>, String> {
+    unlocked(&lock)?;
+    let known = app.terminals().into_iter().any(|s| s.slug == slug && s.agent == "claude");
+    Ok(known.then(|| mirror::limit_said(&app.hooks.state_dir, &slug)).flatten().map(|(said, _)| said))
+}
+
 fn workflow_run_state_str(state: orchestrator::RunState) -> &'static str {
     match state {
         orchestrator::RunState::Idle => "idle",
@@ -3913,7 +3921,7 @@ pub fn run() {
             dropped_paths,
             pasted_paths,
             recent_conversations,
-            session_history, session_transcript,
+            session_history, session_transcript, session_limit,
             quit_desk,
             automations_list,
             automations_create,

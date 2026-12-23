@@ -99,7 +99,7 @@ fn span(words: &[&str]) -> Option<Span> {
         number = digits.parse::<i64>().ok().or(number);
         if unit.is_empty() { continue; }
         let Some(n) = number.take() else { break };
-        sum += match unit.chars().next()? {
+        let part = match unit.chars().next()? {
             'd' => Span::try_days(n)?,
             'h' => Span::try_hours(n)?,
             'm' => Span::try_minutes(n)?,
@@ -107,6 +107,7 @@ fn span(words: &[&str]) -> Option<Span> {
             'w' => Span::try_weeks(n)?,
             _ => break,
         };
+        sum = sum.checked_add(&part)?;
     }
     (sum > Span::zero()).then_some(sum)
 }
@@ -119,7 +120,7 @@ pub fn resets_at(text: &str, said: DateTime<Local>) -> Option<i64> {
     let rest = rest.split(['(', '\n', '·']).next()?;
     let words: Vec<&str> = rest.split([' ', ',', '\u{a0}', '\u{202f}']).map(|w| w.trim_matches('.')).filter(|w| !w.is_empty() && !matches!(*w, "at" | "on")).collect();
     let until = if words.first() == Some(&"in") {
-        said + span(&words[1..])?
+        said.checked_add_signed(span(&words[1..])?)?
     } else {
         let (mut day, mut mon, mut week, mut year, mut time) = (None, None, None, None, None);
         for (i, word) in words.iter().enumerate() {
@@ -345,7 +346,8 @@ mod tests {
         ] {
             assert_eq!(resets_at(text, said), Some(at(want).timestamp()), "{text}");
         }
-        for text in ["You've hit your weekly limit", "resets soon", "resets Dec 99 at 11pm", "resets Aug 3 at 11pm", "connection reset by peer"] {
+        for text in ["You've hit your weekly limit", "resets soon", "resets Dec 99 at 11pm", "resets Aug 3 at 11pm", "connection reset by peer",
+            "resets in 99999999999 days", "resets in 106751991167 days 106751991167 days", "resets in 99999999999999999999 h", "resets Dec 25 99999 at 11pm"] {
             assert_eq!(resets_at(text, said), None, "{text}");
         }
     }

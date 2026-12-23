@@ -296,6 +296,7 @@ const COMMANDS: &[&str] = &[
     "recent_conversations",
     "session_history",
     "session_transcript",
+    "session_limit",
     "quit_desk",
     "automations_list",
     "automations_create",

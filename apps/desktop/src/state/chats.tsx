@@ -75,7 +75,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
   const { sessions, hiddenSessions, states } = useDesk();
-  const reports = useMemo(() => new ChildReports(store, queue, async ({ agent, account }, { sessionId }) => {
+  const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
+    const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
+    if (limit) return { limit };
     // Only these two keep a record that Desk reads.
     if (!sessionId || (agent !== "claude" && agent !== "codex")) return "";
     const past = pastChat(await api.sessionTranscript(agent, account ?? "", sessionId), { id: sessionId, agent, account: account ?? "", model: null });
