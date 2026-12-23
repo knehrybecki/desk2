@@ -475,6 +475,14 @@ Ustawia go tylko komenda okna `artifact_decide`; żadne narzędzie ani plik agen
 Nowa wersja zawsze znowu czeka na ocenę.
 To granica narzędzi, nie systemu: agent bez piaskownicy działa na koncie właściciela i mógłby zmienić pliki Deska na dysku.
 
+**`news.rs`** — Decyzję właściciela Desk sam wysyła sesji, która zapisała makietę.
+Czeka ona w `meta.json` (`news`), aż sesja ją dostanie, więc przetrwa restart i zamkniętą sesję; przez pierwsze 3 sekundy można ją cofnąć bez śladu.
+Adresat to autor wersji, a gdy jego sesja jest zamknięta, jej Kierownik (`author.lead`, zapisany razem z wersją). Gdy i jego nie ma, decyzja czeka.
+Nazwy sesji wracają do użycia, dlatego `state/<slug>.born` mówi, od kiedy nazwa należy do obecnej sesji: późniejsza niż wersja nic nie dostaje.
+Do czatu wiadomość idzie przez kolejkę okna (`decision` w `src/phone/bridge.ts`, raz na `key`), do terminala przez wklejenie, tak jak zadanie Kierownika.
+Zaczyna się od `[Desk: decyzja właściciela o makiecie]`. Tekstu z tym początkiem Desk nie przyjmie od agenta w żadnym narzędziu, które pisze do innych sesji, a nazwa makiety jest w niej jednym cytatem.
+Granica jest ta sama co wyżej: agent bez piaskownicy może wpisać taki tekst do cudzego terminala poza Deskiem. Stan sprawdza się w `read_artifact`.
+
 **`tools.rs`** — Narzędzia MCP serwera `desk`: `save_artifact`, `list_artifacts`, `read_artifact`, `restore_artifact`.
 Agent widzi tylko artefakty swojego projektu; worktree to ten sam projekt (`discovery::project_of`).
 Pole `file` przyjmuje pliki tylko z folderu sesji, po rozwinięciu dowiązań.
@@ -491,7 +499,8 @@ Folder ma własny `.gitignore`, więc nic z niego nie trafia do repozytorium.
 | Pi, Grok (terminal) | folder; Desk mówi o nim agentowi przy starcie |
 | Antigravity, Aider, Cursor i pozostałe (terminal) | folder; agent dowiaduje się o nim od właściciela |
 
-**`page.rs`** — Podgląd idzie własnym schematem `deskartifact://localhost/<id>/<wersja>/<live|still>` do ramki z `sandbox="allow-scripts"` (miniatury: bez skryptów).
+**`page.rs`** — Podgląd idzie własnym schematem `deskartifact://localhost/<id>/<wersja>/<live|still|thumb>` do ramki z `sandbox="allow-scripts"` (karta w rozmowie, `still`: bez skryptów).
+Miniatura na ekranie Makiety (`thumb`) uruchamia skrypty tylko strony, która bez nich byłaby pusta (`drawn_by_script`), z tymi samymi regułami co `live`.
 CSP strony nie pozwala na żaden adres, a brak własnego originu odbiera ciasteczka, pamięć przeglądarki i dostęp do okna Deska.
 Tauri uznaje każdy zarejestrowany schemat za lokalny, więc uprawnienia (`capabilities`) nie zatrzymałyby polecenia z ramki.
 Zatrzymuje je klucz IPC, którego ramka na macOS nie dostaje, a most i WebRTC są zabierane skryptem w każdej ramce (`page::plugin`).
@@ -502,7 +511,7 @@ Schemat odpowiada tylko oknom `main` i `session-*` i tylko odblokowanemu Deskowi
 Sprawdzenie izolacji w prawdziwym oknie, po każdej zmianie `page.rs`, `hints.rs`, CSP albo wersji `tauri`/`wry`:
 
 1. Uruchom `nc -lk 127.0.0.1 47999`.
-2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku, w panelu i w dużym oknie.
+2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku, w panelu, w dużym oknie i na płótnie ekranu Makiety.
    Próbny Desk ma mieć wbudowany interfejs: z serwera Vite okno nie dostaje CSP z `tauri.conf.json`, a to jego `frame-src` nie pozwala stronie przejść pod inny adres.
 3. Każda linia listy ma zaczynać się od `closed`, nikt nie może połączyć się z portem, a makieta, która próbuje sama się zaakceptować, ma dalej czekać na ocenę.
 
@@ -515,7 +524,19 @@ Makieta HTML dostaje ramkę wielkości okna komputera (1600×1000) i jest skalow
 Po wczytaniu strona podaje swój rozmiar wiadomością `deskArtifact` (skrypt Deska w `page.rs`); okno bierze z niej tylko dwie liczby, raz i tylko od tej ramki.
 Decyzja dotyczy wersji, którą właściciel ma przed oczami; nowsza nie podmienia jej sama.
 Strona działa w tym samym procesie co okno, więc nieskończona pętla w jej skrypcie zatrzyma Deska.
-Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`).
+Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.running` w `localStorage`: jedna linia na każdą stronę, która wtedy działała).
+
+Ekran „Makiety” (`MockupsView`, trasa `/makiety`) pokazuje artefakty wszystkich projektów; znak na jego ikonie liczy `Shell` z tej samej listy.
+Miniatury ze skryptami startują po dwie naraz i tylko te, które widać.
+Zwykłe zamknięcie Deska (`host::quit`) uprzedza okna zdarzeniem `desk-goodbye`, żeby działające wtedy strony nie wyglądały na te, które go zawiesiły; okno, które wisi, tego nie usłyszy.
+Po nagłym zamknięciu ekran mówi, że pokazuje makiety bez skryptów, i jednym przyciskiem uruchamia je znowu.
+
+**Płótno** (`MockupCanvas`, `Canvas`, `canvasModel.ts`): makiety jednego projektu leżą jako ramki 1600×1000.
+Dopóki właściciel nie jest w środku, na stronie leży osłona, a ramka jest `inert`, więc każdy gest dotyczy płótna; widać wtedy miniaturę `thumb`.
+Po wejściu na miniaturze staje ramka `live`; trzy ostatnio odwiedzone działają dalej, starsze znów są miniaturami.
+Widok jest rysowany poza Reactem jedną transformacją, a własną warstwę ma tylko w ruchu: po zatrzymaniu WebKit rysuje strony od nowa w tym powiększeniu, więc są ostre.
+Ułożenie, przybliżenie i miejsce pamięta `desk2.canvas:<projekt>` w `localStorage`.
+Esc wciśnięty w stronie dociera do okna jako `{deskArtifact: "leave"}` ze skryptu Deska w każdej ramce (`FRAME_GUARD`); okno przyjmuje go tylko od strony, w której właściciel jest, i od ramek w niej.
 
 ## 4. Frontend
 

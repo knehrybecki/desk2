@@ -9,7 +9,8 @@
 //!   frames it makes (`plugin`).
 //!
 //! `/<id>/<version>/live` runs the page's own scripts under these rules, `still`
-//! (thumbnails, cards) runs none.
+//! (cards) runs none. `thumb` (the screen Makiety) runs them only in a page that
+//! shows nothing without them, under the same rules as `live`.
 use super::store::Store;
 use super::{Artifact, Format};
 use crate::preview::{Doc, MERMAID_JS, render_scoped};
@@ -64,7 +65,13 @@ const FRAME_GUARD: &str = concat!(
   if (/^https?:/.test(top) && !/^https?:\/\/(tauri\.)?localhost(:\d+)?$/.test(top)) return;
   "#,
     take_away!(),
-    "\n})();"
+    r#"
+  // Escape leaves the page the owner works in on the canvas of the screen Makiety (Canvas.tsx). The
+  // window only takes it from that page; one that says it by itself just puts the owner outside.
+  addEventListener("keydown", (e) => {
+    if (e.isTrusted && e.key === "Escape") window.top.postMessage({ deskArtifact: "leave" }, "*");
+  }, true);
+})();"#
 );
 
 pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
@@ -95,11 +102,57 @@ pub fn serve(store: &Store, path: &str) -> Response<Vec<u8>> {
             .unwrap_or_else(|_| not_found());
     }
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
-    let [id, version, how @ ("live" | "still")] = parts[..] else { return not_found() };
+    let [id, version, how @ ("live" | "still" | "thumb")] = parts[..] else { return not_found() };
     let Ok(version) = version.parse::<u32>() else { return not_found() };
     match store.read(id, Some(version)) {
-        Ok((artifact, bytes)) => page(&artifact, bytes, how == "live"),
+        Ok((artifact, bytes)) => {
+            let live = how == "live" || (how == "thumb" && artifact.format == Format::Html && drawn_by_script(&bytes));
+            page(&artifact, bytes, live)
+        }
         Err(_) => not_found(),
+    }
+}
+
+/// Fewer letters than this are a title or "Loading…", not a page.
+const HARDLY_ANY: usize = 60;
+
+/// Whether an HTML page has a script and next to no text of its own: without scripts its picture would be empty.
+fn drawn_by_script(page: &[u8]) -> bool {
+    let page = String::from_utf8_lossy(page).to_ascii_lowercase();
+    let (mut rest, mut letters, mut script) = (page.as_str(), 0, false);
+    while letters < HARDLY_ANY {
+        let (text, tag) = rest.split_once('<').unwrap_or((rest, ""));
+        letters += text.chars().filter(|c| !c.is_whitespace()).count();
+        if tag.is_empty() {
+            break;
+        }
+        let name = tag.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
+        let end = match name {
+            _ if tag.starts_with("!--") => "-->",
+            "script" => "</script",
+            "style" => "</style",
+            "title" => "</title",
+            "template" => "</template",
+            "noscript" => "</noscript",
+            _ => ">",
+        };
+        script |= name == "script";
+        let after = if end.starts_with("</") { closed(tag, end) } else { tag.split_once(end).map(|(_, after)| after) };
+        let Some(after) = after else { break };
+        rest = after;
+    }
+    script && letters < HARDLY_ANY
+}
+
+/// What comes after the closing tag `end` ("</script"). A script may say `'</script'` in its own text:
+/// only a space, a slash or ">" after the name closes it.
+fn closed<'a>(mut tag: &'a str, end: &str) -> Option<&'a str> {
+    loop {
+        let (_, after) = tag.split_once(end)?;
+        if after.starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>') {
+            return Some(after.split_once('>').map_or("", |(_, after)| after));
+        }
+        tag = after;
     }
 }
 
@@ -200,12 +253,43 @@ mod tests {
         assert!(live.body.starts_with(GUARD) && live.body.ends_with(hostile));
         // The size of the page is all that Desk's own script tells the window.
         assert_eq!((GUARD.matches("postMessage(").count(), GUARD.contains("deskArtifact: [page.scrollWidth, page.scrollHeight]")), (1, true));
+        // Every frame says that the owner pressed Escape in it, and which key it was goes no further.
+        assert_eq!((FRAME_GUARD.matches("postMessage(").count(), FRAME_GUARD.contains("e.isTrusted && e.key === \"Escape\"")), (1, true));
         for guard in [GUARD, FRAME_GUARD] {
             assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("messageHandlers.ipc"));
         }
 
         let still = show(&store, &format!("/{}/1/still", a.id));
         assert_eq!((rule(&still.policy, "script-src"), rule(&still.policy, "sandbox")), ("'none'", ""));
+    }
+
+    #[test]
+    fn a_thumbnail_runs_only_a_page_that_would_be_empty_without_it() {
+        let words = "Zamówienia do wysłania dzisiaj, wczoraj i jutro, razem z dostawą do klienta";
+        for (page, drawn) in [
+            ("<div id=app></div><SCRIPT>draw('dużo tekstu, którego bez skryptu nikt nigdy nie zobaczy na tej stronie')</SCRIPT>".to_string(), true),
+            (format!("<title>{words}</title><style>p{{}}</style><!-- {words} --><noscript>{words}</noscript><p>Wczytuję…</p><script>1</script>"), true),
+            (format!("<p>{words}</p><script>1</script>"), false),
+            (format!("<script>1</script><h1 title=\"{words}\">Koszyk</h1>"), true),
+            ("<svg><circle/></svg>".to_string(), false),
+            ("<script>nigdy nie zamknięty".to_string(), true),
+            // The mockups of Desk put a page into a frame this way.
+            (format!("<script>w.srcdoc = s.replaceAll('<\\\\/script', '</script'); /* {words} */</script >"), true),
+            (String::new(), false),
+        ] {
+            assert_eq!(drawn_by_script(page.as_bytes()), drawn, "{page}");
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::new(tmp.path().into());
+        let shown = |page: &str, how: &str| {
+            let a = store.create("/p", "A", Kind::Mockup, html(page)).unwrap();
+            show(&store, &format!("/{}/1/{how}", a.id)).policy
+        };
+        let (empty, full) = ("<script>draw()</script>", format!("<p>{words}</p><script>1</script>"));
+        // The nonce of a page without its own is not used, so equal rules are equal texts.
+        assert_eq!(shown(empty, "thumb"), shown(empty, "live"), "the very rules of a live page");
+        assert_eq!(shown(&full, "thumb"), shown(&full, "still"));
+        assert_eq!(rule(&shown(empty, "still"), "script-src"), "'none'");
     }
 
     #[test]

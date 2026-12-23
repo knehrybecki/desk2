@@ -816,9 +816,10 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         .download_and_install(|_, _| {}, || crate::routing_runtime::downloaded(Some(version.to_string())))
         .await
         .map_err(|e| format_updater_error(&e.to_string()))?;
+    crate::artifacts::host::goodbye(app);
     let handle = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
+        std::thread::sleep(std::time::Duration::from_millis(200));
         handle.restart();
     });
     Ok(())

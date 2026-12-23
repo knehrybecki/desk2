@@ -153,6 +153,21 @@ pub(crate) fn remember_parent(state: &Path, slug: &str, parent: Option<&str>) ->
     done.map_err(|e| e.to_string())
 }
 
+/// Writes down that a new session begins under this slug, which others may have had before.
+pub(crate) fn begins(state: &Path, slug: &str, resumes: Option<&str>) -> Result<(), String> {
+    let marker = marker(state, slug).ok_or("Invalid tile id")?;
+    // The conversation this very tile had goes on.
+    if resumes.is_some_and(|id| std::fs::read_to_string(&marker).is_ok_and(|was| was == id) || hooks::last_conversation(state, slug).as_deref() == Some(id)) {
+        return Ok(());
+    }
+    std::fs::write(marker.with_extension("born"), chrono::Utc::now().timestamp_millis().to_string()).map_err(|e| e.to_string())
+}
+
+/// When the session of this slug began; `None`: before Desk wrote it down.
+pub(crate) fn born(state: &Path, slug: &str) -> Option<i64> {
+    std::fs::read_to_string(marker(state, slug)?.with_extension("born")).ok()?.trim().parse().ok()
+}
+
 /// How many sessions stood above this one when it was given its work. Kept apart from the tree: closing one of them
 /// must not let those below open more. One that cannot be read counts as very deep.
 pub(crate) fn depth(state: &Path, slug: &str) -> u32 {
@@ -301,6 +316,23 @@ impl Tiles {
 mod tests {
     use super::*;
     use crate::orchestrator::git;
+
+    #[test]
+    fn a_new_session_under_a_used_name_has_its_own_beginning() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(born(tmp.path(), "a"), None);
+        begins(tmp.path(), "a", None).unwrap();
+        let first = born(tmp.path(), "a").unwrap();
+        // The same conversation goes on; another one does not.
+        let (own, other) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+        remember(tmp.path(), "a", Some(own)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        begins(tmp.path(), "a", Some(own)).unwrap();
+        assert_eq!(born(tmp.path(), "a"), Some(first));
+        begins(tmp.path(), "a", Some(other)).unwrap();
+        assert!(born(tmp.path(), "a").unwrap() > first);
+        assert!(begins(tmp.path(), "../a", None).is_err() && born(tmp.path(), "../a").is_none());
+    }
 
     #[test]
     fn a_delegated_session_is_closed_only_when_its_work_is_taken_over() {

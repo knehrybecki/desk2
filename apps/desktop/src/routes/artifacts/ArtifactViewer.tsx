@@ -164,7 +164,7 @@ function View({ artifact, all, first, place, put }: { artifact: Artifact; all: A
  * The whole window of Desk for the artifact. It stays where it is in the document and only goes to the top layer:
  * moved elsewhere, the page would start anew. Escape first closes the list, then this.
  */
-function useFullScreen(list: boolean, closeList: () => void) {
+export function useFullScreen(list: boolean, closeList: () => void) {
   const [full, setFull] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -192,8 +192,18 @@ function useFullScreen(list: boolean, closeList: () => void) {
   return { full, setFull, root };
 }
 
+/** Desk sends the decision by itself (artifacts/news.rs); here is how far it got. */
+function whoKnows({ telling }: Artifact, decision: ArtifactVersion["decision"]): string {
+  if (telling === "now") return decision ? "Wysyłam Twoją decyzję agentowi…" : "Wysyłam agentowi, że cofasz decyzję…";
+  if (telling === "closed") return "Decyzja czeka zapisana: sesja, która zrobiła makietę, i jej Kierownik są zamknięci.";
+  if (telling === "busy") return "Decyzja czeka zapisana: sesja nie może jej teraz przyjąć. Desk spróbuje znowu.";
+  if (decision?.told) return decision.told.lead ? "Sesja, która zrobiła makietę, jest zamknięta. Decyzję dostał jej Kierownik." : "Agent dostał Twoją decyzję.";
+  if (decision) return decision.verdict === "accepted" ? "Agent może budować według tej wersji." : "Agent przeczyta uwagę, gdy zajrzy do makiety.";
+  return "Agent czeka z budową na Twoją decyzję.";
+}
+
 /** What the owner may do with the version on the screen. Agents have no way to do any of it. */
-function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact; version: ArtifactVersion; newest: boolean; put: (a: Artifact) => void; pick: (n: number) => void }) {
+export function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact; version: ArtifactVersion; newest: boolean; put: (a: Artifact) => void; pick: (n: number) => void }) {
   const tr = useTr();
   const draft = `${artifact.id}/${version.n}`;
   const [writing, setWriting] = useState(drafts.has(draft));
@@ -305,12 +315,8 @@ function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact
             {tr("Cofnij decyzję")}
           </button>
         )}
-        <span className="caption muted">
-          {decision?.verdict === "changes"
-            ? tr("Napisz agentowi, żeby poprawił makietę. Twoją uwagę przeczyta sam.")
-            : decision
-              ? tr("Agent może budować według tej wersji.")
-              : tr("Agent czeka z budową na Twoją decyzję.")}
+        <span className="caption muted" role="status">
+          {tr(whoKnows(artifact, decision))}
         </span>
       </div>
     </footer>

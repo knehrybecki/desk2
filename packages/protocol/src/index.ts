@@ -858,6 +858,8 @@ export interface ArtifactDecision {
   verdict: ArtifactVerdict;
   note: string;
   atMs: number;
+  /** The session that got it from Desk; `lead`: its Kierownik, because the session itself was closed. */
+  told?: { atMs: number; to: string; lead: boolean };
 }
 
 export interface ArtifactVersion {
@@ -888,6 +890,8 @@ export interface Artifact {
   /** The newest one. */
   version: number;
   state: ArtifactState | null;
+  /** The last decision has not reached a session yet: `closed` and `busy` say why it waits. */
+  telling?: "now" | "closed" | "busy" | null;
   decision: ArtifactDecision | null;
   /** From the oldest; never empty. */
   versions: ArtifactVersion[];
