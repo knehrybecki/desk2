@@ -61,7 +61,7 @@ export interface ChatState {
   currentModel: string | null;
   busy: boolean;
   usage: ChatUsage | null;
-  /** Claude / Codex session id of the last finished turn (to resume or save the conversation). */
+  /** Claude / Codex session id (to resume or save the conversation), known from the first words of the agent. */
   sessionId: string | null;
   /** First permission request that was not answered yet. */
   pending: PermissionDetails | null;
@@ -317,6 +317,8 @@ export function reduceEvent(state: ChatState, ev: ChatEvent, at: number): ChatSt
         return { ...t, blocks: open < 0 ? [...t.blocks, block] : t.blocks.map((b, i) => (i === open ? block : b)) };
       });
     }
+    case "session":
+      return ev.sessionId === state.sessionId ? state : { ...state, sessionId: ev.sessionId };
     case "turn_end": {
       const next = withAgent(state, (t) => ({ ...t, running: false, interrupted: ev.interrupted, endedAt: at, blocks: settleAnswer(t.blocks) }));
       return { ...next, busy: false, pending: null, sessionId: ev.sessionId ?? state.sessionId };

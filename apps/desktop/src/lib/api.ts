@@ -1749,6 +1749,8 @@ export const api = {
   mirrorAnswer: async (chatId: string, requestId: string, allow: boolean): Promise<void> => {
     if (isTauriRuntime()) await invoke("mirror_answer", { chatId, requestId, allow });
   },
+  chatKnownSession: async (chatId: string, agent: string, account: string | undefined): Promise<string | null> =>
+    isTauriRuntime() ? invoke<string | null>("chat_known_session", { chatId, agent, account: account ?? null }) : null,
   chatClose: async (chatId: string): Promise<void> => {
     if (isTauriRuntime()) await invoke("chat_close", { chatId });
     else fixtureStop(chatId);

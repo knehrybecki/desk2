@@ -70,6 +70,8 @@ export interface ChatBackend {
   start(chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, perm: ChatPermission, resume: string | null, options?: {disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null | void>;
   resolveAuto?: (prompt: string, options: ChatRouteOptions) => Promise<RouteDecision>;
   send(chatId: string, text: string, attachments: ChatAttachment[]): Promise<void>;
+  /** The agent conversation that this chat held last, as the core keeps it. Null: none that this account can continue. */
+  known?(chatId: string, agent: string, account: string | undefined): Promise<string | null>;
   interrupt(chatId: string): Promise<void>;
   /** A message for the running turn; rejects when the agent cannot take it now. */
   /** Takes back a message given with `steer`. False: the agent has read it. */
@@ -106,6 +108,11 @@ export interface ApiFallbackBackend {
 /** The CLI sometimes gives no reset time; a Claude subscription window is five hours. */
 export const DEFAULT_QUOTA_WAIT_MS = 5 * 60 * 60 * 1000;
 const MAX_AUTO_RETRIES = 4;
+/** What Claude says when it has no transcript for `--resume`. */
+const NO_CONVERSATION = /No conversation found with session ID/i;
+/** So much of the end of a lost conversation goes to its new agent. */
+const LOST_CONTEXT = 60_000;
+const NOT_RESUMED = "**Desk nie mógł wznowić tej rozmowy**, bo agent nie ma już jej zapisu na tym koncie. Od tego miejsca pracuje nowy agent. Dostał od Deska treść tego, co widać wyżej, ale nie zna swoich wcześniejszych kroków.";
 const AUTO_EXCLUDE_TTL_MS = 15 * 60 * 1000;
 
 const LIMIT_ERROR_PATTERNS = [
@@ -290,7 +297,7 @@ export class ChatStore {
 
   /** What the agent was to be told belongs to the conversation that was here. */
   private forgetNotes(id: string) {
-    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes]) kept.delete(id);
+    for (const kept of [this.memoryInjected, this.injectedBotContext, this.forkContext, this.notes, this.unknown, this.gone]) kept.delete(id);
   }
 
   subscribe = (l: () => void) => {
@@ -371,7 +378,15 @@ export class ChatStore {
         }
       }
     }
-    for (const id of touched) this.settle(id);
+    for (const id of touched) {
+      this.settle(id);
+      const t = this.threads.get(id);
+      if (!t || t.chat.busy || !this.gone.delete(id)) continue;
+      // The next message must not run into the same wall.
+      if (t.meta.started) void this.closeProcess(id);
+      this.threads.set(id, { meta: { ...t.meta, started: false }, chat: { ...t.chat, sessionId: null } });
+      this.unknown.add(id);
+    }
     this.publish();
     for (const id of touched) {
       this.releaseHeld(id);
@@ -405,12 +420,13 @@ export class ChatStore {
     const t = this.threads.get(e.chatId);
     if (t?.meta.started === false && e.type !== "persistent") {
       // Stopped in its first answer, it is only now known which conversation goes on after `resume`.
-      if (e.type === "turn_end" && e.sessionId && !t.chat.sessionId && this.suspended.has(e.chatId)) {
+      if ((e.type === "turn_end" || e.type === "session") && e.sessionId && !t.chat.sessionId && this.suspended.has(e.chatId)) {
         this.threads.set(e.chatId, { ...t, chat: { ...t.chat, sessionId: e.sessionId } });
         this.publish();
       }
       return;
     }
+    if (e.type === "error" && NO_CONVERSATION.test(e.message)) this.gone.add(e.chatId);
     this.enqueue(e.chatId, { type: "event", event: e, at: this.now() });
     if (e.type === "claude_quota" && e.status === "credits_required" && !t?.meta.autoModel && !(t?.meta.autoFailover && this.backend.resolveAuto)) {
       void this.activateFallback(e.chatId, e.resetsAt);
@@ -628,8 +644,43 @@ export class ChatStore {
     this.notes.set(id, text);
   }
 
+  /** Conversations with messages whose agent session is not known: they must not start anew without a word. */
+  private unknown = new Set<string>();
+  /** The agent said that it has no such conversation. */
+  private gone = new Set<string>();
+
+  /** A tool-free chat gets an empty folder of its own, and there each process is a new conversation. */
+  private static fresh = (meta: ThreadMeta) => meta.perm === "read" && !meta.cwd;
+
+  /**
+   * The agent session of a conversation that lost its id: from the core, which hears it first. When there is none to go
+   * on with, the conversation says so, and the new agent gets what was said so far.
+   */
+  private async findSession(id: string, g: number): Promise<void> {
+    const { meta } = this.threads.get(id)!;
+    const found = ChatStore.fresh(meta) ? null : await this.backend.known?.(id, threadModel(meta).agent, meta.account).catch(() => null);
+    const t = this.threads.get(id);
+    if (!t || !this.isCurrent(id, g)) return;
+    this.unknown.delete(id);
+    if (found) {
+      this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: found } });
+      return this.publish();
+    }
+    const last = t.chat.turns.at(-1)?.role === "user" ? t.chat.turns.length - 1 : t.chat.turns.length;
+    const before = t.chat.turns.slice(0, last);
+    const said = before.map((x) => (x.role === "user" ? "User: " + x.text : "Assistant: " + x.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n"))).join("\n\n");
+    if (!before.length) return;
+    if (!this.forkContext.has(id)) this.forkContext.set(id, said.slice(-LOST_CONTEXT));
+    const at = this.now();
+    const words: Turn = { id: `lost${at}-${++this.n}`, role: "agent", at, endedAt: at, running: false, interrupted: false, error: null, blocks: [{ kind: "text", text: NOT_RESUMED }] };
+    this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null, turns: [...before, words, ...t.chat.turns.slice(last)] } });
+    this.publish();
+  }
+
   /** Inserts a ready thread (a kept conversation, browser fixtures). */
   seed(meta: ThreadMeta, chat: ChatState) {
+    if (!meta.mirror && chat.turns.length && (!chat.sessionId || ChatStore.fresh(meta))) this.unknown.add(meta.id);
+    else this.unknown.delete(meta.id);
     this.gen.set(meta.id, ++this.nextGen);
     this.threads.set(meta.id, { meta, chat });
     this.order = [...this.order.filter((id) => id !== meta.id), meta.id];
@@ -1131,6 +1182,12 @@ export class ChatStore {
           this.publish();
         }
         m = threadModel(cur.meta);
+      }
+      if (!cur.meta.started && this.unknown.has(id)) {
+        await this.findSession(id, g);
+        if (!this.isCurrent(id, g)) return;
+        if (mySend.interrupted) { finishInterrupted(); return; }
+        cur = this.threads.get(id)!;
       }
       if (!cur.meta.started) {
         this.starting.add(id);

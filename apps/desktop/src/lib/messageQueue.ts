@@ -1,6 +1,7 @@
 import type { ChatEvent } from "@desk2/protocol";
 import { chatReducer, describeTool, emptyChat, type ChatState, type Turn } from "./chatModel";
 import { schedule, startArgs, type ChatBackend, type ChatStore, type PickedAttachment, type ThreadMeta } from "./chatStore";
+import { keepRoom } from "./keepRoom";
 import { isAcp, threadModel } from "./tileChat";
 
 /**
@@ -26,7 +27,7 @@ export interface QueuedMessage {
   error?: string;
 }
 
-type QueueStorage = Pick<Storage, "getItem" | "setItem">;
+type QueueStorage = Pick<Storage, "getItem" | "setItem"> & Partial<Pick<Storage, "key" | "length">>;
 interface Side { threadId: string; itemId: string; chat: ChatState }
 
 const STORAGE_KEY = "desk.chat-queue";
@@ -145,7 +146,14 @@ export class MessageQueue {
 
   private change(kept: Record<string, QueuedMessage[] | undefined>) {
     // `undefined` does not get into the JSON.
-    try { this.storage?.setItem(STORAGE_KEY, JSON.stringify({ ...this.stored(), ...kept })); } catch { /* full storage */ }
+    this.write({ ...this.stored(), ...kept });
+  }
+
+  /** In a full storage the shown history of long conversations makes room: a message of the owner exists nowhere else. */
+  private write(all: Record<string, QueuedMessage[] | undefined>) {
+    if (!this.storage) return;
+    const { storage } = this;
+    keepRoom({ getItem: (k) => storage.getItem(k), setItem: (k, v) => storage.setItem(k, v), key: (i) => storage.key?.(i) ?? null, get length() { return storage.length ?? 0; } }, STORAGE_KEY, JSON.stringify(all));
   }
 
   /** `mode`: a task from another session, which starts a turn of its own and has no part in the talk beside the work. Returns its id. */
@@ -427,7 +435,7 @@ export class MessageQueue {
     const kept = this.list(threadId).filter((m) => (m.mode !== "now" || m.state === "done"))
       .map((m) => ({ ...m, state: m.state === "sent" ? undefined : m.state, givenId: undefined, held: m.mode === "after" || m.mode === "during" || undefined, attachments: m.attachments.map((a) => ({ ...a, image: null })) }));
     if (kept.length) all[sessionId || threadId] = kept;
-    try { this.storage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* full storage: the queue still works until restart */ }
+    this.write(all);
   }
 }
 

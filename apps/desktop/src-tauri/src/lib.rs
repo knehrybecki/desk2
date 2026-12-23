@@ -4115,6 +4115,7 @@ pub fn run() {
             chat::chat_interrupt,
             chat::chat_steer,
             chat::chat_unsteer,
+            chat::chat_known_session,
             chat::control::chat_adjust,
             chat::title::chat_title,
             chat::chat_answer_permission,

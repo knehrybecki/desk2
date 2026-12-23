@@ -205,6 +205,83 @@ describe("KeptChats", () => {
     expect(kept.open("c1")).toBe(true);
   });
 
+  // 2026-12-23: the storage of the owner was full, every later write was lost, and the Manager started anew.
+  it("keeps the session of an open conversation although the storage is full of open ones", async () => {
+    const first = mk(memory(9_000));
+    first.createTile("lead");
+    first.createTile("other");
+    await first.talk("seschat:other", "Długa praca", "x".repeat(3_000), "sess-other", 2000);
+    for (let i = 0; i < 8; i++) await first.talk("seschat:lead", `Zadanie ${i}`, "y".repeat(1_000), "sess-old", 3000 + i);
+    // Another account: a new conversation, whose id comes with its first answer.
+    first.store.configure("seschat:lead", { account: "firma2" });
+    await first.talk("seschat:lead", "Kontynuuj", "z".repeat(2_000), "sess-new", 4000);
+
+    const again = mk(first.storage);
+    again.kept.revive("lead");
+    again.kept.revive("other");
+    expect(again.store.get("seschat:lead")!.chat.sessionId).toBe("sess-new");
+    expect(again.store.get("seschat:lead")!.chat.turns.at(-1)).toMatchObject({ role: "agent", blocks: [{ text: "z".repeat(2_000) }] });
+    expect(again.store.get("seschat:other")!.chat.sessionId).toBe("sess-other");
+  });
+
+  it("knows the session in the middle of the first answer", async () => {
+    const first = mk();
+    first.create("c1");
+    await first.store.send("c1", "Długie zadanie");
+    first.store.handleEvent({ chatId: "c1", type: "turn_start" });
+    first.store.handleEvent({ chatId: "c1", type: "session", sessionId: "sess-1" });
+    first.store.flush();
+
+    const again = mk(first.storage);
+    expect(again.store.get("c1")!.chat).toMatchObject({ sessionId: "sess-1", busy: false });
+  });
+
+  describe("without a known session after a restart", () => {
+    const lost = async (known?: ChatBackend["known"]) => {
+      const first = mk();
+      first.create("c1", { account: "claude-default" });
+      await first.talk("c1", "Plan", "Mam plan.", "sess-1", 2000);
+      const raw = JSON.parse(first.storage.getItem("desk2.loose.c1")!);
+      first.storage.setItem("desk2.loose.c1", JSON.stringify({ ...raw, sessionId: null }));
+      const again = mk(first.storage);
+      if (known) Object.assign(again.b, { known });
+      return again;
+    };
+    const resumed = (b: { start: { mock: { calls: unknown[][] } } }) => b.start.mock.calls.map((c) => c[6]);
+
+    it("goes on with the one the core remembers", async () => {
+      const known = vi.fn(async () => "sess-1");
+      const { store, b } = await lost(known);
+      await store.send("c1", "Dalej");
+      expect(known).toHaveBeenCalledWith("c1", "claude", "claude-default");
+      expect(resumed(b)).toEqual(["sess-1"]);
+      expect(b.send).toHaveBeenCalledWith("c1", "Dalej", []);
+      expect(store.get("c1")!.chat.turns).toHaveLength(3);
+    });
+
+    it("says so in the conversation when there is none, and hands over what was said", async () => {
+      const { store, b } = await lost(async () => null);
+      await store.send("c1", "Dalej");
+      expect(resumed(b)).toEqual([null]);
+      const { turns } = store.get("c1")!.chat;
+      expect(turns.map((t) => t.role)).toEqual(["user", "agent", "agent", "user"]);
+      expect(turns[2]).toMatchObject({ running: false, blocks: [{ kind: "text", text: expect.stringContaining("nie mógł wznowić") }] });
+      const sent = (b.send.mock.calls as unknown[][])[0][1];
+      expect(sent).toContain("Assistant: Mam plan.");
+      expect(sent).not.toContain("nie mógł wznowić");
+    });
+
+    it("does not try a conversation again that the agent does not have", async () => {
+      const { store, b, talk } = await lost(vi.fn(async () => "sess-1").mockResolvedValueOnce("sess-1").mockResolvedValue(null as unknown as string));
+      await store.send("c1", "Dalej");
+      for (const e of [{ type: "turn_start" }, { type: "error", message: "No conversation found with session ID: sess-1" }, { type: "turn_end", sessionId: "sess-1", interrupted: false }]) store.handleEvent({ chatId: "c1", ...e } as ChatEvent);
+      store.flush();
+      await talk("c1", "Jeszcze raz", "Jestem.", "sess-2", 3000);
+      expect(resumed(b)).toEqual(["sess-1", null]);
+      expect(store.get("c1")!.chat.sessionId).toBe("sess-2");
+    });
+  });
+
   it("gives up the shown history of the oldest conversation when the storage is full", async () => {
     const { store, create, talk, kept } = mk(memory(2650));
     for (const [i, id] of ["c1", "c2", "c3"].entries()) {
