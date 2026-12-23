@@ -11,7 +11,7 @@ import { ChangesScreen, FilesScreen, ReviewScreen } from './src/desk/FileScreens
 import { BotFormSheet, NEW_BOT } from './src/desk/BotForm';
 import { HomeScreen, Offline, SearchScreen } from './src/desk/Home';
 import { Bell, InboxScreen, NoticeSwitches, type Say } from './src/desk/Inbox';
-import { afterAct, bellOf, muteActs, newsIn, newsOf } from './src/desk/inboxLogic';
+import { afterAct, bellOf, muteActs, newsIn, newsOf, partsOf } from './src/desk/inboxLogic';
 import { inboxWords } from './src/desk/inboxWords';
 import { BotsScreen, Tabs, UsageScreen, type Tab } from './src/desk/ListScreens';
 import { ALL_RIGHTS, NEW_TALK, agentName, ago, allFiles, finished, folderName, greeting, inSession, isShell, kindOf, modelName, places, sessionRows, sessionTitle, talkRows, terminalModels, waits, type Place, type Wait } from './src/desk/logic';
@@ -973,6 +973,7 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
       default: return (
         <HomeScreen
           bell={noInbox ? undefined : <Bell i={i} inbox={inbox ?? NO_INBOX} onPress={() => go('notifications')} />}
+          listed={on && inbox && !waiting.length ? partsOf(inbox).waiting.length : 0} onList={() => go('notifications')}
           w={w} locale={locale} now={now} greeting={greeting(new Date(now), overview?.owner ?? '', w)} online={on} loading={sessions === null} message={homeError ?? silent} banner={banner}
           note={online === false ? (last?.seen ? w.lastKnown(when(last.seen)) : '') : sessions ? w.nowRuns(rows.filter((r) => r.group === 'working').length, waiting.length) : ''}
           waits={on ? waiting : NONE} busy={approvals.answering || deciding} onAllow={(x) => onWaitAnswer(x, true)} onReject={(x) => onWaitAnswer(x, false)} onWait={onWait} places={placed} talks={talked} usage={usage ?? NONE} toReview={toReview}

@@ -52,17 +52,19 @@ function WaitCard({ w, wait, busy, onAllow, onReject, onOpen }: { w: Words; wait
   );
 }
 
-export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, bell, waits, busy, onAllow, onReject, onWait, places, talks, usage, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
+export function HomeScreen({ w, locale, now, greeting, note, online, loading, message, banner, bell, listed, onList, waits, busy, onAllow, onReject, onWait, places, talks, usage, toReview, onNew, onTalks, onTalk, onVoice, onOpen, onSessions, onAccounts, onMockups, onSearch }: {
   w: Words; locale: string; now: number; greeting: string; note: string; online: boolean; loading: boolean; message: string | null; banner: ReactNode;
   /** The way to the inbox, next to the search. */
   bell?: ReactNode;
+  /** How much waits only in the inbox, when no card here says it. */
+  listed: number; onList: () => void;
   waits: Wait[]; busy: boolean; onAllow: (wait: Wait) => void; onReject: (wait: Wait) => void; onWait: (wait: Wait) => void;
   places: Place[]; talks: TalkRow[]; usage: PhoneUsage[]; toReview: number;
   onNew: () => void; onTalks: () => void; onTalk: (id: string) => void; onVoice: () => void; onOpen: (slug: string) => void;
   onSessions: () => void; onAccounts: () => void; onMockups: () => void; onSearch: () => void;
 }) {
   const live = liveProjects(places);
-  const empty = !waits.length && !live.length && !talks.length && !usage.length && !toReview;
+  const empty = !waits.length && !listed && !live.length && !talks.length && !usage.length && !toReview;
   return (
     <Page>
       <Scroll middle={empty}>
@@ -80,6 +82,7 @@ export function HomeScreen({ w, locale, now, greeting, note, online, loading, me
             </View>
           </Group>
         ) : null}
+        {listed ? <Group><Row d={ICON.bell} title={w.isWaiting} label={`${w.isWaiting}: ${listed}`} right={<Count n={listed} waiting />} onPress={onList} /></Group> : null}
         {toReview ? <Group><Row d={ICON.mockups} title={w.tabMockups} note={w.toReview(toReview)} onPress={onMockups} /></Group> : null}
         {live.length ? (
           <Group name={w.liveProjects} right={<Link label={w.allSessions} onPress={onSessions} />}>

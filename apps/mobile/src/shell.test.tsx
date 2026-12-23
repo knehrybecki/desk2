@@ -258,6 +258,19 @@ describe('what waits for the user', () => {
     expect(seen()).toEqual([{ kind: 'inbox', act: { act: 'seen', chat: slug } }]);
   });
 
+  it('Start never says that nothing waits while the list has something', async () => {
+    const mockup = entry({ kind: 'mockup', chat: 'mockup:m1', request: null });
+    const { get, world, pass } = await shell({ on: listed({ rows: [mockup, entry({ id: 'd', kind: 'finished', part: 'finished' })] }) });
+    expect(get('HomeScreen')).toMatchObject({ waits: [], listed: 1 });
+    get('HomeScreen').onList();
+    await pass(0);
+    expect(get('InboxScreen').inbox.rows).toHaveLength(2);
+    get('InboxScreen').onBack();
+    world.on.inbox = listed({ rows: [] }).inbox;
+    await pass(12_000);
+    expect(get('HomeScreen').listed).toBe(0);
+  });
+
   it('shows nothing of the list once Desk is locked', async () => {
     const { get, world, pass, more } = await shell({ on: listed({ rows: [entry()] }) });
     await more('notifications');
