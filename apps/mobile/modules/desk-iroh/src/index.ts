@@ -22,6 +22,8 @@ export interface DeskIrohNative {
   startKeepAlive?(secretKeyHex: string, node: string, relay: string | null, addrs: string[], notices: boolean, english: boolean): Promise<boolean>;
   /** Android only: removes the shown notices; the user is in the app now. */
   clearNotices?(): Promise<void>;
+  /** Android only: the conversation on the screen, which needs no notice of its own. */
+  setOpenChat?(chat: string | null): void;
   /** Android only: stops the P2P background keep-alive service. */
   stopKeepAlive?(): Promise<void>;
 }

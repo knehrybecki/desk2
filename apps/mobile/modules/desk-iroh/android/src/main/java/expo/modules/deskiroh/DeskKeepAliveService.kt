@@ -30,6 +30,8 @@ class DeskKeepAliveService : Service() {
     const val NOTICE_CHANNEL_ID = "approval_requests"
     const val NOTICE_ID = 4202
     @Volatile private var running: DeskKeepAliveService? = null
+    /** The conversation open in the app, as Desk names it. */
+    @Volatile var openChat: String? = null
 
     internal fun start(context: Context, settings: LinkSettings): Boolean {
       LinkStore(context).save(settings)
@@ -174,9 +176,8 @@ class DeskKeepAliveService : Service() {
       manager.getNotificationChannel(NOTICE_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE)
 
     override fun show(notice: Notice): Boolean {
-      // In the app the same thing is on the screen already. A test is always shown: it was asked for.
       val process = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
-      if (process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND && notice.kind != "test") return true
+      if (notice.isOnScreen(process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, openChat)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
       val inbox = notice.kind == "desk-bot-reply"

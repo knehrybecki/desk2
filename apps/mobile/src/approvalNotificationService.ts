@@ -8,6 +8,7 @@ import {
   APPROVAL_NOTIFICATION_CHANNEL,
   APPROVAL_NOTIFICATION_ID_PREFIX,
   APPROVAL_NOTIFICATION_KIND,
+  DESK_PUSH_KIND,
   generateApprovalNonce,
   getApprovalActionOptions,
   getApprovalNotificationId,
@@ -46,18 +47,16 @@ export interface SubscribeApprovalNotificationResponsesOptions {
 }
 
 /**
- * Suppresses system notification alerts while the app is in the foreground;
- * the in-app banner/sheet/screen handles foreground requests.
+ * While the app is in front, the notifications it makes itself stay hidden: the same is on its screen.
+ * What Desk sends through Apple is shown. It may be about any conversation, and it does not say which one.
  */
 export function configureApprovalNotificationHandler(): void {
   if (Platform.OS === 'web') return;
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowBanner: false,
-      shouldShowList: false,
-      shouldPlaySound: false,
-      shouldSetBadge: false,
-    }),
+    handleNotification: async (notification) => {
+      const show = (notification.request.content.data as { kind?: unknown } | null)?.kind === DESK_PUSH_KIND;
+      return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
+    },
   });
 }
 
