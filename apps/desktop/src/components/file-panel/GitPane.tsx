@@ -147,7 +147,7 @@ export function GitPane({ root, onReview }: { root: string; onReview: () => void
           </div>
           {files.length > 0 && (
             <div className="fp-git-form">
-              <textarea rows={2} value={message} placeholder={t("rv.commitPlaceholder")} aria-label={t("rv.commitAria")}
+              <textarea data-sentence-end="off" rows={2} value={message} placeholder={t("rv.commitPlaceholder")} aria-label={t("rv.commitAria")}
                 onChange={(e) => setMessage(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canCommit) {

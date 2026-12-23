@@ -11,6 +11,7 @@ export const OPTION_KEYS = [
   ["chat", "Rozmowa", "⌘R"],
   ["sidebar", "Zwiń panel boczny", "⌘S"],
   ["bots", "Boty", "⌘⌥B"],
+  ["mockups", "Makiety", "⌘⌥M"],
   ["account", "Zmień konto Claude", "⌘⇧A"],
   ["preview", "Podgląd", "⌘W"],
   ["coffee", "Kawa", "⌘K"],

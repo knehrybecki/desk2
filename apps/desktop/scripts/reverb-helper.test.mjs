@@ -10,7 +10,7 @@ import { computeHelperStamp, canReuseCachedHelper } from "./reverb-helper.mjs";
 const root = new URL("../", import.meta.url);
 test("macOS app bundles the source-built voice helper, not model weights", () => {
   const config = JSON.parse(readFileSync(new URL("src-tauri/tauri.macos.conf.json", root)));
-  assert.deepEqual(config.bundle.externalBin, ["binaries/reverb-tts-helper"]);
+  assert.deepEqual(config.bundle.externalBin, ["binaries/reverb-tts-helper", "binaries/desk-fans"]);
   assert.notEqual(config.bundle.resources?.some((p) => /gguf|pte|safetensors/.test(p)), true);
   const build = readFileSync(new URL("scripts/reverb-helper.mjs", root), "utf8");
   assert.match(build, /createHash\("sha256"\)/);

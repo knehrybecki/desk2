@@ -153,7 +153,7 @@ export class Component extends DCLogic {
     };
     const tab = this.props.tab;
     const is = {};
-    ['general','dropdown','shortcuts','agents','chat','orchestration','projects','coffee','updates','privacy'].forEach(id => { is[id] = tab === id; });
+    ['general','dropdown','shortcuts','agents','chat','orchestration','projects','updates','privacy'].forEach(id => { is[id] = tab === id; });
     const read = combo => fmtKey(combo).replace('Spacja', this.tr('Spacja'));
     const bindings = OPTION_KEYS.map(([id, name], i) => {
       const initial = defaultCombo(id);
@@ -290,7 +290,6 @@ export class Component extends DCLogic {
       try { await actions.installUpdate(target.version); }
       catch (e) { this.setState({ update: 'available' }); toast(String(e)); }
     };
-    const coffee = p.coffee || { helperInstalled: false };
     const dropOn = !!layout.dropdown;
     const height = layout.dropdownHeight || 64;
     const speedValue = layout.dropdownAnimation === undefined ? 140 : layout.dropdownAnimation;
@@ -311,7 +310,7 @@ export class Component extends DCLogic {
         },
       },
       // --- Dropdown ---
-      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query, permission: !!coffee.helperInstalled },
+      s: { ...s, dropOn, height, hide: layout.dropdownAutohide !== false, autoClose, coordApprove, perAgentOpen: !!s.perAgentOpen, query: s.query },
       previewOnly:isBrowserPreview(), nativeOnly:!isBrowserPreview(), nativeUnavailable:this.tr(nativePl["native.unavailable"]), previewTerminal:isBrowserPreview() ? 'acme-crm $' : this.tr('Podgląd układu'), previewTerminal2:isBrowserPreview() ? 'desk_2.0 $' : '', speed, toggleDrop: () => { actions.toggleDropdown(!dropOn); this.setState({ preview: !dropOn }); },
       toggleHide: () => actions.patchLayout({ dropdownAutohide: layout.dropdownAutohide === false }),
       previewDrop: toggle('preview'), previewAction: s.preview ? this.tr('Schowaj podgląd') : this.tr('Pokaż podgląd'),
@@ -453,7 +452,6 @@ export class Component extends DCLogic {
         finally { this.setState({ addingFolder: false }); }
       },
       // --- Kawa ---
-      revoke: () => actions.revokeCoffee(), askPassword: !coffee.helperInstalled,
       // --- Aktualizacje ---
       appName, version, supportDir, tmuxCommand,
       checking, installing, confirming, available, updateFound: available, upToDate, unavailable,

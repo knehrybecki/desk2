@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- A new screen, Mockups, in the left bar (⌘⌥M, also in ⌘P): every mockup of your agents with a small picture, its state, version, agent, date and your note. Filter them by state and project. A dot on the icon says that something waits for your review. Documents and other artifacts are there too.
+- A canvas for mockups. Click one on the screen Mockups and all mockups of its project lie side by side. Move the canvas with two fingers, by dragging the background or with the space bar; zoom with a pinch, ⌘ and scrolling, ⌘+, ⌘− and ⌘0. Drag the frames where you like: Desk remembers the layout, the zoom and the place. Click a chosen mockup once more, or press Enter, and the page works for real; Esc leaves it. Versions, your review, the panel and full screen are at hand.
+- Accept a mockup or write what to change, and the session that saved it gets your decision and note by itself, clearly marked as yours. When that session is closed, its lead gets it; when that one is closed too, the decision waits. No agent can send such a message through Desk.
 - Artifacts open in a panel beside the conversation, on the screens Sessions and Conversations. The big window stays: the card and the notice offer both, and Desk remembers where you opened the last one. Versions, your review and going back to an older version work the same in both.
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.
@@ -13,7 +16,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The grid of Sessions has from 1 to 8 columns, set in its bar. A window too narrow for them scrolls sideways.
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
+- "Correct typos while writing" also puts in missing punctuation, in Polish and with fewer rules in English. A comma appears where the rule is certain (before "że", "który", "żeby", "bo", "ale", "gdy" and similar), and a full stop or a question mark when you send. A doubtful place stays as it is, and so do code, paths, commands, lists and short answers. Cmd+Z takes a mark back, and Desk does not put it in again. It works on your computer, without a model or a server.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
+- Options → Heat and coffee: what Desk does when the processor is hot. It can slow the programs that agents start, run the fans along a curve of up to four steps (macOS), and freeze the work of every session and chat at a limit you choose, until you click Resume. The settings of the classic Desk are taken over once.
+- While the classic Desk is running, Desk 2 only shows the temperature and leaves the fans and the sessions to it.
+- The panel behind the temperature says what Desk is doing about the heat. Options choose which parts it shows, and from which temperatures the number turns yellow and red.
+- The arrow keys choose a row in the Cmd+P palette. Enter, Cmd+Enter and Cmd+Backspace act on the chosen row.
 
 ### Changed
 - iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
@@ -21,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
+- The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.

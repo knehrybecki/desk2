@@ -45,6 +45,7 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { HeatSettings } from "@/components/HeatSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
@@ -115,7 +116,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart",
-  coffee: "kawa usypianie klapka bateria",
+  coffee: "kawa usypianie klapka bateria temperatura procesor przegrzanie wiatraki krzywa zwalnianie zatrzymanie panel kolory",
   updates: "aktualizacje wersja github",
   privacy: "prywatność dane blokada schowek",
 };
@@ -188,7 +189,7 @@ export function SettingsView() {
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
-          {tab === "browser" ? <BrowserComputerSection /> : <OtherSections tab={tab} />}
+          {tab === "browser" ? <BrowserComputerSection /> : tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
         </div>
@@ -488,7 +489,10 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
               <Stepper value={columns} min={1} max={8} disabled={autoPlace} labels={{ down: t("opt.columnsLess"), up: t("opt.columnsMore"), input: t("opt.columns") }} onChange={(n) => void updateLayout({ columns: n })} />
             </div>
             {row(tr("Pasek stanu"), <Switch label={tr("Pasek stanu")} checked={layout?.statusBar !== false} onChange={(v) => void updateLayout({ statusBar: v })} />)}
-            {row(t("opt.autocorrect"), <Switch label={t("opt.autocorrect")} checked={autocorrect} onChange={(v) => { if (!v) forgetKeptWords(); setPrefs({ autocorrect: v }); }} />)}
+            <div className="between">
+              <div>{t("opt.autocorrect")}<span className="opt-hint">{fmtHint(t("opt.autocorrectHint"))}</span></div>
+              <Switch label={t("opt.autocorrect")} checked={autocorrect} onChange={(v) => { if (!v) forgetKeptWords(); setPrefs({ autocorrect: v }); }} />
+            </div>
             {row(t("opt.notify"), <Switch label={t("opt.notify")} checked={layout?.notifications ?? true} onChange={(v) => void updateLayout({ notifications: v })} />)}
             {row(t("opt.winPlace"), <Switch label={t("opt.winPlaceAria")} checked={winPlace} onChange={(v) => void updateLayout({ winPlace: v })} />)}
             <div className="between">
@@ -591,7 +595,6 @@ function OtherSections({ tab }: { tab: Tab }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout } = useDesk();
-  const { data: coffee } = useQuery({ queryKey: ["coffee"], queryFn: () => api.coffeeStatus() });
   const { data: mcpStatus } = useQuery({ queryKey: ["mcp-status"], queryFn: () => api.mcpStatus(), refetchInterval: 5_000 });
   const version = deskVersion;
   if (!layout) return null;
@@ -641,10 +644,6 @@ function OtherSections({ tab }: { tab: Tab }) {
       }
     },
     removeFolder: (path: string) => updateLayout({ extraFolders: layout.extraFolders.filter((f) => f !== path) }),
-    revokeCoffee: async () => {
-      await api.coffeeRestore();
-      await qc.invalidateQueries({ queryKey: ["coffee"] });
-    },
     checkUpdate: () => api.updateCheck(),
     installUpdate: (v: string) => api.updateInstall(v),
     copy: (text: string) => {
@@ -663,7 +662,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       template={optionsTemplate}
       logic={OptionsLogic}
       props={{
-        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus,
+        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, mcpStatus,
         version, isDev, supportDir, tmuxSocket, actions, go, toast, tr,
       }}
       tr={tr}

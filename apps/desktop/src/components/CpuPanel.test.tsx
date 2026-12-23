@@ -12,17 +12,19 @@ const fake = vi.hoisted(() => ({
   invoke: vi.fn(),
   navigate: vi.fn(),
   setActiveSlug: vi.fn(),
+  layout: {} as Record<string, unknown>,
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: fake.invoke }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => fake.navigate }));
 vi.mock("@/state/chats", () => ({ useChats: () => ({ threads: [{ meta: { id: "bot:7", title: "Raporty", tile: null } }] }) }));
 vi.mock("@/state/deskContext", () => ({
   useDesk: () => ({
-    sessions: [session], hiddenSessions: [], projects: [{ path: project, name: "shop" }], layout: { titles: {} }, setActiveSlug: fake.setActiveSlug,
+    sessions: [session], hiddenSessions: [], projects: [{ path: project, name: "shop" }], layout: { titles: {}, ...fake.layout }, setActiveSlug: fake.setActiveSlug,
   }),
 }));
 
 import { CpuChip } from "./CpuPanel";
+import type { ThermalStatus } from "@/lib/thermal";
 
 const details: CpuDetails = {
   celsius: 78.4,
@@ -36,6 +38,12 @@ const details: CpuDetails = {
   ],
   busiest: { owner: "s2", program: "$& node", percent: 27 },
 };
+
+const thermal: ThermalStatus = {
+  celsius: 78, limit: 0, fanSteps: [], fanStep: null, fanMargin: 7, slowed: false, processes: 0, cannotSlow: null, fans: null,
+  emergency: 0, halted: false, frozen: 0, jobs: 0, hottest: null, cores: null, haltedBy: null, sees: "cores", standby: false,
+};
+const show = (status: ThermalStatus) => act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CpuChip status={status} /></QueryClientProvider>));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -58,7 +66,8 @@ beforeEach(async () => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CpuChip celsius={78.4} /></QueryClientProvider>));
+  fake.layout = { thermalColors: { warm: 75, hot: 90 } };
+  await show(thermal);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -82,8 +91,8 @@ describe("the temperature in the status bar", () => {
   it("goes to the tile a process belongs to, and closes on Escape or a click outside", async () => {
     await open();
     // A bot has no tile: its name is no button.
-    expect([...panel()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["shop · Claude Code #2", "shop · Claude Code #2"]);
-    await click(panel()!.querySelector("button")!);
+    expect([...panel()!.querySelectorAll("section button")].map((b) => b.textContent)).toEqual(["shop · Claude Code #2", "shop · Claude Code #2"]);
+    await click(panel()!.querySelector<HTMLElement>("section button")!);
     expect(panel()).toBeNull();
     expect(fake.setActiveSlug).toHaveBeenCalledWith("s2");
     expect(fake.navigate).toHaveBeenCalledWith({ to: "/sessions" });
@@ -98,6 +107,34 @@ describe("the temperature in the status bar", () => {
     expect(panel()).not.toBeNull();
     await act(async () => void document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
     expect(panel()).toBeNull();
+  });
+
+  it("tells what Desk does, and hides the parts turned off in Options", async () => {
+    fake.layout = { cpuHidden: ["state", "history", "details", "load"] };
+    await show({ ...thermal, limit: 75, slowed: true, processes: 6 });
+    expect(chip().textContent).toBe("78° zwalniam: 6");
+    await open();
+    expect(panel()!.textContent).not.toMatch(/Bezczynny|średnio|15 minut|zwalnia programy/);
+    await click(panel()!.querySelector<HTMLElement>("header button")!);
+    expect(panel()).toBeNull();
+    expect(fake.navigate).toHaveBeenCalledWith({ to: "/settings", search: { tab: "coffee" } });
+  });
+
+  it("asks for no processes when their part is hidden", async () => {
+    fake.layout = { cpuHidden: ["top"] };
+    await show({ ...thermal });
+    await click(chip());
+    expect(fake.invoke).toHaveBeenCalledWith("cpu_details", { processes: false });
+  });
+
+  it("resumes the work after an emergency stop from the bar", async () => {
+    fake.layout = { cpuHidden: ["state"] };
+    await show({ ...thermal, emergency: 95, halted: true, frozen: 12, haltedBy: "temperature" });
+    expect(chip().textContent).toBe("78° zatrzymane: 12");
+    await click(host.querySelector<HTMLElement>(".heat-resume")!);
+    expect(fake.invoke).toHaveBeenCalledWith("thermal_resume");
+    await click(chip());
+    expect(panel()!.textContent).toContain("zatrzymana awaryjnie");
   });
 
   it("says when the reading fails", async () => {

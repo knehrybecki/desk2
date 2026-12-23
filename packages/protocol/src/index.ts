@@ -39,8 +39,35 @@ export interface ProjectGroup {
   name: string;
 }
 
+/** What Desk does when the processor is hot. */
+export type ThermalMode = "off" | "slow" | "together" | "fans";
+
+/** From `celsius` the fans run at `percent` of their maximum. */
+export interface FanStep {
+  celsius: number;
+  percent: number;
+}
+
+/** The temperature turns yellow and red from these, °C. */
+export interface ThermalColors {
+  warm: number;
+  hot: number;
+}
+
 export interface Layout {
   statusBar?: boolean;
+  /** Overheating (src-tauri/src/thermal.rs); temperatures in °C, `fanWait` in seconds. */
+  thermalMode?: ThermalMode;
+  thermalLimit?: number;
+  fanSteps?: FanStep[];
+  fanMargin?: number;
+  fanWait?: number;
+  emergencyOn?: boolean;
+  emergencyAt?: number;
+  /** Null: they follow the limits. */
+  thermalColors?: ThermalColors | null;
+  /** Hidden parts of the processor panel. */
+  cpuHidden?: string[];
   /** Account choices are metadata only; credentials remain in the CLI directories. */
   tileAccounts?: Record<string, string>;
   projectAccounts?: Record<string, string>;
@@ -831,6 +858,8 @@ export interface ArtifactDecision {
   verdict: ArtifactVerdict;
   note: string;
   atMs: number;
+  /** The session that got it from Desk; `lead`: its Kierownik, because the session itself was closed. */
+  told?: { atMs: number; to: string; lead: boolean };
 }
 
 export interface ArtifactVersion {
@@ -861,6 +890,8 @@ export interface Artifact {
   /** The newest one. */
   version: number;
   state: ArtifactState | null;
+  /** The last decision has not reached a session yet: `closed` and `busy` say why it waits. */
+  telling?: "now" | "closed" | "busy" | null;
   decision: ArtifactDecision | null;
   /** From the oldest; never empty. */
   versions: ArtifactVersion[];
