@@ -27,11 +27,22 @@ mod persistent;
 mod persistent_tools;
 pub mod claude_import;
 pub mod claude_projects;
+mod admin;
 pub mod coffee;
 pub mod context_open;
 pub mod conversations;
+mod core_temps;
 mod cpu;
 pub mod delegation;
+// The helper (fans-helper) uses the writing half.
+#[allow(dead_code)]
+mod fan_control;
+mod fans;
+#[cfg(target_os = "macos")]
+mod smc;
+// The systemd half is for Linux; its tests run everywhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod thermal;
 pub mod discovery;
 pub mod drag;
 pub mod dropdown;
@@ -1517,24 +1528,71 @@ async fn routing_status(lock: State<'_, lock::Lock>, a: State<'_, automations::A
     }).await.map_err(|e| e.to_string())
 }
 
-/// The temperature of the processor for the status bar, °C. None: no sensor here.
-#[tauri::command]
-fn cpu_temperature(cpu: State<Arc<cpu::Monitor>>) -> Option<f32> {
-    cpu.celsius()
-}
-
-/// The panel behind it: the page asks every 2 s while it is open.
+/// The panel behind the temperature: the page asks every 2 s while it is open.
 #[tauri::command(async)]
 fn cpu_details(
     lock: State<lock::Lock>,
     app: State<App>,
     chats: State<chat::Chats>,
-    cpu: State<Arc<cpu::Monitor>>,
+    cpu: State<cpu::Monitor>,
+    processes: bool,
 ) -> Result<cpu::Details, String> {
     unlocked(&lock)?;
     let mut roots = app.sessions.pids();
     roots.extend(chats.pids());
-    Ok(cpu.details(&roots))
+    Ok(cpu.details(&roots, processes))
+}
+
+/// What the guard against overheating is doing (thermal.rs).
+#[tauri::command]
+fn thermal_status(guard: State<thermal::Guard>) -> thermal::Status {
+    guard.status()
+}
+
+/// "Resume" after an emergency stop. Refused, with the reason, until the processor has cooled down.
+#[tauri::command]
+fn thermal_resume(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<thermal::Status, String> {
+    unlocked(&lock)?;
+    guard.resume().map_err(|why| match why {
+        thermal::Refusal::Hot(avg) => {
+            let (c, at) = (avg.round(), guard.status().emergency as f32 - thermal::RESUME_MARGIN);
+            tr!(
+                format!("Najgorętszy czujnik ma jeszcze {c}°C. Sesje wznowisz od {at}°C albo po wyłączeniu zatrzymania w Opcjach."),
+                format!("The hottest sensor is still at {c}°C. The sessions can resume from {at}°C, or once the stop is off in Options.")
+            )
+        }
+        thermal::Refusal::Critical => tr!(
+            "macOS wciąż zgłasza krytyczną temperaturę. Sesje wznowisz, gdy to minie, albo po wyłączeniu zatrzymania w Opcjach.",
+            "macOS still reports a critical temperature. The sessions can resume once it passes, or once the stop is off in Options."
+        )
+        .to_string(),
+    })
+}
+
+/// Can this Mac's fans be driven, and is the permission installed.
+#[tauri::command(async)]
+fn fans_info() -> fans::Info {
+    fans::info()
+}
+
+/// The one admin password prompt for the fans.
+#[tauri::command(async)]
+fn fans_install(lock: State<lock::Lock>) -> Result<fans::Info, String> {
+    unlocked(&lock)?;
+    fans::install()
+}
+
+/// The fans go back to macOS and stay there while the password prompt is open.
+#[tauri::command(async)]
+fn fans_uninstall(lock: State<lock::Lock>, guard: State<thermal::Guard>) -> Result<fans::Info, String> {
+    unlocked(&lock)?;
+    guard.pause_fans();
+    let result = fans::uninstall(&env::support_dir());
+    if result.is_ok() {
+        guard.drop_fan_mode();
+    }
+    guard.resume_fans();
+    result
 }
 
 #[tauri::command]
@@ -1916,6 +1974,15 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
         let mut disabled = normalized.guardian.clone();
         disabled.enabled = false;
         guardian.0.apply_settings(disabled);
+    }
+    if let Some(guard) = handle.try_state::<thermal::Guard>() {
+        guard.configure(
+            thermal::Mode::parse(&normalized.thermal_mode),
+            normalized.thermal_limit,
+            normalized.fan_steps.clone(),
+            thermal::StepDown::new(normalized.fan_margin, normalized.fan_wait),
+        );
+        guard.set_emergency(thermal::emergency_limit(normalized.emergency_on, normalized.emergency_at));
     }
     computer::layout_changed(&handle, &normalized);
     Ok(())
@@ -3358,7 +3425,15 @@ pub fn run() {
                 }
             }
             app.manage(AppCoffee(coffee::Coffee::new(&support)));
-            app.manage(cpu::Monitor::start());
+            app.manage(cpu::Monitor::default());
+            app.manage(thermal::Guard::new(
+                thermal::Mode::parse(&saved.thermal_mode),
+                saved.thermal_limit,
+                saved.fan_steps.clone(),
+                thermal::StepDown::new(saved.fan_margin, saved.fan_wait),
+                thermal::emergency_limit(saved.emergency_on, saved.emergency_at),
+                &support,
+            ));
             coffee::spawn_guard(app.handle().clone());
             app.manage(App {
                 sessions,
@@ -3381,6 +3456,18 @@ pub fn run() {
                 }
             });
             let remote_handle = app.handle().clone();
+            let own = app.handle().clone();
+            thermal::spawn(move |reading| {
+                own.state::<cpu::Monitor>().add(reading.celsius);
+                let guard = own.state::<thermal::Guard>();
+                guard.stand_by(thermal::classic_runs());
+                let pids = |all: Vec<cpu::Root>| all.into_iter().map(|(_, pid)| pid).collect();
+                let roots = || thermal::Roots {
+                    sessions: pids(own.state::<App>().sessions.pids()),
+                    chats: pids(own.state::<chat::Chats>().pids()),
+                };
+                guard.tick(reading, roots);
+            });
             app.manage(remote::PendingCalls::default());
             app.manage(ServeTunnels::default());
             app.manage(remote::RemoteState::new(
@@ -3834,7 +3921,7 @@ pub fn run() {
             list_agents,
             claude_discover_all,
             routing_get, routing_save, routing_resolve, routing_status,
-            cpu_temperature, cpu_details,
+            cpu_details, thermal_status, thermal_resume, fans_info, fans_install, fans_uninstall,
             accounts_list,
             prepare_account_switch,
             account_add,
@@ -3998,6 +4085,9 @@ pub fn run() {
                     .unwrap_or_else(|e| e.into_inner())
                     .1
                     .clear();
+                // Before the chats end: nothing may stay frozen, slowed or with loud fans.
+                let sessions: Vec<u32> = handle.state::<App>().sessions.pids().into_iter().map(|(_, pid)| pid).collect();
+                handle.state::<thermal::Guard>().shutdown(&sessions);
                 handle.state::<chat::Chats>().shutdown();
                 // One last snapshot while tmux still answers, then detach every
                 // tile; tmux sessions keep running, native ones end.

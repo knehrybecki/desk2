@@ -46,6 +46,7 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { HeatSettings } from "@/components/HeatSettings";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
@@ -116,7 +117,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   browser: "przeglądarka komputer sterowanie fn profil cookies chrome",
   orchestration: "orkiestracja mcp serwer worker limit",
   projects: "projekty start foldery autostart",
-  coffee: "kawa usypianie klapka bateria",
+  coffee: "kawa usypianie klapka bateria temperatura procesor przegrzanie wiatraki krzywa zwalnianie zatrzymanie panel kolory",
   updates: "aktualizacje wersja github",
   privacy: "prywatność dane blokada schowek",
 };
@@ -189,7 +190,7 @@ export function SettingsView() {
       </aside>
       {tab === "general" ? <General lang={lang} windowTheme={windowTheme} term={term} /> : (
         <div className="opt-panel">
-          <OtherSections tab={tab} />
+          {tab === "coffee" ? <HeatSettings /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "browser" && <div className="page" style={{ paddingTop: 0 }}><div className="stack" style={{ gap: 16 }}><ComputerPermissionsPanel /><FullDiskPanel /></div></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
@@ -594,7 +595,6 @@ function OtherSections({ tab }: { tab: Tab }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { layout, projects, sessions, hiddenSessions, agents, version: deskVersion, isDev, supportDir, tmuxSocket, updateLayout } = useDesk();
-  const { data: coffee } = useQuery({ queryKey: ["coffee"], queryFn: () => api.coffeeStatus() });
   const [selectedSources, setSelectedSources] = useState<string[]>([]);
   const browserKey = ["agentBrowser", layout?.browser];
   const changeBrowser = useMutation({
@@ -711,10 +711,6 @@ function OtherSections({ tab }: { tab: Tab }) {
       }
     },
     removeFolder: (path: string) => updateLayout({ extraFolders: layout.extraFolders.filter((f) => f !== path) }),
-    revokeCoffee: async () => {
-      await api.coffeeRestore();
-      await qc.invalidateQueries({ queryKey: ["coffee"] });
-    },
     checkUpdate: () => api.updateCheck(),
     installUpdate: (v: string) => api.updateInstall(v),
     copy: (text: string) => {
@@ -744,7 +740,7 @@ function OtherSections({ tab }: { tab: Tab }) {
       template={optionsTemplate}
       logic={OptionsLogic}
       props={{
-        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, coffee, mcpStatus,
+        tab, layout, keys: layout.keys, agents, projects, sessions, hiddenSessions, mcpStatus,
         voiceShortcut: voiceShortcutQuery.data ?? null,
         voiceShortcutError: voiceShortcutQuery.error ? String(voiceShortcutQuery.error) : "",
         screenPerms: screenPermsQuery.data ?? null,

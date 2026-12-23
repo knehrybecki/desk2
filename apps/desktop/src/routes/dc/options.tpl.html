@@ -509,33 +509,6 @@
 </section>
 </sc-if>
 
-<sc-if value="{{is.coffee}}" hint-placeholder-val="{{false}}">
-<section class="opt-panel" aria-label="Kawa">
-<div class="page view-fade">
-<div class="page-head"><h1 class="hero-title">Kawa</h1><span class="kbd">⌘K</span></div>
-<div class="surface card stack" style="gap: 20px; padding: 24px">
-<div class="row" style="gap: 18px">
-<span class="opt-hero-icon cyan-glow pop-in"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM6 2v2m4-2v2m4-2v2"/></svg></span>
-<div><h2 class="heading">Praca bez usypiania</h2><span class="opt-hint">Naciśnij ⌘K, żeby komputer nie zasnął. Naciśnij ponownie, żeby pracował także z zamkniętą klapką.</span></div>
-</div>
-<div class="row muted"><svg class="t-emerald" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8 12l3 3 5-6"/></svg>Wyłącza się sama przy przegrzaniu albo baterii ≤15%.</div>
-</div>
-<div class="stack">
-<h2 class="section">Zamknięta klapka</h2>
-<div class="surface card" aria-live="polite">
-<sc-if value="{{s.permission}}" hint-placeholder-val="{{true}}">
-<div class="between wrap">
-<div><span class="row"><span class="dot dot--emerald"></span>Zgoda na tryb z klapką jest zainstalowana</span><span class="opt-hint">(<span class="mono">/etc/sudoers.d/desk-pmset</span>, tylko <span class="mono">pmset disablesleep</span>)</span></div>
-<button class="btn-ghost" onClick="{{revoke}}">Usuń zgodę</button>
-</div>
-</sc-if>
-<sc-if value="{{askPassword}}" hint-placeholder-val="{{false}}"><div class="view-fade">Tryb z zamkniętą klapką zapyta raz o hasło administratora.</div></sc-if>
-</div>
-</div>
-</div>
-</section>
-</sc-if>
-
 <sc-if value="{{is.updates}}" hint-placeholder-val="{{false}}">
 <section class="opt-panel" aria-label="Aktualizacje">
 <div class="page view-fade">

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@desk2/protocol";
-import { Palette } from "./Palette";
+import { Palette, type PaletteAction } from "./Palette";
 
 const project = (name: string): Project => ({ path: `/p/${name}`, name, lastActiveMs: 0, isGit: true, worktreeOf: null, claudeSessions: 0 });
 const onOpenProject = vi.fn();
@@ -52,5 +52,62 @@ describe("a project removed from the list in the palette", () => {
     await enter(true);
     expect(onToggleAuto).not.toHaveBeenCalled();
     expect(document.querySelector("[aria-pressed]")).toBeNull();
+  });
+});
+
+describe("the arrows in the palette", () => {
+  const onKill = vi.fn();
+  const runs = [vi.fn(), vi.fn()];
+  const actions: PaletteAction[] = [
+    { id: "a", label: "Zablokuj", key: "", run: runs[0] },
+    { id: "b", label: "Kawa", key: "", run: runs[1] },
+  ];
+  const key = async (name: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
+    await act(async () => { input().dispatchEvent(event); });
+    return event;
+  };
+  const selected = () => [...document.querySelectorAll('[aria-selected="true"]')].map((row) => row.textContent);
+
+  beforeEach(async () => act(async () => root.render(
+    <Palette
+      projects={[project("crm"), project("shop"), project("shop-api")]} sessions={[]} states={[]} colors={{}}
+      autostart={[]} agents={[]} actions={actions} onOpenProject={onOpenProject} onToggleAuto={onToggleAuto}
+      onKill={onKill} onNewProject={onNewProject} onClose={() => {}}
+    />,
+  )));
+
+  it("pick the row that Enter opens, and leave the caret where it is", async () => {
+    expect(selected()).toEqual([expect.stringContaining("/p/crm")]);
+    expect((await key("ArrowDown")).defaultPrevented).toBe(true);
+    expect(selected()).toEqual([expect.stringContaining("/p/shop")]);
+    await enter();
+    expect(onOpenProject).toHaveBeenCalledExactlyOnceWith("/p/shop", "claude", expect.any(String));
+  });
+
+  it("go on to the actions and around both ends", async () => {
+    await key("ArrowUp");
+    expect(selected()).toEqual([expect.stringContaining("Kawa")]);
+    await enter();
+    expect(runs[1]).toHaveBeenCalledOnce();
+    await key("ArrowDown");
+    expect(selected()).toEqual([expect.stringContaining("/p/crm")]);
+  });
+
+  it("choose the project for autostart and for ending its session", async () => {
+    await key("ArrowDown");
+    await enter(true);
+    expect(onToggleAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "shop" }));
+    await key("Backspace", { metaKey: true });
+    expect(onKill).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "shop" }));
+  });
+
+  it("start again from the first row after typing", async () => {
+    await key("ArrowDown");
+    await key("ArrowDown");
+    await type("shop");
+    expect(selected()).toEqual([expect.stringContaining("/p/shop")]);
+    await key("ArrowDown");
+    expect(selected()).toEqual([expect.stringContaining("/p/shop-api")]);
   });
 });
