@@ -34,12 +34,12 @@ class DeskIrohModule : Module() {
         }
       }
     }
-    AsyncFunction("close") { handle: Int, promise: Promise -> 
+    AsyncFunction("close") { handle: Int, promise: Promise ->
       io(promise) {
         try { clientRegistry.close(handle) } finally { lanes.close(handle) }
         null
       }
-     }
+    }
     AsyncFunction("wake") { mac: String, targets: List<String>, promise: Promise ->
       io(promise) {
         NativeBridge.wake(mac.toByteArray(Charsets.UTF_8), targets.joinToString(",").toByteArray(Charsets.UTF_8))
