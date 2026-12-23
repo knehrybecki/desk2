@@ -217,7 +217,7 @@ mod tests {
         fn with(id: &str, permission: Permission) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             // The limit of the other writes is 2: what a Manager does must not touch it.
-            let (engine, host, home) = setup_engine(tmp.path(), 2, Duration::from_millis(150));
+            let (engine, host, home) = setup_engine(tmp.path(), 2, Duration::from_secs(20));
             let project = host.project_path();
             let _ = engine.bind_loopback().unwrap();
             engine.set_manager_yolo(true);
@@ -238,16 +238,15 @@ mod tests {
 
         fn call(&self, tool: &str, args: Value) -> Result<Value, String> { self.engine.call_tool_blocking(&self.lead, tool, &args) }
 
-        /// Nobody answers the card, so the call ends with its time.
-        fn asks(&self, tool: &str, args: Value) {
-            let e = self.call(tool, args.clone()).expect_err(&format!("{tool} {args} went without a card"));
-            assert!(e.contains("timed out"), "{tool} {args}: {e}");
-        }
+        fn asks(&self, tool: &str, args: Value) { self.card(tool, args); }
 
-        /// What the card says when the owner refuses it.
-        fn card(&self, tool: &str, args: Value) -> String {
+        /// What the card says. The owner refuses it, so a slow computer cannot let its time run out first.
+        fn card(&self, tool: &str, args: Value) -> String { self.card_of(&self.lead, tool, args) }
+
+        fn card_of(&self, session: &ActiveSession, tool: &str, args: Value) -> String {
             let owner = approve_next(&self.engine, "desktop", false);
-            assert!(self.call(tool, args).unwrap_err().contains("denied"));
+            let e = self.engine.call_tool_blocking(session, tool, &args).expect_err(&format!("{tool} {args} went without a card"));
+            assert!(e.contains("denied"), "{tool} {args}: {e}");
             owner.join().unwrap().details
         }
 
@@ -299,7 +298,7 @@ mod tests {
         let d = Desk::new();
         let (_, lease) = d.engine.register_chat_session("seschat:acme-2", "claude", &d.project, &d.home, &[], Permission::Yolo).unwrap().unwrap();
         let child = d.engine.inner.lock().unwrap().sessions[&lease.slug].clone();
-        assert!(d.engine.call_tool_blocking(&child, "open_session", &d.open()).unwrap_err().contains("timed out"));
+        d.card_of(&child, "open_session", d.open());
         // The switch in Options.
         d.engine.set_manager_yolo(false);
         d.asks("open_session", d.open());
