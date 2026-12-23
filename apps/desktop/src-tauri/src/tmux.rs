@@ -349,6 +349,12 @@ impl Tmux {
         let shell = crate::env::user_shell();
         let cwd_s = cwd.display().to_string();
         let env: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        if self.is_asleep(slug) {
+            let mut args: Vec<&str> = env.iter().flat_map(|e| ["-e", e.as_str()]).collect();
+            args.extend([shell.as_str(), "-lc", script]);
+            self.wake(slug, cwd, &args)?;
+            return self.tag(slug, &cwd_s, agent, instance, account);
+        }
         let mut args: Vec<&str> = vec![
             "new-session",
             "-d",
@@ -833,6 +839,66 @@ impl Tmux {
     pub fn pane_pid(&self, slug: &str) -> Option<u32> {
         let pane = self.pane_id(slug).ok()?;
         self.run(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]).ok()?.trim().parse().ok()
+    }
+
+    /// Ends what runs in the session and keeps the session itself, with its screen, under
+    /// the same name: its folder went away with a disk. [`Self::wake`] starts it again.
+    #[cfg(unix)]
+    pub(crate) fn sleep(&self, slug: &str, note: &str) -> Result<(), String> {
+        let target = Self::pane_target(slug);
+        let pid = self.pane_pid(slug).filter(|pid| *pid > 1).ok_or("the session has no process")?;
+        self.run(&["set-option", "-p", "-t", &target, "remain-on-exit", "on"])?;
+        // Older tmux has only its own words for this.
+        let _ = self.run(&["set-option", "-p", "-t", &target, "remain-on-exit-format", &note.replace('#', "##")]);
+        self.run(&["set-option", "-t", &target, "@desk_asleep", "1"])?;
+        let ps = crate::within::output(Command::new("ps").args(["-axo", "pid=,ppid="]), std::time::Duration::from_secs(10));
+        let all = crate::restore::descendants(&String::from_utf8_lossy(&ps.map(|o| o.stdout).unwrap_or_default()), pid);
+        let send = |all: &[u32], signal| all.iter().filter_map(|p| i32::try_from(*p).ok()).filter(|p| *p > 1).for_each(|p| {
+            // SAFETY: plain signals to processes this very session started.
+            unsafe { libc::kill(p, signal) };
+        });
+        // The shell at once: it would start another one in place of the agent.
+        let below: Vec<u32> = all.iter().copied().filter(|p| *p != pid).collect();
+        send(&below, libc::SIGTERM);
+        send(&[pid], libc::SIGKILL);
+        // SAFETY: signal zero only asks whether the process is there.
+        let alive = |p: &u32| i32::try_from(*p).is_ok_and(|p| unsafe { libc::kill(p, 0) } == 0);
+        for _ in 0..30 {
+            if !below.iter().any(alive) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let left: Vec<u32> = below.into_iter().filter(alive).collect();
+        send(&left, libc::SIGKILL);
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn sleep(&self, _: &str, _: &str) -> Result<(), String> {
+        Err("only with tmux".into())
+    }
+
+    pub(crate) fn is_asleep(&self, slug: &str) -> bool {
+        self.run(&["show-options", "-qv", "-t", &Self::pane_target(slug), "@desk_asleep"]).is_ok_and(|v| v.trim() == "1")
+    }
+
+    /// Starts a sleeping session in `cwd`: with `args` (see `respawn-pane`), or what ran in it before.
+    pub(crate) fn wake(&self, slug: &str, cwd: &Path, args: &[&str]) -> Result<(), String> {
+        let (target, cwd) = (Self::pane_target(slug), cwd.display().to_string());
+        let mut all = vec!["respawn-pane", "-k", "-t", &target, "-c", &cwd];
+        all.extend(args);
+        self.run(&all)?;
+        for option in [["-p", "remain-on-exit"], ["-p", "remain-on-exit-format"], ["-q", "@desk_asleep"]] {
+            let _ = self.run(&["set-option", "-u", option[0], "-t", &target, option[1]]);
+        }
+        let _ = self.run(&["set-option", "-t", &target, "@desk_path", &cwd]);
+        Ok(())
+    }
+
+    /// The command that was started in the session.
+    pub(crate) fn started_with(&self, slug: &str) -> String {
+        self.run(&["display-message", "-p", "-t", &Self::pane_target(slug), "#{pane_start_command}"]).unwrap_or_default()
     }
 
     /// A client on another socket: tests never touch the real `desk` one.

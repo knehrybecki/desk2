@@ -88,6 +88,7 @@ pub mod temp_chat;
 pub mod tmux;
 pub mod wg_tunnel;
 mod window_place;
+pub mod worktree_disk;
 pub mod update;
 pub mod usage;
 mod claude_call;
@@ -917,6 +918,7 @@ fn open_session_selected(
     permit.check(&lock)?;
     let app = handle.state::<App>();
     let dir = Path::new(&path);
+    worktree_disk::present(dir)?;
     if !dir.is_dir() {
         return Err(format!("folder does not exist: {path}"));
     }
@@ -2759,13 +2761,7 @@ impl mcp::McpHost for DesktopMcpHost {
             if pc == canon {
                 return true;
             }
-            if let (Some(parent), Some(name)) = (pc.parent(), pc.file_name()) {
-                let wt_root = parent.join(format!("{}-worktrees", name.to_string_lossy()));
-                if canon.starts_with(wt_root) {
-                    return true;
-                }
-            }
-            false
+            worktree_disk::roots(&pc).iter().any(|root| canon.starts_with(root))
         })
     }
 
@@ -2950,6 +2946,10 @@ impl mcp::McpHost for DesktopMcpHost {
         name: &str,
     ) -> Result<PathBuf, String> {
         orchestrator::create_worktree(Path::new(project_path), group, name)
+    }
+
+    fn wait_for_worktree(&self, slug: &str, project_path: &str, group: &str, name: &str) -> Result<String, String> {
+        worktree_disk::commands::queue_worktree(slug, project_path, group, name).map(|t| t.disk)
     }
 
     fn projects_parent(&self) -> PathBuf {
@@ -3331,6 +3331,8 @@ pub fn run() {
         .setup(|app| {
             gesture_environment::install(app.handle());
             let support = env::support_dir();
+            // Before anything can make a worktree or look at a session on that disk.
+            worktree_disk::init(&support);
             let sessions = backend::Backend::new(app.handle(), &support)?;
             let layout_path = layout::desk2_path(&support);
             let saved = layout::load_for_startup(&support)?;
@@ -3549,6 +3551,7 @@ pub fn run() {
                 eprintln!("dropdown: {e}");
             }
             freefall::setup(app.handle());
+            worktree_disk::guard::watch(app.handle());
             #[cfg(feature = "voice")]
             voice::setup(app.handle(), &support);
             Ok(())
@@ -3895,6 +3898,15 @@ pub fn run() {
             orchestrator::workflow_bus_messages,
             orchestrator::workflow_bus_send,
             orchestrator::create_session_worktree,
+            worktree_disk::commands::worktree_disk_state,
+            worktree_disk::commands::worktree_disk_volumes,
+            worktree_disk::commands::worktree_disk_choose,
+            worktree_disk::commands::worktree_disk_here,
+            worktree_disk::commands::worktree_disk_drop,
+            worktree_disk::commands::worktree_disk_users,
+            worktree_disk::commands::worktree_disk_eject,
+            worktree_disk::commands::worktree_disk_movable,
+            worktree_disk::commands::worktree_disk_move,
             usage,
             model_benchmarks::model_benchmarks_get,
             list_agents,

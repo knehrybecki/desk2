@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-worktree-disk-users"
+description = "Enables the worktree_disk_users command without any pre-configured scope."
+commands.allow = ["worktree_disk_users"]
+
+[[permission]]
+identifier = "deny-worktree-disk-users"
+description = "Denies the worktree_disk_users command without any pre-configured scope."
+commands.deny = ["worktree_disk_users"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-worktree-disk-choose"
+description = "Enables the worktree_disk_choose command without any pre-configured scope."
+commands.allow = ["worktree_disk_choose"]
+
+[[permission]]
+identifier = "deny-worktree-disk-choose"
+description = "Denies the worktree_disk_choose command without any pre-configured scope."
+commands.deny = ["worktree_disk_choose"]
