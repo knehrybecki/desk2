@@ -39,7 +39,7 @@ vi.mock('./pairingStore', () => ({
 }));
 
 import { ALL_RIGHTS } from './desk/logic';
-import { useDeskTransport } from './useDeskTransport';
+import { PAIR_MS, useDeskTransport } from './useDeskTransport';
 
 const code = (node: string, token = 't', more = {}) =>
   'desk://pair/' + Buffer.from(JSON.stringify({ v: 1, node, token, ...more })).toString('base64url');
@@ -76,7 +76,7 @@ beforeEach(() => {
   env.saved = null;
   rt = createRuntime();
 });
-afterEach(() => rt.unmount());
+afterEach(() => { rt.unmount(); vi.useRealTimers(); });
 
 describe('useDeskTransport', () => {
   it('a link only asks: nothing is dialed before the yes', async () => {
@@ -175,6 +175,127 @@ describe('useDeskTransport', () => {
     release();
     expect(await next).toBe(true);
     expect(order).toEqual(['connect', 'pushToken', 'connect']);
+  });
+
+  /** Computers by node; a silent one takes every question and never answers, or does not even let itself be dialed. */
+  function computers(silent: Set<string>, undialable = new Set<string>()) {
+    const nodes = new Map<number, string>();
+    const late: Array<() => void> = [];
+    const closed: string[] = [];
+    const paired: string[] = [];
+    let next = 1;
+    env.native = {
+      connect: async (_k: string, node: string) => {
+        if (undialable.has(node)) await new Promise<void>((done) => { late.push(done); });
+        nodes.set(next, node);
+        return next++;
+      },
+      request: async (h: number, raw: string) => {
+        const node = nodes.get(h)!;
+        if (silent.has(node)) await new Promise<void>((done) => { late.push(done); });
+        const { type } = JSON.parse(raw);
+        if (type === 'connect') paired.push(node);
+        return JSON.stringify(type === 'connect' ? { type: 'paired' } : { type: 'sessions', sessions: [] });
+      },
+      close: async (h: number) => { closed.push(nodes.get(h)!); },
+    };
+    return { late, closed, paired };
+  }
+
+  it('a silent old computer holds nothing up, and its late answer changes nothing at the new one', async () => {
+    vi.useFakeTimers();
+    const silent = new Set<string>();
+    const { late, closed } = computers(silent);
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    const old = hook().transport;
+    silent.add('nodeA');
+    const asked = old.listSessions().then(() => 'taken', () => 'dropped');
+    env.confirm = [true];
+    expect(await pair(code('nodeB'))).toBe(true);
+    const now = hook();
+    expect(now).toMatchObject({ epoch: 2, ask: null });
+    // An iPhone first tells the old one that it wants no more notifications, for 3 s at most.
+    await vi.advanceTimersByTimeAsync(3000);
+    late.forEach((done) => done());
+    expect(await asked).toBe('dropped');
+    await flush();
+    expect(closed).toEqual(expect.arrayContaining(['nodeA']));
+    expect(closed).not.toContain('nodeB');
+    expect(hook()).toMatchObject({ epoch: 2, transport: now.transport });
+    expect(env.saved.node).toBe('nodeB');
+    expect(await hook().transport.listSessions()).toEqual([]);
+
+    // And back to the first one once it answers again.
+    silent.clear();
+    env.confirm = [true];
+    expect(await pair(code('nodeA', 'again'))).toBe(true);
+    expect(hook().transport.host?.node).toBe('nodeA');
+    expect(env.saved.node).toBe('nodeA');
+  });
+
+  it('of several quick changes the last one counts', async () => {
+    const { late, paired } = computers(new Set(['nodeC']), new Set(['nodeB']));
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    env.confirm = [true, true, true];
+    const b = hook().pairFromUrl(code('nodeB'), ALL_RIGHTS);
+    await flush();
+    const c = hook().pairFromUrl(code('nodeC'), ALL_RIGHTS);
+    await flush();
+    const d = hook().pairFromUrl(code('nodeD'), ALL_RIGHTS);
+    await flush();
+    expect(await Promise.all([b, c, d])).toEqual([false, false, true]);
+    late.forEach((done) => done());
+    await flush();
+    expect(paired).not.toContain('nodeB'); // its dialing ended too late to ask anything
+    expect(hook()).toMatchObject({ epoch: 2, notice: null });
+    expect(hook().transport.host?.node).toBe('nodeD');
+    expect(env.saved.node).toBe('nodeD');
+  });
+
+  it('going back, or opening another code, ends the pairing under way', async () => {
+    const { late } = computers(new Set(), new Set(['nodeA', 'nodeB']));
+    hook();
+    await flush();
+    hook().askFor(code('nodeA'));
+    const a = hook().pairFromUrl(code('nodeA'), ALL_RIGHTS);
+    await flush();
+    hook().cancelAsk();
+    expect(await a).toBe(false);
+    hook().askFor(code('nodeB'));
+    const b = hook().pairFromUrl(code('nodeB'), ALL_RIGHTS);
+    await flush();
+    hook().askFor(code('nodeB')); // the same code once more changes nothing
+    hook().askFor(code('nodeC'));
+    expect(await b).toBe(false);
+    late.forEach((done) => done());
+    await flush();
+    expect(hook()).toMatchObject({ epoch: 0, notice: null, ask: { url: code('nodeC') } });
+    expect(env.saved).toBeNull();
+  });
+
+  it('a silent new computer is given up after 20 s with a message, and another one can be chosen', async () => {
+    vi.useFakeTimers();
+    computers(new Set(), new Set(['nodeB']));
+    hook();
+    await flush();
+    await pair(code('nodeA'));
+    env.confirm = [true, true];
+    hook().askFor(code('nodeB'));
+    let done: boolean | null = null;
+    void hook().pairFromUrl(code('nodeB'), ALL_RIGHTS).then((v) => { done = v; });
+    await vi.advanceTimersByTimeAsync(PAIR_MS - 1);
+    expect(done).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(done).toBe(false);
+    expect(hook()).toMatchObject({ epoch: 1, notice: { text: expect.stringContaining('Nie można połączyć się z komputerem') }, ask: { url: code('nodeB') } });
+    expect(env.saved.node).toBe('nodeA');
+    expect(await pair(code('nodeC'))).toBe(true);
+    expect(hook().transport.host?.node).toBe('nodeC');
   });
 
   it('starts empty before pairing, and with the saved desktop at once even while it sleeps', async () => {

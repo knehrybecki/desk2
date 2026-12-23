@@ -81,6 +81,11 @@ internal class NoticeLoop(val settings: LinkSettings, private val host: Host) : 
         }
         host.stayAwake(this, true)
         try {
+          // The app has connected anew: two clients with one key would push each other off the relay.
+          if (pointer != 0L && !DeskClients.shared.isCurrent(pointer)) {
+            DeskClients.shared.release(pointer)
+            pointer = 0L
+          }
           if (pointer == 0L) pointer = DeskClients.shared.acquire(settings.link)
           // Dialing takes long: a newer loop may have told Desk something else by now.
           if (stopped) return

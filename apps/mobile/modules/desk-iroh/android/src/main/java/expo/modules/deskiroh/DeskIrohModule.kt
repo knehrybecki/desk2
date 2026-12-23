@@ -4,15 +4,12 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 
 /** The same Rust desk/1 client as iOS, with bounded concurrent background requests. */
 class DeskIrohModule : Module() {
   private val clientRegistry = ClientRegistry { DeskClients.shared.release(it) }
-  private val executor = ThreadPoolExecutor(6, 6, 30, TimeUnit.SECONDS, LinkedBlockingQueue(128))
+  private val lanes = Lanes()
   @Volatile private var destroyed = false
 
   override fun definition() = ModuleDefinition {
@@ -24,20 +21,25 @@ class DeskIrohModule : Module() {
     AsyncFunction("publicId") { secret: String, promise: Promise ->
       io(promise) { NativeBridge.publicId(secret.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8) }
     }
-    AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, promise: Promise ->
+    AsyncFunction("connect") { secret: String, node: String, relay: String?, addrs: List<String>, fresh: Boolean, promise: Promise ->
       io(promise) {
         NativeBridge.prepare(appContext.reactContext ?: throw IllegalStateException("closed"))
-        clientRegistry.register(DeskClients.shared.acquire(Link(secret, node, relay, addrs)))
+        clientRegistry.register(DeskClients.shared.acquire(Link(secret, node, relay, addrs), fresh)).also(lanes::open)
       }
     }
     AsyncFunction("request") { handle: Int, json: String, promise: Promise ->
-      io(promise) {
+      io(promise, handle) {
         clientRegistry.use(handle) { pointer ->
           NativeBridge.request(pointer, json.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)
         }
       }
     }
-    AsyncFunction("close") { handle: Int, promise: Promise -> io(promise) { clientRegistry.close(handle); null } }
+    AsyncFunction("close") { handle: Int, promise: Promise -> 
+      io(promise) {
+        try { clientRegistry.close(handle) } finally { lanes.close(handle) }
+        null
+      }
+     }
     AsyncFunction("wake") { mac: String, targets: List<String>, promise: Promise ->
       io(promise) {
         NativeBridge.wake(mac.toByteArray(Charsets.UTF_8), targets.joinToString(",").toByteArray(Charsets.UTF_8))
@@ -60,14 +62,14 @@ class DeskIrohModule : Module() {
       val idle = clientRegistry.destroy()
       // Cleanup must not wait for a network timeout on the UI thread.
       Thread({ idle.forEach(DeskClients.shared::release) }, "desk-iroh-close").start()
-      executor.shutdown()
+      lanes.end()
     }
   }
 
-  private fun io(promise: Promise, block: () -> Any?) {
+  private fun io(promise: Promise, handle: Int? = null, block: () -> Any?) {
     if (destroyed) { promise.reject("ERR_IROH_CLOSED", "closed", null); return }
     try {
-      executor.execute {
+      lanes.execute(handle) {
         try {
           if (destroyed) throw IllegalStateException("closed")
           promise.resolve(block())

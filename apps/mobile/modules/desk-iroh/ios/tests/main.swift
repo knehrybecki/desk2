@@ -29,18 +29,17 @@ check(lateHandle == nil, "a connect that finishes after destroy is refused")
 check(registry.count == 0, "nothing is registered after destroy")
 check(freed == 1, "the late client was freed (\(freed))")
 
-// Ordinary lifetime: close waits for the running request.
+// Ordinary lifetime: the running request keeps the client, and close does not wait for it.
 let live = ClientRegistry(free: countFree)
 let h = live.register(fake)!
 let entry = live.acquire(h)!
-let closed = DispatchSemaphore(value: 0)
-DispatchQueue.global().async { live.remove(h)?.closeWhenIdle(); closed.signal() }
-Thread.sleep(forTimeInterval: 0.1)
-lock.lock(); let busyFreed = freed; lock.unlock()
-check(busyFreed == 1, "close waits for the running request")
+let second = live.acquire(h)!
+live.remove(h)?.retire() // a wait here would hang this test: both requests end below
+check(freed == 1, "a client in use is not freed")
 entry.end()
-closed.wait()
-check(freed == 2, "closed once the request ended")
+check(freed == 1, "nor while one request is left")
+second.end()
+check(freed == 2, "freed once the last request ended")
 check(live.acquire(h) == nil, "a closed handle is gone")
 
 exit(failures == 0 ? 0 : 1)

@@ -40,7 +40,7 @@ describe('IrohTransport', () => {
     const { native, calls } = fakeNative(() => ({ type: 'sessions', sessions }));
     const t = new IrohTransport(native, SECRET, host);
     expect(await t.listSessions()).toEqual(sessions);
-    expect(calls.connect).toEqual([[SECRET, NODE, null, ['127.0.0.1:1']]]);
+    expect(calls.connect).toEqual([[SECRET, NODE, null, ['127.0.0.1:1'], false]]);
     expect(calls.requests).toEqual([{ type: 'listSessions' }]);
   });
 
@@ -259,6 +259,49 @@ describe('IrohTransport native clients', () => {
     await t1.close();
     expect([...clients.values()].map((c) => c.node)).toEqual(['deskB']);
     expect(await t2.listSessions()).toEqual([]);
+  });
+
+  it('a computer that was left is never dialed again, and its late answer is dropped', async () => {
+    const { native, calls } = fakeNative(() => ({ type: 'sessions', sessions: [] }));
+    let answer!: (raw: string) => void;
+    native.request = () => new Promise((done) => { answer = done; });
+    const t = new IrohTransport(native, SECRET, { node: 'deskA', relay: null, addrs: [] });
+    const late = t.listSessions();
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+    await t.close();
+    answer(JSON.stringify({ type: 'sessions', sessions: [] }));
+    await expect(late).rejects.toMatchObject({ code: 'unreachable' });
+    await expect(t.listSessions()).rejects.toMatchObject({ code: 'unreachable' });
+    expect(t.connected).toBe(false);
+    expect(calls).toMatchObject({ connect: [expect.anything()], closed: 1 });
+  });
+
+  it('left while it still dials: nothing is asked there, and the client that comes late is closed', async () => {
+    const { native, calls } = fakeNative(() => ({ type: 'paired' }));
+    let dialed!: (handle: number) => void;
+    native.connect = () => new Promise((done) => { dialed = done; });
+    const t = new IrohTransport(native, SECRET, null);
+    const pairing = t.pair(pairCode('deskA'));
+    await vi.waitFor(() => expect(dialed).toBeTypeOf('function'));
+    const closing = t.close();
+    dialed(1);
+    await expect(pairing).rejects.toMatchObject({ code: 'unreachable' });
+    await closing;
+    expect(calls).toMatchObject({ requests: [], closed: 1 });
+  });
+
+  it('a pairing asks for a fresh client, and dialing again after a lost connection does not', async () => {
+    const { native, clients } = handleNative();
+    const fresh: boolean[] = [];
+    const connect = native.connect;
+    native.connect = (...args) => { fresh.push(args[4]); return connect(...args); };
+    const t = new IrohTransport(native, SECRET, null);
+    await t.pair(pairCode('deskA'));
+    await t.listSessions();
+    for (const c of clients.values()) c.dead = true;
+    await t.listSessions().catch(() => {});
+    await t.listSessions();
+    expect(fresh).toEqual([true, false]);
   });
 
   it('redials after the native client reports not connected', async () => {
