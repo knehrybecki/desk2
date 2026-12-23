@@ -465,6 +465,7 @@ export const pl = {
   "opt.fontInput": "Czcionka terminali w pikselach",
   "opt.layout": "Układ i zachowanie",
   "opt.autocorrect": "Poprawiaj literówki podczas pisania",
+  "opt.autocorrectHint": "Wstawia też pewne przecinki, a przy wysłaniu kropkę lub znak zapytania. ⌘Z cofa. Wszystko dzieje się na tym komputerze.",
   "opt.autoPlace": "Nowe projekty w wolne miejsce",
   "opt.columns": "Kolumny",
   "opt.columnsHint": "⌘L układa wszystko od nowa.",
