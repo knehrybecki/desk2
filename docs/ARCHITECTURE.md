@@ -382,6 +382,27 @@ Funkcje w typie `Coffee`: `new`, `set`, `status`, `restore_sleep`, `uninstall_he
 Funkcja `spawn_guard` startuje strażnika.
 Komendy Tauri: `coffee_status`, `coffee_set`, `coffee_restore`, `coffee_uninstall`.
 
+**`thermal.rs`** — Ochrona przed przegrzaniem.
+Wątek w `lib.rs` co 5 sekund podaje typowi `Guard` temperaturę.
+`Guard` zwalnia programy w sesjach, steruje wiatrakami i awaryjnie zamraża pracę (SIGSTOP).
+Zwalnianie omija powłokę, agentów i edytory, także agentów czatów.
+Zatrzymanie awaryjne obejmuje też agentów.
+Zamrożoną pracę wznawia tylko użytkownik, wyłączenie funkcji albo zamknięcie Deska.
+Plik `desk2-halted-pids` pamięta zamrożone procesy na wypadek awarii.
+Gdy działa klasyczny Desk (`classic_runs`), `Guard` niczego nie rusza, bo oba programy widzą te same sesje.
+Komendy Tauri: `thermal_status`, `thermal_resume`.
+
+**`fans.rs`, `fan_control.rs`, `smc.rs`, `core_temps.rs`** — Wiatraki i czujniki na macOS.
+Zapis do SMC wymaga roota, dlatego robi go osobny program z `fans-helper/`.
+`build.rs` buduje go jako `binaries/desk-fans`.
+Program i wpis w sudoers są wspólne z klasycznym Deskiem.
+Komendy Tauri: `fans_info`, `fans_install`, `fans_uninstall`.
+
+**`cpu.rs`** — Użycie procesora do panelu na dolnym pasku.
+Komenda Tauri: `cpu_details`.
+
+**`admin.rs`** — Polecenia z hasłem administratora, dla kawy i wiatraków.
+
 **`window_place.rs`** — Okno wraca tam, gdzie było zamknięte.
 Pozycja i rozmiar leżą w `window.json`.
 Funkcje: `file`, `restore` i `save_soon`.

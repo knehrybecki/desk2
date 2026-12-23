@@ -14,6 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.
 - The Git icon beside a session opens Git in the panel on the right, next to Files and Memory: branch, changed files with their diff, staging, commit and the last commits. The full review is one click away.
+- Options → Heat and coffee: what Desk does when the processor is hot. It can slow the programs that agents start, run the fans along a curve of up to four steps (macOS), and freeze the work of every session and chat at a limit you choose, until you click Resume. The settings of the classic Desk are taken over once.
+- While the classic Desk is running, Desk 2 only shows the temperature and leaves the fans and the sessions to it.
+- The panel behind the temperature says what Desk is doing about the heat. Options choose which parts it shows, and from which temperatures the number turns yellow and red.
+- The arrow keys choose a row in the Cmd+P palette. Enter, Cmd+Enter and Cmd+Backspace act on the chosen row.
 
 ### Changed
 - iPhone: notifications go through the server of Desk, so nobody needs an Apple key. It gets only the phone's address, the kind of event and the language, never a text. Who has added an own key keeps using it.
@@ -21,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Several browser profiles can be ticked and only their cookies copied, not just the whole profiles.
 - Computer control turned on without a macOS permission says at once what is missing, in Settings and on the Start screen. Before, it looked as if it worked.
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
+- The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.

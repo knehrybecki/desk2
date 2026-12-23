@@ -1,6 +1,6 @@
 {
   "bundle": {
-    "externalBin": ["binaries/reverb-tts-helper"],
+    "externalBin": ["binaries/reverb-tts-helper", "binaries/desk-fans"],
     "resources": ["binaries/reverb-third-party.txt"],
     "macOS": {
       "files": {

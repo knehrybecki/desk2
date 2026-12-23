@@ -39,3 +39,9 @@ button.cpu-owner:focus-visible{outline:2px solid var(--focus-ring);outline-offse
 .cpu-panel section>.cpu-most{margin-bottom:8px;padding:7px 10px;border:1px solid var(--hairline-strong);border-radius:var(--radius-md);color:var(--fg);font-size:12px;overflow-wrap:anywhere}
 .cpu-most .cpu-owner{display:inline;white-space:normal;font-weight:600;text-align:left}
 @media (prefers-reduced-motion:reduce){.cpu-ring circle{transition:none}}
+.cpu-panel header{gap:8px}
+.cpu-panel header .cpu-cores{margin-left:auto}
+.cpu-panel .cpu-state{border-bottom:1px solid var(--hairline);line-height:17px}
+.cpu-panel .cpu-state[data-halted]{background:color-mix(in oklab,var(--rose) 9%,transparent)}
+.cpu-panel .cpu-state[data-halted]>p{color:var(--fg)}
+.cpu-panel .cpu-state .heat-resume{margin-top:8px}
