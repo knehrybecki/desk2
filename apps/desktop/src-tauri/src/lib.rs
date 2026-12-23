@@ -3193,6 +3193,57 @@ impl mcp::McpHost for DesktopMcpHost {
         Ok(())
     }
 
+    fn call_owner(
+        &self,
+        _agent: &str,
+        _session: &str,
+        chat_id: Option<&str>,
+        project_path: &str,
+        reason: &str,
+        message: &str,
+        target: Option<&str>,
+    ) -> Result<serde_json::Value, String> {
+        let bots = self.app.state::<automations::AppAutomations>().0.list();
+        let bot_id_from_chat = chat_id.and_then(|id| id.strip_prefix("bot:").or_else(|| id.strip_prefix("bot-team:")));
+        let bot = bot_id_from_chat
+            .and_then(|id| bots.iter().find(|b| b.id == id))
+            .or_else(|| {
+                let norm = std::path::Path::new(project_path);
+                bots.iter().find(|b| {
+                    let ws = env::support_dir().join("automations").join(&b.id).join("workspace");
+                    norm == ws
+                })
+            })
+            .ok_or("call_owner jest dostępne z rozmowy lub uruchomienia bota Desk.")?;
+        let dest_override = match target {
+            None => None,
+            Some("mac") => Some(agent_calls::Destination::Mac),
+            Some("phone") => Some(agent_calls::Destination::Phone),
+            Some("both") => Some(agent_calls::Destination::Both),
+            Some(_) => return Err("Nieprawidłowy cel połączenia.".into()),
+        };
+        let greeting = bot_calls::on_request(&bot.spec.name, reason, message);
+        let caller = bot_calls::Caller {
+            id: bot.id.clone(),
+            name: bot.spec.name.chars().take(80).collect(),
+            agent: bot.spec.agent.clone(),
+            project: bot.spec.project_path.clone(),
+        };
+        let (call_id, dest) = bot_calls::call_now(&self.app, caller, greeting, dest_override)?;
+        let dest_name = match dest {
+            agent_calls::Destination::Mac => "mac",
+            agent_calls::Destination::Phone => "phone",
+            agent_calls::Destination::Both => "both",
+        };
+        Ok(serde_json::json!({
+            "ringing": true,
+            "callId": call_id,
+            "destination": dest_name,
+            "botId": bot.id,
+            "botName": bot.spec.name,
+        }))
+    }
+
     fn chat_tool(&self, chat_id: &str, tool: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         persistent_tools::chat_tool(&self.app, chat_id, tool, args)
     }
