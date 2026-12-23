@@ -26,6 +26,7 @@ import { SCREEN_ROUTE } from "@/lib/nav";
 import { registerBesideHost, useLinks } from "@/lib/links";
 import { SessionBrowser } from "@/components/links/SessionBrowser";
 import { DESK_SESSION } from "@/lib/nativeBrowser";
+import { usePageStage } from "@/lib/pageStage";
 import type { Turn } from "@/lib/chatModel";
 import { ArtifactPanel } from "@/routes/artifacts/ArtifactViewer";
 import { closeArtifactPanel, registerArtifactPanel, useShownArtifact } from "@/routes/artifacts/artifactData";
@@ -335,28 +336,15 @@ function FilePreviewTabPane({
 
   const bodyRef = useRef<HTMLDivElement>(null);
   const native = !blocked && mode === "preview" && content.data?.kind === "preview" && !content.isError;
+  usePageStage("panel", () => bodyRef.current, native);
   useEffect(() => {
-    if (!native || !isTauriRuntime() || !bodyRef.current) return;
+    if (!native || !isTauriRuntime()) return;
     let dead = false;
-    const bounds = () => {
-      const r = bodyRef.current!.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width, height: r.height };
-    };
-    void filesBackend.preview(root, selected, bounds()).catch((e) => {
+    void filesBackend.preview(root, selected).catch((e) => {
       if (!dead) toast(String(e));
     });
-    const resize = new ResizeObserver(() => {
-      if (!dead) void filesBackend.bounds(bounds()).catch(() => {});
-    });
-    resize.observe(bodyRef.current);
-    const onResize = () => {
-      if (!dead) void filesBackend.bounds(bounds()).catch(() => {});
-    };
-    window.addEventListener("resize", onResize);
     return () => {
       dead = true;
-      resize.disconnect();
-      window.removeEventListener("resize", onResize);
       void filesBackend.close().catch(() => {});
     };
   }, [native, root, selected, revision, toast]);

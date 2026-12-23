@@ -123,7 +123,17 @@ Funkcje: `validate_name`, `default_parent` i `create`.
 Panel to drugie webview w głównym oknie.
 Treść panelu nie wywołuje komend Deska.
 Służy schemat `deskpreview://`.
-Funkcje: `open`, `set_bounds`, `set_visible`, `close`, `navigate`, `serve`, `read_text`, `write_text`, `open_external`.
+Funkcje: `open`, `stand`, `set_visible`, `close`, `navigate`, `serve`, `read_text`, `write_text`, `open_external`.
+
+**`stage.rs`** — Miejsce natywnych stron: przeglądarki, podglądu plików i panelu plików.
+Taka strona to widok nad oknem Deska, więc zakrywa wszystko pod sobą.
+Dlatego stoi tylko tak długo, jak długo okno samo podaje jej miejsce komendą `native_place` (co sekundę i po każdej zmianie).
+Po 4 sekundach ciszy, po przeładowaniu okna, przy złej mierze i przy blokadzie strona się chowa.
+Każde słowo ma numer panelu i numer kolejny: spóźnione nie pokaże już zamkniętej ani zakrytej strony.
+W oknie robi to `src/lib/pageStage.ts` (`usePageStage`), a `src/lib/floaters.ts` znajduje warstwy nad stroną po tym, co przeglądarka by nad nią narysowała, bez listy klas i ról.
+Karty i powiadomienia dostają miejsce obok strony, pod menu, oknem dialogowym i dużą warstwą strona znika.
+Nowa natywna strona musi dostać swoje `Surface` i funkcję `stand`; pilnuje tego `pageStage.guard.test.ts`.
+⌘W z klawiaturą w stronie nie dociera do okna: `mac_keys.rs` wysyła wtedy zdarzenie `native-page-close`.
 
 **`browser.rs`** — Otwiera strony w prawdziwej przeglądarce.
 Tryb `auto` wybiera kolejno BrowserOS, Brave, Chrome (na Linuxie także Chromium jako fallback tylko poza regułą tego samego profilu).
@@ -554,7 +564,7 @@ Terminal SSH otwiera sesję `shell` z `formatSshCommand` tylko gdy przechodzi `i
 Strumień zdarzeń (`seedTouchFeed`, `buildNextTouchEvent`) i przełączniki dostępu agentów (`accessMap`) działają lokalnie w stanie widoku.
 
 **Pliki (`/pliki`)** — Pliki: `src/routes/files.tsx`, `src/routes/filesModel.ts`, `src/routes/dc/files.logic.ts` i `src/routes/dc/files.tpl.html`.
-Używa komend `project_files`, `project_dir`, `search_files`, `preview_file`, `read_text`, `write_text`, `open_preview`, `preview_bounds`, `preview_visible`, `preview_close`, `preview_nav`, `open_file`, `reveal_path` i `open_external`.
+Używa komend `project_files`, `project_dir`, `search_files`, `preview_file`, `read_text`, `write_text`, `open_preview`, `native_place`, `preview_visible`, `preview_close`, `preview_nav`, `open_file`, `reveal_path` i `open_external`.
 `filesModel.ts` klasyfikuje pliki (`classifyFile`, `isEditableKind`, `isNativePreviewKind`), buduje drzewo (`buildTreeNodes`, `mergeDirEntries`, `filterTreeNodes`), parsuje Markdown (`parseMarkdownBlocks`, `resolveMarkdownLink`), CSV/TSV (`parseDelimitedRows`) i kod (`tokenizeLine`) oraz obsługuje historię bufora (`putBufferSource`, `stepBufferHistory`).
 Dla plików tekstowych najpierw woła `preview_file`, ukrywa natywne webview (`preview_visible(false)`), a potem czyta i zapisuje treść przez `read_text` i `write_text`.
 Natywne webview pokazuje obrazy, PDF, HTML oraz strony WWW (`open_preview`).

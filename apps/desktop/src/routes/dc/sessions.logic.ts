@@ -591,14 +591,9 @@ export class Component extends DCLogic {
       return;
     }
 
-    const key = `file:${s.pvProjectPath}:${s.pvRelPath}:${s.previewWide ? 1 : 0}`;
+    const key = `file:${s.pvProjectPath}:${s.pvRelPath}`;
     if (this.lastNativeKey === key) return;
-    const sameFile = this.lastNativeKey.startsWith(`file:${s.pvProjectPath}:${s.pvRelPath}:`);
     this.lastNativeKey = key;
-    if (sameFile) {
-      actions.updatePreviewBounds?.();
-      return;
-    }
     actions.showNativeFile?.(s.pvProjectPath, s.pvRelPath).catch((e) => {
       if (this.alive && this.lastNativeKey === key) {
         this.lastNativeKey = '';

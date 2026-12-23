@@ -103,7 +103,7 @@ export function LinkMenu({ locked }: { locked: boolean }) {
   };
   const openTab = async () => {
     try {
-      if (isTauriRuntime()) await nativeBrowser.open(url, null);
+      if (isTauriRuntime()) await nativeBrowser.open(url);
       await navigate({ to: SCREEN_ROUTE.przegladarka });
     } catch (e) {
       toast(t("link.failed", { e: String(e) }));

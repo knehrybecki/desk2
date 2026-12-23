@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::http::{Request, Response, header};
 use tauri::webview::WebviewBuilder;
-use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, Window};
+use tauri::{Manager, WebviewUrl, Window};
 use url::Url;
 
 fn label(window: &Window) -> String {
@@ -104,7 +104,6 @@ pub fn open(
     window: &Window,
     root: &Path,
     rel: &str,
-    bounds: crate::preview::Bounds,
 ) -> Result<(), String> {
     let payload = prepare(root, rel)?;
     let url = Url::parse(&format!(
@@ -117,37 +116,33 @@ pub fn open(
     CURRENT.lock().unwrap().insert(label.clone(), payload);
     let result = (|| {
         if let Some(view) = window.get_webview(&label) {
-            view.set_position(LogicalPosition::new(bounds.x, bounds.y))?;
-            view.set_size(LogicalSize::new(
-                bounds.width.max(1.0),
-                bounds.height.max(1.0),
-            ))?;
-            view.navigate(url)?;
-            return view.show();
+            return view.navigate(url);
         }
         let owner = label.clone();
         window
             .add_child(
                 WebviewBuilder::new(label, WebviewUrl::External(url))
                     .on_navigation(move |url| permits(&owner, url)),
-                LogicalPosition::new(bounds.x, bounds.y),
-                LogicalSize::new(bounds.width.max(1.0), bounds.height.max(1.0)),
+                crate::preview::OUT_OF_SIGHT,
+                crate::preview::FIRST_SIZE,
             )
             .map(|_| ())
     })();
-    if result.is_err() {
-        close(window);
+    match &result {
+        Ok(()) => stand(window),
+        Err(_) => close(window),
     }
     result.map_err(|e| e.to_string())
 }
 
-pub fn place(window: &Window, bounds: crate::preview::Bounds) {
-    if let Some(view) = window.get_webview(&label(window)) {
-        let _ = view.set_position(LogicalPosition::new(bounds.x, bounds.y));
-        let _ = view.set_size(LogicalSize::new(
-            bounds.width.max(1.0),
-            bounds.height.max(1.0),
-        ));
+/// Puts the preview in its place, or hides it when it has none.
+pub fn stand(window: &Window) {
+    let Some(view) = window.get_webview(&label(window)) else { return };
+    match crate::stage::place(window, crate::stage::Surface::Panel) {
+        Some(place) => place.show(&view),
+        None => {
+            let _ = view.hide();
+        }
     }
 }
 

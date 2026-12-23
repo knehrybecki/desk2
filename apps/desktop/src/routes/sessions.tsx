@@ -3,11 +3,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Bootstrap, PreviewBounds, Layout } from "@desk2/protocol";
+import type { Bootstrap, Layout } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { closeBeside, openBeside, useLinks } from "@/lib/links";
-import { DESK_SESSION } from "@/lib/nativeBrowser";
+import { DESK_SESSION, nativeBrowser } from "@/lib/nativeBrowser";
+import { usePageStage } from "@/lib/pageStage";
 import { SCREEN_ROUTE, type Screen } from "@/lib/nav";
 import { DcView } from "@/dc/logic";
 import { useTr } from "@/dc/useTr";
@@ -57,20 +58,6 @@ import { buildSesModel, type ChatPendingEntry, type WorkflowLoadStatus } from ".
 import { useProgramStatuses } from "@/lib/programStatus";
 import { Component } from "./dc/sessions.logic";
 import template from "./dc/sessions.tpl.html?raw";
-
-function slotBounds(): PreviewBounds {
-  const el =
-    document.querySelector(".se .se-preview .se-view") ??
-    document.querySelector(".se .se-preview") ??
-    document.body;
-  const rect = el.getBoundingClientRect();
-  return {
-    x: Math.round(Math.max(0, rect.left)),
-    y: Math.round(Math.max(0, rect.top)),
-    width: Math.max(120, Math.round(rect.width)),
-    height: Math.max(120, Math.round(rect.height)),
-  };
-}
 
 /** Sesje (Sesje.dc.html): tiles of live agent terminals on the real tmux/pty sessions. */
 export function SessionsView() {
@@ -160,16 +147,16 @@ export function SessionsView() {
     return () => window.removeEventListener("desk2:focus-session", onFocus);
   }, [sessions, setActiveSlug, qc]);
 
+  const [nativeFile, setNativeFile] = useState(false);
+  usePageStage("preview", () => document.querySelector(".se .se-preview .native-slot"), nativeFile);
+  // ⌘W while the file on screen has the keyboard; the browser beside the session closes itself.
   useEffect(() => {
-    if (!tauri) return;
-    const onResize = () => {
-      if (document.querySelector(".se .se-preview .se-view")) {
-        void api.previewBounds(slotBounds()).catch(() => {});
-      }
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [tauri]);
+    if (!tauri || !nativeFile) return;
+    const listening = nativeBrowser.onCloseKey(() => {
+      if (document.querySelector(".se .se-preview")) shortcutHandlerRef.current?.("preview");
+    });
+    return () => void listening.then((off) => off());
+  }, [tauri, nativeFile]);
 
   const programs = useProgramStatuses();
   const installedChatAgents = useMemo(
@@ -437,28 +424,27 @@ export function SessionsView() {
         const text = await api.readText(absPath);
         return { absPath, text };
       }
-      const absPath = await api.previewFile(projectPath, rel, slotBounds());
+      const absPath = await api.previewFile(projectPath, rel);
       await api.previewVisible(false).catch(() => {});
       const text = await api.readText(absPath);
       return { absPath, text };
     },
     saveProjectFile: async (projectPath: string, rel: string, absPath: string | undefined, text: string): Promise<void> => {
       if (!tauri) throw new Error(tr("Zapis pliku wymaga aplikacji desktopowej Desk."));
-      const target = absPath || (await api.previewFile(projectPath, rel, slotBounds()));
+      const target = absPath || (await api.previewFile(projectPath, rel));
       if (!absPath) await api.previewVisible(false).catch(() => {});
       await api.writeText(target, text);
     },
     showNativeFile: async (projectPath: string, rel: string): Promise<void> => {
       if (!tauri) return;
-      await api.previewFile(projectPath, rel, slotBounds());
+      setNativeFile(true);
+      await api.previewFile(projectPath, rel);
       await api.previewVisible(true).catch(() => {});
     },
     openBrowser: (url?: string) => void openBeside(url),
     closeBrowser: () => closeBeside(),
-    updatePreviewBounds: () => {
-      if (tauri) void api.previewBounds(slotBounds()).catch(() => {});
-    },
     hideNativePreview: () => {
+      setNativeFile(false);
       if (tauri) void api.previewVisible(false).catch(() => {});
     },
     closeNativePreview: () => {
@@ -494,6 +480,10 @@ export function SessionsView() {
   const runCtxAction = async (id: string, target: ContextTarget) => {
     setMenu(null);
     try {
+      if (id === "closeBrowser") {
+        closeBeside();
+        return;
+      }
       if (isDestructiveAction(id)) {
         setDialogTarget(target);
         setDialog("remove");
@@ -690,6 +680,7 @@ export function SessionsView() {
         menu={menu}
         layout={layout}
         bots={bots}
+        browserOpen={browserOpen}
         t={t}
         onClose={() => setMenu(null)}
         onAction={(id, target) => void runCtxAction(id, target)}

@@ -39,7 +39,6 @@ function makeController(actionOverrides: Record<string, unknown> = {}, extraProp
     showNativeFile: vi.fn(async () => {}),
     openBrowser: vi.fn(),
     closeBrowser: vi.fn(),
-    updatePreviewBounds: vi.fn(),
     hideNativePreview: vi.fn(),
     closeNativePreview: vi.fn(),
     reveal: vi.fn(async () => {}),

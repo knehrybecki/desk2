@@ -22,6 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Cmd+1-9 count the sessions of the shown project, and Cmd+Left / Cmd+Right go to the project before or after it, as in the previous Desk. In the message field the arrows do so while it is empty; with a text they move in the line. The work tree and the tabs show these shortcuts.
 
 ### Fixed
+- The browser beside a session no longer stays on top of Desk without its bar and ✕. When macOS ended the page of Desk's window and it loaded again, the web page was left over approvals, menus and everything else, and nothing could close it. A page now stands only while the window itself keeps confirming its place: after a reload, when the window hangs or when there is no room, the page hides. The same holds for the Browser screen, bots, the file preview and Docker.
+- Approvals, notices, menus, dialogs, tooltips and every new kind of layer are always above a web page. Desk finds them by what is drawn over the page, not by a list of names.
+- Cmd+W closes the browser beside a session also while you write or while the web page has the keyboard, and never the session. The menu of a session has Close browser too.
+- A page opened by an agent no longer takes the keyboard away from the message you are writing.
 - Manager mode: a session opened without a named account stays on the account of the lead, or of the project, also when a rule of Auto names another one. Another account of the same agent comes in only when that one is known to be used up, and an account whose limit is unknown never goes before one with known room. The reason says why the account was chosen.
 - Desk remembers the limit that stopped a session until the time the agent named, skips that account when it chooses, and shows it as used up in the limits of accounts.
 - Manager mode: when the limit stops a new session before it does anything, the lead hears it at once, with the account to use instead, so the task is not lost. When it happens later, the message to the lead says the same.

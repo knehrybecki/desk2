@@ -40,7 +40,7 @@ function botsFor(bots: Bot[], projectPath: string): Bot[] {
   return bots.filter((bot) => bot.projectPath === projectPath && !bot.paused);
 }
 
-export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bot[]): ContextMenuItem[] {
+export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bot[], browserOpen = false): ContextMenuItem[] {
   const keys = keysOf(target);
   const unread = keys.some((key) => (layout.unread ?? []).includes(key));
   const muted = keys.some((key) => (layout.muted ?? []).includes(key));
@@ -50,6 +50,7 @@ export function contextMenuItems(target: ContextTarget, layout: Layout, bots: Bo
   const matchingBots = botsFor(bots, target.projectPath);
   const items: ContextMenuItem[] = [];
 
+  if (browserOpen) items.push({ kind: "action", id: "closeBrowser" }, { kind: "separator" });
   if (target.live) items.push({ kind: "action", id: "sleep" });
   else if (target.slept) items.push({ kind: "action", id: "wake" });
   items.push({ kind: "action", id: unread ? "read" : "unread" });
