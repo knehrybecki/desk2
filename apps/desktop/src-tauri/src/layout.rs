@@ -46,6 +46,16 @@ pub struct Layout {
     pub version: u32,
     /// Each lane is a column of tiles, top to bottom, identified by project path.
     pub lanes: Vec<Vec<String>>,
+    /// Projects (paths) in the order given by dragging; the others follow.
+    pub project_order: Vec<String>,
+    /// Column of a project in the grid, by path, once it was dragged there.
+    pub project_lanes: std::collections::BTreeMap<String, u32>,
+    /// Layout of the sessions in the tiles of the grid: "stack", "row" or "tabs"; empty means "stack".
+    pub tile_layout: String,
+    /// The same for single projects, by path; it goes before `tile_layout`.
+    pub tile_layouts: std::collections::BTreeMap<String, String>,
+    /// Sessions (slugs) in the order given by dragging.
+    pub session_order: Vec<String>,
     /// Tabs closed by the user that still run on the shared tmux server.
     pub hidden_session_slugs: Vec<String>,
     /// Projects whose sessions are opened when the app starts.
@@ -276,6 +286,11 @@ impl Default for Layout {
         Self {
             version: 1,
             lanes: vec![Vec::new(); DEFAULT_LANES],
+            project_order: Vec::new(),
+            project_lanes: Default::default(),
+            tile_layout: String::new(),
+            tile_layouts: Default::default(),
+            session_order: Vec::new(),
             hidden_session_slugs: Vec::new(),
             autostart: Vec::new(),
             tile_accounts: Default::default(),
@@ -636,6 +651,11 @@ mod tests {
         let p = tmp.path().join("sub/layout.json");
         let l = Layout {
             lanes: vec![vec!["/a".into(), "/b".into()], vec![], vec!["/c".into()]],
+            project_order: vec!["/b".into(), "/a".into()],
+            project_lanes: [("/a".to_string(), 1)].into(),
+            tile_layout: "row".into(),
+            tile_layouts: [("/a".to_string(), "tabs".to_string())].into(),
+            session_order: vec!["a-claude1".into()],
             autostart: vec!["/a".into()],
             extra_folders: vec!["/x".into()],
             notifications: false,

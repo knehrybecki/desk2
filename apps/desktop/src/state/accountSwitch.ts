@@ -68,6 +68,7 @@ export function switchedTileLayout(layout: Layout, previous: SessionInfo, next: 
     titles: byKey(layout.titles),
     cards: byKey(layout.cards),
     tabs: Object.fromEntries(Object.entries(layout.tabs ?? {}).map(([k, v]) => [k, replace(v)])),
+    ...(layout.sessionOrder && { sessionOrder: layout.sessionOrder.map(replace) }),
     minimized: (layout.minimized ?? []).map(replace),
     hiddenSessionSlugs: (layout.hiddenSessionSlugs ?? []).filter((slug) => slug !== previous.slug && slug !== next.slug),
     tileAccounts: { ...layout.tileAccounts, [classicKey]: next.account! },

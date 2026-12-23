@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Bootstrap, PreviewBounds } from "@desk2/protocol";
+import type { Bootstrap, PreviewBounds, Layout } from "@desk2/protocol";
 import { api, isTauriRuntime } from "@/lib/api";
 import { isDropPathSupported } from "@/lib/dropPath";
 import { closeBeside, openBeside, useLinks } from "@/lib/links";
@@ -43,6 +43,7 @@ import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
+import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
 import { approvalLine } from "@/lib/chatModel";
 import { renamedProject } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
@@ -338,6 +339,13 @@ export function SessionsView() {
     };
   }, [layout, sessions, hiddenSessions, branches, states]);
 
+  const dropRef = useRef<(drop: ArrangeDrop) => void>(() => {});
+  dropRef.current = (drop) => {
+    const patch = layout && model && arrange(layout, model, drop);
+    if (patch) void updateLayout(patch).catch((e) => toast(String(e)));
+  };
+  useEffect(() => watchArrange((drop) => dropRef.current(drop)), []);
+
   if (!layout || !model) return null;
 
   const chatPending: Record<string, ChatPendingEntry> = {};
@@ -413,6 +421,7 @@ export function SessionsView() {
       await api.gitSwitch(path, branch);
       await qc.invalidateQueries({ queryKey: ["branches"] });
     },
+    saveLayout: (patch: Partial<Layout>) => updateLayout(patch),
     setFont: (n: number) => void updateLayout({ fontSize: n }),
     listFiles: (path: string) => api.projectFiles(path),
     readProjectFile: async (projectPath: string, rel: string): Promise<{ absPath: string; text: string }> => {

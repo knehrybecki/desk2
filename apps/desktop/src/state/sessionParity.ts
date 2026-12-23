@@ -134,7 +134,7 @@ export function forgetOldSession(layout: Layout, slug: string): Partial<Layout> 
   const cut = <T,>(map?: Record<string, T>) => map && Object.fromEntries(Object.entries(map).filter(([key]) => key !== slug));
   return {
     hiddenSessionSlugs: without(layout.hiddenSessionSlugs), pinned: without(layout.pinned), unread: without(layout.unread),
-    muted: without(layout.muted), lensesOff: without(layout.lensesOff), statuses: cut(layout.statuses), titles: cut(layout.titles) ?? {},
+    muted: without(layout.muted), sessionOrder: without(layout.sessionOrder), lensesOff: without(layout.lensesOff), statuses: cut(layout.statuses), titles: cut(layout.titles) ?? {},
   };
 }
 

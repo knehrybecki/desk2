@@ -88,6 +88,12 @@ export interface SessionThreadOverride {
   helpers?: SesHelper[];
 }
 
+/** Columns of the grid: as many as the person chose, else two. */
+export function gridColumns(layout: Partial<Pick<Layout, "autoLayout" | "columns">> | null | undefined): number {
+  return layout?.autoLayout === false ? Math.max(1, Math.min(MAX_COLUMNS, layout.columns ?? 2)) : 2;
+}
+export const MAX_COLUMNS = 8;
+
 /** Sessions of a project in the order of the work tree. */
 export function orderedSessions<T extends { id: string; projId: string; wtId: string; parent?: string }>(project: { id: string; worktrees: SesWorktree[] }, all: T[]): T[] {
   const own = all.filter((x) => x.projId === project.id);
@@ -213,6 +219,14 @@ export function buildSesModel(input: SesInput): SesModel {
     return { id: id ?? null, name: i.layout.projectGroups?.find((g) => g.id === id)?.name ?? null };
   };
 
+  // What the person arranged by hand goes before pins and names; the rest follows it.
+  const placed = (order: string[] | undefined) => {
+    const at = new Map((order ?? []).map((id, index) => [id, index]));
+    return (id: string) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
+  };
+  const projectPlace = placed(i.layout.projectOrder);
+  const sessionPlace = placed(i.layout.sessionOrder);
+
   const projects: SesProject[] = [];
   [...wanted].forEach((path, idx) => {
     const root = roots.get(path) ?? ({ path, name: baseName(path), lastActiveMs: 0, isGit: false, worktreeOf: null, claudeSessions: 0 } as Project);
@@ -221,9 +235,12 @@ export function buildSesModel(input: SesInput): SesModel {
     const worktrees: SesWorktree[] = [...new Set(wtPaths)]
       .filter((wp) => wp === path || mine.some((s) => s.path === wp))
       .map((wp) => ({ id: wp, branch: i.branches.get(wp) ?? "", path: wp, main: wp === path, open: true }));
+    const first = (wt: SesWorktree) => Math.min(...mine.filter((s) => s.path === wt.path).map((s) => sessionPlace(s.slug)), Number.MAX_SAFE_INTEGER);
+    worktrees.sort((a, b) => first(a) - first(b));
     const live = mine.filter((s) => visible.has(s.slug));
-    const laneCount = i.layout.autoLayout === false ? Math.max(1, Math.min(8, i.layout.columns ?? 2)) : 2;
-    const lane = i.layout.lanes.findIndex((l) => l.some((key) => {
+    const laneCount = gridColumns(i.layout);
+    // `lanes` keep every new session in the first column; once columns are chosen, a new project takes the next one in turn.
+    const lane = Object.keys(i.layout.projectLanes ?? {}).length ? -1 : i.layout.lanes.findIndex((l) => l.some((key) => {
       const session = parseStoredSession(key);
       return Boolean(session && rootPathOf(session.path, i.projects) === path);
     }));
@@ -243,7 +260,7 @@ export function buildSesModel(input: SesInput): SesModel {
       dirty: dirtyCount !== null && dirtyCount > 0,
       dirtyCount,
       auto: i.layout.autostart.includes(path),
-      lane: lane >= 0 ? Math.min(lane, laneCount - 1) : idx % laneCount,
+      lane: Math.min(laneCount - 1, i.layout.projectLanes?.[path] ?? (lane >= 0 ? lane : idx % laneCount)),
       inGrid: live.length > 0,
       empty: live.length === 0,
       collapsed: false,
@@ -258,11 +275,11 @@ export function buildSesModel(input: SesInput): SesModel {
       groupName: group.name,
     });
   });
-  projects.sort((a, b) => Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
+  projects.sort((a, b) => projectPlace(a.id) - projectPlace(b.id) || Number(b.pinned) - Number(a.pinned) || (a.groupName ?? "").localeCompare(b.groupName ?? "") || a.name.localeCompare(b.name));
 
   const order = new Map(i.layout.lanes.flat().map((key, index) => [key, index]));
   const rank = (s: SessionInfo) => order.get(storedSessionKey(s)) ?? order.get(legacySessionKey(s)) ?? Number.MAX_SAFE_INTEGER;
-  const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
+  const sessions: SesSession[] = [...liveSessions, ...sleptSessions].sort((a, b) => sessionPlace(a.slug) - sessionPlace(b.slug) || Number(pinned.has(b.slug)) - Number(pinned.has(a.slug)) || rank(a) - rank(b)).map((s) => {
     const hook = i.states.find((x) => x.slug === s.slug);
     // The hook writes seconds, `now` is in milliseconds.
     const st = hook && { ...hook, ts: hook.ts * 1000 };

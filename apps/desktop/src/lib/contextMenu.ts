@@ -180,6 +180,10 @@ export function applyRemoveProject(
       colors: drop(layout.colors) as Layout["colors"],
       statuses: drop(layout.statuses) as Layout["statuses"],
       projectGroupOf: drop(layout.projectGroupOf) as Layout["projectGroupOf"],
+      projectOrder: without(layout.projectOrder, [projectPath]),
+      projectLanes: drop(layout.projectLanes) as Layout["projectLanes"],
+      tileLayouts: drop(layout.tileLayouts) as Layout["tileLayouts"],
+      sessionOrder: without(layout.sessionOrder, kill),
     },
   };
 }
@@ -193,7 +197,9 @@ export function applyEditDetails(layout: Layout, target: Pick<ContextTarget, "ki
 }
 
 export function applyPin(layout: Layout, key: string, pinned: boolean): Layout {
-  return { ...layout, pinned: pinned ? uniq([...(layout.pinned ?? []), key]) : without(layout.pinned, [key]) };
+  // An order made by hand goes before pins, so a new pin takes the first place in it.
+  const first = (order: string[] | undefined) => (pinned && order?.includes(key) ? uniq([key, ...order]) : order);
+  return { ...layout, projectOrder: first(layout.projectOrder), sessionOrder: first(layout.sessionOrder), pinned: pinned ? uniq([...(layout.pinned ?? []), key]) : without(layout.pinned, [key]) };
 }
 
 export function applyStatus(layout: Layout, key: string, status: string | null): Layout {
