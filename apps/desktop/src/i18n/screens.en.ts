@@ -1022,6 +1022,7 @@ export const screensEn: Record<string, string> = {
   "Kolumny: {{columns}}": "Columns: {{columns}}",
   "Mniej kolumn": "Fewer columns",
   "Więcej kolumn": "More columns",
+  "Nazwa sesji": "Session name",
   "Układ sesji w projekcie": "Layout of the project's sessions",
   "Ułóż ⌘L": "Arrange ⌘L",
   "Widok sesji": "Session view",

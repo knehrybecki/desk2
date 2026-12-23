@@ -45,7 +45,7 @@ import { sessionOverrides } from "@/lib/sessionOverrides";
 import { BROWSER_TOOL } from "@/lib/browserSteps";
 import { arrange, watchArrange, type ArrangeDrop } from "@/lib/arrange";
 import { approvalLine } from "@/lib/chatModel";
-import { renamedProject } from "@/state/sessionParity";
+import { renamedProject, renamedSession } from "@/state/sessionParity";
 import { toggleChanges, useChangesPane } from "@/lib/chatView";
 import { openHistory, useHistory } from "@/lib/sessionHistory";
 import { tileChatId, tileChatOptions, tileQuestion } from "@/lib/tileChat";
@@ -414,6 +414,10 @@ export function SessionsView() {
     // Answers exactly the request the bar displayed, and only while it is still pending.
     chatAnswer: (slug: string, requestId: string, allow: boolean, always: boolean) => void store.answerPending(tileChatId(slug), requestId, allow, always),
     rename: (path: string, name: string) => updateLayout({ titles: renamedProject(layout.titles, path, name) }),
+    renameSession: async (slug: string, name: string) => {
+      const session = [...sessions, ...hiddenSessions].find((s) => s.slug === slug);
+      if (session) await updateLayout({ titles: renamedSession(layout.titles, session, name) });
+    },
     setAutostart: (path: string, on: boolean) =>
       updateLayout({ autostart: on ? [...new Set([...layout.autostart, path])] : layout.autostart.filter((p) => p !== path) }),
     loadBranches: (path: string) => api.gitBranches(path),

@@ -9,6 +9,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { api, isTauriRuntime } from "@/lib/api";
 import { ClipGate } from "@/lib/clipGate";
 import { copyText } from "@/lib/clipboard";
+import { isNaming } from "@/lib/naming";
 import { FrameQueue } from "@/lib/frameQueue";
 import { focusShortcutIndex, matchesKeyEvent, OPTION_KEYS, terminalShortcutSequence, type KeyMap } from "@/lib/keys";
 import { LensTracker, type LensView } from "@/lib/lenses";
@@ -458,7 +459,7 @@ export function focusLiveTerminal(slug: string): void {
   if (!live || live.disposed) return;
   live.focusWhenShown = live.queued || !live.surface.isVisible;
   if (live.queued) frames.hurry(slug);
-  if (!live.focusWhenShown) live.term.focus();
+  if (!live.focusWhenShown && !isNaming()) live.term.focus();
 }
 
 export function setLiveTerminalsDocumentVisible(visible: boolean): void {

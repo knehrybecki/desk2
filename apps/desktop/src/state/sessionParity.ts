@@ -21,6 +21,13 @@ export function renamedProject(titles: Record<string, string> | undefined, path:
   return name && name !== path.split(/[\\/]/).filter(Boolean).pop() ? { ...rest, [projectTitleKey(path)]: name } : rest;
 }
 
+/** Titles after a session got a new name; an empty one gives back the automatic title. */
+export function renamedSession(titles: Record<string, string> | undefined, session: StoredSession & { slug: string }, name: string): Record<string, string> {
+  const rest = { ...titles };
+  for (const key of [session.slug, storedSessionKey(session), legacySessionKey(session)]) delete rest[key];
+  return name ? { ...rest, [session.slug]: name } : rest;
+}
+
 type StoredSession = SessionSpec & { account?: string };
 type KnownSession = Pick<SessionInfo, "path"> & Partial<Pick<SessionInfo, "agent" | "instance" | "account">>;
 

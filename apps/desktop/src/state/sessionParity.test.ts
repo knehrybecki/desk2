@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { forgetOldSession, legacySessionKey, parseStoredSession, rememberTile, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
+import { forgetOldSession, legacySessionKey, parseStoredSession, rememberTile, renamedSession, reopenTile, restoreAccount, startupKeys, startupSessionExists, storedSessionKey } from "./sessionParity";
 import type { Layout, SessionInfo } from "@desk2/protocol";
 
 const old: SessionInfo = { slug: "old-slug", path: "/p/project", agent: "claude", instance: 0 };
@@ -79,5 +79,15 @@ describe("classic Claude account choices", () => {
     expect(restoreAccount({ ...old, instance: 1 }, prefs)).toBe("office");
     expect(restoreAccount({ ...old, account: "explicit" }, prefs)).toBe("explicit");
     expect(restoreAccount({ ...old, agent: "codex" }, prefs)).toBe("codex-default");
+  });
+});
+
+describe("renamedSession", () => {
+  const session = { slug: "a-claude-1", path: "/p/a", agent: "claude", instance: 0 };
+  it("stores the name of the session and gives back the automatic title for an empty one", () => {
+    const titles = { "/p/a": "Old", "project:/p/a": "Project", other: "Other" };
+    const named = renamedSession(titles, session, "New");
+    expect(named).toEqual({ "a-claude-1": "New", "project:/p/a": "Project", other: "Other" });
+    expect(renamedSession(named, session, "")).toEqual({ "project:/p/a": "Project", other: "Other" });
   });
 });

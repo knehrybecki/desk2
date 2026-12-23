@@ -19,6 +19,8 @@ export interface SesSession {
   id: string; projId: string; wtId: string; agent: string; name: string; model: string; shortModel: string; title: string;
   status: TabStatus; age: string; cacheCountdown: string; elapsed: number; slug: string; accountName: string | null;
   pinned: boolean; unread: boolean; muted: boolean; slept: boolean; sessionStatus: string | null;
+  /** The title is a name given to this session, not an automatic one. */
+  named?: boolean;
   /** A workflow opened it and writes to it in its terminal. */
   workflow: boolean;
   /** Its chat is in Manager mode. */
@@ -298,7 +300,7 @@ export function buildSesModel(input: SesInput): SesModel {
       accountName: !override && effectiveAgent === "claude" && (i.accounts?.filter((a) => a.agent === "claude").length ?? 0) >= 2
         ? i.accounts?.find((a) => a.id === (effectiveAccount || "claude-default"))?.name ?? null
         : null,
-      title, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
+      title, named: !!customTitle, status, age: asleep ? tr("uśpiona") : st && st.ts > 0 ? ageText(i.now - st.ts, tr) : "",
       cacheCountdown: asleep ? "" : claudeCacheCountdown(i.layout.promptCacheTimer, effectiveAgent, status, st?.cacheExpiresMs, i.now),
       elapsed: st && st.ts > 0 && status === "working" ? Math.max(0, Math.round((i.now - st.ts) / 1000)) : 0,
       pinned: pinned.has(s.slug) || pinned.has(rootPathOf(s.path, i.projects)),

@@ -131,6 +131,7 @@ export class Component extends DCLogic {
       branchList: {},
       closedStack: [],
       renamingId: null,
+      renamingAt: '',
       rename: '',
       branchMenuId: null,
       moreMenuId: null,
@@ -879,6 +880,32 @@ export class Component extends DCLogic {
     return this.props.layout?.tileLayouts?.[proj.path] || this.state.layout;
   }
 
+  /** Opens the name field of a session: in the tree, on its tab or in its tile. */
+  renameSession(sess, place) {
+    this.setState({ renamingId: sess.id, renamingAt: place, rename: sess.title, moreMenuId: null });
+  }
+
+  naming(sess, place) {
+    return this.state.renamingId === sess.id && this.state.renamingAt === place;
+  }
+
+  /** Saves the name of a project or a session. An empty name of a session gives back its automatic title. */
+  commitName(tell) {
+    const id = this.state.renamingId;
+    if (!id) return;
+    const name = this.state.rename.trim();
+    const sess = this.state.sessions.find((x) => x.id === id);
+    this.setState({ renamingId: null, rename: '' });
+    if (sess ? name === sess.title || (!name && !sess.named) : !name) return;
+    Promise.resolve(sess ? this.props.actions.renameSession(sess.slug, name) : this.props.actions.rename(id, name))
+      .then(() => {
+        if (this.alive && tell && name) this.notify(this.tr('Zmieniono nazwę na {name}.', { name }));
+      })
+      .catch((err) => {
+        if (this.alive) this.notify(String(err));
+      });
+  }
+
   /** Gives a project its own layout; an empty one goes back to that of the whole grid. */
   setTileLayout(path, id) {
     const { [path]: _, ...others } = this.props.layout?.tileLayouts || {};
@@ -1004,8 +1031,11 @@ export class Component extends DCLogic {
     return {
       id: sess.id,
       agent: sess.agent,
-      name: sess.name,
+      name: sess.named ? sess.title : sess.name,
       title: sess.title,
+      naming: this.naming(sess, 'tile'),
+      still: !this.naming(sess, 'tile'),
+      rename: () => this.renameSession(sess, 'tile'),
       projId: sess.projId,
       key: this.sessionKey(sess),
       status: sess.status,
@@ -1306,6 +1336,9 @@ export class Component extends DCLogic {
                   agent: en.agent,
                   working: tm.working,
                   title: en.title,
+                  naming: this.naming(en, 'tree'),
+                  still: !this.naming(en, 'tree'),
+                  rename: () => this.renameSession(en, 'tree'),
                   model: en.model,
                   age: en.age,
                   hasAge: !!en.age,
@@ -1384,6 +1417,9 @@ export class Component extends DCLogic {
         stateText: tm.stateText,
         icon: tm.icon,
         title: en.title,
+        naming: this.naming(en, 'tab'),
+        still: !this.naming(en, 'tab'),
+        rename: () => this.renameSession(en, 'tab'),
         key: this.sessionKey(en),
         tooltip: (p ? p.name + ' · ' : '') + en.name + ' · ' + en.title,
         pick: () => this.focusSession(en.id),
@@ -1669,46 +1705,13 @@ export class Component extends DCLogic {
       rename: s.rename,
       renameInput: (e) => this.setState({ rename: e.target.value }),
       renameKey: (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          e.stopPropagation?.();
-          const val = s.rename.trim();
-          const id = s.renamingId;
-          if (id && val) {
-            this.setState({ renamingId: null, rename: '' });
-            Promise.resolve(this.props.actions.rename(id, val))
-              .then(() => {
-                if (!this.alive) return;
-                this.notify(this.tr('Zmieniono nazwę na {name}.', { name: val }));
-              })
-              .catch((err) => {
-                if (!this.alive) return;
-                this.notify(String(err));
-              });
-          } else {
-            this.setState({ renamingId: null, rename: '' });
-          }
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation?.();
-          this.setState({ renamingId: null, rename: '' });
-        }
+        if (e.key !== 'Enter' && e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation?.();
+        if (e.key === 'Enter') this.commitName(true);
+        else this.setState({ renamingId: null, rename: '' });
       },
-      commitName: () => {
-        const val = s.rename.trim();
-        const id = s.renamingId;
-        if (!id) return;
-        if (val) {
-          this.setState({ renamingId: null, rename: '' });
-          Promise.resolve(this.props.actions.rename(id, val))
-            .catch((err) => {
-              if (!this.alive) return;
-              this.notify(String(err));
-            });
-        } else {
-          this.setState({ renamingId: null, rename: '' });
-        }
-      },
+      commitName: () => this.commitName(false),
       review: () => this.goTo('przeglad', 'Przegląd diffu dostępny w zakładce Przegląd i git.'),
       files: () => this.goTo('pliki', 'Drzewo plików dostępne w zakładce Pliki i podgląd.'),
       openLead: () => this.openRole('lead', curProj),

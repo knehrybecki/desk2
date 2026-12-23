@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- A double click on a session in the work tree, on its tab or in its tile changes its name; an empty name gives back the automatic one. A tile shows the given name instead of the model.
 - The grid of Sessions has from 1 to 8 columns, set in its bar. A window too narrow for them scrolls sideways.
 - Each project can lay out its sessions in its own way (stack, row or tabs), with the icons in the header of its tile or from its menu. This and the layout of the whole grid are kept after a restart.
 - Projects and sessions can be dragged into any order in the work tree, the tabs and the grid, also to another column. The order is kept after a restart.

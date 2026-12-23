@@ -108,6 +108,9 @@ html[data-arranging],html[data-arranging] *{cursor:grabbing!important;user-selec
 .se .se-name{gap:7px;min-width:0;max-width:42%;font-size:13px;font-weight:600;letter-spacing:-.02em}
 .se .se-name:hover{color:var(--accent)}
 .se .se-rename{min-width:60px;width:33%;padding:4px 6px}
+.se .se-rename-session{flex:1;width:auto;height:26px;font-size:12px}
+.se .se-item-row .se-rename-session{margin:7px 4px 7px 15px}
+.se .se-agent-name{max-width:220px}
 .se button.branch{min-width:36px;max-width:42%;padding:3px 4px;gap:4px;font:11px var(--font-mono);color:var(--fg-muted)}
 .se button.branch:hover{background:var(--elevated-2);color:var(--fg)}
 .se .branch svg{width:12px;height:12px}
