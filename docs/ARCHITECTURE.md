@@ -454,6 +454,14 @@ Ustawia go tylko komenda okna `artifact_decide`; żadne narzędzie ani plik agen
 Nowa wersja zawsze znowu czeka na ocenę.
 To granica narzędzi, nie systemu: agent bez piaskownicy działa na koncie właściciela i mógłby zmienić pliki Deska na dysku.
 
+**`news.rs`** — Decyzję właściciela Desk sam wysyła sesji, która zapisała makietę.
+Czeka ona w `meta.json` (`news`), aż sesja ją dostanie, więc przetrwa restart i zamkniętą sesję; przez pierwsze 3 sekundy można ją cofnąć bez śladu.
+Adresat to autor wersji, a gdy jego sesja jest zamknięta, jej Kierownik (`author.lead`, zapisany razem z wersją). Gdy i jego nie ma, decyzja czeka.
+Nazwy sesji wracają do użycia, dlatego `state/<slug>.born` mówi, od kiedy nazwa należy do obecnej sesji: późniejsza niż wersja nic nie dostaje.
+Do czatu wiadomość idzie przez kolejkę okna (`decision` w `src/phone/bridge.ts`, raz na `key`), do terminala przez wklejenie, tak jak zadanie Kierownika.
+Zaczyna się od `[Desk: decyzja właściciela o makiecie]`. Tekstu z tym początkiem Desk nie przyjmie od agenta w żadnym narzędziu, które pisze do innych sesji, a nazwa makiety jest w niej jednym cytatem.
+Granica jest ta sama co wyżej: agent bez piaskownicy może wpisać taki tekst do cudzego terminala poza Deskiem. Stan sprawdza się w `read_artifact`.
+
 **`tools.rs`** — Narzędzia MCP serwera `desk`: `save_artifact`, `list_artifacts`, `read_artifact`, `restore_artifact`.
 Agent widzi tylko artefakty swojego projektu; worktree to ten sam projekt (`discovery::project_of`).
 Pole `file` przyjmuje pliki tylko z folderu sesji, po rozwinięciu dowiązań.

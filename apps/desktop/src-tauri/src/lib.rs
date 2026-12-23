@@ -1004,6 +1004,7 @@ fn open_session_selected(
     if !restore {
         tiles::remember_parent(&app.hooks.state_dir, &slug, None)?;
         tiles::forget_children(&app.hooks.state_dir, &slug)?;
+        tiles::begins(&app.hooks.state_dir, &slug, resume.as_deref())?;
     }
     owners.open(info.clone(), tiles::View::Term, resume.clone(), || {
         if matches!(info.agent.as_str(), "claude" | "codex" | "gemini" | "opencode") {

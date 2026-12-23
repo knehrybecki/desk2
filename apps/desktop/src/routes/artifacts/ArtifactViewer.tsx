@@ -192,6 +192,16 @@ export function useFullScreen(list: boolean, closeList: () => void) {
   return { full, setFull, root };
 }
 
+/** Desk sends the decision by itself (artifacts/news.rs); here is how far it got. */
+function whoKnows({ telling }: Artifact, decision: ArtifactVersion["decision"]): string {
+  if (telling === "now") return decision ? "Wysyłam Twoją decyzję agentowi…" : "Wysyłam agentowi, że cofasz decyzję…";
+  if (telling === "closed") return "Decyzja czeka zapisana: sesja, która zrobiła makietę, i jej Kierownik są zamknięci.";
+  if (telling === "busy") return "Decyzja czeka zapisana: sesja nie może jej teraz przyjąć. Desk spróbuje znowu.";
+  if (decision?.told) return decision.told.lead ? "Sesja, która zrobiła makietę, jest zamknięta. Decyzję dostał jej Kierownik." : "Agent dostał Twoją decyzję.";
+  if (decision) return decision.verdict === "accepted" ? "Agent może budować według tej wersji." : "Agent przeczyta uwagę, gdy zajrzy do makiety.";
+  return "Agent czeka z budową na Twoją decyzję.";
+}
+
 /** What the owner may do with the version on the screen. Agents have no way to do any of it. */
 export function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact; version: ArtifactVersion; newest: boolean; put: (a: Artifact) => void; pick: (n: number) => void }) {
   const tr = useTr();
@@ -305,12 +315,8 @@ export function Verdicts({ artifact, version, newest, put, pick }: { artifact: A
             {tr("Cofnij decyzję")}
           </button>
         )}
-        <span className="caption muted">
-          {decision?.verdict === "changes"
-            ? tr("Napisz agentowi, żeby poprawił makietę. Twoją uwagę przeczyta sam.")
-            : decision
-              ? tr("Agent może budować według tej wersji.")
-              : tr("Agent czeka z budową na Twoją decyzję.")}
+        <span className="caption muted" role="status">
+          {tr(whoKnows(artifact, decision))}
         </span>
       </div>
     </footer>

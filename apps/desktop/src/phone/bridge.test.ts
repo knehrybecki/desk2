@@ -273,6 +273,18 @@ describe("sessions", () => {
     await vi.waitFor(() => expect(sent()).toHaveLength(3));
   });
 
+  it("puts the owner's decision about a mockup into the queue once, however often it is asked", async () => {
+    const { bridge, backend, chat } = setup();
+    const tell = (key: string, slug = "a") => bridge.answer({ kind: "decision", slug, text: `Decyzja ${key}`, key });
+    await bridge.answer({ kind: "say", slug: "a", text: "Pracuj" });
+    await vi.waitFor(() => expect(backend.send).toHaveBeenCalled());
+    expect([await tell("k1"), await tell("k1"), await tell("k2")]).toEqual([{}, {}, {}]);
+    expect(await chat("a")).toMatchObject({ queued: ["Decyzja k1", "Decyzja k2"] });
+    // A terminal gets it from the computer.
+    sessionTileViews.set("a", "term");
+    expect(await tell("k3")).toBeNull();
+  });
+
   it("changes only what a lead asks for: a new effort keeps the model, also one that the models do not list", async () => {
     const { bridge, backend, store, chat } = setup();
     const adjust = vi.fn(async () => true);

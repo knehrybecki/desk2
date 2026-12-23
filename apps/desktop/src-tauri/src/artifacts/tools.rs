@@ -23,6 +23,8 @@ pub struct Caller {
     /// The conversation, or the tile of a terminal.
     pub session: String,
     pub tile: Option<String>,
+    /// The tile of the session that gave it the work.
+    pub lead: Option<String>,
     /// Where it works.
     pub folder: PathBuf,
     /// Whose artifacts it sees; empty for a loose conversation.
@@ -32,7 +34,7 @@ pub struct Caller {
 
 impl Caller {
     fn author(&self) -> Author {
-        Author { agent: self.agent.clone(), session: self.session.clone(), tile: self.tile.clone(), via: Via::Tool }
+        Author { agent: self.agent.clone(), session: self.session.clone(), tile: self.tile.clone(), lead: self.lead.clone(), via: Via::Tool }
     }
 }
 
@@ -299,8 +301,8 @@ fn answer(a: &Artifact, new: bool) -> Value {
     let mut next = match (new, a.kind) {
         (false, _) => tr!("Treść jest taka sama jak w najnowszej wersji, więc nowej nie zapisano.", "The content is the same as in the newest version, so no new one was saved."),
         (true, Kind::Mockup) => tr!(
-            "Karta jest już pokazana właścicielowi. Makieta czeka na jego ocenę: nie buduj według niej, zanim ją zaakceptuje. Decyzję i uwagi przeczytasz w read_artifact.",
-            "The card is already shown to the owner. The mockup waits for their review: do not build from it before they accept it. Their decision and notes are in read_artifact."
+            "Karta jest już pokazana właścicielowi. Makieta czeka na jego ocenę: nie buduj według niej, zanim ją zaakceptuje. Decyzję i uwagę Desk przyśle Ci sam, więc nie sprawdzaj jej w pętli; zawsze przeczytasz ją też w read_artifact.",
+            "The card is already shown to the owner. The mockup waits for their review: do not build from it before they accept it. Desk will send you the decision and the note by itself, so do not poll for it; you can always read it in read_artifact too."
         ),
         (true, _) => tr!("Karta jest już pokazana właścicielowi.", "The card is already shown to the owner."),
     }
@@ -418,6 +420,7 @@ mod tests {
                 agent: agent.into(),
                 session: format!("seschat:p-{agent}-1"),
                 tile: Some(format!("p-{agent}-1")),
+                lead: None,
                 folder: self.tmp.path().join("p"),
                 project: "/p".into(),
                 token: "fixture-session-0123".into(),
