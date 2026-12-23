@@ -69,6 +69,8 @@ export function withColumns(model: SesModel, columns: number): Partial<Layout> {
 
 const START_PX = 6;
 const EDGE_PX = 28;
+/** A press shorter than this that moved nothing was a click with a slip of the hand. */
+const SLIP_MS = 350;
 
 /**
  * Dragging in the sessions screen, by attributes of its template:
@@ -79,7 +81,7 @@ const EDGE_PX = 28;
 export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
   const life = new AbortController();
   const on = { capture: true, signal: life.signal };
-  let drag: { kind: ArrangeKind; id: string; scope: string; name: string; x: number; y: number; moving: boolean } | null = null;
+  let drag: { kind: ArrangeKind; id: string; scope: string; name: string; x: number; y: number; at: number; moving: boolean } | null = null;
   let drop: ArrangeDrop | null = null;
   let line: HTMLElement | null = null;
   let label: HTMLElement | null = null;
@@ -138,7 +140,7 @@ export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
     if (!handle) return;
     drag = {
       kind: handle.dataset.drag as ArrangeKind, id: handle.dataset.dragId ?? "", scope: handle.dataset.dragScope ?? "",
-      name: handle.dataset.dragName ?? "", x: e.clientX, y: e.clientY, moving: false,
+      name: handle.dataset.dragName ?? "", x: e.clientX, y: e.clientY, at: performance.now(), moving: false,
     };
   }, on);
   window.addEventListener("pointermove", (e) => {
@@ -161,8 +163,9 @@ export function watchArrange(onDrop: (drop: ArrangeDrop) => void): () => void {
   window.addEventListener("pointerup", () => {
     const moved = drag?.moving;
     const done = drop;
+    const slip = !done && !!drag && performance.now() - drag.at < SLIP_MS;
     end();
-    if (!moved) return;
+    if (!moved || slip) return;
     // The click that follows would open what was dragged.
     const stop = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
     window.addEventListener("click", stop, { capture: true, once: true });
