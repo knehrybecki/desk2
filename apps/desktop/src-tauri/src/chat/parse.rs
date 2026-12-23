@@ -140,6 +140,12 @@ pub(super) struct Request {
     suggestions: Vec<Value>,
 }
 
+fn is_question_tool(tool: &str) -> bool {
+    tool.eq_ignore_ascii_case("AskUserQuestion")
+        || tool.eq_ignore_ascii_case("ask_user")
+        || tool.eq_ignore_ascii_case("request_user_input")
+}
+
 impl Turn {
     /// Steps of the browser beside the chat that only look at the open page go without a question.
     pub fn allow_looking(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
@@ -148,6 +154,15 @@ impl Turn {
                 && serde_json::from_str(summary).is_ok_and(|input| crate::browser_tool::only_looks(&input)))
         })?;
         let PermissionRequest { id, .. } = events.remove(looking) else { return None };
+        Some(self.pending.remove(&id)?.response(&id, true, false))
+    }
+
+    /// In YOLO mode, any Claude tool permission prompt (except interactive user questions) is approved without interrupting.
+    pub fn allow_yolo(&mut self, events: &mut Vec<ChatEvent>) -> Option<String> {
+        let idx = events.iter().position(|event| {
+            matches!(event, PermissionRequest { tool, .. } if !is_question_tool(tool))
+        })?;
+        let PermissionRequest { id, .. } = events.remove(idx) else { return None };
         Some(self.pending.remove(&id)?.response(&id, true, false))
     }
 }
@@ -1221,5 +1236,27 @@ mod tests {
         let input = &reply["response"]["response"]["updatedInput"];
         assert_eq!(input["answers"]["Which db?"], "sqlite");
         assert_eq!(input["questions"][0]["question"], "Which db?");
+    }
+
+    #[test]
+    fn allow_yolo_approves_tool_requests_but_keeps_user_questions() {
+        let bash = json!({"type":"control_request","request_id":"r1","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git status"}
+        }});
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &bash.to_string());
+        let reply = turn.allow_yolo(&mut events).expect("YOLO should auto-approve Bash");
+        assert!(events.is_empty());
+        assert!(turn.pending.is_empty());
+        let v: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(v["response"]["request_id"], "r1");
+        assert_eq!(v["response"]["response"]["behavior"], "allow");
+
+        let question = json!({"type":"control_request","request_id":"r2","request":{
+            "subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]}
+        }});
+        let (mut turn, mut events) = line(Agent::Claude, Turn::default(), &question.to_string());
+        assert!(turn.allow_yolo(&mut events).is_none());
+        assert_eq!(events.len(), 1);
+        assert!(turn.pending.contains_key("r2"));
     }
 }

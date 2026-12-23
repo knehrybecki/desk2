@@ -74,5 +74,6 @@ describe("ACP composer rendering", () => {
     const vals = logic.renderVals();
     expect(vals.model).toBe("Auto · Antigravity · Gemini Neon (Low)");
     expect(vals.routeReason).toBe("Available provider");
+    expect(vals.canConfigure).toBe(true);
   });
 });

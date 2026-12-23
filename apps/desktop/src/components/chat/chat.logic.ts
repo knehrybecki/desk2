@@ -836,7 +836,7 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
       })), noConnectors: !mcp.length,
       rewrite: () => void this.rewrite(),
       workflow: actions.workflow,
-      canConfigure: !meta.mirror && !acp,
+      canConfigure: !meta.mirror && (!acp || effectiveProgram === "agy"),
       canConfigureModel: !meta.mirror || claudeMirror,
       canConfigureEffort: (!acp || !!meta.selectedModel?.effort) && (!meta.mirror || claudeMirror) && (!meta.autoModel || !!meta.autoDecision && !!meta.selectedModel?.effort),
       routeReason: meta.autoDecision?.reason ?? meta.routeReason ?? "",
