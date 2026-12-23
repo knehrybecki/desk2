@@ -59,6 +59,7 @@ vi.mock("@/components/AttentionCards", () => ({
   TopRightStack: ({ children }: any) => children,
   useAttention: () => ({ cards: [], dismiss: () => {}, peek: () => null }),
 }));
+vi.mock("@/components/WorktreeDiskNotice", () => ({ WorktreeDiskNotice: () => null }));
 vi.mock("@/components/SendSelection", () => ({ SendSelection: () => null }));
 vi.mock("@/components/TranscriptionIndicator", () => ({ TranscriptionIndicator: () => null }));
 vi.mock("@/components/StatusBar", () => ({ StatusBar: () => null }));

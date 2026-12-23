@@ -1857,14 +1857,16 @@ export const api = {
     projectPath: string,
     branch: string,
     base?: string,
-  ): Promise<{ path: string; branch: string }> => {
+    agent?: string,
+  ): Promise<{ path: string; branch: string; /** The disk it waits for: the session of `agent` opens by itself. */ waiting?: string }> => {
     if (!isTauriRuntime()) {
       throw new Error("Tworzenie worktree wymaga aplikacji desktopowej Desk.");
     }
-    return invoke<{ path: string; branch: string }>("create_session_worktree", {
+    return invoke("create_session_worktree", {
       projectPath,
       branch,
       base: base?.trim() ? base.trim() : null,
+      agent: agent ?? null,
     });
   },
   // --- workflows (orchestrator.rs) ---

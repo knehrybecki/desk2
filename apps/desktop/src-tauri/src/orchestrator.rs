@@ -1461,6 +1461,24 @@ impl Orchestrator {
             && st.workflows[i].nodes.iter().any(|n| n.id == spec.node.id && n.status == NodeStatus::Running)
     }
 
+    /// Asked by a step that waits for its disk: may the owner have stopped or paused it?
+    pub(crate) fn still_wants(&self, spec: &StartSpec) -> bool {
+        Self::wanted(&self.state.lock().unwrap(), spec)
+    }
+
+    /// Running workflows with a step that works in a worktree now.
+    pub(crate) fn at_work_in_worktrees(&self) -> Vec<(String, Vec<PathBuf>)> {
+        let running: Vec<Workflow> = {
+            let st = self.state.lock().unwrap();
+            st.workflows.iter().filter(|w| st.run_state(&w.id) == RunState::Running).cloned().collect()
+        };
+        let paths = |w: &Workflow| {
+            let at_work = w.nodes.iter().filter(|n| n.mode == NodeMode::Worktree && n.status == NodeStatus::Running);
+            at_work.filter_map(|n| worktree_path(Path::new(&w.project_path), &w.id, &n.id).ok()).collect()
+        };
+        running.iter().map(|w| (w.id.clone(), paths(w))).collect()
+    }
+
     /// Starts a node's chat. One launch per node at a time: a request that comes
     /// while one is in flight (pause, resume during a slow worktree) is queued and
     /// picked up by the in-flight launch when it ends, if still wanted.
@@ -1624,14 +1642,10 @@ pub fn normalize_project(path: &str) -> Result<String, String> {
     }
 }
 
-/// `<project parent>/<project name>-worktrees`
-fn worktrees_dir(project: &Path) -> Result<PathBuf, String> {
-    let project = PathBuf::from(normalize_project(&project.to_string_lossy())?);
-    let name = project
-        .file_name()
-        .ok_or_else(|| format!("invalid project path: {}", project.display()))?;
-    let parent = project.parent().ok_or("project has no parent folder")?;
-    Ok(parent.join(format!("{}-worktrees", name.to_string_lossy())))
+/// The folder of one worktree: `<project parent>/<project name>-worktrees/<rel>`, or the
+/// same on the disk the owner chose for worktrees (see `worktree_disk`).
+fn worktree_place(project: &Path, rel: &Path) -> Result<PathBuf, String> {
+    crate::worktree_disk::place(Path::new(&normalize_project(&project.to_string_lossy())?), rel)
 }
 
 /// `<worktrees>/<workflow>/<node>`: ids never contain `/`, so two (workflow, node)
@@ -1640,7 +1654,7 @@ fn worktree_path(project: &Path, workflow: &str, node: &str) -> Result<PathBuf, 
     if !safe_id(workflow) || !safe_id(node) {
         return Err("invalid workflow or node id".into());
     }
-    Ok(worktrees_dir(project)?.join(workflow).join(node))
+    worktree_place(project, &Path::new(workflow).join(node))
 }
 
 /// What one launch owns: the worktree folder, or the node itself without a worktree.
@@ -1662,7 +1676,7 @@ fn legacy_worktree_path(project: &Path, workflow: &str, node: &str) -> Result<Pa
     if !safe_id(workflow) || !safe_id(node) {
         return Err("invalid workflow or node id".into());
     }
-    Ok(worktrees_dir(project)?.join(format!("{workflow}-{node}")))
+    worktree_place(project, Path::new(&format!("{workflow}-{node}")))
 }
 
 /// A huge project takes minutes; longer than this git is stuck.
@@ -1696,16 +1710,15 @@ const SESSION_DEFAULT_GROUP: &str = "_";
 const WORKFLOW_BRANCH_PREFIX: &str = "wf/";
 
 fn is_in_session_namespace(project: &Path, path: &Path) -> bool {
-    let Ok(wt_dir) = worktrees_dir(project) else {
+    let Ok(project) = normalize_project(&project.to_string_lossy()) else {
         return false;
     };
-    let Ok(rel) = path.strip_prefix(&wt_dir) else {
-        return false;
-    };
-    rel.components().next().is_some_and(|c| {
-        c.as_os_str()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(SESSION_WORKTREES_DIR)
+    crate::worktree_disk::roots(Path::new(&project)).iter().any(|root| {
+        path.strip_prefix(root).ok().and_then(|rel| rel.components().next()).is_some_and(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(SESSION_WORKTREES_DIR)
+        })
     })
 }
 
@@ -1807,28 +1820,24 @@ pub fn create_worktree(project: &Path, workflow: &str, node: &str) -> Result<Pat
         verify_worktree(project, &path, &branch)?;
         return Ok(path);
     }
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    make_room(project, &Path::new(workflow).join(node), &path)?;
     check_slot(&path)?;
     let target = path.to_string_lossy().into_owned();
-    let add = || {
-        if let Err(first) = git(project, &["worktree", "add", "-b", &branch, "--", &target]) {
-            // The branch survived an earlier worktree: check it out again.
-            git(project, &["worktree", "add", "--", &target, &branch]).map_err(|second| format!("{first}; then {second}"))
-        } else {
-            Ok(String::new())
-        }
-    };
-    if let Err(e) = add() {
-        // A folder deleted by hand leaves a stale registration of this very path:
-        // prune (only then) and try once more.
-        if !e.contains("missing but already registered") {
-            return Err(e);
-        }
-        let _ = git(project, &["worktree", "prune"]);
-        add()?;
+    if let Err(first) = git(project, &["worktree", "add", "-b", &branch, "--", &target]) {
+        // The branch survived an earlier worktree: check it out again.
+        git(project, &["worktree", "add", "--", &target, &branch]).map_err(|second| format!("{first}; then {second}"))?;
     }
     verify_worktree(project, &path, &branch)?;
+    crate::worktree_disk::made(project, &path);
     Ok(path)
+}
+
+/// The folder above a new worktree. A folder deleted by hand leaves a stale registration
+/// of this very path, which goes first; an error when the disk for it is away.
+fn make_room(project: &Path, rel: &Path, path: &Path) -> Result<(), String> {
+    let project = normalize_project(&project.to_string_lossy())?;
+    crate::worktree_disk::prepare(Path::new(&project), rel, path)?;
+    std::fs::create_dir_all(path.parent().ok_or("worktree has no parent folder")?).map_err(|e| e.to_string())
 }
 
 /// Folder of a node's worktree (also the manager's gate).
@@ -1908,34 +1917,20 @@ pub fn remove_worktree(project: &Path, workflow: &str, node: &str) -> Result<(),
         && legacy.exists()
         && verify_worktree(project, &legacy, &format!("wf/{workflow}-{node}")).is_ok()
     {
+        crate::worktree_disk::unlock(project, &legacy);
         git(project, &["worktree", "remove", "--", &legacy.to_string_lossy()])?;
     }
+    // On a disk that is away the worktree and its entry stay as they are.
+    crate::worktree_disk::present(&path)?;
     if !path.exists() {
-        // Prune only when git lists this path as prunable (never other worktrees' leftovers
-        // unless ours is among them).
-        if is_prunable(project, &path) {
-            let _ = git(project, &["worktree", "prune", "--expire", "now"]);
-        }
-        return Ok(());
+        // Only this one entry: other worktrees may be on a disk that is away.
+        return crate::worktree_disk::forget_missing(project, &path);
     }
     verify_worktree(project, &path, &worktree_branch(workflow, node))?;
+    crate::worktree_disk::unlock(project, &path);
     // No --force: git refuses when the worktree has uncommitted changes.
-    git(project, &["worktree", "remove", "--", &path.to_string_lossy()])?;
+    git(project, &["worktree", "remove", "--", &path.to_string_lossy()]).inspect_err(|_| crate::worktree_disk::made(project, &path))?;
     Ok(())
-}
-
-/// Does `git worktree list --porcelain` show `path` as prunable (its folder is gone)?
-fn is_prunable(project: &Path, path: &Path) -> bool {
-    let Ok(list) = git(project, &["worktree", "list", "--porcelain"]) else { return false };
-    // git prints real paths: resolve the folder that still exists.
-    let want = match (path.parent().and_then(|p| canon(p).ok()), path.file_name()) {
-        (Some(dir), Some(name)) => dir.join(name),
-        _ => path.to_path_buf(),
-    };
-    list.split("\n\n").any(|block| {
-        block.lines().any(|l| l.strip_prefix("worktree ").is_some_and(|p| Path::new(p) == want))
-            && block.lines().any(|l| l.starts_with("prunable"))
-    })
 }
 
 // ---- the real host -----------------------------------------------------------
@@ -2010,7 +2005,14 @@ impl<R: tauri::Runtime> Host for TauriHost<R> {
             return Err(format!("Folder does not exist: {}", project.display()));
         }
         match spec.node.mode {
-            NodeMode::Worktree => create_worktree_with_bases(&project, &spec.workflow_id, &spec.node.id, &spec.bases),
+            NodeMode::Worktree => {
+                use tauri::Manager;
+                let (wf, node) = (&spec.workflow_id, &spec.node.id);
+                let wanted = || self.handle.state::<AppOrchestrator>().0.still_wants(spec);
+                crate::worktree_disk::patiently(&project, &format!("{wf}/{node}"), &worktree_branch(wf, node), wanted, || {
+                    create_worktree_with_bases(&project, wf, node, &spec.bases)
+                })
+            }
             _ => Ok(project),
         }
     }
@@ -2274,10 +2276,17 @@ fn validate_base_ref(base: &str) -> Result<(), String> {
 }
 
 fn session_worktree_path(project: &Path, target: &SessionWorktreeTarget) -> Result<PathBuf, String> {
-    Ok(worktrees_dir(project)?
-        .join(SESSION_WORKTREES_DIR)
-        .join(&target.dir_group)
-        .join(&target.dir_slug))
+    worktree_place(project, &session_place(target))
+}
+
+fn session_place(target: &SessionWorktreeTarget) -> PathBuf {
+    Path::new(SESSION_WORKTREES_DIR).join(&target.dir_group).join(&target.dir_slug)
+}
+
+/// Where the worktree of a session on this branch goes, below the folder of worktrees.
+pub(crate) fn session_rel(branch: &str) -> Result<String, String> {
+    let target = parse_session_worktree_branch(branch)?;
+    Ok(format!("{SESSION_WORKTREES_DIR}/{}/{}", target.dir_group, target.dir_slug))
 }
 
 fn ensure_not_workflow_owned(
@@ -2364,6 +2373,9 @@ pub fn create_worktree_for_branch_with_workflows(
     let path = session_worktree_path(&project, &target)?;
     ensure_not_workflow_owned(&project, &normalized, &path, &target.branch, workflows)?;
     check_slot_depth(&path, 4)?;
+    if !path.is_dir() {
+        crate::worktree_disk::prepare(&project, &session_place(&target), &path)?;
+    }
     if let Some(other) = branch_used_by_other_worktree(&project, &target.branch, &path) {
         return Err(tr!(
             format!("gałąź {} jest już używana przez worktree {other}", target.branch),
@@ -2390,28 +2402,18 @@ pub fn create_worktree_for_branch_with_workflows(
                 format!("base branch {b} not found: {e}")
             ))?;
     }
-    std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+    make_room(&project, &session_place(&target), &path)?;
     check_slot_depth(&path, 4)?;
     let target_str = path.to_string_lossy().into_owned();
-    let add = || {
-        if let Some(b) = base_ref {
-            git(&project, &["worktree", "add", "-b", &target.branch, "--", &target_str, b])
-        } else if let Err(first) = git(&project, &["worktree", "add", "-b", &target.branch, "--", &target_str]) {
-            // Only without an explicit base: re-attach a surviving branch.
-            git(&project, &["worktree", "add", "--", &target_str, &target.branch])
-                .map_err(|second| format!("{first}; then {second}"))
-        } else {
-            Ok(String::new())
-        }
-    };
-    if let Err(e) = add() {
-        if !e.contains("missing but already registered") {
-            return Err(e);
-        }
-        let _ = git(&project, &["worktree", "prune"]);
-        add()?;
+    if let Some(b) = base_ref {
+        git(&project, &["worktree", "add", "-b", &target.branch, "--", &target_str, b])?;
+    } else if let Err(first) = git(&project, &["worktree", "add", "-b", &target.branch, "--", &target_str]) {
+        // Only without an explicit base: re-attach a surviving branch.
+        git(&project, &["worktree", "add", "--", &target_str, &target.branch])
+            .map_err(|second| format!("{first}; then {second}"))?;
     }
     verify_session_worktree(&project, &path, &target.branch)?;
+    crate::worktree_disk::made(&project, &path);
     Ok(CreatedWorktree {
         path: path.to_string_lossy().into_owned(),
         branch: target.branch,
@@ -2465,19 +2467,28 @@ pub fn create_session_worktree(
     project_path: String,
     branch: String,
     base: Option<String>,
-) -> Result<CreatedWorktree, String> {
+    agent: Option<String>,
+) -> Result<serde_json::Value, String> {
     unlocked(&lock)?;
     let (home, layout_path, workflow_projects) = crate::call_project_sources(&handle);
     let mut allowed = crate::known_project_paths(&home, &layout_path, workflow_projects);
     allowed.extend(crate::open_session_paths(&handle));
     let workflows = o.0.workflows_snapshot();
-    create_worktree_for_branch_with_allowlist(
+    let made = create_worktree_for_branch_with_allowlist(
         &project_path,
         &branch,
         base.as_deref(),
         &workflows,
         &allowed,
-    )
+    );
+    match (made, agent) {
+        // The session opens by itself once the disk is there.
+        (Err(e), Some(agent)) if crate::worktree_disk::is_away(&e) => {
+            let task = crate::worktree_disk::commands::queue_session(&project_path, branch.trim(), base.as_deref(), &agent, None)?;
+            Ok(serde_json::json!({ "path": "", "branch": task.branch, "waiting": task.disk }))
+        }
+        (made, _) => serde_json::to_value(made?).map_err(|e| e.to_string()),
+    }
 }
 
 #[tauri::command(async)]
@@ -3300,7 +3311,7 @@ mod tests {
         let project = root.path().join("app");
         std::fs::create_dir_all(&project).unwrap();
         init_repo(&project);
-        let old = worktrees_dir(&project).unwrap().join("wf1-w1");
+        let old = legacy_worktree_path(&project, "wf1", "w1").unwrap();
         std::fs::create_dir_all(old.parent().unwrap()).unwrap();
         git(&project, &["worktree", "add", "-b", "wf/wf1-w1", "--", &old.to_string_lossy()]).unwrap();
         remove_worktree(&project, "wf1", "w1").unwrap();

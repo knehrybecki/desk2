@@ -38,6 +38,7 @@ import { TerminalTile } from "@/components/TerminalTile";
 import { disposeAllLiveTerminals, retainLiveTerminals, setLiveTerminalsDocumentVisible } from "@/lib/liveTerminal";
 import {ChatLauncher,type LaunchChoice} from "@/components/chat/ChatLauncher";
 import { ChatPane } from "@/components/chat/ChatPane";
+import { newWorktreesOnDisk, useWorktreeDisk } from "@/lib/worktreeDisk";
 import { HelperDialog } from "@/components/chat/HelperDialog";
 import { sessionTileViews } from "@/lib/chatUi";
 import { useChats } from "@/state/chats";
@@ -181,9 +182,10 @@ export function SessionsView() {
   const { data: flowRuns } = useFlowRuns();
   const { data: chatDir } = useQuery({ queryKey: ["chat-dir"], queryFn: () => api.chatDir(), staleTime: Infinity });
   const flows = useMemo(() => flowSessions(flowRuns ?? []), [flowRuns]);
+  const disk = useWorktreeDisk();
   const model = useMemo(
-    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows, chatDir, tr }) : null),
-    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, tr],
+    () => (layout ? buildSesModel({ projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now, accounts, programs, threadOverrides, flows, chatDir, disks: disk.disks, tr }) : null),
+    [layout, projects, sessions, hiddenSessions, states, branches, dirtyCounts, now, accounts, programs, threadOverrides, flows, chatDir, disk, tr],
   );
 
   // The mockup renders an empty `.se-xterm[data-xterm=slug]` per pane; the real xterm is portalled into it.
@@ -467,8 +469,8 @@ export function SessionsView() {
       if (tauri) void api.previewClose().catch(() => {});
     },
     reveal: (path: string) => api.revealPath(path),
-    createWorktree: async (projectPath: string, branch: string, base?: string) => {
-      const created = await api.createSessionWorktree(projectPath, branch, base);
+    createWorktree: async (projectPath: string, branch: string, base?: string, agent?: string) => {
+      const created = await api.createSessionWorktree(projectPath, branch, base, agent);
       await qc.invalidateQueries({ queryKey: ["projects"] });
       return created;
     },
@@ -617,6 +619,7 @@ export function SessionsView() {
         props={{
           model, actions, go, toast, tr, activeSlug, fontSize, home, layout, tileViews: sessionTileViews,
           browserOpen,
+          worktreesOnDisk: (project: string) => newWorktreesOnDisk(project, disk),
           keys: layout.keys,
           isTauri: tauri,
           overlayOpen: overlayOpen || !!launcher,

@@ -517,6 +517,10 @@ pub trait McpHost: Send + Sync + 'static {
     fn run_workflow(&self, id: &str) -> Result<(), String>;
     fn open_session(&self, req: OpenSessionRequest) -> Result<String, String>;
     fn create_worktree(&self, project_path: &str, group: &str, name: &str) -> Result<PathBuf, String>;
+    /// The disk for worktrees is away: the session hears when the worktree is there. Returns the name of the disk.
+    fn wait_for_worktree(&self, _slug: &str, _project_path: &str, _group: &str, _name: &str) -> Result<String, String> {
+        Err("the disk for worktrees is not plugged in".into())
+    }
     fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
         let _ = (parent, slug);
         Err("close_session is not available".into())
@@ -1370,7 +1374,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval).",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -3503,7 +3507,7 @@ impl McpEngine {
                     return Err("worktree name and group must match [a-zA-Z0-9][a-zA-Z0-9_-]* (max 64 chars)".into());
                 }
                 let details = format!(
-                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name}",
+                    "Create git worktree\nproject: {}\nbranch: wf/{group}/{name}\nfolder: <project>-worktrees/{group}/{name} (on the disk chosen in Options)",
                     line(&project_path)
                 );
                 Ok(PreparedWrite {
@@ -3702,7 +3706,17 @@ impl McpEngine {
                 group,
                 name,
             } => {
-                let path = self.host.create_worktree(&project_path, &group, &name)?;
+                let path = match self.host.create_worktree(&project_path, &group, &name) {
+                    Err(e) if crate::worktree_disk::is_away(&e) => {
+                        let disk = self.host.wait_for_worktree(&session.slug, &project_path, &group, &name)?;
+                        let answer = json!({
+                            "waiting": true, "disk": disk, "branch": format!("wf/{group}/{name}"), "projectPath": project_path,
+                            "note": format!("The worktree is not there yet: it waits for the owner's disk \"{disk}\", which is not plugged in. Desk makes it by itself once the disk is back, and sends you a message with its path. Do not call create_worktree again, do not make a worktree or a copy of the project elsewhere, and do not poll. Tell the owner in one sentence what waits, go on with work that does not need it, and end your turn."),
+                        });
+                        return Ok((answer, format!("worktree wf/{group}/{name} waits for the disk {disk}")));
+                    }
+                    made => made?,
+                };
                 if crate::temp_chat::is_temp(&self.support_dir, &session.slug) {
                     let _ = crate::temp_chat::remember_worktree(&self.support_dir, &session.slug, &path);
                 }

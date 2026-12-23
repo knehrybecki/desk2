@@ -208,14 +208,22 @@ impl Host for DeskHost {
         let app = self.app.state::<App>();
         let Ok(tmux) = app.sessions.chat_tmux() else { return BTreeMap::new() };
         let now = self.now_ms();
-        slugs.iter().map(|s| (s.clone(), self.turn(&app, tmux, s, now))).collect()
+        let here = |slug: &&String| {
+            // Stopped with its disk: nothing to see, and it is not closed either.
+            let paused = crate::worktree_disk::current().is_some_and(|d| d.is_paused(slug));
+            if paused {
+                self.seen().remove(*slug);
+            }
+            !paused
+        };
+        slugs.iter().filter(here).map(|s| (s.clone(), self.turn(&app, tmux, s, now))).collect()
     }
 
     fn open(&self, run: &Run, role: &Role) -> Result<Opened, String> {
         let OpensOn { agent, account, trusted } = self.seat(run, role)?;
         let project = Path::new(&run.project);
         let (dir, branch) = if run.git {
-            let c = copies::make(project, &run.id, &role.copy)?;
+            let c = copies::make(project, &run.id, &role.copy).inspect_err(|e| crate::worktree_disk::guard::flow_waits(project, &run.id, &role.copy, e))?;
             (c.dir, Some(c.branch))
         } else {
             (project.to_path_buf(), None)

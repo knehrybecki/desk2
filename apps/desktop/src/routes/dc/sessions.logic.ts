@@ -686,7 +686,13 @@ export class Component extends DCLogic {
     const base = s.wtBase.trim() || undefined;
     this.setState({ wtBusy: true });
     try {
-      const created = await this.props.actions.createWorktree(proj.path, branchInput, base);
+      const created = await this.props.actions.createWorktree(proj.path, branchInput, base, s.wtAgent);
+      if (created.waiting) {
+        if (!this.alive) return;
+        this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
+        this.notify(this.tr('Czeka na dysk „{disk}”. Sesja na gałęzi {branch} otworzy się sama, gdy go podłączysz.', { disk: created.waiting, branch: created.branch }));
+        return;
+      }
       await this.props.actions.open(created.path, s.wtAgent === 'shell' ? 'shell' : s.wtAgent);
       if (!this.alive) return;
       this.setState((prev) => ({ wtBusy: false, wtModal: prev.wtAnother, wtQuery: '' }));
@@ -1681,7 +1687,7 @@ export class Component extends DCLogic {
       smart: 'Opisz zadanie — zamienię tekst na nazwę gałęzi'
     };
     const wtBranchPreview = worktreeBranchInput(s.wtQuery, s.wtSource);
-    const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview);
+    const wtPathStr = worktreePathPreview(wtSelProj ? wtSelProj.path : '', wtBranchPreview, this.props.worktreesOnDisk?.(wtSelProj ? wtSelProj.path : ''));
 
     return {
       screenRef: (el) => { this.rootEl = el; },

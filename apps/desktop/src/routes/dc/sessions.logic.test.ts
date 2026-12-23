@@ -373,7 +373,20 @@ describe("sessions.logic controller regressions", () => {
 
     c.setState({ wtModal: true, wtProj: "/p/app", wtSource: "branch", wtQuery: "feat/login", wtBase: "release" });
     await c.createWorktree();
-    expect(actions.createWorktree).toHaveBeenCalledWith("/p/app", "feat/login", "release");
+    expect(actions.createWorktree).toHaveBeenCalledWith("/p/app", "feat/login", "release", "claude");
+  });
+
+  it("opens no session while the new worktree waits for its disk, and says so", async () => {
+    const { c, actions, toast } = makeController(
+      { createWorktree: vi.fn(async (_p: string, branch: string) => ({ path: "", branch, waiting: "agents" })) },
+      { worktreesOnDisk: () => "/Volumes/agents/app-worktrees" },
+    );
+    c.setState({ wtModal: true, wtProj: "/p/app", wtSource: "branch", wtQuery: "feat/login" });
+    expect(c.renderVals().wtPathPreview).toBe("/Volumes/agents/app-worktrees/session/feat/login");
+    await c.createWorktree();
+    expect(actions.open).not.toHaveBeenCalled();
+    expect([c.state.wtBusy, c.state.wtModal]).toEqual([false, false]);
+    expect(toast.mock.calls.at(-1)![0]).toContain("Czeka na dysk „agents”");
   });
 
   it("fires keyboard handlers once and closes only the topmost layer on Escape", () => {

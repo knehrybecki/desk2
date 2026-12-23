@@ -2497,7 +2497,7 @@ mod tests {
     fn the_guard_freezes_a_sessions_work_and_only_the_user_resumes_it() {
         let dir = tempfile::tempdir().unwrap();
         // A session as desk starts it: a shell running a program, no job control.
-        let mut session = std::process::Command::new("sh").args(["-c", "sleep 30; true"]).spawn().unwrap();
+        let mut session = std::process::Command::new("sh").args(["-c", "sleep 600; true"]).spawn().unwrap();
         let root = session.id();
         let mut work = None;
         for _ in 0..50 {

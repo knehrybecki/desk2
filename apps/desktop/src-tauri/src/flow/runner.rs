@@ -513,6 +513,7 @@ impl Flows {
         Some(match effect {
             Effect::Open { role } => match self.host.open(run, &run.to_open(&role)?) {
                 Ok(o) => Event::Opened { role, slug: o.slug, dir: o.dir, branch: o.branch },
+                Err(why) if crate::worktree_disk::is_away(&why) => Event::NoDisk { role, why },
                 Err(error) => Event::OpenFailed { role, error },
             },
             Effect::Send { role, slug, text } => match self.host.send(&slug, &text) {

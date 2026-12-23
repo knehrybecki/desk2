@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Options, Projects: an external disk for worktrees. Choose it from the list of plugged-in disks, and the new worktrees of sessions, agents, workflows and Manager mode, with everything built in them, go to that disk. Those that exist stay where they are. Desk knows the disk by its id, so it finds it also under another name or path.
+- When the disk is not plugged in, nothing is made on the computer instead: the task shows "Waiting for the disk" and starts by itself once the disk is back, or you choose "Do it on this computer".
+- When the disk goes away during work, the sessions on it are paused with the reason and their conversations stay. Once it is back (and Desk is unlocked) they go on, and those that were working first check the state of their files. The lead of paused sessions gets one message about it.
+- "Eject safely" shows which sessions and programs use the disk, pauses the sessions if you agree, and never forces it.
+- Desk warns when little space is left on the computer or on the disk and lists unused worktrees to move, one by one. It also says when the disk is not encrypted.
 - A new screen, Mockups, in the left bar (⌘⌥M, also in ⌘P): every mockup of your agents with a small picture, its state, version, agent, date and your note. Filter them by state and project. A dot on the icon says that something waits for your review. Documents and other artifacts are there too.
 - A canvas for mockups. Click one on the screen Mockups and all mockups of its project lie side by side. Move the canvas with two fingers, by dragging the background or with the space bar; zoom with a pinch, ⌘ and scrolling, ⌘+, ⌘− and ⌘0. Drag the frames where you like: Desk remembers the layout, the zoom and the place. Click a chosen mockup once more, or press Enter, and the page works for real; Esc leaves it. Versions, your review, the panel and full screen are at hand.
 - Accept a mockup or write what to change, and the session that saved it gets your decision and note by itself, clearly marked as yours. When that session is closed, its lead gets it; when that one is closed too, the decision waits. No agent can send such a message through Desk.

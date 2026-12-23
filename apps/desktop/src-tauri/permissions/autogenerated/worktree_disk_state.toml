@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-worktree-disk-state"
+description = "Enables the worktree_disk_state command without any pre-configured scope."
+commands.allow = ["worktree_disk_state"]
+
+[[permission]]
+identifier = "deny-worktree-disk-state"
+description = "Denies the worktree_disk_state command without any pre-configured scope."
+commands.deny = ["worktree_disk_state"]

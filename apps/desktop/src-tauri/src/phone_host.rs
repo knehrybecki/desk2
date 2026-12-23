@@ -584,10 +584,23 @@ fn new_session(app: &AppHandle, project: String, agent: String, branch: Option<S
     let path = match branch.filter(|b| !b.trim().is_empty()) {
         Some(branch) => {
             let workflows = app.state::<orchestrator::AppOrchestrator>().0.workflows_snapshot();
-            orchestrator::create_worktree_for_branch_with_allowlist(&project, branch.trim(), None, &workflows, &known)?.path
+            let made = orchestrator::create_worktree_for_branch_with_allowlist(&project, branch.trim(), None, &workflows, &known);
+            match made {
+                // The session opens by itself, with its task, once the disk is there.
+                Err(e) if crate::worktree_disk::is_away(&e) => {
+                    crate::worktree_disk::commands::queue_session(&project, branch.trim(), None, &agent, task)?;
+                    return Err(e);
+                }
+                made => made?.path,
+            }
         }
         None => project,
     };
+    start_in(app, path, agent, task)
+}
+
+/// Opens a session in this folder and gives it the task, in its chat or its terminal.
+pub(crate) fn start_in(app: &AppHandle, path: String, agent: String, task: Option<String>) -> Result<Value, String> {
     let task = task.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     // An agent whose tile opens as a chat gets the task in that chat. A window that does not answer cannot give it one.
     let (for_chat, task) = if starts_in_chat(app, &agent, false).unwrap_or_default() { (task, None) } else { (None, task) };

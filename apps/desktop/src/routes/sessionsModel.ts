@@ -2,6 +2,7 @@ import type { ProgramStatus, TabStatus } from "@/lib/programStatus";
 import type { Account, Layout, Project, SessionInfo, SessionState } from "@desk2/protocol";
 import { effortLabel } from "@/lib/chatChoices";
 import { agentName, projectColor } from "@/lib/projectView";
+import { projectOnDisk, type KnownDisk } from "@/lib/worktreeDisk";
 import { legacySessionKey, parseStoredSession, projectTitleKey, storedSessionKey } from "@/state/sessionParity";
 
 /** Shapes the Sesje mockup logic works with (see dc/sessions.logic.ts). */
@@ -152,6 +153,8 @@ export interface SesInput {
   flows?: Map<string, { title: string; project: string }>;
   /** The folder where conversations without a project run. */
   chatDir?: string;
+  /** Disks with worktrees: a session on one belongs to its project also while the disk is away. */
+  disks?: KnownDisk[];
   tr?: Tr;
 }
 type Tr = (text: string) => string;
@@ -163,7 +166,7 @@ function newCopies(i: SesInput): Project[] {
   return all.flatMap((s) => {
     // Only a worktree Desk itself made (<project>-worktrees/…) is taken for a copy of the parent's project.
     const parent = all.find((x) => x.slug === s.parent)?.path;
-    const from = i.flows?.get(s.slug)?.project
+    const from = i.flows?.get(s.slug)?.project ?? projectOnDisk(s.path, i.disks ?? [])
       ?? (parent && s.path.startsWith(`${rootPathOf(parent, i.projects)}-worktrees/`) ? parent : undefined);
     if (!from || from === s.path || known.has(s.path)) return [];
     known.add(s.path);
@@ -436,8 +439,8 @@ export function worktreeBranchInput(query: string, source: string): string {
   return ascii;
 }
 
-/** Computes the preview path matching `orchestrator::session_worktree_path`. */
-export function worktreePathPreview(projectPath: string, branchInput: string): string {
+/** Computes the preview path matching `orchestrator::session_worktree_path`. `onDisk`: the project's folder on the external disk. */
+export function worktreePathPreview(projectPath: string, branchInput: string, onDisk?: string | null): string {
   const cut = projectPath.replace(/[\\/]+$/, "");
   const sep = cut.includes("\\") && !cut.includes("/") ? "\\" : "/";
   const idx = Math.max(cut.lastIndexOf("/"), cut.lastIndexOf("\\"));
@@ -453,7 +456,7 @@ export function worktreePathPreview(projectPath: string, branchInput: string): s
   } else if (trimmed) {
     slug = trimmed;
   }
-  const base = parent ? `${parent}${sep}${name}-worktrees` : `${name}-worktrees`;
+  const base = onDisk ? onDisk : parent ?`${parent}${sep}${name}-worktrees` : `${name}-worktrees`;
   return `${base}${sep}session${sep}${group}${sep}${slug}`;
 }
 

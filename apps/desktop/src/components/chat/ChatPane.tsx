@@ -25,6 +25,7 @@ import { getDefaultVoiceAgent } from "@/lib/voiceDefaults";
 import { Component, type ChatPaneProps } from "./chat.logic";
 import template from "./chat.tpl.html?raw";
 import { ChatAppearance } from "./ChatAppearance";
+import { DiskPauseBar } from "./DiskPauseBar";
 import { PersistentBar } from "./PersistentBar";
 import type { FlowDraft } from "@/routes/flow/drafts";
 import { FlowCard } from "@/routes/flow/FlowCard";
@@ -216,7 +217,8 @@ export function ChatPane({
       botAvatar,
       botName,
       actions: {
-        send: (text, attachments) => told(text, () => store.send(id, text, attachments)),
+        // While the disk of the chat is away the message waits in the queue.
+        send: (text, attachments) => told(text, () => (store.isSuspended(id) ? queue.add(id, text, attachments) : store.send(id, text, attachments))),
         queue,
         enqueue: (text, attachments) => told(text, () => queue.add(id, text, attachments)),
         interrupt: () => void store.interrupt(id),
@@ -455,7 +457,8 @@ export function ChatPane({
   if (!props) return null;
   return (
     <ChatAppearance layout={layout} paneRef={paneRef}>
-      <DcView key={threadId} template={template} logic={Component} props={props} tr={tr} />
+      {thread && <DiskPauseBar meta={thread.meta} />}
+      <DcView key={threadId}template={template} logic={Component} props={props} tr={tr} />
     </ChatAppearance>
   );
 }

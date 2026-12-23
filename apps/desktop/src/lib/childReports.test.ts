@@ -203,6 +203,19 @@ describe("ChildReports", () => {
     expect(told().at(-1)).toContain(`runda ${MAX_ROUNDS + 1}`);
   });
 
+  it("does not take a note about the disk for a word of the owner", async () => {
+    const { store, work, end, settle, told } = await mk();
+    for (let i = 0; i < MAX_ROUNDS + 2; i++) {
+      await work("a", `runda ${i}`);
+      await settle();
+      if (store.get(LEAD)!.chat.busy) end("lead");
+      if (i !== 2) continue;
+      await store.send(LEAD, "[Desk: automatyczna wiadomość o dysku, nie od właściciela]\nDysk „agents” jest odłączony.");
+      end("lead");
+    }
+    expect(told()).toHaveLength(MAX_ROUNDS);
+  });
+
   it("follows a session in a terminal by its hooks", async () => {
     const { store, reports, settle, told } = await mk([]);
     const all = [session("lead"), session("t", "lead")];
