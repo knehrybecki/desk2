@@ -32,6 +32,8 @@ pub struct Known {
     pub name: String,
     /// Where it was mounted last; git remembers the worktrees by this path.
     pub mount: PathBuf,
+    /// Its earlier paths, which conversations may still name.
+    pub was: Vec<PathBuf>,
     pub encrypted: Option<bool>,
     /// The folder of each project on it. Two projects may have the same name.
     pub folders: BTreeMap<String, String>,
@@ -161,6 +163,8 @@ struct Live {
     steps: Vec<Task>,
     low_mac: bool,
     low_disk: bool,
+    /// Desk is locked: nothing starts again before the owner is back.
+    locked: bool,
 }
 
 pub struct Disks {
@@ -180,17 +184,22 @@ pub struct View {
     pub mac: Space,
     pub tasks: Vec<Task>,
     pub paused: Vec<Paused>,
-    /// Paths of known disks that are away now.
-    pub away: Vec<Away>,
-    /// The chosen disk's folder of worktrees by project, for the previews of paths.
-    pub roots: BTreeMap<String, String>,
+    pub disks: Vec<Disk>,
+    /// Desk is locked: what stands still goes on only after it is unlocked.
+    pub locked: bool,
 }
 
+/// A disk with worktrees, chosen now or earlier.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Away {
+pub struct Disk {
+    pub id: String,
     pub name: String,
-    pub mount: String,
+    pub mount: PathBuf,
+    pub was: Vec<PathBuf>,
+    pub present: bool,
+    /// The folder of worktrees by project.
+    pub folders: BTreeMap<String, PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -415,6 +424,10 @@ impl Disks {
         lock(&self.live).mounts = None;
     }
 
+    pub fn set_locked(&self, locked: bool) {
+        lock(&self.live).locked = locked;
+    }
+
     pub fn mounted(&self, id: &str) -> Option<Mount> {
         self.mounts().into_iter().find(|m| m.id == id)
     }
@@ -450,7 +463,7 @@ impl Disks {
             match s.known.iter_mut().find(|k| k.id == volume.id) {
                 // Its path is changed only together with what git knows, in `follow_moved`.
                 Some(k) => (k.name, k.encrypted) = (volume.name.clone(), volume.encrypted),
-                None => s.known.push(Known { id: volume.id.clone(), name: volume.name.clone(), mount: volume.mount.clone().into(), encrypted: volume.encrypted, folders: BTreeMap::new() }),
+                None => s.known.push(Known { id: volume.id.clone(), name: volume.name.clone(), mount: volume.mount.clone().into(), encrypted: volume.encrypted, ..Known::default() }),
             }
         })?;
         self.follow_moved();
@@ -520,7 +533,9 @@ impl Disks {
             }
             let saved = self.change(|s| {
                 if let Some(k) = s.known.iter_mut().find(|o| o.id == k.id) {
-                    k.mount.clone_from(&new);
+                    let old = std::mem::replace(&mut k.mount, new.clone());
+                    k.was.retain(|w| *w != old && *w != new);
+                    k.was.push(old);
                 }
                 for p in s.paused.iter_mut().filter(|p| p.disk == k.id) {
                     if let Ok(rest) = Path::new(&p.path).strip_prefix(&k.mount) {
@@ -724,14 +739,21 @@ impl Disks {
             let mut live = lock(&self.live);
             (live.low_mac, live.low_disk) = (mac.low, chosen.as_ref().is_some_and(|c| c.space.low));
         }
-        let folders = self.chosen().map(|k| k.folders.iter().map(|(p, f)| (p.clone(), k.mount.join(f).display().to_string())).collect());
+        let disk = |k: Known| Disk {
+            present: self.away(&k.mount).is_none(),
+            folders: k.folders.into_iter().map(|(project, folder)| (project, k.mount.join(folder))).collect(),
+            id: k.id,
+            name: k.name,
+            mount: k.mount,
+            was: k.was,
+        };
         View {
             chosen,
             mac,
             tasks: self.tasks(),
             paused: self.paused(),
-            away: known.into_iter().filter(|k| self.away(&k.mount).is_some()).map(|k| Away { name: k.name, mount: k.mount.display().to_string() }).collect(),
-            roots: folders.unwrap_or_default(),
+            disks: known.into_iter().map(disk).collect(),
+            locked: lock(&self.live).locked,
         }
     }
 }

@@ -52,7 +52,7 @@ pub fn watch(app: &AppHandle) {
 /// What is worth telling the screens about. Free space changes all the time and is not.
 fn key(v: &View) -> String {
     let chosen = v.chosen.as_ref().map(|c| (&c.id, &c.mount, c.present, c.space.low));
-    serde_json::to_string(&(chosen, v.mac.low, &v.tasks, &v.paused, &v.away, &v.roots)).unwrap_or_default()
+    serde_json::to_string(&(chosen, v.mac.low, &v.tasks, &v.paused, &v.disks, v.locked)).unwrap_or_default()
 }
 
 pub fn tell(app: &AppHandle, disks: &Disks) {
@@ -62,17 +62,20 @@ pub fn tell(app: &AppHandle, disks: &Disks) {
 fn tick(app: &AppHandle, disks: &Arc<Disks>) {
     disks.look_again();
     disks.follow_moved();
+    let locked = app.state::<lock::Lock>().is_locked();
+    disks.set_locked(locked);
     for k in disks.known() {
         if disks.away(&k.mount).is_some() {
             if leaving().as_deref() == Some(&k.id) {
                 *leaving() = None;
             }
             stop(app, disks, &k, true);
-        } else if leaving().as_deref() != Some(&k.id) {
+        } else if !locked && leaving().as_deref() != Some(&k.id) {
+            // Somebody else may plug in a disk with the same id while the owner is away.
             go_on(app, disks, &k);
         }
     }
-    if !app.state::<lock::Lock>().is_locked() {
+    if !locked {
         disks.serve(|t| make(app, t), |t, path| hand_over(app, t, path));
     }
 }
@@ -260,7 +263,11 @@ fn go_on(app: &AppHandle, disks: &Disks, k: &Known) {
     if !list.is_empty() {
         let live: BTreeSet<String> = app.state::<App>().tiles(&app.state::<chat::Chats>()).into_iter().map(|t| t.info.slug).collect();
         for p in list.iter().filter(|p| live.contains(&p.slug)) {
-            if let Err(e) = wake(app, k, p) {
+            if let Err(e) = lock::Permit::Unlocked.check(&app.state::<lock::Lock>()).and_then(|()| wake(app, k, p)) {
+                if app.state::<lock::Lock>().is_locked() {
+                    // Locked meanwhile: all of them stay paused until the owner is back.
+                    return;
+                }
                 eprintln!("worktree disk: {} did not start again: {e}", p.slug);
                 notify(app, &p.slug, &tr!(format!("Sesja nie ruszyła po powrocie dysku: {e}"), format!("The session did not start after the disk came back: {e}")));
             }
@@ -341,8 +348,7 @@ fn wake(app: &AppHandle, k: &Known, p: &Paused) -> Result<(), String> {
     let words: Vec<String> = (p.busy && !p.chat).then(|| continue_message(k, p)).into_iter().collect();
     let depth = tiles::depth(&desk.hooks.state_dir, &p.slug);
     let layout = layout::load(&desk.layout_path);
-    // It was open before Desk was locked and went on under the lock, so it may do so again.
-    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), lock::Permit::OwnersRun)
+    crate::start_terminal(app, &desk, &info, command, &words, &env, depth, layout.perm_for(&p.agent), lock::Permit::Unlocked)
 }
 
 /// Where each Claude account keeps its conversations.

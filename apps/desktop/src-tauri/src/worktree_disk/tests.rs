@@ -332,7 +332,7 @@ fn little_space_is_said_once_and_not_on_and_off() {
     d.unplug("agents");
     let v = d.disks.view(&d.project);
     assert!(!v.chosen.unwrap().present);
-    assert_eq!(v.away[0].name, "agents");
+    assert!(v.disks[0].name == "agents" && !v.disks[0].present);
 }
 
 #[test]

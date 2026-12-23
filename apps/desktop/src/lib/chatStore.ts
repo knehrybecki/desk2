@@ -1320,6 +1320,30 @@ export class ChatStore {
   async suspendTile(id: string): Promise<void> {
     this.flush();
     if (!this.get(id)?.meta.tile) return;
+    await this.suspend(id);
+  }
+
+  isSuspended = (id: string): boolean => this.suspended.has(id);
+
+  /** The folder of a chat has another path now. Only while no agent runs in it: the next message starts one there. */
+  moveFolder(id: string, cwd: string) {
+    const t = this.get(id);
+    if (!t || t.chat.busy) return;
+    if (t.meta.started) void this.closeProcess(id);
+    this.patch(id, { cwd, started: false, ...(t.meta.projectPath === t.meta.cwd ? { projectPath: cwd } : {}) });
+  }
+
+  /** The chat goes on; what was written to it meanwhile is sent now. */
+  resume(id: string) {
+    if (!this.suspended.delete(id)) return;
+    this.publish();
+    if (this.get(id)?.meta.mirror) void this.attach(id);
+  }
+
+  /** The conversation stays on the screen, but its agent is let go until `resume`. */
+  async suspend(id: string): Promise<void> {
+    this.flush();
+    if (!this.get(id)) return;
     this.suspended.add(id);
     await this.stop(id, true);
     await this.closing.get(id);

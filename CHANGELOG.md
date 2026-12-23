@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Options, Projects: an external disk for worktrees. Choose it from the list of plugged-in disks, and the new worktrees of sessions, agents, workflows and Manager mode, with everything built in them, go to that disk. Those that exist stay where they are. Desk knows the disk by its id, so it finds it also under another name or path.
+- When the disk is not plugged in, nothing is made on the computer instead: the task shows "Waiting for the disk" and starts by itself once the disk is back, or you choose "Do it on this computer".
+- When the disk goes away during work, the sessions on it are paused with the reason and their conversations stay. Once it is back (and Desk is unlocked) they go on, and those that were working first check the state of their files. The lead of paused sessions gets one message about it.
+- "Eject safely" shows which sessions and programs use the disk, pauses the sessions if you agree, and never forces it.
+- Desk warns when little space is left on the computer or on the disk and lists unused worktrees to move, one by one. It also says when the disk is not encrypted.
 - Artifacts open in a panel beside the conversation, on the screens Sessions and Conversations. The big window stays: the card and the notice offer both, and Desk remembers where you opened the last one. Versions, your review and going back to an older version work the same in both.
 - The name of an open artifact is a list of all artifacts of the project, so you can go to another one without looking for its card.
 - A mockup of a whole computer window keeps its layout however narrow the panel is. Fit it to the width, look at it 1:1 with scrolling, or give it the full screen of Desk. A page can also be shown as on a phone. The panel can be made as wide as the conversation allows.

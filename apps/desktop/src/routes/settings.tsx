@@ -45,6 +45,7 @@ import {
   type TtsOutputMode,
 } from "@/lib/voiceDefaults";
 import { LocalWorkerSection } from "./LocalWorkerSection";
+import { WorktreeDiskSection } from "./WorktreeDiskSection";
 import { LiveLookPicker } from "@/components/LiveLookPicker";
 import { DictationSettingsCard } from "@/components/DictationSettingsCard";
 
@@ -114,7 +115,7 @@ const TAB_KEYWORDS: Record<Tab, string> = {
   chat: "czat głos wygląd kontrast dopasuj do terminala klikanie mikrofon tts piper reverb dyktowanie whisper claude antigravity freefall pasek hej desk zorza kula fala",
   browser: "przeglądarka komputer sterowanie fn profil logowania ciasteczka cookies chrome brave browseros zgody macos dostępność nagrywanie ekranu monitorowanie wprowadzania pełny dostęp do dysku ekran na żywo browser computer control profiles logins permissions accessibility screen recording input monitoring full disk access live screen",
   orchestration: "orkiestracja mcp serwer worker limit",
-  projects: "projekty start foldery autostart",
+  projects: "projekty start foldery autostart dysk zewnętrzny worktree wysuń miejsce disk",
   coffee: "kawa usypianie klapka bateria",
   updates: "aktualizacje wersja github",
   privacy: "prywatność dane blokada schowek",
@@ -191,6 +192,7 @@ export function SettingsView() {
           {tab === "browser" ? <BrowserComputerSection /> : <OtherSections tab={tab} />}
           {tab === "chat" && <div className="page" style={{ paddingTop: 0 }}><VoiceAndDictationSettings /></div>}
           {tab === "agents" && <div className="page" style={{ paddingTop: 0 }}><LocalWorkerSection /></div>}
+          {tab === "projects" && <div className="page" style={{ paddingTop: 0 }}><WorktreeDiskSection /></div>}
         </div>
       )}
     </div>

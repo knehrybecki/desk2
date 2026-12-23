@@ -6,6 +6,8 @@ import { api, isTauriRuntime } from "@/lib/api";
 import { SCREEN_ROUTE } from "@/lib/nav";
 import { ChatStore, type ChatBackend, type Thread } from "@/lib/chatStore";
 import { accountWithRoom, ChildReports } from "@/lib/childReports";
+import { DiskPauses } from "@/lib/diskPauses";
+import { DISK_KEY, useWorktreeDisk, worktreeDisk } from "@/lib/worktreeDisk";
 import { KeptChats } from "@/lib/keptChats";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
@@ -74,6 +76,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const queue = useMemo(() => new MessageQueue(store, agentChats, storage()), [store]);
   const kept = useMemo(() => new KeptChats(store, storage()), [store]);
   const team = useMemo(() => new TeamChannel(store), [store]);
+  const pauses = useMemo(() => new DiskPauses(store, queue), [store, queue]);
   const { sessions, hiddenSessions, states } = useDesk();
   const reports = useMemo(() => new ChildReports(store, queue, async ({ slug, agent, account }, { sessionId }) => {
     const limit = agent === "claude" ? await api.sessionLimit(slug).catch(() => null) : null;
@@ -88,7 +91,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect()];
+    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect()];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {
@@ -96,7 +99,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       off?.();
       stop.forEach((fn) => fn());
     };
-  }, [store, queue, kept, team, reports]);
+  }, [store, queue, kept, team, reports, pauses]);
   const phone = usePhone({ store, queue, kept, team });
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -107,6 +110,21 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, [sessions, hiddenSessions, store]);
   const threads = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const qc = useQueryClient();
+  const disk = useWorktreeDisk();
+  useEffect(() => { pauses.show(disk); }, [pauses, disk]);
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let dead = false;
+    void worktreeDisk.onState((view) => {
+      // Before the screen: the core stops the terminals soon after it told.
+      pauses.show(view);
+      qc.setQueryData(DISK_KEY, view);
+      // The worktree of a waiting session was made, or a tile has another path now.
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+      void qc.invalidateQueries({ queryKey: ["projects"] });
+    }).then((fn) => (dead ? fn() : (off = fn)));
+    return () => { dead = true; off?.(); };
+  }, [qc, pauses]);
   useEffect(() => {
     let offFocus: (() => void) | undefined;
     let offProjects: (() => void) | undefined;

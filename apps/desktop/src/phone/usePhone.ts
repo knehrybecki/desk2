@@ -15,6 +15,7 @@ import { flowSessions } from "@/routes/flow/flowModel";
 import { buildSesModel, type SessionThreadOverride } from "@/routes/sessionsModel";
 import { sessionOverrides } from "@/lib/sessionOverrides";
 import { useDesk } from "@/state/deskContext";
+import { useWorktreeDisk } from "@/lib/worktreeDisk";
 import { chatNotices } from "./chatNotices";
 import { PhoneBridge, type PhoneAskAction, type PhoneDesk } from "./bridge";
 
@@ -25,6 +26,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
   const tr = useTr();
   const desk = useDesk();
   const { data: runs } = useFlowRuns();
+  const { disks } = useWorktreeDisk();
   const now = useRef<() => PhoneDesk>(null!);
   now.current = () => {
     const { sessions, hiddenSessions, layout, agents, accounts, projects, home, states, branches, dirtyCounts } = desk;
@@ -36,7 +38,7 @@ export function usePhone(parts: { store: ChatStore; kept: KeptChats; queue: Mess
         const threadOverrides: Map<string, SessionThreadOverride> = sessionOverrides(threads, agents);
         return layout && buildSesModel({
           projects, sessions, hidden: hiddenSessions, states, branches, dirtyCounts, layout, now: Date.now(), accounts,
-          programs: programStatuses.getSnapshot(), threadOverrides, flows, tr,
+          programs: programStatuses.getSnapshot(), threadOverrides, flows, disks, tr,
         });
       },
     };

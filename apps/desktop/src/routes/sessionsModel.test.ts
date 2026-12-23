@@ -28,6 +28,14 @@ describe("sessions model", () => {
   const projects = [proj("/p/crm"), proj("/p/crm-wt", { worktreeOf: "/p/crm" }), proj("/p/shop")];
   const now = 1_000_000;
 
+  it("keeps a session on an external disk in its project, also while the disk is away", () => {
+    const path = "/Volumes/agents/crm-worktrees/session/_/x";
+    const disks = [{ id: "A", name: "agents", mount: "/Volumes/agents", present: false, was: [], folders: { "/p/crm": "/Volumes/agents/crm-worktrees" } }];
+    const m = buildSesModel({ projects, sessions: [sess("a", path)], hidden: [], states: [], branches: new Map(), layout, now, disks });
+    expect(m.sessions.map((s) => s.projId)).toEqual(["/p/crm"]);
+    expect(worktreePathPreview("/p/crm", "auth-fix", "/Volumes/agents/crm-worktrees")).toBe("/Volumes/agents/crm-worktrees/session/_/auth-fix");
+  });
+
   it("groups worktree sessions under their repository", () => {
     expect(rootPathOf("/p/crm-wt", projects)).toBe("/p/crm");
     const m = buildSesModel({

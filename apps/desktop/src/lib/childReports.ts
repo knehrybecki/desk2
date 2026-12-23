@@ -1,6 +1,7 @@
 import type { AccountUsage, SessionInfo, SessionState } from "@desk2/protocol";
 import type { AgentTurn } from "./chatModel";
 import type { ChatStore, Thread } from "./chatStore";
+import { isDiskNote } from "./diskPauses";
 import type { MessageQueue } from "./messageQueue";
 import { tileChatId } from "./tileChat";
 
@@ -160,7 +161,8 @@ export class ChildReports {
   private rounds(lead: Thread): number {
     let n = 0;
     for (const t of lead.chat.turns.toReversed()) {
-      if (t.role !== "user") continue;
+      // A note about the disk is neither a report nor a word of the owner.
+      if (t.role !== "user" || isDiskNote(t.text)) continue;
       if (!isReport(t.text)) break;
       n++;
     }
