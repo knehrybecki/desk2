@@ -51,6 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The temperature of the processor is next to the usage in the status bar, with the speed of the fans and the number of slowed programs.
 
 ### Fixed
+- A question from an agent no longer shows Approve in the conversation. That button closed the question without an answer, and the agent read that you did not answer. The question now waits until you answer or reject it.
 - Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
 - A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
 - A session closed by a Manager or from the phone does not open again, empty, with the next start of Desk.

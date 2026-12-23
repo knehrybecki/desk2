@@ -1,5 +1,6 @@
 import type { ChangeApplies, ChatAgent, ChatEvent, ChatPermission } from "@desk2/protocol";
 import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage, type Turn } from "./chatModel";
+import { isQuestionTool } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { isDiskNote } from "./diskPauses";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
@@ -1303,6 +1304,8 @@ export class ChatStore {
     const key = JSON.stringify([id, requestId]);
     const pending = this.threads.get(id)?.chat.pending;
     if (!pending || pending.id !== requestId || this.answering.has(key)) return false;
+    // A bare yes to a question closes it: the agent reads "The user did not answer the questions".
+    if (allow && !this.isMirror(id) && isQuestionTool(pending.tool)) return false;
     this.answering.add(key);
     try {
       if (this.isMirror(id) && this.mirror) await this.mirror.answer(id, requestId, allow);

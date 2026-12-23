@@ -13,6 +13,7 @@ import { mapAvatarState, type Account, type Artifact, type ChangeApplies, type C
 import { DCLogic } from "@/dc/logic";
 import type { Vals } from "@/dc/render";
 import type { Lang } from "@/i18n";
+import { isQuestionTool } from "@/lib/attention";
 import { isAcp, threadModel } from "@/lib/tileChat";
 import { CHAT_EFFORTS, CHAT_MODELS, CHAT_PERMS, effortArg } from "@/lib/chatCatalog";
 import { brandAvatarId, effortLabel, effortTier, type DiscoveredModel, type SelectedModel } from "@/lib/chatChoices";
@@ -522,7 +523,8 @@ export class Component extends DCLogic<ChatPaneProps, PaneState> {
     const pend = thread.chat.pending;
     const asks = pend && approvalText(pend.tool, pend.summary, (text) => this.tr(text));
     const pid = pend?.id;
-    const ask = !this.props.tile && last && running && !!pend;
+    // A question has its own form: a yes here would close it without an answer.
+    const ask = !this.props.tile && last && running && !!pend && !isQuestionTool(pend.tool);
     // A step of the browser is told whole in words.
     const askDefaultOpen = !!pend?.summary && pend.tool !== BROWSER_TOOL && (pend.summary.length > 160 || pend.summary.includes("\n"));
     const askOpen = pid ? (s.askOpen[pid] ?? askDefaultOpen) : false;
