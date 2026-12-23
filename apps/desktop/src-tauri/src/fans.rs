@@ -490,11 +490,15 @@ fn bundled_helper() -> Option<PathBuf> {
     (cfg!(debug_assertions) && dev.is_file()).then_some(dev)
 }
 
-/// The team in what `codesign -dv` prints; None: not signed, or signed ad hoc (a local build).
+/// The team in what `codesign -dv` prints. None only when it says there is none: a local build,
+/// signed ad hoc. Any other answer is an error, so that a failed look never skips the check.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn team_in(codesign: &str) -> Option<&str> {
-    let team = codesign.lines().find_map(|l| l.strip_prefix("TeamIdentifier="))?;
-    (team.len() == 10 && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())).then_some(team)
+fn team_in(codesign: &str) -> Result<Option<&str>, String> {
+    match codesign.lines().find_map(|l| l.strip_prefix("TeamIdentifier=")) {
+        Some("not set") => Ok(None),
+        Some(team) if team.len() == 10 && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) => Ok(Some(team)),
+        _ => Err(tr!("nie udało się odczytać podpisu desk", "could not read the signature of desk").into()),
+    }
 }
 
 /// What `codesign` says of this process, not of its file, which someone could have replaced since.
@@ -504,7 +508,8 @@ fn own_signature() -> Result<String, String> {
         .args(["-dv", &format!("+{}", std::process::id())])
         .output()
         .map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    if out.status.success() { Ok(said) } else { Err(said.trim().to_string()) }
 }
 
 /// The one password prompt: install the helper and its sudoers rule.
@@ -516,7 +521,7 @@ pub fn install() -> Result<Info, String> {
     let bytes = std::fs::read(&source).map_err(|e| e.to_string())?;
     let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     let user = std::env::var("USER").map_err(|_| tr!("brak zmiennej USER", "no USER variable").to_string())?;
-    let script = install_script(&sudoers_rule(&user)?, &source.display().to_string(), &sha, team_in(&own_signature()?));
+    let script = install_script(&sudoers_rule(&user)?, &source.display().to_string(), &sha, team_in(&own_signature()?)?);
     crate::admin::run_admin(
         &script,
         tr!(
@@ -628,9 +633,14 @@ mod tests {
 
     #[test]
     fn a_signed_desk_installs_only_a_helper_of_its_own_team() {
-        assert_eq!(team_in("Identifier=desk\nTeamIdentifier=ABCDE12345\n"), Some("ABCDE12345"));
-        assert_eq!(team_in("Signature=adhoc\nTeamIdentifier=not set\n"), None);
-        assert_eq!(team_in("TeamIdentifier=A\" or 1=1"), None);
+        assert_eq!(team_in("Identifier=desk\nTeamIdentifier=ABCDE12345\n"), Ok(Some("ABCDE12345")));
+        assert_eq!(team_in("Signature=adhoc\nTeamIdentifier=not set\n"), Ok(None));
+        for unclear in ["", "+42: No such process", "TeamIdentifier=", "TeamIdentifier=A\" or 1=1"] {
+            assert!(team_in(unclear).is_err(), "{unclear}");
+        }
+        // A test program is signed ad hoc, and codesign says so.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        assert_eq!(team_in(&own_signature().unwrap()), Ok(None));
         let s = install_script("rule", "/a/desk-fans", "ab", Some("ABCDE12345"));
         let check = s.find("codesign --verify").unwrap();
         assert!(s.contains("[subject.OU] = \"ABCDE12345\""));
