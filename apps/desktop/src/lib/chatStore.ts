@@ -692,7 +692,8 @@ export class ChatStore {
     const changed = (Object.keys(p) as (keyof typeof p)[]).some((k) => t.meta[k] !== p[k]);
     if (!changed) return true;
     const acp = isAcp(t.meta.tileAgent);
-    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key==="autoModel"&&p.autoModel===false))) return false;
+    const agy = t.meta.selectedModel?.program === "agy" || p.selectedModel?.program === "agy";
+    if (acp && Object.keys(p).some((key) => key !== "acpModel" && key !== "selectedModel" && key !== "routeReason" && key !== "disabledMcp" && key !== "managerMode" && key !== "availableAgents" && key !== "botContext" && key !== "autoFailover" && !(key === "perm" && agy) && !(key==="autoModel"&&p.autoModel===false))) return false;
     if (p.acpModel !== undefined && (!acp || !t.chat.models.some((m) => m.id === p.acpModel))) return false;
     if(p.selectedModel && t.meta.tileAgent && p.selectedModel.agent!==t.meta.tileAgent)return false;
     if(p.autoModel && t.meta.mirror)return false;

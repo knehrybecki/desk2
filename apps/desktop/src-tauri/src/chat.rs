@@ -1046,7 +1046,13 @@ impl Chat {
             match agent {
                 Agent::Codex => cmd.arg("app-server"),
                 // Antigravity replaced the Gemini CLI for personal accounts.
-                Agent::Gemini if is_agy(&self.config.program) => cmd.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true"),
+                Agent::Gemini if is_agy(&self.config.program) => {
+                    cmd.arg("acp").env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+                    if self.config.permission == Permission::Yolo {
+                        cmd.arg("--dangerously-skip-permissions");
+                    }
+                    &mut cmd
+                }
                 Agent::Gemini => cmd
                     .args(["--acp", "--approval-mode", "default"])
                     .env("NO_BROWSER", "true"),
@@ -1147,7 +1153,11 @@ impl Chat {
             rpc.receive(line, &self.config, &process.images, turn, &mut events)?
         } else {
             (*turn, events) = parse::line(self.config.agent, std::mem::take(turn), line);
-            turn.allow_looking(&mut events)
+            if self.config.permission == Permission::Yolo {
+                turn.allow_yolo(&mut events)
+            } else {
+                turn.allow_looking(&mut events)
+            }
         };
         events.splice(0..0, taken);
         self.session_id = turn.session_id.clone();
@@ -3050,6 +3060,30 @@ mod tests {
         chats.send_text_for_turn("a", 5, "fresh".into()).unwrap();
         assert_eq!(next(&rx), TurnStart);
         chats.close("a");
+    }
+
+    #[test]
+    fn claude_yolo_auto_approves_tool_permission_requests_over_pipe() {
+        let chats = Chats::default();
+        let (tx, rx) = mpsc::channel();
+        chats
+            .start("y".into(), config(Agent::Claude, Permission::Yolo), None, move |event| {
+                let _ = tx.send(event);
+            })
+            .unwrap();
+        let claude = chats.get("y").unwrap();
+        launch_fixture(&claude, "claude");
+        Chat::send(&claude, "hello".into(), vec![]).unwrap();
+        assert_eq!(next(&rx), TurnStart);
+        assert_eq!(next(&rx), TextDelta { text: "allow".into() });
+        assert_eq!(
+            next(&rx),
+            TurnEnd {
+                session_id: Some("abc".into()),
+                interrupted: false
+            }
+        );
+        chats.close("y");
     }
 }
 

@@ -199,6 +199,32 @@ impl Approval {
             }
         }
     }
+
+    fn decision_yolo(&self) -> Value {
+        match self {
+            Self::Acp { options } => {
+                let pick = |kind: &str| {
+                    options
+                        .iter()
+                        .find(|o| o["kind"] == kind)
+                        .and_then(|o| o["optionId"].as_str())
+                };
+                let id = pick("allow_once")
+                    .or_else(|| pick("allow_always"))
+                    .or_else(|| {
+                        options
+                            .iter()
+                            .find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with("allow")))
+                            .and_then(|o| o["optionId"].as_str())
+                    });
+                match id {
+                    Some(id) => json!({"outcome":{"outcome":"selected","optionId":id}}),
+                    None => json!({"outcome":{"outcome":"cancelled"}}),
+                }
+            }
+            _ => self.decision(true),
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -775,7 +801,7 @@ impl Client {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
         }
         if matches!(permission, Permission::Yolo) {
-            return Some(self.encode(json!({"id":wire,"result":request.decision(true)})));
+            return Some(self.encode(json!({"id":wire,"result":request.decision_yolo()})));
         }
         if !self.acp && matches!(permission, Permission::Edit) {
             return Some(self.encode(json!({"id":wire,"result":request.decision(false)})));
@@ -1268,5 +1294,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(prompt_req["method"], "session/prompt");
+    }
+
+    #[test]
+    fn acp_yolo_auto_approves_even_when_only_allow_always_is_offered() {
+        let mut client = Client::new(Agent::Gemini);
+        let mut out = Vec::new();
+        let asked = json!({
+            "sessionId": "s",
+            "options": [
+                {"optionId": "always", "kind": "allow_always"},
+                {"optionId": "no", "kind": "reject_once"}
+            ],
+            "toolCall": {"toolCallId": "1", "status": "pending", "title": "run_command", "kind": "execute"}
+        });
+        let raw = client
+            .approval(RequestId::Number(7), "session/request_permission", &asked, Permission::Yolo, &mut out)
+            .expect("YOLO must auto-approve without prompting");
+        let reply: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reply["result"]["outcome"], json!({"outcome": "selected", "optionId": "always"}));
+        assert!(!out.iter().any(|e| matches!(e, ChatEvent::PermissionRequest { .. })));
     }
 }
