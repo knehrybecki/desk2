@@ -93,7 +93,7 @@ export function DictationSettingsCard() {
     alignItems: "center",
     justifyContent: "space-between",
     gap: 16,
-    padding: "13px 16px",
+    padding: "12px 20px",
   };
 
   return (
@@ -109,7 +109,7 @@ export function DictationSettingsCard() {
       >
         <div style={rowStyle}>
           <div>
-            <div style={{ fontWeight: 500, fontSize: 13.5 }}>
+            <div style={{ fontWeight: 500, fontSize: 13}}>
               {tr("Globalne dyktowanie wszędzie (Fn · ⌥⇧D)")}
             </div>
             <div className="opt-hint">
@@ -125,7 +125,7 @@ export function DictationSettingsCard() {
 
         <div style={{ ...rowStyle, borderTop: "1px solid var(--hairline)" }}>
           <div>
-            <div style={{ fontWeight: 500, fontSize: 13.5 }}>{tr("Silnik dyktowania (używany wszędzie)")}</div>
+            <div style={{ fontWeight: 500, fontSize: 13}}>{tr("Silnik dyktowania (używany wszędzie)")}</div>
             <div className="opt-hint">{activeProvider.hint}</div>
           </div>
 
@@ -140,7 +140,7 @@ export function DictationSettingsCard() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 8,
-                padding: "6px 11px",
+                padding: "6px 12px",
                 minWidth: 230,
                 justifyContent: "space-between",
                 borderRadius: 9,
@@ -201,7 +201,7 @@ export function DictationSettingsCard() {
                       style={{
                         display: "flex",
                         alignItems: "center",
-                        gap: 9,
+                        gap: 8,
                         width: "100%",
                         textAlign: "left",
                         padding: "8px 10px",

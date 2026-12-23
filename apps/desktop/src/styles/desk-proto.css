@@ -91,6 +91,16 @@
   --space-7: 28px;
   --space-8: 32px;
   --space-9: 36px;
+  /* DELIBERATE: the sizes of the type classes below as tokens. When to use which: docs/LAYOUT.md. */
+  --text-micro: 10px;
+  --text-caption: 11px;
+  --text-ui: 12px;
+  --text-body: 13px;
+  --text-section: 14px;
+  --text-subheading: 16px;
+  --text-heading: 18px;
+  --text-title: 24px;
+  --text-display: 28px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 8px;
@@ -190,6 +200,8 @@ body { margin: 0; font-family: var(--font-sans); background: var(--canvas); colo
 .switch { width: 34px; height: 19px; border-radius: var(--radius-full); background: rgba(255,255,255,0.1); border: 1px solid var(--hairline); position: relative; transition: all .18s ease; }
 [data-theme="light"] .switch { background: rgba(15,23,42,0.12); }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: var(--radius-full); background: var(--fg-muted); transition: transform .18s ease, background .18s ease; }
+/* The switch is small, the place to click is not. */
+.switch::before { content: ""; position: absolute; inset: -4px; }
 .switch[aria-checked="true"] { background: rgba(52,211,153,0.18); border-color: rgba(52,211,153,0.45); }
 .switch[aria-checked="true"]::after { transform: translateX(15px); background: var(--emerald); box-shadow: 0 0 8px rgba(52,211,153,0.65); }
 .switch[data-color="cyan"][aria-checked="true"] { background: rgba(56,189,248,0.18); border-color: rgba(56,189,248,0.45); }
@@ -341,7 +353,7 @@ label.lbl { display: flex; flex-direction: column; gap: var(--space-1\.5); color
 .scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; justify-content: center; align-items: flex-start; padding-top: 88px; z-index: 50; }
 .dialog { width: 540px; max-width: calc(100% - 32px); max-height: calc(100% - 120px); overflow: auto; border-radius: var(--radius-2xl); background: var(--elevated); border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-2xl); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
 .menu { position: absolute; z-index: 40; min-width: 220px; padding: 6px; border-radius: var(--radius-xl); background: var(--elevated); border: 1px solid var(--hairline-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 2px; }
-.menu button, .menu a { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 7px 10px; border-radius: var(--radius-lg); text-align: left; color: var(--fg); text-decoration: none; }
+.menu button, .menu a { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-1\.5) var(--space-2\.5); border-radius: var(--radius-lg); text-align: left; color: var(--fg); text-decoration: none; }
 .menu button:hover, .menu a:hover { background: var(--elevated-2); }
 .menu .danger { color: var(--rose); }
 .menu .sep { height: 1px; background: var(--hairline); margin: 4px 2px; }
@@ -714,7 +726,7 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 
 /* ---------- Shell: everything visible at once (owner 2026-12-19) ---------- */
 .app2 { font-size: 13px; line-height: 18px; background: var(--canvas); }
-.tb2 { height: 42px; flex: 0 0 42px; gap: 8px; padding: 0 10px 0 14px; background: var(--rail); border-bottom: 1px solid var(--hairline); }
+.tb2 { height: 42px; flex: 0 0 42px; gap: 8px; padding: 0 var(--space-3); background: var(--rail); border-bottom: 1px solid var(--hairline); }
 .tb2 .projpill { height: 28px; background: transparent; border-color: transparent; backdrop-filter: none; }
 .tb2 .projpill:hover, .tb2 .projpill[aria-expanded="true"] { background: var(--elevated-2); }
 .searchpill { height: 28px; width: min(420px, 100%); background: var(--elevated); border: 1px solid var(--hairline); backdrop-filter: none; }
@@ -733,19 +745,26 @@ table.data tr:hover td { background: rgba(255,255,255,0.02); }
 .dock .orb { --o: 34px; }
 .panel { border-radius: 0; border: 0; box-shadow: none; background: var(--canvas); }
 .rail-more { position: absolute; left: 52px; bottom: -6px; width: 290px; z-index: 60; padding: 6px; }
-.more-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border-radius: 10px; color: var(--fg); text-align: left; font-size: 13px; }
+.more-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: var(--space-2) var(--space-2\.5); border-radius: 10px; color: var(--fg); text-align: left; font-size: 13px; }
 .more-item svg { width: 18px; height: 18px; color: var(--fg-muted); flex: none; }
 .more-item:hover, .more-item[aria-current="true"] { background: var(--elevated-2); }
 .more-usage { padding: 8px 10px 6px; }
 .more-usage > button { flex-wrap: wrap; row-gap: 6px; }
 .listen-pop { left: 68px; bottom: 16px; transform: none; width: 420px; }
 /* Rail reaches the top: traffic lights, project, search live in the rail (owner 2026-12-19) */
-.dock { flex: 0 0 78px; padding: 14px 0 12px; }
-.rail-traffic { display: flex; gap: 7px; padding: 2px 0 22px; margin: 0; }
+.dock { flex: 0 0 78px; padding: var(--space-3) 0; }
+.rail-traffic { display: flex; gap: var(--space-2); padding: var(--space-1) 0 var(--space-5); margin: 0; }
 .rail-traffic span { width: 11px; height: 11px; }
 .proj-tile .proj-mark { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font: 600 11px/1 var(--font-sans); letter-spacing: .02em; color: #15140F; }
 .dock .pip--rail { position: absolute; top: 6px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--amber); }
-.dk { position: relative; }
+.dk { position: relative; min-height: 24px; }
+/* A low window: the rail gives up its empty room first, so every button stays big enough to hit. */
+@media (max-height: 640px) {
+  .dock { gap: 0; padding-block: var(--space-2); }
+  .rail-traffic { padding-bottom: var(--space-2); }
+  .dock .sep { margin-block: var(--space-0\.5); }
+  .dock .orb-btn { height: 32px; margin-bottom: 0; }
+}
 .listen-pop { left: 86px; }
 .rail-more { left: 70px; }
 /* Gemini bot art (owner 2026-12-19): original eyes painted over, moving pupils drawn by ::before/::after */

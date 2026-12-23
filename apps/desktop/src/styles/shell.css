@@ -2,7 +2,7 @@
 
 .news-dlg { width: 560px; }
 .news-list { gap: 0; margin-top: 4px; }
-.news-item { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hairline); }
+.news-item { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: 12px 0; border-top: 1px solid var(--hairline); }
 .lock-face { display: flex; align-items: center; gap: 10px; color: #A1A1AA; font-size: 13px; max-width: 380px; text-align: left; }
 .lock-face-ring { flex: none; width: 26px; height: 26px; border-radius: 9999px; border: 2px solid #34D399; box-shadow: 0 0 0 5px rgba(52,211,153,.15); }
 
@@ -10,7 +10,7 @@
   flex: 0 0 var(--statusbar-height);
   height: var(--statusbar-height);
   padding: 0 12px;
-  gap: 14px;
+  gap: var(--space-3);
   overflow-x: auto;
   white-space: nowrap;
   font-size: 11px;
@@ -23,7 +23,7 @@
   min-width: 0;
 }
 .desk-statusbar .sbar-label {
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   color: var(--fg-subtle);
   padding-right: 2px;
@@ -32,13 +32,13 @@
 .desk-statusbar .sbar-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   height: 20px;
   padding: 0 6px;
   border-radius: var(--radius-md);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   line-height: 16px;
   white-space: nowrap;
   transition: background-color 0.12s ease, color 0.12s ease;
@@ -52,7 +52,7 @@
   cursor: default;
 }
 .desk-statusbar .sbar-refresh {
-  padding: 0 5px;
+  padding: 0 var(--space-1\.5);
   color: var(--fg-subtle);
 }
 .desk-statusbar .sbar-spin {
@@ -79,8 +79,8 @@
 .reverb-progress-card {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 12px 14px;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-xl);
   border: 1px solid var(--hairline);
   background: var(--canvas);
@@ -143,7 +143,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: var(--space-2) var(--space-3);
 }
 @media (prefers-reduced-motion: reduce) {
   .reverb-progress-card[data-downloading="true"] .reverb-fill::after {

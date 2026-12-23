@@ -149,7 +149,7 @@ export function SettingsView() {
   return (
     <div className="scr stage-bg desk-options" style={{ flexDirection: "row", overflow: "hidden" }}>
       <aside className="opt-rail glass stack">
-        <div className="between" style={{ padding: "0 10px" }}>
+        <div className="between" style={{ padding: "0 8px" }}>
           <span className="title">{t("opt.title")}</span>
           <Kbd chord="⌘O" />
         </div>
@@ -225,8 +225,8 @@ function VoiceAndDictationSettings() {
   });
 
   return (
-    <div className="stack" style={{ gap: 22 }}>
-      <div className="surface card stack" style={{ gap: 14 }}>
+    <div className="stack" style={{ gap: 20 }}>
+      <div className="surface card stack" style={{ gap: 12 }}>
         <div className="between" style={{ gap: 10, flexWrap: "wrap" }}>
           <div>
             <h2 className="section">{tr("Głos i klikanie po ekranie (4 sloty · Lokalny / Subskrypcja)")}</h2>
@@ -434,7 +434,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
           <div><h2 className="section">{t("nav.onb")}</h2></div>
           <button type="button" className="btn-ghost btn-sm" onClick={() => void navigate({ to: ONBOARDING_ROUTE })}>{t("onboard.reopen")}</button>
         </div>
-        <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 18 }}>
+        <div className="between" style={{ borderBottom: "1px solid var(--hairline)", paddingBottom: 16}}>
           <div><h2 className="section">{t("opt.language")}</h2><span className="opt-hint">{t("opt.languageHint")}</span></div>
           <Seg label={t("opt.language")} value={lang} onChange={pickLang} options={LANGS.map((l) => ({ id: l.id, label: l.label }))} />
         </div>
@@ -476,7 +476,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
             <div><h2 className="section">{t("opt.font")}</h2><span className="opt-hint">{fmtHint(t("opt.fontHint"))}</span></div>
             <Stepper value={font} min={11} max={28} labels={stepper} suffix="px" onChange={(n) => void updateLayout({ fontSize: n })} />
           </div>
-          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "14px 16px", borderRadius: 9, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
+          <div className="row mono" style={{ overflow: "auto", whiteSpace: "nowrap", background: "var(--terminal-bg)", color: "var(--terminal-fg)", padding: "12px 16px", borderRadius: 9, border: "1px solid var(--hairline)", fontSize: font, lineHeight: 1.5 }}>
             <span style={{ opacity: 0.75 }}>{isTauriRuntime() ? t("opt.font") : "~/acme-crm"}</span><span style={{ opacity: 0.65 }}>(main)</span><span>$ pnpm dev</span>
             <i className="cursor" style={{ height: "1.15em", width: ".56em", flex: "none" }} />
           </div>
@@ -564,7 +564,7 @@ function General({ lang, windowTheme, term }: { lang: Lang; windowTheme: string;
 
         <div className="stack">
           <h2 className="section">{t("opt.polishTitle")}</h2>
-          <div className="surface card stack" style={{ gap: 18 }}>
+          <div className="surface card stack" style={{ gap: 16 }}>
             {row(t("opt.polish"), <Switch label={t("opt.polish")} checked={promptAi.enabled} onChange={(v) => patchPrompt({ enabled: v })} />)}
             <div className="opt-fields">
               <label className="lbl">{t("opt.server")}<input className="field mono" type="url" value={server} spellCheck={false} onChange={(e) => setServer(e.target.value)} onBlur={() => patchPrompt({ url: server })} /></label>

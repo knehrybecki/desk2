@@ -8,7 +8,7 @@
 .rich-markdown :last-child { margin-bottom: 0; }
 .rich-markdown p { margin: 0 0 12px; }
 /* The base reset makes headings plain text and takes the numbers and bullets off lists. */
-.rich-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 18px 0 8px; font-size: 1em; font-weight: 650; line-height: 1.35; }
+.rich-markdown :is(h1, h2, h3, h4, h5, h6) { margin: var(--space-4) 0 var(--space-2); font-size: 1em; font-weight: 650; line-height: 1.35; }
 .rich-markdown h1 { font-size: 1.3em; }
 .rich-markdown h2 { font-size: 1.15em; }
 .rich-markdown h3 { font-size: 1.05em; }
@@ -37,8 +37,8 @@
   display: block;
   overflow: auto;
   white-space: pre;
-  padding: 2px 14px 12px;
-  font: 12.5px/20px var(--font-mono, monospace);
+  padding: var(--space-0\.5) var(--space-3) var(--space-3);
+  font: var(--text-ui)/20px var(--font-mono, monospace);
 }
 .rich-markdown img { max-width: 100%; max-height: 480px; object-fit: contain; }
 .rich-markdown blockquote { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; background: color-mix(in oklab, var(--fg) 5%, transparent); color: var(--fg-muted); }
@@ -85,13 +85,13 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 10px;
+  padding: var(--space-1\.5) var(--space-2\.5);
   border-bottom: 1px solid var(--hairline);
 }
 .model-top-modes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
+  gap: var(--space-1);
   padding: 6px 8px;
   border-bottom: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--rail) 45%, var(--elevated));
@@ -101,8 +101,8 @@
 .model-top-mode {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 7px;
+  gap: var(--space-1\.5);
+  padding: var(--space-1) var(--space-2);
   border-radius: 8px;
   border: 1px solid var(--hairline);
   background: var(--canvas);
@@ -144,7 +144,7 @@
   flex: 1;
 }
 .model-top-mode-title {
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   line-height: 15px;
   font-weight: 600;
   color: var(--fg);
@@ -169,7 +169,7 @@
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-ui);
   line-height: 18px;
   padding: 1px 0;
 }
@@ -219,7 +219,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   padding: 6px 4px;
   border-right: 1px solid var(--hairline);
   overflow-y: auto;
@@ -270,12 +270,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--canvas) 55%, var(--elevated));
 }
 .model-profile-lbl {
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 600;
   color: var(--fg-subtle);
   flex: none;
@@ -298,12 +298,12 @@
   gap: 4px;
   height: 21px;
   max-width: 150px;
-  padding: 0 7px;
+  padding: 0 var(--space-2);
   border-radius: 999px;
   border: 1px solid var(--hairline);
   background: transparent;
   color: var(--fg-muted);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   cursor: pointer;
   flex: none;
@@ -333,7 +333,7 @@
   background: var(--amber, #f59e0b);
 }
 .model-profile-meta {
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   color: var(--amber, #f59e0b);
   font-family: var(--font-mono, monospace);
 }
@@ -342,7 +342,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  padding: 4px 7px;
+  padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--canvas) 35%, var(--elevated));
 }
@@ -362,12 +362,12 @@
   align-items: center;
   height: 20px;
   min-height: 20px;
-  padding: 0 5.5px;
+  padding: 0 var(--space-1\.5);
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--fg-subtle);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -391,7 +391,7 @@
   flex: none;
 }
 .model-bench-tag {
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   line-height: 13px;
   font-family: var(--font-mono, monospace);
   color: var(--fg-subtle);
@@ -404,9 +404,9 @@
 .se .menu.model-menu-pop .model-bench-refresh,
 .dc-talk .menu.model-menu-pop .model-bench-refresh,
 .model-bench-refresh {
-  width: 18px;
-  height: 18px;
-  min-height: 18px;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
   padding: 0;
   border-radius: 5px;
   border: 0;
@@ -432,7 +432,7 @@
 .model-metrics {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
   flex: none;
   margin-left: auto;
 }
@@ -440,13 +440,13 @@
   display: inline-flex;
   align-items: center;
   height: 17px;
-  padding: 0 5px;
+  padding: 0 var(--space-1);
   border-radius: 5px;
   border: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--canvas) 70%, var(--elevated-2));
   color: var(--fg-muted);
   font-family: var(--font-mono, monospace);
-  font-size: 9.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -479,12 +479,12 @@
 .chat-launcher .choice {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-1\.5);
   flex: 0 0 auto;
   width: 100%;
   min-height: 30px;
   height: auto;
-  padding: 5px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -555,10 +555,10 @@
   color: var(--fg);
 }
 .model-empty {
-  padding: 14px 10px;
+  padding: var(--space-3) var(--space-2\.5);
   margin: 0;
   color: var(--fg-muted);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 
 /* ---- Tactile Pill Effort Bar + Max Overdrive Animation ---- */
@@ -567,7 +567,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 10px;
+  padding: var(--space-1\.5) var(--space-2\.5);
   border-top: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--rail) 55%, var(--elevated));
   transition: background 260ms ease, border-color 260ms ease;
@@ -587,7 +587,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg-muted);
@@ -806,7 +806,7 @@
 }
 
 .model-addon-bar {
-  padding: 5px 8px;
+  padding: var(--space-1) var(--space-2);
   border-top: 1px solid var(--hairline);
   background: color-mix(in oklab, var(--canvas) 45%, var(--elevated));
 }
@@ -817,7 +817,7 @@
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 4px 7px;
+  padding: var(--space-1) var(--space-2);
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
@@ -862,8 +862,8 @@
   border-color: color-mix(in oklab, var(--accent) 55%, transparent);
   color: var(--accent);
 }
-.model-err { margin: 0; padding: 6px 10px; font-size: 11.5px; color: var(--rose); border-top: 1px solid var(--hairline); }
-.model-note { margin: 0; padding: 5px 10px 8px; font-size: 10.5px; }
+.model-err { margin: 0; padding: 6px 10px; font-size: var(--text-caption); color: var(--rose); border-top: 1px solid var(--hairline); }
+.model-note { margin: 0; padding: var(--space-1) var(--space-2\.5) var(--space-2); font-size: var(--text-micro); }
 
 .model-mode-pills {
   display: inline-flex;
@@ -879,12 +879,12 @@
   gap: 4px;
   height: 22px;
   min-height: 22px;
-  padding: 0 7px;
+  padding: 0 var(--space-2);
   border-radius: 6px;
   border: 1px solid var(--hairline-strong);
   background: var(--canvas);
   color: var(--fg-muted);
-  font-size: 10.5px;
+  font-size: var(--text-micro);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -923,7 +923,7 @@
 .launcher-agents {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
   max-height: 248px;
   overflow: auto;
   padding: 4px;

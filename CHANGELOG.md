@@ -35,6 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Mac: a system notification when a conversation or a session has finished, waits for your approval, asks a question or was cut short (an error or a limit), when a bot has answered and when a mockup waits for your review. It comes only when you are not looking at that conversation, a click opens it, and coming back to it takes the notification away. To keep notifications on the screen until you close them, choose "Persistent" for Desk 2 in System Settings, Notifications.
 
 ### Changed
+- Sessions, Conversations, Bots, Options and the frame around them use one scale of distances and of text sizes, and their lists, headings and message fields start on common edges. As much fits on the screen as before. The rules are in docs/LAYOUT.md.
+- Bots in a narrow window: the details of a bot lie over the conversation and start closed, so the message field is never squeezed. They come back when the window grows.
 - One event gives one notification on each device. The end of a session opened by a lead in Manager mode is told only by the lead; its approvals and questions still come to you.
 - A new bot also answers with a notification on the Mac and on the phone. Bots you already have keep their settings.
 - iPhone: your own Apple key is only under "Advanced", also when it is already added, and can be removed from Desk there. Without the server of Desk nothing changes.
@@ -52,6 +54,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Closing a session also ends its agent in the chat. Before, it could go on working in the background with no tile. An agent left without its terminal is now on the list of sessions, where you can open or end it, and "This conversation is already open" leads to it.
 - A restored Manager can still give tasks to its sessions, change their model and close them, and it hears when they are done.
 - A session closed by a Manager or from the phone does not open again, empty, with the next start of Desk.
+- Options: every card of a tab has the same left and right edge. Before, the card of the disk and a few others stood some pixels off.
+- The right panel (files, memory, Git) in a narrow window lies over the conversation. Before, it squeezed the conversation into a strip that could not be read.
+- The buttons of the left bar stay big enough to hit in a low window, and the chosen bot is marked once instead of twice.
 - An agent in a terminal keeps Desk's tools after Desk restarts or updates. Before, it could no longer see or open other sessions until it was started again. Terminals opened before this version have to be reopened once.
 - A session in a terminal says as much as a chat, on the computer and on the phone: the title of its conversation instead of "Claude Code #2", whether Codex, Gemini or Antigravity works or waits, and the crown when it has given work to other sessions.
 - An agent in a terminal can use the local worker model too, each time with your approval.

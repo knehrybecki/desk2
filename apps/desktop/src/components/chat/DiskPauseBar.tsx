@@ -12,5 +12,5 @@ export function DiskPauseBar({ meta }: { meta: ThreadMeta }) {
   const text = disk.present && view.locked
     ? tr("Dysk „{disk}” jest z powrotem. Sesje ruszą, gdy odblokujesz Deska.")
     : tr("Wstrzymane: dysk „{disk}” jest odłączony. Rozmowa zostaje i ruszy dalej, gdy go podłączysz. Co teraz napiszesz, zaczeka.");
-  return <div role="status" className="t-amber" style={{ flex: "none", padding: "8px 14px", fontSize: 12, borderBottom: "1px solid var(--hairline)" }}>{text.replace("{disk}", disk.name)}</div>;
+  return <div role="status" className="t-amber" style={{ flex: "none", padding: "8px 12px", fontSize: 12, borderBottom: "1px solid var(--hairline)" }}>{text.replace("{disk}", disk.name)}</div>;
 }

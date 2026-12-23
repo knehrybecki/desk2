@@ -652,7 +652,7 @@ function ShellInner() {
             </span>
             <button type="button" className="icon-btn" onClick={toggleListen} aria-label={t("common.cancel")}>✕</button>
           </div>
-          <div style={{ fontSize: 17, lineHeight: "24px", minHeight: 24, fontFamily: "var(--font-display)" }}>
+          <div style={{ fontSize: 16, lineHeight: "24px", minHeight: 24, fontFamily: "var(--font-display)" }}>
             {heard}<span className="cursor" />
           </div>
           <div className="subtle" style={{ fontSize: 11 }}>{t("listen.wakeHint")}</div>
