@@ -1423,6 +1423,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
     }
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.unregister_session(&slug);
+        mcp.0.manager_chat(&format!("{}{slug}", chat::TILE_CHAT), false);
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
@@ -2069,6 +2070,7 @@ fn save_layout(handle: AppHandle, app: State<App>, layout: layout::Layout) -> Re
     layout::save(&app.layout_path, &normalized).map_err(|e| e.to_string())?;
     if let Some(mcp) = handle.try_state::<mcp::AppMcp>() {
         mcp.0.set_config(normalized.mcp_enabled, normalized.mcp_daily_limit);
+        mcp.0.set_manager_yolo(normalized.manager_yolo);
         mcp.0.set_orchestration_policy(orchestrator::OrchPolicy {
             leader_agent: normalized.leader_agent.clone(),
             nest_limit: normalized.nest_limit,
@@ -3104,6 +3106,31 @@ impl mcp::McpHost for DesktopMcpHost {
         own_child(&self.app, parent, slug).map(drop)
     }
 
+    fn child_session(&self, parent: &str, slug: &str) -> Option<mcp::Child> {
+        own_child(&self.app, parent, slug).ok()?;
+        let tile = self.app.state::<App>().tiles(&self.app.state::<chat::Chats>()).into_iter().find(|t| t.info.slug == slug)?.info;
+        // The person may have moved its chat to another account.
+        let (agent, account) = phone_host::chat_agent(&self.app, slug).unwrap_or((tile.agent, Some(tile.account)));
+        Some(mcp::Child { path: tile.path, agent, account: account.filter(|id| !id.is_empty()) })
+    }
+
+    fn open_children(&self, parent: &str) -> usize {
+        let app = self.app.state::<App>();
+        let tiles = app.tiles(&self.app.state::<chat::Chats>());
+        tiles.iter().filter(|t| tiles::parent_of(&app.hooks.state_dir, &t.info.slug).as_deref() == Some(parent)).count()
+    }
+
+    fn same_project(&self, a: &str, b: &str) -> bool {
+        orchestrator::same_project(Path::new(a), Path::new(b))
+    }
+
+    fn why_ask_about_account(&self, lead: &str, project_path: &str, agent: &str, account: Option<&str>, named: bool) -> Option<String> {
+        let of_lead = accounts_for_task(&self.app, Some(lead), project_path)(agent).map(|(id, _)| id);
+        let of_project = accounts_for_task(&self.app, None, project_path)(agent).filter(|(_, whose)| *whose == accounts::Whose::Project).map(|(id, _)| id);
+        let allowed: Vec<&str> = of_lead.iter().chain(&of_project).map(String::as_str).collect();
+        delegation::why_ask(&accounts::list(&env::support_dir(), &env::home()), agent, account, named, &allowed)
+    }
+
     fn send_child_task(&self, parent: &str, slug: &str, task: &str) -> Result<usize, String> {
         if self.is_locked() {
             return Err("desk is locked".into());
@@ -3205,6 +3232,18 @@ impl mcp::McpHost for DesktopMcpHost {
 
     fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
         let _ = self.app.emit_to("main", mcp::ACTION_LOG_EVENT, entry);
+    }
+}
+
+/// Which conversations the owner has in Manager mode with YOLO. Only the main window can say that one is: the other
+/// windows keep a copy of it that may be old, so from them only the end of it counts.
+#[tauri::command]
+fn manager_chats(window: tauri::Window, mcp: State<mcp::AppMcp>, on: Vec<String>, off: Vec<String>, fresh: bool) {
+    let main = window.label() == "main";
+    if main && fresh { mcp.0.forget_manager_chats(); }
+    for id in &off { mcp.0.manager_chat(id, false); }
+    if main {
+        for id in &on { mcp.0.manager_chat(id, true); }
     }
 }
 
@@ -3687,6 +3726,7 @@ pub fn run() {
                 auto_close_workers: saved.auto_close_workers,
                 coord_approve: false,
             });
+            mcp_engine.set_manager_yolo(saved.manager_yolo);
             mcp_engine.cleanup_stale_files();
             let _ = temp_chat::sweep_expired(
                 &support,
@@ -3919,7 +3959,7 @@ pub fn run() {
             set_prompt_ai_vpn,
             open_session,
             set_tile_view,
-            kill_session, reopen_session, place_session, conversation_tile, tile_conversations,
+            kill_session, reopen_session, place_session, conversation_tile, tile_conversations, manager_chats,
             restore_pending,
             restore_screen,
             restore_resume,

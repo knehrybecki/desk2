@@ -175,6 +175,8 @@ pub struct Layout {
     pub delegated_effort: String,
     /// Automatically close completed workflow worker chats after 2 minutes.
     pub auto_close_workers: bool,
+    /// A Manager with YOLO opens, instructs and closes its own sessions without a question (`mcp/manager.rs`).
+    pub manager_yolo: bool,
     /// Legacy compatibility field, always false: only a person can approve requests.
     pub coord_approve: bool,
     /// Last app version whose CHANGELOG entries the user acknowledged in "What's new".
@@ -365,6 +367,7 @@ impl Default for Layout {
             nest_limit: DEFAULT_NEST_LIMIT,
             delegated_effort: DEFAULT_DELEGATED_EFFORT.into(),
             auto_close_workers: false,
+            manager_yolo: true,
             coord_approve: false,
             last_seen_version: String::new(),
             pinned: Vec::new(),
@@ -871,6 +874,7 @@ mod tests {
         assert!(l.computer_ask);
         assert!(l.computer_pause);
         assert!(!l.auto_close_workers);
+        assert!(l.manager_yolo, "on also in a file from before");
         assert!(!l.coord_approve);
         assert_eq!(l.last_seen_version, "");
 

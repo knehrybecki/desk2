@@ -282,6 +282,34 @@ fn is_api(support: &Path, account: Option<&str>) -> bool {
     accounts::list(support, &crate::env::home()).iter().any(|a| Some(a.id.as_str()) == account && a.api_provider.is_some())
 }
 
+/// Why the owner has to agree before a Manager gives work to this account. `named`: the Manager chose it by itself;
+/// otherwise Desk took it by the owner's own settings. `allowed`: the accounts of the Manager and of the project.
+pub(crate) fn why_ask(all: &[accounts::Account], agent: &str, account: Option<&str>, named: bool, allowed: &[&str]) -> Option<String> {
+    // Any other agent works by a key or a provider of its own, and Desk does not know what that costs.
+    if !matches!(routed(agent), "claude" | "codex" | "gemini" | "agy") {
+        return Some(tr!(format!("nie wiadomo, kto płaci za pracę agenta {agent}"), format!("it is not known who pays for the work of {agent}")));
+    }
+    let known = all.iter().filter(|a| routed(&a.agent) == routed(agent)).find(|a| account.map_or(a.is_default, |id| a.id == id));
+    match (known, account) {
+        (Some(a), _) if a.api_provider.is_some() => Some(tr!(format!("konto {} to płatny klucz API", a.id), format!("account {} is a paid API key", a.id))),
+        (None, Some(id)) => Some(tr!(format!("konto {id} jest nieznane"), format!("account {id} is not known"))),
+        (_, Some(id)) if named && !allowed.contains(&id) => {
+            Some(tr!(format!("konto {id} nie jest ani Kierownika, ani projektu"), format!("account {id} is neither the Manager's nor the project's")))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixture_accounts() -> Vec<accounts::Account> {
+    use accounts::api_keys::Provider;
+    [("claude-default", "claude", true, None), ("obce", "claude", false, None), ("klucz", "claude", false, Some(Provider::Anthropic)), ("codex-default", "codex", true, None)]
+        .map(|(id, agent, is_default, api_provider)| accounts::Account {
+            id: id.into(), agent: agent.into(), name: id.into(), dir: String::new(), builtin: is_default, is_default, api_provider, api_model: None,
+        })
+        .into()
+}
+
 fn readings(support: &Path) -> Vec<AccountUsage> {
     accounts::usage(support, &crate::env::home(), &support.join("state"), &["claude".to_string(), "codex".to_string()])
 }

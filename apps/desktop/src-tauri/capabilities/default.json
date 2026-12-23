@@ -130,6 +130,7 @@
     "allow-place-session",
     "allow-conversation-tile",
     "allow-tile-conversations",
+    "allow-manager-chats",
     "allow-pty-attach",
     "allow-pty-write",
     "allow-pty-resize",

@@ -1802,6 +1802,21 @@ pub(crate) fn verify_worktree_link(project: &Path, path: &Path) -> Result<(), St
     Ok(())
 }
 
+/// Whether two folders are one project: the same folder, or two checkouts of one repository. Each of them has to prove
+/// that it belongs there: a `.git` written by hand to point at another repository does not.
+pub(crate) fn same_project(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (canon(a), canon(b)) else { return false };
+    let repository = |top: &Path| -> Option<PathBuf> {
+        let common = git_path(top, "--git-common-dir").ok()?;
+        let dot_git = top.join(".git");
+        if dot_git.symlink_metadata().ok()?.is_dir() {
+            return (common == dot_git).then_some(common);
+        }
+        verify_worktree_link(top, top).is_ok().then_some(common)
+    };
+    a == b || repository(&a).is_some_and(|of| repository(&b) == Some(of))
+}
+
 fn verify_worktree(project: &Path, path: &Path, branch: &str) -> Result<(), String> {
     verify_worktree_at(project, path, branch, 3)
 }
