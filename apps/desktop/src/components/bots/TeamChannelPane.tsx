@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowRight, ArrowUp, Loader2, Sparkles, Trash2, Users } from "lucide-react";
 import { AgentAvatar } from "@/components/AgentAvatar";
 import { RichMarkdown } from "@/components/chat/RichMarkdown";
@@ -11,6 +11,8 @@ export interface TeamChannelPaneProps {
   world: BotWorld;
   onSelectBot: (botId: string) => void;
   onHandoffToBot: (fromBotName: string, content: string, targetBotId: string) => void;
+  /** First in the header: the button that brings back the list of bots. */
+  lead?: ReactNode;
 }
 
 function fmtClock(ms: number): string {
@@ -22,6 +24,7 @@ export function TeamChannelPane({
   world,
   onSelectBot,
   onHandoffToBot,
+  lead,
 }: TeamChannelPaneProps) {
   const tr = useTr();
   const { bots } = world;
@@ -75,6 +78,7 @@ export function TeamChannelPane({
     <div className="bots-team-pane grow">
       <header className="pane-bar row between bots-main-head">
         <div className="row" style={{ gap: 10, minWidth: 0 }}>
+          {lead}
           <span className="bots-team-icon">
             <Users size={15} aria-hidden="true" />
           </span>
