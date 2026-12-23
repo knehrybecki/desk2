@@ -119,14 +119,28 @@ pub fn sudoers_rule(user: &str) -> Result<String, String> {
 /// Root script: copy the helper into a root-only temp dir, check it is the
 /// file desk hashed (nothing swapped it after the click), drop its quarantine,
 /// install it and the rule (validated by visudo).
-pub fn install_script(rule: &str, source: &str, sha256: &str) -> String {
+///
+/// `team`: the Developer ID team of the running desk. The helper must then carry
+/// its signature: the checksum alone comes from the same file, so it would also
+/// match a helper that another program put in its place.
+pub fn install_script(rule: &str, source: &str, sha256: &str, team: Option<&str>) -> String {
     let q = crate::tmux::shell_quote;
+    let signed = team.map_or(String::new(), |team| {
+        let requirement = format!(
+            "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and \
+             certificate leaf[subject.OU] = \"{team}\" and identifier \"desk-fans\""
+        );
+        format!(
+            "/usr/bin/codesign --verify --strict -R {} \"$d/h\" || {{ echo 'desk-fans: wrong signature' >&2; exit 1; }}; ",
+            q(&requirement)
+        )
+    });
     format!(
         "set -e; d=$(/usr/bin/mktemp -d /tmp/desk-fans.XXXXXX); trap '/bin/rm -rf \"$d\"' EXIT; \
          /bin/cp {src} \"$d/h\"; \
          [ \"$(/usr/bin/shasum -a 256 \"$d/h\" | /usr/bin/cut -d ' ' -f 1)\" = {sha} ] || \
          {{ echo 'desk-fans: checksum mismatch' >&2; exit 1; }}; \
-         /usr/bin/xattr -c \"$d/h\"; \
+         {signed}/usr/bin/xattr -c \"$d/h\"; \
          /usr/bin/install -d -m 0755 -o root -g wheel /Library/PrivilegedHelperTools; \
          /usr/bin/install -m 0755 -o root -g wheel \"$d/h\" {helper}; \
          printf '%s' {rule} > \"$d/s\"; /usr/sbin/visudo -cf \"$d/s\" >/dev/null; \
@@ -476,6 +490,23 @@ fn bundled_helper() -> Option<PathBuf> {
     (cfg!(debug_assertions) && dev.is_file()).then_some(dev)
 }
 
+/// The team in what `codesign -dv` prints; None: not signed, or signed ad hoc (a local build).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn team_in(codesign: &str) -> Option<&str> {
+    let team = codesign.lines().find_map(|l| l.strip_prefix("TeamIdentifier="))?;
+    (team.len() == 10 && team.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())).then_some(team)
+}
+
+/// What `codesign` says of this process, not of its file, which someone could have replaced since.
+#[cfg(target_os = "macos")]
+fn own_signature() -> Result<String, String> {
+    let out = std::process::Command::new("/usr/bin/codesign")
+        .args(["-dv", &format!("+{}", std::process::id())])
+        .output()
+        .map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
 /// The one password prompt: install the helper and its sudoers rule.
 #[cfg(target_os = "macos")]
 pub fn install() -> Result<Info, String> {
@@ -485,7 +516,7 @@ pub fn install() -> Result<Info, String> {
     let bytes = std::fs::read(&source).map_err(|e| e.to_string())?;
     let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     let user = std::env::var("USER").map_err(|_| tr!("brak zmiennej USER", "no USER variable").to_string())?;
-    let script = install_script(&sudoers_rule(&user)?, &source.display().to_string(), &sha);
+    let script = install_script(&sudoers_rule(&user)?, &source.display().to_string(), &sha, team_in(&own_signature()?));
     crate::admin::run_admin(
         &script,
         tr!(
@@ -578,7 +609,7 @@ mod tests {
     fn install_script_checks_the_copy_before_installing() {
         let sha = "ab12".repeat(16);
         let rule = sudoers_rule("kamil").unwrap();
-        let s = install_script(&rule, "/Apps/my desk.app/Contents/MacOS/desk-fans", &sha);
+        let s = install_script(&rule, "/Apps/my desk.app/Contents/MacOS/desk-fans", &sha, None);
         for part in [
             "'/Apps/my desk.app/Contents/MacOS/desk-fans'",
             "shasum -a 256",
@@ -593,6 +624,36 @@ mod tests {
             assert!(s.contains(part), "{part} missing in {s}");
         }
         assert!(s.find("shasum -a 256").unwrap() < s.find("install -m 0755").unwrap());
+    }
+
+    #[test]
+    fn a_signed_desk_installs_only_a_helper_of_its_own_team() {
+        assert_eq!(team_in("Identifier=desk\nTeamIdentifier=ABCDE12345\n"), Some("ABCDE12345"));
+        assert_eq!(team_in("Signature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(team_in("TeamIdentifier=A\" or 1=1"), None);
+        let s = install_script("rule", "/a/desk-fans", "ab", Some("ABCDE12345"));
+        let check = s.find("codesign --verify").unwrap();
+        assert!(s.contains("[subject.OU] = \"ABCDE12345\""));
+        assert!(check > s.find("/bin/cp").unwrap() && check < s.find("xattr -c").unwrap());
+        assert!(!install_script("rule", "/a/desk-fans", "ab", None).contains("codesign"));
+    }
+
+    /// The requirement is one codesign can read, and an ad hoc helper does not meet it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn codesign_refuses_a_helper_signed_by_someone_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("h");
+        std::fs::copy("/bin/echo", &file).unwrap();
+        let s = install_script("rule", "/a/desk-fans", "ab", Some("ABCDE12345"));
+        let check = &s[s.find("/usr/bin/codesign").unwrap()..s.find("/usr/bin/xattr").unwrap()];
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("d={}; {check}", crate::tmux::shell_quote(&dir.path().display().to_string()))])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("wrong signature") && said.contains("failed to satisfy"), "{said}");
     }
 
     #[test]
@@ -630,7 +691,7 @@ mod tests {
         let dir = Path::new("/Users/k/Library/Application Support/desk");
         let rule = sudoers_rule("kamil").unwrap();
         for s in [
-            install_script(&rule, "/Apps/my desk.app/Contents/MacOS/desk-fans", &"ab12".repeat(16)),
+            install_script(&rule, "/Apps/my desk.app/Contents/MacOS/desk-fans", &"ab12".repeat(16), Some("ABCDE12345")),
             uninstall_script(&dir.join("fans-forced")),
             watchdog_script(42, &dir.join("fans.stop"), &dir.join("fans-forced")),
         ] {
