@@ -482,7 +482,7 @@ Schemat odpowiada tylko oknom `main` i `session-*` i tylko odblokowanemu Deskowi
 Sprawdzenie izolacji w prawdziwym oknie, po każdej zmianie `page.rs`, `hints.rs`, CSP albo wersji `tauri`/`wry`:
 
 1. Uruchom `nc -lk 127.0.0.1 47999`.
-2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku, w panelu i w dużym oknie.
+2. Zapisz `src/artifacts/hostile.html` jako makietę i otwórz ją w próbnym Desku, w panelu, w dużym oknie i na płótnie ekranu Makiety.
    Próbny Desk ma mieć wbudowany interfejs: z serwera Vite okno nie dostaje CSP z `tauri.conf.json`, a to jego `frame-src` nie pozwala stronie przejść pod inny adres.
 3. Każda linia listy ma zaczynać się od `closed`, nikt nie może połączyć się z portem, a makieta, która próbuje sama się zaakceptować, ma dalej czekać na ocenę.
 
@@ -499,6 +499,15 @@ Po ponownym starcie taka strona otwiera się bez skryptów (`desk2.artifact.runn
 
 Ekran „Makiety” (`MockupsView`, trasa `/makiety`) pokazuje artefakty wszystkich projektów; znak na jego ikonie liczy `Shell` z tej samej listy.
 Miniatury ze skryptami startują po dwie naraz i tylko te, które widać.
+Zwykłe zamknięcie Deska (`host::quit`) uprzedza okna zdarzeniem `desk-goodbye`, żeby działające wtedy strony nie wyglądały na te, które go zawiesiły; okno, które wisi, tego nie usłyszy.
+Po nagłym zamknięciu ekran mówi, że pokazuje makiety bez skryptów, i jednym przyciskiem uruchamia je znowu.
+
+**Płótno** (`MockupCanvas`, `Canvas`, `canvasModel.ts`): makiety jednego projektu leżą jako ramki 1600×1000.
+Dopóki właściciel nie jest w środku, na stronie leży osłona, a ramka jest `inert`, więc każdy gest dotyczy płótna; widać wtedy miniaturę `thumb`.
+Po wejściu na miniaturze staje ramka `live`; trzy ostatnio odwiedzone działają dalej, starsze znów są miniaturami.
+Widok jest rysowany poza Reactem jedną transformacją, a własną warstwę ma tylko w ruchu: po zatrzymaniu WebKit rysuje strony od nowa w tym powiększeniu, więc są ostre.
+Ułożenie, przybliżenie i miejsce pamięta `desk2.canvas:<projekt>` w `localStorage`.
+Esc wciśnięty w stronie dociera do okna jako `{deskArtifact: "leave"}` ze skryptu Deska w każdej ramce (`FRAME_GUARD`); okno przyjmuje go tylko od strony, w której właściciel jest, i od ramek w niej.
 
 ## 4. Frontend
 

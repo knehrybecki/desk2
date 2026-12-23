@@ -19,6 +19,7 @@
 .mk-filters .seg button[aria-pressed="true"]{background:var(--cta-bg);color:var(--cta-fg)}
 .mk-filters .seg .mono{opacity:.7}
 
+.mk-held-all{flex:none;padding:8px 22px;border-bottom:1px solid var(--hairline)}
 .mk-body{display:flex;flex:1;min-height:0}
 .mk-list{flex:1;min-width:0;overflow:auto;padding:20px 22px 28px}
 .mk-list ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:20px}
@@ -33,6 +34,62 @@
 .mk-meta>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mk-said{padding:0 6px;font-size:12px;line-height:18px;overflow-wrap:anywhere;color:var(--fg-muted)}
 .mk-none{padding:24px 2px;font-size:13px}
+
+/* ── One project on the canvas, next to a narrow list ────────────────────── */
+.mk-body[data-one="true"] .mk-list{flex:none;width:236px;padding:14px;border-right:1px solid var(--hairline)}
+.mk-body[data-one="true"] .mk-list ul{grid-template-columns:minmax(0,1fr);gap:12px}
+.mk-body[data-one="true"] .mk-said{display:none}
+.mk-body[data-one="true"] .mk-card .between{flex-direction:column;gap:6px}
+@media (max-width:1000px){.mk-body[data-one="true"] .mk-list{display:none}}
+.mk-one{display:flex;flex:1;flex-direction:column;gap:12px;min-width:0;min-height:0;padding:14px 20px 16px;color:var(--fg)}
+.mk-one>*{flex:none}
+.mk-one.art-full{position:fixed;inset:0;z-index:80;width:auto;height:auto;max-width:none;max-height:none;margin:0;border:0;overflow:hidden;background:var(--canvas)}
+.art-full--lights .mk-name{padding-left:78px}
+.mk-name>.row:first-child{min-width:0;flex-wrap:wrap}
+.mk-name .section{min-width:0;overflow-wrap:anywhere}
+.mk-versions{display:flex;gap:8px;overflow:auto;padding:2px}
+.mk .mk-versions button{display:flex;align-items:center;gap:9px;flex:none;padding:5px 12px 5px 5px;border-radius:var(--radius-lg);border:1px solid var(--hairline);color:var(--fg-muted);text-align:left;cursor:pointer}
+.mk .mk-versions button:hover{border-color:var(--hairline-strong)}
+.mk .mk-versions button[aria-pressed="true"]{border-color:var(--hairline-strong);background:var(--elevated-2);color:var(--fg)}
+.mk-versions .art-thumb{width:64px;height:40px;border-radius:var(--radius-sm)}
+.mk-versions .stack{gap:1px}
+.mk-news{max-height:54px;overflow:auto;overflow-wrap:anywhere}
+
+.mk-one .mk-canvas{position:relative;flex:1;min-height:160px;overflow:hidden;border:1px solid var(--hairline-strong);border-radius:var(--radius-lg);background-color:var(--panel);background-image:radial-gradient(circle,var(--hairline-strong) 1px,transparent 1.5px);background-size:24px 24px;background-position:calc(var(--x,0)*1px) calc(var(--y,0)*1px);cursor:default;user-select:none;-webkit-user-select:none;touch-action:none}
+.mk-canvas:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+.mk-canvas[data-space],.mk-canvas[data-space] .mk-frame *{cursor:grab}
+.mk-canvas[data-drag="canvas"],.mk-canvas[data-drag="canvas"] .mk-frame *{cursor:grabbing}
+.mk-canvas[data-drag="frame"] .mk-frame *{cursor:move}
+.mk-world{position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0}
+/* Its own layer only on the move: standing still, the pages are drawn anew at the zoom they are seen at. */
+.mk-world[data-moving]{will-change:transform}
+.mk-frame{position:absolute;width:1600px;height:1000px}
+/* The name and the lines keep their size at every zoom. */
+.mk .mk-title{position:absolute;left:0;bottom:100%;display:flex;align-items:center;gap:6px;max-width:calc(1600px*var(--z,1));padding:3px 4px 5px;color:var(--fg-muted);font-size:12px;line-height:16px;font-weight:500;white-space:nowrap;transform:scale(calc(1/var(--z,1)));transform-origin:0 100%}
+.mk-title>span:not(.dot,.sr-only){overflow:hidden;text-overflow:ellipsis}
+.mk-title .dot{flex:none}
+.mk-frame[data-selected="true"] .mk-title{color:var(--fg)}
+.mk-frame[data-selected="true"]{z-index:1}
+.mk-paper{position:absolute;inset:0;overflow:hidden;background:var(--elevated)}
+/* White belongs to a page that has no colour of its own, not to a place where one is still to come. */
+.mk .art-thumb:empty{background:var(--elevated)}
+.mk-frame::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:0 0 0 calc(1px/var(--z,1)) var(--hairline-strong)}
+.mk-frame:not([data-selected="true"]):hover::after{box-shadow:0 0 0 calc(1.5px/var(--z,1)) var(--fg-subtle)}
+.mk-frame[data-selected="true"]::after{box-shadow:0 0 0 calc(2px/var(--z,1)) var(--accent)}
+.mk-frame[data-inside="true"]::after{box-shadow:0 0 0 calc(3px/var(--z,1)) var(--accent)}
+.mk-shield{position:absolute;inset:0}
+/* The picture is laid out like the page itself, so that nothing jumps when the owner goes inside. */
+.mk-paper .art-thumb{width:100%;height:100%;border:0;border-radius:0}
+.mk-paper iframe,.mk-paper .art-thumb iframe{position:absolute;left:0;top:0;width:1600px;height:1000px;border:0;transform:none;background:#fff}
+.mk-live{position:absolute;inset:0}
+.mk-live[data-shown="false"]{opacity:0}
+.mk .mk-held{position:absolute;left:0;top:0;width:calc(100%*var(--z,1));padding:8px 12px;background:var(--elevated);transform:scale(calc(1/var(--z,1)));transform-origin:0 0}
+.mk .mk-hint{position:absolute;left:12px;bottom:12px;max-width:calc(100% - 230px);padding:5px 10px;border-radius:var(--radius-lg);background:var(--elevated);color:var(--fg-muted);pointer-events:none}
+.mk-hint:empty{display:none}
+.mk-zoom{position:absolute;right:10px;bottom:10px;gap:1px;padding:3px;border:1px solid var(--hairline-strong);border-radius:var(--radius-xl);background:var(--elevated)}
+.mk .mk-percent{min-width:44px;padding:6px 4px;border-radius:var(--radius-lg);color:var(--fg);font-size:11px;text-align:center}
+.mk .mk-percent:hover{background:var(--elevated-2)}
+@media (max-width:760px){.mk-one{padding:10px 12px 12px}.mk .mk-hint{display:none}}
 
 .mk-empty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:540px;margin:auto;padding:24px;font-size:13px;line-height:20px}
 .mk-empty .heading{color:var(--fg)}

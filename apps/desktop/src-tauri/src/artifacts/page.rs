@@ -65,7 +65,13 @@ const FRAME_GUARD: &str = concat!(
   if (/^https?:/.test(top) && !/^https?:\/\/(tauri\.)?localhost(:\d+)?$/.test(top)) return;
   "#,
     take_away!(),
-    "\n})();"
+    r#"
+  // Escape leaves the page the owner works in on the canvas of the screen Makiety (Canvas.tsx). The
+  // window only takes it from that page; one that says it by itself just puts the owner outside.
+  addEventListener("keydown", (e) => {
+    if (e.isTrusted && e.key === "Escape") window.top.postMessage({ deskArtifact: "leave" }, "*");
+  }, true);
+})();"#
 );
 
 pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
@@ -247,6 +253,8 @@ mod tests {
         assert!(live.body.starts_with(GUARD) && live.body.ends_with(hostile));
         // The size of the page is all that Desk's own script tells the window.
         assert_eq!((GUARD.matches("postMessage(").count(), GUARD.contains("deskArtifact: [page.scrollWidth, page.scrollHeight]")), (1, true));
+        // Every frame says that the owner pressed Escape in it, and which key it was goes no further.
+        assert_eq!((FRAME_GUARD.matches("postMessage(").count(), FRAME_GUARD.contains("e.isTrusted && e.key === \"Escape\"")), (1, true));
         for guard in [GUARD, FRAME_GUARD] {
             assert!(guard.contains("\"RTCPeerConnection\"") && guard.contains("messageHandlers.ipc"));
         }

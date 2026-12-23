@@ -164,7 +164,7 @@ function View({ artifact, all, first, place, put }: { artifact: Artifact; all: A
  * The whole window of Desk for the artifact. It stays where it is in the document and only goes to the top layer:
  * moved elsewhere, the page would start anew. Escape first closes the list, then this.
  */
-function useFullScreen(list: boolean, closeList: () => void) {
+export function useFullScreen(list: boolean, closeList: () => void) {
   const [full, setFull] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -193,7 +193,7 @@ function useFullScreen(list: boolean, closeList: () => void) {
 }
 
 /** What the owner may do with the version on the screen. Agents have no way to do any of it. */
-function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact; version: ArtifactVersion; newest: boolean; put: (a: Artifact) => void; pick: (n: number) => void }) {
+export function Verdicts({ artifact, version, newest, put, pick }: { artifact: Artifact; version: ArtifactVersion; newest: boolean; put: (a: Artifact) => void; pick: (n: number) => void }) {
   const tr = useTr();
   const draft = `${artifact.id}/${version.n}`;
   const [writing, setWriting] = useState(drafts.has(draft));

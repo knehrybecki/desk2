@@ -7,8 +7,9 @@ import { useTr } from "@/dc/useTr";
 import { fill } from "@/routes/flow/flowModel";
 import { usePrefs } from "@/state/prefs";
 import { StateBadge } from "./ArtifactCard";
-import { ArtifactPicture } from "./ArtifactFrame";
+import { ArtifactPicture, running } from "./ArtifactFrame";
 import { openArtifact, useArtifacts } from "./artifactData";
+import { MockupCanvas, type Open } from "./MockupCanvas";
 import { fewWait, inProject, matches, projectsOf, whenSaved, type Filter } from "./mockupList";
 
 const STATES: [ArtifactState | null, string][] = [
@@ -25,6 +26,7 @@ const KINDS: [ArtifactKind, string][] = [
 
 /** Stays when the owner goes to another screen and comes back. */
 let kept: Filter = { kind: "mockup", state: null, project: null };
+let keptOpen: Open | null = null;
 
 export function MockupsView() {
   // A locked Desk serves no pages: they would load as missing and stay so.
@@ -33,9 +35,23 @@ export function MockupsView() {
 
 function Mockups() {
   const tr = useTr();
-  const { artifacts, ready, error } = useArtifacts();
+  const { artifacts, ready, error, put } = useArtifacts();
   const [filter, setFilter] = useState(kept);
-  const see = (more: Partial<Filter>) => setFilter((kept = { ...filter, ...more }));
+  const [open, setOpenHere] = useState(keptOpen);
+  const [target, setTarget] = useState<{ id: string } | null>(null);
+  const [runs, setRuns] = useState(0);
+  const held = running.holds(artifacts.filter((a) => a.kind === "mockup" && a.format === "html").map((a) => a.id));
+  const setOpen = (next: Open | null) => setOpenHere((keptOpen = next));
+  const see = (more: Partial<Filter>) => {
+    setFilter((kept = { ...filter, ...more }));
+    if ("project" in more || "kind" in more) setOpen(null);
+  };
+  const onCanvas = open ? artifacts.filter((a) => a.kind === "mockup" && a.project === open.project).sort((a, b) => a.createdMs - b.createdMs) : [];
+  const show = (a: Artifact) => {
+    if (a.kind !== "mockup") return openArtifact(a.id);
+    setOpen({ project: a.project, id: a.id, n: a.version });
+    setTarget({ id: a.id });
+  };
   const waiting = artifacts.filter((a) => a.state === "review").length;
   const kinds = KINDS.filter(([kind]) => kind === "mockup" || artifacts.some((a) => a.kind === kind));
   const projects = projectsOf(artifacts, filter.kind);
@@ -45,7 +61,8 @@ function Mockups() {
     kind: kinds.some(([kind]) => kind === filter.kind) ? filter.kind : "mockup",
     project: projects.some(({ id }) => id === filter.project) ? filter.project : null,
   };
-  const shown = artifacts.filter((a) => matches(a, now));
+  // The one on the canvas stays in the list, also when the review has just changed its state.
+  const shown = artifacts.filter((a) => matches(a, now) || (open && a.id === open.id));
   const here = artifacts.filter((a) => inProject(a, now));
   return (
     <div className="scr mk">
@@ -102,8 +119,23 @@ function Mockups() {
           </div>
         )}
       </header>
+      {held && (
+        <div className="art-held mk-held-all" role="status">
+          <span>{tr("Desk zamknął się nagle, gdy te makiety były na ekranie. Pokazuję je bez skryptów, więc część może być pusta.")}</span>
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={() => {
+              running.forgive();
+              setRuns(runs + 1);
+            }}
+          >
+            {tr("Uruchom skrypty")}
+          </button>
+        </div>
+      )}
       {ready && (
-        <div className="mk-body">
+        <div key={runs} className="mk-body" data-one={onCanvas.length > 0}>
           {!artifacts.length ? (
             <Empty />
           ) : (
@@ -112,7 +144,7 @@ function Mockups() {
                 <ul>
                   {shown.map((a) => (
                     <li key={a.id}>
-                      <Card artifact={a} open={() => openArtifact(a.id)} />
+                      <Card artifact={a} current={open?.id === a.id} open={() => show(a)} />
                     </li>
                   ))}
                 </ul>
@@ -123,18 +155,19 @@ function Mockups() {
               )}
             </div>
           )}
+          {open && onCanvas.length > 0 && <MockupCanvas open={open} setOpen={setOpen} items={onCanvas} target={target} put={put} />}
         </div>
       )}
     </div>
   );
 }
 
-function Card({ artifact: a, open }: { artifact: Artifact; open: () => void }) {
+function Card({ artifact: a, current, open }: { artifact: Artifact; current: boolean; open: () => void }) {
   const tr = useTr();
   const { lang } = usePrefs();
   const { author } = a.versions[a.versions.length - 1];
   return (
-    <button type="button" className="mk-card surface" data-artifact={a.id} onClick={open}>
+    <button type="button" className="mk-card surface" data-artifact={a.id} aria-current={current || undefined} onClick={open}>
       <ArtifactPicture id={a.id} version={a.version} />
       <span className="between">
         <span className="section">{a.name}</span>
