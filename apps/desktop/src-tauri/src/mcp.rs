@@ -2904,7 +2904,7 @@ impl McpEngine {
                 let replies = obj.get("replies")
                     .map(parse_agent_bot_replies)
                     .transpose()?
-                    .unwrap_or_else(|| vec![Reply::InApp]);
+                    .unwrap_or_else(crate::automations::usual_replies);
                 let daily_limit = match obj.get("dailyLimit") {
                     Some(Value::Null) | None => None,
                     Some(v) => {

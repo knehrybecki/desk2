@@ -4,9 +4,10 @@
 //! An Android phone asks for them itself over its connection with Desk and confirms each one
 //! (`PushStore::notices`). A phone with neither can use an ntfy server that the owner set.
 use crate::apns::{Alert, AlertError};
+use crate::owner_events::What;
 use chrono::{Local, Timelike};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
@@ -30,7 +31,7 @@ impl EventKind {
         }
     }
     /// The same text as `message`, in English. The phone says it the same way (`ntfy.ts`).
-    fn english(self) -> &'static str {
+    pub fn english(self) -> &'static str {
         match self {
             Self::Approval => "An agent waits for approval. Open Desk and check the request.",
             Self::Finished => "An agent has finished. The details are in Desk.",
@@ -47,7 +48,7 @@ impl EventKind {
             Self::Call => "call",
         }
     }
-    fn group(self) -> &'static str {
+    pub fn group(self) -> &'static str {
         match self {
             Self::Approval => "desk-approval",
             Self::Finished => "desk-finished",
@@ -155,10 +156,25 @@ struct Pending {
     #[serde(default = "new_notice")]
     notice: String,
     kind: EventKind,
+    /// More exact than `kind`. An older or a newer Desk that does not know it goes by `kind` alone.
+    #[serde(default, deserialize_with = "known_what")]
+    what: Option<What>,
+    /// The conversation, for a phone that comes for its notices: it may have it open.
+    #[serde(default)]
+    chat: String,
     created: u64,
     targets: Vec<String>,
     attempts: u32,
     next_at: u64,
+}
+impl Pending {
+    fn what(&self) -> What {
+        self.what.unwrap_or(self.kind.into())
+    }
+}
+/// One unknown word must not cost the whole file, with the phones in it.
+fn known_what<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<What>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -276,6 +292,9 @@ pub struct Notice {
     pub id: String,
     pub kind: &'static str,
     pub text: &'static str,
+    /// Never shown: the app knows by it that this conversation is on its screen already.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub chat: String,
 }
 /// What a phone may hear about besides finished work and bots, after its rights in Desk.
 #[derive(Clone, Copy, Debug)]
@@ -284,11 +303,11 @@ pub struct May {
     pub calls: bool,
 }
 impl May {
-    fn hear(self, kind: EventKind) -> bool {
-        match kind {
-            EventKind::Approval => self.approvals,
-            EventKind::Call => self.calls,
-            EventKind::Finished | EventKind::BotReply => true,
+    fn hear(self, what: What) -> bool {
+        match what {
+            What::Approval | What::Question => self.approvals,
+            What::Call => self.calls,
+            What::Mockup | What::Finished | What::Failed | What::BotReply => true,
         }
     }
 }
@@ -320,7 +339,6 @@ struct Comer {
 pub struct PushStore {
     path: PathBuf,
     data: Mutex<Storage>,
-    previous: Mutex<BTreeMap<String, String>>,
     /// Never locked together with `data`.
     comers: Mutex<HashMap<String, Comer>>,
     /// Rung when there may be something new for a waiting phone or a waiting test.
@@ -369,8 +387,8 @@ enum Sent {
     Later(String),
 }
 /// `event` is None for the test notice.
-fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<EventKind>, now: u64, sender: &dyn Sender) -> Sent {
-    let kind = event.unwrap_or(EventKind::Finished);
+fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<What>, now: u64, sender: &dyn Sender) -> Sent {
+    let kind = event.map_or(EventKind::Finished, What::category);
     if let Some(apple) = &mut device.apple {
         let text = match (event, apple.english) {
             (Some(e), false) => e.message(),
@@ -382,10 +400,11 @@ fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<EventK
             token: apple.token.clone(),
             sandbox: apple.sandbox,
             text: text.into(),
-            kind: event.map_or("test", EventKind::name),
+            // The shared server knows only these and writes the text of the category itself.
+            kind: event.map_or("test", |e| e.category().name()),
             english: apple.english,
             key: apple.key.clone(),
-            group: event.map_or("desk-test", EventKind::group),
+            group: event.map_or("desk-test", What::group),
             expires_at: now + kind.lives(),
         };
         return match sender.apple(&alert) {
@@ -403,7 +422,7 @@ fn to_phone(device: &mut Device, server: &str, token: &str, event: Option<EventK
             Err(AlertError::Failed(code)) => Sent::Later(code),
         };
     }
-    // The phone knows ntfy notices by their exact text, so the test is one of them.
+    // The phone knows ntfy notices by their exact text: that of the category, and the test is one of them.
     let request = Outbound {
         url: server.into(),
         token: token.into(),
@@ -466,7 +485,6 @@ impl PushStore {
         Self {
             path,
             data: Mutex::new(data),
-            previous: Mutex::new(BTreeMap::new()),
             comers: Mutex::new(HashMap::new()),
             bell: Condvar::new(),
         }
@@ -715,7 +733,7 @@ impl PushStore {
                 return Ok(vec![]);
             };
             let text = if ask.english { "A test notification from Desk." } else { "Próbne powiadomienie z Deska." };
-            found.extend(comer.tests.iter().filter(|(_, shown)| !**shown).map(|(id, _)| Notice { id: id.clone(), kind: "test", text }));
+            found.extend(comer.tests.iter().filter(|(_, shown)| !**shown).map(|(id, _)| Notice { id: id.clone(), kind: "test", text, chat: String::new() }));
             let left = wait.saturating_sub(start.elapsed());
             if !found.is_empty() || left.is_zero() {
                 return Ok(found);
@@ -732,25 +750,31 @@ impl PushStore {
         d.pending
             .iter()
             .filter(|p| p.targets.iter().any(|t| t == ask.node))
-            .filter(|p| ask.may.hear(p.kind))
+            .filter(|p| ask.may.hear(p.what()))
             .filter(|p| now.saturating_sub(p.created) <= p.kind.lives() && d.preferences.allows(p.kind, minute))
             .take(NOTICE_BATCH)
             .map(|p| Notice {
                 id: p.notice.clone(),
-                kind: p.kind.group(),
-                text: if ask.english { p.kind.english() } else { p.kind.message() },
+                kind: p.what().group(),
+                text: if ask.english { p.what().english() } else { p.what().message() },
+                chat: p.chat.clone(),
             })
             .collect()
     }
-    pub fn send(&self, id: &str, kind: EventKind, now: u64) -> Result<(), String> {
-        let queued = self.queue(id, kind, now);
+    pub fn send(&self, id: &str, what: impl Into<What>, now: u64) -> Result<bool, String> {
+        self.tell(id, what.into(), "", now)
+    }
+    /// Queues one event for the phones. False when this very event was told before.
+    pub fn tell(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
+        let queued = self.queue(id, what, chat, now);
         self.bell.notify_all();
         queued
     }
-    fn queue(&self, id: &str, kind: EventKind, now: u64) -> Result<(), String> {
+    fn queue(&self, id: &str, what: What, chat: &str, now: u64) -> Result<bool, String> {
+        let kind = what.category();
         self.edit(|d| {
             if d.seen.iter().any(|s| s == id) {
-                return Ok(());
+                return Ok(false);
             }
             d.seen.push(id.into());
             if d.seen.len() > 2000 {
@@ -762,7 +786,7 @@ impl PushStore {
                 .filter(|(_, v)| v.enabled && v.reachable(&d.server))
                 .map(|(k, _)| k.clone())
                 .collect();
-            if kind == EventKind::Approval {
+            if matches!(what, What::Approval | What::Question) {
                 targets.extend(
                     d.channels
                         .iter()
@@ -778,64 +802,19 @@ impl PushStore {
                     id: id.into(),
                     notice: new_notice(),
                     kind,
+                    what: Some(what),
+                    chat: chat.into(),
                     created: now,
                     targets,
                     attempts: 0,
                     next_at: now,
                 });
             }
-            Ok(())
+            Ok(true)
         })
     }
-    /// A chat of the window, which no state file describes.
-    pub fn chat(&self, notice: crate::phone_window::ChatNotice, id: &str, now: u64) -> Result<(), String> {
-        use crate::phone_window::ChatNotice;
-        match notice {
-            ChatNotice::Waiting => self.send(&format!("chat-waiting:{id}"), EventKind::Approval, now),
-            ChatNotice::Finished => self.send(&format!("chat-finished:{id}"), EventKind::Finished, now),
-        }
-    }
-    /// The file watcher feeds transitions immediately; polling is the fallback.
-    /// Calling both is harmless because the state and event id are deduplicated.
-    pub fn observe_session(&self, slug: &str, state: &str, ts: u64, now: u64) {
-        let mut prev = self.previous.lock().unwrap();
-        if state == "waiting" {
-            let _ = self.send(&format!("waiting:{slug}:{ts}"), EventKind::Approval, now);
-        }
-        if prev.get(slug).is_some_and(|s| s == "working") && ["idle", "exited"].contains(&state) {
-            let _ = self.send(
-                &format!("finished:{slug}:{}", if ts == 0 { now } else { ts }),
-                EventKind::Finished,
-                now,
-            );
-        }
-        prev.insert(slug.into(), state.into());
-    }
-    pub fn observe(
-        &self,
-        sessions: &[(String, String, u64)],
-        permissions: &[(String, String, u64)],
-        calls: &[(String, u64)],
-        now: u64,
-    ) {
-        for (slug, state, ts) in sessions {
-            self.observe_session(slug, state, *ts, now);
-        }
-        let current: HashSet<_> = sessions.iter().map(|s| s.0.as_str()).collect();
-        self.previous
-            .lock()
-            .unwrap()
-            .retain(|k, _| current.contains(k.as_str()));
-        for (id, slug, ts) in permissions {
-            // The state watcher already covers a waiting prompt in this session,
-            // not unrelated approvals from another session.
-            if !sessions
-                .iter()
-                .any(|(s, state, _)| s == slug && state == "waiting")
-            {
-                let _ = self.send(&format!("permission:{id}:{ts}"), EventKind::Approval, now);
-            }
-        }
+    /// Calls that ring now. Everything else comes from `owner_events.rs`.
+    pub fn observe(&self, calls: &[(String, u64)], now: u64) {
         for (id, ts) in calls {
             let _ = self.send(&format!("call:{id}:{ts}"), EventKind::Call, now);
         }
@@ -884,14 +863,14 @@ impl PushStore {
                     let request = Outbound {
                         url: c.endpoint.clone(),
                         token: c.token.clone(),
-                        body: serde_json::json!({"text": pending.kind.message()}),
+                        body: serde_json::json!({"text": pending.what().message()}),
                     };
                     match sender.send(&request) {
                         Ok(()) => Sent::Accepted,
                         Err(code) => Sent::Later(code),
                     }
                 } else {
-                    let allowed = paired.iter().any(|(node, _, may)| node == target && may.hear(pending.kind));
+                    let allowed = paired.iter().any(|(node, _, may)| node == target && may.hear(pending.what()));
                     let Some(device) = next.devices.get_mut(target).filter(|v| allowed && v.enabled && v.reachable(&next.server)) else {
                         continue;
                     };
@@ -899,7 +878,7 @@ impl PushStore {
                         remain.push(target.clone());
                         continue;
                     }
-                    let sent = to_phone(device, &next.server, &next.token, Some(pending.kind), now, sender);
+                    let sent = to_phone(device, &next.server, &next.token, Some(pending.what.unwrap_or(pending.kind.into())), now, sender);
                     told.extend(device.apple.clone());
                     sent
                 };
@@ -1432,32 +1411,77 @@ mod tests {
         }
     }
     #[test]
-    fn completion_is_transition_not_initial_snapshot() {
-        let s = store();
-        s.device("a", 1, true).unwrap();
-        let sender = Fake::default();
-        let paired = vec![("a".into(), 1, ALL)];
-        s.observe(&[("s".into(), "idle".into(), 1)], &[], &[], 1);
-        assert_eq!(s.dispatch(&paired, 1, 600, &sender).unwrap().accepted, 0);
-        s.observe(&[("s".into(), "working".into(), 2)], &[], &[], 2);
-        s.observe(&[("s".into(), "idle".into(), 3)], &[], &[], 3);
-        s.observe(&[("s".into(), "idle".into(), 3)], &[], &[], 3);
-        assert_eq!(s.dispatch(&paired, 3, 600, &sender).unwrap().accepted, 1);
-    }
-    #[test]
-    fn a_chat_tells_the_phone_once_that_it_asks_or_has_finished() {
-        use crate::phone_window::ChatNotice::{Finished, Waiting};
+    fn each_event_goes_once_to_each_phone_that_may_hear_of_it() {
         let s = store();
         s.device("a", 1, true).unwrap();
         s.device("reads", 1, true).unwrap();
-        let paired = vec![("a".into(), 1, ALL), ("reads".into(), 1, May { approvals: false, calls: false })];
-        let sent = |notice, id: &str| {
-            s.chat(notice, id, 2).unwrap();
-            s.chat(notice, id, 2).unwrap();
+        let paired = vec![("a".into(), 1, ALL), ("reads".into(), 1, NONE)];
+        let told = |what: What, id: &str| {
+            assert_eq!((s.tell(id, what, "app-1", 2), s.tell(id, what, "app-1", 2)), (Ok(true), Ok(false)));
             s.dispatch(&paired, 2, 600, &Fake::default()).unwrap().accepted
         };
-        assert_eq!(sent(Waiting, "seschat:a:1:p1"), 1, "only the phone that may answer");
-        assert_eq!(sent(Finished, "seschat:a:9"), 2);
+        assert_eq!(told(What::Approval, "1"), 1, "only the phone that may answer");
+        assert_eq!(told(What::Question, "2"), 1);
+        for (what, id) in [(What::Mockup, "3"), (What::Finished, "4"), (What::Failed, "5"), (What::BotReply, "6")] {
+            assert_eq!(told(what, id), 2, "{what:?}");
+        }
+    }
+    #[test]
+    fn an_event_told_before_a_restart_is_not_told_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("push.json");
+        assert_eq!(PushStore::new(path.clone()).tell("Stop:s:9", What::Finished, "s", 9), Ok(true));
+        assert_eq!(PushStore::new(path).tell("Stop:s:9", What::Finished, "s", 10), Ok(false));
+    }
+    #[test]
+    fn a_phone_hears_what_happened_and_nothing_of_the_conversation_is_in_the_text() {
+        let s = PushStore::new(PathBuf::new());
+        s.apple_token("i", 1, Some(&"ab".repeat(32)), false, None).unwrap();
+        take(&s, &ask(true, &[]), 1);
+        let every = [What::Question, What::Mockup, What::Failed, What::Finished, What::Approval, What::BotReply];
+        for (i, what) in every.into_iter().enumerate() {
+            s.tell(&format!("/private/{i}"), what, "tajny-projekt-1", 2).unwrap();
+        }
+        let got = take(&s, &ask(true, &[]), 3);
+        assert_eq!(got.iter().map(|n| (n.text, n.kind)).collect::<Vec<_>>(), every.map(|w| (w.message(), w.group())));
+        assert!(got.iter().all(|n| n.chat == "tajny-projekt-1" && !n.text.contains("tajny") && !n.id.contains("private")));
+        let sender = Fake::default();
+        s.dispatch(&[("i".into(), 1, ALL)], 3, 600, &sender).unwrap();
+        let alerts = sender.alerts.borrow();
+        assert_eq!(alerts.iter().map(|a| (a.text.as_str(), a.kind)).collect::<Vec<_>>()[..3],
+            [(What::Question.message(), "approval"), (What::Mockup.message(), "approval"), (What::Failed.message(), "finished")]);
+        assert!(!format!("{alerts:?}").contains("tajny"), "Apple learns nothing of the conversation");
+    }
+    #[test]
+    fn a_kind_switched_off_stays_off_with_all_that_belongs_to_it() {
+        for (on, heard) in [
+            (EventKind::Finished, vec![What::Finished, What::Failed]),
+            (EventKind::Approval, vec![What::Approval, What::Question, What::Mockup]),
+        ] {
+            let s = PushStore::new(PathBuf::new());
+            s.settings(SettingsInput { server: String::new(), token: None, preferences: Preferences { events: vec![on], ..Default::default() } }).unwrap();
+            take(&s, &ask(true, &[]), 1);
+            for what in [What::Approval, What::Question, What::Mockup, What::Finished, What::Failed, What::BotReply, What::Call] {
+                s.tell(&format!("{what:?}"), what, "", 2).unwrap();
+            }
+            assert_eq!(take(&s, &ask(true, &[]), 3).iter().map(|n| n.kind).collect::<Vec<_>>(), heard.iter().map(|w| w.group()).collect::<Vec<_>>());
+        }
+        let fresh = PushStore::new(PathBuf::new()).view().preferences.events;
+        assert_eq!(fresh, [EventKind::Approval, EventKind::Finished, EventKind::BotReply], "a new phone hears of all of it");
+    }
+    #[test]
+    fn a_queue_of_another_version_does_not_cost_the_phones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("push.json");
+        let s = PushStore::new(path.clone());
+        take(&s, &ask(true, &[]), 1);
+        s.tell("a", What::Failed, "x", 2).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(r#""kind":"finished","what":"failed""#));
+        std::fs::write(&path, text.replace(r#""what":"failed""#, r#""what":"fromTheFuture""#)).unwrap();
+        assert_eq!(take(&PushStore::new(path.clone()), &ask(true, &[]), 3)[0].text, EventKind::Finished.message());
+        std::fs::write(&path, text.replace(r#""what":"failed","chat":"x","#, "")).unwrap();
+        assert_eq!(take(&PushStore::new(path), &ask(true, &[]), 3)[0].text, EventKind::Finished.message());
     }
     #[test]
     fn channels_are_opt_in_redacted_and_respect_event_filter() {
@@ -1510,44 +1534,6 @@ mod tests {
         .unwrap();
         s.send("c", EventKind::Approval, 5).unwrap();
         assert_eq!(s.dispatch(&[], 6, 600, &sender).unwrap().accepted, 0);
-    }
-    #[test]
-    fn another_waiting_session_does_not_hide_a_permission() {
-        let s = store();
-        s.device("a", 1, true).unwrap();
-        s.observe(
-            &[("first".into(), "waiting".into(), 1)],
-            &[("second-request".into(), "second".into(), 2)],
-            &[],
-            2,
-        );
-        assert_eq!(
-            s.dispatch(&[("a".into(), 1, ALL)], 2, 600, &Fake::default())
-                .unwrap()
-                .accepted,
-            2
-        );
-    }
-    #[test]
-    fn watcher_captures_a_quick_run_once_before_poll() {
-        let s = store();
-        s.device("a", 1, true).unwrap();
-        s.observe_session("s", "working", 1, 1);
-        s.observe_session("s", "idle", 2, 2);
-        s.observe(&[("s".into(), "idle".into(), 2)], &[], &[], 3);
-        let paired = [("a".into(), 1, ALL)];
-        assert_eq!(
-            s.dispatch(&paired, 3, 600, &Fake::default())
-                .unwrap()
-                .accepted,
-            1
-        );
-        assert_eq!(
-            s.dispatch(&paired, 4, 600, &Fake::default())
-                .unwrap()
-                .accepted,
-            0
-        );
     }
     #[test]
     fn retry_expires_and_disabling_event_cancels_pending() {

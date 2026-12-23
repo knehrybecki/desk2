@@ -97,6 +97,8 @@ mod within;
 pub mod manager;
 pub mod orchestrator;
 mod owner;
+pub mod owner_events;
+mod mac_notices;
 pub mod workflow;
 
 use std::path::{Path, PathBuf};
@@ -1299,6 +1301,7 @@ fn close_tile_session(handle: &AppHandle, app: &App, slug: String) -> Result<(),
         mcp.0.unregister_session(&slug);
     }
     let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.json")));
+    let _ = std::fs::remove_file(app.hooks.state_dir.join(format!("{slug}.turn")));
     Ok(())
 }
 
@@ -2988,7 +2991,6 @@ impl mcp::McpHost for DesktopMcpHost {
         title: &str,
         body: &str,
     ) -> Result<(), String> {
-        use tauri_plugin_notification::NotificationExt;
         let layout = layout::load(&self.app.state::<App>().layout_path);
         let path = self
             .app
@@ -2999,7 +3001,7 @@ impl mcp::McpHost for DesktopMcpHost {
             .find(|item| item.slug == session)
             .map(|item| item.path);
         if layout::notifications_allowed(&layout, session, path.as_deref()) {
-            let _ = self.app.notification().builder().title(title).body(body).show();
+            owner_events::show(&self.app, session, title, body);
         }
         let _ = self.app.emit_to(
             "main",
@@ -3027,7 +3029,8 @@ impl mcp::McpHost for DesktopMcpHost {
     }
 
     fn on_approvals_changed(&self, pending: Vec<mcp::PendingApproval>) {
-        let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, pending);
+        let _ = self.app.emit_to("main", mcp::APPROVAL_EVENT, &pending);
+        owner_events::approvals(&self.app, &pending);
     }
 
     fn on_action_logged(&self, entry: mcp::ActionLogEntry) {
@@ -3115,14 +3118,7 @@ impl guardian::GuardianHost for DesktopGuardianHost {
             .try_state::<App>()
             .is_some_and(|a| layout::load(&a.layout_path).notifications);
         if notify_enabled {
-            use tauri_plugin_notification::NotificationExt;
-            let _ = self
-                .app
-                .notification()
-                .builder()
-                .title(tr!("Strażnik Desku", "Desk Guardian"))
-                .body(&alert.reason_pl)
-                .show();
+            owner_events::show(&self.app, "guardian:", tr!("Strażnik Desku", "Desk Guardian"), &alert.reason_pl);
         }
     }
 
@@ -3267,6 +3263,7 @@ fn page_started(app: &AppHandle) {
 /// Also when Desk's window is closed for good while one of a single session
 /// keeps Desk running.
 fn page_gone(app: &AppHandle) {
+    owner_events::page_gone();
     let _ = screen::guard::live_guard(app.clone(), screen::guard::Live::Off);
     #[cfg(feature = "voice")]
     voice::forget_page(app);
@@ -3354,6 +3351,7 @@ pub fn run() {
                             r.devices().iter().any(|d| d.route.is_some() && d.device.terminal_access)
                         })
             });
+            mac_notices::setup(app.handle());
             let watcher = state_watch::watch(app.handle().clone(), &hooks.state_dir).ok();
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
@@ -3470,6 +3468,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(5));
+                    owner_events::look_again(&push_handle, &push_handle.state::<App>().hooks.state_dir);
                     if let Some(remote) = push_handle.try_state::<remote::RemoteState>() {
                         let _ = remote.poll_push(&remote_delivery::HttpSender);
                     }
@@ -3570,7 +3569,8 @@ pub fn run() {
             onboarding_import_legacy,
             full_disk_access,
             phone_window::phone_answer,
-            phone_window::phone_chat_notice,
+            owner_events::owner_event,
+            owner_events::owner_looks,
             autocorrect::autocorrect,
             bot_calls::bot_call_live,
             onboarding_open_permission,
@@ -4003,6 +4003,9 @@ pub fn run() {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 page_gone(window.app_handle());
                 freefall::forget(window.app_handle());
+            }
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                owner_events::looked(window.app_handle());
             }
             if matches!(event, tauri::WindowEvent::Focused(false)) {
                 computer::clear_local_gesture(window.app_handle());

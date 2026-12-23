@@ -59,6 +59,19 @@ describe("ChildReports", () => {
     expect(vi.mocked(backend.send).mock.calls.filter(([id]) => id === tileChatId("a"))).toHaveLength(1);
   });
 
+  it("speaks for its sessions only while it can still be woken", async () => {
+    const { reports, store, end } = await mk();
+    expect(reports.speaking()).toEqual(["lead"]);
+    await store.send(LEAD, "Zleć");
+    expect(reports.speaking()).toEqual(["lead"]);
+    // The owner stopped it, so nobody else would tell that a session has ended.
+    end("lead", "już", true);
+    expect(reports.speaking()).toEqual([]);
+    await store.configure(LEAD, { managerMode: false });
+    await store.send(LEAD, "Dalej");
+    expect(reports.speaking()).toEqual([]);
+  });
+
   it("puts several events into one message", async () => {
     const { work, emit, store, settle, told } = await mk(["a", "b", "c"]);
     await work("a");

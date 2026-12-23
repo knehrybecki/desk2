@@ -122,17 +122,18 @@ fn author(here: &[(&str, &str)]) -> Option<Author> {
 
 fn tell(app: &AppHandle, artifact: Artifact, saved: bool) {
     let waits = saved && artifact.kind == Kind::Mockup;
-    let name = artifact.name.clone();
+    let news = crate::owner_events::News {
+        id: format!("mockup:{}:{}", artifact.id, artifact.latest().n),
+        what: crate::owner_events::What::Mockup,
+        chat: format!("mockup:{}", artifact.id),
+        title: Some(artifact.name.clone()),
+    };
     let changed = Changed { artifact: artifact.into(), saved };
     let _ = app.emit_filter(EVENT, changed, |to| {
         matches!(to, tauri::EventTarget::Webview { label } | tauri::EventTarget::WebviewWindow { label } | tauri::EventTarget::AnyLabel { label } if page::may_ask(label))
     });
-    // The window says it inside; the owner may be looking at another one.
-    if waits && crate::main_window(app).is_none_or(|w| !w.is_focused().unwrap_or(true)) {
-        use tauri_plugin_notification::NotificationExt;
-        if crate::layout::load(&app.state::<App>().layout_path).notifications {
-            let _ = app.notification().builder().title(name).body(tr!("Ta makieta czeka na Twoją ocenę.", "This mockup is waiting for your review.")).show();
-        }
+    if waits {
+        crate::owner_events::tell(app, news);
     }
 }
 

@@ -22,22 +22,17 @@ pub fn watch(app: AppHandle, state_dir: &Path) -> notify::Result<notify::Recomme
         let Ok(event) = res else { return };
         for path in event.paths {
             crate::agent_calls::hook_event(&app, &path);
+            if let Some((slug, ts)) = crate::hooks::read_turn(&path) {
+                crate::owner_events::turn(&app, &slug, ts);
+            }
             if let Some(state) = read_state(&path) {
                 if state.state == crate::hooks::State::Exited
                     && let Some(mcp) = app.try_state::<crate::mcp::AppMcp>()
                 {
                     mcp.0.unregister_session(&state.slug);
                 }
-                if matches!(state.event.as_str(), "Stop" | "Notification") { crate::note_terminal_limit(&app, &state.slug); }
-                if let Some(remote) =app.try_state::<crate::remote::RemoteState>() {
-                    let label = match state.state {
-                        crate::hooks::State::Working => "working",
-                        crate::hooks::State::Waiting => "waiting",
-                        crate::hooks::State::Idle => "idle",
-                        crate::hooks::State::Exited => "exited",
-                    };
-                    remote.push().observe_session(&state.slug, label, state.ts, crate::remote::now());
-                }
+                if matches!(state.event.as_str(), "Stop" | "StopFailure" | "Notification") { crate::note_terminal_limit(&app, &state.slug); }
+                crate::owner_events::terminal(&app, state.clone());
                 let _ = app.emit("session-state", state);
             }
         }
