@@ -740,6 +740,8 @@ export function DeskMobileShell({ transport, starting, ask: link, askFor, cancel
   const openNotice = (n: InboxNotice) => {
     const r = n.request ? approvals.requests.find((x) => x.id === n.request) : undefined;
     if (n.chat.startsWith('mockup:')) open({ k: 'mockup', id: n.chat.slice('mockup:'.length) });
+    // What an update of Desk did to many conversations belongs to none of them.
+    else if (n.chat.startsWith('update:')) void tellInbox({ act: 'seen', chat: n.chat }).catch(() => {});
     // Its conversation cannot show the question.
     else if (r && !inSession(sessions ?? NONE, approvals.requests, r)) setSheet({ k: 'ask', id: r.id });
     else openSession(n.chat, agentOf(n.chat));

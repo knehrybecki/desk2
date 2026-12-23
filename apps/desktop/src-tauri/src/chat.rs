@@ -1642,6 +1642,16 @@ impl Chats {
         chats.iter().filter_map(|(id, chat)| Some((id.clone(), chat.try_lock().ok()?.process.as_ref()?.child.id()))).collect()
     }
 
+    /// The chats of the page that write an answer now, and their conversations. Not those of other modules.
+    pub(crate) fn running(&self) -> Vec<(String, Option<String>)> {
+        let chats: Vec<_> = self.0.lock().unwrap().iter().map(|(id, chat)| (id.clone(), chat.clone())).collect();
+        chats.into_iter().filter_map(|(id, chat)| {
+            let chat = chat.lock().unwrap();
+            let turn = chat.turn.as_ref().filter(|_| chat.named.is_some() && !chat.interrupting)?;
+            Some((id, turn.session_id.clone().or_else(|| chat.session_id.clone())))
+        }).collect()
+    }
+
     /// Start a chat for another module (workflow nodes) with its own event sink.
     pub(crate) fn open(
         &self,

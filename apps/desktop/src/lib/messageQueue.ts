@@ -144,6 +144,14 @@ export class MessageQueue {
     if (items.length && !this.waiting(threadId, sessionId).length) this.change({ [sessionId || threadId]: items });
   }
 
+  /** After an update: what waited goes on by itself, as it would have. `first`: Desk's own message before it. */
+  bringBack(threadId: string, items: QueuedMessage[], first?: string) {
+    const note: QueuedMessage[] = first ? [{ id: `q${this.now().toString(36)}-${++this.n}`, text: first, attachments: [], mode: "during" }] : [];
+    this.set(threadId, [...note, ...items]);
+    this.askNext(threadId);
+    this.pumpSoon(threadId);
+  }
+
   private change(kept: Record<string, QueuedMessage[] | undefined>) {
     // `undefined` does not get into the JSON.
     this.write({ ...this.stored(), ...kept });

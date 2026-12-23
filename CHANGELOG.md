@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Phone: the messages that wait for an agent can be sent at another moment or taken back.
 - Phone: Mockups has its own place in the bar. Look at every version, accept it or write what to change. A mockup cannot reach the network there.
 - Phone: Start shows what waits for you and what each project is doing.
+- After an update, conversations go on by themselves. Whatever worked when Desk was updated (chats of sessions and sub-sessions, the Manager, Conversations, bots) finishes its answer in the same conversation, with the same model, level, account, permissions and queue. The agent hears that an update interrupted it, that it has to check the state first, and that sessions have new addresses. What asked for an approval or an answer asks again. What stood, what you stopped and what is out of its limit stays as it was. They start one after another, each at most once per update, and wait until Desk is unlocked. A notice says what went on, what did not and why. An ordinary quit and start works as before.
+
+### Fixed
+- A conversation no longer starts anew without a word after a restart. With a full storage Desk lost the id of the agent's session, so the Manager forgot everything after the update to 2.0.8. Desk now keeps the id from the first words of an answer, in two places, and when a conversation cannot be continued it says so there and gives the new agent what was said so far.
 
 ### Changed
 - The phone app looks and works like the desktop: the same colours, fonts, icons and layout of Start, Sessions, Conversations and More, in light and dark. Bots are in More. It needs Desk of the same version on the computer; with an older one it says what is missing.

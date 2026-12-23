@@ -71,6 +71,16 @@ export class TeamChannel {
     return true;
   }
 
+  /** The message that this bot answers now. */
+  replyOf = (threadId: string): string | null => this.pending.find((p) => p.threadId === threadId)?.messageId ?? null;
+
+  /** The bot goes on with its answer after an update. */
+  goOn(threadId: string, messageId: string) {
+    if (!this.messages.some((m) => m.id === messageId)) return;
+    this.pending = [...this.pending, { messageId, threadId, beforeCount: this.store.get(threadId)?.chat.turns.length ?? 0 }];
+    this.set(this.messages.map((m) => (m.id === messageId ? { ...m, status: "running" } : m)));
+  }
+
   interrupt() {
     for (const { threadId } of this.pending) void this.store.interrupt(threadId);
   }

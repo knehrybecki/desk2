@@ -816,13 +816,17 @@ pub async fn install(app: &AppHandle, version: &str) -> Result<(), String> {
         .download_and_install(|_, _| {}, || crate::routing_runtime::downloaded(Some(version.to_string())))
         .await
         .map_err(|e| format_updater_error(&e.to_string()))?;
-    crate::artifacts::host::goodbye(app);
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(200));
-        handle.restart();
-    });
+    let (handle, version) = (app.clone(), version.to_string());
+    std::thread::spawn(move || restart(&handle, version.trim_start_matches('v')));
     Ok(())
+}
+
+/// The new version is in place. The agents of the chats end with Desk, and it goes on with those that work now.
+pub(crate) fn restart(app: &AppHandle, version: &str) {
+    crate::after_update::prepare(app, version);
+    crate::artifacts::host::goodbye(app);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    app.restart();
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

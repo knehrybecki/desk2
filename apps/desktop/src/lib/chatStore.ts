@@ -3,6 +3,7 @@ import { chatReducer, emptyChat, type ChatAction, type ChatState, type ChatUsage
 import { isQuestionTool } from "./attention";
 import { CHAT_MODELS, DEFAULT_CHAT, effortArg } from "./chatCatalog";
 import { isDiskNote } from "./diskPauses";
+import { isUpdateNote } from "./updateNote";
 import { routedModel,type SelectedModel, type RouteDecision,type ChatRouteOptions } from "./chatChoices";
 import { addProjectMemoryItem, formatMemoryPrompt, parseExplicitMemoryNote } from "./projectMemory";
 import { parseCommand } from "./slashCommands";
@@ -189,9 +190,9 @@ export interface CreateOptions {
   temporary?: boolean;
 }
 
-/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk, says nothing about it: the next one names it. */
+/** The name of a conversation that starts with this message. "/init" alone, or what Desk says about a disk or an update, says nothing about it: the next one names it. */
 const titleOf = (text: string, attachments: string[] = []) =>
-  (parseCommand(text)?.args === "" || isDiskNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
+  (parseCommand(text)?.args === "" || isDiskNote(text) || isUpdateNote(text) ? "" : text || attachments[0] || "").slice(0, 52);
 
 /** What Desk tells the agent beside the person's own words. The history leaves it out (`without_note` in conversations.rs). */
 const withNotes = (notes: string[], text: string) =>
@@ -381,6 +382,7 @@ export class ChatStore {
     for (const id of touched) {
       this.settle(id);
       const t = this.threads.get(id);
+      if (!t?.chat.busy) this.stopping.delete(id);
       if (!t || t.chat.busy || !this.gone.delete(id)) continue;
       // The next message must not run into the same wall.
       if (t.meta.started) void this.closeProcess(id);
@@ -670,7 +672,10 @@ export class ChatStore {
     const before = t.chat.turns.slice(0, last);
     const said = before.map((x) => (x.role === "user" ? "User: " + x.text : "Assistant: " + x.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n"))).join("\n\n");
     if (!before.length) return;
+    const answered = before.some((x) => x.role === "agent" && x.blocks.length > 0);
     if (!this.forkContext.has(id)) this.forkContext.set(id, said.slice(-LOST_CONTEXT));
+    // Nothing was said by the agent yet: there is nothing that it could have forgotten.
+    if (!answered) return;
     const at = this.now();
     const words: Turn = { id: `lost${at}-${++this.n}`, role: "agent", at, endedAt: at, running: false, interrupted: false, error: null, blocks: [{ kind: "text", text: NOT_RESUMED }] };
     this.threads.set(id, { ...t, chat: { ...t.chat, sessionId: null, turns: [...before, words, ...t.chat.turns.slice(last)] } });
@@ -1329,7 +1334,12 @@ export class ChatStore {
     return notes;
   }
 
+  /** The owner pressed Stop, and the agent has not stopped yet. */
+  private stopping = new Set<string>();
+  isStopping = (id: string): boolean => this.stopping.has(id);
+
   async interrupt(id: string): Promise<void> {
+    if (this.threads.get(id)?.chat.busy) this.stopping.add(id);
     if (this.isMirror(id) && this.mirror) {
       await this.mirror.interrupt(id).catch((e) => this.handleEvent({ chatId: id, type: "error", message: String(e) }));
       return;

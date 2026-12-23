@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-resume-claim"
+description = "Enables the update_resume_claim command without any pre-configured scope."
+commands.allow = ["update_resume_claim"]
+
+[[permission]]
+identifier = "deny-update-resume-claim"
+description = "Denies the update_resume_claim command without any pre-configured scope."
+commands.deny = ["update_resume_claim"]

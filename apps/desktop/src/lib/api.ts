@@ -2,6 +2,7 @@ import { isTauriRuntime } from "./runtime";
 import type { BarMarks } from "./bar";
 import type { ChatAttachment } from "./chatStore";
 import { launchView, setAcpAgents, type TileView } from "./tileChat";
+import type { ResumeItem, ResumePlan } from "./updateResume";
 import { getLiveModel } from "./voiceDefaults";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1670,6 +1671,12 @@ export const api = {
           reason: "Sprawdzanie aktualizacji działa tylko w aplikacji desktopowej Desk.",
           releasesUrl: "https://github.com/knehrybecki/desk2/releases",
         },
+  /** An update is about to restart Desk: `cb` writes down what works now. */
+  onUpdateLeaving: async (cb: () => void): Promise<() => void> => (isTauriRuntime() ? listenLocal<null>("update://leaving", cb) : () => {}),
+  updateResumeSave: async (plan: Pick<ResumePlan, "items" | "left" | "leads">): Promise<void> => invoke("update_resume_save", { ...plan }),
+  updateResumePlan: async (): Promise<ResumePlan | null> => (isTauriRuntime() ? invoke("update_resume_plan") : null),
+  updateResumeClaim: async (chatId: string): Promise<ResumeItem | null> => invoke("update_resume_claim", { chatId }),
+  updateResumeDone: async (version: string, text: string): Promise<void> => invoke("update_resume_done", { version, text }),
   updateInstall: async (version: string): Promise<void> => invoke<void>("update_install", { version }),
   // --- chat (chat.rs): headless agent chats streaming `chat://event` ---
   chatStart: async (chatId: string, agent: ChatAgent, cwd: string, model: string | null, effort: string | null, permission: ChatPermission, resume: string | null = null, options?:{disabledMcp?:string[];account?:string;provider?:string}): Promise<string | null> => {

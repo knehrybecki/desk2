@@ -8,6 +8,7 @@ pub mod agent_browser;
 pub mod agent_catalog;
 pub mod docker;
 pub mod review;
+mod after_update;
 pub mod agents;
 pub mod agent_calls;
 mod autocorrect;
@@ -3602,6 +3603,9 @@ pub fn run() {
             app.manage(lock::Lock::in_dir(&env::support_dir()));
             app.manage(restore::Saver::new(&support));
             app.manage(chat::Chats::default());
+            app.manage(after_update::AfterUpdate::default());
+            #[cfg(debug_assertions)]
+            after_update::rehearse(app.handle());
             {
                 let handle = app.handle().clone();
                 app.manage(persistent::Persistent::new(
@@ -4061,6 +4065,10 @@ pub fn run() {
             chatgpt_dot::chatgpt_dot_send,
             update_check,
             update_install,
+            after_update::update_resume_save,
+            after_update::update_resume_plan,
+            after_update::update_resume_claim,
+            after_update::update_resume_done,
             open_file,
             preview_file,
             run_targets,
