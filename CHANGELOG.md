@@ -11,6 +11,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Mute a session or a bot from its card or with a right click on the list. A muted one is silent about the end of its work and still asks for approvals and answers, unless you turn that off.
 - Notifications of macOS have buttons: Allow, Deny, the ready answers of a question, Open. Allow is there only when the whole request fits into the notification, and an old or an answered request does nothing. They come in two groups, what waits and what has finished, say what kind they are, and the number on the Dock icon is the number of the list. Locking Desk takes them all away. The first start may ask again for the permission to show the number.
 - Options → Notifications: each of the eight kinds on or off for Desk, this computer and the phone, how long work must take for its card to stay, whether the phone rings while you work in Desk, and the list of what is muted.
+- Phone: the same list as under the bell on the computer, with a bell on Start. Allow, deny or pick a ready answer right there; what you read or answer on one device is read on the other, and Android takes its notification away by itself. Sessions and bots with something new have a dot, can be muted from their menu, and Settings has a switch for each of the eight kinds. An older Desk keeps the old screen.
+
+### Security
+- iPhone: a notification about an approval no longer shows the agent, the project and the request on the lock screen, and one about a bot no longer names the bot.
+- Characters that hide or reorder text are written out in every request you allow from a card, a notification or the phone, and a request with a long gap in a line has to be opened first.
 
 ### Changed
 - The remaining screens, dialogs and side panels use the same distances and text sizes as Sessions and Conversations: Start, Files, Browser, Review, Workflow, Automations, Voice, Skills, Accounts, Remote, Servers and Docker.

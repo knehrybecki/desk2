@@ -1,10 +1,10 @@
-import type { RemoteBotReply, RemotePermissionRequest, RemoteSession } from '@desk2/protocol';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RemoteBotReply, RemotePermissionRequest } from '@desk2/protocol';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform, type AppStateStatus } from 'react-native';
 import {
   APPROVAL_NOTIFICATION_TTL_SEC, APPROVAL_RESPONSE_TTL_SEC, createEmptyApprovalNotificationState, markApprovalNotificationDismissed,
   reconcileApprovalNotifications, resolveApprovalNotificationAction,
-  type ApprovalNotificationState, type ApprovalRequestSource,
+  type ApprovalNotificationState,
 } from '../approvalNotifications';
 import {
   authenticateForApprovalAction, dismissAllApprovalNotifications, dismissApprovalNotification, generateApprovalNotificationNonce,
@@ -14,8 +14,8 @@ import {
 import { loadBotReplyState, persistBotReplies } from '../botReplyStore';
 import type { Messages } from '../i18n';
 import { DeskRemoteError, type IrohTransport } from '../irohTransport';
+import { noticeText } from '../ntfy';
 import { approvalBlock, describePermission } from '../permissionView';
-import { folderName } from './logic';
 import { loadNotices, saveNotices } from './memory';
 import type { Words } from './words';
 
@@ -36,8 +36,10 @@ function askForNotices(w: Words, blocked: boolean): Promise<boolean> {
 }
 
 /** What waits for the user: questions of the agents and replies of the bots, with their notifications. */
-export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen }: {
-  transport: IrohTransport; sessions: RemoteSession[]; t: Messages; w: Words; locale: string;
+export function useApprovals({ transport, off, t, w, locale, notify, onOpen }: {
+  transport: IrohTransport; t: Messages; w: Words; locale: string;
+  /** Kinds that no phone is told about. */
+  off: readonly string[];
   notify: (text: string) => void;
   /** A notification was tapped: show this request, or the list. */
   onOpen: (requestId?: string) => void;
@@ -59,8 +61,8 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
   /** The user went to the settings of the phone to allow notifications. */
   const inSettings = useRef(false);
   const busy = useRef(false);
-  const live = useRef({ enabled, notify, t, w, onOpen });
-  live.current = { enabled, notify, t, w, onOpen };
+  const live = useRef({ enabled, notify, t, w, onOpen, off, locale });
+  live.current = { enabled, notify, t, w, onOpen, off, locale };
   const node = transport.host?.node ?? null;
 
   const take = useCallback((next: RemotePermissionRequest[]) => {
@@ -113,7 +115,7 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
           const title = `${reply.name}: ${reply.failed ? now.t.botRunFailed : now.t.botRunDone}`;
           if (AppState.currentState === 'active') now.notify(title);
           // On Android the service tells about it; two notifications of one reply would come.
-          else if (now.enabled && Platform.OS !== 'android') await presentBotReplyNotification(reply.id, title).catch(() => {});
+          else if (now.enabled && Platform.OS !== 'android' && !now.off.includes('botReply')) await presentBotReplyNotification(reply.id, noticeText('botReply', now.locale)).catch(() => {});
         }
       } catch {
         // A lost response is retried with the same ack.
@@ -130,23 +132,17 @@ export function useApprovals({ transport, sessions, t, w, locale, notify, onOpen
     return () => { active = false; sub.remove(); clearInterval(timer); };
   }, [node, take, transport]);
 
-  const sources = useMemo(() => {
-    const map: Record<string, ApprovalRequestSource> = {};
-    for (const s of sessions) map[s.slug] = { agent: s.agent, project: folderName(s.path) };
-    return map;
-  }, [sessions]);
-
+  const asksOff = off.includes('approval');
   useEffect(() => {
     const plan = reconcileApprovalNotifications({
       // On Android the service tells about them, also while this app sleeps.
-      requests, state: shown.current, appState, enabled: enabled && Platform.OS !== 'android', sourcesBySlug: sources,
-      fallbackBody: t.notifApprovalFallbackBody, redactedBody: t.notifApprovalRedactedBody, platform: Platform.OS,
+      requests, state: shown.current, appState, enabled: enabled && !asksOff && Platform.OS !== 'android', redactedBody: t.notifApprovalRedactedBody,
       nowSec: Math.max(nowSec, Math.floor(Date.now() / 1000)), ttlSec: APPROVAL_NOTIFICATION_TTL_SEC, generateNonce: generateApprovalNotificationNonce,
     });
     shown.current = plan.nextState;
     for (const id of plan.dismiss) dismissApprovalNotification(id).catch(() => {});
     for (const payload of plan.notify) presentApprovalNotification(payload).catch(() => {});
-  }, [appState, enabled, nowSec, requests, sources, t.notifApprovalFallbackBody, t.notifApprovalRedactedBody]);
+  }, [appState, asksOff, enabled, nowSec, requests, t.notifApprovalRedactedBody]);
 
   const settle = useCallback(async (id: string) => {
     dismissApprovalNotification(id).catch(() => {});

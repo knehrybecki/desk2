@@ -184,6 +184,8 @@ pub enum Action {
     ReadFile { path: String },
     /// One piece of a file from the phone, base64.
     Upload { id: String, name: String, offset: u64, data: String },
+    /// The owner's list (`inbox.rs`), after `act` when there is one.
+    Inbox { #[serde(default, skip_serializing_if = "Option::is_none")] act: Option<crate::inbox::Act> },
 }
 
 /// Longest list of movements in one request.
@@ -221,6 +223,8 @@ impl Action {
             Self::Screen { .. } | Self::Input { .. } => Right::Screen,
             Self::Clipboard | Self::SetClipboard { .. } | Self::Files { .. } | Self::ReadFile { .. }
             | Self::Upload { .. } => Right::Files,
+            Self::Inbox { act: Some(crate::inbox::Act::Answer { .. }) } => Right::Approvals,
+            Self::Inbox { .. } => Right::Sessions,
         }
     }
 
@@ -255,6 +259,7 @@ impl Action {
             // Enter in the middle would send half of it.
             Self::Unlock { password: Secret(p) } => p.is_empty() || p.len() > 256 || p.chars().any(char::is_control),
             Self::Key { key, .. } => !terminal_key(key),
+            Self::Inbox { act: Some(act) } => !act.from_a_phone(),
             _ => false,
         };
         if long { Err("not a valid request") } else { Ok(()) }
@@ -568,6 +573,14 @@ mod tests {
         let answer = Action::Answer { slug: "a".into(), request: "1".into(), allow: true, always: false, answers: BTreeMap::new() };
         assert!(!only(|r| r.sessions = true).allows(answer.right()) && only(|r| r.approvals = true).allows(answer.right()));
         assert!(!answer.while_locked());
+        let inbox = |act: Value| serde_json::from_value::<Action>(json!({ "kind": "inbox", "act": act })).unwrap();
+        let (list, yes) = (inbox(Value::Null), inbox(json!({ "act": "answer", "id": "1", "allow": true })));
+        assert!(only(|r| r.sessions = true).allows(list.right()) && !only(|r| r.sessions = true).allows(yes.right()));
+        assert!(only(|r| r.approvals = true).allows(yes.right()) && !list.while_locked() && !yes.while_locked());
+        assert!(list.check().is_ok() && yes.check().is_ok() && inbox(json!({ "act": "seen", "chat": "a" })).check().is_ok());
+        for wrong in [json!({ "act": "phone", "what": "call", "on": false }), json!({ "act": "mute", "chat": "", "on": true }), json!({ "act": "mute", "chat": "a".repeat(2000), "on": true })] {
+            assert!(inbox(wrong).check().is_err(), "it would be written into the settings of the owner");
+        }
         assert!(Rights::default().allows(Action::Computer.right()));
         assert!(!chat.while_locked() && !screen.while_locked() && sleep.while_locked());
         // "Always available" changes a setting of the owner.

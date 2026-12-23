@@ -37,7 +37,8 @@ Android nie potrzebuje serwera ani klucza. Usługa w Kotlinie (`NoticeLoop.kt`) 
 
 - Powiadomienia pokazują się też przy otwartej aplikacji. Wyjątek: rozmowa, która jest akurat na ekranie.
 - Telefon potwierdza powiadomienie dopiero, gdy je pokazał. Nieodebrane potwierdzenie nie dubluje powiadomienia.
-- Nowsze powiadomienie tego samego rodzaju zastępuje starsze, jak na iPhonie.
+- Na telefonie wiszą najwyżej dwa powiadomienia: co czeka i co skończone. Nowsze z tej samej grupy zastępuje starsze, jak na iPhonie.
+- Gdy na liście Deska nic z grupy już nie zostało, telefon sam zdejmuje jej powiadomienie. iPhone robi to dopiero po otwarciu aplikacji, a wysłanego przez ntfy nie da się cofnąć.
 - Zgoda na powiadomienia odebrana w ustawieniach telefonu wyłącza je także w aplikacji i w Desku; oddana włącza je z powrotem, jeśli nie wyłączono ich w aplikacji.
 - O prośbach o zgodę dowiaduje się tylko telefon z prawem do zgód, a o rozmowach tylko telefon z prawem do sesji. To samo dotyczy iPhone’a.
 - Po dłuższej niedostępności komputera telefon próbuje co 10 minut, a po otwarciu aplikacji od razu.
@@ -76,11 +77,22 @@ Sekretny temat jest uprawnieniem do odczytu. Własny serwer musi pozwalać telef
 
 ## Jedno miejsce zdarzeń
 
-Wszystko, o czym właściciel ma się dowiedzieć, przechodzi przez `owner_events::tell(app, News)` (`apps/desktop/src-tauri/src/owner_events.rs`). `What` mówi, co się stało: `Finished`, `Failed`, `Approval`, `Question`, `Mockup`, `BotReply`, `Call`. Z tego jednego wywołania powstają trzy rzeczy:
+Wszystko, o czym właściciel ma się dowiedzieć, przechodzi przez `owner_events::tell(app, News)` (`apps/desktop/src-tauri/src/owner_events.rs`). `What` mówi, co się stało: `Finished`, `Failed`, `Approval`, `Question`, `Mockup`, `BotReply`, `Summary` (podsumowanie Kierownika), `Short` (krótka odpowiedź), `Call`. Z tego jednego wywołania powstają trzy rzeczy:
 
-1. zdarzenie `owner://event` dla okna Deska (`{id, what, chat, at}`), z którego okno może zrobić dymek, kartę albo skrzynkę;
+1. wpis na liście właściciela (`inbox.rs`), z której okno robi karty, skrzynkę pod dzwonkiem, listę na Starcie i kropki;
 2. wpis w kolejce telefonu (`PushStore::tell`);
 3. powiadomienie systemowe Maca (`mac_notices.rs`).
+
+### Jedna lista
+
+Listę trzyma Desk, w swoim katalogu danych, więc przeżywa restart i jest ta sama w oknie, w powiadomieniach Maca i w telefonie. Okno dostaje `inbox://changed`, a telefon czyta ją akcją `inbox` (`phone.rs`). Czynności (`inbox::Act`) są wspólne: przeczytane, zamknięte, odpowiedź, wyciszenie, rodzaj na telefonie. Dlatego to, co przeczytano na Macu, znika w telefonie i odwrotnie.
+
+- Trzy części: „Czeka na Ciebie” (zgoda, pytanie, praca, która stanęła, makieta), „Skończone” i „Wcześniej”.
+- Odpowiedź podaje `id` wpisu. Gdy prośba jest już załatwiona albo inna, wraca `stale` i nic się nie dzieje.
+- „Zezwól” jest tylko tam, gdzie widać całą prośbę. Znaki, które ukrywają albo przestawiają tekst, są wypisane.
+- Prośby z terminala załatwia się w samej rozmowie.
+- Zablokowany Desk nie oddaje listy, nie przyjmuje odpowiedzi i zabiera swoje powiadomienia z Maca.
+- Czytanie listy wymaga w telefonie prawa do sesji, a odpowiedź prawa do zgód.
 
 Skąd przychodzą:
 
@@ -103,17 +115,19 @@ Skąd przychodzą:
 
 - Powiadomienie nie pojawia się, gdy okno Deska jest aktywne i widać w nim tę rozmowę. Powrót do rozmowy zabiera jej powiadomienie. Nowsze z tej samej rozmowy zastępuje starsze.
 - Kliknięcie otwiera rozmowę. Plugin Tauri tego nie umie bez osobnego wątku na każde powiadomienie i nie potrafi ich zdjąć ani zastąpić, więc w spakowanej aplikacji Desk używa `UNUserNotificationCenter`. W `tauri dev` zostaje plugin, bez kliknięcia.
-- Przy zablokowanym Desku powiadomienie nie podaje nazwy rozmowy.
+- Przyciski: Zezwól, Odrzuć, gotowe odpowiedzi i Otwórz. „Zezwól” jest tylko wtedy, gdy cała prośba mieści się w powiadomieniu (160 znaków, 2 wiersze polecenia). Odpowiedź wymaga odblokowanego Maca.
+- Dwie grupy: co czeka i co skończone. Przy ukrytych podglądach macOS pokazuje sam ogólny tekst.
+- Przy zablokowanym Desku powiadomienie ma tylko ogólny tekst, bez przycisków, a wcześniejsze znikają.
 - To, czy powiadomienie wisi do zamknięcia, wybiera właściciel: Ustawienia systemowe → Powiadomienia → Desk 2 → styl „Trwałe”. Aplikacja nie ma na to API.
-- Opcje → „Powiadomienia” wyłącza powiadomienia Maca. Telefon ma własne przełączniki rodzajów.
+- Opcje → „Powiadomienia” ma osiem rodzajów osobno dla Deska, Maca i telefonu, czas pracy, po którym karta wisi (domyślnie 2 minuty), dzwonienie telefonu podczas pracy w Desku i prośby wyciszonych sesji. Te same przełączniki telefonu są w Ustawieniach aplikacji i dotyczą wszystkich telefonów.
 
 ## Dostarczanie i wspólny interfejs Rust
 
-`remote_delivery::PushStore::tell(id, what, chat, now)` zapisuje do kolejki, nie wykonuje HTTP. Oddaje `false`, gdy o tym zdarzeniu już mówiono. Rodzaje na telefonie (`EventKind`) są cztery: pytanie, zgoda i makieta to `Approval`, koniec i błąd to `Finished`, dalej `BotReply` i `Call`.
+`remote_delivery::PushStore::tell(id, what, chat, now)` zapisuje do kolejki, nie wykonuje HTTP. Oddaje `false`, gdy o tym zdarzeniu już mówiono. Rodzaje na telefonie (`EventKind`) są cztery: pytanie, zgoda i makieta to `Approval`, koniec, błąd i podsumowanie to `Finished`, dalej `BotReply` i `Call`. To grupy dawnych przełączników; osiem rodzajów wyłącza się osobno w `layout::Notices`.
 
 Interfejs nie przyjmuje dowolnego tytułu ani treści: dzięki temu nikt nie wyśle przypadkiem sekretu na zewnętrzny serwer. `id` służy wyłącznie lokalnej deduplikacji. `chat` (sam identyfikator rozmowy) dostaje tylko telefon z Androidem, przez sparowane, szyfrowane połączenie: dzięki niemu nie pokazuje powiadomienia o rozmowie, która jest na jego ekranie.
 
-iPhone dostaje przez wspólny serwer tekst samego rodzaju, więc pytanie brzmi tam jak prośba o zgodę. Z własnym kluczem i na Androidzie każde zdarzenie ma swój tekst.
+iPhone dostaje przez wspólny serwer tekst samego rodzaju, więc pytanie brzmi tam jak prośba o zgodę. Tak samo jest przez ntfy. Z własnym kluczem i na Androidzie każde zdarzenie ma swój tekst.
 
 Obserwator pliku stanu od razu kolejkuje zdarzenia sesji, bez wykonywania HTTP. Pracownik tła co 5 s sprawdza je jeszcze raz, na wypadek zgubionej zmiany pliku. Wyłączenie dostępu zdalnego zatrzymuje dostarczanie.
 

@@ -32,7 +32,6 @@ export const en: Messages = {
   botRunDone: 'Done',
   botRunFailed: 'Failed',
   notifChannelName: 'Approvals and bots',
-  notifApprovalFallbackBody: 'A new approval request is waiting for your decision.',
   notifApprovalRedactedBody: 'An agent is asking for approval',
   notifAuthAllowPrompt: 'Authenticate to allow this agent request',
   notifAuthRejectPrompt: 'Authenticate to reject this agent request',

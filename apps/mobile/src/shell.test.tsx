@@ -78,7 +78,8 @@ vi.mock('./desk/pickFile', () => ({
 vi.mock('./desk/CallScreen', () => names('CallScreen'));
 vi.mock('./desk/ComputerScreens', () => ({ ...names('ComputerScreen', 'AsleepScreen', 'RemoteScreen'), computerState: () => 'state' }));
 vi.mock('./desk/FileScreens', () => names('FilesScreen', 'ChangesScreen', 'ReviewScreen'));
-vi.mock('./desk/Home', () => names('HomeScreen', 'Offline', 'SearchScreen'));
+vi.mock('./desk/Inbox', () => names('Bell', 'InboxScreen', 'NoticeSwitches'));
+vi.mock('./desk/Home',() => names('HomeScreen', 'Offline', 'SearchScreen'));
 vi.mock('./desk/ListScreens', () => names('BotsScreen', 'UsageScreen', 'Tabs'));
 vi.mock('./desk/Mockups', () => names('MockupsScreen', 'MockupScreen'));
 vi.mock('./desk/MoreScreens', () => names('MoreScreen', 'NotificationsScreen', 'SettingsScreen', 'RemoteAccessScreen'));
@@ -123,6 +124,7 @@ async function shell(change: Partial<World> = {}, props: Record<string, unknown>
     if (world.on[a.kind]) return world.on[a.kind](a);
     const data: Record<string, unknown> = {
       computer: world.computer, overview: { sessions: world.sessions }, chat: a.after === '1' ? { rev: '1', same: true, state: 'idle' } : chat,
+      inbox: { locked: false, rows: [], dots: [], muted: [], off: [] },
       bots: { bots: [] }, usage: { accounts: [] }, upload: { path: '/mac/plan.txt' }, screen: { id: 's', jpeg: 'AA', width: 10, height: 5, screen: { w: 100, h: 50 }, pointer: { x: 1, y: 1 } },
     };
     return { type: 'done', data: data[a.kind] ?? {} };
@@ -187,7 +189,8 @@ afterEach(() => { rt.unmount(); vi.useRealTimers(); });
 
 describe('what waits for the user', () => {
   it('receives and acknowledges bot replies without the right to approve', async () => {
-    const { get, requests, pass, more } = await shell({ asks: 'forbidden', replies: (ack) => (ack ? [] : [{ id: 'run-1', name: 'Report', failed: false, summary: 'Output', ts: nowSec() }]) });
+    // An older Desk, without the list: the phone keeps its own.
+    const { get, requests, pass, more } = await shell({ asks: 'forbidden', on: { inbox: () => refuse('bad_request') }, replies: (ack) => (ack ? [] : [{ id: 'run-1', name: 'Report', failed: false, summary: 'Output', ts: nowSec() }]) });
     await more('notifications');
     expect(get('NotificationsScreen').items).toMatchObject([{ id: 'run-1', title: 'Report', text: 'Output', failed: false }]);
     await pass(5000);
@@ -209,16 +212,85 @@ describe('what waits for the user', () => {
     queue = [{ id: 'run-1', name: 'One', failed: false, summary: 'First', ts: nowSec() }, { id: 'run-2', name: 'Two', failed: true, summary: 'Second', ts: nowSec() }];
     env.failSubstr = 'run-2';
     await pass(5000);
-    expect(env.botNotifs).toEqual([['run-1', 'One: botRunDone']]);
+    const text = 'A new reply from a bot. The details are in Desk.';
+    expect(env.botNotifs, 'it names no bot: it stands on a locked screen').toEqual([['run-1', text]]);
     env.failSubstr = null;
     queue.push({ id: 'run-3', name: 'Three', failed: false, summary: 'Third', ts: nowSec() });
     await pass(5000);
-    expect(env.botNotifs).toEqual([['run-1', 'One: botRunDone'], ['run-2', 'Two: botRunFailed'], ['run-3', 'Three: botRunDone']]);
+    expect(env.botNotifs).toEqual([['run-1', text], ['run-2', text], ['run-3', text]]);
     await pass(5000);
     expect(requests.filter((r) => r.type === 'botReplies').map((r) => r.ack)).toEqual([null, null, 'run-1', 'run-3']);
   });
 
-  it('the switch follows the permission in the settings of the phone, there and back', async () => {
+  const entry = (more = {}) => ({
+    id: 'n1', chat: slug, kind: 'approval', name: 'Real', project: '', agent: 'claude', child: false, at: nowSec(), text: 'Write', command: 'a.txt', answers: [], request: 'r', via: 'chat',
+    cut: false, fresh: false, done: null, part: 'waiting', card: true, muted: false, ...more,
+  });
+  const listed = (state: { rows: any[]; dots?: string[]; muted?: string[]; off?: string[] }, answer: (act: any) => any = () => null) => ({
+    inbox: (a: any) => (a.act && answer(a.act)) || { type: 'done', data: { locked: false, dots: [], muted: [], off: [], ...state } },
+  });
+
+  it('answers exactly the entry on the screen, and a settled one does nothing', async () => {
+    const state = { rows: [entry()] };
+    let stale = false;
+    const { get, actions, settle, more } = await shell({ on: listed(state, (act) => { if (act.act === 'answer') { if (stale) return { type: 'error', code: 'action', message: 'stale' }; state.rows = []; } }) });
+    await more('notifications');
+    get('InboxScreen').onAnswer(get('InboxScreen').inbox.rows[0], { allow: true });
+    await settle();
+    expect(actions('inbox').filter((a) => a.act)).toEqual([{ kind: 'inbox', act: { act: 'answer', id: 'n1', allow: true } }]);
+    expect(get('InboxScreen').inbox.rows).toEqual([]);
+    stale = true;
+    get('InboxScreen').onAnswer(entry(), { text: 'Yes' });
+    await settle();
+    expect(actions('inbox').filter((a) => a.act).at(-1).act).toEqual({ act: 'answer', id: 'n1', text: 'Yes' });
+    expect(get('Toast').message).toBe('approvalStale');
+  });
+
+  it('a conversation opened on the phone is read everywhere, and is told once', async () => {
+    const state = { rows: [entry({ id: 'd', kind: 'finished', part: 'finished', fresh: true })], dots: [slug] };
+    const { get, actions, settle, pass } = await shell({ on: listed(state) });
+    const seen = () => actions('inbox').filter((a) => a.act?.act === 'seen');
+    expect(seen()).toEqual([]);
+    expect(get('HomeScreen').bell.props.inbox.dots).toEqual([slug]);
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    await pass(12_000);
+    expect(seen()).toEqual([{ kind: 'inbox', act: { act: 'seen', chat: slug } }]);
+  });
+
+  it('shows nothing of the list once Desk is locked', async () => {
+    const { get, world, pass, more } = await shell({ on: listed({ rows: [entry()] }) });
+    await more('notifications');
+    expect(get('InboxScreen').inbox.rows).toHaveLength(1);
+    world.on.inbox = () => refuse('locked');
+    await pass(3000);
+    expect(get('InboxScreen').inbox.rows).toEqual([]);
+    expect(get('InboxScreen').message).toBeTruthy();
+  });
+
+  it('mutes a session from its menu and a kind from the settings', async () => {
+    const { get, actions, settle, more } = await shell({ on: listed({ rows: [], off: ['short'] }) });
+    get('HomeScreen').onOpen(slug);
+    await settle();
+    get('ChatScreen').onMenu();
+    await settle();
+    item(get, 'Mute notifications').run();
+    await settle();
+    expect(actions('inbox').at(-1).act).toEqual({ act: 'mute', chat: slug, on: true });
+    get('ChatScreen').onMenu();
+    await settle();
+    expect(item(get, 'Turn notifications on')).toBeTruthy();
+    get('ListSheet').onClose();
+    get('ChatScreen').onBack();
+    await more('settings');
+    const switches = get('SettingsScreen').noticeOptions.props;
+    expect(switches.off).toEqual(['short']);
+    switches.onChange('finished', false);
+    await settle();
+    expect(actions('inbox').at(-1).act).toEqual({ act: 'phone', what: 'finished', on: false });
+  });
+
+  it('the switch follows the permission in the settings of the phone, there and back',async () => {
     const { get, settle, more } = await shell();
     await more('settings');
     expect(get('SettingsScreen').notices).toBe(true);

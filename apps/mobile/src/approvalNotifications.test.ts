@@ -340,32 +340,18 @@ describe('approvalNotifications', () => {
       }
     });
 
-    it('uses the redacted lock-screen body on Android and keeps the message on iOS', () => {
-      const androidPlan = reconcileApprovalNotifications({
+    it('says nothing about the agent, its project or the request', () => {
+      const { notify: [notice] } = reconcileApprovalNotifications({
         requests: [makeRequest({ message: 'Secret SQL DROP TABLE command' })],
         state: createEmptyApprovalNotificationState(),
         appState: 'background',
         enabled: true,
-        platform: 'android',
         nowSec: NOW_SEC,
         ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
         generateNonce: () => 'nonce-a',
       });
-      expect(androidPlan.notify[0].body).toBe(APPROVAL_NOTIFICATION_REDACTED_BODY);
-      expect(androidPlan.notify[0].redactedBody).toBe(APPROVAL_NOTIFICATION_REDACTED_BODY);
-
-      const iosPlan = reconcileApprovalNotifications({
-        requests: [makeRequest({ message: 'Secret SQL DROP TABLE command' })],
-        state: createEmptyApprovalNotificationState(),
-        appState: 'background',
-        enabled: true,
-        platform: 'ios',
-        nowSec: NOW_SEC,
-        ttlSec: APPROVAL_NOTIFICATION_TTL_SEC,
-        generateNonce: () => 'nonce-i',
-      });
-      expect(iosPlan.notify[0].body).toBe('Secret SQL DROP TABLE command');
-      expect(iosPlan.notify[0].redactedBody).toBe(APPROVAL_NOTIFICATION_REDACTED_BODY);
+      expect(notice).toMatchObject({ title: 'Desk', body: APPROVAL_NOTIFICATION_REDACTED_BODY });
+      expect(JSON.stringify(notice)).not.toMatch(/Secret|webhook|claude/i);
     });
   });
 

@@ -117,7 +117,17 @@ export type NoticeAct =
   | { act: "unread"; chat: string }
   | { act: "back" }
   | { act: "mute"; chat: string; on: boolean }
-  | { act: "phone"; what: string; on: boolean };
+  | { act: "phone"; what: string; on: boolean }
+  /** To exactly this entry: `allow` for an approval, `text` for one of its ready answers. */
+  | { act: "answer"; id: string; allow?: boolean; text?: string };
+
+/** What `inbox` answers a phone. */
+export interface PhoneInbox extends NoticeView {
+  /** Muted conversations and projects. */
+  muted: string[];
+  /** Kinds that no phone is told about. */
+  off: string[];
+}
 
 export interface Layout {
   statusBar?: boolean;
@@ -1421,7 +1431,9 @@ export type PhoneAction =
   | { kind: "files"; path: string }
   | { kind: "readFile"; path: string }
   /** One piece of a file, base64. The first has `offset` 0; the answer names the file on the computer. */
-  | { kind: "upload"; id: string; name: string; offset: number; data: string };
+  | { kind: "upload"; id: string; name: string; offset: number; data: string }
+  /** The owner's list, after `act` when there is one. Answers `PhoneInbox`. */
+  | { kind: "inbox"; act?: NoticeAct };
 
 export interface PhoneComputer {
   name: string;

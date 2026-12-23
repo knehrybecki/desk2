@@ -180,7 +180,8 @@ class DeskKeepAliveService : Service() {
       if (notice.isOnScreen(process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, openChat)) return true
       // Switched off while the question waited: Android would drop it without a word.
       if (!canShow()) return false
-      val inbox = notice.kind == "desk-bot-reply"
+      // A call rings in the app itself; everything else is on the list.
+      val inbox = notice.kind != "desk-call"
       val open = if (inbox) Intent(Intent.ACTION_VIEW, Uri.parse("desk://notifications")).setPackage(packageName)
         else packageManager.getLaunchIntentForPackage(packageName)
       val builder = builder(NOTICE_CHANNEL_ID)
@@ -197,6 +198,8 @@ class DeskKeepAliveService : Service() {
       manager.notify(notice.kind, NOTICE_ID, builder.build())
       return true
     }
+
+    override fun hide(group: String) = manager.cancel(group, NOTICE_ID)
 
     override fun state(loop: NoticeLoop, state: LinkState) {
       if (loop !== this@DeskKeepAliveService.loop || this@DeskKeepAliveService.state == state) return
