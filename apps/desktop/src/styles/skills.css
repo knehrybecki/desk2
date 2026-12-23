@@ -1,6 +1,6 @@
 /* Restore the shared controls after the shell's button reset. */
-.skills .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 14px}
-.skills .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:7px 12px}
+.skills .btn-primary{background:var(--cta-bg);color:var(--cta-fg);font-weight:600;padding:8px 12px}
+.skills .btn-ghost{border:1px solid var(--hairline-strong);color:var(--fg-muted);padding:6px 12px}
 .skills .btn-sm{font-size:11px;padding:4px 10px}
 .skills .icon-btn{color:var(--fg-muted)}
 .skills .btn-ghost:hover,.skills .icon-btn:hover{color:var(--fg);background:var(--elevated-2)}
@@ -11,31 +11,31 @@
 .skills .switch{background:var(--hairline-strong);border:1px solid var(--hairline);flex:none}
 .skills .switch[aria-checked="true"]{background:color-mix(in oklab,var(--emerald) 18%,transparent);border-color:color-mix(in oklab,var(--emerald) 45%,transparent)}
 .skills .switch[data-color="cyan"][aria-checked="true"]{background:color-mix(in oklab,var(--accent) 18%,transparent);border-color:color-mix(in oklab,var(--accent) 45%,transparent)}
-.skills .tabs button{padding:9px 14px;color:var(--fg-muted);border-bottom:2px solid transparent}
+.skills .tabs button{padding:8px 12px;color:var(--fg-muted);border-bottom:2px solid transparent}
 .skills .tabs button:hover,.skills .tabs button[aria-pressed="true"]{color:var(--fg)}
 .skills .tabs button[aria-pressed="true"]{border-bottom-color:var(--accent);font-weight:600}
 @keyframes skillsSpin{to{transform:rotate(360deg)}}
 .skills .sk-spin{animation:skillsSpin 1s linear infinite}
-.skills .page{gap:17px;padding:24px 26px 30px}
-.skills .kpis{padding:16px 3px 18px;gap:14px;align-items:center}
-.skills .sk-metric{display:flex;align-items:center;gap:13px;flex:1}
+.skills .page{gap:16px;padding:24px 24px 28px}
+.skills .kpis{padding:16px 4px 16px;gap:12px;align-items:center}
+.skills .sk-metric{display:flex;align-items:center;gap:12px;flex:1}
 .skills .sk-metric+.sk-metric{padding-left:clamp(16px,2.4vw,36px);border-left:1px solid var(--hairline)}
 .skills .sk-icon{height:39px;width:39px;border-radius:12px;display:grid;place-items:center;flex:none;color:var(--accent);border:1px solid var(--hairline);background:color-mix(in oklab,var(--accent) 8%,var(--elevated))}
-.skills .sk-metric b{font:600 26px/30px var(--font-mono);letter-spacing:-.05em}
+.skills .sk-metric b{font:600 24px/30px var(--font-mono);letter-spacing:-.05em}
 .skills .sk-metric span{color:var(--fg-muted)}
 .skills .sk-metric .sk-lock{font:600 14px/21px var(--font-sans);color:var(--fg);letter-spacing:-.015em}
 .skills .sk-bar{align-items:flex-end;gap:12px;border-bottom:1px solid var(--hairline);padding-top:1px}
 .skills .tabs{border:0}
-.skills .tabs button{padding:10px 15px 13px;font-size:13px}
-.skills .sk-search{width:min(310px,100%);border-radius:9px;padding:7px 10px;margin-bottom:8px;gap:8px}
+.skills .tabs button{padding:10px 16px 12px;font-size:13px}
+.skills .sk-search{width:min(310px,100%);border-radius:9px;padding:6px 10px;margin-bottom:8px;gap:8px}
 .skills .sk-search:focus-within{border-color:var(--accent)}
 .skills .sk-search input{font:inherit;outline:0;border:0;background:transparent;color:var(--fg);min-width:0;flex:1}
 .skills .sk-table{border-radius:14px;overflow:auto}
 .skills .matrix{min-width:1076px;table-layout:fixed}
-.skills .matrix th,.skills .matrix td{padding:10px 7px;font-size:11px;vertical-align:middle}
+.skills .matrix th,.skills .matrix td{padding:10px 6px;font-size:11px;vertical-align:middle}
 .skills .matrix th{color:var(--fg-muted);text-transform:none;letter-spacing:0;font-weight:600;background:var(--elevated-2);height:45px}
 .skills .matrix th:first-child,.skills .matrix td:first-child{padding-left:16px}
-.skills .matrix th:last-child,.skills .matrix td:last-child{padding-right:14px}
+.skills .matrix th:last-child,.skills .matrix td:last-child{padding-right:12px}
 .skills .matrix th .row{justify-content:center;gap:6px;white-space:nowrap}
 .skills .matrix tbody tr{position:relative}
 .skills .matrix tbody tr:last-child td{border-bottom:0}
@@ -44,22 +44,22 @@
 .skills .sk-name::after{content:"";position:absolute;inset:0;z-index:1;cursor:pointer}
 .skills .sk-access{text-align:center}
 .skills .matrix .switch,.skills .matrix select{position:relative;z-index:2;vertical-align:middle}
-.skills .matrix .field{font-size:11px;padding:6px 7px;background:var(--rail);border-color:var(--hairline);cursor:pointer}
+.skills .matrix .field{font-size:11px;padding:6px;background:var(--rail);border-color:var(--hairline);cursor:pointer}
 .skills .sk-path{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
 .skills .sk-overlay{align-items:center;padding:0}
 .skills .sk-back{position:absolute;inset:0;width:100%;height:100%}
 .skills .dialog{position:relative;max-height:calc(100% - 32px)}
 .skills .sk-drawer{width:min(490px,94%);height:100%;max-height:100%;border-radius:0;padding:0;gap:0;animation:pSlideIn .24s ease-out}
-.skills .sk-drawer header,.skills .sk-drawer footer{padding:18px 22px}
+.skills .sk-drawer header,.skills .sk-drawer footer{padding:16px 20px}
 .skills .sk-drawer .doc{padding:24px}
-.skills .sk-drawer .doc li{margin-bottom:7px}
-.skills .sk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(325px,100%),1fr));gap:15px}
-.skills .sk-box{min-width:0;padding:17px;gap:14px}
+.skills .sk-drawer .doc li{margin-bottom:6px}
+.skills .sk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(325px,100%),1fr));gap:16px}
+.skills .sk-box{min-width:0;padding:16px;gap:12px}
 .skills .sk-box .section{overflow-wrap:anywhere}
-.skills .sk-agents{display:grid;grid-template-columns:1fr 1fr;gap:9px 22px;border-top:1px solid var(--hairline);padding-top:13px}
-.skills .sk-agents .between{gap:5px}
+.skills .sk-agents{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;border-top:1px solid var(--hairline);padding-top:12px}
+.skills .sk-agents .between{gap:4px}
 .skills .sk-agents .row{gap:6px;font-size:11px}
-.skills .sk-plugin{min-height:188px;padding:20px;gap:13px}
+.skills .sk-plugin{min-height:188px;padding:20px;gap:12px}
 .skills .sk-plugin .btn-ghost[aria-pressed="true"]{color:var(--emerald)}
 .skills .sk-count{font:11px var(--font-mono);padding:2px 6px;border-radius:6px;background:var(--hairline)}
 .skills .sk-add{margin-bottom:8px}

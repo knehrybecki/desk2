@@ -8,7 +8,7 @@ html, body { background: transparent; overflow: hidden; }
 .mk-pointer svg { display: block; }
 
 /* The small corner points at the place. */
-.mk-label { position: absolute; box-sizing: border-box; width: max-content; max-width: 260px; margin: 21px 0 0 17px; padding: 8px 14px; border-radius: 5px 17px 17px 17px; background: #000; color: var(--fg); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 20px 40px -14px rgba(8, 20, 28, 0.55); font-size: 14px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.mk-label { position: absolute; box-sizing: border-box; width: max-content; max-width: 260px; margin: 21px 0 0 17px; padding: 8px 12px; border-radius: 5px 17px 17px 17px; background: #000; color: var(--fg); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.22), 0 20px 40px -14px rgba(8, 20, 28, 0.55); font-size: 14px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere; }
 [data-left="true"] > .mk-label { margin-left: 0; border-radius: 17px 5px 17px 17px; }
 [data-up="true"] > .mk-label { margin: 0 0 8px; border-radius: 17px 17px 17px 5px; }
 [data-left="true"][data-up="true"] > .mk-label { border-radius: 17px 17px 5px 17px; }

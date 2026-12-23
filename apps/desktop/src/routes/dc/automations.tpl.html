@@ -114,7 +114,7 @@
         <article class="card surface stack bot {{bot.classes}}">
           <div class="row" style="gap:10px">
             <desk-avatar id="{{bot.avatar}}" size="md" state="{{bot.avatarState}}" live="{{bot.running}}"></desk-avatar>
-            <div class="grow stack" style="gap:3px">
+            <div class="grow stack" style="gap:2px">
               <h2 class="heading">{{bot.name}}</h2>
               <div class="row muted caption wrap">
                 <desk-avatar id="{{bot.agent}}" size="xs" state="{{bot.avatarState}}"></desk-avatar>{{bot.agent}}
@@ -340,7 +340,7 @@
             </div>
 
             <sc-if value="{{timed}}" hint-placeholder-val="{{true}}">
-              <div class="row wrap" style="gap:5px;margin-top:6px" role="group" aria-label="Harmonogram">
+              <div class="row wrap" style="gap:4px;margin-top:6px" role="group" aria-label="Harmonogram">
                 <sc-for list="{{presets}}" as="preset" hint-placeholder-count="5">
                   <button type="button" class="chip" aria-pressed="{{preset.selected}}" onClick="{{preset.pick}}">{{preset.name}}</button>
                 </sc-for>
@@ -354,7 +354,7 @@
             </sc-if>
 
             <sc-if value="{{eventBased}}" hint-placeholder-val="{{false}}">
-              <div class="row wrap" style="gap:5px;margin-top:6px" role="group" aria-label="Zdarzenie">
+              <div class="row wrap" style="gap:4px;margin-top:6px" role="group" aria-label="Zdarzenie">
                 <sc-for list="{{events}}" as="event" hint-placeholder-count="4">
                   <button type="button" class="chip" aria-pressed="{{event.selected}}" onClick="{{event.pick}}">{{event.name}}</button>
                 </sc-for>
@@ -366,7 +366,7 @@
             </sc-if>
 
             <sc-if value="{{hasAdditional}}" hint-placeholder-val="{{false}}">
-              <div class="row wrap" style="gap:5px;margin-top:6px">
+              <div class="row wrap" style="gap:4px;margin-top:6px">
                 <sc-for list="{{additionalTriggers}}" as="extra">
                   <span class="badge row">{{extra.label}} <button class="icon-btn" type="button" aria-label="Usuń wyzwalacz" onClick="{{extra.remove}}">✕</button></span>
                 </sc-for>

@@ -51,7 +51,7 @@
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
-  font-size: 25px;
+  font-size: 24px;
   line-height: 34px;
   font-weight: 500;
   letter-spacing: -0.02em;
@@ -86,7 +86,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 6px 5px 14px;
+  padding: 4px 6px 4px 12px;
   border-radius: 9999px;
   background: rgba(13, 17, 26, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -94,7 +94,7 @@
 }
 .live-stage-end {
   height: 32px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: 9999px;
   background: #dc2626;
   color: #fff;
@@ -223,7 +223,7 @@
 }
 
 .live-voice-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -244,7 +244,7 @@
   align-items: center;
   gap: 6px;
   height: 28px;
-  padding: 0 11px;
+  padding: 0 10px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -392,7 +392,7 @@
 }
 
 .live-voice-caption {
-  font-size: 19px;
+  font-size: 18px;
   line-height: 1.48;
   font-weight: 450;
   color: #f8fafc;
@@ -410,7 +410,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 8px 12px;
   border-radius: 12px;
   background: rgba(239, 68, 68, 0.16);
   border: 1px solid rgba(248, 113, 113, 0.35);
@@ -426,7 +426,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 12px 16px;
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -439,7 +439,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
@@ -466,7 +466,7 @@
   display: inline-flex;
   align-items: center;
   gap: 16px;
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.12);
