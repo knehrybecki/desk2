@@ -6,14 +6,20 @@ import { isSafe, startAutocorrect, wordBefore, writesProse } from "./autocorrect
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const WORDS: Record<string, string> = { iwesz: "wiesz", poprawe: "poprawę", wszedzie: "wszędzie", pnpm: "ppm", apka: "arka", sposb: "sposób" };
-const ask = vi.fn(async (word: string) => WORDS[word] ?? null);
+const WORDS: Record<string, string> = { iwesz: "wiesz", poprawe: "poprawę", wszedzie: "wszędzie", pnpm: "ppm", apka: "arka", sposb: "sposób", kturym: "którym" };
+const ask = vi.fn(async (word: string): Promise<string | null> => WORDS[word] ?? null);
 const sent = vi.fn();
 let root: Root, field: HTMLTextAreaElement, stop: () => void;
 
 function Composer() {
   const [text, setText] = useState("");
-  return <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") sent(text); }} />;
+  const send = () => { sent(text); setText(""); };
+  return (
+    <div className="composer">
+      <textarea value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) send(); }} />
+      <button className="attach" /><button className="send" onClick={send} />
+    </div>
+  );
 }
 const set = (value: string, inputType: string, data: string | null) => act(async () => {
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
@@ -22,12 +28,18 @@ const set = (value: string, inputType: string, data: string | null) => act(async
 });
 const type = async (text: string) => { for (const c of text) await set(field.value + c, "insertText", c); };
 const enter = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+const undo = () => act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true })));
+const press = (selector: string) => act(async () => {
+  const button = document.querySelector<HTMLElement>(selector)!;
+  button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  button.click();
+});
 const pause = () => act(async () => void await new Promise((done) => setTimeout(done, 60)));
 
 beforeEach(async () => {
   localStorage.clear();
   localStorage.setItem("desk2.prefs", JSON.stringify({ lang: "pl" }));
-  ask.mockClear(); sent.mockClear();
+  ask.mockReset().mockImplementation(async (word) => WORDS[word] ?? null); sent.mockClear();
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   await act(async () => root.render(<Composer />));
@@ -40,7 +52,7 @@ afterEach(async () => { stop(); await act(async () => root.unmount()); document.
 describe("autocorrect", () => {
   it("corrects a finished word and keeps the caret where the owner writes", async () => {
     await type("a iwesz co wszedzie, ");
-    expect(field.value).toBe("a wiesz co wszędzie, ");
+    expect(field.value).toBe("a wiesz, co wszędzie, ");
     expect(field.selectionStart).toBe(field.value.length);
   });
 
@@ -48,7 +60,7 @@ describe("autocorrect", () => {
     await type("to do poprawe");
     await pause();
     await enter();
-    expect(sent).toHaveBeenCalledWith("to do poprawę");
+    expect(sent).toHaveBeenCalledWith("to do poprawę.");
   });
 
   it("leaves technical words, code, paths and names", async () => {
@@ -94,6 +106,101 @@ describe("autocorrect", () => {
     await set("", "deleteContentBackward", null);
     await act(async () => answer("wiesz"));
     expect(field.value).toBe("");
+  });
+
+  it("puts a comma in while the owner writes on, once", async () => {
+    await type("myślę że działa ale wolno");
+    expect(field.value).toBe("myślę, że działa, ale wolno");
+    expect(field.selectionStart).toBe(field.value.length);
+  });
+
+  it("corrects a word and then puts the comma it asks for", async () => {
+    await type("ekran w kturym jest ");
+    expect(field.value).toBe("ekran, w którym jest ");
+  });
+
+  it("finds the word again when a comma moved it before the checker answered", async () => {
+    let answer!: (word: string) => void;
+    ask.mockImplementation((word) => word === "poprawe" ? new Promise<string | null>((done) => { answer = done; }) : Promise.resolve(null));
+    await type("zrób kawę a potem poprawe bo pilne ");
+    await act(async () => answer("poprawę"));
+    expect(field.value).toBe("zrób kawę, a potem poprawę, bo pilne ");
+  });
+
+  it("does not put a comma back after an undo, nor after it is deleted", async () => {
+    await type("myślę że ");
+    await undo();
+    expect(field.value).toBe("myślę że ");
+    expect(field.selectionStart).toBe(9);
+    await type("działa myślę że działa ale nie");
+    expect(field.value).toBe("myślę że działa myślę że działa, ale nie");
+    await set("myślę że działa myślę że działa ale nie", "deleteContentBackward", null);
+    await type(" i działa ale nie ");
+    expect(field.value).toBe("myślę że działa myślę że działa ale nie i działa ale nie ");
+  });
+
+  it("puts commas in again when the same words start another message", async () => {
+    for (let i = 0; i < 3; i++) {
+      await type("myślę że tak bo");
+      expect(field.value).toBe("myślę, że tak bo");
+      await enter();
+      expect(field.value).toBe("");
+    }
+    await type("myślę że tak ");
+    await set("", "deleteContentBackward", null);
+    await type("myślę że tak ");
+    expect(field.value).toBe("myślę, że tak ");
+  });
+
+  it("ends the sentence only when it is sent: Enter or the button", async () => {
+    await type("to jest gotowe ");
+    await press(".attach");
+    expect(field.value).toBe("to jest gotowe ");
+    await press(".send");
+    expect(sent).toHaveBeenLastCalledWith("to jest gotowe. ");
+    await type("czy to działa");
+    await act(async () => void field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true })));
+    expect(field.value).toBe("czy to działa");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("czy to działa?");
+    await type("tak");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("tak");
+  });
+
+  it("leaves the end mark out after an undo", async () => {
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter") e.stopPropagation(); });
+    await type("to jest gotowe");
+    await enter();
+    expect(field.value).toBe("to jest gotowe.");
+    await undo();
+    await enter();
+    expect(field.value).toBe("to jest gotowe");
+    await type(" na dziś");
+    await enter();
+    expect(field.value).toBe("to jest gotowe na dziś");
+  });
+
+  it("puts no end mark in a pasted text, in a field that says no, or when Enter picks from a list", async () => {
+    await set("to jest gotowe", "insertFromPaste", null);
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("to jest gotowe");
+    field.dataset.sentenceEnd = "off";
+    await type("to jest gotowe");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("to jest gotowe");
+    delete field.dataset.sentenceEnd;
+    field.setAttribute("aria-activedescendant", "x");
+    await type("to jest gotowe");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("to jest gotowe");
+  });
+
+  it("puts no punctuation in when it is off", async () => {
+    localStorage.setItem("desk2.prefs", JSON.stringify({ lang: "pl", autocorrect: false }));
+    await type("myślę że to działa");
+    await enter();
+    expect(sent).toHaveBeenLastCalledWith("myślę że to działa");
   });
 
   it("knows which fields hold prose", () => {

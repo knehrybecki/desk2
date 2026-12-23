@@ -465,6 +465,7 @@ export const en: Record<MessageKey, string> = {
   "opt.fontInput": "Terminal font size in pixels",
   "opt.layout": "Layout and behaviour",
   "opt.autocorrect": "Correct typos while writing",
+  "opt.autocorrectHint": "Also adds commas where the rule is certain, and a full stop or question mark when you send. ⌘Z takes it back. It all happens on this computer.",
   "opt.autoPlace": "Place new projects in a free spot",
   "opt.columns": "Columns",
   "opt.columnsHint": "⌘L rearranges everything.",
