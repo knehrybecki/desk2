@@ -1,0 +1,30 @@
+/* The conversation gives its room to the questions, never the message field: the list scrolls in itself. */
+.dc-talk .composer-wrap:has(.questions-slot){flex:0 1 auto;min-height:0}
+.dc-talk .composer-wrap:has(.questions-slot)>*{flex:none}
+.dc-talk .composer-wrap:has(.questions-slot)>.queue{flex:0 1 auto;min-height:36px}
+.dc-talk .composer-wrap>.questions-slot{flex:0 1 auto;display:grid;grid-template-rows:1fr;min-height:36px;max-height:min(50vh,440px);animation:questions-in .2s ease-out}
+.dc-talk .composer-wrap>.questions-slot[data-leaving]{min-height:0;overflow:hidden;animation:questions-out .18s ease-in forwards}
+@keyframes questions-in{from{grid-template-rows:0fr;min-height:0;margin-bottom:-6px;opacity:0;transform:translateY(12px)}}
+@keyframes questions-out{to{grid-template-rows:0fr;margin-bottom:-6px;opacity:0;transform:translateY(12px)}}
+.questions{display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid color-mix(in srgb,var(--amber) 60%,transparent);border-radius:12px;background:var(--elevated);font-size:var(--text-body);line-height:18px}
+.questions-head{display:flex;flex:none;align-items:center;gap:8px;min-height:34px;padding:6px 12px;font-size:var(--text-ui);text-align:left;color:var(--fg)}
+.questions-head:hover{background:var(--elevated-2)}
+.questions-head>svg:first-child{flex:none;color:var(--amber)}
+.questions-head strong{font-weight:600}
+.questions-head>span{white-space:nowrap}
+.questions-chev{flex:none;color:var(--fg-muted);transition:transform .14s ease}
+.questions-head[aria-expanded="false"] .questions-chev{transform:rotate(180deg)}
+.questions-list{display:flex;flex-direction:column;gap:16px;flex:0 1 auto;min-height:0;overflow:auto;padding:4px 12px 8px}
+.questions-list[hidden]{display:none}
+.questions fieldset{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0;padding:0;border:0}
+.questions legend{display:flex;flex-wrap:wrap;gap:0 6px;padding:0 0 4px;font-weight:600;overflow-wrap:anywhere}
+.questions legend .muted{font-weight:400}
+.question-option{display:flex;flex-direction:column;align-items:flex-start;min-height:28px;padding:4px 10px;border:1px solid var(--hairline-strong);border-radius:8px;text-align:left;color:var(--fg);overflow-wrap:anywhere;transition:background-color .14s ease}
+.question-option .muted{font-size:var(--text-ui);line-height:16px}
+.question-option:hover:enabled{background:var(--elevated-2)}
+.question-option[aria-pressed="true"]{border-color:var(--fg-muted);background:var(--elevated-2);font-weight:600}
+.question-option[aria-pressed="true"] .muted{font-weight:400}
+.question-own{width:100%;min-height:28px;padding:4px 10px;border:1px solid var(--hairline-strong);border-radius:8px;background:var(--canvas);color:var(--fg);font:inherit}
+.questions-foot{display:flex;flex:none;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:8px 12px;border-top:1px solid var(--hairline);font-size:var(--text-ui)}
+@container thread (max-width:550px){.questions-head>.muted:nth-last-child(2){display:none}}
+@media (prefers-reduced-motion:reduce){.dc-talk .composer-wrap>.questions-slot,.dc-talk .composer-wrap>.questions-slot[data-leaving]{animation:none}.questions-chev,.question-option{transition:none}}

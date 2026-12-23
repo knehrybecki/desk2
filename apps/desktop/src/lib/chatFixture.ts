@@ -17,6 +17,20 @@ export const fixtureListen = (cb: Listener) => {
 
 const emit = (chatId: string, e: Record<string, unknown>) => listeners.forEach((l) => l({ chatId, ...e } as ChatEvent));
 
+const demoQuestions = [
+  { question: "Gdzie trzymać kolejkę webhooków?", header: "Kolejka", multiSelect: false, options: [
+    { label: "Redis (polecane)", description: "Jest już na serwerze i ma gotowe ponowienia." },
+    { label: "Postgres", description: "Bez nowej usługi, ale ponowienia piszemy sami." },
+  ] },
+  { question: "Które zdarzenia mają przechodzić przez kolejkę?", header: "Zakres", multiSelect: true, options: [
+    { label: "Płatności", description: "Najczęściej przychodzą dwa razy." },
+    { label: "Zwroty" },
+    { label: "Zmiany stanów magazynu", description: "Dużo zdarzeń, do kilku tysięcy na godzinę." },
+  ] },
+  { question: "Jak długo pamiętać zakończone zadania?", header: "Czas", multiSelect: false, options: [{ label: "24 godziny" }, { label: "7 dni" }] },
+  { question: "Czy coś jeszcze mam wziąć pod uwagę?", header: "", multiSelect: false, options: [] },
+];
+
 /** Plays one scripted turn; with permission "ask" it stops on a permission request until it is answered. */
 export function fixtureSend(chatId: string, text: string, ask: boolean) {
   assertBrowserPreview();
@@ -28,6 +42,16 @@ export function fixtureSend(chatId: string, text: string, ask: boolean) {
       : "Kluczem zadania powinien być identyfikator zdarzenia. Warto też zachować zakończone zadania przez cały okres ponowień, żeby spóźniona kopia nie utworzyła nowego wpisu.";
   const turn = `${chatId}-${Date.now().toString(36)}`;
   const task = `${turn}-t`;
+  if (/pytania/i.test(text)) {
+    emit(chatId, { type: "turn_start" });
+    emit(chatId, { type: "text_delta", text: "Zanim zacznę, potrzebuję kilku decyzji." });
+    timers.set(chatId, [window.setTimeout(() => emit(chatId, { type: "permission_request", id: `${turn}-q`, tool: "AskUserQuestion", summary: JSON.stringify({ questions: demoQuestions }) }), 900)]);
+    waiting.set(chatId, () => {
+      emit(chatId, { type: "text_delta", text: " Dziękuję, zaczynam." });
+      emit(chatId, { type: "turn_end", sessionId: `fixture-${chatId}`, interrupted: false });
+    });
+    return;
+  }
   const steps: Record<string, unknown>[] = [
     { type: "turn_start" },
     ...demoWork(turn),

@@ -29,6 +29,8 @@ import { UpdateNotice, useUpdateNotice } from "./UpdateNotice";
 import { WorktreeDiskNotice } from "./WorktreeDiskNotice";
 import { RestoredSessions } from "./RestoredSessions";
 import type { AttentionCard } from "@/lib/attention";
+import { phoneChat } from "@/phone/chatNotices";
+import { openChat } from "@/phone/useOwnerEvents";
 import { watchClipNotices } from "@/lib/clipNotice";
 import { AttentionCards, TopRightStack, useAttention } from "./AttentionCards";
 import { SendSelection } from "./SendSelection";
@@ -368,10 +370,15 @@ function ShellInner() {
   const attention = useAttention(active === "sesje" ? desk.activeSlug : null);
   const { opened: attentionOpened } = attention;
   const openAttention = useCallback((card: AttentionCard) => {
-    if (!card.slug) return;
+    const show = (slug: string) => {
+      desk.setActiveSlug(slug);
+      go("sesje");
+    };
+    if (!card.slug && !card.threadId) return;
     attentionOpened(card);
-    desk.setActiveSlug(card.slug);
-    go("sesje");
+    // A conversation outside Sesje is a chat of its own or a bot.
+    if (card.slug) show(card.slug);
+    else openChat(phoneChat(card.threadId!), show);
   }, [attentionOpened, desk.setActiveSlug, go]);
   const { activeSlug, home, sessions, openProjectSession, setSessionPreviewRequested } = desk;
   const requestAccountSwitch = useCallback(() => {

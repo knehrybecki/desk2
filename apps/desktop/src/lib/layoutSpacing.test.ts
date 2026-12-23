@@ -17,6 +17,7 @@ const SHEETS = [
   "components/chat/parts.css",
   "components/chat/attachments.css",
   "components/chat/queue.css",
+  "components/chat/questions.css",
   "components/chat/persistent.css",
 ];
 const MARKUP = [
