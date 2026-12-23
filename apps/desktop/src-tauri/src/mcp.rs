@@ -18,6 +18,7 @@
 //!   `handoff_conversation`) pass Rust-enforced
 //!   hard limits and per-agent daily write limits, then block for owner
 //!   approval on desktop or a paired phone (reusing `remote::PermissionRequest`).
+//!   A Manager with YOLO looks after its own sessions without that question (`mcp/manager.rs`).
 //! - Every write call is persisted in `<support>/mcp-state.json` with redacted
 //!   arguments and result summaries.
 
@@ -50,7 +51,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 mod computer_session;
+mod manager;
 pub(crate) use computer_session::ComputerSession;
+pub use manager::Child;
 
 pub const SERVER_NAME: &str = "desk";
 pub const MCP_PATH: &str = "/mcp";
@@ -361,6 +364,9 @@ pub struct McpStatus {
     pub port: Option<u16>,
     pub active_sessions: usize,
     pub today_counts: BTreeMap<String, u32>,
+    /// What Managers did today without a question, by agent, and how much of it a day allows.
+    pub manager_counts: BTreeMap<String, u32>,
+    pub manager_limit: u32,
     pub read_counts: BTreeMap<String, u64>,
     pub error: Option<String>,
 }
@@ -538,6 +544,15 @@ pub trait McpHost: Send + Sync + 'static {
         let _ = (parent, slug);
         Err("send_task is not available".into())
     }
+    /// An open session that the tile `parent` gave work to.
+    fn child_session(&self, _parent: &str, _slug: &str) -> Option<Child> { None }
+    fn open_children(&self, _parent: &str) -> usize { 0 }
+    /// Whether both folders are one project: the same folder, or worktrees of one repository.
+    fn same_project(&self, _a: &str, _b: &str) -> bool { false }
+    /// Why the owner has to agree to this account, `None` when a Manager may use it. `named`: the Manager chose it.
+    fn why_ask_about_account(&self, _lead: &str, _project_path: &str, _agent: &str, _account: Option<&str>, _named: bool) -> Option<String> {
+        Some("the account is not known".into())
+    }
     /// `list_sessions` with the model, effort and failure of each session's chat.
     fn sessions_with_chats(&self) -> Value {
         json!(self.list_sessions())
@@ -632,6 +647,10 @@ pub struct AppMcp(pub Arc<McpEngine>);
 struct PersistedState {
     version: u32,
     daily_counts: BTreeMap<String, BTreeMap<String, u32>>,
+    /// The same for what a Manager did without a question.
+    manager_counts: BTreeMap<String, BTreeMap<String, u32>>,
+    /// When each Manager, by its tile, opened its sessions of the last hour.
+    manager_opened: BTreeMap<String, Vec<i64>>,
     read_counts: BTreeMap<String, u64>,
     action_log: Vec<ActionLogEntry>,
 }
@@ -641,6 +660,8 @@ impl Default for PersistedState {
         Self {
             version: STATE_VERSION,
             daily_counts: BTreeMap::new(),
+            manager_counts: BTreeMap::new(),
+            manager_opened: BTreeMap::new(),
             read_counts: BTreeMap::new(),
             action_log: Vec::new(),
         }
@@ -763,6 +784,7 @@ struct EngineInner {
     guardian_writes: bool,
     guardian_generation: u64,
     pending: HashMap<String, PendingEntry>,
+    managers: manager::Managers,
     state: PersistedState,
 }
 
@@ -1387,7 +1409,7 @@ pub fn tool_definitions(include_chat: bool) -> Value {
         },
         {
             "name": "create_worktree",
-            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
+            "description": "Create an isolated git worktree branch wf/<group>/<name> via orchestrator::create_worktree (requires owner approval, except for a Manager with YOLO in its own project). It may lie on the owner's external disk; when that is not plugged in, the answer says `waiting` and Desk sends you the path later.",
             "inputSchema": {
                 "type": "object",
                 "required": ["projectPath", "name"],
@@ -1706,6 +1728,7 @@ impl McpEngine {
                 guardian_writes: false,
                 guardian_generation: 0,
                 pending: HashMap::new(),
+                managers: manager::Managers::default(),
                 state,
             }),
             orchestration: Mutex::new(orchestrator::OrchPolicy::default()),
@@ -1729,21 +1752,18 @@ impl McpEngine {
     pub fn status(&self) -> McpStatus {
         let day = today_key();
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut today_counts = BTreeMap::new();
-        for (agent, days) in &g.state.daily_counts {
-            if let Some(&n) = days.get(&day)
-                && n > 0
-            {
-                today_counts.insert(agent.clone(), n);
-            }
-        }
+        let today = |counts: &BTreeMap<String, BTreeMap<String, u32>>| -> BTreeMap<String, u32> {
+            counts.iter().filter_map(|(agent, days)| Some((agent.clone(), *days.get(&day).filter(|n| **n > 0)?))).collect()
+        };
         McpStatus {
             enabled: g.enabled,
             daily_limit: g.daily_limit,
             running: g.enabled && g.port.is_some() && !self.stopped.load(Ordering::Relaxed),
             port: g.port,
             active_sessions: g.sessions.values().filter(|s| !s.token.is_empty()).count() + g.earlier.len(),
-            today_counts,
+            today_counts: today(&g.state.daily_counts),
+            manager_counts: today(&g.state.manager_counts),
+            manager_limit: manager::DAILY_LIMIT,
             read_counts: g.state.read_counts.clone(),
             error: g.error.clone(),
         }
@@ -2421,27 +2441,9 @@ impl McpEngine {
     /// Atomically reserve one daily write slot for `agent`. Returns `Err` once
     /// the configured daily limit is reached.
     fn reserve_write_slot(&self, agent: &str) -> Result<(), (u32, u32)> {
-        let day = today_key();
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let limit = g.daily_limit;
-        let current = g
-            .state
-            .daily_counts
-            .get(agent)
-            .and_then(|d| d.get(&day))
-            .copied()
-            .unwrap_or(0);
-        if current >= limit {
-            return Err((current, limit));
-        }
-        let by_day = g.state.daily_counts.entry(agent.to_string()).or_default();
-        let count = by_day.entry(day.clone()).or_insert(0);
-        *count = count.saturating_add(1);
-        while by_day.len() > MAX_DAILY_COUNT_DAYS
-            && by_day.keys().next().is_some_and(|k| k < &day)
-        {
-            by_day.pop_first();
-        }
+        take_slot(&mut g.state.daily_counts, agent, limit)?;
         let _ = save_state(&self.support_dir, &g.state);
         Ok(())
     }
@@ -2737,7 +2739,7 @@ impl McpEngine {
             return self.exec_read_tool(session, tool, args);
         }
         // Write tool: validate & prepare description before reserving a limit slot or bothering owner.
-        let prepared = match self.prepare_write_tool(session, tool, args) {
+        let mut prepared = match self.prepare_write_tool(session, tool, args) {
             Ok(p) => p,
             Err(err) => {
                 self.log_action(
@@ -2753,7 +2755,22 @@ impl McpEngine {
             }
         };
 
-        if let Err((count, limit)) = self.reserve_write_slot(&session.agent) {
+        // A Manager with YOLO looks after its own sessions without a card, on a counter of its own.
+        let mut opening = None;
+        let (by_manager, own_limit) = match self.manager_rule(session, &prepared.action, args) {
+            manager::Rule::Usual => (false, false),
+            manager::Rule::Ask { why, over } => {
+                prepared.details = manager::with_reason(prepared.details, &why);
+                // This one never shows a card, so the usual limit has to stop it.
+                (false, over && tool != "set_session_model")
+            }
+            manager::Rule::Go(place) => {
+                opening = place;
+                (true, true)
+            }
+        };
+
+        if !own_limit && let Err((count, limit)) = self.reserve_write_slot(&session.agent) {
             let msg = format!(
                 "Daily write limit reached for agent '{}' ({count}/{limit}). Refusing desk.{tool}.",
                 session.agent
@@ -2783,6 +2800,11 @@ impl McpEngine {
             ApprovalDecision {
                 allow: true,
                 decided_by: "voice-live".into(),
+            }
+        } else if by_manager {
+            ApprovalDecision {
+                allow: true,
+                decided_by: manager::DECIDED_BY.into(),
             }
         } else if tool == "set_session_model" {
             // The person agreed to this session and its agent when it was opened. Here only its model and effort can
@@ -2864,13 +2886,20 @@ impl McpEngine {
             return Err(msg);
         }
 
-        match self.exec_write_tool(session, prepared.action) {
-            Ok((val, summary)) => {
+        let granted = if by_manager { ActionDecision::Automatic } else { ActionDecision::Approved };
+        let done = self.exec_write_tool(session, prepared.action);
+        drop(opening);
+        match done {
+            Ok((mut val, summary)) => {
+                if by_manager && let Some(answer) = val.as_object_mut() {
+                    // By this the conversation of the Manager shows that nobody was asked.
+                    answer.insert("withoutAsking".into(), json!(true));
+                }
                 self.log_action(
                     session,
                     tool,
                     args,
-                    ActionDecision::Approved,
+                    granted,
                     Some(&decision.decided_by),
                     true,
                     &summary,
@@ -2882,7 +2911,7 @@ impl McpEngine {
                     session,
                     tool,
                     args,
-                    ActionDecision::Approved,
+                    granted,
                     Some(&decision.decided_by),
                     false,
                     &err,
@@ -3897,6 +3926,21 @@ pub fn apply_bot_patch(existing: &BotSpec, patch: &BotPatch) -> BotSpec {
     }
 }
 
+/// One more for `agent` today, or `(count, limit)` when the limit is reached.
+fn take_slot(counts: &mut BTreeMap<String, BTreeMap<String, u32>>, agent: &str, limit: u32) -> Result<(), (u32, u32)> {
+    let day = today_key();
+    let current = counts.get(agent).and_then(|d| d.get(&day)).copied().unwrap_or(0);
+    if current >= limit {
+        return Err((current, limit));
+    }
+    let by_day = counts.entry(agent.to_string()).or_default();
+    by_day.insert(day.clone(), current + 1);
+    while by_day.len() > MAX_DAILY_COUNT_DAYS && by_day.keys().next().is_some_and(|k| k < &day) {
+        by_day.pop_first();
+    }
+    Ok(())
+}
+
 struct PreparedWrite {
     title: String,
     details: String,
@@ -4553,26 +4597,31 @@ mod tests {
         computer: Arc<crate::computer::Controller>,
         web: Mutex<crate::api_bots::state::Store>,
         root: PathBuf,
-        locked: AtomicBool,
-        projects: Mutex<Vec<Project>>,
+        pub(in crate::mcp) locked: AtomicBool,
+        pub(in crate::mcp) projects: Mutex<Vec<Project>>,
         sessions: Mutex<Vec<RemoteSession>>,
         bots: Mutex<Vec<Bot>>,
         workflows: Mutex<Vec<WorkflowSummary>>,
         usage: Mutex<Vec<AccountUsage>>,
         checks: Mutex<Vec<PrCheck>>,
-        installed_agents: Mutex<BTreeSet<String>>,
+        pub(in crate::mcp) installed_agents: Mutex<BTreeSet<String>>,
         approvals: Mutex<Vec<PendingApproval>>,
         approval_signal: Mutex<Option<mpsc::Sender<()>>>,
         logged: Mutex<Vec<ActionLogEntry>>,
         chat_calls: Mutex<Vec<(String, String)>>,
         flow_calls: Mutex<Vec<(String, String, String)>>,
         notifications: Mutex<Vec<(String, String)>>,
-        opened: Mutex<Vec<OpenSessionRequest>>,
+        pub(in crate::mcp) opened: Mutex<Vec<OpenSessionRequest>>,
         /// Parent and slug.
-        children: Mutex<Vec<(String, String)>>,
-        tasks: Mutex<Vec<(String, String)>>,
+        pub(in crate::mcp) children: Mutex<Vec<(String, String)>>,
+        /// Folder and account of a child, by its slug.
+        pub(in crate::mcp) places: Mutex<HashMap<String, Child>>,
+        pub(in crate::mcp) closed: Mutex<Vec<String>>,
+        /// Runs once while Desk compares two projects.
+        pub(in crate::mcp) while_checking: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        pub(in crate::mcp) tasks: Mutex<Vec<(String, String)>>,
         waiting: Mutex<usize>,
-        worktrees: Mutex<Vec<(String, String, String)>>,
+        pub(in crate::mcp) worktrees: Mutex<Vec<(String, String, String)>>,
         started_workflows: Mutex<Vec<String>>,
         focused: Mutex<Vec<String>>,
         handoff_prompts: Mutex<Vec<String>>,
@@ -4671,6 +4720,9 @@ mod tests {
                 notifications: Mutex::new(vec![]),
                 opened: Mutex::new(vec![]),
                 children: Mutex::new(vec![]),
+                places: Mutex::default(),
+                closed: Mutex::default(),
+                while_checking: Mutex::default(),
                 tasks: Mutex::new(vec![]),
                 waiting: Mutex::new(0),
                 worktrees: Mutex::new(vec![]),
@@ -4680,7 +4732,7 @@ mod tests {
             })
         }
 
-        fn project_path(&self) -> String {
+        pub(in crate::mcp) fn project_path(&self) -> String {
             self.projects.lock().unwrap()[0].path.clone()
         }
     }
@@ -4797,6 +4849,31 @@ mod tests {
         fn check_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
             let own = self.children.lock().unwrap().iter().any(|(p, s)| p == parent && s == slug);
             if own { Ok(()) } else { Err("only a session you opened with a task".into()) }
+        }
+        fn child_session(&self, parent: &str, slug: &str) -> Option<Child> {
+            self.check_child_session(parent, slug).ok()?;
+            self.places.lock().unwrap().get(slug).cloned()
+        }
+        fn open_children(&self, parent: &str) -> usize {
+            self.children.lock().unwrap().iter().filter(|(p, _)| p == parent).count()
+        }
+        fn same_project(&self, a: &str, b: &str) -> bool {
+            if let Some(run) = self.while_checking.lock().unwrap().take() { run(); }
+            orchestrator::same_project(Path::new(a), Path::new(b))
+        }
+        fn why_ask_about_account(&self, _lead: &str, _project_path: &str, agent: &str, account: Option<&str>, named: bool) -> Option<String> {
+            let mut all = crate::delegation::fixture_accounts();
+            // Those that `account_for_task` above makes up.
+            if let Some(id) = account.filter(|id| id.contains("-of-")) {
+                all.push(crate::accounts::Account { id: id.into(), agent: agent.into(), is_default: false, ..all[0].clone() });
+            }
+            crate::delegation::why_ask(&all, agent, account, named, &["claude-default"])
+        }
+        fn close_child_session(&self, parent: &str, slug: &str) -> Result<(), String> {
+            self.check_child_session(parent, slug)?;
+            self.children.lock().unwrap().retain(|(_, s)| s != slug);
+            self.closed.lock().unwrap().push(slug.into());
+            Ok(())
         }
         fn tune_child_session(&self, parent: &str, slug: &str, model: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
             self.check_child_session(parent, slug)?;
@@ -4988,7 +5065,7 @@ mod tests {
             .unwrap()
     }
 
-    fn setup_engine(
+    pub(in crate::mcp) fn setup_engine(
         tmp: &Path,
         limit: u32,
         timeout: Duration,
@@ -5048,7 +5125,7 @@ mod tests {
         assert_eq!(updated.email_to, existing.email_to);
     }
 
-    fn approve_next(engine: &Arc<McpEngine>, decided_by: &str, allow: bool) -> std::thread::JoinHandle<PendingApproval> {
+    pub(in crate::mcp) fn approve_next(engine: &Arc<McpEngine>, decided_by: &str, allow: bool) -> std::thread::JoinHandle<PendingApproval> {
         let eng = engine.clone();
         let who = decided_by.to_string();
         std::thread::spawn(move || {
@@ -5791,7 +5868,10 @@ mod tests {
 
     /// One start of Desk over the same data folder.
     fn start_desk(rt: &tokio::runtime::Runtime, tmp: &Path) -> (Arc<McpEngine>, PathBuf, tokio::task::JoinHandle<()>) {
-        let (engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
+        let (mut engine, _, home) = setup_engine(tmp, 50, Duration::from_secs(5));
+        // Without tmux no terminal outlives Desk, so there the real check refuses everybody (its own test is below).
+        // What Desk remembers of its terminals is the same everywhere, and these tests are about that.
+        if cfg!(not(unix)) { Arc::get_mut(&mut engine).unwrap().own_connection = |_, _| true; }
         engine.cleanup_stale_files();
         let (listener, _) = engine.bind_loopback().unwrap();
         let srv = engine.clone();
@@ -5909,6 +5989,26 @@ mod tests {
         assert!(own_connection(from, to));
         assert!(!own_connection(from, SocketAddr::from(([127, 0, 0, 1], 1))));
         drop(client);
+    }
+
+    /// Terminals end with Desk on Windows, so nobody can rightly come with a token from before a restart.
+    #[cfg(not(unix))]
+    #[test]
+    fn a_token_from_before_a_restart_is_refused_where_terminals_end_with_desk() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk, home, server) = start_desk(&rt, tmp.path());
+        let old = desk.register_tile_session("old", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        desk.shutdown();
+        rt.block_on(server).unwrap();
+
+        // With the check that the app uses.
+        let (desk, ..) = setup_engine(tmp.path(), 50, Duration::from_secs(5));
+        let (listener, _) = desk.bind_loopback().unwrap();
+        let srv = desk.clone();
+        rt.spawn(async move { let _ = srv.serve(listener).await; });
+        let new = desk.register_tile_session("new", "claude", "/fixture", &home, &[], &[]).unwrap().unwrap();
+        assert_eq!([&old, &new].map(asks), [401, 200]);
     }
 
     /// Another program has the address now: the old tokens would only go to it.

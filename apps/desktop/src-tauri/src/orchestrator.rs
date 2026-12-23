@@ -1802,6 +1802,21 @@ pub(crate) fn verify_worktree_link(project: &Path, path: &Path) -> Result<(), St
     Ok(())
 }
 
+/// Whether two folders are one project: the same folder, or two checkouts of one repository. Each of them has to prove
+/// that it belongs there: a `.git` written by hand to point at another repository does not.
+pub(crate) fn same_project(a: &Path, b: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (canon(a), canon(b)) else { return false };
+    let repository = |top: &Path| -> Option<PathBuf> {
+        let common = git_path(top, "--git-common-dir").ok()?;
+        let dot_git = top.join(".git");
+        if dot_git.symlink_metadata().ok()?.is_dir() {
+            return (common == dot_git).then_some(common);
+        }
+        verify_worktree_link(top, top).is_ok().then_some(common)
+    };
+    a == b || repository(&a).is_some_and(|of| repository(&b) == Some(of))
+}
+
 fn verify_worktree(project: &Path, path: &Path, branch: &str) -> Result<(), String> {
     verify_worktree_at(project, path, branch, 3)
 }
@@ -3257,6 +3272,48 @@ mod tests {
             std::os::unix::fs::symlink(&other, redirected.parent().unwrap()).unwrap();
             assert!(create_worktree(&project, "wf2", "step").is_err());
             assert!(!other.join("step").exists());
+        }
+    }
+
+    #[test]
+    fn one_project_is_the_same_folder_or_a_proven_checkout_of_the_same_repository() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = |name: &str| {
+            let path = root.path().join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            path
+        };
+        let (project, other, plain) = (folder("app"), folder("other"), folder("plain"));
+        init_repo(&project);
+        init_repo(&other);
+        let one = create_worktree(&project, "wf1", "w1").unwrap();
+        let two = create_worktree(&project, "wf1", "w2").unwrap();
+        let foreign = create_worktree(&other, "wf1", "w1").unwrap();
+        for (a, b) in [(&project, &project), (&project, &one), (&one, &project), (&one, &two), (&plain, &plain)] {
+            assert!(same_project(a, b), "{a:?} {b:?}");
+        }
+        let inside = folder("app/inside");
+        for (a, b) in [(&project, &other), (&one, &foreign), (&project, &plain), (&project, &inside), (&inside, &project), (&project, &root.path().join("gone"))] {
+            assert!(!same_project(a, b), "{a:?} {b:?}");
+        }
+        // A folder that says by itself that it belongs to the project, on either side.
+        let forged = folder("forged");
+        for lie in [std::fs::read_to_string(one.join(".git")).unwrap(), format!("gitdir: {}\n", project.join(".git").display())] {
+            std::fs::write(forged.join(".git"), lie).unwrap();
+            assert!(!same_project(&project, &forged) && !same_project(&forged, &project) && !same_project(&one, &forged));
+        }
+        #[cfg(unix)]
+        {
+            let linked = folder("linked");
+            std::os::unix::fs::symlink(project.join(".git"), linked.join(".git")).unwrap();
+            assert!(!same_project(&project, &linked) && !same_project(&linked, &project));
+            // A link to the project is the project; one inside it that leads out is not.
+            let alias = root.path().join("alias");
+            std::os::unix::fs::symlink(&project, &alias).unwrap();
+            assert!(same_project(&project, &alias));
+            let out = project.join("out");
+            std::os::unix::fs::symlink(&other, &out).unwrap();
+            assert!(!same_project(&project, &out));
         }
     }
 

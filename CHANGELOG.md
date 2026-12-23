@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- Manager mode: a Manager with YOLO looks after its own sessions without asking you each time. It opens them with a task, makes their worktrees, gives them further tasks, changes their model and closes them, only in its own project and on accounts that are not paid by use. Desk still asks about everything else, and says on the card why. The conversation and the action log show what was done without asking. You can turn it off in Options, Orchestration.
+- Manager mode: these actions have a daily limit of their own (300 per agent). Above it, with 12 sessions open at once or 30 opened within an hour, Desk asks again instead of refusing. A Manager can always close its own session.
 - Notices as cards in the top right corner. What waits for you (an approval, a question, work that has stopped, a mockup to review) stays until you answer or open it, with the buttons to do it right there. What has finished stays until you open or close it; a short answer leaves after 8 seconds. At most two cards are whole, the rest is one row. Sub-sessions are silent except for approvals and questions, and their Manager sends one summary. When you come back to the computer, one card sums up what came while you were away.
 - A list under the bell: Waiting for you, Finished, Earlier. The same list is on Start, and it outlives a restart. Sessions and bots with something new have a dot and a bold name until you open them.
 - Mute a session or a bot from its card or with a right click on the list. A muted one is silent about the end of its work and still asks for approvals and answers, unless you turn that off.

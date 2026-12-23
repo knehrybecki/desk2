@@ -11,6 +11,7 @@ import { DiskPauses } from "@/lib/diskPauses";
 import { planOf, UpdateResume } from "@/lib/updateResume";
 import { DISK_KEY, useWorktreeDisk, worktreeDisk } from "@/lib/worktreeDisk";
 import { KeptChats } from "@/lib/keptChats";
+import { watchManagers } from "@/lib/managerYolo";
 import { pastChat } from "@/lib/sessionHistory";
 import { lastSaid } from "@/phone/phoneChat";
 import { idleOrphans } from "@/lib/orphans";
@@ -97,7 +98,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let off: (() => void) | undefined;
     let dead = false;
     // Here and not in the constructors: React (strict mode) builds each of them twice and drops one.
-    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect()];
+    const stop = [kept.connect(), queue.connect(), team.connect(), keepBotThreads(store), reports.connect(), pauses.connect(), watchManagers(store, api.managerChats)];
     void api.onChatEvent((e) => { store.handleEvent(e); queue.handleEvent(e); }).then((fn) => (dead ? fn() : (off = fn)));
     if (!isTauriRuntime() && !store.getSnapshot().some((t) => t.meta.tile)) seedFixtureThreads(store);
     return () => {

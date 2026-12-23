@@ -72,12 +72,14 @@ export function totalMcpReads(status: Pick<McpStatus, "readCounts"> | null | und
 }
 
 export function formatMcpTodayUsage(
-  status: Pick<McpStatus, "todayCounts" | "dailyLimit"> | null | undefined,
+  status: (Pick<McpStatus, "todayCounts" | "dailyLimit"> & Partial<Pick<McpStatus, "managerCounts" | "managerLimit">>) | null | undefined,
   dailyLimit: number,
+  manager = "Kierownik",
 ): string {
-  const counts = status?.todayCounts ?? {};
-  const entries = Object.entries(counts).filter(([, n]) => n > 0);
-  if (entries.length === 0) return "";
-  const lim = status?.dailyLimit ?? dailyLimit;
-  return entries.map(([agent, count]) => `${agent}: ${count}/${lim}`).join(" · ");
+  const used = (counts: Record<string, number> | undefined, limit: number, who: (agent: string) => string) =>
+    Object.entries(counts ?? {}).filter(([, n]) => n > 0).map(([agent, n]) => `${who(agent)}: ${n}/${limit}`);
+  return [
+    ...used(status?.todayCounts, status?.dailyLimit ?? dailyLimit, (agent) => agent),
+    ...used(status?.managerCounts, status?.managerLimit ?? 0, (agent) => `${manager} (${agent})`),
+  ].join(" · ");
 }

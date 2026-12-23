@@ -138,6 +138,7 @@ export class Component extends DCLogic {
     const nestLimit = preview ? s.nestLimit : (layout.nestLimit || 4);
     const delegatedEffort = (preview ? s.delegatedEffort : layout.delegatedEffort) ?? 'low';
     const autoClose = preview ? s.autoClose : !!layout.autoCloseWorkers;
+    const managerYolo = (preview ? s.managerYolo : layout.managerYolo) !== false;
     const coordApprove = false;
     const input = (key, extra) => e => this.setState({ [key]: e.target.value, ...extra });
     const numberField = (key, min, max, disabled, current, commit) => {
@@ -382,7 +383,7 @@ export class Component extends DCLogic {
             ? this.tr('Uruchamianie…')
             : this.tr('Wyłączony'),
       mcpError: layout.mcpEnabled !== false && p.mcpStatus && p.mcpStatus.error ? p.mcpStatus.error : '',
-      mcpUsageText: formatMcpTodayUsage(p.mcpStatus, layout.mcpDailyLimit === undefined ? 50 : layout.mcpDailyLimit),
+      mcpUsageText: formatMcpTodayUsage(p.mcpStatus, layout.mcpDailyLimit === undefined ? 50 : layout.mcpDailyLimit, this.tr('Kierownik')),
       hasMcpUsage: !!formatMcpTodayUsage(p.mcpStatus, layout.mcpDailyLimit === undefined ? 50 : layout.mcpDailyLimit),
       mcpLimit: numberField(
         'mcpLimit',
@@ -423,6 +424,12 @@ export class Component extends DCLogic {
         const next = !autoClose;
         if (preview) this.setState({ autoClose: next });
         else return Promise.resolve(actions.patchLayout({ autoCloseWorkers: next })).catch(e => toast(String(e)));
+      },
+      managerYolo,
+      toggleManagerYolo: () => {
+        const next = !managerYolo;
+        if (preview) this.setState({ managerYolo: next });
+        else return Promise.resolve(actions.patchLayout({ managerYolo: next })).catch(e => toast(String(e)));
       },
       coordApproveDisabled: true,
       toggleCoordApprove: () => toast(this.tr('Zgody zatwierdza tylko osoba na komputerze lub sparowanym telefonie. Agent nie może zastępować tej decyzji.')),
